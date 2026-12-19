@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-license-worker.sh");
 const BIN_OUT_DIR = "/tmp/toro-m1-bin";
-const WORKER_BIN = join(BIN_OUT_DIR, "rustsale-license-worker");
+const WORKER_BIN = join(BIN_OUT_DIR, "rsale-license-worker");
 
 interface NdjsonMessage {
   id?: number | string | null;
@@ -192,12 +192,12 @@ afterAll(() => {
   rmSync(BIN_OUT_DIR, { recursive: true, force: true });
 });
 
-describe("rustsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
+describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
   test("binary hygiene: --version, 0 missing libs, 0 GUI libs via ldd", () => {
     expect(existsSync(WORKER_BIN)).toBe(true);
     const ver = Bun.spawnSync([WORKER_BIN, "--version"]);
     expect(ver.exitCode).toBe(0);
-    expect(ver.stdout.toString().trim()).toBe("rustsale-license-worker 0.1.0");
+    expect(ver.stdout.toString().trim()).toBe("rsale-license-worker 0.1.0");
 
     const ldd = Bun.spawnSync(["ldd", WORKER_BIN]);
     expect(ldd.exitCode).toBe(0);
@@ -229,7 +229,7 @@ describe("rustsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
 
     const infoRes = await w.call("req-info", "worker.info");
     expect(infoRes.ok).toEqual({
-      name: "rustsale-license-worker",
+      name: "rsale-license-worker",
       version: "0.1.0",
       protocol: 1,
       pureRul: true,
@@ -1436,7 +1436,7 @@ while True:
 
   test("compile-time Supabase baking: grep -aqF parity, clean-env configured:true, fail-closed rejections, and runtime env override", async () => {
     const bakedOutDir = join(tempRoot, "baked-prod-bin");
-    const bakedBin = join(bakedOutDir, "rustsale-license-worker");
+    const bakedBin = join(bakedOutDir, "rsale-license-worker");
     const bakedUrl = "https://baked-m1-check.supabase.co";
     const bakedAnonJwt = makeJwt({ role: "anon", iss: "supabase", ref: "bakedm1" });
 
@@ -1459,7 +1459,7 @@ while True:
     expect(existsSync(bakedBin)).toBe(true);
     // Temporary generated module & intermediate .rl must be cleaned up
     expect(existsSync(join(bakedOutDir, "license_baked.rul"))).toBe(false);
-    expect(existsSync(join(bakedOutDir, "rustsale-license-worker.rl"))).toBe(false);
+    expect(existsSync(join(bakedOutDir, "rsale-license-worker.rl"))).toBe(false);
 
     // Exact assert_supabase_baked check (grep -aqF) for both URL and anon key
     for (const needle of [bakedUrl, bakedAnonJwt]) {
@@ -1479,7 +1479,7 @@ while True:
 
     // 2. Build using VITE_SUPABASE_* fallback (as passed by build-deb.yml)
     const viteOutDir = join(tempRoot, "baked-vite-bin");
-    const viteBin = join(viteOutDir, "rustsale-license-worker");
+    const viteBin = join(viteOutDir, "rsale-license-worker");
     const viteUrl = "https://vite-fallback-m1.supabase.co";
     const viteKey = "sb_publishable_m1_valid_key_001";
     const buildVite = Bun.spawnSync(["bash", BUILD_SCRIPT, viteOutDir], {
@@ -1580,7 +1580,7 @@ while True:
         env: { ...baseBuildEnv, ...bad.env },
       });
       expect(res.exitCode).not.toBe(0);
-      expect(existsSync(join(failDir, "rustsale-license-worker"))).toBe(false);
+      expect(existsSync(join(failDir, "rsale-license-worker"))).toBe(false);
       const combined = res.stdout.toString() + res.stderr.toString();
       if (bad.forbiddenLeak) {
         expect(combined).not.toContain(bad.forbiddenLeak);

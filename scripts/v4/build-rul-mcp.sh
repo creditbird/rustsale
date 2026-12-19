@@ -3,12 +3,12 @@
 # supporting both stdio JSON-RPC 2.0 and Streamable HTTP POST /mcp (protocol 2025-06-18).
 # Needs only the `rul` CLI and Rul stdlib (zero Rust, zero Cargo). Output stays outside the repo.
 #
-#   scripts/v4/build-rul-mcp.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/p3)
+#   scripts/v4/build-rul-mcp.sh [OUT_DIR]   (default: ~/.cache/rsale/p3)
 #   RUL_TARGET=aarch64-macos|x86_64-windows|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/p3}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/p3}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-/home/arch/Project/rul/stdlib}"
 target="${RUL_TARGET:-}"

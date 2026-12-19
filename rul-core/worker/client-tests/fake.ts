@@ -1,4 +1,4 @@
-// RS-V4 #166: a fake `rustsale-rul-worker` child for the pool's unit tests (no process, runs headless).
+// RS-V4 #166: a fake `rsale-rul-worker` child for the pool's unit tests (no process, runs headless).
 // It speaks the NDJSON protocol in memory: each written line is parsed and answered by `respond`,
 // after `delayMs`, in order, like the real single-threaded worker.
 import type { ChildExit, ChildLike, SpawnFn } from "../../../app/worker";
@@ -144,7 +144,7 @@ export class FakeSpawner {
     this.commands.push([command, ...args].join(" "));
     if (this.failuresLeft > 0) {
       this.failuresLeft--;
-      throw new Error("ENOENT: rustsale-rul-worker not found");
+      throw new Error("ENOENT: rsale-rul-worker not found");
     }
     const c = new FakeChild(`child${this.children.length + 1}`, this.o);
     this.children.push(c);

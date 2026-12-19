@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# RS-V4 #345: builds `rustsale-daemon`, the standalone pure-Rul headless daemon
-# supervising `rustsale-rul-worker` + `rustsale-engine` over NDJSON pipes and serving
+# RS-V4 #345: builds `rsale-daemon`, the standalone pure-Rul headless daemon
+# supervising `rsale-rul-worker` + `rsale-engine` over NDJSON pipes and serving
 # GET /healthz, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 10 tools) on 127.0.0.1.
 # Needs only the `rul` CLI and Rul stdlib (zero Rust, zero Cargo, zero GTK4/X11).
 # Output stays outside the repo.
 #
-#   scripts/v4/build-rul-daemon.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/p3)
+#   scripts/v4/build-rul-daemon.sh [OUT_DIR]   (default: ~/.cache/rsale/p3)
 #   RUL_TARGET=aarch64-linux|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/p3}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/p3}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-/home/arch/Project/rul/stdlib}"
 target="${RUL_TARGET:-}"
@@ -23,8 +23,8 @@ for mod in io.rul json_tape.rul; do
   [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
-exe=rustsale-daemon
-case "$target" in x86_64-windows) exe=rustsale-daemon.exe ;; esac
+exe=rsale-daemon
+case "$target" in x86_64-windows) exe=rsale-daemon.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -55,8 +55,8 @@ done
   "$root/rul-core/daemon/daemon_ops.rul" \
   "$root/rul-core/daemon/daemon_main.rul" \
   --entry daemon::main \
-  -o "$out/rustsale-daemon.rl" >&2
+  -o "$out/rsale-daemon.rl" >&2
 
-"$rul_bin" build "$out/rustsale-daemon.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-daemon.rl"
+"$rul_bin" build "$out/rsale-daemon.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-daemon.rl"
 echo "$out/$exe"

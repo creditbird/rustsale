@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# RS-V4 #370 (Epic #366): builds `rustsale-zalo-worker`, the 100% pure-Rul Zalo worker (0 stubs, 0 Rust).
+# RS-V4 #370 (Epic #366): builds `rsale-zalo-worker`, the 100% pure-Rul Zalo worker (0 stubs, 0 Rust).
 # Needs only the `rul` CLI and Rul stdlib (base64, json_tape, tls, http_client, ws_frame, sqlite_stmt).
 # Zero GTK4/WebKit/X11; links only libc.so.6, libsqlite3.so.0, libssl.so.3, libcrypto.so.3, libz.so.1.
 # Output stays outside the repo.
 #
-#   scripts/v4/build-rul-zalo-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/zalo-worker)
+#   scripts/v4/build-rul-zalo-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/zalo-worker)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/zalo-worker}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/zalo-worker}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-}"
 if [ -z "$stdlib" ]; then
@@ -40,8 +40,8 @@ for mod in "${stdlib_mods[@]}"; do
   [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
-exe=rustsale-zalo-worker
-case "$target" in x86_64-windows) exe=rustsale-zalo-worker.exe ;; esac
+exe=rsale-zalo-worker
+case "$target" in x86_64-windows) exe=rsale-zalo-worker.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -70,9 +70,9 @@ done
   "${stdlib_mods[@]}" \
   "${zalo_mods[@]}" \
   --entry zalo_worker::main \
-  -o "$out/rustsale-zalo-worker.rl" >&2
+  -o "$out/rsale-zalo-worker.rl" >&2
 
-"$rul_bin" build -O "$out/rustsale-zalo-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-zalo-worker.rl"
+"$rul_bin" build -O "$out/rsale-zalo-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-zalo-worker.rl"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

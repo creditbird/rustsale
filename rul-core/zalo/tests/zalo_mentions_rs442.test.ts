@@ -1,5 +1,5 @@
 /**
- * RS #442 (Track A, Zalo): mentions + enrichZaloMember, binary `rustsale-zalo-worker` thật (Rul), DB tạm.
+ * RS #442 (Track A, Zalo): mentions + enrichZaloMember, binary `rsale-zalo-worker` thật (Rul), DB tạm.
  *  (1) WS cmd 521 groupMsgs có `mentions` (user + @All type=1 + uid lạ): ghi `message_mentions`, delta kèm `mentions`.
  *  (2) Cloud group history (/api/cm/getrecentv2): ghi `message_mentions` (idempotent khi sync lại).
  *  (3) conversationNetwork.enrichZaloMember: infer account, https-only avatar, validate externalId, upsert, sự kiện profile.
@@ -141,7 +141,7 @@ class ZaloWorker {
   }
 }
 
-/** rustsale-rul-worker client (NDJSON {id,op,args} -> {id,ok|err}). */
+/** rsale-rul-worker client (NDJSON {id,op,args} -> {id,ok|err}). */
 class RulWorker {
   private proc: ReturnType<typeof Bun.spawn>;
   private reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -331,7 +331,7 @@ beforeAll(() => {
   } else {
     const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, join(rootDir, "zbin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (built.exitCode !== 0) throw new Error(`zalo build failed: ${built.stderr.toString()}`);
-    zaloBin = join(rootDir, "zbin", "rustsale-zalo-worker");
+    zaloBin = join(rootDir, "zbin", "rsale-zalo-worker");
   }
   expect(existsSync(zaloBin)).toBe(true);
 }, 600_000);

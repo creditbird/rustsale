@@ -1,9 +1,9 @@
 // RS #457 B1 (QA @ d0b6452): 4 parallel `rsale-cli leads import` processes against ONE real
-// rustsale-daemon + SQLite DB must all succeed and must not overwrite each other's staged file.
+// rsale-daemon + SQLite DB must all succeed and must not overwrite each other's staged file.
 //
 // Everything runs inside a mktemp dir: the daemon gets --data-dir <tmp>/data, the CLI gets
 // RSALE_DATA_DIR=<tmp>/data, HOME / XDG_* point at <tmp>, and every inherited RSALE_* / RUSTSALE_*
-// variable is dropped. The user's real data dir (~/.local/share/rustsale-v4) is never touched.
+// variable is dropped. The user's real data dir (~/.local/share/rsale) is never touched.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -11,8 +11,8 @@ import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const WORKER_BIN = process.env.RUSTSALE_WORKER_BIN || "/opt/rustsale-v4/rustsale-rul-worker";
-const ENGINE_BIN = process.env.RUSTSALE_WA_WORKER_BIN || "/opt/rustsale-v4/rustsale-wa-worker";
+const WORKER_BIN = process.env.RUSTSALE_WORKER_BIN || "/opt/rsale/rsale-rul-worker";
+const ENGINE_BIN = process.env.RUSTSALE_WA_WORKER_BIN || "/opt/rsale/rsale-wa-worker";
 const HAVE_WORKERS = existsSync(WORKER_BIN) && existsSync(ENGINE_BIN);
 const TOKEN = "tok-parallel-import-e2e-4242";
 

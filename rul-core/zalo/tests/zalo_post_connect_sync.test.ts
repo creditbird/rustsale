@@ -165,7 +165,7 @@ beforeAll(() => {
   }
   const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, join(rootDir, "bin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
   if (built.exitCode !== 0) throw new Error(`build failed: ${built.stdout.toString()}\n${built.stderr.toString()}`);
-  binPath = join(rootDir, "bin", "rustsale-zalo-worker");
+  binPath = join(rootDir, "bin", "rsale-zalo-worker");
   expect(existsSync(binPath)).toBe(true);
 });
 afterAll(() => {

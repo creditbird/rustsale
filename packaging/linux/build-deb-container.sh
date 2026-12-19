@@ -22,7 +22,7 @@ IMG="rustsale-deb-build:$TAG"
 "$CTR" build -q --build-arg "BASE=$BASE" -t "$IMG" -f "$HERE/container/Containerfile.deb" "$HERE/container"
 
 # A clean copy of the committed files (HEAD; the container runs nsh package with prebuilt runtime — 0 Rust)
-# and a copy of nsh's home. All pure-Rul workers (including rustsale-wa-worker) are staged on the host.
+# and a copy of nsh's home. All pure-Rul workers (including rsale-wa-worker) are staged on the host.
 WORK="$(mktemp -d)"; # Files written by the container run as root; on a CI runner fall back to sudo, and never let cleanup change the exit code.
 trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/src" "$OUT"
@@ -34,14 +34,14 @@ export_supabase_env
 cp -a "$NSH_HOME" "$WORK/nsh"
 # The compiled sidecar (bun --compile, no distro libraries linked beyond glibc) is built once on the host and copied next to
 # the runner inside the container: default_sidecar_path() looks for <runner dir>/cloak-runtime (issue #111).
-# The Rul worker (RS-V4 #188), when RUSTSALE_WORKER points at a built rustsale-rul-worker: it is copied next to the
-# runner and linked as /usr/bin/rustsale-rul-worker (a bare command name resolves through PATH; see docs/v4/WORKER_PROTOCOL.md).
+# The Rul worker (RS-V4 #188), when RUSTSALE_WORKER points at a built rsale-rul-worker: it is copied next to the
+# runner and linked as /usr/bin/rsale-rul-worker (a bare command name resolves through PATH; see docs/v4/WORKER_PROTOCOL.md).
 mkdir -p "$WORK/worker" "$WORK/p3"
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }
-  install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rustsale-rul-worker"
+  install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rsale-rul-worker"
 fi
-# Phase 3/4 pure-Rul binaries (RS-V4 #348/#380/#385): daemon, mcp, cli, pollers, workers, and rustsale-wa-worker
+# Phase 3/4 pure-Rul binaries (RS-V4 #348/#380/#385): daemon, mcp, cli, pollers, workers, and rsale-wa-worker
 # (prebuilt via env or built with rul via scripts/v4/build-rul-*.sh).
 stage_p3_rul_binaries "$WORK/p3"
 RUSTSALE_GIT_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -56,8 +56,8 @@ mkdir -p "$WORK/sidecar"
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
-    if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
-    for p3bin in rustsale-daemon rsale-mcp rsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-zalo-worker rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker rustsale-wa-worker; do
+    if [ -f /worker/rsale-rul-worker ]; then install -m 0755 /worker/rsale-rul-worker "$APP_DIR/rsale-rul-worker"; fi
+    for p3bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-wa-worker; do
       if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
     done
     packaging/linux/build-deb.sh "$APP_DIR" /out

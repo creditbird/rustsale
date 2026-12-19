@@ -53,7 +53,7 @@ export function realScraperQueueDeps(): ScraperQueueDeps {
   return {
     sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     // RS #414: `Shell` starts the queue synchronously at mount, before `startCore()` has wired `SCRAPER_JOB_KEYS` onto the Rul
-    // worker. Wait for the core first, or the seed `listJobs` falls through to the engine path and spawns `rustsale-scraper-worker`.
+    // worker. Wait for the core first, or the seed `listJobs` falls through to the engine path and spawns `rsale-scraper-worker`.
     listJobs: async () => {
       await startCore();
       return GoogleMaps.listJobs();

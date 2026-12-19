@@ -31,7 +31,7 @@ beforeAll(() => {
     const out = join(tmp, "bin");
     const b = Bun.spawnSync(["bash", join(REPO_ROOT, "scripts/v4/build-rul-cli.sh"), out], { stdout: "pipe", stderr: "pipe" });
     if (b.exitCode !== 0) throw new Error(`cli build failed: ${b.stderr.toString() || b.stdout.toString()}`);
-    bin = join(out, "rustsale-cli");
+    bin = join(out, "rsale-cli");
   }
 });
 afterAll(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); });
@@ -73,19 +73,21 @@ describe("rustsale-cli backup / restore", () => {
     expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(12);
   });
 
-  test("default db: RUSTSALE_DATA_DIR, then XDG_DATA_HOME/rustsale-v4, then HOME/.local/share/rustsale-v4; default --output under exports/", () => {
+  test("default db: RSALE_DATA_DIR, then RUSTSALE_DATA_DIR (legacy), then XDG_DATA_HOME/rsale, then HOME/.local/share/rsale; default --output under exports/", () => {
     const d = dataDir(true);
     const a = run(["backup", "--json"], { RUSTSALE_DATA_DIR: d }); expect(a.code).toBe(0);
     const p = JSON.parse(a.out.trim()).outputPath as string;
     expect(p.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true); expect(p.endsWith(".rsbak")).toBe(true);
-    const x = join(tmp, `xdg${++n}`); mkdirSync(join(x, "rustsale-v4"), { recursive: true });
-    const sdb = createSchema(join(x, "rustsale-v4", "rustsale.db")); seedFull(sdb); sdb.close();
+    const a2 = run(["backup", "--json"], { RSALE_DATA_DIR: d, RUSTSALE_DATA_DIR: join(tmp, "nonexistent-legacy") }); expect(a2.code).toBe(0);
+    expect(JSON.parse(a2.out.trim()).outputPath.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true);
+    const x = join(tmp, `xdg${++n}`); mkdirSync(join(x, "rsale"), { recursive: true });
+    const sdb = createSchema(join(x, "rsale", "rustsale.db")); seedFull(sdb); sdb.close();
     const b = run(["backup", "--json"], { XDG_DATA_HOME: x }); expect(b.code).toBe(0);
-    expect(JSON.parse(b.out.trim()).outputPath.startsWith(join(x, "rustsale-v4", "exports"))).toBe(true);
-    const h = join(tmp, `h${++n}`); mkdirSync(join(h, ".local/share/rustsale-v4"), { recursive: true });
-    const hdb = createSchema(join(h, ".local/share/rustsale-v4/rustsale.db")); seedFull(hdb); hdb.close();
+    expect(JSON.parse(b.out.trim()).outputPath.startsWith(join(x, "rsale", "exports"))).toBe(true);
+    const h = join(tmp, `h${++n}`); mkdirSync(join(h, ".local/share/rsale"), { recursive: true });
+    const hdb = createSchema(join(h, ".local/share/rsale/rustsale.db")); seedFull(hdb); hdb.close();
     const c = run(["backup", "--json"], { HOME: h }); expect(c.code).toBe(0);
-    expect(JSON.parse(c.out.trim()).outputPath.startsWith(join(h, ".local/share/rustsale-v4/exports"))).toBe(true);
+    expect(JSON.parse(c.out.trim()).outputPath.startsWith(join(h, ".local/share/rsale/exports"))).toBe(true);
   });
 
   test("exit codes: 2 = usage error, 1 = runtime error (missing / junk / same-file / traversal), nothing destroyed", () => {

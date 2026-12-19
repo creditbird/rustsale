@@ -75,7 +75,7 @@ function rig(extra: Partial<EngineClientOptions> = {}, spawnThrows: unknown = nu
   const events: [string, unknown][] = [];
   const client = new EngineClient({
     dataDir: "/data/rs",
-    command: "/opt/x/rustsale-wa-worker",
+    command: "/opt/x/rsale-wa-worker",
     timers: clock,
     backoffMs: [100],
     pingIntervalMs: 1000,

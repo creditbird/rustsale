@@ -2,8 +2,8 @@
  * RS-V4 #437 (Track 2): Real 2-End Facebook Messenger Profile Enrichment & Invalidation E2E
  *
  * Compiles and executes BOTH real pure-Rul binaries on isolated temporary SQLite DBs:
- *   1. `rustsale-fb-poller --data-dir <tmp> --secret-store env --once` against a local mock Graph API.
- *   2. `rustsale-rul-worker` over real NDJSON stdio RPC (`db.open`, `conversations.inboxTop`).
+ *   1. `rsale-fb-poller --data-dir <tmp> --secret-store env --once` against a local mock Graph API.
+ *   2. `rsale-rul-worker` over real NDJSON stdio RPC (`db.open`, `conversations.inboxTop`).
  *
  * Verifies:
  *   - Ca 1: 1:1 Messenger conversation with `display_name = NULL` or `'Facebook User ...'` and
@@ -105,7 +105,7 @@ class RulWorkerClient {
         return line;
       }
       const { value, done } = await this.reader.read();
-      if (done) throw new Error("rustsale-rul-worker closed stdout unexpectedly");
+      if (done) throw new Error("rsale-rul-worker closed stdout unexpectedly");
       this.buf += this.decoder.decode(value, { stream: true });
     }
   }
@@ -276,7 +276,7 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
       msgTs: "2026-12-18T02:05:00Z",
     });
 
-    // 1. Verify initial rustsale-rul-worker inboxTop shows fallback titles & null avatarUrl
+    // 1. Verify initial rsale-rul-worker inboxTop shows fallback titles & null avatarUrl
     const before = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 20 });
     expect(before.total).toBe(2);
     expect(before.items[0].title).toBe("Unknown (550043701)");
@@ -324,7 +324,7 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
     const pollerEnv = cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") });
 
     try {
-      // 2. Run real rustsale-fb-poller --once
+      // 2. Run real rsale-fb-poller --once
       const r1 = await runPoller(pollerArgs, pollerEnv);
       expect(r1.exitCode).toBe(0);
       expect(r1.stdout).not.toContain(pageToken);
@@ -366,7 +366,7 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
       expect(title1).toBe("Nguyen Minh Tu");
       expect(title2).toBe("Le Thi Mai");
 
-      // 3. Verify real rustsale-rul-worker inboxTop now returns real names + avatarUrls!
+      // 3. Verify real rsale-rul-worker inboxTop now returns real names + avatarUrls!
       const after = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 20 });
       expect(after.total).toBe(2);
       expect(after.items[0].title).toBe("Nguyen Minh Tu");
@@ -583,7 +583,7 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
       expect(titleOf(cB.conversationId)).toBe("Pham Thu Ha");
       expect(titleOf(cC.conversationId)).toBe("Custom VIP Thread");
 
-      // Verify real rustsale-rul-worker inboxTop reflects enriched display names + preserved avatars
+      // Verify real rsale-rul-worker inboxTop reflects enriched display names + preserved avatars
       const after = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 20 });
       expect(after.items.map((it: any) => ({ title: it.title, avatarUrl: it.avatarUrl }))).toEqual([
         { title: "Tran Quoc Bao", avatarUrl: "https://cdn.example.test/existing_a.jpg" },
@@ -750,7 +750,7 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
       expect(hitPsids).toEqual([]);
       expect(parsePollerLines(r2.stdout).events).toEqual([]);
 
-      // Real rustsale-rul-worker inboxTop remains healthy & unchanged
+      // Real rsale-rul-worker inboxTop remains healthy & unchanged
       const inbox = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 20 });
       expect(inbox.total).toBe(8);
       const item727 = inbox.items.find((it: any) => it.title === "Unknown (550043727)");
@@ -890,7 +890,7 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
       expect(nameOnlyIdent.profile_sync_error).toBeNull();
       expect(nameOnlyIdent.profile_synced_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
 
-      // Verify real rustsale-rul-worker inboxTop shows both enriched names (and avatar where available)
+      // Verify real rsale-rul-worker inboxTop shows both enriched names (and avatar where available)
       const inbox = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 20 });
       expect(inbox.items.map((it: any) => ({ title: it.title, avatarUrl: it.avatarUrl }))).toEqual([
         { title: "Dang Ngoc Anh", avatarUrl: "https://cdn.example.test/avatars/ngocanh.jpg" },

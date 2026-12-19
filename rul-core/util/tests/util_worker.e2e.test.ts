@@ -1,5 +1,5 @@
 /**
- * RS-V4 #380 (M2, Epic #131): End-to-End Test Suite for pure-Rul `rustsale-util-worker`
+ * RS-V4 #380 (M2, Epic #131): End-to-End Test Suite for pure-Rul `rsale-util-worker`
  *
  * Tests all 6 domain ops + protocol ops directly against the compiled ELF64 binary:
  *   - ping, worker.info
@@ -494,7 +494,7 @@ afterAll(() => {
   }
 });
 
-describe("RS-V4 #380 M2: rustsale-util-worker binary & protocol", () => {
+describe("RS-V4 #380 M2: rsale-util-worker binary & protocol", () => {
   test("binary has 0 missing shared libs and 0 GUI/X11/GTK/WebKit dependencies", () => {
     const ldd = Bun.spawnSync(["ldd", workerBin]);
     expect(ldd.exitCode).toBe(0);
@@ -512,7 +512,7 @@ describe("RS-V4 #380 M2: rustsale-util-worker binary & protocol", () => {
   test("--version, ping, worker.info, and NDJSON error handling", async () => {
     const ver = Bun.spawnSync([workerBin, "--version"]);
     expect(ver.exitCode).toBe(0);
-    expect(ver.stdout.toString().trim()).toBe("rustsale-util-worker 0.1.0");
+    expect(ver.stdout.toString().trim()).toBe("rsale-util-worker 0.1.0");
 
     const dd = mkdtempSync(join(testTmpRoot, "proto-"));
     const { lines, exitCode } = await runWorkerRequests(dd, [
@@ -526,7 +526,7 @@ describe("RS-V4 #380 M2: rustsale-util-worker binary & protocol", () => {
     expect(exitCode).toBe(0);
     expect(lines[0]).toEqual({ id: 1, ok: "pong" });
     expect(lines[1].id).toBe("info-1");
-    expect(lines[1].ok.name).toBe("rustsale-util-worker");
+    expect(lines[1].ok.name).toBe("rsale-util-worker");
     expect(lines[1].ok.pureRul).toBe(true);
     expect(lines[1].ok.ops).toContain("util.hardwareId");
     expect(lines[1].ok.ops).toContain("importLeads.inspectFile");

@@ -1,10 +1,10 @@
-# RSale v4 — SQLite (WAL) & CRM Ops Reference (`rul-core/src/rustsale_worker.rul`)
+# RSale v4 — SQLite (WAL) & CRM Ops Reference (`rul-core/src/rsale_worker.rul`)
 
-> **Current implementation:** All database and CRM operations below live directly in hand-maintained **Compact `.rul`** inside [`rul-core/src/rustsale_worker.rul`](../../rul-core/src/rustsale_worker.rul) (`0` Rust, `0` `.rls`), built via `scripts/v4/build-rul-worker.sh` and served over stdio NDJSON ([`WORKER_PROTOCOL.md`](WORKER_PROTOCOL.md)). Historical Phase 1 C-ABI notes are archived at [`docs/archive/v4-migration/rul-core-abi.md`](../archive/v4-migration/rul-core-abi.md).
+> **Current implementation:** All database and CRM operations below live directly in hand-maintained **Compact `.rul`** inside [`rul-core/src/rsale_worker.rul`](../../rul-core/src/rsale_worker.rul) (`0` Rust, `0` `.rls`), built via `scripts/v4/build-rul-worker.sh` and served over stdio NDJSON ([`WORKER_PROTOCOL.md`](WORKER_PROTOCOL.md)). Historical Phase 1 C-ABI notes are archived at [`docs/archive/v4-migration/rul-core-abi.md`](../archive/v4-migration/rul-core-abi.md).
 
 ## 1. What it is
 
-Pure-Rul SQLite WAL core calling the system `libsqlite3` (`libsqlite3.so.0` on Linux) over Rul FFI inside `rustsale-rul-worker` (`scripts/v4/build-rul-worker.sh`). All op schemas, paging rules, and error strings below define the canonical contract:
+Pure-Rul SQLite WAL core calling the system `libsqlite3` (`libsqlite3.so.0` on Linux) over Rul FFI inside `rsale-rul-worker` (`scripts/v4/build-rul-worker.sh`). All op schemas, paging rules, and error strings below define the canonical contract:
 
 | Export | Ops |
 |---|---|
@@ -111,7 +111,7 @@ while the writer commits (WAL, no `BUSY`). Upstream issue tracked at
 [rul-lang/rul#79](https://github.com/rul-lang/rul/issues/79); the host cannot fix it. Accepted as a Phase 1 waiver by the tech lead (P99 and correctness hold);
 tracked in [#153](https://github.com/creditbird/rustsale/issues/153). A2's inbox P99 gate must be re-measured with this in mind.
 
-> **Historical note (post-#190 cutover):** Once `#190` removed `native/`, this RLFX per-call `mmap` waiver became historical only (`abi_bridge` moved to `rul-core/abi_bridge` for harness/parity tests). The production runtime invokes `rustsale-rul-worker` over stdio with zero per-call `mmap` (upstream tracking: `https://github.com/rul-lang/rul/issues/79`).
+> **Historical note (post-#190 cutover):** Once `#190` removed `native/`, this RLFX per-call `mmap` waiver became historical only (`abi_bridge` moved to `rul-core/abi_bridge` for harness/parity tests). The production runtime invokes `rsale-rul-worker` over stdio with zero per-call `mmap` (upstream tracking: `https://github.com/rul-lang/rul/issues/79`).
 
 ## 6. A2 plan (#133 part B, stacked on #152): milestones
 
@@ -762,7 +762,7 @@ or the engine and stay native. They are not defined here; a request for one is `
 
 Eight of the 10 ops in `docs/v4/w7-tsx-scraper.md` (PR #302); `googleMaps.resultsPage` and
 `googleMapsMore.planGrid` (float trigonometry, Unicode folding and the 25-column keyset cursor) are
-served by `rustsale-engine` (#182 slice C), so the worker's two keys go back to `SCRAPER_ENGINE_FALLBACK`.
+served by `rsale-engine` (#182 slice C), so the worker's two keys go back to `SCRAPER_ENGINE_FALLBACK`.
 Records keep the v3 snake_case names and error text (`google_maps_jobs::repository`,
 `administrative_catalog::repository`). The TSX probes are all-or-nothing per group, so this PR stays
 behind the engine slice for the same two groups.

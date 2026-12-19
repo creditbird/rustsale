@@ -15,7 +15,7 @@ bun scripts/v4/build-config/build-config.ts [--release] [--out <file>] [--root <
    - Only validated values are written; dev builds without settings emit `buildConfig = null`.
 3. **Generated outputs:**
    - Writes `app/stores/buildConfig.generated.ts` (git-ignored) atomically via temp file + `rename` (deleted on failure so skipped guards fail compilation).
-   - Packaging scripts (`packaging/linux/common.sh`) export validated `RUSTSALE_SUPABASE_URL` / `RUSTSALE_SUPABASE_ANON_KEY` to `scripts/v4/build-rul-license-worker.sh`, which bakes them into `rustsale-license-worker` at compile time and verifies presence via `assert_supabase_baked`.
+   - Packaging scripts (`packaging/linux/common.sh`) export validated `RUSTSALE_SUPABASE_URL` / `RUSTSALE_SUPABASE_ANON_KEY` to `scripts/v4/build-rul-license-worker.sh`, which bakes them into `rsale-license-worker` at compile time and verifies presence via `assert_supabase_baked`.
 
 ## Where It Runs
 

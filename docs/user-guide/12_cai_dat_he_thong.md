@@ -54,4 +54,4 @@ Chuyển đổi giữa các kênh liên kết:
 ---
 
 > [!IMPORTANT]
-> **Bản quyền, Sao lưu & Tự động hoá:** Bản quyền được gắn định danh phần cứng (`HWID`, quản lý qua `rustsale-license-worker`). Bạn có thể sao lưu/khôi phục dữ liệu CRM an toàn bằng tệp `.rsbak` (`rsale-cli backup` / `rsale-cli restore`) và tự động hoá toàn bộ tác vụ qua [`rsale-cli`](../v4/rul-cli.md) hoặc [`rsale-mcp`](../v4/rul-mcp.md).
+> **Bản quyền, Sao lưu & Tự động hoá:** Bản quyền được gắn định danh phần cứng (`HWID`, quản lý qua `rsale-license-worker`). Bạn có thể sao lưu/khôi phục dữ liệu CRM an toàn bằng tệp `.rsbak` (`rsale-cli backup` / `rsale-cli restore`) và tự động hoá toàn bộ tác vụ qua [`rsale-cli`](../v4/rul-cli.md) hoặc [`rsale-mcp`](../v4/rul-mcp.md).

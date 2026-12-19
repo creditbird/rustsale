@@ -98,7 +98,7 @@ ffi 5 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64 worker_safe=true
 # RS #454 T2: prctl(PR_SET_THP_DISABLE=41, 1, 0, 0, 0) prevents THP=always from backing sparse Rul regions with 2 MiB huge pages
 ffi 7 lib="libc.so.6" sym="prctl" params=i64,i64,i64,i64,i64 ret=i64 worker_safe=true
-data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImageconversationNetwork.attachmentThumbnail"
+data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImageconversationNetwork.attachmentThumbnail{\"name\":\"rsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\nrsale-media-worker 0.1.0\nrsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rsale-media-worker --version\n"
 proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
@@ -918,7 +918,7 @@ $102 = MaskOr $101 $100
 If $102
 $103 = Call 41()
 $104 = Call 38($103, 1157, 6)
-$105 = Call 38($104, 1171, 67)
+$105 = Call 38($104, 1487, 64)
 Call 33(1, 0, $105)
 Return 0
 End
@@ -1092,7 +1092,7 @@ $8 = Call 35(616384, $5, 333, 2)
 $9 = CmpEq $8 1
 $10 = MaskOr $7 $9
 If $10
-Call 34(0, 28)
+Call 34(1551, 25)
 SysExit 0
 Return 0
 End
@@ -1102,7 +1102,7 @@ $13 = Call 35(616384, $5, 341, 2)
 $14 = CmpEq $13 1
 $15 = MaskOr $12 $14
 If $15
-Call 34(28, 296)
+Call 34(1576, 287)
 SysExit 0
 Return 0
 End

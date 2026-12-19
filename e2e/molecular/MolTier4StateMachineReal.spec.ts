@@ -1,14 +1,14 @@
 /**
- * RS-V4 #354 — Tier 4 (molecular state machine) E2E against the REAL `rustsale-rul-worker` and `rustsale-engine`.
+ * RS-V4 #354 — Tier 4 (molecular state machine) E2E against the REAL `rsale-rul-worker` and `rsale-engine`.
  *
  * Every transition is driven through the app's own handlers (`scraperHandlers`, `campaignHandlers`,
  * `facebookHandlers`, `aiHandlers`, `engineHandlers`) and checked in the real `rustsale.db`: the status column,
  * `version`/`event_sequence` counters and the refusal (`CoreError("conflict")`) of every illegal event.
  * The coordinator under test is the app's real `startScraperQueue`, fed with the engine's real events.
  *
- * Run: `RUSTSALE_WORKER_BIN=/tmp/rs-mol-toro-worker-x/rustsale-rul-worker CLOAKBROWSER_CACHE_DIR=~/.cloakbrowser \
+ * Run: `RUSTSALE_WORKER_BIN=/tmp/rs-mol-toro-worker-x/rsale-rul-worker CLOAKBROWSER_CACHE_DIR=~/.cloakbrowser \
  *   bun test e2e/molecular/MolTier4StateMachineReal.spec.ts` (build the worker with `scripts/v4/build-rul-worker.sh`
- * into a `/tmp/rs-mol-toro-*` folder). Skipped when `/opt/rustsale-v4/rustsale-engine` is missing; the part that needs
+ * into a `/tmp/rs-mol-toro-*` folder). Skipped when `/opt/rsale/rsale-engine` is missing; the part that needs
  * a running browser is skipped without `CLOAKBROWSER_CACHE_DIR`. Sandbox: `/tmp/rs-mol-toro-*` only.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";

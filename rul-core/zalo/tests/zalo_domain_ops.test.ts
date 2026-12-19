@@ -3,7 +3,7 @@
  * + Gate A fixes (GA-B4, GA-B5, GA-B6 3-chunk upload, GA-M1 surrogate pairs)
  * + Gate B minimal-DB schema parity
  *
- * Runs directly against the 100%-real, 0-stub `rustsale-zalo-worker` ELF64
+ * Runs directly against the 100%-real, 0-stub `rsale-zalo-worker` ELF64
  * binary compiled via `scripts/v4/build-rul-zalo-worker.sh`, speaking real
  * encrypted Zalo wire protocol (`ParamsEncryptor` v2 + AES-256-CBC zero-IV)
  * over loopback `127.0.0.1` (`--zalo-base-url`).
@@ -196,7 +196,7 @@ class WorkerClient {
   }
 }
 
-describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/M1 + Gate B DB)", () => {
+describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/M1 + Gate B DB)", () => {
   let buildDir = "";
   let binPath = "";
   let dataDir = "";
@@ -225,7 +225,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
         `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
       );
     }
-    binPath = join(buildDir, "rustsale-zalo-worker");
+    binPath = join(buildDir, "rsale-zalo-worker");
     expect(existsSync(binPath)).toBe(true);
 
     dataDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-data-"));

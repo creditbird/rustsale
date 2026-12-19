@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds rustsale-v4_<version>-<pkgrel>_amd64.deb from an `nsh package --target linux` output directory.
+# Builds rsale_<version>-<pkgrel>_amd64.deb from an `nsh package --target linux` output directory.
 # Usage: build-deb.sh <nsh-output-dir> <out-dir>
 # Uses dpkg-deb when present, otherwise assembles the archive with ar and tar (no Debian host needed).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -16,9 +16,9 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
-# Post-#380/#385: license auth and Supabase config live in rustsale-license-worker (pure Rul).
-if [[ -x "$SRC/rustsale-license-worker" ]]; then
-  assert_supabase_baked "$SRC/rustsale-license-worker"
+# Post-#380/#385: license auth and Supabase config live in rsale-license-worker (pure Rul).
+if [[ -x "$SRC/rsale-license-worker" ]]; then
+  assert_supabase_baked "$SRC/rsale-license-worker"
 else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi
@@ -28,18 +28,18 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   # On a Debian or Ubuntu host (the container of build-deb-container.sh) the dependencies come from the distro's
   # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, ...
   DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" \
-    "$SRC/rustsale-rul-worker" \
-    "$SRC/rustsale-wa-worker" \
-    "$SRC/rustsale-daemon" \
+    "$SRC/rsale-rul-worker" \
+    "$SRC/rsale-wa-worker" \
+    "$SRC/rsale-daemon" \
     "$SRC/rsale-mcp" \
     "$SRC/rsale-cli" \
-    "$SRC/rustsale-fb-poller" \
-    "$SRC/rustsale-campaign-scheduler" \
-    "$SRC/rustsale-zalo-worker" \
-    "$SRC/rustsale-license-worker" \
-    "$SRC/rustsale-util-worker" \
-    "$SRC/rustsale-scraper-worker" \
-    "$SRC/rustsale-media-worker")"
+    "$SRC/rsale-fb-poller" \
+    "$SRC/rsale-campaign-scheduler" \
+    "$SRC/rsale-zalo-worker" \
+    "$SRC/rsale-license-worker" \
+    "$SRC/rsale-util-worker" \
+    "$SRC/rsale-scraper-worker" \
+    "$SRC/rsale-media-worker")"
   # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0, zlib1g and libgdk-pixbuf-2.0-0 by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
   case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac
@@ -62,11 +62,15 @@ Section: web
 Priority: optional
 Architecture: $ARCH
 Depends: $DEPENDS
+Provides: rustsale-v4
+Conflicts: rustsale-v4
+Replaces: rustsale-v4
+Breaks: rustsale-v4
 Recommends: libsecret-tools, webp-pixbuf-loader
 Suggests: libwebkitgtk-6.0-4
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
-Description: RSale (rustsale-v4), sales CRM for customer conversations and outreach
+Description: RSale, sales CRM for customer conversations and outreach
  Native (GTK 4) desktop app with its own directory, command,
  desktop entry and icon.
 CONTROL

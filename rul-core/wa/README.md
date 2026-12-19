@@ -1,6 +1,6 @@
 # rul-core/wa — pure-Rul WhatsApp worker (RS #385 M4)
 
-`rustsale-wa-worker` replaces the Rust `rustsale-engine` sidecar. 100% Rul: 0 `.rls`, 0 Rust.
+`rsale-wa-worker` replaces the Rust `rsale-engine` sidecar. 100% Rul: 0 `.rls`, 0 Rust.
 
 | Path | What |
 |---|---|

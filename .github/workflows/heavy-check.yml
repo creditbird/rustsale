@@ -189,7 +189,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ---- qa-full: pure-Rul full gate (zero-Rust check, rustsale-wa-worker build/smoke, rul-core/wa/tests/) ----
+  # ---- qa-full: pure-Rul full gate (zero-Rust check, rsale-wa-worker build/smoke, rul-core/wa/tests/) ----
   qa-full:
     name: qa-full
     needs: [plan]
@@ -223,13 +223,13 @@ jobs:
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
-      - name: Build & verify rustsale-wa-worker + run rul-core/wa/tests/
+      - name: Build & verify rsale-wa-worker + run rul-core/wa/tests/
         run: |
           set -euo pipefail
           bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
           test -x "$bin"
-          if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
-          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+          if ldd "$bin" | grep "not found"; then echo "rsale-wa-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-wa-worker links GUI libs" >&2; exit 1; fi
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           coproc WA { "$bin" --data-dir "$d"; }
@@ -245,7 +245,7 @@ jobs:
             esac
           done
           echo "wa-worker info: $info_reply"
-          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-wa-worker\"*) ;; *) exit 1 ;; esac
           wa_in="${WA[1]}"; exec {wa_in}>&-
           wait "$WA_PID"
           daemon_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-daemon.sh "$RUNNER_TEMP/daemon" | tail -n 1)"

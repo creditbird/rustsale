@@ -2,7 +2,7 @@
 # `rustsale-cli restore --input <file> [--db <path>] [--dry-run] [--json]`.
 # Thin pure-Rul front end for the streaming importer/exporter rul-core/util/backup_restore.rul (module `bk`): parses the flags
 # with cli_http::flag/has_flag, copies the paths into bk.io (input at 0, output at 4096, db at 8192), falls back to
-# bk::cli_db ($RUSTSALE_DATA_DIR | $XDG_DATA_HOME/rustsale-v4 | $HOME/.local/share/rustsale-v4 + /rustsale.db),
+# bk::cli_db ($RSALE_DATA_DIR | $RUSTSALE_DATA_DIR | $XDG_DATA_HOME/rsale | $HOME/.local/share/rsale + /rustsale.db),
 # runs bk::backup_create / bk::restore and prints the result JSON (--json) or a human summary on stdout.
 # Errors go to stderr as a fixed message (never message content, phone numbers or secrets).
 # Exit codes: 0 ok, 1 runtime/database error, 2 usage error.

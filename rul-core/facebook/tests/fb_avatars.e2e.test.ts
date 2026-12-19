@@ -113,7 +113,7 @@ async function runPoller(
   return { exitCode, stdout, stderr };
 }
 
-describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
+describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fbav-e2e-"));
     const res = Bun.spawnSync(["bash", BUILD_SCRIPT, join(tmpRoot, "bin")], {

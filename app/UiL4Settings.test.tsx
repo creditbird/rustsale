@@ -182,7 +182,7 @@ test("the core bridge draws a WhatsApp QR code as a PNG image", async () => {
 
 // The core serialises the three WhatsApp login events in camelCase (`WhatsAppQrCodePayload`, `WhatsAppLoginSuccessPayload`,
 // `WhatsAppLoginErrorPayload` in `crates/rustsale-core/src/conversation/whatsapp/login.rs`, `#[serde(rename_all = "camelCase")]`);
-// `rustsale-wa-worker` forwards them unchanged. These tests feed the exact wire shape (#332).
+// `rsale-wa-worker` forwards them unchanged. These tests feed the exact wire shape (#332).
 const WA_QR = "2@qr-wire-content";
 const WA_STATUS = "Mở WhatsApp → Thiết bị liên kết";
 

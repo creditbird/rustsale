@@ -5,7 +5,7 @@
  *   (2) group send: w:g2 members + usync, SKDM pairwise (pkmsg) + skmsg verified with an independent SenderKey decryptor; SKDM not repeated
  *   (3) N2 retry receipt: count grows 1,2,3.. per message id (stops after 5); from count 2 on it carries <keys> (type, identity, key, skey, device-identity)
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker bun test rul-core/wa/tests/wa_rs469.test.ts
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker bun test rul-core/wa/tests/wa_rs469.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -33,7 +33,7 @@ let waWorkerBin: string | null = null;
 beforeAll(() => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs465-wa-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_live_lid_rs465] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_live_lid_rs465] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
 }, 600_000);
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });

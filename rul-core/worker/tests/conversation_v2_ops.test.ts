@@ -1,5 +1,5 @@
 /**
- * RS-V4 #426 (RSale 0.1.0-21) — Track 2 Real Binary E2E Test Suite (`rustsale-rul-worker`).
+ * RS-V4 #426 (RSale 0.1.0-21) — Track 2 Real Binary E2E Test Suite (`rsale-rul-worker`).
  *
  * Tests against the real compiled ELF binary built by `scripts/v4/build-rul-worker.sh` using ONLY temp SQLite
  * databases under /tmp (never touches any real user database):

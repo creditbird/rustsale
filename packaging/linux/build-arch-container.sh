@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds rustsale-v4-<version>-<pkgrel>-x86_64.pkg.tar.zst (Arch/CachyOS) inside an archlinux container with makepkg, so the
+# Builds rsale-<version>-<pkgrel>-x86_64.pkg.tar.zst (Arch/CachyOS) inside an archlinux container with makepkg, so the
 # runner links Arch's own glibc/OpenSSL/GTK4/WebKitGTK and pacman gets matching dependencies.
 # Usage: build-arch-container.sh [out-dir]      (default out-dir: <repo>/dist/linux-archlinux)
 # Same inputs as build-deb-container.sh: a host `nsh` (NSH_HOME), VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, optional RUSTSALE_WORKER.
@@ -28,9 +28,9 @@ cp -a "$NSH_HOME" "$WORK/nsh"
 mkdir -p "$WORK/worker" "$WORK/p3" "$WORK/sidecar"
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }
-  install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rustsale-rul-worker"
+  install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rsale-rul-worker"
 fi
-# Phase 3/4 pure-Rul binaries (RS-V4 #348/#380/#385): daemon, mcp, cli, pollers, workers, and rustsale-wa-worker.
+# Phase 3/4 pure-Rul binaries (RS-V4 #348/#380/#385): daemon, mcp, cli, pollers, workers, and rsale-wa-worker.
 stage_p3_rul_binaries "$WORK/p3"
 RUSTSALE_GIT_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 "$HERE/build-sidecar.sh" "$WORK/sidecar"
@@ -44,8 +44,8 @@ VERSION="${PKG_VERSION:-$(app_version)}"
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
-    if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
-    for p3bin in rustsale-daemon rsale-mcp rsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-zalo-worker rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker rustsale-wa-worker; do
+    if [ -f /worker/rsale-rul-worker ]; then install -m 0755 /worker/rsale-rul-worker "$APP_DIR/rsale-rul-worker"; fi
+    for p3bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-wa-worker; do
       if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
     done
     mkdir -p /home/builder/pkg

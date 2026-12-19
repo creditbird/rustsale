@@ -85,7 +85,7 @@ function rig(modes: FakeMode[], extra: Record<string, unknown> = {}) {
   let n = 0;
   const sup = new EngineSupervisor({
     dataDir: "/data/rs",
-    command: "/opt/x/rustsale-wa-worker",
+    command: "/opt/x/rsale-wa-worker",
     timers: clock,
     onEvent: (e) => events.push(e),
     onLine: (l) => lines.push(l),
@@ -114,7 +114,7 @@ function rig(modes: FakeMode[], extra: Record<string, unknown> = {}) {
 test("start passes --data-dir and becomes running after the first pong", () => {
   const r = rig(["ok"]);
   r.sup.start();
-  expect(r.spawned[0]?.command).toBe("/opt/x/rustsale-wa-worker");
+  expect(r.spawned[0]?.command).toBe("/opt/x/rsale-wa-worker");
   expect(JSON.stringify(r.spawned[0]?.args)).toBe('["--data-dir","/data/rs"]');
   expect(r.sup.state).toBe("running");
   expect(r.events.some((e) => e.type === "ready")).toBe(true);
@@ -198,7 +198,7 @@ test("a missing engine file is dead at once, with the path in the reason", () =>
   r.sup.start();
   expect(r.sup.state).toBe("dead");
   const dead = r.events.find((e) => e.type === "dead");
-  expect(dead !== undefined && dead.type === "dead" && dead.reason.includes("/opt/x/rustsale-wa-worker")).toBe(true);
+  expect(dead !== undefined && dead.type === "dead" && dead.reason.includes("/opt/x/rsale-wa-worker")).toBe(true);
   expect(r.spawned.length).toBe(1);
 });
 
@@ -258,7 +258,7 @@ test("command resolution: packaged path on linux, absolute only, never PATH", ()
   expect(resolveEngineCommand("/x/y", "linux")).toBe("/x/y");
   let bare = "";
   try {
-    resolveEngineCommand("rustsale-wa-worker", "linux");
+    resolveEngineCommand("rsale-wa-worker", "linux");
   } catch (err) {
     bare = (err as EngineError).code;
   }

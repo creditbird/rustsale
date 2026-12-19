@@ -1,8 +1,8 @@
 # Khu 5 (`Hội thoại` — `ConversationScreen` + 12 Modals/Subcomponents) — Molecular Inventory Matrix (RS #335)
 
 - **Headless NSH UI & `routeAll = false` Suite:** `app/MolArea5Conversation.test.tsx` + `app/harness/MolArea5App.tsx` (`nsh check && RUSTSALE_DEMO=1 nsh test MolArea5Conversation.test.tsx` — **8/8 tests PASS**).
-- **Real-Binary Sandboxed Suite (`routeAll = false`):** `e2e/molecular/MolArea5Real.spec.ts` + `e2e/molecular/area5Harness.ts` (`bun test e2e/molecular/MolArea5Real.spec.ts` — **6/6 tests, 119 assertions PASS** against `/opt/rustsale-v4/rustsale-rul-worker` + `/opt/rustsale-v4/rustsale-engine --secret-store file --secrets-dir /tmp/rs-mol-alice-*/secrets --data-dir /tmp/rs-mol-alice-*`).
-- **Isolation Proof:** Zero access to `~/.local/share/rustsale-v4`, `~/.config/autostart`, or OS D-Bus keyring (`license.status` returns `user: null, verified: false`; `mtime` of real data dir unchanged).
+- **Real-Binary Sandboxed Suite (`routeAll = false`):** `e2e/molecular/MolArea5Real.spec.ts` + `e2e/molecular/area5Harness.ts` (`bun test e2e/molecular/MolArea5Real.spec.ts` — **6/6 tests, 119 assertions PASS** against `/opt/rsale/rsale-rul-worker` + `/opt/rsale/rsale-engine --secret-store file --secrets-dir /tmp/rs-mol-alice-*/secrets --data-dir /tmp/rs-mol-alice-*`).
+- **Isolation Proof:** Zero access to `~/.local/share/rsale`, `~/.config/autostart`, or OS D-Bus keyring (`license.status` returns `user: null, verified: false`; `mtime` of real data dir unchanged).
 
 ## 1. Molecular Coverage Matrix (Menu → Screen / Modal → UI Molecule → Wire Command → Status)
 
@@ -37,9 +37,9 @@
 
 1. **`A5-1` [High — Rul Worker / Reactions Disappear]:**
    - **Location:** `rul-core/src/db.rls:22899, 23189, 23642` + `app/screens/ConversationScreen.tsx:591-602, 942`.
-   - **Root Cause:** `conversations.timeline`, `conversationActions.contactTimeline`, and `conversationActions.identityTimeline` in `rul-core` still implement the `#172 PR 1 subset` (`without reactions/actions`) and omit `reactions` from every returned message item. Additionally, when `ConversationNetwork.setReaction` runs on `rustsale-engine`, `rustsale-core` emits `conversation-invalidated` (`reason: "reaction"`), triggering `refreshTimeline(c)` (`ConversationScreen.tsx:942`) which reloads from the Rul worker and immediately wipes out the reaction pill.
+   - **Root Cause:** `conversations.timeline`, `conversationActions.contactTimeline`, and `conversationActions.identityTimeline` in `rul-core` still implement the `#172 PR 1 subset` (`without reactions/actions`) and omit `reactions` from every returned message item. Additionally, when `ConversationNetwork.setReaction` runs on `rsale-engine`, `rustsale-core` emits `conversation-invalidated` (`reason: "reaction"`), triggering `refreshTimeline(c)` (`ConversationScreen.tsx:942`) which reloads from the Rul worker and immediately wipes out the reaction pill.
 2. **`A5-2` [High — Media Spool / Picked Filename Lost]:**
-   - **Location:** `app/stores/mediaSpool.ts:174-186, 202, 226` + `crates/rustsale-engine/src/media_spool/mod.rs:47, 259-265`.
+   - **Location:** `app/stores/mediaSpool.ts:174-186, 202, 226` + `crates/rsale-engine/src/media_spool/mod.rs:47, 259-265`.
    - **Root Cause:** `pickAndStageAttachments` writes picked bytes to `<dataDir>/attachment-spool/<uuid>.<ext>` and calls `conversationNetwork.stageAttachmentPaths { conversationId, paths }` without passing original filenames or restoring `item.name`. Original filenames (`"bao-gia-khach.png"`) become `"<uuid>.png"` across composer preview, timeline `FileAttachmentCard`, and `saveAttachmentAs` exports.
 3. **`A5-3` [High — Error UX / `-300..-327` Collapse to Generic Message]:**
    - **Location:** `app/stores/core.ts:127-148` (`MESSAGE_FOR_CODE`, `failure()`), `app/screens/ConversationScreen.tsx:73-77, 841, 901` (`SEND_SAYS`), `app/screens/NewChatDialog.tsx:63`, `app/components/conversation/ForwardConversationDialog.tsx:100`, `app/components/conversation/DeleteConversationModal.tsx:110`, `app/components/conversation/QuickTemplatesPanel.tsx:213`.
@@ -49,13 +49,13 @@
    - **Root Cause:** `NewChatDialog` mounts eagerly with `ConversationScreen` and calls `void load()` (`Conversations.directChatAccounts()`) without `await startCore()` and without reloading when `props.open` turns `true`. When `ConversationScreen` mounts before `connectWorker()` finishes probing, `NewChatDialog` hits `"Conversations.directChatAccounts: no core wired"`, pops up an unsolicited startup error toast (`"Dịch vụ tạm thời chưa sẵn sàng"`), and remains stuck on `<ErrorState>` until `"Thử lại"` is pressed.
 5. **`A5-5` [Medium — Missing `@mention` Composer & Bubble Highlight UI]:**
    - **Location:** `app/components/conversation/ComposerBox.tsx:133-151`, `app/screens/ConversationScreen.tsx:874-877`, `app/components/conversation/MessageBubble.tsx:365-369`.
-   - **Root Cause:** Backend (`rustsale-core` & `crates/rustsale-engine/src/outbox_ops/mod.rs:130-134` & `engineBridge.ts:180-182`) supports `mentions` on text parts and `-325..-327` validation, but TSX has no `@mention` group member autocomplete in `ComposerBox`, never populates `mentions` in `sendBatch`, and never highlights mention ranges in `MessageBubble`.
+   - **Root Cause:** Backend (`rustsale-core` & `crates/rsale-engine/src/outbox_ops/mod.rs:130-134` & `engineBridge.ts:180-182`) supports `mentions` on text parts and `-325..-327` validation, but TSX has no `@mention` group member autocomplete in `ComposerBox`, never populates `mentions` in `sendBatch`, and never highlights mention ranges in `MessageBubble`.
 6. **`A5-6` [Medium — Transient SQLite Lock Misclassified as `invalid_request`]:**
-   - **Location:** `crates/rustsale-engine/src/outbox_ops/errors.rs:105-140` (`from_core_text`) + `app/stores/coreError.ts:25-35` (`asCoreError`).
+   - **Location:** `crates/rsale-engine/src/outbox_ops/errors.rs:105-140` (`from_core_text`) + `app/stores/coreError.ts:25-35` (`asCoreError`).
    - **Root Cause:** `from_core_text` has no `"locked"` / `"busy"` arm and falls through to `-311` (`InvalidRequest`), so any transient SQLite lock surfaces in TSX as `"Dữ liệu chưa hợp lệ. Kiểm tra lại thông tin đã nhập."` (`action: "fix"`, hiding the retry button) instead of `"unavailable"` (`action: "retry"`).
 7. **`A5-7` [Low — Unknown Contact Phone Prefill Empty in `LeadLinkDialogs`]:**
    - **Location:** `rul-core/src/db.rls` (`conversations.inboxTop` / `conversations.inboxPage` unknown-contact rows) + `app/stores/conversationAdv.ts:633-636` (`resolveInitialPhone`) + `app/components/conversation/LeadLinkDialogs.tsx:134`.
-   - **Root Cause:** Real `rustsale-rul-worker` returns `participants: []` for `kind: "unknown"` (`identity:N`) rows, and `resolveInitialPhone` does not fall back to phone-like `item.title`, leaving `create-lead-phone` blank.
+   - **Root Cause:** Real `rsale-rul-worker` returns `participants: []` for `kind: "unknown"` (`identity:N`) rows, and `resolveInitialPhone` does not fall back to phone-like `item.title`, leaving `create-lead-phone` blank.
 8. **`A5-8` [Low — Event `snake_case` Fallback & Manual Thread Unread/Pin Controls]:**
    - **Location:** `app/screens/ConversationScreen.tsx:921-924, 990-1008`.
-   - **Root Cause:** `conversationOf` only checks `camelCase` `conversationId` (live `rustsale-engine` emits `camelCase`, so live events work, but `snake_case` `conversation_id` payloads are dropped unlike `shellDesktop.ts`). Also inbox rows only auto-mark-read on open (`Conversations.markRead`) and have message-level pin/unpin, with no manual "mark thread unread" or "pin thread in inbox" button.
+   - **Root Cause:** `conversationOf` only checks `camelCase` `conversationId` (live `rsale-engine` emits `camelCase`, so live events work, but `snake_case` `conversation_id` payloads are dropped unlike `shellDesktop.ts`). Also inbox rows only auto-mark-read on open (`Conversations.markRead`) and have message-level pin/unpin, with no manual "mark thread unread" or "pin thread in inbox" button.

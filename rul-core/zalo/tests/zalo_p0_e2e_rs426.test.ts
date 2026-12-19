@@ -1,7 +1,7 @@
 /**
  * RS #426 (RSale 0.1.0-21) — Track 1 Real 2-End Binary E2E Test Suite.
  *
- * Exercises BOTH real compiled pure-Rul ELF64 binaries (`rustsale-zalo-worker` + `rustsale-rul-worker`)
+ * Exercises BOTH real compiled pure-Rul ELF64 binaries (`rsale-zalo-worker` + `rsale-rul-worker`)
  * against a genuine double-wrapped AES Zalo server (`outer {"error_code":0,"data":"<AES(inner)>"}`
  * with `inner={"error_code":0,"error_message":"Successful.","data":{...}}`) and SEPARATE loopback
  * hosts for `reaction` (#17) and `alias` (#18).
@@ -253,7 +253,7 @@ beforeAll(async () => {
   } else {
     const b1 = Bun.spawnSync({ cmd: ["bash", ZALO_BUILD_SCRIPT, join(buildDir, "zalo")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (b1.exitCode !== 0) throw new Error(`zalo build failed: ${b1.stdout.toString()}\n${b1.stderr.toString()}`);
-    zaloBin = join(buildDir, "zalo", "rustsale-zalo-worker");
+    zaloBin = join(buildDir, "zalo", "rsale-zalo-worker");
   }
   const preRul = process.env.RS426_RUL_WORKER_BIN;
   if (preRul && existsSync(preRul)) {
@@ -261,7 +261,7 @@ beforeAll(async () => {
   } else {
     const b2 = Bun.spawnSync({ cmd: ["bash", RUL_BUILD_SCRIPT, join(buildDir, "worker")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (b2.exitCode !== 0) throw new Error(`worker build failed: ${b2.stdout.toString()}\n${b2.stderr.toString()}`);
-    rulBin = join(buildDir, "worker", "rustsale-rul-worker");
+    rulBin = join(buildDir, "worker", "rsale-rul-worker");
   }
   expect(existsSync(zaloBin)).toBe(true);
   expect(existsSync(rulBin)).toBe(true);
@@ -284,7 +284,7 @@ async function decodeRequestParams(req: Request, url: URL): Promise<any> {
 }
 
 describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", () => {
-  test("1. Full E2E: double-wrapped AES, auto-backfill with old checkpoints, service #17 reactions (7 emojis), outbound dedup + phone self-listen, call/sticker, WS receipts & sweep, 2-end rustsale-rul-worker readback", async () => {
+  test("1. Full E2E: double-wrapped AES, auto-backfill with old checkpoints, service #17 reactions (7 emojis), outbound dedup + phone self-listen, call/sticker, WS receipts & sweep, 2-end rsale-rul-worker readback", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "rs426-e2e-full-"));
     chmodSync(dataDir, 0o700);
     const dbPath = join(dataDir, "rustsale.db");
@@ -947,7 +947,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
       );
       expect((rdb.query("SELECT status FROM messages WHERE id=?1").get(g1Msgs[1].id) as any).status).toBe("read");
 
-      // ---- Verify 2nd End: Real `rustsale-rul-worker` inboxTop + timeline ----
+      // ---- Verify 2nd End: Real `rsale-rul-worker` inboxTop + timeline ----
       const reader = await readerFor(rulBin, dbPath);
       try {
         const inbox = await reader.top(100);
@@ -986,7 +986,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
         const idxPhone = dItems.findIndex((m: any) => m.id === phoneRow.id);
         expect(idxOld).toBeLessThan(idxDesk);
         expect(idxDesk).toBeLessThan(idxPhone);
-        // Sticker messages carry stickerId + cateId through rustsale-rul-worker!
+        // Sticker messages carry stickerId + cateId through rsale-rul-worker!
         const stk2 = dItems.find((m: any) => m.providerMessageId === "900302" || m.content?.stickerId === 44102);
         expect(stk2?.contentType).toBe("sticker");
         expect(stk2?.content).toMatchObject({ stickerId: 44102, cateId: 89 });

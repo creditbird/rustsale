@@ -1,8 +1,8 @@
 /**
- * RS-V4 #370 (M4-UI): lifecycle supervisor for the pure-Rul `rustsale-zalo-worker` sidecar.
+ * RS-V4 #370 (M4-UI): lifecycle supervisor for the pure-Rul `rsale-zalo-worker` sidecar.
  *
  * Mirrors `app/engine/supervisor.ts` with zero Rust dependency:
- * - starts `/opt/rustsale-v4/rustsale-zalo-worker --data-dir <dataDir>` as a single persistent child process;
+ * - starts `/opt/rsale/rsale-zalo-worker --data-dir <dataDir>` as a single persistent child process;
  * - readiness = first `ping` -> `pong` within `startupTimeoutMs`;
  * - health ping after `pingIntervalMs` of stdout silence (any stdout line resets liveness);
  * - exponential backoff restart up to `maxRestarts` (fatal exit codes 75/64/78 transition straight to `dead`);
@@ -33,7 +33,7 @@ export type ZaloWorkerEvent =
 export interface ZaloWorkerSupervisorOptions {
   /** The app data dir (`process.dataDir`). Passed as `--data-dir`. Must be absolute and free of control chars. */
   dataDir: string;
-  /** Absolute path override (tests, dev builds); default is `/opt/rustsale-v4/rustsale-zalo-worker`. */
+  /** Absolute path override (tests, dev builds); default is `/opt/rsale/rsale-zalo-worker`. */
   command?: string;
   platform?: string;
   spawn?: ZaloWorkerSpawn;

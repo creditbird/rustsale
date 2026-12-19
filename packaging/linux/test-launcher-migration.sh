@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# RS #484: tests the data-directory migration of rsale-launcher.sh on fake HOMEs in a mktemp dir (never the real data).
+# Cases: success, target already exists, rename fails, old RSale still running, retry after running, explicit data dir.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+T="$(mktemp -d)"
+stop_holder() { [[ -n "${HOLD_PID:-}" ]] || return 0; pkill -P "$HOLD_PID" 2>/dev/null || true; kill "$HOLD_PID" 2>/dev/null || true; wait "$HOLD_PID" 2>/dev/null || true; HOLD_PID=; }
+trap 'stop_holder; rm -rf "$T"' EXIT
+fail=0
+ok() { echo "PASS: $*"; }
+bad() { echo "FAIL: $*" >&2; fail=1; }
+
+# A launcher whose runner is a stub that prints a marker, so exec works without the GUI.
+printf '#!/bin/sh\necho RAN "$@"\n' > "$T/runner"; chmod +x "$T/runner"
+sed "s#@RUNNER@#$T/runner#" "$HERE/rsale-launcher.sh" > "$T/rsale"; chmod +x "$T/rsale"
+
+mkhome() { # $1 name; makes $T/$1/.local/share/rustsale-v4 with a fake DB and WA session
+  local d="$T/$1/.local/share/rustsale-v4"
+  mkdir -p "$d/whatsapp-sessions/acc1" "$d/zalo"
+  echo "db-$1" > "$d/rustsale.db"; echo "wa-$1" > "$d/whatsapp-sessions/acc1/creds.json"; echo "z-$1" > "$d/zalo/session.json"
+  echo "$T/$1"
+}
+run() { env -i PATH="$PATH" HOME="$1" "${@:2}" "$T/rsale" --smoke; }
+
+# 1. success: whole dir renamed, old name becomes a symlink, data identical, log written.
+H="$(mkhome ok)"; D="$H/.local/share"
+inode_before="$(stat -c %i "$D/rustsale-v4")"
+[[ "$(run "$H")" == "RAN --smoke" ]] || bad "1 runner not executed"
+[[ -d "$D/rsale" && ! -L "$D/rsale" ]] && [[ "$(stat -c %i "$D/rsale")" == "$inode_before" ]] && ok "1 renamed in place (same inode, atomic)" || bad "1 not renamed in place"
+[[ -L "$D/rustsale-v4" && "$(readlink "$D/rustsale-v4")" == "rsale" ]] && ok "1 rustsale-v4 -> rsale symlink" || bad "1 no back-link"
+[[ "$(cat "$D/rsale/rustsale.db")" == db-ok && "$(cat "$D/rsale/whatsapp-sessions/acc1/creds.json")" == wa-ok && "$(cat "$D/rsale/zalo/session.json")" == z-ok ]] && ok "1 DB + WA + Zalo files intact" || bad "1 data differs"
+grep -q 'migrated' "$D/rsale-migration.log" && ok "1 log written" || bad "1 no log"
+run "$H" >/dev/null; [[ "$(cat "$D/rsale/rustsale.db")" == db-ok ]] && ok "1 second launch is a no-op" || bad "1 second launch"
+
+# 2. target exists: nothing touched, old dir kept, no data lost.
+H="$(mkhome exists)"; D="$H/.local/share"; mkdir -p "$D/rsale"; echo keep > "$D/rsale/marker"
+run "$H" >/dev/null
+[[ "$(cat "$D/rsale/marker")" == keep && ! -L "$D/rustsale-v4" && "$(cat "$D/rustsale-v4/rustsale.db")" == db-exists && ! -e "$D/rsale/rustsale.db" ]] && ok "2 target exists: both dirs untouched" || bad "2 target-exists handling"
+grep -q 'skip' "$D/rsale-migration.log" && ok "2 log says skip" || bad "2 no skip log"
+
+# 3. rename fails: old dir stays, rsale -> rustsale-v4 so the app keeps the old data.
+H="$(mkhome fail)"; D="$H/.local/share"
+[[ "$(run "$H" RSALE_MIGRATE_MV=/bin/false)" == "RAN --smoke" ]] || bad "3 runner not executed"
+[[ -d "$D/rustsale-v4" && ! -L "$D/rustsale-v4" && "$(cat "$D/rustsale-v4/rustsale.db")" == db-fail ]] && ok "3 old data in place" || bad "3 old data moved"
+[[ -L "$D/rsale" && "$(readlink "$D/rsale")" == "rustsale-v4" && "$(cat "$D/rsale/rustsale.db")" == db-fail ]] && ok "3 rsale -> rustsale-v4 serves old data" || bad "3 fallback link"
+grep -q 'rename failed' "$D/rsale-migration.log" && ok "3 log says rename failed" || bad "3 no failure log"
+run "$H" >/dev/null   # retry with a working mv upgrades the link to a real rename
+[[ -d "$D/rsale" && ! -L "$D/rsale" && -L "$D/rustsale-v4" && "$(cat "$D/rsale/rustsale.db")" == db-fail ]] && ok "3 next launch completes the move" || bad "3 retry"
+
+# 4. old RSale still running (lock held): no move; link only; later launch moves.
+H="$(mkhome busy)"; D="$H/.local/share"; : > "$D/rustsale-v4/engine.lock"
+flock "$D/rustsale-v4/engine.lock" sleep 60 & HOLD_PID=$!; sleep 0.3
+run "$H" >/dev/null
+[[ -d "$D/rustsale-v4" && ! -L "$D/rustsale-v4" && -L "$D/rsale" ]] && ok "4 running old instance: not moved, link only" || bad "4 moved under a running instance"
+stop_holder
+run "$H" >/dev/null
+[[ -d "$D/rsale" && ! -L "$D/rsale" && -L "$D/rustsale-v4" && "$(cat "$D/rsale/rustsale.db")" == db-busy ]] && ok "4 moved once the old instance is gone" || bad "4 retry after stop"
+
+# 5. explicit data dir: never migrates.
+H="$(mkhome explicit)"; D="$H/.local/share"
+run "$H" RSALE_DATA_DIR="$T/elsewhere" >/dev/null
+[[ -d "$D/rustsale-v4" && ! -L "$D/rustsale-v4" && ! -e "$D/rsale" ]] && ok "5 RSALE_DATA_DIR set: untouched" || bad "5 explicit dir"
+
+# 6. fresh install (no old dir): nothing created.
+H="$T/fresh"; mkdir -p "$H/.local/share"; run "$H" >/dev/null
+[[ ! -e "$H/.local/share/rsale" && ! -e "$H/.local/share/rustsale-v4" ]] && ok "6 fresh install: no dirs created by the launcher" || bad "6 fresh"
+
+exit "$fail"

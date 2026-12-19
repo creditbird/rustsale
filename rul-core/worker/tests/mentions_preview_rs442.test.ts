@@ -1,5 +1,5 @@
 /**
- * RS #442 (Track A, core worker): the real `rustsale-rul-worker` (built by `scripts/v4/build-rul-worker.sh` into a temp dir) against a temp
+ * RS #442 (Track A, core worker): the real `rsale-rul-worker` (built by `scripts/v4/build-rul-worker.sh` into a temp dir) against a temp
  * SQLite file (never a user DB), for the 4 channels zalo / whatsapp / messenger / email:
  *   (1) `conversations.timeline`, `conversationActions.contactTimeline`, `conversationActions.identityTimeline` return `mentions` from
  *       `message_mentions` (new rows) AND from `messages.content_json.mentions` (old rows, written before #442), never both for one message;
@@ -7,7 +7,7 @@
  *   (2) `conversations.inboxPage` never shows an empty preview for a media / recalled / call message (4 channels x lead / identity /
  *       group rows), real text is kept untouched
  *
- *   RS442_RUL_WORKER_BIN=/path/rustsale-rul-worker bun test rul-core/worker/tests/mentions_preview_rs442.test.ts
+ *   RS442_RUL_WORKER_BIN=/path/rsale-rul-worker bun test rul-core/worker/tests/mentions_preview_rs442.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";

@@ -3,7 +3,7 @@
 #  1. normal end: `nsh test Lifecycle.test.ts` finishes -> the worker pid is gone;
 #  2. crash: the app (nsh test and its dev host) is SIGKILLed while the worker runs (../hold/
 #     Hold.test.ts keeps the app open) -> the worker sees EOF on stdin and exits.
-# Needs rustsale-rul-worker on PATH (see test.sh).
+# Needs rsale-rul-worker on PATH (see test.sh).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 gone() { for _ in $(seq 50); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }

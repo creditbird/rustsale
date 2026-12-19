@@ -1,4 +1,4 @@
-// RS-V4 #166: the pool against the real `rustsale-rul-worker`. Needs a host with `process`:
+// RS-V4 #166: the pool against the real `rsale-rul-worker`. Needs a host with `process`:
 //   ./test.sh   (builds the worker and starts it by its absolute path: workerPath.ts and nsh.json name it; no PATH lookup, #241)
 // Headless runs cannot spawn; there the test logs SKIP and passes.
 import { expect, open, test } from "nsh/test";

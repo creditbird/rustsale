@@ -9,13 +9,13 @@
  * Execution modes:
  *   1. Real-binary full-stack E2E (`nsh test --target tui MolArea1And3And4And13And14Crm.test.tsx`):
  *      Opens the real `./App.tsx` (`routeAll = false`, `enableWorker()`, ZERO fake DB mocks) against the
- *      real `/opt/rustsale-v4/rustsale-rul-worker` + `/opt/rustsale-v4/rustsale-wa-worker` on NSH's isolated
- *      temp dataDir (never touching `~/.local/share/rustsale-v4`). Drives every UI molecule across all
- *      5 areas, including real CSV export and real CSV + 2-sheet XLSX import through `rustsale-wa-worker`.
+ *      real `/opt/rsale/rsale-rul-worker` + `/opt/rsale/rsale-wa-worker` on NSH's isolated
+ *      temp dataDir (never touching `~/.local/share/rsale`). Drives every UI molecule across all
+ *      5 areas, including real CSV export and real CSV + 2-sheet XLSX import through `rsale-wa-worker`.
  *   2. Headless CI mode (`nsh test MolArea1And3And4And13And14Crm.test.tsx`):
  *      Runs all `routeAll = false` wire-contract assertions, bug regression locks, and headless UI
  *      molecular tests; skips only the live-binary spawn blocks where the headless runner has no desktop
- *      `process.spawn` or `/opt/rustsale-v4` is not installed.
+ *      `process.spawn` or `/opt/rsale` is not installed.
  */
 import { expect, open, test } from "nsh/test";
 import { backendFor, resetRoute, setRouteAllForTests, viaPort } from "./stores/coreRoute";
@@ -218,9 +218,9 @@ function buildTwoSheetXlsx(): Uint8Array {
 
 /**
  * Opens the real `./App.tsx` (`routeAll = false`, `enableWorker()`, ZERO fake DB mocks).
- * Returns `{ app, live: true }` when the real `/opt/rustsale-v4/rustsale-rul-worker` started (e.g. `nsh test --target tui`;
- * `rustsale-wa-worker` is started lazily and no live test here needs it), or `{ app, live: false }` when the
- * headless test runner cannot spawn desktop binaries (CI without `/opt/rustsale-v4`): the live tests then skip, never fail.
+ * Returns `{ app, live: true }` when the real `/opt/rsale/rsale-rul-worker` started (e.g. `nsh test --target tui`;
+ * `rsale-wa-worker` is started lazily and no live test here needs it), or `{ app, live: false }` when the
+ * headless test runner cannot spawn desktop binaries (CI without `/opt/rsale`): the live tests then skip, never fail.
  */
 async function openRealApp(): Promise<{ app: App; live: boolean }> {
   const app = await open("./App.tsx", { width: 1600, height: 1000 });
@@ -234,7 +234,7 @@ async function openRealApp(): Promise<{ app: App; live: boolean }> {
   const live = !has(app, "Chưa tải được danh sách khách") && (has(app, "0 / 0 khách") || has(app, "Không có khách phù hợp"));
   if (!live) return { app, live: false };
 
-  // Wait for background `runStartupLicenseGate()` against real rustsale-wa-worker to finish settling.
+  // Wait for background `runStartupLicenseGate()` against real rsale-wa-worker to finish settling.
   await app.waitUntil(
     () => has(app, "Đã kích hoạt") || (has(app, "HWID & Bản quyền") && !app.shows("id:license-modal")),
     { timeout: 10_000 },
@@ -789,7 +789,7 @@ test("headless regression BUG-6 (LeadDetail): lead-send-zalo reads camelCase Zal
           last_activity: null,
           zalo_uid: null,
         }),
-        // Exact pure-camelCase payload returned by real `/opt/rustsale-v4/rustsale-rul-worker` `zalo.accounts`
+        // Exact pure-camelCase payload returned by real `/opt/rsale/rsale-rul-worker` `zalo.accounts`
         // (zero snake_case `account_key` / `display_name` / `auth_status` keys).
         "Zalo.accounts": () => [
           {
@@ -879,14 +879,14 @@ test("headless regression BUG-6 (LeadDetail): lead-send-zalo reads camelCase Zal
 
 // ===========================================================================
 // SECTION 3: 100% REAL BINARY MOLECULAR E2E (routeAll=false, ZERO MOCKS)
-// Runs full stack through real `/opt/rustsale-v4/rustsale-rul-worker` &
-// `/opt/rustsale-v4/rustsale-wa-worker` under `nsh test --target tui`.
+// Runs full stack through real `/opt/rsale/rsale-rul-worker` &
+// `/opt/rsale/rsale-wa-worker` under `nsh test --target tui`.
 // ===========================================================================
 
-test("real-binary E2E Area 3 (LeadsScreen + LeadDetail + CSV Export) on real rustsale-rul-worker", async () => {
+test("real-binary E2E Area 3 (LeadsScreen + LeadDetail + CSV Export) on real rsale-rul-worker", async () => {
   const { app, live } = await openRealApp();
   if (!live) {
-    console.log("SKIP: live-binary E2E requires --target tui with /opt/rustsale-v4 binaries");
+    console.log("SKIP: live-binary E2E requires --target tui with /opt/rsale binaries");
     return;
   }
 
@@ -1019,17 +1019,17 @@ test("real-binary E2E Area 3 (LeadsScreen + LeadDetail + CSV Export) on real rus
   await app.waitUntil(() => has(app, "Đã lưu 2 khách tại ") && has(app, "/exports/RSale_Leads_"), { timeout: 10_000 });
 }, 60_000);
 
-test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine readiness) on real rustsale-wa-worker + rustsale-rul-worker", async () => {
+test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine readiness) on real rsale-wa-worker + rsale-rul-worker", async () => {
   const { app, live } = await openRealApp();
   if (!live) {
-    console.log("SKIP: live-binary E2E requires --target tui with /opt/rustsale-v4 binaries");
+    console.log("SKIP: live-binary E2E requires --target tui with /opt/rsale binaries");
     return;
   }
 
   // Note: `app.onPick` is headless-only in NSH 0.8 (`Picker.pickFiles` has no GUI chooser in TUI).
-  // Here we verify the real-binary modal opens/renders/closes cleanly alongside live rustsale-wa-worker +
-  // rustsale-rul-worker; full CSV + 2-sheet XLSX picker flows run in the headless molecular test above,
-  // and live engine importLeads.* binary execution is verified directly against /opt/rustsale-v4/rustsale-wa-worker.
+  // Here we verify the real-binary modal opens/renders/closes cleanly alongside live rsale-wa-worker +
+  // rsale-rul-worker; full CSV + 2-sheet XLSX picker flows run in the headless molecular test above,
+  // and live engine importLeads.* binary execution is verified directly against /opt/rsale/rsale-wa-worker.
   await app.press("id:lead-import-open");
   await app.waitFor("id:import-pick", { timeout: 10_000 });
   expect(has(app, "Nhập khách từ tệp")).toBe(true);
@@ -1040,10 +1040,10 @@ test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine re
   await app.waitFor("id:import-pick", { state: "gone", timeout: 10_000 });
 }, 60_000);
 
-test("real-binary E2E Area 4 (CategoriesScreen) + Area 3 category filter & clearFilters (BUG-2, BUG-5) on real rustsale-rul-worker", async () => {
+test("real-binary E2E Area 4 (CategoriesScreen) + Area 3 category filter & clearFilters (BUG-2, BUG-5) on real rsale-rul-worker", async () => {
   const { app, live } = await openRealApp();
   if (!live) {
-    console.log("SKIP: live-binary E2E requires --target tui with /opt/rustsale-v4 binaries");
+    console.log("SKIP: live-binary E2E requires --target tui with /opt/rsale binaries");
     return;
   }
 
@@ -1117,10 +1117,10 @@ test("real-binary E2E Area 4 (CategoriesScreen) + Area 3 category filter & clear
   await app.waitUntil(() => has(app, "Chưa có danh mục"), { timeout: 10_000 });
 }, 60_000);
 
-test("real-binary E2E Area 13 (Pipeline) + Area 1 (Dashboard) + Area 14 (Contacts) full cross-screen flow on real rustsale-rul-worker", async () => {
+test("real-binary E2E Area 13 (Pipeline) + Area 1 (Dashboard) + Area 14 (Contacts) full cross-screen flow on real rsale-rul-worker", async () => {
   const { app, live } = await openRealApp();
   if (!live) {
-    console.log("SKIP: live-binary E2E requires --target tui with /opt/rustsale-v4 binaries");
+    console.log("SKIP: live-binary E2E requires --target tui with /opt/rsale binaries");
     return;
   }
 

@@ -1,4 +1,4 @@
-// RS #432 R3: `rustsale-fb-poller --once` prints `{"event":"conversation-invalidated",...}` NDJSON lines before its summary when
+// RS #432 R3: `rsale-fb-poller --once` prints `{"event":"conversation-invalidated",...}` NDJSON lines before its summary when
 // a reaction lands on an OLD Messenger message (nothing ingested). The runner must forward them so ConversationScreen refreshes.
 import { expect, test } from "nsh/test";
 import { parseInvalidationEvents, pollFacebookCommentsOnce, FB_POLLER_EVENT, type PollerRunOutput } from "./stores/facebookPoller";

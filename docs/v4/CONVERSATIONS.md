@@ -1,14 +1,14 @@
 # Conversations Normalizer & Helpers (Pure Rul)
 
-Status: **implemented** inside [`rul-core/src/rustsale_worker.rul`](../../rul-core/src/rustsale_worker.rul) (Compact `.rul`, `0` Rust).
+Status: **implemented** inside [`rul-core/src/rsale_worker.rul`](../../rul-core/src/rsale_worker.rul) (Compact `.rul`, `0` Rust).
 
-*(Historical note: the initial Phase 1 generator crate `rul-core/conversations/` and standalone `.rls` library were retired once all domain logic consolidated into hand-maintained Compact `.rul` inside `rustsale-rul-worker`.)*
+*(Historical note: the initial Phase 1 generator crate `rul-core/conversations/` and standalone `.rls` library were retired once all domain logic consolidated into hand-maintained Compact `.rul` inside `rsale-rul-worker`.)*
 
 ---
 
 ## 1. Supported Operations
 
-The conversation normalizer and utility routines run inside `rustsale-rul-worker` (`conv.normalize`, `conv.apply`, and pure phone/JID/channel helpers over NDJSON per [`WORKER_PROTOCOL.md`](WORKER_PROTOCOL.md)):
+The conversation normalizer and utility routines run inside `rsale-rul-worker` (`conv.normalize`, `conv.apply`, and pure phone/JID/channel helpers over NDJSON per [`WORKER_PROTOCOL.md`](WORKER_PROTOCOL.md)):
 
 | Area | Operation / Behavior |
 |---|---|

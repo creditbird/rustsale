@@ -1,6 +1,6 @@
 /**
- * RS-V4 #182 (P2-8) / RS #385 M4b: where the app finds the WhatsApp worker sidecar (`rustsale-wa-worker`, pure Rul; it
- * replaces the old Rust `rustsale-engine` and answers the same NDJSON ping/op wire). Same rule as the Rul worker
+ * RS-V4 #182 (P2-8) / RS #385 M4b: where the app finds the WhatsApp worker sidecar (`rsale-wa-worker`, pure Rul; it
+ * replaces the old Rust `rsale-engine` and answers the same NDJSON ping/op wire). Same rule as the Rul worker
  * (`app/worker/locate.ts`, #241): the worker ships in the package and is started by its absolute path, never looked up
  * in PATH. TSX never reads `process.env` (`check-env-reads.ts`), so `RUSTSALE_WA_WORKER_BIN` (and the legacy
  * `RUSTSALE_ENGINE_BIN`) are honoured by the daemon and the e2e harness, which hand the app an absolute `command`.
@@ -8,14 +8,14 @@
 import { isAbsolutePath } from "../worker/locate";
 
 /** The file name of the WhatsApp worker, as `nsh package` and the .deb install it. */
-export const ENGINE_FILE = "rustsale-wa-worker";
+export const ENGINE_FILE = "rsale-wa-worker";
 
 /**
  * Where the Linux package installs the WhatsApp worker: next to the runner in the install folder
  * (packaging/linux/common.sh). `capabilities.process.execute` in app/nsh.json lists exactly this path (NSH matches the
  * command string exactly).
  */
-export const ENGINE_PROGRAM = "/opt/rustsale-v4/rustsale-wa-worker";
+export const ENGINE_PROGRAM = "/opt/rsale/rsale-wa-worker";
 
 /** Why the worker cannot start. `retry: false` means starting again cannot help (a missing or unusable file). */
 export class EngineError extends Error {

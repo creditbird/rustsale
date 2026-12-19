@@ -13,7 +13,7 @@
  *   (5) size limit: the active file stays <= RUSTSALE_ZALO_LOG_MAX (clamped >= 4 KiB), the previous file is kept as zalo-worker.log.1.
  *
  * Runs on the real Rul binary (`scripts/v4/build-rul-zalo-worker.sh`) against a loopback mock Zalo and a throwaway DB under /tmp
- * (never the owner's real DB). RS474_ZALO_WORKER_BIN=/path/rustsale-zalo-worker tests an already built worker instead.
+ * (never the owner's real DB). RS474_ZALO_WORKER_BIN=/path/rsale-zalo-worker tests an already built worker instead.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -151,7 +151,7 @@ beforeAll(() => {
   }
   const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, join(rootDir, "bin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
   if (built.exitCode !== 0) throw new Error(`build failed: ${built.stdout.toString()}\n${built.stderr.toString()}`);
-  binPath = join(rootDir, "bin", "rustsale-zalo-worker");
+  binPath = join(rootDir, "bin", "rsale-zalo-worker");
   expect(existsSync(binPath)).toBe(true);
 });
 afterAll(() => {

@@ -145,7 +145,7 @@ async function runPoller(
   return { exitCode, stdout, stderr };
 }
 
-describe("rustsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
+describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fbms-e2e-"));
     const res = Bun.spawnSync(["bash", BUILD_SCRIPT], {

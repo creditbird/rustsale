@@ -1,13 +1,13 @@
 {
   "name": "RS v4 worker conformance",
   "id": "com.rustsale.v4.workerconformance",
-  "dataDir": "${homeDir}/.local/share/rustsale-v4/worker-conformance",
+  "dataDir": "${homeDir}/.local/share/rsale/worker-conformance",
   "version": "0.0.1",
   "build": 1,
   "capabilities": {
     "process": {
       "execute": [
-        "rustsale-rul-worker",
+        "rsale-rul-worker",
         "sqlite3"
       ]
     },

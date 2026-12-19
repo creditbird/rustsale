@@ -1,13 +1,13 @@
 /**
  * RS #424 (Phần 2 + 3): WhatsApp HistorySync hai đầu thật.
  *
- * `rustsale-wa-worker` (Rul thật) nhận một `ProtocolMessage{type=HISTORY_SYNC_NOTIFICATION}` qua Signal (stanza
+ * `rsale-wa-worker` (Rul thật) nhận một `ProtocolMessage{type=HISTORY_SYNC_NOTIFICATION}` qua Signal (stanza
  * `category="peer"` từ chính JID của tài khoản), tải blob mã hoá từ CDN loopback HTTPS (strict TLS), kiểm
  * sha256(enc) -> HKDF("WhatsApp History Keys") -> HMAC-SHA256 -> AES-256-CBC -> sha256(plain) -> zlib, rồi ingest
- * 1:1 + nhóm vào DB tạm trong /tmp. Sau đó `rustsale-rul-worker` (Rul thật) đọc `conversations.inboxTop` và
+ * 1:1 + nhóm vào DB tạm trong /tmp. Sau đó `rsale-rul-worker` (Rul thật) đọc `conversations.inboxTop` và
  * `conversations.timeline`. Mã hoá/nén dùng node:crypto + node:zlib thật (không mock crypto).
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker RS424_RUL_WORKER_BIN=/path/rustsale-rul-worker \
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker RS424_RUL_WORKER_BIN=/path/rsale-rul-worker \
  *     bun test rul-core/wa/tests/wa_history_sync_e2e.test.ts
  *
  * Không đụng DB thật của người dùng: toàn bộ dữ liệu ở /tmp và bị xoá sau test.
@@ -41,7 +41,7 @@ let rulBin = "";
 beforeAll(async () => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs424-wahist-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_history_sync_e2e] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_history_sync_e2e] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
   const pre = (process.env.RS424_RUL_WORKER_BIN ?? "").trim();
   if (pre) rulBin = pre;
   else if (waWorkerBin) rulBin = (await Bun.$`${RUL_BUILD_SCRIPT} ${path.join(suiteTmpDir, "rulw")}`.text()).trim().split("\n").pop()!;
@@ -231,7 +231,7 @@ async function pair(worker: ReturnType<typeof spawnWaWorker>, edge: MockWaEdgeSe
 }
 
 // ---------------------------------------------------------------------------------------------
-// rustsale-rul-worker client
+// rsale-rul-worker client
 
 class RulWorker {
   private proc: ReturnType<typeof Bun.spawn>;
@@ -470,7 +470,7 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
       rig.conn.sendInboundSignal1to1({ id: "3EB0LIVE0001", from: PEER_LIVE, notify: "Khach Live", session: liveSess, protoBytes: encodeWaTextMessage("tin nhan live sau lich su") });
       await pollUntil(() => scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'tin nhan live sau lich su'") === 1, 10000, 100, "live message ingested");
 
-      // ---- hai đầu: rustsale-rul-worker đọc inboxTop + timeline ----
+      // ---- hai đầu: rsale-rul-worker đọc inboxTop + timeline ----
       const r = await readerFor(rig.dbPath);
       try {
         const top = await r.top(100);

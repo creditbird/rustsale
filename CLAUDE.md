@@ -7,17 +7,17 @@ This repository (`creditbird/rustsale`, `master`) is **RSale v4**: a native **GT
 1. **Zero Rust Policy:** Strictly **0 tracked `.rs`, `Cargo.toml`, or `Cargo.lock` files** anywhere in the repo (enforced by `scripts/v4/check-zero-new-rust.sh`). All backend/worker/daemon/CLI/MCP logic is pure **Rul `v1.3.1`**. Never introduce Rust code or Cargo dependencies without explicit owner approval.
 2. **100% Compact `.rul`:** Every `rul-core/**/*.rul` file (outside `rul-core/vendor/stdlib/`) must use **Compact `.rul`** syntax (0 canonical `node $name = ...` lines, enforced by `scripts/v4/check-compact-rul.sh`) and keep each linked binary within Rul's `<= 64` `region_decl` ceiling. Do not use retired `.rls` extensions.
 3. **Use `bun` / `bunx` Only:** Always use `bun` and `bunx` instead of `node`, `npm`, or `npx`.
-4. **Never Touch Production Data or Running GUI:** Never read, modify, or stop `~/.local/share/rustsale-v4/rustsale.db` or the live desktop `RSale` process. Every test or smoke run must use an isolated temporary directory (`mktemp -d`).
+4. **Never Touch Production Data or Running GUI:** Never read, modify, or stop `~/.local/share/rsale/rustsale.db` or the live desktop `RSale` process. Every test or smoke run must use an isolated temporary directory (`mktemp -d`).
 5. **NSH `0.10.1` UI, Motion & Glass Rules (`app/`):**
    - `app/nsh.json` has **no `"rust"` key** (`0` Rust in `app/`). Query NSH docs before using or changing native primitives.
    - Keep UI motion `<= 200ms` (standard `150ms`), zero `transition-all`, and honor `reduceMotion()` on every animated surface.
    - Keep frosted glass `backdropFilter <= 16px`, and **never** apply `backdropFilter`, `glassEffect`, or per-row signals inside virtualized `<List>` rows.
-   - Keep media thumbnails routed through `rustsale-media-worker` (`<= 320px` in `${dataDir}/thumbs`, `0` image bytes in the QuickJS heap).
+   - Keep media thumbnails routed through `rsale-media-worker` (`<= 320px` in `${dataDir}/thumbs`, `0` image bytes in the QuickJS heap).
 6. **4-Channel Omnichannel Parity:** Conversations and messaging flows cover all 4 channels: **Zalo** (`zca-rl` pure Rul), **WhatsApp** (`wa-rl` pure Rul), **Facebook Messenger**, and **Email**.
 7. **CLI-First + Thin MCP:**
    - Canonical binaries: `rsale-cli` (22 groups, `--json --compact --fields ... --limit 20`, `--limit <= 0` rejected with exit 2) and thin 10-tool `rsale-mcp` (`2025-06-18`, `--stdio` / `--http`).
    - Preferred env vars: `RSALE_*` (`RSALE_URL`, `RSALE_TOKEN`, `RSALE_TOKEN_FILE`, `RSALE_DATA_DIR`, `RSALE_MCP_PORT`, `RSALE_SMTP_PASSWORD`, `RSALE_FB_TOKEN`), automatically falling back to legacy `RUSTSALE_*`.
-   - Desktop packages keep `/usr/bin/rsale` -> GUI (`/usr/bin/rustsale-v4`) and `/usr/bin/rsale-cli` for CLI; the headless container links `/usr/bin/rsale` -> `rsale-cli`. Compat symlinks `rustsale`, `rustsale-cli`, `rustsale-mcp` remain supported.
+   - Desktop packages keep `/usr/bin/rsale` -> GUI launcher (`/opt/rsale/RSale`) and `/usr/bin/rsale-cli` for CLI; the headless container links `/usr/bin/rsale` -> `rsale-cli`. Compat symlinks `rustsale`, `rustsale-cli`, `rustsale-mcp` remain supported.
    - Agent CLI guide lives at [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md).
 8. **Archive Boundary:** Retired v2/Tauri, v3, and completed migration docs live under [`docs/archive/`](docs/archive/README.md). Never cite archived files as current behavior.
 

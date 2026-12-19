@@ -2,8 +2,8 @@ name: NSH v4 core (Rul workers & zero-Rust gates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
 # RS-V4 #248 + #190 + #380 + #381 + #385 + #430: active core gate for master and v4/main (100% Rust-free):
-# builds pure-Rul rustsale-wa-worker (wa-rl), verifies ldd (0 GUI libs) + engine.info + exit codes,
-# runs rul-core/wa/tests/, verifies rustsale_worker.rul + all pure-Rul workers, runs backup_restore +
+# builds pure-Rul rsale-wa-worker (wa-rl), verifies ldd (0 GUI libs) + engine.info + exit codes,
+# runs rul-core/wa/tests/, verifies rsale_worker.rul + all pure-Rul workers, runs backup_restore +
 # util/CLI test suites on Ubuntu 24.04 (libsqlite3 3.45.1), checks secret-guard, and enforces 0 tracked
 # *.rs / Cargo.toml / Cargo.lock files repo-wide (zero-new-rust), and (RS #448) forbids canonical `node $` lines
 # in rul-core/**/*.rul outside rul-core/vendor/stdlib/ (compact_rul_format).
@@ -66,7 +66,7 @@ env:
 
 jobs:
   core:
-    name: core (rustsale-wa-worker build, ldd, smoke & wa tests)
+    name: core (rsale-wa-worker build, ldd, smoke & wa tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -80,13 +80,13 @@ jobs:
           bun-version: 1.3.11
       - name: Rul core (install rul, stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build & verify rustsale-wa-worker (0 GUI libs, ping, engine.info, exit codes)
+      - name: Build & verify rsale-wa-worker (0 GUI libs, ping, engine.info, exit codes)
         run: |
           set -euo pipefail
           bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
           test -x "$bin"
-          if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
-          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+          if ldd "$bin" | grep "not found"; then echo "rsale-wa-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-wa-worker links GUI libs" >&2; exit 1; fi
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           reply="$(printf '{"id":"sup-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
@@ -105,7 +105,7 @@ jobs:
             esac
           done
           echo "wa-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
-          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-wa-worker\"*) ;; *) exit 1 ;; esac
           rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
           [ "$rc_lock" = 75 ]
           wa_in="${WA[1]}"; exec {wa_in}>&-
@@ -168,11 +168,11 @@ jobs:
       - name: Build fails on a secret key (real packaging entry, sb_secret_ and service_role fixtures)
         run: scripts/v4/build-config/ci-fail-on-secret.sh
 
-  # RS-V4 #354: rustsale_worker.rul is hand-maintained pure Rul now (gen-worker is retired). This job proves the
+  # RS-V4 #354: rsale_worker.rul is hand-maintained pure Rul now (gen-worker is retired). This job proves the
   # committed module still links, verifies and cross-compiles for all four targets and that each binary passes
   # the static verifier (no Rust toolchain involved).
   worker-rls:
-    name: rustsale_worker.rul builds for 4 platforms
+    name: rsale_worker.rul builds for 4 platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -200,8 +200,8 @@ jobs:
             if [ -x "$script" ]; then
               bin="$(RUL_TARGET=x86_64 "$script" "$RUNNER_TEMP/${kind}-worker" | tail -n 1)"
               test -x "$bin"
-              if ldd "$bin" | grep "not found"; then echo "rustsale-${kind}-worker has missing libs" >&2; exit 1; fi
-              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-${kind}-worker links GUI libs" >&2; exit 1; fi
+              if ldd "$bin" | grep "not found"; then echo "rsale-${kind}-worker has missing libs" >&2; exit 1; fi
+              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-${kind}-worker links GUI libs" >&2; exit 1; fi
               "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
               reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$bin" --stdio)"
               case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
@@ -223,7 +223,7 @@ jobs:
           bun-version: 1.3.11
       - name: Rul core (install rul, stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build & verify rustsale-util-worker and rustsale-cli (0 GUI libs, libsqlite3 check)
+      - name: Build & verify rsale-util-worker and rsale-cli (0 GUI libs, libsqlite3 check)
         run: |
           set -euo pipefail
           util_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-worker.sh "$RUNNER_TEMP/util-worker" | tail -n 1)"
@@ -256,7 +256,7 @@ jobs:
             rul-core/util/tests/backup_restore.e2e.test.ts
             rul-core/util/tests/util_worker.e2e.test.ts
             rul-core/cli/backup_restore.cli.test.ts
-            rul-core/cli/rustsale_cli.test.ts
+            rul-core/cli/rsale_cli.test.ts
           )
           NO_COLOR=1 bun test "${suites[@]}" 2>&1 | tee "$RUNNER_TEMP/util-cli-tests.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/util-cli-tests.log"; then

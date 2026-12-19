@@ -18,13 +18,13 @@ import { Database } from "bun:sqlite";
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
 const WORKER_BIN =
-  process.env.RUSTSALE_WORKER_BIN || "/opt/rustsale-v4/rustsale-rul-worker";
+  process.env.RUSTSALE_WORKER_BIN || "/opt/rsale/rsale-rul-worker";
 const ENGINE_BIN =
   process.env.RUSTSALE_WA_WORKER_BIN ||
   process.env.RUSTSALE_ENGINE_BIN ||
-  (existsSync("/opt/rustsale-v4/rustsale-wa-worker")
-    ? "/opt/rustsale-v4/rustsale-wa-worker"
-    : "/opt/rustsale-v4/rustsale-engine");
+  (existsSync("/opt/rsale/rsale-wa-worker")
+    ? "/opt/rsale/rsale-wa-worker"
+    : "/opt/rsale/rsale-engine");
 const MCP_BIN = process.env.RUSTSALE_MCP_BIN || "";
 
 function sha256Hex(s: string): string {
@@ -104,7 +104,7 @@ async function startDaemon(opts: {
   if (!port) {
     const log = existsSync(stderrPath) ? readFileSync(stderrPath, "utf8") : "";
     proc.kill();
-    throw new Error(`rustsale-daemon failed to bind port. stderr:\n${log}`);
+    throw new Error(`rsale-daemon failed to bind port. stderr:\n${log}`);
   }
 
   return {
@@ -175,7 +175,7 @@ async function postMcp(
   return { status: res.status, headers: res.headers, text, json };
 }
 
-describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
+describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
   const tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-p3-daemon-e2e-"));
   const buildDir = join(tmpRoot, "bin");
   const dataDir = join(tmpRoot, "data");
@@ -204,7 +204,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     expect(existsSync(WORKER_BIN)).toBe(true);
     expect(existsSync(ENGINE_BIN)).toBe(true);
 
-    // 1. Build standalone pure-Rul rustsale-daemon outside repo
+    // 1. Build standalone pure-Rul rsale-daemon outside repo
     const build = Bun.spawnSync(["bash", BUILD_SCRIPT, buildDir], {
       cwd: REPO_ROOT,
       stderr: "pipe",
@@ -277,7 +277,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       { mode: 0o600 },
     );
 
-    // 2. Start real rustsale-daemon (which spawns real worker + engine and initializes rustsale.db!)
+    // 2. Start real rsale-daemon (which spawns real worker + engine and initializes rustsale.db!)
     daemon = await startDaemon({
       daemonBin,
       dataDir,
@@ -438,7 +438,8 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     });
     expect(leg.status).toBe(200);
     expect(leg.json.ok).toBe(true);
-    expect(["rustsale-wa-worker", "rustsale-engine"]).toContain(leg.json.result.name);
+    // RS #484: the WA worker still reports its legacy serverInfo name until the .wl rename lands after the WA hotfix PR (#485).
+    expect(["rsale-wa-worker", "rsale-engine", "rustsale-wa-worker", "rustsale-engine"]).toContain(leg.json.result.name);
 
     // 5-scope matrix checks
     // inbox-only cannot readTimeline (requires timeline)
@@ -965,9 +966,9 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     expect(lines.some((e) => e.op === "daemon.dealUpsert" && e.status === "ok")).toBe(true);
   });
 
-  test("Child supervisor auto-restarts rustsale-rul-worker and re-opens rustsale.db after SIGKILL", async () => {
+  test("Child supervisor auto-restarts rsale-rul-worker and re-opens rustsale.db after SIGKILL", async () => {
     // Find child worker PID belonging specifically to our daemon PID
-    const pgrep = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rustsale-rul-worker"], {
+    const pgrep = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rsale-rul-worker"], {
       stdout: "pipe",
     });
     const wpids = pgrep.stdout.toString().trim().split(/\s+/).filter(Boolean).map(Number);
@@ -985,7 +986,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     expect(lp.status).toBe(200);
     expect(lp.json.result.items.length).toBe(1);
 
-    const pgrep2 = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rustsale-rul-worker"], {
+    const pgrep2 = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rsale-rul-worker"], {
       stdout: "pipe",
     });
     const newPids = pgrep2.stdout.toString().trim().split(/\s+/).filter(Boolean).map(Number);
@@ -993,7 +994,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     expect(newPids[0]).not.toBe(oldPid);
   });
 
-  test("Optional 4-binary E2E: standalone rustsale-mcp (stdio) -> live rustsale-daemon -> worker + engine", async () => {
+  test("Optional 4-binary E2E: standalone rustsale-mcp (stdio) -> live rsale-daemon -> worker + engine", async () => {
     if (!MCP_BIN || !existsSync(MCP_BIN)) {
       return;
     }
@@ -1061,7 +1062,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     await mcp.exited;
   });
 
-  test("M4 4-sidecar routing: license/util/scraper mocks + real rustsale-media-worker; only WhatsApp ops hit engine", async () => {
+  test("M4 4-sidecar routing: license/util/scraper mocks + real rsale-media-worker; only WhatsApp ops hit engine", async () => {
     const mediaBuildScript = join(REPO_ROOT, "scripts/v4/build-rul-media-worker.sh");
     const mediaOutDir = join(tmpRoot, "m4-media-build");
     mkdirSync(mediaOutDir, { recursive: true });
@@ -1076,7 +1077,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
         `build-rul-media-worker.sh failed (${buildRes.exitCode}):\n${buildRes.stderr.toString()}`,
       );
     }
-    const mediaWorkerBin = join(mediaOutDir, "rustsale-media-worker");
+    const mediaWorkerBin = join(mediaOutDir, "rsale-media-worker");
     expect(existsSync(mediaWorkerBin)).toBe(true);
 
     const mockDir = join(tmpRoot, "m4-mocks");
@@ -1143,7 +1144,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       srcDb.close();
     }
 
-    // Seed WhatsApp account + conversation + message + reaction + group member for real rustsale-media-worker
+    // Seed WhatsApp account + conversation + message + reaction + group member for real rsale-media-worker
     const db = new Database(m4DbPath);
     const nowIso = "2026-12-16T02:00:00Z";
     db.run(
@@ -1194,7 +1195,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     });
 
     try {
-      // 1. License cluster -> rustsale-license-worker
+      // 1. License cluster -> rsale-license-worker
       for (const op of ["license.status", "license.plans", "license.paymentStatus", "license.stopPaymentPolling"]) {
         const r = await postRpc(m4Daemon.baseUrl, TOK_FULL, { target: "engine", op, args: {} });
         expect(r.status).toBe(200);
@@ -1209,7 +1210,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(rLicAlias.status).toBe(200);
       expect(rLicAlias.json.result).toEqual({ handledBy: "license", op: "license.status" });
 
-      // 2. Util cluster -> rustsale-util-worker
+      // 2. Util cluster -> rsale-util-worker
       for (const op of [
         "util.hardwareId",
         "importLeads.inspectFile",
@@ -1221,7 +1222,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
         expect(r.json.result).toEqual({ handledBy: "util", op });
       }
 
-      // 3. Scraper cluster -> rustsale-scraper-worker
+      // 3. Scraper cluster -> rsale-scraper-worker
       for (const op of [
         "facebook.discoverPages",
         "facebook.saveAccount",
@@ -1234,7 +1235,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
         expect(r.json.result).toEqual({ handledBy: "scraper", op });
       }
 
-      // 4. Media & Outbox cluster -> REAL pure-Rul rustsale-media-worker
+      // 4. Media & Outbox cluster -> REAL pure-Rul rsale-media-worker
       const rQr = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
         target: "media",
         op: "conversationNetwork.whatsappQrPngPath",
@@ -1279,7 +1280,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(rImp.json.result.imported_count).toBeGreaterThanOrEqual(1);
 
       // 4b. Verify background async events from new sidecar slots (license slot 3 & scraper slot 5)
-      // are drained by daemon.events BEFORE rustsale-engine (slot 1) is even spawned!
+      // are drained by daemon.events BEFORE rsale-engine (slot 1) is even spawned!
       await Bun.sleep(150);
       const evDrained = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
         target: "daemon",
@@ -1292,7 +1293,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(evNames).toContain("license-payment-updated");
       expect(evNames).toContain("google-maps-scrape-job-event");
 
-      // 5. WhatsApp op -> MUST still hit rustsale-engine (spy_engine), via both target:"engine" and target:"wa"
+      // 5. WhatsApp op -> MUST still hit rsale-engine (spy_engine), via both target:"engine" and target:"wa"
       const rWa = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
         target: "engine",
         op: "conversationNetwork.startWhatsappQr",

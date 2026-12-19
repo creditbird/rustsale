@@ -1,5 +1,5 @@
 /**
- * RS-V4 #380 (M3, Epic #131): End-to-End Test Suite for `rustsale-scraper-worker`
+ * RS-V4 #380 (M3, Epic #131): End-to-End Test Suite for `rsale-scraper-worker`
  *
  * Tests the compiled pure-Rul v1.3.1 binary (`scripts/v4/build-rul-scraper-worker.sh`):
  *  - Binary sanity: --version, ldd (0 missing, 0 GUI/GTK/WebKit/X11 libs)
@@ -34,7 +34,7 @@ import { deflateRawSync } from "node:zlib";
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-scraper-worker.sh");
 const BIN_OUT_DIR = "/tmp/elsu-m3-bin";
-const BIN_PATH = join(BIN_OUT_DIR, "rustsale-scraper-worker");
+const BIN_PATH = join(BIN_OUT_DIR, "rsale-scraper-worker");
 
 const VAULT_KEY_RAW = randomBytes(32);
 const VAULT_KEY_B64 = VAULT_KEY_RAW.toString("base64");
@@ -314,7 +314,7 @@ const SAMPLE_VN_ZIP = buildZipArchive([
 ]);
 
 beforeAll(async () => {
-  // 1. Build rustsale-scraper-worker into /tmp/elsu-m3-bin
+  // 1. Build rsale-scraper-worker into /tmp/elsu-m3-bin
   rmSync(BIN_OUT_DIR, { recursive: true, force: true });
   const build = Bun.spawnSync({
     cmd: [BUILD_SCRIPT, BIN_OUT_DIR],
@@ -434,11 +434,11 @@ afterAll(() => {
   }
 });
 
-describe("rustsale-scraper-worker pure Rul v1.3.1 E2E", () => {
+describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
   test("binary version & ldd has 0 missing libs and 0 GUI libs", () => {
     const ver = Bun.spawnSync({ cmd: [BIN_PATH, "--version"] });
     expect(ver.exitCode).toBe(0);
-    expect(ver.stdout.toString().trim()).toBe("rustsale-scraper-worker 0.1.0");
+    expect(ver.stdout.toString().trim()).toBe("rsale-scraper-worker 0.1.0");
 
     const ldd = Bun.spawnSync({ cmd: ["ldd", BIN_PATH] });
     expect(ldd.exitCode).toBe(0);
@@ -907,7 +907,7 @@ describe("rustsale-scraper-worker pure Rul v1.3.1 E2E", () => {
       for (const infoOp of ["worker.info", "scraper.info", "engine.info"]) {
         const info = await wStdio.call(infoOp);
         expect(info.err).toBeUndefined();
-        expect(info.ok).toEqual({ name: "rustsale-scraper-worker", version: "0.1.0", pureRul: true });
+        expect(info.ok).toEqual({ name: "rsale-scraper-worker", version: "0.1.0", pureRul: true });
       }
       expect(await wStdio.close()).toBe(0);
       expect(existsSync(join(roDir, "rustsale.db"))).toBe(false);
@@ -1447,7 +1447,7 @@ for await (const line of rl) {
     }
   });
 
-  test("RS #424 REAL-BINARY E2E: real rustsale-scraper-worker + compiled cloak-runtime + real Chromium fixture (keyword, grid, leads auto-import, captcha/consent pause, error/stderr persistence & 0 orphan Chromium)", async () => {
+  test("RS #424 REAL-BINARY E2E: real rsale-scraper-worker + compiled cloak-runtime + real Chromium fixture (keyword, grid, leads auto-import, captcha/consent pause, error/stderr persistence & 0 orphan Chromium)", async () => {
     const findChromiumPidsForProfile = (profileDir: string): number[] => {
       if (process.platform !== "linux") return [];
       const pids: number[] = [];

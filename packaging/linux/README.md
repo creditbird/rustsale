@@ -1,4 +1,4 @@
-# RSale (`rustsale-v4`) Linux Packages (GTK 4 / NSH `v0.10.1`)
+# RSale (`rsale`, formerly `rustsale-v4`) Linux Packages (GTK 4 / NSH `v0.10.1`)
 
 The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **12 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-36`).
 The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (`DT_NEEDED`), so a missing
@@ -9,12 +9,12 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 |---|---|---|
 | `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps` + `libsqlite3-0`, `zlib1g`, `libgdk-pixbuf-2.0-0`; `Recommends: libsecret-tools, webp-pixbuf-loader`; `Suggests: libwebkitgtk-6.0-4` |
 | Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 gdk-pixbuf2 openssl glibc sqlite zlib)`, `optdepends=(webkitgtk-6.0)` |
-| `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: gtk4 >= 4.14, gdk-pixbuf2, glibc >= 2.44, libssl.so.4, libcrypto.so.4, sqlite-libs, zlib`; `Suggests: webkitgtk6.0` |
+| `.rpm` (Fedora) | `rsale.spec`, `build-rpm.sh` | `Requires: gtk4 >= 4.14, gdk-pixbuf2, glibc >= 2.44, libssl.so.4, libcrypto.so.4, sqlite-libs, zlib`; `Suggests: webkitgtk6.0` |
 
-Install tree (the same in all three): `/opt/rustsale-v4/` (runner `RSale`, bundle, all 12 pure-Rul binaries, and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RSale`), `/usr/bin/rsale` (GUI convenience symlink to `/usr/bin/rustsale-v4`), `/usr/bin/rsale-cli` (CLI binary at `/opt/rustsale-v4/rsale-cli`; legacy compat symlinks `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rustsale-v4/rustsale-cli` all point to it), `/usr/bin/rsale-mcp` (thin 10-tool MCP server at `/opt/rustsale-v4/rsale-mcp`; compat `/usr/bin/rustsale-mcp`), `/usr/bin/rustsale-daemon` + pure-Rul workers (`rustsale-rul-worker`, `rustsale-zalo-worker`, `rustsale-wa-worker`, `rustsale-media-worker`, `rustsale-scraper-worker`, `rustsale-util-worker`, `rustsale-license-worker`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`),
-`/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
+Install tree (the same in all three): `/opt/rsale/` (runner `RSale`, bundle, all 12 pure-Rul binaries, and the `cloak-runtime` sidecar), `/usr/bin/rsale` (POSIX `#!/bin/sh` launcher: sets `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072`, moves the old data directory `~/.local/share/rustsale-v4` to `~/.local/share/rsale` once (atomic rename, never copy; see `rsale-launcher.sh`), then `exec /opt/rsale/RSale`; compat symlink `/usr/bin/rustsale-v4`), `/usr/bin/rsale-cli` (CLI binary at `/opt/rsale/rsale-cli`; legacy compat symlinks `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` point to it), `/usr/bin/rsale-mcp` (thin 10-tool MCP server at `/opt/rsale/rsale-mcp`; compat `/usr/bin/rustsale-mcp`), `/usr/bin/rsale-daemon` + pure-Rul workers (`rsale-rul-worker`, `rsale-zalo-worker`, `rsale-wa-worker`, `rsale-media-worker`, `rsale-scraper-worker`, `rsale-util-worker`, `rsale-license-worker`, `rsale-fb-poller`, `rsale-campaign-scheduler`),
+`/usr/share/applications/com.rsale.crm.desktop`, `/usr/share/icons/hicolor/512x512/apps/rsale.png`.
 *(Note: in the headless container without a GUI, `/usr/bin/rsale` links to `rsale-cli` instead; see [`packaging/container/README.md`](../container/README.md).)*
-These names differ from the retired v3 package (`rustsale`, `/opt/rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
+The package `rsale` replaces the earlier `rustsale-v4` package in place (Provides/Conflicts/Replaces; `pacman -U` / `dpkg -i` / `dnf` upgrade over it, one menu icon). These names differ from the retired v3 package (`rustsale`, `/opt/rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
 
 ## Build
 
@@ -35,7 +35,7 @@ Without `dpkg-deb` (Arch, for example) `build-deb.sh` assembles the archive with
 
 Google Maps scraping runs in a compiled sidecar, `cloak-runtime` (CloakBrowser, version pinned in `package.json`). The scraper worker finds it
 at `<dir of the runner>/cloak-runtime`, so every package puts it at
-`/opt/rustsale-v4/cloak-runtime`; without it no scrape job can start.
+`/opt/rsale/cloak-runtime`; without it no scrape job can start.
 
 - `build-sidecar.sh <app-dir>` compiles it (`bun`, about 10 s, 83 MB) through `scripts/build-cloak-runtime.ts`, which runs
   `scripts/assert-portable-sidecar.ts` and, off CI, `scripts/smoke-test-compiled-sidecar.ts` (clean room: launches Chromium, evaluates a script).
@@ -67,7 +67,7 @@ HEAVY_JOB_WAIT=5400 heavy-job <you> "RS: deb ubuntu2404" -- packaging/linux/buil
 ```
 
 The script builds `container/Containerfile.deb` (the distro's `libwebkitgtk-6.0-dev`, `libgtk-4-dev`, `libssl-dev`, GStreamer dev
-packages, 0 Rust), copies the committed tree, host `nsh` home, and pure-Rul workers (`rustsale-wa-worker`, etc.) in, runs `nsh package --target linux`, then
+packages, 0 Rust), copies the committed tree, host `nsh` home, and pure-Rul workers (`rsale-wa-worker`, etc.) in, runs `nsh package --target linux`, then
 `build-deb.sh`. With `dpkg-shlibdeps` present `build-deb.sh` takes `Depends` from the distro (so `libssl3t64`, not a hand-written
 OpenSSL name); without it (Arch) it keeps the hand-written list. Commit first: only `HEAD` is built, not uncommitted edits.
 
@@ -86,7 +86,7 @@ present, is read before the repo-root `.env` (both `scripts/v4/build-config/buil
 use the same search order). Neither `.env` file is copied into build containers; the host packaging scripts run
 `generate_build_config` (`build-config.ts --release`) to validate and block secret keys (`sb_secret_*` or non-`anon` JWTs),
 then `export_supabase_env` exports validated `VITE_SUPABASE_*` and `RUSTSALE_SUPABASE_*` by env-var name only.
-`scripts/v4/build-rul-license-worker.sh` bakes `RUSTSALE_SUPABASE_URL` and `RUSTSALE_SUPABASE_ANON_KEY` into `rustsale-license-worker` at build time.
+`scripts/v4/build-rul-license-worker.sh` bakes `RUSTSALE_SUPABASE_URL` and `RUSTSALE_SUPABASE_ANON_KEY` into `rsale-license-worker` at build time.
 
 A release package must be able to log in (issue #88, after the v2 deploy of PR #84 shipped without `.env`), so a
 build without usable values stops instead of producing a package:
@@ -95,9 +95,9 @@ build without usable values stops instead of producing a package:
 |---|---|---|
 | `build-config.ts --release` (`generate_build_config`, run by `build.sh`, `build-deb-container.sh`, `build-arch-container.sh`) | URL is `https://`, key is non-empty, not a secret key (`sb_secret_*` / non-`anon` JWT), no line break; deletes stale `buildConfig.generated.ts` on error | build stops with missing/rejected variable names |
 | `build.sh`, `build-deb-container.sh`, `build-arch-container.sh` (`assert_supabase_settings`, before container build) | URL is `https://`, key not empty or placeholder | `refusing to package: the Supabase settings are not usable` |
-| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (`assert_supabase_baked`, after build) | `rustsale-license-worker` (when staged, else runner) contains the exact URL and anon key given to the build | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
+| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (`assert_supabase_baked`, after build) | `rsale-license-worker` (when staged, else runner) contains the exact URL and anon key given to the build | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
 
-On success they print only `supabase settings: baked into rustsale-license-worker (url + anon key found, values not shown)`; no
+On success they print only `supabase settings: baked into rsale-license-worker (url + anon key found, values not shown)`; no
 value is ever printed. `nsh check`, `nsh test`, and `bun test` run without release secrets, so CI stays green.
 A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check then only warns, and the package cannot log in.
 Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
@@ -105,9 +105,9 @@ Do not commit real values; the anon key is public by design but still belongs to
 ## Check an installed package
 
 ```sh
-dpkg -s rustsale-v4 | grep Depends           # or: pacman -Qi rustsale-v4 | grep Depends
-readelf -d /opt/rustsale-v4/RSale | grep NEEDED
-ldd /opt/rustsale-v4/RSale | grep 'not found'    # must print nothing
+dpkg -s rsale | grep Depends           # or: pacman -Qi rsale | grep Depends
+readelf -d /opt/rsale/RSale | grep NEEDED
+ldd /opt/rsale/RSale | grep 'not found'    # must print nothing
 ```
 
 `libgtk-4.so.1` and the other libraries in `NEEDED` correspond to the declared packages. WebKit is not among them.

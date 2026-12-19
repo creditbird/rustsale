@@ -496,7 +496,7 @@ function fdCount(pid: number): number {
   return readdirSync(`/proc/${pid}/fd`).length;
 }
 
-describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
+describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
   let workDir = "";
   let binPath = "";
   let fixturesDir = "";
@@ -520,7 +520,7 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     if (proc.exitCode !== 0) {
       throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
     }
-    binPath = join(buildOut, "rustsale-media-worker");
+    binPath = join(buildOut, "rsale-media-worker");
 
     fixturesDir = join(workDir, "fixtures");
     mkdirSync(fixturesDir, { recursive: true });

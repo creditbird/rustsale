@@ -71,7 +71,7 @@ ffi 7 lib="libc.so.6" sym="sigprocmask" params=i64,ptr_ro,i64 ret=i64
 ffi 8 lib="libc.so.6" sym="signalfd" params=i64,ptr_ro,i64 ret=i64
 ffi 9 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64
 ffi 10 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
-data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_FB_TIMEOUT_MS\0RUSTSALE_FB_POLL_INTERVAL_MS\0--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--timeout-ms--timeout-ms=--once--loop--interval-ms--interval-ms=--help-h--version-Vkeyringenvfile/secrets/rustsale.dbrustsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rustsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrustsale-fb-poller 0.1.0\nrustsale-fb-poller: invalid argument\nrustsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrustsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n{\"ok\":{\"pages_polled\":,\"posts_scanned\":,\"comments_seen\":,\"matched\":,\"liked\":,\"public_replied\":,\"private_replied\":,\"skipped\":,\"failed\":}}\n,\"messenger_pages_synced\":,\"messenger_conversations_checked\":,\"messenger_messages_ingested\":,\"messenger_updated_conversation_ids\":[],"
+data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_FB_TIMEOUT_MS\0RUSTSALE_FB_POLL_INTERVAL_MS\0--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--timeout-ms--timeout-ms=--once--loop--interval-ms--interval-ms=--help-h--version-Vkeyringenvfile/secrets/rustsale.dbrustsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rustsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrustsale-fb-poller 0.1.0\nrustsale-fb-poller: invalid argument\nrustsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrustsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n{\"ok\":{\"pages_polled\":,\"posts_scanned\":,\"comments_seen\":,\"matched\":,\"liked\":,\"public_replied\":,\"private_replied\":,\"skipped\":,\"failed\":}}\n,\"messenger_pages_synced\":,\"messenger_conversations_checked\":,\"messenger_messages_ingested\":,\"messenger_updated_conversation_ids\":[],rsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrsale-fb-poller 0.1.0\nrsale-fb-poller: invalid argument\nrsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=i64:plain
@@ -700,7 +700,7 @@ If $3
 $4 = Call 18(4096, $2)
 $5 = CmpLt $4 0
 If $5
-Call 13(2, 832, 76)
+Call 13(2, 1262, 73)
 SysExit 64
 End
 RegionStore 33 3 $4
@@ -748,7 +748,7 @@ $22 = Call 14(0, %2, 320, 2)
 $23 = CmpEq $22 1
 $24 = MaskOr $21 $23
 If $24
-Call 13(1, 367, 304)
+Call 13(1, 1335, 298)
 SysExit 0
 End
 $25 = Call 14(0, %2, 322, 9)
@@ -757,7 +757,7 @@ $27 = Call 14(0, %2, 331, 2)
 $28 = CmpEq $27 1
 $29 = MaskOr $26 $28
 If $29
-Call 13(1, 671, 25)
+Call 13(1, 1633, 22)
 SysExit 0
 End
 $30 = Call 14(0, %2, 275, 6)
@@ -781,7 +781,7 @@ If $37
 $38 = CmpLt %1 %0
 $39 = MaskNot $38
 If $39
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 $40 = SysArgv %1 32 8192 3900
@@ -825,7 +825,7 @@ If $59
 $60 = CmpLt %1 %0
 $61 = MaskNot $60
 If $61
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 $62 = SysArgv %1 32 12288 3900
@@ -869,7 +869,7 @@ If $81
 $82 = CmpLt %1 %0
 $83 = MaskNot $82
 If $83
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 $84 = SysArgv %1 32 16384 2000
@@ -913,14 +913,14 @@ If $103
 $104 = CmpLt %1 %0
 $105 = MaskNot $104
 If $105
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 $106 = SysArgv %1 32 4096 64
 $107 = Call 18(4096, $106)
 $108 = CmpLt $107 0
 If $108
-Call 13(2, 832, 76)
+Call 13(2, 1262, 73)
 SysExit 64
 End
 RegionStore 33 3 $107
@@ -935,7 +935,7 @@ $113 = Sub %2 15
 $114 = Call 18(15, $113)
 $115 = CmpLt $114 0
 If $115
-Call 13(2, 832, 76)
+Call 13(2, 1262, 73)
 SysExit 64
 End
 RegionStore 33 3 $114
@@ -950,7 +950,7 @@ If $119
 $120 = CmpLt %1 %0
 $121 = MaskNot $120
 If $121
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 $122 = SysArgv %1 32 4096 32
@@ -958,7 +958,7 @@ $123 = Call 16(4096, $122)
 $124 = CmpGt $123 0
 $125 = MaskNot $124
 If $125
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 RegionStore 33 5 $123
@@ -974,7 +974,7 @@ $131 = Call 16(14, $130)
 $132 = CmpGt $131 0
 $133 = MaskNot $132
 If $133
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 RegionStore 33 5 $131
@@ -989,7 +989,7 @@ If $137
 $138 = CmpLt %1 %0
 $139 = MaskNot $138
 If $139
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 $140 = SysArgv %1 32 4096 32
@@ -997,7 +997,7 @@ $141 = Call 16(4096, $140)
 $142 = CmpGt $141 0
 $143 = MaskNot $142
 If $143
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 RegionStore 33 6 $141
@@ -1013,7 +1013,7 @@ $149 = Call 16(13, $148)
 $150 = CmpGt $149 0
 $151 = MaskNot $150
 If $151
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 RegionStore 33 6 $149
@@ -1021,7 +1021,7 @@ RegionStore 33 6 $149
 End
 $152 = CmpEq %3 0
 If $152
-Call 13(2, 696, 37)
+Call 13(2, 1655, 34)
 SysExit 64
 End
 %1 = Add %1 1
@@ -1037,7 +1037,7 @@ $157 = CmpEq $156 47
 $158 = MaskNot $157
 $159 = MaskOr $154 $158
 If $159
-Call 13(2, 733, 99)
+Call 13(2, 1689, 96)
 SysExit 64
 End
 Block
@@ -1076,7 +1076,7 @@ $180 = Cast $179
 $181 = CmpEq $180 46
 $182 = MaskAnd $175 $181
 If $182
-Call 13(2, 733, 99)
+Call 13(2, 1689, 96)
 SysExit 64
 End
 %8 = Add $168 1
@@ -1098,7 +1098,7 @@ RegionEndLease u8x1 32
 $192 = CmpEq $191 0
 $193 = MaskNot $192
 If $193
-Call 13(2, 733, 99)
+Call 13(2, 1689, 96)
 SysExit 78
 End
 $194 = RegionLoad 33 2
@@ -1127,7 +1127,7 @@ $206 = Call 5($194)
 $207 = CmpEq $206 0
 $208 = MaskNot $207
 If $208
-Call 13(2, 908, 84)
+Call 13(2, 1785, 81)
 SysExit 64
 End
 End

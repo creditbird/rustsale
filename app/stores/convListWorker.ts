@@ -32,7 +32,7 @@ export const CONV_LIST_KEYS: readonly string[] = [
   "ConversationActions.sharedMedia",
 ];
 
-/** The most targets one batch call takes (matches rustsale-rul-worker cap). */
+/** The most targets one batch call takes (matches rsale-rul-worker cap). */
 export const BATCH_TARGET_LIMIT = 200;
 
 function asObject(v: unknown): Record<string, unknown> {

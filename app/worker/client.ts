@@ -1,5 +1,5 @@
 /**
- * RS-V4 #166 (P2-1): one `rustsale-rul-worker` child process, NDJSON over stdio (docs/v4/WORKER_PROTOCOL.md).
+ * RS-V4 #166 (P2-1): one `rsale-rul-worker` child process, NDJSON over stdio (docs/v4/WORKER_PROTOCOL.md).
  *
  * The pool (`pool.ts`) owns several of these. This file handles one child:
  * - ids and the pending map (replies are matched by id, never by order);

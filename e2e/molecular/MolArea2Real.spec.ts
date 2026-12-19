@@ -1,9 +1,9 @@
 /**
- * RS-V4 #335 — molecular E2E of Khu 2 (Google Maps scraper) against the REAL `rustsale-rul-worker` and
- * `rustsale-engine`, over the app's own `WorkerPool` / `EngineClient` / `scraperHandlers` / `engineHandlers`.
+ * RS-V4 #335 — molecular E2E of Khu 2 (Google Maps scraper) against the REAL `rsale-rul-worker` and
+ * `rsale-engine`, over the app's own `WorkerPool` / `EngineClient` / `scraperHandlers` / `engineHandlers`.
  *
  * Run: `bun test app/test/real` (optionally `CLOAKBROWSER_CACHE_DIR=~/.cloakbrowser` to let a resumed job start
- * the already installed browser instead of downloading one). Skipped when `/opt/rustsale-v4` is not installed.
+ * the already installed browser instead of downloading one). Skipped when `/opt/rsale` is not installed.
  * Every process runs in `/tmp/rs-mol-toro-*`; the owner's data folder and OS keyring are never used.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";

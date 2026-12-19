@@ -1,5 +1,5 @@
 /**
- * RS-V4 #166 (P2-1): a pool of `rustsale-rul-worker` processes with read/write routing.
+ * RS-V4 #166 (P2-1): a pool of `rsale-rul-worker` processes with read/write routing.
  *
  * One writer process takes every write (SQLite allows one writer; WAL lets readers run beside it).
  * `readers` read-only processes take reads, least-busy first; the writer takes reads when no reader is alive.

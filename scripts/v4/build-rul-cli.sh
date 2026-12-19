@@ -4,12 +4,12 @@
 # `backup`/`restore` (RS-V4 #422) additionally link the stdlib `sqlite_stmt` and the shared rul-core/util/backup_restore.rul.
 # Output stays outside the repository.
 #
-#   scripts/v4/build-rul-cli.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/cli)  ->  prints $OUT_DIR/rsale-cli
+#   scripts/v4/build-rul-cli.sh [OUT_DIR]   (default: ~/.cache/rsale/cli)  ->  prints $OUT_DIR/rsale-cli
 #   RUL_TARGET=aarch64-macos|x86_64-windows|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/cli}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/cli}"
 rul_bin="${RUL_BIN:-rul}"
 target="${RUL_TARGET:-}"
 cli="$root/rul-core/cli"

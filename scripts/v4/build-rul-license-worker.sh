@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# RS-V4 #380 M1 (Epic #131): builds `rustsale-license-worker`, the 100% pure-Rul license worker (0 Rust).
+# RS-V4 #380 M1 (Epic #131): builds `rsale-license-worker`, the 100% pure-Rul license worker (0 Rust).
 # Links Rul stdlib (base64, json_tape, tls, http_client, sha256) + generated license_baked.rul +
 # common/secret_vault.rul + license/{license,license_main}.rul -> standalone native ELF64/Mach-O/PE32+ binary.
 # Zero GTK4/WebKit/X11; links only libc.so.6, libssl.so.3, libcrypto.so.3.
 # Output and generated temporary files stay outside the repo.
 #
-#   scripts/v4/build-rul-license-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/license-worker)
+#   scripts/v4/build-rul-license-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/license-worker)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 #   Build-time Supabase baking (fail-closed):
 #     RUSTSALE_SUPABASE_URL / VITE_SUPABASE_URL + RUSTSALE_SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/license-worker}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/license-worker}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-}"
 if [ -z "$stdlib" ]; then
@@ -212,15 +212,15 @@ PY
 
 validate_baked_supabase "$baked_url" "$baked_key"
 
-exe=rustsale-license-worker
-case "$target" in x86_64-windows) exe=rustsale-license-worker.exe ;; esac
+exe=rsale-license-worker
+case "$target" in x86_64-windows) exe=rsale-license-worker.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
 mkdir -p "$out"
 
 baked_rul="$out/license_baked.rul"
-linked_rl="$out/rustsale-license-worker.rl"
+linked_rl="$out/rsale-license-worker.rl"
 cleanup() {
   rm -f "$baked_rul" "$linked_rl"
 }

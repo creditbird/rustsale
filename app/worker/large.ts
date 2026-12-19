@@ -1,5 +1,5 @@
 /**
- * RS-V4 #167 (P2-3): large payloads through the `rustsale-rul-worker` pool.
+ * RS-V4 #167 (P2-3): large payloads through the `rsale-rul-worker` pool.
  *
  * The worker takes requests of at most 512 KiB and answers with at most 1,000,000 bytes
  * (docs/v4/WORKER_PROTOCOL.md §4 and §7). Anything bigger must not be inlined:

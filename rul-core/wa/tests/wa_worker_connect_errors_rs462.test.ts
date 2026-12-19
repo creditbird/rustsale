@@ -2,7 +2,7 @@
 //
 // Run:
 //   bun test rul-core/wa/tests/wa_worker_connect_errors_rs462.test.ts
-//   RUSTSALE_WA_WORKER_BIN=/path/to/rustsale-wa-worker bun test rul-core/wa/tests/wa_worker_connect_errors_rs462.test.ts
+//   RUSTSALE_WA_WORKER_BIN=/path/to/rsale-wa-worker bun test rul-core/wa/tests/wa_worker_connect_errors_rs462.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import net from "node:net";

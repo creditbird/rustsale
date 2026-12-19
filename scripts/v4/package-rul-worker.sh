@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# RS-V4 #188 (P2-4): builds `rustsale-rul-worker` for every platform the app ships on and lays the
+# RS-V4 #188 (P2-4): builds `rsale-rul-worker` for every platform the app ships on and lays the
 # result out the way the app looks it up. Needs only the `rul` CLI (see build-rul-worker.sh).
 #
-#   scripts/v4/package-rul-worker.sh [OUT_DIR]     (default: ~/.cache/rustsale-v4/worker-pkg)
+#   scripts/v4/package-rul-worker.sh [OUT_DIR]     (default: ~/.cache/rsale/worker-pkg)
 #   RUL_WORKER_PLATFORMS="linux-x86_64 macos-aarch64"   subset to build (default: all four)
 #
 # Layout (ship the whole OUT_DIR as the app resource directory `worker/`):
 #   worker/manifest.json                         schema 1: protocol, git commit, one entry per platform
 #   worker/SHA256SUMS                            `sha256sum -c` format, paths relative to worker/
-#   worker/<os>-<arch>/rustsale-rul-worker[.exe] <os>-<arch> in linux-x86_64, linux-aarch64,
+#   worker/<os>-<arch>/rsale-rul-worker[.exe] <os>-<arch> in linux-x86_64, linux-aarch64,
 #                                                macos-aarch64, windows-x86_64
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/worker-pkg}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/worker-pkg}"
 platforms="${RUL_WORKER_PLATFORMS:-linux-x86_64 linux-aarch64 macos-aarch64 windows-x86_64}"
 
 case "$out" in
@@ -39,7 +39,7 @@ for p in $platforms; do
   t="$(rul_target "$p")"
   mkdir -p "$out/$p"
   RUL_TARGET="$t" "$root/scripts/v4/build-rul-worker.sh" "$out/$p" >/dev/null
-  exe=rustsale-rul-worker; [ "$p" = windows-x86_64 ] && exe=rustsale-rul-worker.exe
+  exe=rsale-rul-worker; [ "$p" = windows-x86_64 ] && exe=rsale-rul-worker.exe
   f="$out/$p/$exe"
   [ -s "$f" ] || { echo "missing build output for $p" >&2; exit 1; }
   sum="$(sha256sum "$f" | cut -d' ' -f1)"
@@ -52,7 +52,7 @@ done
 {
   echo '{'
   echo '  "schema": 1,'
-  echo '  "name": "rustsale-rul-worker",'
+  echo '  "name": "rsale-rul-worker",'
   echo '  "protocol": "docs/v4/WORKER_PROTOCOL.md",'
   echo "  \"git_commit\": \"$commit\","
   echo '  "platforms": {'

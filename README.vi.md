@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packaging/linux/rustsale-v4.png" width="112" height="112" alt="RSale">
+  <img src="packaging/linux/rsale.png" width="112" height="112" alt="RSale">
 </p>
 
 <h1 align="center">RSale</h1>
@@ -43,7 +43,7 @@ RSale là nền tảng CRM bán hàng và hội thoại đa kênh lưu trữ c�
 |---|---|
 | **Hội thoại đa kênh (4 nền tảng)** | Hợp nhất tin nhắn **Zalo** (`zca-rl` thuần Rul), **WhatsApp** (`wa-rl` thuần Rul), **Facebook Messenger** và **Email** — trả lời, cảm xúc, ghim, thu hồi, chuyển tiếp, `@mentions`, thẻ liên kết, dán ảnh từ clipboard và gửi tệp/ảnh đa kênh. |
 | **UI Native GTK 4 / NSH `0.10.1`** | Chuyển động gọn `150ms` (trần `<= 200ms`, tôn trọng `reduceMotion()`), hiệu ứng kính mờ kiểu iOS (`backdropFilter <= 16px`, tuyệt đối không đặt glass lên dòng `<List>`), tích hợp sẵn âm báo tin nhắn. |
-| **SQLite Local-First & Nhẹ RAM** | Cơ sở dữ liệu SQLite WAL tách biệt (`~/.local/share/rustsale-v4/rustsale.db`), `rustsale-zalo-worker` ~12–13 MiB RSS (tắt THP + cắt scratch), `rustsale-media-worker` ~18 MiB RSS với bộ đệm thumbnail cục bộ `<= 320px` (`thumbs/`). |
+| **SQLite Local-First & Nhẹ RAM** | Cơ sở dữ liệu SQLite WAL tách biệt (`~/.local/share/rsale/rustsale.db`), `rsale-zalo-worker` ~12–13 MiB RSS (tắt THP + cắt scratch), `rsale-media-worker` ~18 MiB RSS với bộ đệm thumbnail cục bộ `<= 320px` (`thumbs/`). |
 | **Quét Google Maps & CRM** | Quét Google Maps headless (`cloak-runtime`), quản lý Leads/Danh mục/Danh bạ/Phễu bán hàng Kanban, chiến dịch đa bước, mẫu phản hồi nhanh & mẫu tiếp cận, nhập/xuất `.csv`/`.xlsx`, sao lưu/khôi phục `.rsbak`. |
 | **CLI-First + Thin MCP** | `rsale-cli` phủ 100% tính năng (22 nhóm lệnh, `--json --compact --fields ... --limit 20`), `rsale-mcp` mỏng đúng 10 công cụ (~990 token) và AI Skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~290 token). |
 
@@ -53,13 +53,13 @@ RSale là nền tảng CRM bán hàng và hội thoại đa kênh lưu trữ c�
 
 | Bản phân phối | Gói cài đặt | Ghi chú |
 |---|---|---|
-| Ubuntu 24.04 / Debian 13 | `rustsale-v4_<ver>_amd64.deb` | Build trong container đúng distro (`packaging/linux/build-deb-container.sh`) |
-| Arch Linux / CachyOS | `rustsale-v4-<ver>-x86_64.pkg.tar.zst` | Build qua `PKGBUILD` (`packaging/linux/build-arch-container.sh`) |
-| Fedora | `rustsale-v4-*.rpm` | Spec tại `packaging/linux/rustsale.spec` |
+| Ubuntu 24.04 / Debian 13 | `rsale_<ver>_amd64.deb` | Build trong container đúng distro (`packaging/linux/build-deb-container.sh`) |
+| Arch Linux / CachyOS | `rsale-<ver>-x86_64.pkg.tar.zst` | Build qua `PKGBUILD` (`packaging/linux/build-arch-container.sh`) |
+| Fedora | `rsale-*.rpm` | Spec tại `packaging/linux/rsale.spec` |
 
-Các gói desktop cài vào `/opt/rustsale-v4/` và lưu dữ liệu tại `~/.local/share/rustsale-v4` (app id `com.rustsale.crm.v4`):
+Các gói desktop cài vào `/opt/rsale/` và lưu dữ liệu tại `~/.local/share/rsale` (app id `com.rsale.crm`):
 
-- **Mở GUI:** `/usr/bin/rsale` (symlink trỏ `/usr/bin/rustsale-v4`, bọc `/opt/rustsale-v4/RSale` kèm giới hạn arena glibc)
+- **Mở GUI:** `/usr/bin/rsale` (launcher, bọc `/opt/rsale/RSale` kèm giới hạn arena glibc)
 - **Dùng CLI:** `/usr/bin/rsale-cli` (symlink tương thích cũ: `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`)
 - **Dùng MCP:** `/usr/bin/rsale-mcp` (symlink tương thích cũ: `/usr/bin/rustsale-mcp`)
 
@@ -73,18 +73,18 @@ Chạy 24/7 trên VPS Linux với **0 gói GTK4 / WebKitGTK / X11 / Wayland** (`
 # Build image từ thư mục chứa 13 binary headless Linux x86_64
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-36 \
+  -t localhost/rsale-headless:0.1.0-36 \
   /duong/dan/toi/13-binaries
 
 # Cài và khởi chạy dịch vụ systemd Quadlet (rootless)
 mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
 install -m 0600 /dev/null ~/.config/rustsale-headless/env
-cp packaging/container/rustsale-headless.container ~/.config/containers/systemd/
+cp packaging/container/rsale-headless.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
-systemctl --user enable --now rustsale-headless.service
+systemctl --user enable --now rsale-headless.service
 
 # Tạo Bearer token theo phạm vi quyền (chỉ in 1 lần, lưu SHA-256)
-podman exec rustsale-headless rsale token create \
+podman exec rsale-headless rsale token create \
   --data-dir /data --name agent --scopes inbox,timeline,read,crm_write,send
 ```
 
@@ -127,17 +127,17 @@ RSale tách biệt hoàn toàn UI, các worker nghiệp vụ và trình tự đ�
 app/  (NSH 0.10.1 TSX thuần, 0 dòng Rust)
   │
   ├── stdio NDJSON ──▶ rul-core/ (12 binary thuần Rul v1.3.1 Compact .rul, 0 thư viện GUI)
-  │                      • rustsale-rul-worker          SQLite WAL CRM, hộp thư/timeline, AI rules
-  │                      • rustsale-daemon              HTTP loopback /healthz, /v1/rpc, /mcp & giám sát
+  │                      • rsale-rul-worker          SQLite WAL CRM, hộp thư/timeline, AI rules
+  │                      • rsale-daemon              HTTP loopback /healthz, /v1/rpc, /mcp & giám sát
   │                      • rsale-cli / rsale-mcp        CLI 22 nhóm lệnh + MCP mỏng 10 công cụ
-  │                      • rustsale-zalo-worker         Zalo worker thuần Rul (zca-rl)
-  │                      • rustsale-wa-worker           Sidecar WhatsApp mỏng thuần Rul (wa-rl)
-  │                      • rustsale-media-worker        Spool, thumbnail <=320px, QR PNG, outbox FB/Email/WA
-  │                      • rustsale-scraper-worker      Quét Google Maps/danh mục + chống SSRF NET-1
-  │                      • rustsale-util-worker         HWID, nhập .csv/.xlsx, kiểm tra SMTP & gửi email
-  │                      • rustsale-license-worker      Secret vault + Supabase billing nướng lúc build
-  │                      • rustsale-fb-poller           Bộ quét tự động trả lời bình luận Facebook
-  │                      • rustsale-campaign-scheduler  Bộ lập lịch chiến dịch đa bước
+  │                      • rsale-zalo-worker         Zalo worker thuần Rul (zca-rl)
+  │                      • rsale-wa-worker           Sidecar WhatsApp mỏng thuần Rul (wa-rl)
+  │                      • rsale-media-worker        Spool, thumbnail <=320px, QR PNG, outbox FB/Email/WA
+  │                      • rsale-scraper-worker      Quét Google Maps/danh mục + chống SSRF NET-1
+  │                      • rsale-util-worker         HWID, nhập .csv/.xlsx, kiểm tra SMTP & gửi email
+  │                      • rsale-license-worker      Secret vault + Supabase billing nướng lúc build
+  │                      • rsale-fb-poller           Bộ quét tự động trả lời bình luận Facebook
+  │                      • rsale-campaign-scheduler  Bộ lập lịch chiến dịch đa bước
   │
   └── gọi scraper ───▶ sidecars/cloak-runtime (sidecar Chromium headless cho Google Maps)
 ```
@@ -172,7 +172,7 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 | [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md) | Kiến trúc 3 tầng, benchmark RAM/hiệu năng, bảo mật và CI |
 | [docs/v4/rul-cli.md](docs/v4/rul-cli.md) | `rsale-cli` 22 nhóm lệnh, `--fields`/`--compact`/`--limit`, thứ tự biến env |
 | [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | `rsale-mcp` mỏng 10 công cụ (`--stdio` & `--http`, MCP `2025-06-18`) |
-| [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rustsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, phạm vi quyền, rate limit |
+| [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, phạm vi quyền, rate limit |
 | [docs/local-api.md](docs/local-api.md) | Đặc tả Local API HTTP/RPC, 5 scope quyền, quy tắc gửi ảnh và audit |
 | [docs/v4/WORKER_PROTOCOL.md](docs/v4/WORKER_PROTOCOL.md) | Giao thức NDJSON stdio, nhóm op, bảng handle, giới hạn và idempotency |
 | [rul-core/README.md](rul-core/README.md) | Cấu trúc thuần Rul `v1.3.1` Compact `.rul`, giới hạn region, script build |

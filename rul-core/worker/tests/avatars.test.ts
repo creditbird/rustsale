@@ -1,5 +1,5 @@
 /**
- * RS-V4 #401 (parent #398, M2): avatar data of the Rul core (`rustsale-rul-worker`).
+ * RS-V4 #401 (parent #398, M2): avatar data of the Rul core (`rsale-rul-worker`).
  * `conversations.inboxPage` and `conversations.inboxTop` return a normalised 1:1 `avatarUrl`
  * (empty/blank -> null, with a fallback to the direct conversation avatar), a group `avatarUrl`,
  * `memberAvatars` (<= 4 active members) + `memberCount`, and pass the `telegram` channel through.

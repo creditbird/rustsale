@@ -1,5 +1,5 @@
 /**
- * RS-V4 #230 cut-over: the license state the Shell and `LicenseModal` read, now backed by `rustsale-wa-worker`.
+ * RS-V4 #230 cut-over: the license state the Shell and `LicenseModal` read, now backed by `rsale-wa-worker`.
  *
  * Every `license.*` op runs in the engine (`docs/v4/license-move-to-engine.md`): the session tokens, the Supabase
  * calls, the device registration and the payment polling stay there. This file keeps the names the screens already

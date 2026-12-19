@@ -1,5 +1,5 @@
 /**
- * RS-V4 #399/#401 (PR #404, B1 + B2): the three timeline ops of the Rul core (`rustsale-rul-worker`) return
+ * RS-V4 #399/#401 (PR #404, B1 + B2): the three timeline ops of the Rul core (`rsale-rul-worker`) return
  * `attachments[].localPath` (string, or null when the column is NULL or blank) and `reactions` on every message
  * (`[]` when none, otherwise `{ reactionIcon, count, includesMe, actors: [] }` groups; removed rows skipped).
  * With that, opening a conversation with a local image sends 0 `messageReactions` and 0 `downloadAttachment`

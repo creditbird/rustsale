@@ -1,6 +1,6 @@
 // RS #385 M4a: outbound Media CDN upload over HTTPS (TLS via the linked tls.rul) + DNS hostname resolution.
-// Drives the real `rustsale-wa-worker` against the loopback MockWaEdgeServer (WSS) and a loopback HTTPS CDN (Bun.serve + tls).
-//   RUSTSALE_WA_WORKER_BIN=/path/to/rustsale-wa-worker bun test rul-core/wa/tests/wa_worker_cdn_tls.test.ts
+// Drives the real `rsale-wa-worker` against the loopback MockWaEdgeServer (WSS) and a loopback HTTPS CDN (Bun.serve + tls).
+//   RUSTSALE_WA_WORKER_BIN=/path/to/rsale-wa-worker bun test rul-core/wa/tests/wa_worker_cdn_tls.test.ts
 // Requires ./mock_wa_edge (Elsu's protocol-suite helper). New test file only: the contract / protocol suites are untouched.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -294,7 +294,7 @@ async function runCase(o: CaseOpts) {
 beforeAll(() => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsv4-wa-cdntls-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_worker_cdn_tls] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_worker_cdn_tls] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
 });
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });

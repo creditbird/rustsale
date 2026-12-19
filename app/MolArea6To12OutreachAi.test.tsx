@@ -6,7 +6,7 @@
  * Enforces `routeAll = false` + `enableWorker(true)` through the real `workerWire.ts` /
  * `*Worker.ts` / `engineBridge.ts` routing tables (zero `routeAll = true` bypass in the
  * wire-contract tests), replays exact wire shapes verified against real
- * `/opt/rustsale-v4/rustsale-rul-worker` and `/opt/rustsale-v4/rustsale-wa-worker`, and
+ * `/opt/rsale/rsale-rul-worker` and `/opt/rsale/rsale-wa-worker`, and
  * exercises every UI molecule (tabs, filters, inputs, selects, checkboxes, chips, modals,
  * buttons, badges, counters, pagination, cross-page select-all, error & retry paths)
  * across all 7 screens.
@@ -130,7 +130,7 @@ test("routeAll=false: every Area 6-12 command routes explicitly through workerWi
           throw new WorkerError("APP_ERROR", "identity 0 not found", true);
         }
         if (op === "facebook.accounts") {
-          // Exact snake_case shape returned by real /opt/rustsale-v4/rustsale-rul-worker
+          // Exact snake_case shape returned by real /opt/rsale/rsale-rul-worker
           return [
             {
               channel_account_id: 7,
@@ -147,7 +147,7 @@ test("routeAll=false: every Area 6-12 command routes explicitly through workerWi
           ];
         }
         if (op === "zalo.accounts") {
-          // Exact camelCase shape returned by real /opt/rustsale-v4/rustsale-rul-worker
+          // Exact camelCase shape returned by real /opt/rsale/rsale-rul-worker
           return [
             {
               accountKey: "uid-real-1",

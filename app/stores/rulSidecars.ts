@@ -1,6 +1,6 @@
 /**
  * RS-V4 #380 (M4): reactive store & RPC routers for the 4 new pure-Rul sidecars
- * (`rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`).
+ * (`rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`).
  *
  * Backwards-compatibility rule for unit tests:
  *   When a legacy test installs `useEngineCaller(fake)` without installing a sidecar-specific caller/factory

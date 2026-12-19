@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Molecular-level OS/Shell E2E verifier for RSale (rustsale-v4) Linux packages (RS #335, #385, #394, #400, #406, #409).
+# Molecular-level OS/Shell E2E verifier for RSale (rsale) Linux packages (RS #335, #385, #394, #400, #406, #409).
 #
 # Isolation guarantees (never touches the user's real data dir, autostart, keyring, or desktop):
 #   - Creates a fresh throwaway HOME under /tmp/rs-os-e2e-XXXXXX with private XDG_DATA_HOME,
@@ -18,31 +18,31 @@
 #       until `IconPixmap` publishes `count > 0` with non-black visible pixels) and
 #       `com.canonical.dbusmenu.GetLayout` items ("Mở RSale", "Không làm phiền (DND)", "Thoát RSale").
 #   (b) Core child environment `/proc/<child_pid>/environ` & lazy-wa-worker guard (#385, #392, #394):
-#       Verifies a core cold-boot child spawned by RSale (`rustsale-rul-worker` preferred;
-#       fallback `rustsale-zalo-worker` / `rustsale-wa-worker`) inherits `DISPLAY=` and
-#       `DBUS_SESSION_BUS_ADDRESS=`, verifies `rustsale-wa-worker` is NOT eagerly spawned on
+#       Verifies a core cold-boot child spawned by RSale (`rsale-rul-worker` preferred;
+#       fallback `rsale-zalo-worker` / `rsale-wa-worker`) inherits `DISPLAY=` and
+#       `DBUS_SESSION_BUS_ADDRESS=`, verifies `rsale-wa-worker` is NOT eagerly spawned on
 #       a clean isolated HOME with 0 WhatsApp accounts, and verifies the packaged
-#       `/opt/rustsale-v4/rustsale-wa-worker` binary exists, is executable, links 0 GUI libs (`ldd`),
-#       and answers `engine.info` with `"name":"rustsale-wa-worker"`.
+#       `/opt/rsale/rsale-wa-worker` binary exists, is executable, links 0 GUI libs (`ldd`),
+#       and answers `engine.info` with `"name":"rsale-wa-worker"`.
 #   (c) `cloak-runtime` headless & no-display guard:
 #       Verifies `runtime_status` under `env -i`, verifies `launch(headless:false)` without
 #       DISPLAY/WAYLAND_DISPLAY returns PR #339's typed `browser_startup` Vietnamese error, and
 #       (when `--cache-dir` / `$CLOAKBROWSER_CACHE_DIR` has Chromium cached) verifies
 #       `launch(headless:true)` succeeds under both `env -i` (no DISPLAY) and `DISPLAY=:99`.
-#   (d) `/usr/bin/rustsale-v4` POSIX launcher wrapper guard (#400, #406):
-#       When `/usr/bin/rustsale-v4` (or a wrapper passed via `--app-bin`) is present, verifies it
+#   (d) `/usr/bin/rsale` POSIX launcher wrapper guard (#400, #406, RS #484):
+#       When `/usr/bin/rsale` (or a wrapper passed via `--app-bin`) is present, verifies it
 #       is an executable `#!/bin/sh` regular file (not a symlink) passing `sh -n`, exports
 #       `MALLOC_ARENA_MAX` (default 2) and `MALLOC_TRIM_THRESHOLD_` (default 131072) with override
-#       support, and `exec`s `/opt/rustsale-v4/RSale` in-place (same PID, no surviving parent
-#       shell process), plus desktop entry `Name=RSale` / `Exec=/usr/bin/rustsale-v4` and
-#       `/usr/bin/rsale -> /usr/bin/rustsale-v4` symlink when installed. Works identically with
-#       `--app-bin /opt/rustsale-v4/RSale`, `--app-bin /usr/bin/rustsale-v4`, or `--app-bin /usr/bin/rsale`.
+#       support, and `exec`s `/opt/rsale/RSale` in-place (same PID, no surviving parent
+#       shell process), plus desktop entry `Name=RSale` / `Exec=/usr/bin/rsale` and
+#       the compat link `/usr/bin/rustsale-v4 -> rsale` when installed. Works identically with
+#       `--app-bin /opt/rsale/RSale`, `--app-bin /usr/bin/rustsale-v4` (compat), or `--app-bin /usr/bin/rsale`.
 #
 # Usage:
 #   packaging/linux/verify-os-shell-e2e.sh [options]
-#     --app-bin <path>         Path to RSale runner or POSIX wrapper (default: /opt/rustsale-v4/RSale, fallback /opt/rustsale-v4/RustSale)
+#     --app-bin <path>         Path to RSale runner or POSIX wrapper (default: /opt/rsale/RSale, fallback /opt/rsale/RustSale)
 #     --cloak-bin <path>       Path to cloak-runtime (default: <runner dir>/cloak-runtime)
-#     --wa-worker-bin <path>   Path to rustsale-wa-worker (default: <runner dir>/rustsale-wa-worker)
+#     --wa-worker-bin <path>   Path to rsale-wa-worker (default: <runner dir>/rsale-wa-worker)
 #     --cache-dir <dir>        Optional CloakBrowser Chromium cache dir for live headless tests
 #     --startup-wait <sec>     Seconds to wait for core child + tray registration (default: 12)
 #     --expect-tray            Fail unless StatusNotifierItem + 3 DbusMenu labels + non-empty non-black IconPixmap are verified
@@ -91,10 +91,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$APP_BIN" ]]; then
-  if [[ -x "/opt/rustsale-v4/RSale" || ! -x "/opt/rustsale-v4/RustSale" ]]; then
-    APP_BIN="/opt/rustsale-v4/RSale"
+  if [[ -x "/opt/rsale/RSale" || ! -x "/opt/rsale/RustSale" ]]; then
+    APP_BIN="/opt/rsale/RSale"
   else
-    APP_BIN="/opt/rustsale-v4/RustSale"
+    APP_BIN="/opt/rsale/RustSale"
   fi
 fi
 
@@ -120,7 +120,7 @@ if [[ -z "$CLOAK_BIN" ]]; then
   CLOAK_BIN="$RUNNER_DIR/cloak-runtime"
 fi
 if [[ -z "$WA_WORKER_BIN" ]]; then
-  WA_WORKER_BIN="$RUNNER_DIR/rustsale-wa-worker"
+  WA_WORKER_BIN="$RUNNER_DIR/rsale-wa-worker"
 fi
 
 APP_IS_WRAPPER=0
@@ -132,12 +132,12 @@ fi
 if [[ -f "$APP_RESOLVED" && ! -L "$APP_RESOLVED" ]] && head -n1 "$APP_RESOLVED" 2>/dev/null | grep -q '^#!'; then
   APP_IS_WRAPPER=1
   WRAPPER_BIN="$APP_RESOLVED"
-elif [[ "$APP_BIN" == /opt/rustsale-v4/* || "$APP_BIN" == /usr/bin/rustsale-v4 || "$APP_BIN" == /usr/bin/rsale ]]; then
-  if [[ -e "/usr/bin/rustsale-v4" || -L "/usr/bin/rustsale-v4" ]]; then
-    WRAPPER_BIN="/usr/bin/rustsale-v4"
+elif [[ "$APP_BIN" == /opt/rsale/* || "$APP_BIN" == /usr/bin/rustsale-v4 || "$APP_BIN" == /usr/bin/rsale ]]; then
+  if [[ -e "/usr/bin/rsale" || -L "/usr/bin/rsale" ]]; then
+    WRAPPER_BIN="/usr/bin/rsale"
   fi
 else
-  STAGE_WRAPPER_CANDIDATE="$(dirname "$(dirname "$(dirname "$APP_BIN")")")/usr/bin/rustsale-v4"
+  STAGE_WRAPPER_CANDIDATE="$(dirname "$(dirname "$(dirname "$APP_BIN")")")/usr/bin/rsale"
   if [[ -e "$STAGE_WRAPPER_CANDIDATE" || -L "$STAGE_WRAPPER_CANDIDATE" ]]; then
     WRAPPER_BIN="$STAGE_WRAPPER_CANDIDATE"
   fi
@@ -146,7 +146,7 @@ fi
 # ---- Pre-flight checks ----
 [[ -x "$APP_BIN" ]] || { echo "FAIL: app binary not executable: $APP_BIN" >&2; exit 1; }
 [[ -x "$CLOAK_BIN" ]] || { echo "FAIL: cloak-runtime binary not executable: $CLOAK_BIN" >&2; exit 1; }
-[[ -x "$WA_WORKER_BIN" ]] || { echo "FAIL: rustsale-wa-worker binary not executable: $WA_WORKER_BIN" >&2; exit 1; }
+[[ -x "$WA_WORKER_BIN" ]] || { echo "FAIL: rsale-wa-worker binary not executable: $WA_WORKER_BIN" >&2; exit 1; }
 command -v dbus-run-session >/dev/null 2>&1 || { echo "FAIL: dbus-run-session not found" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 1; }
 python3 -c 'import gi; gi.require_version("Gio", "2.0"); from gi.repository import Gio, GLib' 2>/dev/null || {
@@ -678,9 +678,9 @@ import sys
 import time
 
 CORE_CHILD_PRIORITY = (
-    "rustsale-rul-worker",
-    "rustsale-zalo-worker",
-    "rustsale-wa-worker",
+    "rsale-rul-worker",
+    "rsale-zalo-worker",
+    "rsale-wa-worker",
 )
 INTERPRETERS = ("sh", "bash", "dash", "zsh", "env", "python", "python3", "node", "bun")
 
@@ -857,7 +857,7 @@ def cmd_scan(app_pid, track_file):
     desc = record_descendants([app_pid], tracked, infos, children)
     save_tracked(track_file, tracked)
 
-    # Match descendants by priority for core cold-boot child and independently check for rustsale-wa-worker.
+    # Match descendants by priority for core cold-boot child and independently check for rsale-wa-worker.
     matched_by_name = {}
     wa_worker_pid = None
     observed_bins = set()
@@ -868,11 +868,11 @@ def cmd_scan(app_pid, track_file):
             continue
         bins = extract_bin_names(info["argv"], info["exe"])
         for b in bins:
-            if b.startswith("rustsale-") or b == "cloak-runtime":
+            if b.startswith(("rsale-", "rustsale-")) or b == "cloak-runtime":
                 observed_bins.add(b)
             if b in CORE_CHILD_PRIORITY and b not in matched_by_name:
                 matched_by_name[b] = pid
-            if b == "rustsale-wa-worker" and wa_worker_pid is None:
+            if b == "rsale-wa-worker" and wa_worker_pid is None:
                 wa_worker_pid = pid
 
     child_pid = None
@@ -886,7 +886,7 @@ def cmd_scan(app_pid, track_file):
     # Include any historically tracked rustsale-* binaries in observed_bins for diagnostics.
     for entry in tracked.values():
         for b in entry.get("bins") or []:
-            if b.startswith("rustsale-") or b == "cloak-runtime":
+            if b.startswith(("rsale-", "rustsale-")) or b == "cloak-runtime":
                 observed_bins.add(b)
 
     print(
@@ -930,7 +930,7 @@ def collect_cleanup_targets(app_pid, tracked, fake_home, protected_pids):
             if info["state"] in ("Z", "X", "x"):
                 continue
             bins = extract_bin_names(info["argv"], info["exe"])
-            if not any(b.startswith("rustsale-") or b == "cloak-runtime" for b in bins):
+            if not any(b.startswith(("rsale-", "rustsale-")) or b == "cloak-runtime" for b in bins):
                 continue
             if has_fake_home(p, fake_home):
                 targets[p] = info["starttime"]
@@ -983,7 +983,7 @@ def cmd_cleanup(app_pid, track_file, fake_home, watcher_pid):
                     break
                 time.sleep(0.05)
 
-    # Terminate any surviving descendants (rustsale-rul-worker, rustsale-zalo-worker, etc.).
+    # Terminate any surviving descendants (rsale-rul-worker, rsale-zalo-worker, etc.).
     targets = collect_cleanup_targets(app_pid, tracked, fake_home, protected)
     if targets:
         signal_targets(targets, signal.SIGTERM)
@@ -1074,8 +1074,8 @@ CAPTURED_ENV=0
 SNI_READY=0
 SETTLE_TICKS=0
 # Allow a short settle window (4 * 0.5s = 2.0s) after core child env, SNI tray menu,
-# and rustsale-zalo-worker are ready (checkEnabledWhatsapp() runs after startZaloWorker())
-# so any delayed cold-boot spawn (e.g. an accidental eager rustsale-wa-worker regression) is caught.
+# and rsale-zalo-worker are ready (checkEnabledWhatsapp() runs after startZaloWorker())
+# so any delayed cold-boot spawn (e.g. an accidental eager rsale-wa-worker regression) is caught.
 SETTLE_TARGET=4
 APP_ALIVE_AT_END="no"
 STEPS=$(( STARTUP_WAIT * 2 ))
@@ -1111,7 +1111,7 @@ PYPARSE
   fi
   if [[ -n "$s_child_pid" ]]; then
     if [[ -z "$CHILD_PID" ]] \
-      || [[ "$CHILD_BIN" != "rustsale-rul-worker" && "$s_child_bin" == "rustsale-rul-worker" ]] \
+      || [[ "$CHILD_BIN" != "rsale-rul-worker" && "$s_child_bin" == "rsale-rul-worker" ]] \
       || [[ "$CAPTURED_ENV" == "0" && ! -r "/proc/$CHILD_PID/environ" ]]; then
       CHILD_PID="$s_child_pid"
       CHILD_BIN="$s_child_bin"
@@ -1154,14 +1154,14 @@ PYCHK
       SNI_READY=1
     fi
   fi
-  # Early exit once preferred rustsale-rul-worker environ + SNI menu + IconPixmap inspection succeed,
-  # rustsale-zalo-worker has been observed (checkEnabledWhatsapp() runs after startZaloWorker()),
-  # and the 2.0s settle window passes. If rustsale-zalo-worker has not been seen yet (or is absent),
+  # Early exit once preferred rsale-rul-worker environ + SNI menu + IconPixmap inspection succeed,
+  # rsale-zalo-worker has been observed (checkEnabledWhatsapp() runs after startZaloWorker()),
+  # and the 2.0s settle window passes. If rsale-zalo-worker has not been seen yet (or is absent),
   # keep polling until STARTUP_WAIT so late spawns are caught without causing a false failure.
-  if [[ "$CHILD_BIN" == "rustsale-rul-worker" \
+  if [[ "$CHILD_BIN" == "rsale-rul-worker" \
      && "$CAPTURED_ENV" == "1" \
      && "$SNI_READY" == "1" \
-     && "$DESC_BINS_JSON" == *'"rustsale-zalo-worker"'* ]]; then
+     && "$DESC_BINS_JSON" == *'"rsale-zalo-worker"'* ]]; then
     SETTLE_TICKS=$(( SETTLE_TICKS + 1 ))
     if [[ "$SETTLE_TICKS" -ge "$SETTLE_TARGET" ]]; then
       break
@@ -1254,7 +1254,7 @@ PYMETA
 SHEOF
 chmod 0755 "$FAKE_HOME/run_shell_probe.sh"
 
-echo "=== RSale (rustsale-v4) Molecular OS/Shell E2E Verification ==="
+echo "=== RSale (rsale) Molecular OS/Shell E2E Verification ==="
 echo "app_bin        : $APP_BIN"
 echo "wrapper_bin    : ${WRAPPER_BIN:-<none>}"
 echo "cloak_bin      : $CLOAK_BIN"
@@ -1369,7 +1369,7 @@ if [[ -n "$CACHE_DIR" && -d "$CACHE_DIR" ]] && find "$CACHE_DIR" -maxdepth 3 -na
   )"
 fi
 
-# ---- Phase 2b: rustsale-wa-worker binary check (ldd 0 GUI libs + engine.info -> name=rustsale-wa-worker) ----
+# ---- Phase 2b: rsale-wa-worker binary check (ldd 0 GUI libs + engine.info -> name=rsale-wa-worker) ----
 mkdir -p "$FAKE_HOME/wa-worker-probe"
 WA_LDD_OUT="$(ldd "$WA_WORKER_BIN" 2>&1 || true)"
 WA_INFO_OUT="$(
@@ -1407,7 +1407,7 @@ finally:
 PYWA
 )"
 
-# ---- Phase 2c: /usr/bin/rustsale-v4 POSIX launcher wrapper check (#400) ----
+# ---- Phase 2c: /usr/bin/rsale POSIX launcher wrapper check (#400) ----
 WRAPPER_PROBE_JSON="$FAKE_HOME/wrapper_probe.json"
 python3 - "$WRAPPER_BIN" "$FAKE_HOME" "$SAFE_PATH" "$WRAPPER_PROBE_JSON" <<'PYWRAP'
 import json
@@ -1469,13 +1469,13 @@ if not result["errors"]:
     exec_match = None
     exec_idx = -1
     for idx, ln in enumerate(non_empty):
-        m = re.match(r'^exec\s+["\']?(/opt/rustsale-v4/RSale)["\']?\s+"\$@"$', ln)
+        m = re.match(r'^exec\s+["\']?(/opt/rsale/RSale)["\']?\s+"\$@"$', ln)
         if m:
             exec_match = m
             exec_idx = idx
             break
     if not exec_match:
-        result["errors"].append('wrapper must end with `exec /opt/rustsale-v4/RSale "$@"`')
+        result["errors"].append('wrapper must end with `exec /opt/rsale/RSale "$@"`')
     else:
         result["exec_target"] = exec_match.group(1)
         if exec_idx != len(non_empty) - 1:
@@ -1542,31 +1542,32 @@ if not result["errors"]:
         if kv_o.get("arena") != "4" or kv_o.get("trim") != "65536":
             result["errors"].append(f"wrapper did not honor env overrides: {kv_o!r}")
 
-    if wrapper_path == "/usr/bin/rustsale-v4":
-        desktop_file = "/usr/share/applications/com.rustsale.crm.v4.desktop"
+    if wrapper_path == "/usr/bin/rsale":
+        desktop_file = "/usr/share/applications/com.rsale.crm.desktop"
         if os.path.isfile(desktop_file):
             result["desktop_checked"] = True
             with open(desktop_file, "r", encoding="utf-8", errors="replace") as f:
                 d_lines = [ln.strip() for ln in f.read().splitlines()]
-            if "Exec=/usr/bin/rustsale-v4" not in d_lines:
+            if "Exec=/usr/bin/rsale" not in d_lines:
                 result["desktop_exec_ok"] = False
-                result["errors"].append("desktop entry Exec= is not /usr/bin/rustsale-v4")
+                result["errors"].append("desktop entry Exec= is not /usr/bin/rsale")
             if "Name=RSale" not in d_lines:
                 result["desktop_name_ok"] = False
                 result["errors"].append("desktop entry Name= is not RSale")
-        rsale_link = "/usr/bin/rsale"
-        if os.path.lexists(rsale_link):
+        # RS #484: the retired GUI command name stays as a compat symlink to the launcher (rsale-migration lives in the launcher).
+        compat_link = "/usr/bin/rustsale-v4"
+        if os.path.lexists(compat_link):
             result["rsale_symlink_checked"] = True
-            if not os.path.islink(rsale_link):
+            if not os.path.islink(compat_link):
                 result["rsale_symlink_ok"] = False
-                result["errors"].append("/usr/bin/rsale exists but is not a symlink")
+                result["errors"].append("/usr/bin/rustsale-v4 exists but is not a symlink")
             else:
-                rsale_target = os.readlink(rsale_link)
-                result["rsale_symlink_target"] = rsale_target
-                if rsale_target != "/usr/bin/rustsale-v4":
+                compat_target = os.readlink(compat_link)
+                result["rsale_symlink_target"] = compat_target
+                if compat_target not in ("rsale", "/usr/bin/rsale"):
                     result["rsale_symlink_ok"] = False
                     result["errors"].append(
-                        f"/usr/bin/rsale symlink target is {rsale_target!r}, expected '/usr/bin/rustsale-v4'"
+                        f"/usr/bin/rustsale-v4 symlink target is {compat_target!r}, expected 'rsale'"
                     )
 
 result["ok"] = len(result["errors"]) == 0
@@ -1641,7 +1642,7 @@ def report(check_id, status, detail, hard_fail=False):
     if hard_fail:
         failures.append(f"{check_id}: {detail}")
 
-# 1. App launch & core cold-boot child spawn (rustsale-rul-worker preferred; fallback rustsale-zalo-worker / rustsale-wa-worker)
+# 1. App launch & core cold-boot child spawn (rsale-rul-worker preferred; fallback rsale-zalo-worker / rsale-wa-worker)
 child_pid = meta.get("child_pid")
 child_bin = meta.get("child_bin")
 wa_worker_pid = meta.get("wa_worker_pid")
@@ -1662,28 +1663,28 @@ else:
     )
 
 # 1b. Lazy-wa-worker cold-boot regression guard (#385, #392, #394): isolated clean HOME has 0 WhatsApp accounts,
-# so rustsale-wa-worker (and legacy rustsale-engine) must NOT be eagerly spawned at startup.
+# so rsale-wa-worker (and legacy rsale-engine) must NOT be eagerly spawned at startup.
 if not app_ok:
     report(
         "shell.lazy_wa_worker_cold_boot",
         "SKIP",
         "skipped because app/core child did not reach steady state",
     )
-elif wa_worker_pid is None and "rustsale-wa-worker" not in desc_bins and "rustsale-engine" not in desc_bins:
+elif wa_worker_pid is None and "rsale-wa-worker" not in desc_bins and "rsale-engine" not in desc_bins:
     report(
         "shell.lazy_wa_worker_cold_boot",
         "PASS",
-        "rustsale-wa-worker was not eagerly spawned on clean isolated HOME (0 WhatsApp accounts; #385/#392/#394 verified)",
+        "rsale-wa-worker was not eagerly spawned on clean isolated HOME (0 WhatsApp accounts; #385/#392/#394 verified)",
     )
 else:
     report(
         "shell.lazy_wa_worker_cold_boot",
         "FAIL",
-        f"rustsale-wa-worker was eagerly spawned (pid={wa_worker_pid}, descendants={desc_bins}) on clean isolated HOME (regression of #392/#394)",
+        f"rsale-wa-worker was eagerly spawned (pid={wa_worker_pid}, descendants={desc_bins}) on clean isolated HOME (regression of #392/#394)",
         hard_fail=True,
     )
 
-# 1c. Packaged rustsale-wa-worker binary verification (#385): executable, 0 missing libs, 0 GUI libs, engine.info -> name=rustsale-wa-worker
+# 1c. Packaged rsale-wa-worker binary verification (#385): executable, 0 missing libs, 0 GUI libs, engine.info -> name=rsale-wa-worker
 wa_missing_libs = [ln.strip() for ln in wa_ldd_out.splitlines() if "not found" in ln]
 wa_gui_libs = [ln.strip() for ln in wa_ldd_out.splitlines() if re.search(r"libgtk-4|libwebkit|libX11", ln, re.I)]
 wa_info_reply = None
@@ -1701,7 +1702,7 @@ for ln in (wa_info_raw or "").splitlines():
 wa_info_ok_payload = wa_info_reply.get("ok") if isinstance(wa_info_reply, dict) else None
 wa_info_ok = (
     isinstance(wa_info_ok_payload, dict)
-    and wa_info_ok_payload.get("name") == "rustsale-wa-worker"
+    and wa_info_ok_payload.get("name") == "rsale-wa-worker"
 )
 wa_bin_ok = os.access(wa_worker_bin, os.X_OK) and not wa_missing_libs and not wa_gui_libs and wa_info_ok
 report(
@@ -1897,19 +1898,19 @@ else:
         "no pre-populated CloakBrowser Chromium cache supplied (clean-room mode)",
     )
 
-# 8. POSIX launcher wrapper check (/usr/bin/rustsale-v4, #400)
+# 8. POSIX launcher wrapper check (/usr/bin/rsale, #400)
 if not wrapper_probe.get("checked"):
     report(
         "launcher.posix_wrapper",
         "SKIP",
-        "no /usr/bin/rustsale-v4 wrapper present for this app_bin",
+        "no /usr/bin/rsale wrapper present for this app_bin",
     )
 else:
     w_errors = list(wrapper_probe.get("errors") or [])
     live_detail = ""
     if app_is_wrapper and app_ok:
         app_exe = meta.get("app_exe") or ""
-        expected_target = wrapper_probe.get("exec_target") or "/opt/rustsale-v4/RSale"
+        expected_target = wrapper_probe.get("exec_target") or "/opt/rsale/RSale"
         resolved_target = os.path.realpath(expected_target) if os.path.exists(expected_target) else expected_target
         if app_exe != resolved_target and app_exe != expected_target:
             w_errors.append(

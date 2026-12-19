@@ -189,7 +189,7 @@ afterAll(() => {
   }
 });
 
-describe("rustsale-fb-poller pure-Rul E2E (#356)", () => {
+describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
   test("ELF64 binary has zero GTK4/WebKit/X11/libsecret shared library dependencies", () => {
     const ldd = Bun.spawnSync(["ldd", pollerBin], { stdout: "pipe", stderr: "pipe" });
     expect(ldd.exitCode).toBe(0);

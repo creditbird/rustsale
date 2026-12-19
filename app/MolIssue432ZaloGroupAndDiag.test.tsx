@@ -122,7 +122,7 @@ test("RS #432 ZaloWorkerClient and the zaloWorkerDiagnostic store receive `zw di
     }),
   );
   try {
-    startZaloWorker({ dataDir: "/data/rs", command: "/opt/x/rustsale-zalo-worker" });
+    startZaloWorker({ dataDir: "/data/rs", command: "/opt/x/rsale-zalo-worker" });
     const c = kids[0]!;
     c.err("zw diag 4 0");
     c.err("zw diag 2 5");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes the tarball the PKGBUILD installs from: the staged install tree under root/.
-# Usage: build-tarball.sh <nsh-output-dir> <out-dir>   (writes <out-dir>/rustsale-<version>-linux-x86_64.tar.gz)
+# Usage: build-tarball.sh <nsh-output-dir> <out-dir>   (writes <out-dir>/rsale-<version>-linux-x86_64.tar.gz)
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 SRC="${1:?usage: build-tarball.sh <nsh-output-dir> <out-dir>}"
@@ -11,9 +11,9 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/root" "$OUT"
 stage_tree "$SRC" "$WORK/root"
 assert_no_demo "$(find_runner "$SRC")"
-# Post-#380/#385: license auth and Supabase config live in rustsale-license-worker (pure Rul).
-if [[ -x "$SRC/rustsale-license-worker" ]]; then
-  assert_supabase_baked "$SRC/rustsale-license-worker"
+# Post-#380/#385: license auth and Supabase config live in rsale-license-worker (pure Rul).
+if [[ -x "$SRC/rsale-license-worker" ]]; then
+  assert_supabase_baked "$SRC/rsale-license-worker"
 else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi

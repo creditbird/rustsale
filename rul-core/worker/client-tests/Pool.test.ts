@@ -751,7 +751,7 @@ describe("restarts", () => {
     let spawns = 0;
     // the writer is spawned first and starts; every reader spawn fails
     const spawn = (command: string, args: string[]) => {
-      if (spawns++ > 0) throw new Error("ENOENT: rustsale-rul-worker not found");
+      if (spawns++ > 0) throw new Error("ENOENT: rsale-rul-worker not found");
       return spawner.spawn(command, args);
     };
     const events: PoolEvent[] = [];
@@ -998,16 +998,16 @@ describe("worker command: no PATH lookup (#241)", () => {
   test("by default every child is started by the absolute path of the installed worker", async () => {
     const { p, spawner } = pool();
     await p.ready();
-    expect(WORKER_PROGRAM).toBe("/opt/rustsale-v4/rustsale-rul-worker");
+    expect(WORKER_PROGRAM).toBe("/opt/rsale/rsale-rul-worker");
     expect(spawner.commands.length).toBe(3);
     // the command is the whole string before the first argument; none is a bare name
     expect(spawner.commands.every((c) => c === WORKER_PROGRAM)).toBe(true);
-    expect(spawner.commands.some((c) => c === "rustsale-rul-worker")).toBe(false);
+    expect(spawner.commands.some((c) => c === "rsale-rul-worker")).toBe(false);
     await p.close();
   });
 
   test("a bare or relative command is refused before anything starts", () => {
-    for (const command of ["rustsale-rul-worker", "./rustsale-rul-worker", "bin/rustsale-rul-worker", "~/.local/bin/rustsale-rul-worker", ""]) {
+    for (const command of ["rsale-rul-worker", "./rsale-rul-worker", "bin/rsale-rul-worker", "~/.local/bin/rsale-rul-worker", ""]) {
       const spawner = new FakeSpawner();
       let thrown: unknown = null;
       try {
@@ -1023,9 +1023,9 @@ describe("worker command: no PATH lookup (#241)", () => {
   });
 
   test("an absolute command of the caller (a development build) is used as given", async () => {
-    const { p, spawner } = pool({}, { command: "/tmp/build/rustsale-rul-worker" });
+    const { p, spawner } = pool({}, { command: "/tmp/build/rsale-rul-worker" });
     await p.ready();
-    expect(spawner.commands.every((c) => c === "/tmp/build/rustsale-rul-worker")).toBe(true);
+    expect(spawner.commands.every((c) => c === "/tmp/build/rsale-rul-worker")).toBe(true);
     await p.close();
   });
 
@@ -1039,7 +1039,7 @@ describe("worker command: no PATH lookup (#241)", () => {
     }
     expect((thrown as WorkerError).code).toBe("SPAWN_FAILED");
     expect(spawner.commands).toEqual([]);
-    const ok = new WorkerPool({ platform: "macos", command: "/opt/x/rustsale-rul-worker", spawn: spawner.spawn });
+    const ok = new WorkerPool({ platform: "macos", command: "/opt/x/rsale-rul-worker", spawn: spawner.spawn });
     expect(ok instanceof WorkerPool).toBe(true);
     return ok.close();
   });

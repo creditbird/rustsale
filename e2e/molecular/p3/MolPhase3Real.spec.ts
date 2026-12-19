@@ -3,11 +3,11 @@
  *
  * Covers the 5 Phase 3 pillars against real compiled ELF binaries in an isolated `/tmp/rsv4-p3-mol-*` sandbox:
  *   - Pillar A (#344): Legacy Rust `local_api` removal, `axum` prod removal & `check-zero-new-rust.sh` + CI `paths:` guard
- *   - Pillar B (#345): `rustsale-daemon` unified pure-Rul Local API daemon, child supervision, hot-reload RBAC & `audit.jsonl`
- *   - Pillar C (#346): `rustsale-mcp` pure-Rul 10-tool MCP server across `--stdio` & Streamable HTTP `POST /mcp`, Security & P99 < 50ms
- *   - Pillar D (#347): `rustsale-cli` pure-Rul CLI (15 command groups, tiered `--help`, `0600` token registry & pure-Rul ASCII QR)
- *   - Pillar E (#348): `Containerfile.headless` rootless Podman (`USER 1000:1000`, 0 GTK4/WebKit/X11, 8->9-binary bundle w/ `rustsale-zalo-worker`)
- *   - Pillar F (#370): `rustsale-zalo-worker` (9th binary, pure Rul, 0 GTK4/X11) + Pure-TSX bridge & `"Kết bạn Zalo"` (`sendZaloFriendRequest`)
+ *   - Pillar B (#345): `rsale-daemon` unified pure-Rul Local API daemon, child supervision, hot-reload RBAC & `audit.jsonl`
+ *   - Pillar C (#346): `rsale-mcp` pure-Rul 10-tool MCP server across `--stdio` & Streamable HTTP `POST /mcp`, Security & P99 < 50ms
+ *   - Pillar D (#347): `rsale-cli` pure-Rul CLI (15 command groups, tiered `--help`, `0600` token registry & pure-Rul ASCII QR)
+ *   - Pillar E (#348): `Containerfile.headless` rootless Podman (`USER 1000:1000`, 0 GTK4/WebKit/X11, 8->9-binary bundle w/ `rsale-zalo-worker`)
+ *   - Pillar F (#370): `rsale-zalo-worker` (9th binary, pure Rul, 0 GTK4/X11) + Pure-TSX bridge & `"Kết bạn Zalo"` (`sendZaloFriendRequest`)
  *
  * Modes:
  *   - Auto-detect (default): compiles/runs every Phase 3 component currently present in the branch or `$MOL_P3_BIN_DIR`,
@@ -36,7 +36,7 @@ import { deflateSync } from "node:zlib";
 
 export const P3_SANDBOX_PREFIX = "/tmp/rsv4-p3-mol-";
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
-const REAL_PROD_DATA_DIR = join(homedir(), ".local/share/rustsale-v4");
+const REAL_PROD_DATA_DIR = join(homedir(), ".local/share/rsale");
 const REQUIRE_ALL = process.env.MOL_P3_REQUIRE_ALL === "1";
 const RUN_PODMAN = process.env.MOL_P3_PODMAN === "1";
 
@@ -46,7 +46,10 @@ export function assertP3Sandbox(dir: string): void {
     !dir.startsWith(P3_SANDBOX_PREFIX) ||
     dir.includes("..") ||
     dir.includes("rustsale-v4") ||
-    dir.includes("com.rustsale")
+    dir.includes("com.rustsale") ||
+    dir.includes("com.rsale") ||
+    dir.includes("/rsale/") ||
+    dir.endsWith("/rsale")
   ) {
     throw new Error(
       `Phase 3 molecular harness refuses unsafe path ${dir}: only ${P3_SANDBOX_PREFIX}* is permitted`,
@@ -176,7 +179,7 @@ class RealRulWorker {
         return parsed;
       }
       const { value, done } = await this.reader.read();
-      if (done) throw new Error("rustsale-rul-worker closed stdout unexpectedly");
+      if (done) throw new Error("rsale-rul-worker closed stdout unexpectedly");
       this.buf += new TextDecoder().decode(value);
     }
   }
@@ -319,20 +322,20 @@ function buildOrLocateBinaries(outBinDir: string): Phase3Binaries {
   };
 
   return {
-    worker: resolveOne("rustsale-rul-worker", "scripts/v4/build-rul-worker.sh", "/opt/rustsale-v4/rustsale-rul-worker", "RUSTSALE_WORKER_BIN"),
-    engine: resolveOne("rustsale-engine", null, "/opt/rustsale-v4/rustsale-engine", "RUSTSALE_ENGINE_BIN"),
-    daemon: resolveOne("rustsale-daemon", "scripts/v4/build-rul-daemon.sh", null, "RUSTSALE_DAEMON_BIN"),
-    mcp: resolveOne("rustsale-mcp", "scripts/v4/build-rul-mcp.sh", null),
-    cli: resolveOne("rustsale-cli", "scripts/v4/build-rul-cli.sh", null),
-    fbPoller: resolveOne("rustsale-fb-poller", "scripts/v4/build-rul-fb-poller.sh", null, "RUSTSALE_FB_POLLER_BIN"),
-    campaignScheduler: resolveOne("rustsale-campaign-scheduler", "scripts/v4/build-rul-campaign-scheduler.sh", null),
+    worker: resolveOne("rsale-rul-worker", "scripts/v4/build-rul-worker.sh", "/opt/rsale/rsale-rul-worker", "RUSTSALE_WORKER_BIN"),
+    engine: resolveOne("rsale-engine", null, "/opt/rsale/rsale-engine", "RUSTSALE_ENGINE_BIN"),
+    daemon: resolveOne("rsale-daemon", "scripts/v4/build-rul-daemon.sh", null, "RUSTSALE_DAEMON_BIN"),
+    mcp: resolveOne("rsale-mcp", "scripts/v4/build-rul-mcp.sh", null),
+    cli: resolveOne("rsale-cli", "scripts/v4/build-rul-cli.sh", null),
+    fbPoller: resolveOne("rsale-fb-poller", "scripts/v4/build-rul-fb-poller.sh", null, "RUSTSALE_FB_POLLER_BIN"),
+    campaignScheduler: resolveOne("rsale-campaign-scheduler", "scripts/v4/build-rul-campaign-scheduler.sh", null),
     zaloWorker: resolveOne(
-      "rustsale-zalo-worker",
+      "rsale-zalo-worker",
       "scripts/v4/build-rul-zalo-worker.sh",
-      "/opt/rustsale-v4/rustsale-zalo-worker",
+      "/opt/rsale/rsale-zalo-worker",
       "RUSTSALE_ZALO_WORKER_BIN",
     ),
-    cloak: resolveOne("cloak-runtime", null, "/opt/rustsale-v4/cloak-runtime", "RUSTSALE_SIDECAR_PATH"),
+    cloak: resolveOne("cloak-runtime", null, "/opt/rsale/cloak-runtime", "RUSTSALE_SIDECAR_PATH"),
   };
 }
 
@@ -427,7 +430,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
     ];
     writeFileSync(join(DATA_DIR, "local-api-clients.json"), JSON.stringify(clientsRegistry), { mode: 0o600 });
 
-    // 3. Seed isolated SQLite database via real `rustsale-rul-worker`
+    // 3. Seed isolated SQLite database via real `rsale-rul-worker`
     if (BINS.worker) {
       const initWorker = new RealRulWorker(BINS.worker, DATA_DIR, sandboxEnv(BOOT_SANDBOX), trackedPids);
       const pingRes = await initWorker.call("ping");
@@ -526,8 +529,8 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         }
         expect(healthy).toBe(true);
       } else {
-        // Keep real `rustsale-rul-worker` alive and serve the Phase 3 `/v1/rpc` contract over it so `#346` & `#347`
-        // can run full real-SQLite molecular tests even before `#345` (`rustsale-daemon`) is merged.
+        // Keep real `rsale-rul-worker` alive and serve the Phase 3 `/v1/rpc` contract over it so `#346` & `#347`
+        // can run full real-SQLite molecular tests even before `#345` (`rsale-daemon`) is merged.
         worker = initWorker;
         gatewayServer = startRealWorkerGateway();
         apiUrl = `http://127.0.0.1:${gatewayServer.port}`;
@@ -843,9 +846,9 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   });
 
   // ===========================================================================
-  // PILLAR B: #345 `rustsale-daemon` Unified Pure-Rul Daemon
+  // PILLAR B: #345 `rsale-daemon` Unified Pure-Rul Daemon
   // ===========================================================================
-  describe.skipIf(!BINS.daemon || !BINS.engine)("Pillar B (#345) · Real rustsale-daemon Supervision, Auth, RBAC & Audit", () => {
+  describe.skipIf(!BINS.daemon || !BINS.engine)("Pillar B (#345) · Real rsale-daemon Supervision, Auth, RBAC & Audit", () => {
     test("P3-B1/B2: ELF links only minimal C/SQLite libs (0 GTK4/WebKit/X11) and GET /healthz reports worker + engine up", async () => {
       const needed = inspectElfNeeded(BINS.daemon!);
       for (const lib of needed) {
@@ -907,10 +910,10 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   });
 
   // ===========================================================================
-  // PILLAR C: #346 `rustsale-mcp` Pure-Rul 10-Tool MCP Server (Stdio & HTTP)
+  // PILLAR C: #346 `rsale-mcp` Pure-Rul 10-Tool MCP Server (Stdio & HTTP)
   // ===========================================================================
-  describe.skipIf(!BINS.mcp || !BINS.worker)("Pillar C (#346) · Real rustsale-mcp 10 Tools, Stdio + HTTP, Security & P99", () => {
-    test("P3-C1: rustsale-mcp ELF64 links solely libc.so.6", () => {
+  describe.skipIf(!BINS.mcp || !BINS.worker)("Pillar C (#346) · Real rsale-mcp 10 Tools, Stdio + HTTP, Security & P99", () => {
+    test("P3-C1: rsale-mcp ELF64 links solely libc.so.6", () => {
       expect(inspectElfNeeded(BINS.mcp!)).toEqual(["libc.so.6"]);
     });
 
@@ -1251,9 +1254,9 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   });
 
   // ===========================================================================
-  // PILLAR D: #347 `rustsale-cli` Pure-Rul CLI (15 Groups + Pure-Rul ASCII QR)
+  // PILLAR D: #347 `rsale-cli` Pure-Rul CLI (15 Groups + Pure-Rul ASCII QR)
   // ===========================================================================
-  describe.skipIf(!BINS.cli || !BINS.worker)("Pillar D (#347) · Real rustsale-cli 15 Groups, 0600 Token Registry & ASCII QR", () => {
+  describe.skipIf(!BINS.cli || !BINS.worker)("Pillar D (#347) · Real rsale-cli 15 Groups, 0600 Token Registry & ASCII QR", () => {
     const runCli = async (args: string[], extraEnv: Record<string, string> = {}) => {
       const proc = Bun.spawn([BINS.cli!, ...args], {
         cwd: BOOT_SANDBOX,
@@ -1360,20 +1363,20 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
       expect(cf).toContain("umask 0077");
       expect(cf).toContain("chromium");
       const expectedBins = [
-        "rustsale-daemon",
-        "rustsale-mcp",
-        "rustsale-cli",
-        "rustsale-fb-poller",
-        "rustsale-campaign-scheduler",
-        "rustsale-rul-worker",
-        "rustsale-engine",
+        "rsale-daemon",
+        "rsale-mcp",
+        "rsale-cli",
+        "rsale-fb-poller",
+        "rsale-campaign-scheduler",
+        "rsale-rul-worker",
+        "rsale-engine",
         "cloak-runtime",
       ];
-      if (HAS_ZALO_WORKER_BUILD_SCRIPT || BINS.zaloWorker !== null || cf.includes("rustsale-zalo-worker")) {
-        expectedBins.push("rustsale-zalo-worker");
+      if (HAS_ZALO_WORKER_BUILD_SCRIPT || BINS.zaloWorker !== null || cf.includes("rsale-zalo-worker")) {
+        expectedBins.push("rsale-zalo-worker");
       }
       for (const bin of expectedBins) {
-        expect(cf).toContain(`/opt/rustsale-v4/${bin}`);
+        expect(cf).toContain(`/opt/rsale/${bin}`);
       }
       expect(cf).not.toMatch(/apt-get install[^;]*libgtk-4/);
       expect(cf).not.toMatch(/apt-get install[^;]*webkit2?gtk/);
@@ -1390,23 +1393,23 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         mkdirSync(volDir, { recursive: true, mode: 0o700 });
 
         const stageList: Array<[string, string]> = [
-          ["rustsale-daemon", BINS.daemon!],
-          ["rustsale-mcp", BINS.mcp!],
-          ["rustsale-cli", BINS.cli!],
-          ["rustsale-fb-poller", BINS.fbPoller!],
-          ["rustsale-campaign-scheduler", BINS.campaignScheduler!],
-          ["rustsale-rul-worker", BINS.worker!],
-          ["rustsale-engine", BINS.engine!],
+          ["rsale-daemon", BINS.daemon!],
+          ["rsale-mcp", BINS.mcp!],
+          ["rsale-cli", BINS.cli!],
+          ["rsale-fb-poller", BINS.fbPoller!],
+          ["rsale-campaign-scheduler", BINS.campaignScheduler!],
+          ["rsale-rul-worker", BINS.worker!],
+          ["rsale-engine", BINS.engine!],
           ["cloak-runtime", BINS.cloak!],
         ];
         if (BINS.zaloWorker) {
-          stageList.push(["rustsale-zalo-worker", BINS.zaloWorker]);
+          stageList.push(["rsale-zalo-worker", BINS.zaloWorker]);
         }
         for (const [name, src] of stageList) {
           writeFileSync(join(stageDir, name), readFileSync(src), { mode: 0o755 });
         }
 
-        const tag = `localhost/rustsale-headless:mol-p3-${process.pid}`;
+        const tag = `localhost/rsale-headless:mol-p3-${process.pid}`;
         const cname = `rsv4-mol-p3-${process.pid}`;
         const hostPort = await allocateEphemeralPort();
 
@@ -1475,17 +1478,17 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   });
 
   // ===========================================================================
-  // PILLAR F: #370 `rustsale-zalo-worker` (9th Binary) & "Kết bạn Zalo" Contract
+  // PILLAR F: #370 `rsale-zalo-worker` (9th Binary) & "Kết bạn Zalo" Contract
   // ===========================================================================
-  describe("Pillar F (#370) · Pure-Rul rustsale-zalo-worker (9th Binary) & Kết bạn Zalo Cutover", () => {
+  describe("Pillar F (#370) · Pure-Rul rsale-zalo-worker (9th Binary) & Kết bạn Zalo Cutover", () => {
     test("P3-F1: app/nsh.json, pure-TSX ZaloWorkerClient, 12+4 routing table & GroupMemberProfileModal 'Kết bạn Zalo' are sealed", () => {
       const nsh = JSON.parse(readFileSync(join(REPO_ROOT, "app/nsh.json"), "utf8")) as {
         capabilities?: { process?: { execute?: string[] } };
       };
-      expect(nsh.capabilities?.process?.execute).toContain("/opt/rustsale-v4/rustsale-zalo-worker");
+      expect(nsh.capabilities?.process?.execute).toContain("/opt/rsale/rsale-zalo-worker");
 
       const locateSrc = readFileSync(join(REPO_ROOT, "app/zalo/locate.ts"), "utf8");
-      expect(locateSrc).toContain('"/opt/rustsale-v4/rustsale-zalo-worker"');
+      expect(locateSrc).toContain('"/opt/rsale/rsale-zalo-worker"');
 
       const bridgeSrc = readFileSync(join(REPO_ROOT, "app/stores/engineBridge.ts"), "utf8");
       for (const op of [
@@ -1516,7 +1519,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
     });
 
     test.skipIf(!BINS.zaloWorker)(
-      "P3-F2: real rustsale-zalo-worker ELF64 links 0 GTK4/WebKit/X11, answers ping & handles conversationNetwork.sendZaloFriendRequest cleanly",
+      "P3-F2: real rsale-zalo-worker ELF64 links 0 GTK4/WebKit/X11, answers ping & handles conversationNetwork.sendZaloFriendRequest cleanly",
       async () => {
         const needed = inspectElfNeeded(BINS.zaloWorker!);
         for (const lib of needed) {
@@ -1551,13 +1554,13 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
               continue;
             }
             const rem = deadline - Date.now();
-            if (rem <= 0) throw new Error(`rustsale-zalo-worker timed out on ${op}`);
+            if (rem <= 0) throw new Error(`rsale-zalo-worker timed out on ${op}`);
             const chunk = await Promise.race([
               reader.read(),
               new Promise<{ timedOut: true }>((r) => setTimeout(() => r({ timedOut: true }), rem)),
             ]);
-            if ("timedOut" in chunk) throw new Error(`rustsale-zalo-worker read timeout on ${op}`);
-            if (chunk.done) throw new Error(`rustsale-zalo-worker exited early on ${op}`);
+            if ("timedOut" in chunk) throw new Error(`rsale-zalo-worker read timeout on ${op}`);
+            if (chunk.done) throw new Error(`rsale-zalo-worker exited early on ${op}`);
             buf += decoder.decode(chunk.value, { stream: true });
           }
         };

@@ -1,7 +1,7 @@
-# RSale v4 — `rustsale-rul-worker` stdio protocol (v1, #157)
+# RSale v4 — `rsale-rul-worker` stdio protocol (v1, #157)
 
 Status: **v1** — the active boundary between the pure-TSX NSH `v0.10.1` app (`app/`, 0 Rust) and the
-pure-Rul `v1.3.1` core. Source: `rul-core/src/rustsale_worker.rul` → `scripts/v4/build-rul-worker.sh`.
+pure-Rul `v1.3.1` core. Source: `rul-core/src/rsale_worker.rul` → `scripts/v4/build-rul-worker.sh`.
 The module is **hand-maintained Compact `.rul`** (0 Rust, 0 `.rls`; CI builds and verifies it for all four
 targets with `package-rul-worker.sh` + `verify-rul-worker.sh`). New ops are added to the `.rul` directly (a new
 function must be inserted *before* `w_main`, which stays the last function, i.e. the entry point). Reference client:
@@ -13,7 +13,7 @@ folder; the app's pooled client lives in `app/worker/`). Historical spike measur
 
 - The app spawns one worker per pool slot, **by the absolute path of the worker that ships in the
   package** (#241). Example:
-  `process.spawn("/opt/rustsale-v4/rustsale-rul-worker", [], { lines: true, stdin: "pipe" })`.
+  `process.spawn("/opt/rsale/rsale-rul-worker", [], { lines: true, stdin: "pipe" })`.
   The path is `WORKER_PROGRAM` in `app/worker/locate.ts` (the Linux package installs the worker next
   to the runner, `packaging/linux/common.sh`). The app never looks the worker up in `PATH`, so a
   same-named program earlier in `PATH` (for example in `~/.local/bin`) cannot run in its place.
@@ -21,7 +21,7 @@ folder; the app's pooled client lives in `app/worker/`). Historical spike measur
   builds pass the absolute path of the worker they built. A missing file ends in `SPAWN_FAILED`
   with a message that names the path and says to reinstall.
   `nsh.json` has **no `"rust"` field**. It grants
-  `capabilities.process.execute: ["/opt/rustsale-v4/rustsale-rul-worker"]` (exact match of the
+  `capabilities.process.execute: ["/opt/rsale/rsale-rul-worker"]` (exact match of the
   command string; `scripts/v4/nsh-capabilities` fails if the code and the grant differ, or if the
   worker is named without a path).
 - Transport: **NDJSON over stdin/stdout**, UTF-8, one JSON object per line ending in `\n`. A
@@ -138,7 +138,7 @@ Notes on the table:
   op by definition and is added with its row here before its code lands (#170 adds none).
 
 For `db.*` and crm ops the worker builds `{"op":"<op>", …args members}` and hands it directly to the
-in-worker Compact `.rul` handlers. New ops are added directly in `rul-core/src/rustsale_worker.rul`,
+in-worker Compact `.rul` handlers. New ops are added directly in `rul-core/src/rsale_worker.rul`,
 not by changing the framing.
 
 Database handles (`h`) are **opaque tokens** that belong to one worker process, not pointers. Treat
@@ -249,7 +249,7 @@ A process must never open the same database file through two separate SQLite lib
 POSIX advisory locks belong to the process, and each copy keeps its own lock and inode tables; closing
 one copy can drop locks the other copy still relies on and corrupt WAL/SHM state
 (sqlite.org/howtocorrupt.html §2.2.1). Across separate OS processes this does not happen: every
-pure-Rul worker (`rustsale-rul-worker`, `rustsale-zalo-worker`, `rustsale-wa-worker`, etc.) links the
+pure-Rul worker (`rsale-rul-worker`, `rsale-zalo-worker`, `rsale-wa-worker`, etc.) links the
 system `libsqlite3` and uses ordinary SQLite WAL locking with `busy_timeout`. The NSH TSX UI process
 (`app/`) never opens SQLite directly — all database reads and writes go over stdio NDJSON.
 
@@ -290,11 +290,11 @@ op reads a spool file yet; the first is the CSV import (D4, `ENG-IMPORT`).
 Tests: `rul-core/worker/client-tests/Large.test.ts` (fake worker, headless) and the `Large`
 scenario of `Real.test.ts` (real worker, `--target tui`).
 
-## 8. Async sidecar transport (`rustsale-wa-worker`, `rustsale-zalo-worker`, domain workers)
+## 8. Async sidecar transport (`rsale-wa-worker`, `rsale-zalo-worker`, domain workers)
 
-The pure-Rul async sidecars (`rustsale-wa-worker` replacing the retired Rust `rustsale-engine` in `#385`,
-`rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, and
-`rustsale-media-worker`) speak the same NDJSON framing as `rustsale-rul-worker` (sections 1, 2 and 4),
+The pure-Rul async sidecars (`rsale-wa-worker` replacing the retired Rust `rsale-engine` in `#385`,
+`rsale-zalo-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, and
+`rsale-media-worker`) speak the same NDJSON framing as `rsale-rul-worker` (sections 1, 2 and 4),
 with unsolicited async event lines. The app side lives in `app/engine/supervisor.ts` and `app/sidecars/rulSidecar.ts`.
 
 - **Replies are matched by `id`.** Clients must always correlate replies by `id`, never by arrival order.
@@ -319,7 +319,7 @@ make that retry safe: a keyed write runs at most once, and a repeat of the same 
 first reply back.
 
 **Which ops.** The writes in `KEYED_OPS` (`app/worker/pool.ts`, backed by `rs_idempotency` in
-`rul-core/src/rustsale_worker.rul`). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
+`rul-core/src/rsale_worker.rul`). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
 `deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
 `conv.apply`, the quick-template writes (`conversationActions.createQuickTemplate`,
 `updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`), the W4 `templates.*`
@@ -382,7 +382,7 @@ member. Every `effect` op in `KEYED_OPS` carries an idempotency key; unkeyed ops
 
 ## 10. Ops added directly in hand-maintained Compact `.rul` (#354+)
 
-Write ops added directly to `rul-core/src/rustsale_worker.rul` route to the writer lane (`laneOf` defaults unknown ops to the write lane) and, unless explicitly added to `KEYED_OPS`, ignore an `idempotencyKey` member.
+Write ops added directly to `rul-core/src/rsale_worker.rul` route to the writer lane (`laneOf` defaults unknown ops to the write lane) and, unless explicitly added to `KEYED_OPS`, ignore an `idempotencyKey` member.
 
 | Op | Group | Entry | Request | Reply |
 |---|---|---|---|---|

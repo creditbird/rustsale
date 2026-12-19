@@ -1,6 +1,6 @@
-# `rustsale-daemon` — Headless Pure-Rul Local API & MCP Daemon
+# `rsale-daemon` — Headless Pure-Rul Local API & MCP Daemon
 
-`rustsale-daemon` is a standalone, **100% pure-Rul `v1.3.1` Compact `.rul`** headless Linux daemon (`37/64` regions, `0` Rust, `0` GTK4/X11) that supervises RSale's pure-Rul worker/channel processes over NDJSON pipes and exposes:
+`rsale-daemon` is a standalone, **100% pure-Rul `v1.3.1` Compact `.rul`** headless Linux daemon (`37/64` regions, `0` Rust, `0` GTK4/X11) that supervises RSale's pure-Rul worker/channel processes over NDJSON pipes and exposes:
 
 - **`GET /healthz`** — unauthenticated liveness check (`200 OK` when supervised worker and channel sidecar are healthy, `503 Service Unavailable` otherwise).
 - **`POST /v1/rpc`** — authenticated JSON RPC surface implementing composite `daemon.*` operations plus scope-checked allowlisted forwarding to supervised workers (`worker`, `engine`/`wa`, `zalo`, `license`, `util`, `scraper`, `media`).
@@ -19,14 +19,14 @@ All source files are hand-maintained **Compact `.rul`** (`0` `.rls`), linked wit
 | `rul-core/daemon/daemon_sha256.rul` | Pure-Rul SHA-256, lowercase hex encoding, constant-time 64-hex compare (`dsha::*`) |
 | `rul-core/daemon/daemon_media.rul` | Pure-Rul Base64 encoder, JPEG/PNG/WebP magic + 24 MP check, `RSALE_ALLOWED_IMAGE_DIRS` + `realpath` + `O_NOFOLLOW` containment, `0600` spool copy (`<= 10 MiB`), and `O_NOFOLLOW` attachment reader (`<= 8 MiB`) (`dmed::*`) |
 | `rul-core/daemon/daemon_auth.rul` | Bearer SHA-256 auth (`local-api-clients.json` `SysStat` hot-reload + `RSALE_LOCAL_API_TOKEN` `legacy-env` fallback), 5-scope bitmask (`inbox`, `timeline`, `read`, `crm_write`, `send`), sliding-window text/image rate limiter (`429 Retry-After`), and `O_NOFOLLOW` `0600` `audit.jsonl` writer (`dauth::*`) |
-| `rul-core/daemon/daemon_children.rul` | POSIX pipe/fork/exec/waitpid/poll supervisor for `rustsale-rul-worker` (`rustsale.db` + lazy `administrative-catalog/catalog.db`), `rustsale-wa-worker`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, plus 256-slot async event ring buffer with monotonic `seq` (`dch::*`) |
+| `rul-core/daemon/daemon_children.rul` | POSIX pipe/fork/exec/waitpid/poll supervisor for `rsale-rul-worker` (`rustsale.db` + lazy `administrative-catalog/catalog.db`), `rsale-wa-worker`, `rsale-zalo-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, plus 256-slot async event ring buffer with monotonic `seq` (`dch::*`) |
 | `rul-core/daemon/daemon_ops.rul` | `POST /v1/rpc` dispatcher (composite `daemon.*` ops + allowlisted direct ops including 13 Wave 2 ops) and in-process `POST /mcp` (`dops::*`) |
-| `rul-core/daemon/daemon_main.rul` | CLI/env parsing (`load_env_to_scr`: checks `RSALE_*` first, falls back to `RUSTSALE_*`), `--data-dir` guard + `chmod 0700`, `/proc/self/exe` sibling discovery (fallback `/opt/rustsale-v4/...`), and loopback HTTP server `127.0.0.1:<port>` (`daemon::main`) |
+| `rul-core/daemon/daemon_main.rul` | CLI/env parsing (`load_env_to_scr`: checks `RSALE_*` first, falls back to `RUSTSALE_*`), `--data-dir` guard + `chmod 0700`, `/proc/self/exe` sibling discovery (fallback `/opt/rsale/...`), and loopback HTTP server `127.0.0.1:<port>` (`daemon::main`) |
 
 ### Build & E2E Tests
 
 ```bash
-# Build outside the repo (default: ~/.cache/rustsale-v4/p3/rustsale-daemon)
+# Build outside the repo (default: ~/.cache/rustsale-v4/p3/rsale-daemon)
 scripts/v4/build-rul-daemon.sh [OUT_DIR]
 
 # Run full E2E suite on isolated temp dir & ephemeral loopback port
@@ -40,14 +40,14 @@ bun test rul-core/daemon/tests/daemon.e2e.test.ts
 `daemon_main.rul` (`load_env_to_scr`) checks **`RSALE_*` first** and falls back to **`RUSTSALE_*`** for every configuration variable:
 
 ```bash
-rustsale-daemon \
+rsale-daemon \
   --data-dir /var/lib/rsale \
   [--secret-store file|env] \
   [--secrets-dir /var/lib/rsale/secrets] \
   [--port 8787] \
-  [--worker-bin /opt/rustsale-v4/rustsale-rul-worker] \
-  [--wa-worker-bin /opt/rustsale-v4/rustsale-wa-worker] \
-  [--zalo-worker-bin /opt/rustsale-v4/rustsale-zalo-worker]
+  [--worker-bin /opt/rsale/rsale-rul-worker] \
+  [--wa-worker-bin /opt/rsale/rsale-wa-worker] \
+  [--zalo-worker-bin /opt/rsale/rsale-zalo-worker]
 ```
 
 | Flag | Preferred Env (`RSALE_*`) | Legacy Env Fallback (`RUSTSALE_*`) | Default |
@@ -56,13 +56,13 @@ rustsale-daemon \
 | `--secret-store <mode>` | `RSALE_SECRET_STORE` | `RUSTSALE_SECRET_STORE` | *(passed through if set)* |
 | `--secrets-dir <abs>` | `RSALE_SECRETS_DIR` | `RUSTSALE_SECRETS_DIR` | *(passed through if set)* |
 | `--port <u16>` | `RSALE_LOCAL_API_PORT` / `RSALE_PORT` | `RUSTSALE_LOCAL_API_PORT` / `RUSTSALE_PORT` | `8787` (`0` = OS ephemeral port) |
-| `--worker-bin <abs>` | `RSALE_WORKER_BIN` | `RUSTSALE_WORKER_BIN` | sibling `rustsale-rul-worker`, then `/opt/rustsale-v4/rustsale-rul-worker` |
-| `--wa-worker-bin <abs>` (compat `--engine-bin`) | `RSALE_WA_WORKER_BIN` (`RSALE_ENGINE_BIN`) | `RUSTSALE_WA_WORKER_BIN` (`RUSTSALE_ENGINE_BIN`) | sibling `rustsale-wa-worker`, then `/opt/rustsale-v4/rustsale-wa-worker` |
-| `--zalo-worker-bin <abs>` | `RSALE_ZALO_WORKER_BIN` | `RUSTSALE_ZALO_WORKER_BIN` | sibling `rustsale-zalo-worker`, then `/opt/rustsale-v4/rustsale-zalo-worker` |
-| `--license-worker-bin <abs>` | `RSALE_LICENSE_WORKER_BIN` | `RUSTSALE_LICENSE_WORKER_BIN` | sibling / `/opt/rustsale-v4/rustsale-license-worker` |
-| `--util-worker-bin <abs>` | `RSALE_UTIL_WORKER_BIN` | `RUSTSALE_UTIL_WORKER_BIN` | sibling / `/opt/rustsale-v4/rustsale-util-worker` |
-| `--scraper-worker-bin <abs>` | `RSALE_SCRAPER_WORKER_BIN` | `RUSTSALE_SCRAPER_WORKER_BIN` | sibling / `/opt/rustsale-v4/rustsale-scraper-worker` |
-| `--media-worker-bin <abs>` | `RSALE_MEDIA_WORKER_BIN` | `RUSTSALE_MEDIA_WORKER_BIN` | sibling / `/opt/rustsale-v4/rustsale-media-worker` |
+| `--worker-bin <abs>` | `RSALE_WORKER_BIN` | `RUSTSALE_WORKER_BIN` | sibling `rsale-rul-worker`, then `/opt/rsale/rsale-rul-worker` |
+| `--wa-worker-bin <abs>` (compat `--engine-bin`) | `RSALE_WA_WORKER_BIN` (`RSALE_ENGINE_BIN`) | `RUSTSALE_WA_WORKER_BIN` (`RUSTSALE_ENGINE_BIN`) | sibling `rsale-wa-worker`, then `/opt/rsale/rsale-wa-worker` |
+| `--zalo-worker-bin <abs>` | `RSALE_ZALO_WORKER_BIN` | `RUSTSALE_ZALO_WORKER_BIN` | sibling `rsale-zalo-worker`, then `/opt/rsale/rsale-zalo-worker` |
+| `--license-worker-bin <abs>` | `RSALE_LICENSE_WORKER_BIN` | `RUSTSALE_LICENSE_WORKER_BIN` | sibling / `/opt/rsale/rsale-license-worker` |
+| `--util-worker-bin <abs>` | `RSALE_UTIL_WORKER_BIN` | `RUSTSALE_UTIL_WORKER_BIN` | sibling / `/opt/rsale/rsale-util-worker` |
+| `--scraper-worker-bin <abs>` | `RSALE_SCRAPER_WORKER_BIN` | `RUSTSALE_SCRAPER_WORKER_BIN` | sibling / `/opt/rsale/rsale-scraper-worker` |
+| `--media-worker-bin <abs>` | `RSALE_MEDIA_WORKER_BIN` | `RUSTSALE_MEDIA_WORKER_BIN` | sibling / `/opt/rsale/rsale-media-worker` |
 | — | `RSALE_LOCAL_API_CLIENTS_FILE` | `RUSTSALE_LOCAL_API_CLIENTS_FILE` | `<data_dir>/local-api-clients.json` |
 | — | `RSALE_LOCAL_API_TOKEN` | `RUSTSALE_LOCAL_API_TOKEN` | *(optional single-token fallback, all 5 scopes)* |
 | — | `RSALE_ALLOWED_IMAGE_DIRS` | `RUSTSALE_ALLOWED_IMAGE_DIRS` | `<data_dir>/allowed-images:/tmp/rustsale-allowed-images` |
@@ -72,7 +72,7 @@ rustsale-daemon \
 
 ### Data Directory Safety
 
-- Rejects missing, relative, `..`-containing, or legacy `com.rustsale.crm` paths (`com.rustsale.crm.v4` is allowed).
+- Rejects missing, relative, `..`-containing, or legacy `com.rustsale.crm` paths (`com.rsale.crm` is allowed).
 - Creates `<data_dir>` if absent and enforces mode `0700`.
 
 ---

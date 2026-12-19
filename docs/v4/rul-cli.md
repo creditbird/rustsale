@@ -1,12 +1,12 @@
 # `rsale-cli` — CLI-First Pure-Rul Tool (`RS #457` Wave 2)
 
-`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `35/64` regions). It covers all **22 command groups** over `rustsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
+`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `35/64` regions). It covers all **22 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
 
 - **Binary & aliases:**
-  - Canonical binary: `/opt/rustsale-v4/rsale-cli` -> `/usr/bin/rsale-cli`
+  - Canonical binary: `/opt/rsale/rsale-cli` -> `/usr/bin/rsale-cli`
   - **Headless container & build dir:** `/usr/bin/rsale` links directly to `rsale-cli`
   - **Desktop Linux packages:** `/usr/bin/rsale` launches the **GUI** (`/usr/bin/rustsale-v4`), so desktop users invoke `rsale-cli` for the CLI
-  - **Legacy compat symlinks:** `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rustsale-v4/rustsale-cli` all resolve to `rsale-cli`
+  - **Legacy compat symlinks:** `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rsale/rustsale-cli` all resolve to `rsale-cli`
 - **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (`1,055 B`, ~290 tokens). Top-level `rsale-cli --help` is `1,185 B` (~330 tokens).
 
 ---
@@ -40,7 +40,7 @@ Default output is single-line JSON. Exit codes: `0` success, `1` API/runtime err
 |---|---|---|
 | `--api-url <url>` | `RSALE_URL` -> `RSALE_API_URL` -> `RUSTSALE_API_URL` | `http://127.0.0.1:8787` (`http://` IPv4 literal or `localhost` only; `https://` rejected) |
 | `--token-file <path>` | `RSALE_TOKEN_FILE` -> `RUSTSALE_TOKEN_FILE` | Falls back to `RSALE_TOKEN` -> `RSALE_LOCAL_API_TOKEN` -> `RUSTSALE_LOCAL_API_TOKEN`, then `<data-dir>/cli.token` |
-| `--data-dir <dir>` | `RSALE_DATA_DIR` -> `RUSTSALE_DATA_DIR` | Required for `token` ops; `leads import` / `backup` / `restore` also fall back to `$XDG_DATA_HOME/rustsale-v4` then `$HOME/.local/share/rustsale-v4` |
+| `--data-dir <dir>` | `RSALE_DATA_DIR` -> `RUSTSALE_DATA_DIR` | Required for `token` ops; `leads import` / `backup` / `restore` also fall back to `$XDG_DATA_HOME/rustsale-v4` then `$HOME/.local/share/rsale` |
 | `--json` | — | Accepted (single-line JSON is always the default) |
 | `--compact` | — | Minifies output and strips `null`, `""`, `[]`, and `{}` object members (`ok`/`result` keys are preserved) |
 | `--fields f1,f2,...` | — | Keeps only listed top-level keys on record objects (array elements or root `ok`/`result` object) |
@@ -63,7 +63,7 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 
 | Group | Subcommands & Key Flags |
 |---|---|
-| `serve` | `exec`s `rustsale-daemon` (`$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rustsale-v4/rustsale-daemon`). Forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects `'` in values (exit 2). |
+| `serve` | `exec`s `rsale-daemon` (`$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rsale/rsale-daemon`). Forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects `'` in values (exit 2). |
 | `status` | Checks `GET /healthz` and `daemon.status`. Exits `1` if either fails. |
 | `token` | `create --name <client> --scopes <csv> [--data-dir <dir>]` (scopes: `inbox,timeline,read,crm_write,send`; prints `rs_<64 hex>` once, writes SHA-256 atomically `0600` to `local-api-clients.json`), `list [--data-dir <dir>]` (never prints token/hash), `revoke --name <client> [--purge] [--data-dir <dir>]`. |
 | `auth` | `status`, `zalo-qr [--wait-sec <N>] [--ascii]`, `whatsapp-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]`, `disconnect-zalo --imei <i>`, `disconnect-whatsapp --account-id <A>`. |

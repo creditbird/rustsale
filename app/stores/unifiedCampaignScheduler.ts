@@ -1,13 +1,13 @@
 /**
  * RS-V4 #355: Background & on-demand runner for the pure-Rul Unified Multi-Step Campaign Scheduler
- * (`/opt/rustsale-v4/rustsale-campaign-scheduler`).
+ * (`/opt/rsale/rsale-campaign-scheduler`).
  *
  * - Mounted once in `app/Shell.tsx` via `startUnifiedCampaignScheduler()`, ticking every 10 s with a
  *   strict single-flight guard so overlapping ticks or rapid button clicks never run two loops at once.
  * - First tick passes `--recover-stale-seconds 60` so any `RUNNING` execution orphaned by a crash is
  *   recovered cleanly back to `PENDING` (up to 3 times) or `CANCELLED` if its step was retired.
  * - Claims due `PENDING` executions via `--claim`, dispatches each claimed item to the real channel op
- *   on `rustsale-wa-worker` (`callEngine(item.dispatch_op, item.dispatch_args)`), then commits the result
+ *   on `rsale-wa-worker` (`callEngine(item.dispatch_op, item.dispatch_args)`), then commits the result
  *   atomically via `--complete` (`SENT` / `RETRY` / `FAILED`).
  * - Emits `unified-campaign-updated` through `emitCoreEvent` whenever state advances so
  *   `CampaignCenterScreen.tsx` refreshes both the campaign list and any open analytics modal.
@@ -122,8 +122,8 @@ function emptyCampaignStats(): CampaignTickStats {
 }
 
 /**
- * Lightweight DB pre-check through `rustsale-rul-worker` (`Campaigns.unifiedCampaigns()`) so background
- * ticks never fork/exec `rustsale-campaign-scheduler` when the database has no active campaigns (#392).
+ * Lightweight DB pre-check through `rsale-rul-worker` (`Campaigns.unifiedCampaigns()`) so background
+ * ticks never fork/exec `rsale-campaign-scheduler` when the database has no active campaigns (#392).
  * Allows one boot-recovery pass if at least one campaign row exists; skips completely when 0 campaigns exist.
  */
 async function defaultHasActiveCampaigns(): Promise<boolean> {
@@ -192,7 +192,7 @@ function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
-/** Parses the single-line `{"ok": {...}}` JSON returned by `rustsale-campaign-scheduler --claim`. */
+/** Parses the single-line `{"ok": {...}}` JSON returned by `rsale-campaign-scheduler --claim`. */
 export function parseClaimOutput(stdout: string): CampaignClaimResponse | null {
   const lines = stdout.trim().split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -239,7 +239,7 @@ export function parseClaimOutput(stdout: string): CampaignClaimResponse | null {
   return null;
 }
 
-/** Parses the single-line `{"ok": {...}}` JSON returned by `rustsale-campaign-scheduler --complete`. */
+/** Parses the single-line `{"ok": {...}}` JSON returned by `rsale-campaign-scheduler --complete`. */
 export function parseCompleteOutput(stdout: string): CampaignCompleteResponse | null {
   const lines = stdout.trim().split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -321,7 +321,7 @@ export async function tickUnifiedCampaignsOnce(
     return inFlight;
   }
   const deps = resolveDeps(opts.deps);
-  const command = deps.command ?? "/opt/rustsale-v4/rustsale-campaign-scheduler";
+  const command = deps.command ?? "/opt/rsale/rsale-campaign-scheduler";
   const emitUpdated = (payload: unknown): void => {
     selfEmitting = true;
     try {
@@ -483,7 +483,7 @@ export async function tickUnifiedCampaignsOnce(
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const msg = raw.includes("ENOENT")
-        ? "Không tìm thấy tiến trình lịch chiến dịch (/opt/rustsale-v4/rustsale-campaign-scheduler)."
+        ? "Không tìm thấy tiến trình lịch chiến dịch (/opt/rsale/rsale-campaign-scheduler)."
         : `Không thể chạy tiến trình lịch chiến dịch: ${raw}`;
       if (!opts.silent) {
         emitUpdated({ ok: false, error: msg, source: "manual" });

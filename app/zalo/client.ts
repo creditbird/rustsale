@@ -1,5 +1,5 @@
 /**
- * RS-V4 #370 (M4-UI): independent pure-TSX NDJSON client for the pure-Rul `rustsale-zalo-worker` sidecar.
+ * RS-V4 #370 (M4-UI): independent pure-TSX NDJSON client for the pure-Rul `rsale-zalo-worker` sidecar.
  *
  * Uses the exact `docs/v4/WORKER_PROTOCOL.md` framing + unsolicited event push lines:
  * - request  `{"id": 7, "op": "zalo.reconnect", "args": {...}}`
@@ -27,7 +27,7 @@ import {
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
- * Maps optional alias event names emitted by `rustsale-zalo-worker` to the legacy canonical
+ * Maps optional alias event names emitted by `rsale-zalo-worker` to the legacy canonical
  * core event names subscribed by SettingsScreen, ConversationScreen, and shellDesktop.
  */
 const CANONICAL_EVENT_ALIASES: Readonly<Record<string, string>> = {
@@ -139,7 +139,7 @@ export class ZaloWorkerClient {
     this.failAll("WORKER_CLOSED", "the zalo worker was stopped");
   }
 
-  /** Runs one NDJSON op on `rustsale-zalo-worker`. Rejects with `WorkerError`. */
+  /** Runs one NDJSON op on `rsale-zalo-worker`. Rejects with `WorkerError`. */
   call(op: string, args?: Record<string, unknown>, o: ZaloWorkerCallOptions = {}): Promise<unknown> {
     const timeoutMs = o.timeoutMs ?? this.timeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {

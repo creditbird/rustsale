@@ -2,7 +2,7 @@
 
 `rsale-mcp` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~100 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `23/64` regions, no `bunx mcp-remote` proxy required).
 
-- **Binary & compat symlink:** `/opt/rustsale-v4/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
+- **Binary & compat symlink:** `/opt/rsale/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
 - **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`3,552 B`, ~990 tokens) with the **10 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 22-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~290 tokens).
 
 ---
@@ -11,14 +11,14 @@
 
 | Module | Capabilities | Role |
 |---|---|---|
-| `rul-core/mcp/mcp_http_client.rul` | `NET\|DIVERGE` | Loopback HTTP/1.1 client to `rustsale-daemon` `POST /v1/rpc` (supports `Content-Length` and `Transfer-Encoding: chunked` up to 16 MiB for `read_attachment`). |
+| `rul-core/mcp/mcp_http_client.rul` | `NET\|DIVERGE` | Loopback HTTP/1.1 client to `rsale-daemon` `POST /v1/rpc` (supports `Content-Length` and `Transfer-Encoding: chunked` up to 16 MiB for `read_attachment`). |
 | `rul-core/mcp/mcp_handler.rul` | `NET\|DIVERGE` | Transport-agnostic JSON-RPC 2.0 MCP handler (`mcp_handler::init`, `check_origin`, `handle_jsonrpc`), server info `{"name":"rsale-mcp","version":"0.1.0"}`. |
 | `rul-core/mcp/mcp_main.rul` | `STDIO\|FS_READ\|NET\|DIVERGE\|FFI` | Entry point `mcp::main`: parses CLI flags and `RSALE_*` env (fallback `RUSTSALE_*`), loads token file, ignores `SIGPIPE`, runs `--stdio` or Streamable HTTP `--http`. |
 
 ### Build & Tests
 
 ```bash
-# Build outside the repo (default: ~/.cache/rustsale-v4/p3/rsale-mcp + compat symlink rustsale-mcp)
+# Build outside the repo (default: ~/.cache/rsale/p3/rsale-mcp + compat symlink rustsale-mcp)
 scripts/v4/build-rul-mcp.sh [OUT_DIR]
 
 # Cross-compile example
@@ -65,7 +65,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 - `GET /healthz` returns `200 OK` (`{"ok":true,"status":"healthy","mode":"mcp-http","version":"0.1.0"}`).
 - `POST /mcp`:
   - **Strict `Origin` guard:** if an `Origin` header is present, its host must be exactly `localhost`, `127.0.0.1`, or `[::1]` (optional `:port`). Any foreign or malformed `Origin` gets `403 Forbidden`.
-  - **Bearer forwarding:** requires `Authorization: Bearer <token>` (`401 Unauthorized` if missing) and forwards it unchanged to `rustsale-daemon` `POST /v1/rpc` (preserving scope checks, rate limits `429 Retry-After`, and `audit.jsonl`).
+  - **Bearer forwarding:** requires `Authorization: Bearer <token>` (`401 Unauthorized` if missing) and forwards it unchanged to `rsale-daemon` `POST /v1/rpc` (preserving scope checks, rate limits `429 Retry-After`, and `audit.jsonl`).
   - Notifications (no `id`) return `202 Accepted` with an empty body. Unknown paths return `404`; non-POST on `/mcp` returns `405`.
 
 ---
@@ -110,5 +110,5 @@ When running against a headless Podman container:
 podman exec -i \
   -e RSALE_URL=http://127.0.0.1:8787 \
   -e RSALE_TOKEN="$TOKEN" \
-  rustsale-headless rsale-mcp --stdio
+  rsale-headless rsale-mcp --stdio
 ```

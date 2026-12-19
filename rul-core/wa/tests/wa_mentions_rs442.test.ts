@@ -1,14 +1,14 @@
 /**
  * RS #442 (Track A, WhatsApp): `contextInfo.mentionedJid` -> `message_mentions` + `conversation-message-delta.message.mentions`.
  *
- * `rustsale-wa-worker` (real Rul) against `mock_wa_edge.ts` (real Noise / Signal / SenderKey / binary protocol), temp DB only.
+ * `rsale-wa-worker` (real Rul) against `mock_wa_edge.ts` (real Noise / Signal / SenderKey / binary protocol), temp DB only.
  *   (1) live 1:1 extended text: UTF-16 pos/len (emoji before the mention), repeated mention, whole-word match (a longer number is not a
  *       mention), unknown number -> identity_id NULL, @lid jid resolved through whatsapp_lid_pn_mappings, delta carries `mentions`
  *   (2) live group (SenderKey) text and an image caption with mentions
  *   (3) HistorySync (inline zlib) messages with mentionedJid -> rows (no live delta); a message without mentions -> 0 rows, `mentions: []`
  *   (4) robustness: hostile jids (quotes, huge user part, not in the text) never break the ingest and write no row
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker bun test rul-core/wa/tests/wa_mentions_rs442.test.ts
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker bun test rul-core/wa/tests/wa_mentions_rs442.test.ts
  *
  * No real user DB is touched: everything lives in a mkdtemp dir under /tmp and is removed afterwards.
  */
@@ -40,7 +40,7 @@ let waWorkerBin: string | null = null;
 beforeAll(() => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs442-wa-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_mentions_rs442] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_mentions_rs442] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
 }, 600_000);
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });

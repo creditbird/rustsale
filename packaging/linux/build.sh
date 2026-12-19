@@ -3,8 +3,8 @@
 # when rpmbuild exists, .rpm.
 # Usage: build.sh [out-dir]            (default: <repo>/dist/linux, git-ignored)
 # Optional env:
-#   RUSTSALE_WORKER     path to a pre-built rustsale-rul-worker binary to stage next to the runner (#188)
-#   RUSTSALE_WA_WORKER  path to a pre-built rustsale-wa-worker binary to stage next to the runner (#385);
+#   RUSTSALE_WORKER     path to a pre-built rsale-rul-worker binary to stage next to the runner (#188)
+#   RUSTSALE_WA_WORKER  path to a pre-built rsale-wa-worker binary to stage next to the runner (#385);
 #                       if unset and scripts/v4/build-rul-wa-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 # Build settings (not committed, see README.md): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY from the
 # environment or an uncommitted .env at the repo root; without them the build stops (issue #88) unless
@@ -43,7 +43,7 @@ APP_DIR="$(find "$NSH_OUT" -mindepth 1 -maxdepth 1 -type d | head -n1)"
 # campaign-scheduler, zalo-worker, license-worker, util-worker, scraper-worker, media-worker, wa-worker),
 # matching build-deb-container.sh / build-arch-container.sh.
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
-  install -m 0755 "$RUSTSALE_WORKER" "$APP_DIR/rustsale-rul-worker"
+  install -m 0755 "$RUSTSALE_WORKER" "$APP_DIR/rsale-rul-worker"
 fi
 stage_p3_rul_binaries "$APP_DIR"
 

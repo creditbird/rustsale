@@ -1,7 +1,7 @@
 /**
  * RS #437 (Track 1, WhatsApp): profile invalidation + title/name guards, two real ends.
  *
- * `rustsale-wa-worker` (real Rul) against `mock_wa_edge.ts` (real Noise/Signal/binary protocol), then `rustsale-rul-worker`
+ * `rsale-wa-worker` (real Rul) against `mock_wa_edge.ts` (real Noise/Signal/binary protocol), then `rsale-rul-worker`
  * (`conversations.inboxTop`) reads the temp DB. Covers:
  *   (1) new 1:1: live msg with notify name -> title; later msg WITHOUT notify must NOT reset the title to "+<phone>"
  *   (2) avatar IQ result https url really written -> exactly one `conversation-invalidated` reason "profile" (conversationId = the
@@ -9,7 +9,7 @@
  *   (3) history PUSH_NAME fills an unnamed contact (title "+<phone>" / identity name) and the batch invalidation is emitted
  *   (4) "Message Yourself" (chat = own JID): history + pushName + a later nameless message keep the real name; avatar event
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker RS437_RUL_WORKER_BIN=/path/rustsale-rul-worker \
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker RS437_RUL_WORKER_BIN=/path/rsale-rul-worker \
  *     bun test rul-core/wa/tests/wa_profile_inv_rs437.test.ts
  *
  * No real user DB is touched: everything lives in a mkdtemp dir under /tmp and is removed afterwards.
@@ -45,7 +45,7 @@ let rulBin = "";
 beforeAll(async () => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs437-wa-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_profile_inv_rs437] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_profile_inv_rs437] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
   const pre = (process.env.RS437_RUL_WORKER_BIN ?? "").trim();
   if (pre) rulBin = pre;
   else if (waWorkerBin) rulBin = (await Bun.$`${RUL_BUILD_SCRIPT} ${path.join(suiteTmpDir, "rulw")}`.text()).trim().split("\n").pop()!;
@@ -203,7 +203,7 @@ async function pair(worker: ReturnType<typeof spawnWaWorker>, edge: MockWaEdgeSe
 
 
 // ---------------------------------------------------------------------------------------------
-// rustsale-rul-worker client
+// rsale-rul-worker client
 
 class RulWorker {
   private proc: ReturnType<typeof Bun.spawn>;

@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Shared by the package scripts: finds the runner in an `nsh package --target linux` output directory and
-# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, /usr/bin/rsale (GUI), /usr/bin/rsale-cli, /usr/bin/rsale-mcp, .desktop, icon).
+# stages the install tree (/opt/rsale, /usr/bin/rsale (GUI launcher), /usr/bin/rsale-*, compat links, .desktop, icon).
 # shellcheck shell=bash
 set -euo pipefail
 
-# v4 installs next to v3 (package `rustsale`, /opt/rustsale, `rustsale`, com.rustsale.crm.v3.desktop), never over it (issue #248).
+# RS #484: the package, install dir, launcher, app id and icon are all `rsale` / `com.rsale.crm`. The old package `rustsale-v4`
+# (/opt/rustsale-v4, com.rustsale.crm.v4.desktop) is replaced in place: the PKGBUILD / .deb / .rpm declare Provides, Conflicts and
+# Replaces (and Breaks on Debian) for `rustsale-v4`. The v3 package (`rustsale`, /opt/rustsale) is a different product, untouched.
 # APP_ID is the app id of app/nsh.json: the desktop file's StartupWMClass must equal it.
-PKG_NAME=rustsale-v4
-INSTALL_DIR=/opt/rustsale-v4
-BIN_NAME=rustsale-v4
-APP_ID=com.rustsale.crm.v4
-ICON_NAME=rustsale-v4
+PKG_NAME=rsale
+INSTALL_DIR=/opt/rsale
+BIN_NAME=rsale
+APP_ID=com.rsale.crm
+ICON_NAME=rsale
+# Names of the retired v4 package that stay resolvable as compat links (RS #484): GUI launcher, CLI, MCP.
+LEGACY_PKG_NAME=rustsale-v4
 # The GTK4 floor the v4 runner links against.
 GTK_MIN=4.14
 
@@ -77,77 +81,69 @@ stage_tree() {
       return 1
       ;;
   esac
-  # RS-V4 #400 (M1b) & #406 (RSale rebrand): POSIX sh wrapper limits glibc malloc arena fragmentation while exec'ing
-  # the real runner directly (no extra shell process; /proc/self/exe stays /opt/rustsale-v4/RSale).
-  rm -f "$root/usr/bin/$BIN_NAME" "$root/usr/bin/rsale"
-  cat > "$root/usr/bin/$BIN_NAME" <<EOF
-#!/bin/sh
-export MALLOC_ARENA_MAX="\${MALLOC_ARENA_MAX:-2}"
-export MALLOC_TRIM_THRESHOLD_="\${MALLOC_TRIM_THRESHOLD_:-131072}"
-exec $runner_target "\$@"
-EOF
+  # RS-V4 #400 (M1b), #406 (RSale rebrand), RS #484: /usr/bin/rsale is the POSIX sh launcher (rsale-launcher.sh): malloc arena
+  # limits, the one-time data-dir migration rustsale-v4 -> rsale, then exec of the real runner (/proc/self/exe stays /opt/rsale/RSale).
+  rm -f "$root/usr/bin/$BIN_NAME" "$root/usr/bin/$LEGACY_PKG_NAME"
+  sed "s#@RUNNER@#$runner_target#" "$HERE/rsale-launcher.sh" > "$root/usr/bin/$BIN_NAME"
   chmod 0755 "$root/usr/bin/$BIN_NAME"
-  # RS-V4 #406: GUI convenience symlink -> /usr/bin/rustsale-v4 (inherits MALLOC_ARENA_MAX wrapper;
-  # never touches /usr/bin/rustsale, which stays symlinked to /opt/rustsale-v4/rustsale-cli).
-  ln -s "/usr/bin/$BIN_NAME" "$root/usr/bin/rsale"
+  # Compat: the old GUI command name still starts the app (shortcuts, scripts).
+  ln -s "$BIN_NAME" "$root/usr/bin/$LEGACY_PKG_NAME"
   # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
-  if [[ -f "$src/rustsale-rul-worker" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"
-    ln -s "$INSTALL_DIR/rustsale-rul-worker" "$root/usr/bin/rustsale-rul-worker"
+  if [[ -f "$src/rsale-rul-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-rul-worker"
+    ln -s "$INSTALL_DIR/rsale-rul-worker" "$root/usr/bin/rsale-rul-worker"
   fi
   # RS-V4 #385: pure-Rul WhatsApp worker (wa-rl, 0 Rust, 0 GTK4/X11) sits next to the runner and links into /usr/bin.
-  if [[ -f "$src/rustsale-wa-worker" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-wa-worker"
-    ln -s "$INSTALL_DIR/rustsale-wa-worker" "$root/usr/bin/rustsale-wa-worker"
+  if [[ -f "$src/rsale-wa-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-wa-worker"
+    ln -s "$INSTALL_DIR/rsale-wa-worker" "$root/usr/bin/rsale-wa-worker"
   fi
   # RS-V4 #348 / RS #457: the pure-Rul CLI (`rsale-cli`), daemon and MCP (`rsale-mcp`) binaries sit next to the GUI runner
-  # in /opt/rustsale-v4/ and never collide with /opt/rustsale-v4/RSale, /usr/bin/rustsale-v4 or /usr/bin/rsale (find_runner()).
-  # Desktop packages: /usr/bin/rsale is the GUI symlink created above (RS-V4 #406, checked by verify-os-shell-e2e.sh) and is
+  # in /opt/rsale/ and never collide with /opt/rsale/RSale or /usr/bin/rsale (find_runner()).
+  # Desktop packages: /usr/bin/rsale is the GUI launcher created above (checked by verify-os-shell-e2e.sh) and is
   # NOT touched here; the CLI is reached as `rsale-cli`.
   # Headless container (Containerfile.headless, no GUI): it links /usr/bin/rsale to rsale-cli itself, not this function.
-  # Compat aliases (all resolve to rsale-cli / rsale-mcp): /usr/bin/rustsale, /usr/bin/rustsale-cli, /usr/bin/rustsale-mcp,
-  # /opt/rustsale-v4/rustsale-cli, /opt/rustsale-v4/rustsale-mcp.
+  # Compat aliases kept for old scripts (RS #484; all resolve to rsale-cli / rsale-mcp / the GUI launcher): /usr/bin/rustsale,
+  # /usr/bin/rustsale-cli, /usr/bin/rustsale-mcp, /usr/bin/rustsale-v4. No other rustsale-* name is installed.
   if [[ -f "$src/rsale-cli" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rsale-cli"
     ln -s "$INSTALL_DIR/rsale-cli" "$root/usr/bin/rsale-cli"
     ln -s "$INSTALL_DIR/rsale-cli" "$root/usr/bin/rustsale"
     ln -s "$INSTALL_DIR/rsale-cli" "$root/usr/bin/rustsale-cli"
-    ln -sfn rsale-cli "$root$INSTALL_DIR/rustsale-cli"
   fi
-  if [[ -f "$src/rustsale-daemon" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-daemon"
-    ln -s "$INSTALL_DIR/rustsale-daemon" "$root/usr/bin/rustsale-daemon"
+  if [[ -f "$src/rsale-daemon" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-daemon"
+    ln -s "$INSTALL_DIR/rsale-daemon" "$root/usr/bin/rsale-daemon"
   fi
   if [[ -f "$src/rsale-mcp" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rsale-mcp"
     ln -s "$INSTALL_DIR/rsale-mcp" "$root/usr/bin/rsale-mcp"
     ln -s "$INSTALL_DIR/rsale-mcp" "$root/usr/bin/rustsale-mcp"
-    ln -sfn rsale-mcp "$root$INSTALL_DIR/rustsale-mcp"
   fi
   # RS-V4 #356: pure-Rul Facebook Comment Automation poller (0 GTK4/X11, invoked by desktop Shell and headless container).
-  if [[ -f "$src/rustsale-fb-poller" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-fb-poller"
-    ln -s "$INSTALL_DIR/rustsale-fb-poller" "$root/usr/bin/rustsale-fb-poller"
+  if [[ -f "$src/rsale-fb-poller" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-fb-poller"
+    ln -s "$INSTALL_DIR/rsale-fb-poller" "$root/usr/bin/rsale-fb-poller"
   fi
   # RS-V4 #355: pure-Rul Unified Multi-Step Campaign Scheduler (0 GTK4/X11, invoked by desktop Shell and CLI/headless).
-  if [[ -f "$src/rustsale-campaign-scheduler" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-campaign-scheduler"
-    ln -s "$INSTALL_DIR/rustsale-campaign-scheduler" "$root/usr/bin/rustsale-campaign-scheduler"
+  if [[ -f "$src/rsale-campaign-scheduler" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-campaign-scheduler"
+    ln -s "$INSTALL_DIR/rsale-campaign-scheduler" "$root/usr/bin/rsale-campaign-scheduler"
   fi
-  # RS-V4 #370 (Epic #366): pure-Rul Zalo worker (0 GTK4/X11, invoked by desktop Shell and rustsale-daemon).
-  if [[ -f "$src/rustsale-zalo-worker" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-zalo-worker"
-    ln -s "$INSTALL_DIR/rustsale-zalo-worker" "$root/usr/bin/rustsale-zalo-worker"
+  # RS-V4 #370 (Epic #366): pure-Rul Zalo worker (0 GTK4/X11, invoked by desktop Shell and rsale-daemon).
+  if [[ -f "$src/rsale-zalo-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-zalo-worker"
+    ln -s "$INSTALL_DIR/rsale-zalo-worker" "$root/usr/bin/rsale-zalo-worker"
   fi
   # RS-V4 #380 (Epic #131): pure-Rul license, util, scraper, and media workers (0 GTK4/X11).
-  for wbin in rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker; do
+  for wbin in rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker; do
     if [[ -f "$src/$wbin" ]]; then
       chmod 0755 "$root$INSTALL_DIR/$wbin"
       ln -s "$INSTALL_DIR/$wbin" "$root/usr/bin/$wbin"
     fi
   done
-  install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
-  install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
+  install -m 0644 "$HERE/$APP_ID.desktop" "$root/usr/share/applications/$APP_ID.desktop"
+  install -m 0644 "$HERE/$ICON_NAME.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
 }
 
@@ -273,7 +269,7 @@ assert_supabase_baked() {
 
 # Exports validated Supabase settings for downstream build steps without copying `.env` into containers:
 # - VITE_SUPABASE_* for assert_supabase_baked inside build-deb.sh/build-tarball.sh/build-rpm.sh;
-# - RUSTSALE_SUPABASE_* for rustsale-license-worker's build-time config (post-#380 pure-Rul license ownership).
+# - RUSTSALE_SUPABASE_* for rsale-license-worker's build-time config (post-#380 pure-Rul license ownership).
 # Always call after assert_supabase_settings and generate_build_config so a non-public key can never be exported.
 export_supabase_env() {
   local url key
@@ -298,7 +294,7 @@ generate_build_config() {
   bun "$REPO/scripts/v4/build-config/build-config.ts" --release --root "$REPO" "$@"
 }
 
-# RS-V4 #348 (Phase 3): stages rustsale-daemon, rsale-mcp, and rsale-cli into $1.
+# RS-V4 #348 (Phase 3): stages rsale-daemon, rsale-mcp, and rsale-cli into $1.
 # For each binary:
 #   1. If RUSTSALE_{DAEMON,MCP,CLI} env var is set, validates it is executable and installs it.
 #   2. Otherwise, if scripts/v4/build-rul-{daemon,mcp,cli}.sh exists and `rul` is available, compiles it
@@ -308,17 +304,17 @@ stage_p3_rul_binaries() {
   local dest="$1" rul_bin="${RUL_BIN:-rul}" spec env_var script_rel bin_name prebuilt script tmp_out built src_bin
   mkdir -p "$dest"
   for spec in \
-    "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+    "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rsale-daemon" \
     "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rsale-mcp" \
     "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rsale-cli" \
-    "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
-    "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
-    "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
-    "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
-    "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
-    "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
-    "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker" \
-    "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rustsale-wa-worker"; do
+    "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rsale-fb-poller" \
+    "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rsale-campaign-scheduler" \
+    "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rsale-zalo-worker" \
+    "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rsale-license-worker" \
+    "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rsale-util-worker" \
+    "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rsale-scraper-worker" \
+    "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rsale-media-worker" \
+    "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then

@@ -435,15 +435,15 @@ data seg 3 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"inva
 data seg 4 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"a flag value contains a quote character\"}}\n"
 data seg 5 "{\"ok\":false,\"error\":{\"code\":\"QR_TIMEOUT\",\"message\":\"no QR code event arrived before --wait-sec elapsed\"}}\n"
 data seg 6 "{\"ok\":false,\"error\":{\"code\":\"QR_TOO_LONG\",\"message\":\"QR payload exceeds the encoder capacity (271 bytes)\"}}\n"
-data seg 7 "{\"ok\":false,\"error\":{\"code\":\"DAEMON_NOT_FOUND\",\"message\":\"rustsale-daemon binary not found (set RUSTSALE_DAEMON_BIN)\"}}\n"
-data seg 8 "{\"ok\":false,\"error\":{\"code\":\"EXEC_FAILED\",\"message\":\"cannot exec rustsale-daemon\"}}\n"
+data seg 7 "{\"ok\":false,\"error\":{\"code\":\"DAEMON_NOT_FOUND\",\"message\":\"rsale-daemon binary not found (set RSALE_DAEMON_BIN)\"}}\n"
+data seg 8 "{\"ok\":false,\"error\":{\"code\":\"EXEC_FAILED\",\"message\":\"cannot exec rsale-daemon\"}}\n"
 data seg 9 "{\"ok\":false,\"error\":{\"code\":\"QR_FAILED\",\"message\":\"the daemon reported a QR login error event\"}}\n"
 data seg 10 "--help"
 data seg 11 "-h"
-data seg 12 "RUSTSALE_DAEMON_BIN"
+data seg 12 "RUSTSALE_DAEMON_BINRSALE_DAEMON_BIN"
 data seg 13 "/proc/self/exe"
-data seg 14 "rustsale-daemon"
-data seg 15 "/opt/rustsale-v4/rustsale-daemon"
+data seg 14 "rsale-daemon"
+data seg 15 "/opt/rsale/rsale-daemon"
 data seg 16 "exec '"
 data seg 17 "--data-dir"
 data seg 18 "--secret-store"
@@ -794,6 +794,36 @@ $10 = Add %0 %3
 $11 = Cast u8x1 0
 RegionStore u8x1 0 $10 $11
 %1 = %3
+End
+$q0 = CmpLt %1 0
+If $q0
+%2 = Call 72(1)
+%3 = Call 8(%2)
+$q1 = CmpGt %3 0
+$q2 = CmpLt %3 2000
+$q3 = MaskAnd $q1 $q2
+If $q3
+%4 = 0
+Block
+Loop
+$q4 = CmpLt %4 %3
+$q5 = MaskNot $q4
+BrIf $q5 1
+$q6 = Add %0 %4
+$qm4 = Add %4 HTTP_S8_VAL
+$q7 = RegionLoad u8x1 5 $qm4
+$q8 = Cast $q7
+$q9 = Cast u8x1 $q8
+RegionStore u8x1 0 $q6 $q9
+%4 = Add %4 1
+Br 0
+End
+End
+$q10 = Add %0 %3
+$q11 = Cast u8x1 0
+RegionStore u8x1 0 $q10 $q11
+%1 = %3
+End
 End
 $12 = CmpLt %1 0
 If $12
@@ -1915,7 +1945,7 @@ Func 67
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 120
+$0 = CmpLt %1 114
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -1927,7 +1957,7 @@ RegionStore u8x1 8 $2 $5
 Br 0
 End
 End
-$6 = Add %0 120
+$6 = Add %0 114
 Return $6
 End 0
 # __cl_8__cli_http_out
@@ -1936,7 +1966,7 @@ Func 68
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 84
+$0 = CmpLt %1 81
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -1948,7 +1978,7 @@ RegionStore u8x1 8 $2 $5
 Br 0
 End
 End
-$6 = Add %0 84
+$6 = Add %0 81
 Return $6
 End 0
 # __cl_9__cli_http_out
@@ -2037,23 +2067,28 @@ End 0
 # __cl_12__cli_http_key
 Func 72
 %1 = 0
-%1 = 0
+%2 = 0
+%3 = 19
+$s0 = CmpEq %0 0
+If $s0
+%2 = 19
+%3 = 16
+End
 Block
 Loop
-$0 = CmpLt %1 19
+$0 = CmpLt %1 %3
 $1 = MaskNot $0
 BrIf $1 1
-$2 = Add %0 %1
-$3 = ConstDataLoad u8x1 12 %1
+$d = Add %2 %1
+$3 = ConstDataLoad u8x1 12 $d
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 5 $2 $5
+RegionStore u8x1 5 %1 $5
 %1 = Add %1 1
 Br 0
 End
 End
-$6 = Add %0 19
-Return $6
+Return %3
 End 0
 # __cl_13__cli_main_sx
 Func 73
@@ -2082,7 +2117,7 @@ Func 74
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 15
+$0 = CmpLt %1 12
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -2094,7 +2129,7 @@ RegionStore u8x1 0 $2 $5
 Br 0
 End
 End
-$6 = Add %0 15
+$6 = Add %0 12
 Return $6
 End 0
 # __cl_15__cli_main_sx
@@ -2103,7 +2138,7 @@ Func 75
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 32
+$0 = CmpLt %1 23
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -2115,7 +2150,7 @@ RegionStore u8x1 0 $2 $5
 Br 0
 End
 End
-$6 = Add %0 32
+$6 = Add %0 23
 Return $6
 End 0
 # __cl_16__cli_main_sx

@@ -1,6 +1,6 @@
 /**
  * RS-V4 #370 (M4-UI): Molecular tests for Pure-TSX `ZaloWorkerClient`, full 12-op + Zalo Outbox routing
- * to `rustsale-zalo-worker`, unsolicited QR / WSS delta event forwarding, and the `"Kết bạn Zalo"` workflow
+ * to `rsale-zalo-worker`, unsolicited QR / WSS delta event forwarding, and the `"Kết bạn Zalo"` workflow
  * on `GroupMemberProfileModal` wired through `ConversationScreen`.
  */
 import { expect, open, test, type OpenOptions } from "nsh/test";
@@ -140,12 +140,12 @@ class FakeZaloChild implements ChildLike {
 // 1. Capabilities, locate rules, ZaloWorkerClient NDJSON & unsolicited events
 // =============================================================================
 
-test("app/nsh.json whitelists /opt/rustsale-v4/rustsale-zalo-worker and locate enforces absolute path", () => {
-  expect(ZALO_WORKER_PROGRAM).toBe("/opt/rustsale-v4/rustsale-zalo-worker");
+test("app/nsh.json whitelists /opt/rsale/rsale-zalo-worker and locate enforces absolute path", () => {
+  expect(ZALO_WORKER_PROGRAM).toBe("/opt/rsale/rsale-zalo-worker");
   expect(nshConfig.capabilities.process.execute).toContain(ZALO_WORKER_PROGRAM);
   expect(resolveZaloWorkerCommand(undefined, "linux")).toBe(ZALO_WORKER_PROGRAM);
-  expect(() => resolveZaloWorkerCommand("rustsale-zalo-worker", "linux")).toThrow("absolute path");
-  expect(() => resolveZaloWorkerCommand(undefined, "darwin")).toThrow("no packaged rustsale-zalo-worker");
+  expect(() => resolveZaloWorkerCommand("rsale-zalo-worker", "linux")).toThrow("absolute path");
+  expect(() => resolveZaloWorkerCommand(undefined, "darwin")).toThrow("no packaged rsale-zalo-worker");
 });
 
 test("ZaloWorkerClient spawns with --data-dir, matches replies by id, handles restarts, and pushes QR/WSS events into emitCoreEvent", async () => {
@@ -255,7 +255,7 @@ test("ZaloWorkerClient spawns with --data-dir, matches replies by id, handles re
 // 2. Full 12 Zalo Ops + Zalo Outbox Routing vs WhatsApp / Messenger / Email Engine Routing
 // =============================================================================
 
-test("all 14 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zalo-worker while WA/Messenger/Email/CRM stay on rustsale-wa-worker", async () => {
+test("all 14 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rsale-zalo-worker while WA/Messenger/Email/CRM stay on rsale-wa-worker", async () => {
   expect(ZALO_WORKER_KEYS).toHaveLength(14);
   expect(ZALO_OUTBOX_KEYS).toHaveLength(4);
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
@@ -276,7 +276,7 @@ test("all 14 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zal
   clearChannelRoutingCache();
 
   try {
-    // 1) All 12 dedicated Zalo ops -> 100% rustsale-zalo-worker, 0 rustsale-wa-worker
+    // 1) All 12 dedicated Zalo ops -> 100% rsale-zalo-worker, 0 rsale-wa-worker
     await EngineCampaigns.startZaloOutreach(["imei-1"], 5, [101, 102], true, 10, 30, 2);
     await EngineConversationNetwork.searchStickers(501, "hello", 20);
     await EngineConversationNetwork.stickerDetail(501, 77);
@@ -333,7 +333,7 @@ test("all 14 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zal
     rememberAccountChannel(44, "email");
     rememberConversationChannel(504, "email", 44);
 
-    // Zalo outbox (4 ops) -> rustsale-zalo-worker
+    // Zalo outbox (4 ops) -> rsale-zalo-worker
     await EngineConversationActions.sendMessage({ conversationId: 501, channelAccountId: 11, text: "Hi Zalo" });
     await EngineConversationActions.sendBatch({
       conversationId: 501,
@@ -368,7 +368,7 @@ test("all 14 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zal
     ]);
     expect(engineCalls).toHaveLength(0);
 
-    // Non-Zalo outbox (WhatsApp / Messenger / Email) + importGroupMembers + non-Zalo ops -> rustsale-wa-worker
+    // Non-Zalo outbox (WhatsApp / Messenger / Email) + importGroupMembers + non-Zalo ops -> rsale-wa-worker
     zaloCalls.length = 0;
     await EngineConversationActions.sendMessage({ conversationId: 502, channelAccountId: 22, text: "Hi WA" });
     await EngineConversationActions.sendBatch({
@@ -814,7 +814,7 @@ test("RS-V4 #370 UI E2E: GroupMemberProfileModal 'Kết bạn Zalo' handles mult
   });
   expect(rig.engineCalls.filter((c) => c.op === "conversationNetwork.sendZaloFriendRequest")).toHaveLength(0);
 
-  // 4. Retry on account 11 with appended greeting -> succeeds via rustsale-zalo-worker, button flips to "Đã gửi lời mời"
+  // 4. Retry on account 11 with appended greeting -> succeeds via rsale-zalo-worker, button flips to "Đã gửi lời mời"
   await app.press("id:member-profile-friend-account-11");
   await app.type("id:member-profile-friend-input", " Cảm ơn anh!");
   await app.press("id:member-profile-friend-send");
@@ -853,7 +853,7 @@ test("RS-V4 #370 UI E2E: GroupMemberProfileModal 'Kết bạn Zalo' handles mult
   await app.press("id:group-member-profile-modal-close");
   await app.waitFor("id:group-member-profile-modal", { state: "gone", timeout: 4000 });
 
-  // 6. Live composer send in Zalo group -> routes to rustsale-zalo-worker (not rustsale-wa-worker)
+  // 6. Live composer send in Zalo group -> routes to rsale-zalo-worker (not rsale-wa-worker)
   await app.type("id:composer", "Chào cả nhóm Zalo!");
   await app.press("id:send");
   await app.waitUntil(
@@ -864,7 +864,7 @@ test("RS-V4 #370 UI E2E: GroupMemberProfileModal 'Kết bạn Zalo' handles mult
     false,
   );
 
-  // 7. Switch to WhatsApp group -> GroupMemberProfileModal hides "Kết bạn Zalo" & composer send routes to rustsale-wa-worker
+  // 7. Switch to WhatsApp group -> GroupMemberProfileModal hides "Kết bạn Zalo" & composer send routes to rsale-wa-worker
   await app.press("id:inbox-conversation:502");
   await app.waitFor("id:msg-sender-5021", { timeout: 6000 });
   await app.press("id:msg-sender-5021");

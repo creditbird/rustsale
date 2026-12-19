@@ -412,7 +412,7 @@ test("RS #432 R3: a Messenger reaction pill stays visible but read-only; a Whats
   await app.press("id:inbox-lead:501"); // whatsapp
   await app.waitFor("id:msg-reaction-7001-0", { timeout: 6000 });
   await app.press("id:msg-reaction-7001-0");
-  // WhatsApp goes to the engine bus (rustsale-wa-worker), never to the Zalo worker bus.
+  // WhatsApp goes to the engine bus (rsale-wa-worker), never to the Zalo worker bus.
   await app.waitUntil(() => engineReact().length === 1, { timeout: 4000 });
   expect(engineReact()[0]?.args.reaction).toBe("heart");
   expect(engineReact()[0]?.args.conversationId).toBe(8501);

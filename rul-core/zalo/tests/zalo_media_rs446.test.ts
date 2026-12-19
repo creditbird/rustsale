@@ -1,6 +1,6 @@
 /**
  * RS #446 (Track 1A, Zalo — 100% pure Rul, 0 Rust):
- * Molecular E2E test suite running against the real compiled `rustsale-zalo-worker`
+ * Molecular E2E test suite running against the real compiled `rsale-zalo-worker`
  * ELF64 binary and temporary SQLite databases (never touches live user DB).
  *
  * Covers:
@@ -367,7 +367,7 @@ describe("RS #446 Track 1A: Zalo media ingest, DB self-heal & multi-format file 
       if (built.exitCode !== 0) {
         throw new Error(`build-rul-zalo-worker.sh failed: ${built.stderr.toString()}`);
       }
-      zaloBin = join(binDir, "rustsale-zalo-worker");
+      zaloBin = join(binDir, "rsale-zalo-worker");
     }
     expect(existsSync(zaloBin)).toBe(true);
   }, 600_000);

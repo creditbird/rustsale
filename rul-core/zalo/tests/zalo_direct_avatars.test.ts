@@ -1,7 +1,7 @@
 /**
  * RS-V4 #403 (Workstream C - Zalo 1:1): Pure-Rul 1:1 Zalo Avatar Sync via `op_get_user_info`
  *
- * End-to-end test suite against the real 0-stub ELF64 `rustsale-zalo-worker` binary
+ * End-to-end test suite against the real 0-stub ELF64 `rsale-zalo-worker` binary
  * (`scripts/v4/build-rul-zalo-worker.sh`) with encrypted Zalo HTTP + WSS loopback server:
  *   (a) Missing 1:1 Zalo contact avatars -> calls POST /api/social/friend/getprofiles/v2,
  *       extracts fullAvt/avatar/avt (both `<uid>_0` and `<uid>` keys), fills blank display_name
@@ -390,7 +390,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
         `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
       );
     }
-    binPath = join(buildDir, "rustsale-zalo-worker");
+    binPath = join(buildDir, "rsale-zalo-worker");
     expect(existsSync(binPath)).toBe(true);
   });
 

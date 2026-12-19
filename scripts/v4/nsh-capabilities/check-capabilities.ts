@@ -36,7 +36,7 @@ export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn
 
 /**
  * Hosts the app must never reach from TSX any more (#230, #232): the license server, Meta's Graph API and GeoNames are
- * reached by the `rustsale-engine` sidecar, so a grant or a literal for them in the app is a regression.
+ * reached by the `rsale-engine` sidecar, so a grant or a literal for them in the app is a regression.
  */
 export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.facebook.com", "download.geonames.org"];
 
@@ -126,7 +126,7 @@ const HOST_CONSTANT = /_HOST\s*=\s*"([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})"/g
 /**
  * A program the code runs by name: `program: "xdg-open"` (the open-file shim), `process.spawn("x", ...)` or
  * `process.run("x", ...)` with a literal, and the default of a `command` option (`opts.command ?? "x"`, how the
- * worker pool in `app/worker/` names `rustsale-rul-worker`).
+ * worker pool in `app/worker/` names `rsale-rul-worker`).
  */
 const PROGRAM_LITERALS: RegExp[] = [
   /\bprogram:\s*"([^"]+)"/gu,
@@ -137,10 +137,10 @@ const PROGRAM_LITERALS: RegExp[] = [
 ];
 
 /** The worker the package ships (#241): started by absolute path only, so PATH never picks another program. */
-const WORKER_FILE_NAME = "rustsale-rul-worker";
-/** The engine sidecar (#182) follows the same rule; since RS #385 M4b its file is the pure-Rul `rustsale-wa-worker`. */
-const ENGINE_FILE_NAME = "rustsale-engine";
-const WA_WORKER_FILE_NAME = "rustsale-wa-worker";
+const WORKER_FILE_NAME = "rsale-rul-worker";
+/** The engine sidecar (#182) follows the same rule; since RS #385 M4b its file is the pure-Rul `rsale-wa-worker`. */
+const ENGINE_FILE_NAME = "rsale-engine";
+const WA_WORKER_FILE_NAME = "rsale-wa-worker";
 const isAbsoluteProgram = (program: string): boolean => program.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(program);
 
 /** Everything in the app's non-test code that needs a capability. */
@@ -273,7 +273,7 @@ export function check(
       }
     }
     if (ENGINE_ONLY_HOSTS.some((h) => h.toLowerCase() === host.toLowerCase())) {
-      problems.push({ where: "nsh.json", rule: `\`network.http\` grants ${host}, which only the rustsale-engine sidecar reaches now (#230, #232)` });
+      problems.push({ where: "nsh.json", rule: `\`network.http\` grants ${host}, which only the rsale-engine sidecar reaches now (#230, #232)` });
     }
   }
   const hostUses = used.filter((u) => u.need === "network" && u.host !== undefined);

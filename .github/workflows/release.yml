@@ -14,7 +14,7 @@ on:
       notes:
         description: 'Changelog / Release Notes'
         required: false
-        default: 'Bản phát hành ổn định cho RSale (rustsale-v4, pure-Rul)'
+        default: 'Bản phát hành ổn định cho RSale (rsale, pure-Rul)'
   push:
     tags:
       - 'v*'
@@ -52,13 +52,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
 
-      - name: Build & verify rustsale-wa-worker (0 GUI libs, engine.info)
+      - name: Build & verify rsale-wa-worker (0 GUI libs, engine.info)
         run: |
           set -euo pipefail
           bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
           test -x "$bin"
-          if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
-          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+          if ldd "$bin" | grep "not found"; then echo "rsale-wa-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-wa-worker links GUI libs" >&2; exit 1; fi
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           coproc WA { "$bin" --data-dir "$d"; }
@@ -74,7 +74,7 @@ jobs:
             esac
           done
           echo "wa-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
-          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-wa-worker\"*) ;; *) exit 1 ;; esac
           wa_in="${WA[1]}"; exec {wa_in}>&-
           wait "$WA_PID"
           echo "RUSTSALE_WA_WORKER_BIN=$bin" >> "$GITHUB_ENV"

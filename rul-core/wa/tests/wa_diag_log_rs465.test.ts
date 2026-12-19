@@ -6,7 +6,7 @@
  *       wa-worker.log.1 (<= the same limit), every line stays whole, the worker keeps ingesting afterwards.
  *   (3) failure codes: an undecryptable <enc> is logged with its stage code and a retry line; the counters line (ev=hb) adds them up.
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker bun test rul-core/wa/tests/wa_diag_log_rs465.test.ts
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker bun test rul-core/wa/tests/wa_diag_log_rs465.test.ts
  * Everything lives in a mkdtemp dir under /tmp (no real user data).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -30,7 +30,7 @@ let waWorkerBin: string | null = null;
 beforeAll(() => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs465-dlog-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_diag_log_rs465] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_diag_log_rs465] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
 }, 600_000);
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });

@@ -1,6 +1,8 @@
-# RPM spec for the RSale (rustsale-v4) Linux (GTK 4) release. Repackages the output of `nsh package --target linux`.
+# RPM spec for the RSale (rsale, formerly rustsale-v4) Linux (GTK 4) release. Repackages the output of `nsh package --target linux`.
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
-Name:           rustsale-v4
+Name:           rsale
+Provides:       rustsale-v4
+Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
 Release:        %{?pkg_release}%{!?pkg_release:36}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
@@ -23,7 +25,7 @@ Requires:       libcrypto.so.4()(64bit)
 Requires:       sqlite-libs
 Requires:       zlib
 Requires:       gdk-pixbuf2
-Source0:        rustsale-v4-root.tar.gz
+Source0:        rsale-root.tar.gz
 
 %description
 RSale is a native (GTK 4) desktop app for customer conversations, outreach and lead management.
@@ -38,13 +40,15 @@ tar -xzf %{SOURCE0}
 cp -a . %{buildroot}/
 
 %files
-/opt/rustsale-v4
+/opt/rsale
 /usr/bin/rsale
-/usr/bin/rsale-cli
-/usr/bin/rsale-mcp
-/usr/bin/rustsale*
-/usr/share/applications/com.rustsale.crm.v4.desktop
-/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
+/usr/bin/rsale-*
+/usr/bin/rustsale
+/usr/bin/rustsale-cli
+/usr/bin/rustsale-mcp
+/usr/bin/rustsale-v4
+/usr/share/applications/com.rsale.crm.desktop
+/usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
 * Sun Dec 20 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-36
@@ -78,16 +82,16 @@ cp -a . %{buildroot}/
 - RS-V4 #456/#457/#458: Wave 1 150ms UI motion + iOS frosted glass on NSH v0.10.1; Wave 2 CLI-first rsale-cli (22 command groups, RSALE_* env + legacy compat) + thin 10-tool rsale-mcp + rsale-cli agent skill; Wave 3 TablePro-style README (EN/VI), active v4 docs sync & legacy docs archive (0 Rust)
 
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-26
-- RS-V4 #449/#454: consolidate Rul regions (cli 57->32, zalo-worker 49->44); upgrade NSH v0.8.1 -> v0.10.1 (lazy dlopen WebKitGTK dropping libwebkitgtk-6.0/libjavascriptcoregtk from DT_NEEDED, lazy image threads, background image trim, reduced List overscan, -33.7% binary size); pure-Rul <=320px local thumbnail pipeline in rustsale-media-worker (<dataDir>/thumbs 0600 LRU <=32 MiB/500 files, ABI-safe gdk-pixbuf2 + tier-1 pure-Rul PNG/JPEG/WebP/GIF-stream bomb guard + 256-entry negative cache) wired across all 4 channels (Zalo/WA/FB/Email) while preserving #451 lightbox invariants; PR_SET_THP_DISABLE + scratch region trim on rustsale-zalo-worker and rustsale-media-worker (0 THP, >70% worker PSS drop); bundle royalty-free 16-bit PCM notification.wav + single-load Sound.load/play exact-once chime across Settings test and 4-channel incoming notifications (0 Rust)
+- RS-V4 #449/#454: consolidate Rul regions (cli 57->32, zalo-worker 49->44); upgrade NSH v0.8.1 -> v0.10.1 (lazy dlopen WebKitGTK dropping libwebkitgtk-6.0/libjavascriptcoregtk from DT_NEEDED, lazy image threads, background image trim, reduced List overscan, -33.7% binary size); pure-Rul <=320px local thumbnail pipeline in rsale-media-worker (<dataDir>/thumbs 0600 LRU <=32 MiB/500 files, ABI-safe gdk-pixbuf2 + tier-1 pure-Rul PNG/JPEG/WebP/GIF-stream bomb guard + 256-entry negative cache) wired across all 4 channels (Zalo/WA/FB/Email) while preserving #451 lightbox invariants; PR_SET_THP_DISABLE + scratch region trim on rsale-zalo-worker and rsale-media-worker (0 THP, >70% worker PSS drop); bundle royalty-free 16-bit PCM notification.wav + single-load Sound.load/play exact-once chime across Settings test and 4-channel incoming notifications (0 Rust)
 
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-25
-- RS-V4 #448/#451: standardise 38 non-vendor .rul files on Compact .rul + compact_rul_format CI gate; fix first-open ImageGalleryModal jitter/double-load across all 4 channels (stable <Each key={img.key}>, remove stacked double-fade + fadeDuration=0 + 150ms motion + 80ms initial stage settle keeping #414 RAM budget, skip redundant galleryMediaCache.ensure when crisp remoteUrl/cached copy is ready); fix Ctrl+V image paste & attach/drop race with lazy rustsale-media-worker startup sweep (msp::sweep_spools only sweeps attachment-spool entries with lstat mtime > 300s, ensureMediaWorkerReady pre-warm before writeIncoming, and empty-PasteEvent X11/Wayland screenshot fallback to pure-Rul stageClipboardImage) (0 Rust)
+- RS-V4 #448/#451: standardise 38 non-vendor .rul files on Compact .rul + compact_rul_format CI gate; fix first-open ImageGalleryModal jitter/double-load across all 4 channels (stable <Each key={img.key}>, remove stacked double-fade + fadeDuration=0 + 150ms motion + 80ms initial stage settle keeping #414 RAM budget, skip redundant galleryMediaCache.ensure when crisp remoteUrl/cached copy is ready); fix Ctrl+V image paste & attach/drop race with lazy rsale-media-worker startup sweep (msp::sweep_spools only sweeps attachment-spool entries with lstat mtime > 300s, ensureMediaWorkerReady pre-warm before writeIncoming, and empty-PasteEvent X11/Wayland screenshot fallback to pure-Rul stageClipboardImage) (0 Rust)
 
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-24
 - RS-V4 #434/#435/#442/#443/#446: pure-Rul zca-js v2.4.0 parity (dynamic apiVersion + SSRF guards, pre/post getServerInfo, 2-layer loginQR status=4, lastMsgId, 11 qmsgType); Zalo pending_message_reactions drain (R8/R6/R5) + C4 backfill skip + FB Messenger reaction removal sync + 46 UI reaction tokens & 200ms coalescer; clickable @mentions + Member Profile Card (4 channels) + live non-jumping inbox reorder + <=200ms UI motion guard; uncapped 4-tier pure-Rul Zalo deep member scan (get_group_link_info + board/poll + local evidence, batch 50 up to 2000) + multi-channel UI/bridge parity; Zalo media/link card ingest + open_db self-heal, pure-Rul Linux clipboard paste/drop (wl-paste/xclip, 0600, 8 MiB cap, magic sniff), and 4-channel real file sending (Zalo/WA/Messenger/Email) (0 Rust)
 
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-23
-- RS-V4 #437/#438: live-refresh 1:1 conversation name & avatar across all 4 channels (Zalo outbound dName fix + S_240/S_241 profile refresh, WA db_av_store/QI_PN/QI_A self-chat & real title preservation, FB AV_PICK_V2 + title sync, UI inboxProfileChanged/inboxChannelsChanged split) and detached pure-Rul system.openDetached launcher in rustsale-util-worker (pipe2 O_CLOEXEC + double-fork + setsid + close_range + execlp xdg-open, open-cache staging replacing .dat + exports/ dedup, 4-channel FileAttachmentCard click-to-open & external-link/folder-open/download actions) (0 Rust)
+- RS-V4 #437/#438: live-refresh 1:1 conversation name & avatar across all 4 channels (Zalo outbound dName fix + S_240/S_241 profile refresh, WA db_av_store/QI_PN/QI_A self-chat & real title preservation, FB AV_PICK_V2 + title sync, UI inboxProfileChanged/inboxChannelsChanged split) and detached pure-Rul system.openDetached launcher in rsale-util-worker (pipe2 O_CLOEXEC + double-fork + setsid + close_range + execlp xdg-open, open-cache staging replacing .dat + exports/ dedup, 4-channel FileAttachmentCard click-to-open & external-link/folder-open/download actions) (0 Rust)
 
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-22
 - RS-V4 #432: fix P0 Zalo group messages & multi-platform reactions (ingest_ws_event walks msgs+groupMsgs & reacts+reactGroups with cmd-pinned catch-up streams, migrate group history to get_cloud_message svc 19 /api/cm/getrecentv2 + getoldv2 + clean -69 + 0.1.0-21 empty-group upgrade heal + permanent-error-only 114 stamp, preserve group title from dName, RFC 6455 WS fragment reassembly + mixed undo + 2-layer data unwrap + numeric zw diag; Zalo real cmd 612/610/611 JSON-string content reaction parse + uidFrom 0 self mapping + rIcon/rType normalize; WhatsApp HistorySync kind 2/field 32 reactions + outbound setReaction protobuf field 46; FB Messenger Graph API reactions sync + facebookPoller reaction-only invalidation; core worker actions.react channel gate & UI setReaction channel routing + read-only pills) (0 Rust)
@@ -117,10 +121,10 @@ cp -a . %{buildroot}/
 - RS-V4 #406: rebrand application to RSale with Nexus Pillar 512px icon, Name=RSale desktop entry, find_runner() RSale priority, /usr/bin/rsale -> /usr/bin/rustsale-v4 GUI symlink, and updated OS-shell/CI verification for 0.1.0-14
 
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-13
-- RS-V4 #400 (Parent #398, M1b): replace /usr/bin/rustsale-v4 symlink with POSIX sh launcher wrapper exporting MALLOC_ARENA_MAX=2 and MALLOC_TRIM_THRESHOLD_=131072 before exec /opt/rustsale-v4/RustSale, and update OS-shell/CI verification for 0.1.0-13
+- RS-V4 #400 (Parent #398, M1b): replace /usr/bin/rustsale-v4 symlink with POSIX sh launcher wrapper exporting MALLOC_ARENA_MAX=2 and MALLOC_TRIM_THRESHOLD_=131072 before exec /opt/rsale/RustSale, and update OS-shell/CI verification for 0.1.0-13
 
 * Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-12
-- RS-V4 #385: replace legacy Rust rustsale-engine sidecar with pure-Rul rustsale-wa-worker (wa-rl), remove all Rust crates/vendor/Cargo files, and tighten CI to 0 .rs files repo-wide
+- RS-V4 #385: replace legacy Rust rsale-engine sidecar with pure-Rul rsale-wa-worker (wa-rl), remove all Rust crates/vendor/Cargo files, and tighten CI to 0 .rs files repo-wide
 
 * Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-11
 - RS-V4 #388 (#389..#392): pure-Rul Zalo & Facebook Messenger missed-message catch-up sync, native click-outside/Escape popovers across all 4 channels, ConversationScreen media blob:/LRU-24 RAM fix, and idle CPU/child-process optimization
@@ -132,21 +136,21 @@ cp -a . %{buildroot}/
 - GA cutover release on master: retire legacy nsh-v3-gates CI, enable v4 CI gates on master, keep all 13 Linux/headless binaries and fail-closed Supabase gate (RS-V4 #381)
 
 * Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-8
-- Prune rustsale-core and rustsale-engine to WhatsApp-only (5 ops + supervisor) and retire Phase-1 Rust crates / rul v1.2.0 CI (RS-V4 #380)
-- Wire 4 pure-Rul worker binaries (rustsale-license-worker, rustsale-util-worker, rustsale-scraper-worker, rustsale-media-worker) into 13-binary Linux and headless container packaging
+- Prune rustsale-core and rsale-engine to WhatsApp-only (5 ops + supervisor) and retire Phase-1 Rust crates / rul v1.2.0 CI (RS-V4 #380)
+- Wire 4 pure-Rul worker binaries (rsale-license-worker, rsale-util-worker, rsale-scraper-worker, rsale-media-worker) into 13-binary Linux and headless container packaging
 
 * Tue Dec 15 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-7
-- Bundle pure-Rul rustsale-zalo-worker (9th binary), wire Kết bạn Zalo, and remove legacy Rust crates/zca-rs (RS-V4 #370 / Epic #366)
+- Bundle pure-Rul rsale-zalo-worker (9th binary), wire Kết bạn Zalo, and remove legacy Rust crates/zca-rs (RS-V4 #370 / Epic #366)
 - Desktop UI/UX upgrades: drag-pan lightbox, selectable chat text, multi-platform link cards & pinned dropdown (RS-V4 #371), global search quick-clear X, UI-thread transitions & Markdown Template Studio (RS-V4 #372)
 
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-6
-- Bundle pure-Rul rustsale-campaign-scheduler & in-daemon campaign tick/RPC (RS-V4 #355) and rustsale-fb-poller (RS-V4 #356)
+- Bundle pure-Rul rsale-campaign-scheduler & in-daemon campaign tick/RPC (RS-V4 #355) and rsale-fb-poller (RS-V4 #356)
 
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-5
-- rustsale-rul-worker: add googleMaps.pauseQueuedJob so a queued Google Maps scrape job can be paused (RS-V4 #354)
+- rsale-rul-worker: add googleMaps.pauseQueuedJob so a queued Google Maps scrape job can be paused (RS-V4 #354)
 
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-4
-- Bundle Phase 3 Rul binaries (rustsale-daemon, rustsale-mcp, rustsale-cli) with /usr/bin symlinks alongside GUI runner
+- Bundle Phase 3 Rul binaries (rsale-daemon, rustsale-mcp, rustsale-cli) with /usr/bin symlinks alongside GUI runner
 
 * Mon Nov 23 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-1
 - First Linux package: GTK 4 runner plus its declared dependencies

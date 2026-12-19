@@ -1,5 +1,5 @@
 // A test-only entry for the license modal (RS-V4 #230): the real `LicenseModal` and the real `license.ts` facade, wired
-// to a scripted fake of the `rustsale-wa-worker` license ops. No native module, no network: the same wire shapes as
+// to a scripted fake of the `rsale-wa-worker` license ops. No native module, no network: the same wire shapes as
 // `docs/v4/license-move-to-engine.md`. The log line `ops` lists the ops the screens sent, in order, so a test can
 // assert that nothing but engine ops ran (no `fetch`, no stored session).
 import { mount, signal, Storage, Text, View } from "nsh";
