@@ -236,6 +236,7 @@ func sup_backoff(now) {
   st64le(SUP_NEXT, now + bo);
   st64le(SUP_PH, 2);
   st64le(SUP_UPL, 0);
+  dl_backoff(bo);
   return 0;
 }
 
@@ -269,6 +270,7 @@ func sup_go_online(now) {
     }
     st64le(SUP_UPL, 1);
   }
+  dl_online();
   return 1;
 }
 
@@ -291,6 +293,7 @@ func sup_boot(now) {
 // 401: the phone removed the device.
 func sup_logged_out() {
   let acc = ld64le(SUP_ACC);
+  dl_logged_out();
   sup_stop();
   if (acc > 0) {
     wa_db_bridge::db_logged_out(acc);
@@ -323,10 +326,12 @@ func sup_tick(now) {
     if (ev == 6) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
     ob_tick(now);
     hs_tick(now);
+    dl_tick(now);
     return 1;
   }
   if (ev == 2) {
     let sc = wa_ws::ws_last_stream_error();
+    dl_stream_err(sc);
     if (sc == 401) { sup_logged_out(); return 0; }
     wa_ws::ws_disconnect();
     if (sc == 515) { ob_conn_lost(0); st64le(SUP_UPL, 1); st64le(SUP_NEXT, now); st64le(SUP_PH, 2); return 0; }

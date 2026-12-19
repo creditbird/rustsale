@@ -297,3 +297,8 @@ const RX_ACC     = 0x007E2010;   // account id of the setReaction in progress (s
 const RX_OUT     = 0x007E2100;   // reactions JSON of the last setReaction reply
 const RX_OUT_CAP = 3328;
 const RX_PW3     = 0x007E2F00;   // 16 B protobuf writer ctx (reactionMessage body)
+
+// ---- RS #465: wa-worker diagnostic log (inside the free gap L_POLL .. L_REQ) ----
+const L_DLG      = 0x004A2000;   // 4 KiB: one diagnostic-log line under construction
+const L_DLP      = 0x004A3000;   // 4 KiB: <data>/logs/wa-worker.log (NUL-terminated); the rotated name ".1" sits at +2048
+const L_DLS      = 0x004A4000;   // 256 B: diagnostic-log state words (see wa_dlog.wl)

@@ -570,10 +570,10 @@ func rec_content() {
 // decrypts with the stored 1:1 session; the new session state is persisted. Plaintext length (padded) at M_PT or <0.
 func dec_msg(cs) {
   let sl = wa_store::store_session_get(ld64le(G_ADDR), M_SESS, M_SESS_CAP);
-  if (sl <= 0) { return 0 - 1; }
+  if (sl <= 0) { return dl_fail(11, sl); }
   let pt = wa_signal::sig_decrypt(sp_mk(M_SESS, sl), cs, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
   zero(M_SESS, sl);
-  if (pt < 0) { return 0 - 1; }
+  if (pt < 0) { return dl_fail(12, pt); }
   let nl = wa_signal::sig_last_sess_len();
   wa_store::store_session_put(ld64le(G_ADDR), sp_mk(M_SESS2, nl), now_s());
   zero(M_SESS2, nl);
@@ -582,7 +582,7 @@ func dec_msg(cs) {
 
 func dec_pkmsg(cs) {
   let ir = wa_signal::sig_parse_prekey(cs, M_META, 96, 0);
-  if (ir < 0) { return 0 - 1; }
+  if (ir < 0) { return dl_fail(21, ir); }
   // an existing session (repeated pkmsg of the same sender session) is tried first
   let sl = wa_store::store_session_get(ld64le(G_ADDR), M_SESS, M_SESS_CAP);
   if (sl > 0) {
@@ -595,7 +595,7 @@ func dec_pkmsg(cs) {
       return pt;
     }
   }
-  if (ld32le(M_META + 0xC) != ld32le(K_CFG + 4)) { return 0 - 1; }
+  if (ld32le(M_META + 0xC) != ld32le(K_CFG + 4)) { return dl_fail(22, 0); }
   zero(M_PRM, 256);
   cpy(M_PRM, K_ID_PRIV, 32);
   cpy(M_PRM + 0x20, K_IDPUB, 32);
@@ -605,7 +605,7 @@ func dec_pkmsg(cs) {
   let opk = ld32le(M_META + 8);
   if (ld32le(M_META + 4) != 0) {
     let pr = wa_store::store_prekey_get(0, opk, M_SESS, 64);
-    if (pr < 32) { zero(M_PRM, 256); zero(M_SESS, 64); return 0 - 1; }
+    if (pr < 32) { zero(M_PRM, 256); zero(M_SESS, 64); return dl_fail(23, pr); }
     cpy(M_PRM + 0x80, M_SESS, 32);
     zero(M_SESS, 64);
     flags = 1;
@@ -617,10 +617,10 @@ func dec_pkmsg(cs) {
   st32le(M_PRM + 0xE8, ld32le(M_META));
   let sl2 = wa_signal::sig_bob_init(M_PRM, M_SESS, M_SESS_CAP, 0);
   zero(M_PRM, 256);
-  if (sl2 <= 0) { return 0 - 1; }
+  if (sl2 <= 0) { return dl_fail(24, sl2); }
   let pt2 = wa_signal::sig_decrypt(sp_mk(M_SESS, sl2), ir, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
   zero(M_SESS, sl2);
-  if (pt2 < 0) { return 0 - 1; }
+  if (pt2 < 0) { return dl_fail(25, pt2); }
   let nl2 = wa_signal::sig_last_sess_len();
   wa_store::store_session_put(ld64le(G_ADDR), sp_mk(M_SESS2, nl2), now_s());
   zero(M_SESS2, nl2);
@@ -631,12 +631,12 @@ func dec_pkmsg(cs) {
 
 func dec_skmsg(cs) {
   let grp = ld64le(G_GRP); let snd = ld64le(G_SND);
-  if (grp == 0 || snd == 0) { return 0 - 1; }
+  if (grp == 0 || snd == 0) { return dl_fail(31, 0); }
   let sl = wa_store::store_sender_key_get(grp, snd, M_SESS, M_SESS_CAP);
-  if (sl <= 0) { return 0 - 1; }
+  if (sl <= 0) { return dl_fail(32, sl); }
   let pt = wa_signal::sig_group_decrypt(sp_mk(M_SESS, sl), cs, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
   zero(M_SESS, sl);
-  if (pt < 0) { return 0 - 1; }
+  if (pt < 0) { return dl_fail(33, pt); }
   let nl = wa_signal::sig_last_sess_len();
   wa_store::store_sender_key_put(grp, snd, sp_mk(M_SESS2, nl), now_s());
   zero(M_SESS2, nl);
@@ -647,16 +647,18 @@ func dec_skmsg(cs) {
 func dec_enc(e) {
   let ty = tp_attr(e, T_TYPE.off, T_TYPE.len);
   let cs = tp_content(e);
-  if (ty < 0 || cs < 0) { return 0 - 1; }
+  if (ty < 0 || cs < 0) { return dl_fail(1, 0); }
   let to = sp_off(ty); let tl = sp_len(ty);
   let pl = 0 - 1;
-  if (eq_mem_cd(to, tl, X_PKMSG.off, X_PKMSG.len)) { pl = dec_pkmsg(cs); }
-  else if (eq_mem_cd(to, tl, X_MSGT.off, X_MSGT.len)) { pl = dec_msg(cs); }
-  else if (eq_mem_cd(to, tl, X_SKMSG.off, X_SKMSG.len)) { pl = dec_skmsg(cs); }
+  st64le(DL_ETYPE, 0);
+  if (eq_mem_cd(to, tl, X_PKMSG.off, X_PKMSG.len)) { st64le(DL_ETYPE, 1); pl = dec_pkmsg(cs); }
+  else if (eq_mem_cd(to, tl, X_MSGT.off, X_MSGT.len)) { st64le(DL_ETYPE, 2); pl = dec_msg(cs); }
+  else if (eq_mem_cd(to, tl, X_SKMSG.off, X_SKMSG.len)) { st64le(DL_ETYPE, 3); pl = dec_skmsg(cs); }
+  else { return dl_fail(2, 0); }
   if (pl < 0) { return 0 - 1; }
   let ul = wa_signal::sig_wa_unpad(sp_mk(M_PT, pl), M_PT2, M_PT_CAP, 0);
   zero(M_PT, pl);
-  if (ul < 0) { return 0 - 1; }
+  if (ul < 0) { return dl_fail(3, ul); }
   return sp_mk(M_PT2, ul);
 }
 
@@ -876,9 +878,10 @@ func node_message(n) {
   if (idv < 0 || fr < 0) { return 0; }
   let part = tp_attr(n, X_PART.off, X_PART.len);
   let fo = sp_off(fr); let fl = sp_len(fr);
-  if (jid_is(fo, fl, X_BC.off, X_BC.len) || jid_is(fo, fl, X_NL.off, X_NL.len)) { send_receipt(idv, fr, part); return 0; }
+  dl_msg_reset();
+  if (jid_is(fo, fl, X_BC.off, X_BC.len) || jid_is(fo, fl, X_NL.off, X_NL.len)) { dl_skip(DL_W_BCAST.off, DL_W_BCAST.len, fo, fl); send_receipt(idv, fr, part); return 0; }
   let isg = jid_is(fo, fl, X_GJ.off, X_GJ.len);
-  if (isg && part < 0) { send_receipt(idv, fr, part); return 0; }
+  if (isg && part < 0) { dl_skip(DL_W_NOPART.off, DL_W_NOPART.len, fo, fl); send_receipt(idv, fr, part); return 0; }
   let who = fr;
   if (isg) { who = part; }
   // RS #465: spans used for the STORED record (chat / sender). `fr` / `part` stay the raw addresses of the Signal session and the receipts.
@@ -911,13 +914,13 @@ func node_message(n) {
           }
         }
       }
-      if (mine == 0) { send_receipt(idv, fr, part); return 0; }
+      if (mine == 0) { dl_skip(DL_W_NOTMINE.off, DL_W_NOTMINE.len, fo, fl); send_receipt(idv, fr, part); return 0; }
     }
   }
   rec_reset();
   if (part >= 0) { st64le(G_GRP, fr); st64le(G_SND, part); st64le(G_ADDR, part); }
   else { st64le(G_GRP, 0); st64le(G_SND, fr); st64le(G_ADDR, fr); }
-  if (sess_open() < 0) { return 0; }
+  if (sess_open() < 0) { dl_skip(DL_W_NOSESS.off, DL_W_NOSESS.len, fo, fl); return 0; }
   let oks = 0; let encs = 0;
   let cnt = tp_nchild(n);
   let q = tp_child0(n);
@@ -940,6 +943,7 @@ func node_message(n) {
   if (peer != 0) { st64le(RC_KIND, 0 - 1); }
   // a message sent from the phone is ingested as outbound text / media only (reactions / revokes of own devices stay ignored)
   if (mine != 0 && ld64le(RC_KIND) != 0 && ld64le(RC_KIND) != 1) { st64le(RC_KIND, 0 - 1); }
+  dl_dec(fo, fl, isg | (peer << 1) | (mine << 2) | ((ld64le(RC_KIND) + 1) << 8), (encs << 16) | oks);
   if (oks > 0 && ld64le(RC_KIND) >= 0) {
     rec_header(n, cfr, cpart);
     if (mine != 0) {
@@ -949,11 +953,12 @@ func node_message(n) {
     st64le(RC_PMID, str_keep(sp_off(idv), sp_len(idv)));
     let nm = tp_attr(n, X_NOTIFY.off, X_NOTIFY.len);
     if (mine == 0 && nm >= 0 && sp_len(nm) > 0 && sp_len(nm) <= 200) { st64le(RC_NAME, str_keep(sp_off(nm), sp_len(nm))); }
-    if (ld64le(G_ERR) == 0) { wa_db_bridge::db_ingest_msg(); }
+    if (ld64le(G_ERR) == 0) { dl_ingest(wa_db_bridge::db_ingest_msg(), ld64le(RC_KIND)); }
+    else { dl_ingest(0 - 99, ld64le(RC_KIND)); }
     wa_db_bridge::db_close();
   }
-  if (oks > 0) { send_receipt(idv, fr, part); }
-  else if (encs > 0) { send_retry(n, idv, fr, part); }   // RS #467: undecryptable -> ask the phone to resend
+  if (oks > 0) { dl_ack(send_receipt(idv, fr, part)); }
+  else if (encs > 0) { dl_retry(send_retry(n, idv, fr, part)); }   // RS #467: undecryptable -> ask the phone to resend
   if (peer != 0) { hs_accept(); }
   return 0;
 }
@@ -1003,6 +1008,7 @@ func node_receipt(n) {
 // Handles one decoded stanza (tape root at L_WA).
 func sup_node(n) {
   let t = tp_tag(L_WA);
+  dl_rx(t);
   if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(L_WA); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(L_WA); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(L_WA); }
