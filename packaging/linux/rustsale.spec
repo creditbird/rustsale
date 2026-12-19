@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:35}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:36}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -47,6 +47,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Sun Dec 20 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-36
+- RS-V4 #483: WhatsApp leaves passive mode (unified_session + <iq xmlns=passive><active/>) after login and pulls the offline backlog with <ib><offline_batch count=200/> until <ib><offline/>; new active_iq/offline_batch/offline_done diagnostics (0 Rust)
+
 * Sun Dec 20 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-35
 - RS-V4 #474: Zalo 1-1 catch-up by msgId cursor (user_msgid/group_msgid), forward paging, no lastId=null fallback; live push/undo no longer move the cursor (0 Rust)
 
