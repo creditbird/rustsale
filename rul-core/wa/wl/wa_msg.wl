@@ -32,6 +32,9 @@ data X_RCOUNT str "count";
 data X_RV str "v";
 data X_RERR str "error";
 data X_ONE str "1";
+data X_COUNT str "count";
+data X_KEYS str "keys";
+data X_DEVID str "device-identity";
 data X_ZERO str "0";
 data X_TEXTT str "text";
 data X_B64T str "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -704,12 +707,104 @@ func node_notification(n) {
   let part = tp_attr(n, X_PART.off, X_PART.len);
   let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
   send_ack_notif(idv, fr, ty, part);
+  // RS #469: the server reports its one-time prekey stock: <notification type="encrypt"><count value="N"/> -> top it up
+  if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), T_ENCRYPT.off, T_ENCRYPT.len)) { notif_prekeys(n); }
   return 0;
 }
 
-// RS #467: a message that could not be decrypted -> <receipt id to [participant] type="retry"><retry count="1" id t v="1" error="0"/>
-// <registration>4 B BE</registration></receipt>, so the phone re-encrypts and resends it instead of the message vanishing.
+// RS #469: tops the server's one-time prekeys up (PK_BATCH new keys) when the <count value> of an encrypt notification is below PK_LOW.
+func notif_prekeys(n) {
+  let cnt = tp_nchild(n);
+  let q = tp_child0(n);
+  let i = 0;
+  while (i < cnt) {
+    if (tp_is_tag(q, X_COUNT.off, X_COUNT.len)) {
+      let v = tp_attr(q, T_VALUE.off, T_VALUE.len);
+      if (v >= 0 && sp_len(v) > 0 && sp_len(v) <= 6) {
+        let c = js_int(sp_off(v), sp_len(v));
+        if (c >= 0 && c < PK_LOW) { return sup_upload_prekeys(); }
+      }
+    }
+    q = tp_skip(q);
+    i += 1;
+  }
+  return 0;
+}
+
+// RS #469 (N2): number of retry receipts already sent for this message (djb2 hash of id + sender, ring of 16): returns the NEW count 1..RT_MAX,
+// or 0 when RT_MAX retries were already sent (the phone stops resending, so do not loop).
+func retry_count(idv, to, part) {
+  let h = 5381;
+  let i = 0;
+  while (i < sp_len(idv)) { h = h * 33 + mem[sp_off(idv) + i]; i += 1; }
+  i = 0;
+  while (i < sp_len(to)) { h = h * 33 + mem[sp_off(to) + i]; i += 1; }
+  if (part >= 0) {
+    i = 0;
+    while (i < sp_len(part)) { h = h * 33 + mem[sp_off(part) + i]; i += 1; }
+  }
+  if (h == 0) { h = 1; }
+  let k = 0;
+  while (k < 16) {
+    let s = RT_RING + k * 16;
+    if (ld64le(s) == h) {
+      let c = ld64le(s + 8);
+      if (c >= RT_MAX) { return 0; }
+      st64le(s + 8, c + 1);
+      return c + 1;
+    }
+    k += 1;
+  }
+  let nx = ld64le(RT_NEXT) & 15;
+  let s2 = RT_RING + nx * 16;
+  st64le(s2, h);
+  st64le(s2 + 8, 1);
+  st64le(RT_NEXT, nx + 1);
+  return 1;
+}
+
+// RS #469 (N2): <keys><type>5</type><identity/><key><id/><value/></key><skey><id/><value/><signature/></skey><device-identity/></keys>
+// with ONE fresh one-time prekey (kept in the session db so the resent pkmsg can be decrypted). Appends to the tape at p; the new tape end / <0.
+func retry_keys(p) {
+  let base = rand_pkbase();
+  let kp = L_WB + 0x5000;
+  if (wa_crypto::rand(kp, 32, 0, 0) < 0) { return 0 - 1; }
+  if (wa_crypto::x25519_pub(kp, kp + 32, 0, 0) < 0) { zero(kp, 64); return 0 - 1; }
+  if (sess_open() < 0) { zero(kp, 64); return 0 - 2; }
+  let sr = wa_store::store_prekey_put(0, base, sp_mk(kp, 64), now_s());
+  wa_store::store_close();
+  if (sr < 0) { zero(kp, 64); return 0 - 3; }
+  let dl = sup_device_identity(L_WB + 0x6000, 0x1000);
+  if (dl <= 0) { zero(kp, 64); return 0 - 4; }
+  let rb = L_WB + 0x4800;
+  p = tp_node(p, X_KEYS.off, X_KEYS.len, 3);
+  p = tp_body_cnt(p, 5);
+  mem[rb] = 5;
+  p = tp_leaf_b(p, T_TYPE.off, T_TYPE.len, sp_mk(rb, 1));
+  p = tp_leaf_b(p, T_IDENTITY.off, T_IDENTITY.len, sp_mk(K_IDPUB, 32));
+  p = tp_node(p, T_KEY.off, T_KEY.len, 3);
+  p = tp_body_cnt(p, 2);
+  mem[rb] = (base >> 16) & 255; mem[rb + 1] = (base >> 8) & 255; mem[rb + 2] = base & 255;
+  p = tp_leaf_b(p, T_ID.off, T_ID.len, sp_mk(rb, 3));
+  p = tp_leaf_b(p, T_VALUE.off, T_VALUE.len, sp_mk(kp + 32, 32));
+  p = tp_node(p, T_SKEY.off, T_SKEY.len, 3);
+  p = tp_body_cnt(p, 3);
+  let sid = ld32le(K_CFG + 4);
+  mem[rb] = (sid >> 16) & 255; mem[rb + 1] = (sid >> 8) & 255; mem[rb + 2] = sid & 255;
+  p = tp_leaf_b(p, T_ID.off, T_ID.len, sp_mk(rb, 3));
+  p = tp_leaf_b(p, T_VALUE.off, T_VALUE.len, sp_mk(K_SKPUB, 32));
+  p = tp_leaf_b(p, T_SIGNATURE.off, T_SIGNATURE.len, sp_mk(K_SKSIG, 64));
+  p = tp_leaf_b(p, X_DEVID.off, X_DEVID.len, sp_mk(L_WB + 0x6000, dl));
+  zero(kp, 64);
+  return p;
+}
+
+// RS #467: a message that could not be decrypted -> <receipt id to [participant] type="retry"><retry count id t v="1" error="0"/>
+// <registration>4 B BE</registration>[<keys>…</keys>]</receipt>, so the phone re-encrypts and resends it instead of the message vanishing.
+// RS #469 (N2): count = number of retries so far (1..5); from the 2nd retry on the receipt carries the keys so the phone can build a fresh session.
 func send_retry(n, idv, to, part) {
+  let cnt = retry_count(idv, to, part);
+  if (cnt == 0) { return 0; }
   let na = 3;
   if (part >= 0) { na = 4; }
   let p = tp_node(L_WB, T_RECEIPT.off, T_RECEIPT.len, (na << 8) | 3);
@@ -717,12 +812,16 @@ func send_retry(n, idv, to, part) {
   p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), to);
   p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_RETRY.off, X_RETRY.len));
   if (part >= 0) { p = tp_a_cm(p, sp_mk(X_PART.off, X_PART.len), part); }
-  p = tp_body_cnt(p, 2);
+  let nb = 2;
+  if (cnt >= 2) { nb = 3; }
+  p = tp_body_cnt(p, nb);
   let tv = tp_attr(n, X_TT.off, X_TT.len);
   let ta = 4;
   if (tv >= 0 && sp_len(tv) > 0 && sp_len(tv) <= 20) { ta = 5; }
   p = tp_node(p, X_RETRY.off, X_RETRY.len, ta << 8);
-  p = tp_a_cc(p, sp_mk(X_RCOUNT.off, X_RCOUNT.len), sp_mk(X_ONE.off, X_ONE.len));
+  let cb = L_WB + 0x4C00;
+  mem[cb] = 48 + cnt;
+  p = tp_a_cm(p, sp_mk(X_RCOUNT.off, X_RCOUNT.len), sp_mk(cb, 1));
   p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), idv);
   if (ta == 5) { p = tp_a_cm(p, sp_mk(X_TT.off, X_TT.len), tv); }
   p = tp_a_cc(p, sp_mk(X_RV.off, X_RV.len), sp_mk(X_ONE.off, X_ONE.len));
@@ -730,7 +829,15 @@ func send_retry(n, idv, to, part) {
   let rb = L_WB + 0x4000;
   st32be(rb, ld32le(K_CFG));
   p = tp_leaf_b(p, T_REGISTRATION.off, T_REGISTRATION.len, sp_mk(rb, 4));
-  return wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+  if (cnt >= 2) {
+    let q = retry_keys(p);
+    if (q < 0) { return 0; }   // keys unavailable: do not send a retry the phone cannot answer
+    p = q;
+  }
+  let sr = wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+  zero(L_WB + 0x4800, 0x20);
+  zero(L_WB + 0x6000, 0x1000);
+  return sr;
 }
 
 // ---------- header fields shared by message and receipt records ----------

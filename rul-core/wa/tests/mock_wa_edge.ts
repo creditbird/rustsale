@@ -1905,6 +1905,8 @@ export class MockWaEdgeServer {
   readonly outboundMessages: RecordedOutboundMessage[] = [];
   readonly cdnUploads: RecordedCdnUpload[] = [];
   readonly uploadedPreKeys: SignalPreKeyBundle[] = [];
+  /** RS #469: number of one-time keys in each PreKey upload IQ (same order as uploadedPreKeys). */
+  readonly preKeyUploadKeyCounts: number[] = [];
   readonly peerBundles = new Map<string, SignalPeerKeys>();
   readonly preKeyFetchRequests: Array<{ iqId: string; jids: string[] }> = [];
   readonly profilePicRequests: RecordedProfilePicRequest[] = [];
@@ -2273,6 +2275,7 @@ export class MockWaEdgeServer {
                     }
                   }
                 }
+                if (Array.isArray(listNode?.content)) instanceRef.preKeyUploadKeyCounts.push(listNode.content.filter((c) => c.tag === "key").length);
                 if (Buffer.isBuffer(sIdBuf) && Buffer.isBuffer(sValBuf) && Buffer.isBuffer(sSigBuf)) {
                   const regId =
                     Buffer.isBuffer(regNode?.content) && regNode.content.length === 4
