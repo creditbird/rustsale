@@ -158,7 +158,7 @@ fi
 
 echo ""
 echo -e "${GREEN}${BOLD}======================================================${RESET}"
-echo -e "${GREEN}${BOLD}🎉 CÀI ĐẶT RUSTSALE CRM v${VERSION} THÀNH CÔNG!${RESET}"
+echo -e "${GREEN}${BOLD}🎉 CÀI ĐẶT RSALE v${VERSION} THÀNH CÔNG!${RESET}"
 echo -e "${GREEN}${BOLD}======================================================${RESET}"
 echo -e "📂 Thư mục cài đặt:  ${CYAN}$INSTALL_PREFIX/bin/rustsale-crm${RESET}"
 echo -e "🚀 Cách khởi chạy:"

@@ -657,13 +657,13 @@ wrong types are `-100`. Records keep the v3 snake_case field names. Every write 
 | Op | Request (besides `h`) | `ok` |
 |---|---|---|
 | `settings.currency` (read) | none | `{base_currency, exchange_rate}`; `VND` and `25400` when nothing valid is stored |
-| `settings.updateCurrency` | `base_currency`, `exchange_rate` (JSON number) | the new `{base_currency, exchange_rate}`; `Invalid currency '<x>': RustSale CRM currently only supports 'VND' and 'USD'`, `Exchange rate must be a positive number` |
+| `settings.updateCurrency` | `base_currency`, `exchange_rate` (JSON number) | the new `{base_currency, exchange_rate}`; `Invalid currency '<x>': RSale CRM currently only supports 'VND' and 'USD'`, `Exchange rate must be a positive number` |
 | `settings.notifications` (read) | none | `{enabled, sound_enabled, privacy_mode, mute_groups}`; `true,true,false,false` when nothing valid is stored |
 | `settings.updateNotifications` | `enabled`, `sound_enabled`, `privacy_mode`, `mute_groups` (all booleans, all required) | `true` |
 | `settings.tray` (read) | none | `{close_to_tray, dnd_enabled}`; `true,false` when nothing valid is stored |
 | `settings.setCloseToTray` / `settings.setDoNotDisturb` | `enabled` | `true`; keeps the other stored flag |
 | `settings.language` (read) | none | `{language}`: `en` or `vi` (a missing or unknown stored value reads `vi`) |
-| `settings.setLanguage` | `language` (trimmed; `''`, `vi`, `en` in any case) | the new `{language}`; `Invalid language '<x>': RustSale CRM supports 'vi' and 'en'` |
+| `settings.setLanguage` | `language` (trimmed; `''`, `vi`, `en` in any case) | the new `{language}`; `Invalid language '<x>': RSale CRM supports 'vi' and 'en'` |
 | `ai.proposals` (read) | `status?` (`ALL`, blank, or one of `APPROVED`/`REJECTED`/`APPLIED`/`PENDING`, any case), `limit?`, `offset?` | `[AiActionProposal]`, newest id first; `Invalid status '<x>'. Must be ALL or one of: ["APPROVED", "REJECTED", "APPLIED", "PENDING"]` |
 | `ai.editProposal` | `proposal_id`, `content` (trimmed, 1..=8000 characters) | `true`; only a `PENDING` proposal: `AI proposal N not found`, `AI proposal N is already <S>; only a pending proposal can be edited` |
 | `ai.reviewProposal` | `proposal_id`, `status`, `reviewer` (trimmed) | `true`; sets `status`, `reviewed_by`, `reviewed_at`; v3 flow `PENDING→APPROVED|REJECTED`, `APPROVED→APPLIED|REJECTED|PENDING`, `REJECTED→PENDING`, `APPLIED` final, else `AI proposal N is already <S>; its status cannot change to <T>[ (allowed: …)]` |
