@@ -297,6 +297,7 @@ include "wa_sup.wl";
 include "wa_msg.wl";
 include "wa_outbox.wl";
 include "wa_hist.wl";
+include "wa_dlog.wl";
 include "wa_avatar.wl";
 
 // ---- login state (L_LG) ----
@@ -774,6 +775,7 @@ func lg_finish() {
   st64le(SUP_UPL, 0);
   st64le(SUP_WANT, 0);
   st64le(SUP_PH, 1);
+  dl_online();
   // prekeys go out BEFORE login-success so a <stream:error 401/> that follows the login is still readable if the send fails
   let ur = sup_upload_prekeys();
   let gone = 0;

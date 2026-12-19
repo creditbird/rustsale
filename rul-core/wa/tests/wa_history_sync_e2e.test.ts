@@ -421,6 +421,10 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
       expect(ev.data.stage).toBe("done");
       expect(ev.data.conversations).toBe(3);
       expect(ev.data.messages).toBe(FIXTURE_MSGS);
+      // RS #465: the diagnostic log has the HistorySync stages (counters only, no JID / content)
+      const dlog = fs.readFileSync(path.join(rig.dataDir, "logs", "wa-worker.log"), "utf8");
+      expect(/ ev=hs_chunk n=1 type=\d+ inline=0\n/.test(dlog)).toBe(true);
+      expect(new RegExp(` ev=hs_done type=\\d+ conv=3 msgs=${FIXTURE_MSGS} skip=\\d+\\n`).test(dlog)).toBe(true);
       // chỉ 1 GET tới CDN (strict TLS, Origin web.whatsapp.com)
       expect(rig.cdn.hits.length).toBe(1);
       expect(rig.cdn.hits[0]!.method).toBe("GET");
@@ -624,6 +628,7 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
       const ev = await waitHist(rig, 1);
       expect(ev.data.stage).toBe("done");
       expect(ev.data.messages).toBe(FIXTURE_MSGS);
+      expect(/ ev=hs_chunk n=1 type=\d+ inline=1\n/.test(fs.readFileSync(path.join(rig.dataDir, "logs", "wa-worker.log"), "utf8"))).toBe(true);
       expect(rig.cdn.hits.length).toBe(0);
       expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages")).toBe(FIXTURE_MSGS);
       const r = await readerFor(rig.dbPath);

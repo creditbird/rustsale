@@ -1,0 +1,390 @@
+// RS #465: wa-worker diagnostic log (textually included into wa_domain_ops, after wa_tape.wl, before wa_sup.wl).
+// One text line per event in <data-dir>/logs/wa-worker.log (never in RSale's app.log): "t=<epoch ms> ev=<stage> k=v ...".
+// WHAT IS LOGGED: stage words, counters, error codes, timestamps and masked JIDs ("<kind>:***1234", at most the last 4 digits and only
+// when the number has >= 8 digits). NEVER logged: message text, full phone numbers / JIDs, keys, blobs, names, ids. Every value is a
+// number, a word from a fixed list in this file, or a masked JID, so there is no path from message content to the file.
+// SIZE LIMIT: the active file never exceeds RUSTSALE_WA_LOG_MAX bytes (default 2 MiB, clamped 4 KiB..8 MiB); at the limit it is renamed to
+// wa-worker.log.1 (replacing the old one) and a new file starts, so the disk use is bounded by twice the limit.
+// A failing log write is dropped (counted); the log never changes the worker's behaviour.
+
+ffi dl_write "libc.so.6" "write" (i, ro, i) -> i64;
+ffi dl_lseek "libc.so.6" "lseek" (i, i, i) -> i64;
+ffi dl_rename "libc.so.6" "rename" (nul, nul) -> i32;
+
+const DL_INIT  = 0x004A4000;   // 0 not tried yet, 1 ready, 2 disabled (no data dir / open failed)
+const DL_FD    = 0x004A4008;
+const DL_MAX   = 0x004A4010;   // size limit of one file
+const DL_SIZE  = 0x004A4018;   // bytes in the active file
+const DL_PL    = 0x004A4020;   // length of the log path
+const DL_HBMS  = 0x004A4028;   // heartbeat interval ms
+const DL_HBAT  = 0x004A4030;   // next heartbeat (monotonic ms), 0 = unset
+const DL_ECODE = 0x004A4038;   // decrypt failure stage of the stanza being handled (0 = none)
+const DL_EDET  = 0x004A4040;   // detail code of that failure (module error code, positive)
+const DL_ETYPE = 0x004A4048;   // enc type of that failure: 1 pkmsg, 2 msg, 3 skmsg
+const DL_C_RX  = 0x004A4050;   // counters (since process start)
+const DL_C_MSG = 0x004A4058;
+const DL_C_DOK = 0x004A4060;
+const DL_C_DFL = 0x004A4068;
+const DL_C_IOK = 0x004A4070;
+const DL_C_IER = 0x004A4078;
+const DL_C_RTR = 0x004A4080;
+const DL_C_HSC = 0x004A4088;   // HistorySync chunks accepted
+const DL_C_DRP = 0x004A4090;   // log lines dropped (write error)
+const DL_C_ROT = 0x004A4098;   // rotations
+
+const DL_DEF_MAX = 2097152;
+const DL_MIN_MAX = 4096;
+const DL_CEIL_MAX = 8388608;
+const DL_DEF_HB = 300000;
+
+data DL_ENV_MAX str "RUSTSALE_WA_LOG_MAX";
+data DL_ENV_HB str "RUSTSALE_WA_LOG_HB_MS";
+data DL_SUF str "/logs/wa-worker.log";
+data DL_ROT1 str ".1";
+data DL_T str "t=";
+data DL_EVK str " ev=";
+data DL_MASK str "***";
+data DL_K_TAG str " tag=";
+data DL_K_N str " n=";
+data DL_K_FROM str " from=";
+data DL_K_GRP str " grp=";
+data DL_K_PEER str " peer=";
+data DL_K_MINE str " mine=";
+data DL_K_ENCS str " encs=";
+data DL_K_OK str " ok=";
+data DL_K_FAIL str " fail=";
+data DL_K_KIND str " kind=";
+data DL_K_ECODE str " ecode=";
+data DL_K_EDET str " edet=";
+data DL_K_ETYPE str " etype=";
+data DL_K_RC str " rc=";
+data DL_K_CODE str " code=";
+data DL_K_MS str " ms=";
+data DL_K_ACC str " acc=";
+data DL_K_TYPE str " type=";
+data DL_K_INL str " inline=";
+data DL_K_CONV str " conv=";
+data DL_K_MSGS str " msgs=";
+data DL_K_SKIP str " skip=";
+data DL_K_RX str " rx=";
+data DL_K_MSGC str " msg=";
+data DL_K_DOK str " dec_ok=";
+data DL_K_DFL str " dec_fail=";
+data DL_K_IOK str " ingest_ok=";
+data DL_K_IER str " ingest_err=";
+data DL_K_RTR str " retry=";
+data DL_K_HSC str " hs_chunks=";
+data DL_K_DRP str " dropped=";
+data DL_K_ROT str " rotations=";
+data DL_K_PH str " phase=";
+data DL_K_WHY str " why=";
+data DL_E_RX str "rx";
+data DL_E_MSG str "msg";
+data DL_E_DEC str "dec";
+data DL_E_ING str "ingest";
+data DL_E_ACK str "ack";
+data DL_E_RETRY str "retry";
+data DL_E_SKIP str "skip";
+data DL_E_ONLINE str "online";
+data DL_E_BACKOFF str "backoff";
+data DL_E_LOGOUT str "logged_out";
+data DL_E_STERR str "stream_err";
+data DL_E_HSC str "hs_chunk";
+data DL_E_HSERR str "hs_err";
+data DL_E_HSDONE str "hs_done";
+data DL_E_HB str "hb";
+data DL_E_START str "log_start";
+data DL_W_PN str "pn";
+data DL_W_LID str "lid";
+data DL_W_G str "g";
+data DL_W_BC str "bc";
+data DL_W_NL str "nl";
+data DL_W_X str "x";
+data DL_W_OTHER str "other";
+data DL_W_BCAST str "broadcast";
+data DL_W_NOPART str "group_no_participant";
+data DL_W_NOTMINE str "own_device_not_ingested";
+data DL_W_NOSESS str "session_open_failed";
+data DL_TG_PRES str "presence";
+data DL_TG_CHAT str "chatstate";
+data DL_TG_CALL str "call";
+data DL_TG_IB str "ib";
+data DL_TG_FAIL str "failure";
+
+func dl_now_ms() { return sys_clock(0) / 1000000; }
+
+// non-negative integer from an environment variable, or -1 when unset / invalid
+func dl_env_int(d, dn) {
+  ap_cd(L_ENV, d, dn);
+  mem[L_ENV + dn] = 0;
+  let ptr = c_getenv(@mem(L_ENV, dn + 1));
+  if (ptr == 0) { return 0 - 1; }
+  let n = c_strlen(ptr);
+  if (n <= 0 || n > 9) { return 0 - 1; }
+  c_memcpy(@mem(L_ENV, n), ptr, n);
+  let v = js_int(L_ENV, n);
+  zero(L_ENV, 16);
+  return v;
+}
+
+// opens the active file for append (trunc != 0: also truncates, used after a rotation). Returns the fd or -1.
+func dl_open_file(trunc) {
+  let fl = 0x80441;
+  if (trunc != 0) { fl = 0x80641; }
+  let fd = ob_i32(oc_open(@mem(L_DLP, ld64le(DL_PL) + 1), fl, 0x180));
+  if (fd < 0) { st64le(DL_FD, 0 - 1); return 0 - 1; }
+  let sz = dl_lseek(fd, 0, 2);
+  if (sz < 0) { sz = 0; }
+  st64le(DL_SIZE, sz);
+  st64le(DL_FD, fd);
+  return fd;
+}
+
+func dl_beg(d, dn) {
+  let p = ap_cd(L_DLG, DL_T.off, DL_T.len);
+  p = ap_i(p, dl_now_ms());
+  p = ap_cd(p, DL_EVK.off, DL_EVK.len);
+  return ap_cd(p, d, dn);
+}
+func dl_n(p, kd, kn, v) { p = ap_cd(p, kd, kn); return ap_i(p, v); }
+
+// first-use setup: path, limits, file. The first line records the limits.
+func dl_init() {
+  st64le(DL_INIT, 2);
+  let dd = ld64le(ST_DD_LEN);
+  if (dd <= 0 || dd > 1800) { return 0; }
+  cpy(L_DLP, L_DATA_DIR, dd);
+  let q = ap_cd(L_DLP + dd, DL_SUF.off, DL_SUF.len);
+  mem[q] = 0;
+  let pl = q - L_DLP;
+  st64le(DL_PL, pl);
+  cpy(L_DLP + 2048, L_DLP, pl);
+  let r = ap_cd(L_DLP + 2048 + pl, DL_ROT1.off, DL_ROT1.len);
+  mem[r] = 0;
+  let mx = dl_env_int(DL_ENV_MAX.off, DL_ENV_MAX.len);
+  if (mx < 0) { mx = DL_DEF_MAX; }
+  if (mx < DL_MIN_MAX) { mx = DL_MIN_MAX; }
+  if (mx > DL_CEIL_MAX) { mx = DL_CEIL_MAX; }
+  st64le(DL_MAX, mx);
+  let hb = dl_env_int(DL_ENV_HB.off, DL_ENV_HB.len);
+  if (hb < 1000 || hb > 86400000) { hb = DL_DEF_HB; }
+  st64le(DL_HBMS, hb);
+  if (dl_open_file(0) < 0) { return 0; }
+  st64le(DL_INIT, 1);
+  return 1;
+}
+
+func dl_rotate() {
+  let fd = ld64le(DL_FD);
+  if (fd >= 0) { oc_close(fd); }
+  dl_rename(@mem(L_DLP, ld64le(DL_PL) + 1), @mem(L_DLP + 2048, ld64le(DL_PL) + 3));
+  st64le(DL_C_ROT, ld64le(DL_C_ROT) + 1);
+  return dl_open_file(1);
+}
+
+// terminates the line built at L_DLG..p and appends it to the file (rotating first when it would not fit)
+func dl_emit(p) {
+  let st = ld64le(DL_INIT);
+  if (st == 0) { dl_init(); st = ld64le(DL_INIT); }
+  if (st != 1) { return 0; }
+  if (p - L_DLG > 1000) { p = L_DLG + 1000; }
+  mem[p] = 10;
+  let len = p - L_DLG + 1;
+  if (ld64le(DL_SIZE) + len > ld64le(DL_MAX)) { dl_rotate(); }
+  let fd = ld64le(DL_FD);
+  if (fd < 0) { fd = dl_open_file(0); }
+  if (fd < 0) { st64le(DL_C_DRP, ld64le(DL_C_DRP) + 1); return 0; }
+  let w = dl_write(fd, @mem(L_DLG, len), len);
+  if (w <= 0) { st64le(DL_C_DRP, ld64le(DL_C_DRP) + 1); return 0; }
+  st64le(DL_SIZE, ld64le(DL_SIZE) + w);
+  return 1;
+}
+
+// masked JID (appended as " from=<kind>:***1234"): "<kind>:***" + the last 4 characters of the user part (digits only, anything else -> '*'), the last 4 only when the user
+// part has >= 8 characters; kind comes from a fixed list.
+func dl_jid(p, o, n) {
+  p = ap_cd(p, DL_K_FROM.off, DL_K_FROM.len);
+  let e = 0;
+  while (e < n) {
+    let c = mem[o + e];
+    if (c == 64 || c == 58 || c == 95) { break; }
+    e += 1;
+  }
+  if (jid_is(o, n, X_SWAJ.off, X_SWAJ.len) || jid_is(o, n, X_CUS.off, X_CUS.len)) { p = ap_cd(p, DL_W_PN.off, DL_W_PN.len); }
+  else if (jid_is(o, n, X_LIDS.off, X_LIDS.len)) { p = ap_cd(p, DL_W_LID.off, DL_W_LID.len); }
+  else if (jid_is(o, n, X_GJ.off, X_GJ.len)) { p = ap_cd(p, DL_W_G.off, DL_W_G.len); }
+  else if (jid_is(o, n, X_BC.off, X_BC.len)) { p = ap_cd(p, DL_W_BC.off, DL_W_BC.len); }
+  else if (jid_is(o, n, X_NL.off, X_NL.len)) { p = ap_cd(p, DL_W_NL.off, DL_W_NL.len); }
+  else { p = ap_cd(p, DL_W_X.off, DL_W_X.len); }
+  mem[p] = 58; p += 1;
+  p = ap_cd(p, DL_MASK.off, DL_MASK.len);
+  if (e >= 8) {
+    let i = e - 4;
+    while (i < e) {
+      let c = mem[o + i];
+      if (c >= 48 && c <= 57) { mem[p] = c; } else { mem[p] = 42; }
+      p += 1;
+      i += 1;
+    }
+  }
+  return p;
+}
+
+// stanza tag from a fixed list (anything else is "other")
+func dl_tag(p, t) {
+  p = ap_cd(p, DL_K_TAG.off, DL_K_TAG.len);
+  let o = sp_off(t); let l = sp_len(t);
+  if (eq_mem_cd(o, l, T_MESSAGE.off, T_MESSAGE.len)) { return ap_cd(p, T_MESSAGE.off, T_MESSAGE.len); }
+  if (eq_mem_cd(o, l, T_RECEIPT.off, T_RECEIPT.len)) { return ap_cd(p, T_RECEIPT.off, T_RECEIPT.len); }
+  if (eq_mem_cd(o, l, T_IQ.off, T_IQ.len)) { return ap_cd(p, T_IQ.off, T_IQ.len); }
+  if (eq_mem_cd(o, l, T_ACK.off, T_ACK.len)) { return ap_cd(p, T_ACK.off, T_ACK.len); }
+  if (eq_mem_cd(o, l, X_NOTIF.off, X_NOTIF.len)) { return ap_cd(p, X_NOTIF.off, X_NOTIF.len); }
+  if (eq_mem_cd(o, l, DL_TG_PRES.off, DL_TG_PRES.len)) { return ap_cd(p, DL_TG_PRES.off, DL_TG_PRES.len); }
+  if (eq_mem_cd(o, l, DL_TG_CHAT.off, DL_TG_CHAT.len)) { return ap_cd(p, DL_TG_CHAT.off, DL_TG_CHAT.len); }
+  if (eq_mem_cd(o, l, DL_TG_CALL.off, DL_TG_CALL.len)) { return ap_cd(p, DL_TG_CALL.off, DL_TG_CALL.len); }
+  if (eq_mem_cd(o, l, DL_TG_IB.off, DL_TG_IB.len)) { return ap_cd(p, DL_TG_IB.off, DL_TG_IB.len); }
+  if (eq_mem_cd(o, l, DL_TG_FAIL.off, DL_TG_FAIL.len)) { return ap_cd(p, DL_TG_FAIL.off, DL_TG_FAIL.len); }
+  return ap_cd(p, DL_W_OTHER.off, DL_W_OTHER.len);
+}
+
+func dl_cnt(a) { st64le(a, ld64le(a) + 1); return 0; }
+
+// ---------- hooks ----------
+// decrypt failure bookkeeping: remembers the stage and the module error code, returns -1 (the value dec_* functions return on failure)
+func dl_fail(code, det) {
+  st64le(DL_ECODE, code);
+  if (det < 0) { det = 0 - det; }
+  st64le(DL_EDET, det);
+  return 0 - 1;
+}
+func dl_msg_reset() { st64le(DL_ECODE, 0); st64le(DL_EDET, 0); st64le(DL_ETYPE, 0); return 0; }
+
+// a stanza arrived (tape root t = tag span)
+func dl_rx(t) {
+  dl_cnt(DL_C_RX);
+  let p = dl_beg(DL_E_RX.off, DL_E_RX.len);
+  p = dl_tag(p, t);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, ld64le(DL_C_RX));
+  return dl_emit(p);
+}
+// a message stanza that is not decrypted at all (reason = a word of this file)
+func dl_skip(rd, rn, fo, fl) {
+  let p = dl_beg(DL_E_SKIP.off, DL_E_SKIP.len);
+  p = ap_cd(p, DL_K_WHY.off, DL_K_WHY.len);
+  p = ap_cd(p, rd, rn);
+  p = dl_jid(p, fo, fl);
+  return dl_emit(p);
+}
+// result of the decrypt loop of one <message>
+func dl_dec(fo, fl, flags, eo) {
+  let isg = flags & 1; let peer = (flags >> 1) & 1; let mine = (flags >> 2) & 1;
+  let kind = (flags >> 8) - 1;
+  let encs = eo >> 16; let oks = eo & 0xFFFF;
+  dl_cnt(DL_C_MSG);
+  st64le(DL_C_DOK, ld64le(DL_C_DOK) + oks);
+  st64le(DL_C_DFL, ld64le(DL_C_DFL) + (encs - oks));
+  let p = dl_beg(DL_E_DEC.off, DL_E_DEC.len);
+  p = dl_jid(p, fo, fl);
+  p = dl_n(p, DL_K_GRP.off, DL_K_GRP.len, isg);
+  p = dl_n(p, DL_K_PEER.off, DL_K_PEER.len, peer);
+  p = dl_n(p, DL_K_MINE.off, DL_K_MINE.len, mine);
+  p = dl_n(p, DL_K_ENCS.off, DL_K_ENCS.len, encs);
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, oks);
+  p = dl_n(p, DL_K_FAIL.off, DL_K_FAIL.len, encs - oks);
+  p = dl_n(p, DL_K_KIND.off, DL_K_KIND.len, kind);
+  if (encs > oks) {
+    p = dl_n(p, DL_K_ECODE.off, DL_K_ECODE.len, ld64le(DL_ECODE));
+    p = dl_n(p, DL_K_EDET.off, DL_K_EDET.len, ld64le(DL_EDET));
+    p = dl_n(p, DL_K_ETYPE.off, DL_K_ETYPE.len, ld64le(DL_ETYPE));
+  }
+  return dl_emit(p);
+}
+// result of db_ingest_msg (rc 0 = stored)
+func dl_ingest(rc, kind) {
+  if (rc >= 0) { dl_cnt(DL_C_IOK); } else { dl_cnt(DL_C_IER); }
+  let p = dl_beg(DL_E_ING.off, DL_E_ING.len);
+  p = dl_n(p, DL_K_KIND.off, DL_K_KIND.len, kind);
+  p = dl_n(p, DL_K_RC.off, DL_K_RC.len, rc);
+  return dl_emit(p);
+}
+func dl_ack(rc) {
+  let p = dl_beg(DL_E_ACK.off, DL_E_ACK.len);
+  p = dl_n(p, DL_K_RC.off, DL_K_RC.len, rc);
+  return dl_emit(p);
+}
+func dl_retry(rc) {
+  dl_cnt(DL_C_RTR);
+  let p = dl_beg(DL_E_RETRY.off, DL_E_RETRY.len);
+  p = dl_n(p, DL_K_RC.off, DL_K_RC.len, rc);
+  return dl_emit(p);
+}
+// supervisor stages
+func dl_online() {
+  let p = dl_beg(DL_E_ONLINE.off, DL_E_ONLINE.len);
+  p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, ld64le(SUP_ACC));
+  return dl_emit(p);
+}
+func dl_backoff(ms) {
+  let p = dl_beg(DL_E_BACKOFF.off, DL_E_BACKOFF.len);
+  p = dl_n(p, DL_K_MS.off, DL_K_MS.len, ms);
+  return dl_emit(p);
+}
+func dl_logged_out() {
+  let p = dl_beg(DL_E_LOGOUT.off, DL_E_LOGOUT.len);
+  p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, ld64le(SUP_ACC));
+  return dl_emit(p);
+}
+func dl_stream_err(code) {
+  let p = dl_beg(DL_E_STERR.off, DL_E_STERR.len);
+  p = dl_n(p, DL_K_CODE.off, DL_K_CODE.len, code);
+  return dl_emit(p);
+}
+// HistorySync
+func dl_hs_chunk(ty, inl) {
+  dl_cnt(DL_C_HSC);
+  let p = dl_beg(DL_E_HSC.off, DL_E_HSC.len);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, ld64le(DL_C_HSC));
+  p = dl_n(p, DL_K_TYPE.off, DL_K_TYPE.len, ty);
+  p = dl_n(p, DL_K_INL.off, DL_K_INL.len, inl);
+  return dl_emit(p);
+}
+func dl_hs_err(code) {
+  let p = dl_beg(DL_E_HSERR.off, DL_E_HSERR.len);
+  p = dl_n(p, DL_K_CODE.off, DL_K_CODE.len, code);
+  return dl_emit(p);
+}
+func dl_hs_done(ty, conv, msgs, skip) {
+  let p = dl_beg(DL_E_HSDONE.off, DL_E_HSDONE.len);
+  p = dl_n(p, DL_K_TYPE.off, DL_K_TYPE.len, ty);
+  p = dl_n(p, DL_K_CONV.off, DL_K_CONV.len, conv);
+  p = dl_n(p, DL_K_MSGS.off, DL_K_MSGS.len, msgs);
+  p = dl_n(p, DL_K_SKIP.off, DL_K_SKIP.len, skip);
+  return dl_emit(p);
+}
+// periodic counters line (monotonic now in ms): first call only arms the timer
+func dl_tick(now) {
+  if (ld64le(DL_INIT) == 0) { dl_init(); }
+  if (ld64le(DL_INIT) != 1) { return 0; }
+  let at = ld64le(DL_HBAT);
+  if (at == 0) {
+    st64le(DL_HBAT, now + ld64le(DL_HBMS));
+    let p0 = dl_beg(DL_E_START.off, DL_E_START.len);
+    p0 = dl_n(p0, DL_K_MS.off, DL_K_MS.len, ld64le(DL_MAX));
+    return dl_emit(p0);
+  }
+  if (now < at) { return 0; }
+  st64le(DL_HBAT, now + ld64le(DL_HBMS));
+  let p = dl_beg(DL_E_HB.off, DL_E_HB.len);
+  p = dl_n(p, DL_K_RX.off, DL_K_RX.len, ld64le(DL_C_RX));
+  p = dl_n(p, DL_K_MSGC.off, DL_K_MSGC.len, ld64le(DL_C_MSG));
+  p = dl_n(p, DL_K_DOK.off, DL_K_DOK.len, ld64le(DL_C_DOK));
+  p = dl_n(p, DL_K_DFL.off, DL_K_DFL.len, ld64le(DL_C_DFL));
+  p = dl_n(p, DL_K_IOK.off, DL_K_IOK.len, ld64le(DL_C_IOK));
+  p = dl_n(p, DL_K_IER.off, DL_K_IER.len, ld64le(DL_C_IER));
+  p = dl_n(p, DL_K_RTR.off, DL_K_RTR.len, ld64le(DL_C_RTR));
+  p = dl_n(p, DL_K_HSC.off, DL_K_HSC.len, ld64le(DL_C_HSC));
+  p = dl_n(p, DL_K_DRP.off, DL_K_DRP.len, ld64le(DL_C_DRP));
+  p = dl_n(p, DL_K_ROT.off, DL_K_ROT.len, ld64le(DL_C_ROT));
+  p = dl_n(p, DL_K_PH.off, DL_K_PH.len, ld64le(SUP_PH));
+  return dl_emit(p);
+}

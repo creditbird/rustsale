@@ -46,3 +46,14 @@ Regenerate generated modules with `./regen.sh` (needs `bun`); `vendor/` is never
 - **Prekey top-up**: an `encrypt` notification with `<count value>` below 30 uploads a fresh batch of 30 one-time prekeys (not only once at login).
 - **N2 retry receipt**: `<retry count>` grows per message id (max 5); from the 2nd retry it carries `<keys>` (type, identity, key, skey, device-identity).
 - Limits: <= 128 DEVICES per send (members x their devices, so e.g. 40 members with 3 devices each already hit it; the job then fails with "too many devices"), stanza <= ~60 KB (a long text to very many devices fails with a clear error), device list cache 120 s, usync error/timeout falls back to the chat's own device, no retry-receipt handling for `skmsg`, broadcast and newsletter sending are not supported.
+
+## RS #465 — diagnostic log (`<data-dir>/logs/wa-worker.log`)
+The worker writes one text line per stage to `<data-dir>/logs/wa-worker.log` (0600; RSale's `app.log` is not touched). Source: `wl/wa_dlog.wl`.
+`t=<epoch ms> ev=<stage> key=value ...`. Stages: `log_start`, `online`, `backoff`, `logged_out`, `stream_err`, `rx` (stanza tag from a fixed list + counter),
+`skip` (why a message was not decrypted), `dec` (masked sender, group/peer/mine flags, enc count, ok/fail, record kind; on failure `ecode` = stage
+11 no session, 12 session decrypt, 21..25 prekey message, 31..33 group, 1..3 enc/unpad; `edet` = module error code; `etype` 1 pkmsg / 2 msg / 3 skmsg),
+`ingest` (`rc` 0 = stored, <0 = DB error), `ack`, `retry`, `hs_chunk` / `hs_err` / `hs_done` (HistorySync chunks, conversations, messages), `hb` (counters).
+- **Never logged**: message text, push names, message ids, keys, blobs, phone numbers. Senders appear only as `<pn|lid|g|bc|nl|x>:***1234` (last 4 digits, only when the number has >= 8 digits).
+- **Size limit**: `RUSTSALE_WA_LOG_MAX` bytes per file (default 2 MiB, clamped 4 KiB..8 MiB). At the limit the file is renamed to `wa-worker.log.1` (replacing the old one) and a new file starts: at most 2x the limit on disk.
+- `RUSTSALE_WA_LOG_HB_MS` (default 300000, min 1000): interval of the `hb` counters line (`rx msg dec_ok dec_fail ingest_ok ingest_err retry hs_chunks dropped rotations phase`).
+- A failing log write is dropped and counted (`dropped=`); the log never changes the worker's behaviour. Tests: `tests/wa_diag_log_rs465.test.ts`.

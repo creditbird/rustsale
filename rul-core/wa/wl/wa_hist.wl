@@ -24,6 +24,7 @@ const HS_FETCH_MS = 60000;
 
 // ---------- events ----------
 func hs_ev_err(code) {
+  dl_hs_err(code);
   let p = ap_cd(L_RPL, HE_HEAD.off, HE_HEAD.len);
   p = ap_cd(p, HE_ERR.off, HE_ERR.len);
   p = ap_i(p, code);
@@ -31,6 +32,7 @@ func hs_ev_err(code) {
   return wa_db_bridge::emit_line(L_RPL, p - L_RPL);
 }
 func hs_ev_done() {
+  dl_hs_done(ld64le(HS_ATYPE), ld64le(HS_NCONV), ld64le(HS_NMSG), ld64le(HS_NSKIP));
   let p = ap_cd(L_RPL, HE_HEAD.off, HE_HEAD.len);
   p = ap_cd(p, HE_DONE.off, HE_DONE.len);
   p = ap_i(p, ld64le(HS_ATYPE));
@@ -124,6 +126,7 @@ func hs_accept() {
   st64le(HS_NMSG, 0);
   st64le(HS_NSKIP, 0);
   let il = ld64le(HS_SLEN);
+  dl_hs_chunk(ld64le(HS_ATYPE), il > 0);
   if (il > 0) {
     if (wa_crypto::ensure(HS_END_MEM) < 0) { zero(HS_INL, il); return hs_fail(1); }
     let n = wa_crypto::zlib_inflate(sp_mk(HS_INL, il), HS_RAW, HS_RAW_CAP, 0);
