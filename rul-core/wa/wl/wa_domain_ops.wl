@@ -299,6 +299,7 @@ include "wa_outbox.wl";
 include "wa_hist.wl";
 include "wa_dlog.wl";
 include "wa_avatar.wl";
+include "wa_grp.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to

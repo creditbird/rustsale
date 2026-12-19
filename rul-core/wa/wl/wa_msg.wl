@@ -711,6 +711,8 @@ func node_notification(n) {
   send_ack_notif(idv, fr, ty, part);
   // RS #469: the server reports its one-time prekey stock: <notification type="encrypt"><count value="N"/> -> top it up
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), T_ENCRYPT.off, T_ENCRYPT.len)) { notif_prekeys(n); }
+  // RS #465: group changes (w:gp2): a new subject renames / creates the group, any other change refreshes the group list
+  if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), GS_S_GP2.off, GS_S_GP2.len)) { gs_notif(n, fr); }
   return 0;
 }
 
@@ -882,6 +884,8 @@ func node_message(n) {
   if (jid_is(fo, fl, X_BC.off, X_BC.len) || jid_is(fo, fl, X_NL.off, X_NL.len)) { dl_skip(DL_W_BCAST.off, DL_W_BCAST.len, fo, fl); send_receipt(idv, fr, part); return 0; }
   let isg = jid_is(fo, fl, X_GJ.off, X_GJ.len);
   if (isg && part < 0) { dl_skip(DL_W_NOPART.off, DL_W_NOPART.len, fo, fl); send_receipt(idv, fr, part); return 0; }
+  // RS #465: a live group message hints that the group list (titles) may be stale
+  if (isg) { gs_hint(); }
   let who = fr;
   if (isg) { who = part; }
   // RS #465: spans used for the STORED record (chat / sender). `fr` / `part` stay the raw addresses of the Signal session and the receipts.

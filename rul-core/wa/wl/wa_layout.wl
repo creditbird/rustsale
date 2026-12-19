@@ -227,6 +227,25 @@ const AV_ENVB    = 0x007E0400;   // 32 B env scratch
 const AV_RING    = 0x007E0800;   // 64 x 16 B cooldown ring: +0 fnv32 of the jid, +8 expiry (monotonic ms)
 const AV_RING_N  = 64;
 
+// ---- RS #465: WhatsApp group list sync (w:g2 participating); 0x007E3000..0x007E3FFF (free window between AV and HS) ----
+const GS_ST      = 0x007E3000;   // 0 idle, 1 waiting for the IQ answer
+const GS_DL      = 0x007E3008;   // deadline of the IQ in flight (monotonic ms)
+const GS_NEXT    = 0x007E3010;   // earliest time of the next list query (monotonic ms)
+const GS_IQN     = 0x007E3018;   // iq counter
+const GS_IQL     = 0x007E3020;   // length of GS_IQID
+const GS_WARM    = 0x007E3028;   // 1 once the post-connect warm-up was armed
+const GS_CFG_OK  = 0x007E3030;   // 1 once the env config was read
+const GS_C_OFF   = 0x007E3038;   // 1 = disabled (RUSTSALE_WA_GROUPS_SYNC=0)
+const GS_C_WARM  = 0x007E3040;   // ms to wait after (re)connect before the first query
+const GS_C_GAP   = 0x007E3048;   // minimum ms between two queries
+const GS_C_FULL  = 0x007E3050;   // 1 = ask for participants + description (RUSTSALE_WA_GROUPS_FULL=1)
+const GS_WANT    = 0x007E3058;   // 1 = a live event hinted that the list changed
+const GS_BAD     = 0x007E3060;   // queries lost in flight (connection dropped before the answer); >=2 gives up the list for this boot
+const GS_FULLQ   = 0x007E3068;   // 1 while the query in flight asked for participants
+const GS_NGRP    = 0x007E3070;   // groups stored by the last answer
+const GS_IQID    = 0x007E3100;   // 32 B iq id
+const GS_ENVB    = 0x007E3200;   // 32 B env scratch
+
 // ---- RS #424: HistorySync (WhatsApp history download + ingest); 0x007E4000..0x007EFFFF + eager-grown 0x02800000..0x03FFFFFF ----
 const G_HIST     = 0x006B0328;   // 1 while a history message is being turned into a record (skips SKDM store, live-only effects)
 const HS_CTL     = 0x007E4000;   // 4 KiB state words

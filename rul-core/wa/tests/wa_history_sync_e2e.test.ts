@@ -559,6 +559,49 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
     }
   }, T);
 
+  test("RS #465: nhóm có tên nhưng 0 tin trong HistorySync vẫn được lưu theo tên; chat 1-1 rỗng, broadcast và newsletter không bị tạo", async () => {
+    if (skip()) return;
+    const rig = await makeRig("emptygrp");
+    try {
+      const EMPTY_G1 = "120363222222222222@g.us";
+      const EMPTY_G2 = "120363333333333333@g.us";
+      const EMPTY_DM = "84966666666@s.whatsapp.net";
+      const hs = pbHistorySync(
+        [
+          { id: EMPTY_G1, name: "Nhom Khong Tin Nhan", msgs: [] },
+          { id: EMPTY_G2, msgs: [] }, // no name: nothing to store
+          { id: EMPTY_DM, name: "Khach Rong", msgs: [] }, // direct chat without messages: not created
+          { id: "status@broadcast", name: "Status", msgs: [] },
+          { id: "120363444444444444@newsletter", name: "Kenh Tin", msgs: [] },
+          ...FIXTURE,
+        ],
+        FIXTURE_PUSHNAMES,
+      );
+      const blob = buildBlob(hs);
+      const dp = `/v/t62.7118-24/${crypto.randomBytes(6).toString("hex")}_n.enc?ccb=11-4`;
+      rig.cdn.blobs.set(dp.split("?")[0]!, blob.enc);
+      rig.notify(blob, dp);
+      const ev = await waitHist(rig, 1);
+      expect(ev.data.stage).toBe("done");
+      expect(ev.data.messages).toBe(FIXTURE_MSGS);
+      const row = rig.db
+        .query("SELECT kind, title, last_message_at lm FROM channel_conversations WHERE channel_account_id = ?1 AND external_thread_id = ?2")
+        .get(rig.accountId, EMPTY_G1) as { kind: string; title: string; lm: string | null } | null;
+      expect(row?.kind).toBe("group");
+      expect(row?.title).toBe("Nhom Khong Tin Nhan");
+      expect(row?.lm).toBeNull();
+      for (const j of [EMPTY_G2, EMPTY_DM, "status@broadcast", "120363444444444444@newsletter"]) {
+        expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id = ?", j)).toBe(0);
+      }
+      // the same blob again is idempotent
+      rig.notify(blob, dp);
+      await waitHist(rig, 2);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id = ?", EMPTY_G1)).toBe(1);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
   test("blob hỏng bị từ chối an toàn: sha256(enc) sai (8), MAC sai (11), sha256(plain) sai (13), 404 (6) => 0 tin được ingest", async () => {
     if (skip()) return;
     const rig = await makeRig("neg");

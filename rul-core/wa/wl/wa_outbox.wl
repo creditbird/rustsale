@@ -2032,6 +2032,7 @@ func ob_run(now) {
 // ======================= stanza handlers =======================
 // <iq> answer for the media_conn / prekey / usync / group metadata request in flight
 func ob_on_iq(n) {
+  if (gs_on_iq(n) != 0) { return 0; }
   if (av_on_iq(n) != 0) { return 0; }
   let st = ld64le(OB_ST);
   if (st != 1 && st != 2 && st != 5 && st != 6) { return 0; }
@@ -2097,6 +2098,7 @@ func ob_on_ack(n) {
 
 // the connection went away: the job in flight is released (transient) or marked ambiguous when it may have been sent
 func ob_conn_lost(hard) {
+  gs_reset();
   av_reset();
   st64le(OB_MCEXP, 0);
   st64le(MD_CEXP, 0);
@@ -2154,6 +2156,7 @@ func ob_tick(now) {
     wa_db_bridge::db_camp_recover();
     wa_db_bridge::db_close();
   }
+  gs_guard(now);
   av_guard(now);
   let st = ld64le(OB_ST);
   if (st == 0) {
@@ -2163,7 +2166,7 @@ func ob_tick(now) {
     if (acc <= 0) { return 0; }
     if (rx_start(now) != 0) { return 0; }
     let r = wa_db_bridge::db_ob_peek(acc);
-    if (r <= 0) { wa_db_bridge::db_close(); camp_tick(now); return av_tick(now); }
+    if (r <= 0) { wa_db_bridge::db_close(); camp_tick(now); if (gs_tick(now) != 0) { return 0; } return av_tick(now); }
     r = wa_db_bridge::db_ob_claim(acc);
     wa_db_bridge::db_close();
     if (r <= 0) { return 0; }

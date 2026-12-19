@@ -61,3 +61,14 @@ The worker writes one text line per stage to `<data-dir>/logs/wa-worker.log` (06
 ## RS #465 — linked-device name
 
 The name the phone shows under *Linked devices* is `RSale` (DeviceProps.os in the registration ClientPayload, `S_RSALE` in `vendor/wa_pair.rul`, generated from `wa-rl/tools/wl/wa_pair.wl`). It was `RustSale` before 0.1.0-32. An account that is already linked keeps the old name on the phone until it is unlinked and re-linked (the name is only sent at registration). Test: `tests/wa_device_name_rsale.test.ts`.
+
+## RS #465 — group list sync (`w:g2 participating`)
+
+Before: a group reached RSale only through HistorySync (once, at pairing) or a live message, so a group with no stored message never appeared and a group first seen live kept the title "WhatsApp Group". whatsapp-rust asks the edge for every joined group (`wacore/src/iq/groups.rs` `build_participating_iq`); `wl/wa_grp.wl` does the same:
+`<iq type="get" xmlns="w:g2" to="g.us"><participating/></iq>` → `<groups><group id subject>…` → one record per group (kind 6: conversation + title, `last_message_at` NULL until a message arrives; a real subject always replaces the stored title).
+- When: `RUSTSALE_WA_GROUPS_WARMUP_MS` (default 20000) after every connect, then again after a live group message or a `w:gp2` change, never closer than `RUSTSALE_WA_GROUPS_GAP_MS` (default 1800000). `RUSTSALE_WA_GROUPS_SYNC=0` turns it off.
+- Members: only with `RUSTSALE_WA_GROUPS_FULL=1` (`<participants/><description/>` added; kind 7 = phone-number members into `conversation_participants`, a LID member needs a phone mapping / `phone_number`). The default query is light on purpose: the rx tape is 64 KiB and an oversize answer drops the link. A query lost in flight twice in a row switches the sync off until restart.
+- `<notification type="w:gp2"><subject subject=…/>` renames / creates the group at once; other `w:gp2` changes only hint a refresh.
+- HistorySync: a named group conversation with 0 storable messages is stored too (kind 6). Direct chats without messages, `@broadcast` and `@newsletter` are still not created.
+- Log: `ev=gs_list ok=1 n=<groups> full=<0|1>` and `ev=gs_err code=GS-E<code> …` (406/429/5xx = server error, 503 = link lost in flight, 408 = no answer in 30 s, 0 = unusable answer) with the sentence "Không lấy được danh sách nhóm WhatsApp (RS #465), sẽ thử lại sau". No subjects or JIDs are logged.
+- Not done (deferred): app-state sync (contacts, mute/pin/archive), newsletters/channels (needs a DB `kind` migration), pushnames of contacts that have no identity yet, on-demand history. Tests: `tests/wa_groups_sync_rs465.test.ts`, `tests/wa_history_sync_e2e.test.ts`.

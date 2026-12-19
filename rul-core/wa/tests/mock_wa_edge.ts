@@ -1927,6 +1927,12 @@ export class MockWaEdgeServer {
   /** RS #469: jids left out of prekey fetch answers (device absent from the <list>) */
   readonly skipBundleFor = new Set<string>();
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
+  /** RS #465: groups the account is in, answered to `<iq xmlns="w:g2" to="g.us"><participating/></iq>` (jid, subject, optional participants). */
+  readonly participatingGroups: Array<{ jid: string; subject: string; participants?: string[] }> = [];
+  /** RS #465: every `participating` IQ received (which optional children the worker asked for). */
+  readonly participatingRequests: Array<{ iqId: string; to: string; participants: boolean; description: boolean; atMs: number }> = [];
+  /** RS #465: how the edge answers `participating`: "ok" (default) | "error" (406) | "ignore" (no answer) | "drop" (close the socket, like an oversize frame). */
+  participatingReply: "ok" | "error" | "ignore" | "drop" = "ok";
   readonly profilePicRequests: RecordedProfilePicRequest[] = [];
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
@@ -2293,6 +2299,47 @@ export class MockWaEdgeServer {
             return;
           }
           if (n.tag === "iq" && n.attrs.xmlns === "w:g2" && n.attrs.type === "get" && activeConn && instanceRef) {
+            const pk = Array.isArray(n.content) ? n.content.find((x) => x.tag === "participating") : undefined;
+            if (pk) {
+              const pkids = Array.isArray(pk.content) ? pk.content : [];
+              const iqId = n.attrs.id ?? "gp";
+              instanceRef.participatingRequests.push({
+                iqId,
+                to: n.attrs.to ?? "",
+                participants: pkids.some((x) => x.tag === "participants"),
+                description: pkids.some((x) => x.tag === "description"),
+                atMs: Date.now(),
+              });
+              const mode = instanceRef.participatingReply;
+              if (mode === "error") {
+                activeConn.sendNode({
+                  tag: "iq",
+                  attrs: { id: iqId, from: "g.us", type: "error" },
+                  content: [{ tag: "error", attrs: { code: "406", text: "not-acceptable" } }],
+                });
+              } else if (mode === "drop") {
+                activeConn.sendStreamError(503);
+              } else if (mode === "ok") {
+                activeConn.sendNode({
+                  tag: "iq",
+                  attrs: { id: iqId, from: "g.us", type: "result" },
+                  content: [
+                    {
+                      tag: "groups",
+                      attrs: {},
+                      content: instanceRef.participatingGroups.map((g) => ({
+                        tag: "group",
+                        attrs: { id: g.jid.replace(/@g\.us$/, ""), subject: g.subject, s_t: "1700000000", creation: "1700000000", creator: "84901234577@s.whatsapp.net" },
+                        content: pkids.some((x) => x.tag === "participants")
+                          ? (g.participants ?? []).map((pj) => ({ tag: "participant", attrs: { jid: pj } }))
+                          : undefined,
+                      })),
+                    },
+                  ],
+                });
+              }
+              return;
+            }
             const gj = n.attrs.to ?? "";
             instanceRef.groupRequests.push({ iqId: n.attrs.id ?? "gm", groupJid: gj });
             if (opts.autoRespondUsync !== false) {
