@@ -40,6 +40,11 @@ const SUP_WANT = 0x00431140;     // 1: try to pick an account on the next idle t
 const SUP_FN = 0x00431150;       // session filename (<= 160 B)
 const SPATH = 0x00431800;        // session db path scratch (1 KiB)
 const PK_BATCH = 30;
+const PK_LOW = 30;               // RS #469: an <encrypt> notification whose <count value> is below this tops the server's one-time prekeys up
+const SUP_PW = 0x00431320;       // RS #469: 16 B protobuf writer ctx (ADVSignedDeviceIdentity)
+const RT_RING = 0x00431200;      // RS #469: 16 slots x 16 B (+0 id/from hash, +8 retry count) of the retry receipts sent
+const RT_NEXT = 0x00431300;      // next ring slot to recycle
+const RT_MAX = 5;                // the phone gives up after 5 retries
 
 func sup_spath() {
   let sd = ld64le(ST_SD_LEN);
@@ -202,6 +207,23 @@ func sup_upload_prekeys() {
   zero(L_WB, tl);
   zero(rb, 8);
   return sr2;
+}
+
+// RS #469: ADVSignedDeviceIdentity (details 1, accountSignatureKey 2, accountSignature 3, deviceSignature 4) of the loaded PairResult
+// into dst. Length / <0. It goes in <device-identity> of a retry receipt with keys and of a pkmsg.
+func sup_device_identity(dst, cap) {
+  let d = ld64le(L_PR + 0x30);
+  let k = ld64le(L_PR + 0x28);
+  let a = ld64le(L_PR + 0x38);
+  let sg = ld64le(L_PR + 0x40);
+  if (sp_len(d) <= 0 || sp_len(a) != 64 || sp_len(sg) != 64) { return 0 - 1; }
+  wa_proto::pbw_init(SUP_PW, dst, cap, 0);
+  let r = wa_proto::pbw_bytes(SUP_PW, 1, L_PR + sp_off(d), sp_len(d));
+  if (r >= 0 && sp_len(k) == 32) { r = wa_proto::pbw_bytes(SUP_PW, 2, L_PR + sp_off(k), 32); }
+  if (r >= 0) { r = wa_proto::pbw_bytes(SUP_PW, 3, L_PR + sp_off(a), 64); }
+  if (r >= 0) { r = wa_proto::pbw_bytes(SUP_PW, 4, L_PR + sp_off(sg), 64); }
+  if (r < 0) { return 0 - 2; }
+  return wa_proto::pbw_pos(SUP_PW) - dst;
 }
 
 // Reconnect schedule: SUP_BO doubles 1s..60s.

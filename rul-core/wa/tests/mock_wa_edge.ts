@@ -1857,6 +1857,10 @@ export interface MockWaEdgeConn {
   sendMediaConnResult: (iqId: string, cdnHost: string, auth?: string) => void;
   sendPreKeyUploadResult: (iqId: string) => void;
   sendPreKeyFetchResult: (iqId: string, jids: string[]) => void;
+  /** RS #469: usync device-list answer: one <user jid><devices><device-list><device id/>..</user> per requested user. */
+  sendUsyncResult: (iqId: string, users: Array<{ jid: string; devices: number[] }>) => void;
+  /** RS #469: w:g2 group metadata answer. */
+  sendGroupResult: (iqId: string, groupJid: string, participants: string[], addressingMode?: string) => void;
 }
 
 /** RS #403: one `w:profile:picture` IQ received from the worker. */
@@ -1884,6 +1888,8 @@ export interface MockWaEdgeOptions {
   autoRespondPing?: boolean;
   autoRespondMediaConn?: boolean;
   autoRespondPreKey?: boolean;
+  /** RS #469: answer usync / w:g2 IQs (default true). */
+  autoRespondUsync?: boolean;
   autoAckOutbound?: boolean;
   autoDeliveryReceiptOutbound?: boolean;
   onConn?: (conn: MockWaEdgeConn) => Promise<void>;
@@ -1905,8 +1911,22 @@ export class MockWaEdgeServer {
   readonly outboundMessages: RecordedOutboundMessage[] = [];
   readonly cdnUploads: RecordedCdnUpload[] = [];
   readonly uploadedPreKeys: SignalPreKeyBundle[] = [];
+  /** RS #469: number of one-time keys in each PreKey upload IQ (same order as uploadedPreKeys). */
+  readonly preKeyUploadKeyCounts: number[] = [];
   readonly peerBundles = new Map<string, SignalPeerKeys>();
   readonly preKeyFetchRequests: Array<{ iqId: string; jids: string[] }> = [];
+  /** RS #469: usync device lists per bare user jid (users not listed answer [0]; the own user answers [12] = the paired device only). */
+  readonly usyncDevices = new Map<string, number[]>();
+  /** RS #469: w:g2 participants per group jid (default: empty -> error). */
+  readonly groupParticipants = new Map<string, string[]>();
+  groupAddressingMode: string | undefined;
+  /** RS #469: jids asked in every usync IQ. */
+  readonly usyncRequests: Array<{ iqId: string; jids: string[]; devicesVersion?: string }> = [];
+  /** RS #469: answer every prekey fetch with an IQ error (406) */
+  failPreKeyFetch = false;
+  /** RS #469: jids left out of prekey fetch answers (device absent from the <list>) */
+  readonly skipBundleFor = new Set<string>();
+  readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
   readonly profilePicRequests: RecordedProfilePicRequest[] = [];
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
@@ -2247,6 +2267,39 @@ export class MockWaEdgeServer {
             }
             return;
           }
+          if (n.tag === "iq" && n.attrs.xmlns === "usync" && n.attrs.type === "get" && activeConn && instanceRef) {
+            const us = Array.isArray(n.content) ? n.content.find((c) => c.tag === "usync") : undefined;
+            const q = Array.isArray(us?.content) ? us.content.find((c) => c.tag === "list") : undefined;
+            const users = Array.isArray(q?.content) ? q.content.filter((c) => c.tag === "user" && c.attrs.jid) : [];
+            const jids = users.map((u) => u.attrs.jid!);
+            const qn = Array.isArray(us?.content) ? us.content.find((c) => c.tag === "query") : undefined;
+            const dn = Array.isArray(qn?.content) ? qn.content.find((c) => c.tag === "devices") : undefined;
+            instanceRef.usyncRequests.push({ iqId: n.attrs.id ?? "us", jids, devicesVersion: dn?.attrs.version });
+            if (dn?.attrs.version !== "2") {
+              // like the real server, a malformed device query is refused
+              activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "us", type: "error", from: "s.whatsapp.net" }, content: [{ tag: "error", attrs: { code: "400", text: "bad-request" } }] });
+              return;
+            }
+            if (opts.autoRespondUsync !== false) {
+              activeConn.sendUsyncResult(
+                n.attrs.id ?? "us",
+                jids.map((jid) => {
+                  const bare = jid.replace(/:\d+@/, "@");
+                  const own = bare.split("@")[0] === "84901234577" || bare.split("@")[0] === "9988776644";
+                  return { jid, devices: instanceRef!.usyncDevices.get(bare) ?? (own ? [12] : [0]) };
+                }),
+              );
+            }
+            return;
+          }
+          if (n.tag === "iq" && n.attrs.xmlns === "w:g2" && n.attrs.type === "get" && activeConn && instanceRef) {
+            const gj = n.attrs.to ?? "";
+            instanceRef.groupRequests.push({ iqId: n.attrs.id ?? "gm", groupJid: gj });
+            if (opts.autoRespondUsync !== false) {
+              activeConn.sendGroupResult(n.attrs.id ?? "gm", gj, instanceRef.groupParticipants.get(gj) ?? [], instanceRef.groupAddressingMode);
+            }
+            return;
+          }
           if (n.tag === "iq" && n.attrs.xmlns === "encrypt" && activeConn && instanceRef) {
             const kids = Array.isArray(n.content) ? n.content : [];
             if (n.attrs.type === "set") {
@@ -2273,6 +2326,7 @@ export class MockWaEdgeServer {
                     }
                   }
                 }
+                if (Array.isArray(listNode?.content)) instanceRef.preKeyUploadKeyCounts.push(listNode.content.filter((c) => c.tag === "key").length);
                 if (Buffer.isBuffer(sIdBuf) && Buffer.isBuffer(sValBuf) && Buffer.isBuffer(sSigBuf)) {
                   const regId =
                     Buffer.isBuffer(regNode?.content) && regNode.content.length === 4
@@ -2305,8 +2359,12 @@ export class MockWaEdgeServer {
                 : [];
               const jids = users.map((u) => u.attrs.jid!);
               instanceRef.preKeyFetchRequests.push({ iqId: n.attrs.id ?? "pk-get", jids });
+              if (instanceRef.failPreKeyFetch) {
+                activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "pk-get", type: "error", from: "s.whatsapp.net" }, content: [{ tag: "error", attrs: { code: "406", text: "not-acceptable" } }] });
+                return;
+              }
               if (opts.autoRespondPreKey !== false) {
-                activeConn.sendPreKeyFetchResult(n.attrs.id ?? "pk-get", jids);
+                activeConn.sendPreKeyFetchResult(n.attrs.id ?? "pk-get", jids.filter((j) => !instanceRef!.skipBundleFor.has(j)));
                 return;
               }
             }
@@ -2746,6 +2804,54 @@ export class MockWaEdgeServer {
                   sendNode({
                     tag: "iq",
                     attrs: { id: iqId, type: "result", from: "s.whatsapp.net" },
+                  });
+                },
+                sendUsyncResult: (iqId, users) => {
+                  sendNode({
+                    tag: "iq",
+                    attrs: { id: iqId, type: "result", from: "s.whatsapp.net" },
+                    content: [
+                      {
+                        tag: "usync",
+                        attrs: {},
+                        content: [
+                          {
+                            tag: "list",
+                            attrs: {},
+                            content: users.map((u) => ({
+                              tag: "user",
+                              attrs: { jid: u.jid },
+                              content: [
+                                {
+                                  tag: "devices",
+                                  attrs: {},
+                                  content: [
+                                    {
+                                      tag: "device-list",
+                                      attrs: {},
+                                      content: u.devices.map((d) => ({ tag: "device", attrs: { id: String(d) } })),
+                                    },
+                                  ],
+                                },
+                              ],
+                            })),
+                          },
+                        ],
+                      },
+                    ],
+                  });
+                },
+                sendGroupResult: (iqId, groupJid, participants, addressingMode) => {
+                  sendNode({
+                    tag: "iq",
+                    attrs: { id: iqId, type: "result", from: groupJid },
+                    content: [
+                      {
+                        tag: "group",
+                        attrs: addressingMode ? { id: groupJid.split("@")[0]!, addressing_mode: addressingMode } : { id: groupJid.split("@")[0]! },
+                        content: participants.map((jid) => ({ tag: "participant", attrs: { jid } })),
+                      },
+                    ],
                   });
                 },
                 sendPreKeyFetchResult: (iqId, jids) => {
