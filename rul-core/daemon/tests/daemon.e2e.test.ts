@@ -438,8 +438,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     });
     expect(leg.status).toBe(200);
     expect(leg.json.ok).toBe(true);
-    // RS #484: the WA worker still reports its legacy serverInfo name until the .wl rename lands after the WA hotfix PR (#485).
-    expect(["rsale-wa-worker", "rsale-engine", "rustsale-wa-worker", "rustsale-engine"]).toContain(leg.json.result.name);
+    expect(["rsale-wa-worker", "rsale-engine"]).toContain(leg.json.result.name);
 
     // 5-scope matrix checks
     // inbox-only cannot readTimeline (requires timeline)
