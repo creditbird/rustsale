@@ -20,6 +20,11 @@ data X_SWAJ str "@s.whatsapp.net";
 data X_CLASS str "class";
 data X_CATEGORY str "category";
 data X_PEER str "peer";
+data X_LIDS str "@lid";
+data X_SPN str "sender_pn";
+data X_PPN str "participant_pn";
+data X_RECIP str "recipient";
+data X_RPN str "recipient_pn";
 data X_TEXTT str "text";
 data X_B64T str "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 // top-level Message field numbers of the scan slots 0..19 (conv, skdm, ext, image, video, audio, doc, sticker, reaction, protocol, 10 wrappers)
@@ -156,6 +161,23 @@ func jid_user_num(o, n) {
   let v = 0; let i = 0;
   while (i < dl) { v = v * 10 + (mem[o + i] - 48); i += 1; }
   return v;
+}
+
+
+// RS #465: true when the JID is one of OUR OWN users (domain aware: phone number only on @s.whatsapp.net, LID only on @lid)
+func is_own_jid(o, n) {
+  let u = jid_user_num(o, n);
+  if (u <= 0) { return 0; }
+  if (jid_is(o, n, X_LIDS.off, X_LIDS.len)) { if (ld64le(SUP_LID) > 0 && u == ld64le(SUP_LID)) { return 1; } return 0; }
+  if (jid_is(o, n, X_SWAJ.off, X_SWAJ.len) || jid_is(o, n, X_CUS.off, X_CUS.len)) { if (ld64le(SUP_USER) > 0 && u == ld64le(SUP_USER)) { return 1; } return 0; }
+  return 0;
+}
+// RS #465: a usable phone-number JID attribute span (numeric user on @s.whatsapp.net, <= 200 B)
+func pn_attr_ok(sp) {
+  if (sp < 0 || sp_len(sp) <= 0 || sp_len(sp) > 200) { return 0; }
+  if (!jid_is(sp_off(sp), sp_len(sp), X_SWAJ.off, X_SWAJ.len)) { return 0; }
+  if (jid_user_num(sp_off(sp), sp_len(sp)) <= 0) { return 0; }
+  return 1;
 }
 
 // ---------- protobuf helpers ----------
@@ -692,12 +714,38 @@ func node_message(n) {
   if (isg && part < 0) { send_receipt(idv, fr, part); return 0; }
   let who = fr;
   if (isg) { who = part; }
-  // own JID: only the phone's category="peer" stanzas (HistorySync notifications) are decrypted; their records are never ingested
-  let peer = 0;
-  if (jid_user_num(sp_off(who), sp_len(who)) == ld64le(SUP_USER)) {
+  // RS #465: spans used for the STORED record (chat / sender). `fr` / `part` stay the raw addresses of the Signal session and the receipts.
+  // LID addressing: the server adds the phone-number JID as sender_pn / participant_pn, so a LID contact lands in the same conversation as in history.
+  let cfr = fr; let cpart = part;
+  if (isg == 0 && jid_is(fo, fl, X_LIDS.off, X_LIDS.len)) {
+    let spn = tp_attr(n, X_SPN.off, X_SPN.len);
+    if (pn_attr_ok(spn)) { cfr = spn; }
+  }
+  if (isg && part >= 0 && jid_is(sp_off(part), sp_len(part), X_LIDS.off, X_LIDS.len)) {
+    let ppn = tp_attr(n, X_PPN.off, X_PPN.len);
+    if (pn_attr_ok(ppn)) { cpart = ppn; }
+  }
+  // own JID: the phone's category="peer" stanzas are HistorySync notifications (decrypted, their records are never ingested);
+  // every other stanza of an own device is a message the user sent from the phone (mine = 1 -> stored as outbound).
+  let peer = 0; let mine = 0;
+  // RS #465: the phone sends its stanzas from the account's own LID (<lid>@lid) as well as from the phone number
+  if (is_own_jid(sp_off(who), sp_len(who))) {
     let cat = tp_attr(n, X_CATEGORY.off, X_CATEGORY.len);
     if (isg == 0 && cat >= 0 && eq_mem_cd(sp_off(cat), sp_len(cat), X_PEER.off, X_PEER.len)) { peer = 1; }
-    if (peer == 0) { send_receipt(idv, fr, part); return 0; }
+    if (peer == 0) {
+      if (isg) { mine = 1; }
+      else {
+        let rcp = tp_attr(n, X_RECIP.off, X_RECIP.len);
+        if (rcp >= 0 && sp_len(rcp) > 0 && sp_len(rcp) <= 200 && !jid_is(sp_off(rcp), sp_len(rcp), X_BC.off, X_BC.len) && !jid_is(sp_off(rcp), sp_len(rcp), X_NL.off, X_NL.len) && is_own_jid(sp_off(rcp), sp_len(rcp)) == 0) {
+          cfr = rcp; mine = 1;
+          if (jid_is(sp_off(rcp), sp_len(rcp), X_LIDS.off, X_LIDS.len)) {
+            let rpn = tp_attr(n, X_RPN.off, X_RPN.len);
+            if (pn_attr_ok(rpn)) { cfr = rpn; }
+          }
+        }
+      }
+      if (mine == 0) { send_receipt(idv, fr, part); return 0; }
+    }
   }
   rec_reset();
   if (part >= 0) { st64le(G_GRP, fr); st64le(G_SND, part); st64le(G_ADDR, part); }
@@ -722,11 +770,17 @@ func node_message(n) {
   wa_store::store_close();
   zero(M_PT2, M_PT_CAP);
   if (peer != 0) { st64le(RC_KIND, 0 - 1); }
+  // a message sent from the phone is ingested as outbound text / media only (reactions / revokes of own devices stay ignored)
+  if (mine != 0 && ld64le(RC_KIND) != 0 && ld64le(RC_KIND) != 1) { st64le(RC_KIND, 0 - 1); }
   if (oks > 0 && ld64le(RC_KIND) >= 0) {
-    rec_header(n, fr, part);
+    rec_header(n, cfr, cpart);
+    if (mine != 0) {
+      st64le(RC_FME, 1);
+      if (isg) { st64le(RC_SENDER, 0); st64le(RC_PHONE, 0); }
+    }
     st64le(RC_PMID, str_keep(sp_off(idv), sp_len(idv)));
     let nm = tp_attr(n, X_NOTIFY.off, X_NOTIFY.len);
-    if (nm >= 0 && sp_len(nm) > 0 && sp_len(nm) <= 200) { st64le(RC_NAME, str_keep(sp_off(nm), sp_len(nm))); }
+    if (mine == 0 && nm >= 0 && sp_len(nm) > 0 && sp_len(nm) <= 200) { st64le(RC_NAME, str_keep(sp_off(nm), sp_len(nm))); }
     if (ld64le(G_ERR) == 0) { wa_db_bridge::db_ingest_msg(); }
     wa_db_bridge::db_close();
   }

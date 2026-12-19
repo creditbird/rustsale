@@ -64,6 +64,8 @@ async function pollUntil(cond: () => boolean, timeoutMs = 10000, intervalMs = 50
 
 const SELF_PN = "84901234577";
 const OWN_JID = `${SELF_PN}@s.whatsapp.net`;
+/** RS #465: the account's own LID (pair-success `lid`): current phones send their category="peer" stanzas from it */
+const OWN_LID_JID = "9988776644@lid";
 const PEER_A = "84911111111@s.whatsapp.net";
 const PEER_B = "84922222222@s.whatsapp.net";
 const PEER_LIVE = "84933333333@s.whatsapp.net";
@@ -314,7 +316,7 @@ interface Rig {
   stop: () => Promise<void>;
 }
 
-async function makeRig(name: string): Promise<Rig> {
+async function makeRig(name: string, peerFrom: string = OWN_JID): Promise<Rig> {
   const dataDir = path.join(suiteTmpDir, name);
   const dbPath = initLegacyDb(dataDir);
   const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondMediaConn: true, autoRespondPreKey: true });
@@ -325,7 +327,7 @@ async function makeRig(name: string): Promise<Rig> {
   });
   const worker = spawnWaWorker(waWorkerBin!, dataDir, env);
   const { conn1, accountId } = await pair(worker, edge, `h-${name}`);
-  const ownKeys = edge.getOrCreatePeerKeys(OWN_JID);
+  const ownKeys = edge.getOrCreatePeerKeys(peerFrom);
   const ownSess = MockSignalSession.initAlice(ownKeys, noOpkBundle(edge));
   const db = new Database(dbPath);
   db.exec("PRAGMA busy_timeout = 5000;");
@@ -343,7 +345,7 @@ async function makeRig(name: string): Promise<Rig> {
     notify: (b, directPath, syncType = 2, chunk = 0, inline) => {
       conn1.sendInboundSignal1to1({
         id: `3EB0HIST${String(rig.msgSeq++).padStart(4, "0")}`,
-        from: OWN_JID,
+        from: peerFrom,
         type: "text",
         category: "peer",
         session: ownSess,
@@ -497,6 +499,57 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
       expect(outAll.includes(blob.mediaKey.toString("base64"))).toBe(false);
       expect(outAll.includes("Chao shop, minh can bao gia")).toBe(false);
       expect(rig.edge.errors).toEqual([]);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("RS #465: thông báo HistorySync category=peer gửi từ LID của chính tài khoản (điện thoại hiện đại) vẫn được nhận và ingest", async () => {
+    if (skip()) return;
+    const rig = await makeRig("ownlid", OWN_LID_JID);
+    try {
+      const blob = buildBlob(pbHistorySync(FIXTURE, FIXTURE_PUSHNAMES));
+      const directPath = `/v/t62.7118-24/${crypto.randomBytes(6).toString("hex")}_n.enc?ccb=11-4&oh=01_AbCd-12&oe=65F0A1B2&_nc_sid=5e03e0`;
+      rig.cdn.blobs.set(directPath.split("?")[0]!, blob.enc);
+      rig.notify(blob, directPath);
+      const ev = await waitHist(rig, 1);
+      expect(ev.data.stage).toBe("done");
+      expect(ev.data.conversations).toBe(3);
+      expect(ev.data.messages).toBe(FIXTURE_MSGS);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE channel_account_id = ?", rig.accountId)).toBe(3);
+      // the own-LID chat itself is never created as a customer conversation
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id LIKE '9988776644%'")).toBe(0);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("RS #465: sau khi khởi động lại app (supervisor đọc LID từ blob thiết bị) thông báo peer từ LID vẫn được nhận", async () => {
+    if (skip()) return;
+    const rig = await makeRig("ownlid-restart", OWN_LID_JID);
+    try {
+      await rig.worker.close().catch(() => {});
+      const env = rig.edge.workerEnv({
+        RUSTSALE_WA_WS_INSECURE_LOOPBACK: "0",
+        RUSTSALE_WA_CDN_BASE_URL: `https://localhost:${rig.cdn.server.port}`,
+      });
+      rig.worker = spawnWaWorker(waWorkerBin!, rig.dataDir, env);
+      const conn2 = await rig.edge.waitForConnection(2, 15000);
+      const blob = buildBlob(pbHistorySync(FIXTURE, FIXTURE_PUSHNAMES));
+      const directPath = `/v/t62.7118-24/${crypto.randomBytes(6).toString("hex")}_n.enc?ccb=11-4&oh=01_AbCd-12&oe=65F0A1B2&_nc_sid=5e03e0`;
+      rig.cdn.blobs.set(directPath.split("?")[0]!, blob.enc);
+      conn2.sendInboundSignal1to1({
+        id: "3EB0HISTRST1",
+        from: OWN_LID_JID,
+        type: "text",
+        category: "peer",
+        session: rig.ownSess,
+        protoBytes: pbHistoryNotification(blob, directPath, 2, 0, undefined),
+      });
+      const ev = await waitHist(rig, 1);
+      expect(ev.data.stage).toBe("done");
+      expect(ev.data.messages).toBe(FIXTURE_MSGS);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE channel_account_id = ?", rig.accountId)).toBe(3);
     } finally {
       await rig.stop();
     }

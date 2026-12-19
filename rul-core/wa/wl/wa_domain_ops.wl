@@ -717,6 +717,7 @@ func lg_finish() {
   let lidl = 0;
   let lid = ld64le(L_PR + 0x20);
   if (sp_len(lid) > 0 && sp_len(lid) < 100) { lidl = jid_digits(L_PR + sp_off(lid), sp_len(lid)); cpy(lidb, L_PR + sp_off(lid), lidl); }
+  let lidv = pr_lid();   // read before pair_zero_secrets (RS #465)
   let fl = ap_cd(fnb, S_SESSION.off, S_SESSION.len) - fnb;
   cpy(fnb + fl, key, kl); fl += kl;
   fl = ap_cd(fnb + fl, S_DBX.off, S_DBX.len) - fnb;
@@ -764,6 +765,7 @@ func lg_finish() {
   st64le(SUP_ACC, acc);
   st64le(SUP_USER, user);
   st64le(SUP_DEV, dev_id);
+  st64le(SUP_LID, lidv);
   cpy(SUP_FN, fnb, fl);
   st64le(SUP_FNL, fl);
   st64le(SUP_BO, 0);

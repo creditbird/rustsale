@@ -31,6 +31,7 @@ const SUP_PH = 0x00431100;       // 0 off, 1 online, 2 waiting to reconnect
 const SUP_ACC = 0x00431108;
 const SUP_USER = 0x00431110;
 const SUP_DEV = 0x00431118;
+const SUP_LID = 0x00431148;      // RS #465: numeric user part of the account's own LID (0 = unknown); the phone's peer stanzas come from it
 const SUP_NEXT = 0x00431120;     // reconnect deadline (monotonic ms)
 const SUP_BO = 0x00431128;       // backoff ms
 const SUP_FNL = 0x00431130;
@@ -69,6 +70,18 @@ func pr_user() {
   return user;
 }
 
+// numeric user part of the PairResult's own LID in L_PR (0 when absent / not a digit run of 5..18)
+func pr_lid() {
+  let lid = ld64le(L_PR + 0x20);
+  let lo = L_PR + sp_off(lid); let ll = sp_len(lid);
+  if (ll <= 0 || ll > 100) { return 0; }
+  let dl = jid_digits(lo, ll);
+  if (dl < 5 || dl > 18) { return 0; }
+  let v = 0; let i = 0;
+  while (i < dl) { v = v * 10 + (mem[lo + i] - 48); i += 1; }
+  return v;
+}
+
 // Loads the device blob of the session db into K_* / L_PR. 0 ok / <0.
 func sup_load_keys() {
   if (sess_open() < 0) { return -1; }
@@ -87,6 +100,7 @@ func sup_load_keys() {
   if (u < 0) { lg_zero_keys(); return -4; }
   st64le(SUP_USER, u);
   st64le(SUP_DEV, ld32le(L_PR + 8));
+  st64le(SUP_LID, pr_lid());
   return 0;
 }
 
@@ -104,7 +118,7 @@ func sup_connect() {
 }
 
 func sup_zero_state() {
-  st64le(SUP_PH, 0); st64le(SUP_ACC, 0); st64le(SUP_USER, 0); st64le(SUP_DEV, 0);
+  st64le(SUP_PH, 0); st64le(SUP_ACC, 0); st64le(SUP_USER, 0); st64le(SUP_DEV, 0); st64le(SUP_LID, 0);
   st64le(SUP_UPL, 0); st64le(SUP_FNL, 0);
   return 0;
 }

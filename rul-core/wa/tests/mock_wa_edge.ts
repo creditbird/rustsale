@@ -1828,6 +1828,8 @@ export interface MockWaEdgeConn {
     padLen?: number;
     /** RS #424: stanza `category` attribute (e.g. "peer" for phone -> companion HistorySync notifications). */
     category?: string;
+    /** RS #465: extra stanza attributes (sender_pn, recipient, recipient_pn, addressing_mode ...). */
+    extraAttrs?: Record<string, string>;
   }) => { encType: "pkmsg" | "msg"; wire: Buffer };
   sendInboundGroupWithSkdm: (opts: {
     id: string;
@@ -1841,6 +1843,8 @@ export interface MockWaEdgeConn {
     protoBytes: Buffer;
     includeSkdm?: boolean;
     padLen?: number;
+    /** RS #465: extra stanza attributes (participant_pn ...). */
+    extraAttrs?: Record<string, string>;
   }) => { skmWire: Buffer; skdmEncWire?: Buffer };
   sendAck: (msgId: string, to?: string, errorCode?: string) => void;
   sendReceipt: (
@@ -2651,6 +2655,7 @@ export class MockWaEdgeServer {
                   };
                   if (m.notify) attrs.notify = m.notify;
                   if (m.category) attrs.category = m.category;
+                  if (m.extraAttrs) Object.assign(attrs, m.extraAttrs);
                   sendNode({
                     tag: "message",
                     attrs,
@@ -2694,6 +2699,7 @@ export class MockWaEdgeServer {
                     t: String(m.t ?? Math.floor(Date.now() / 1000)),
                   };
                   if (m.notify) attrs.notify = m.notify;
+                  if (m.extraAttrs) Object.assign(attrs, m.extraAttrs);
                   sendNode({ tag: "message", attrs, content: children });
                   return { skmWire, skdmEncWire };
                 },
