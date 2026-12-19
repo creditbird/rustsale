@@ -99,6 +99,7 @@ data U_TRUE str "true";
 data U_INDEX str "index";
 data U_CONTEXT str "context";
 data U_DEVICES str "devices";
+data U_VERSION str "version";
 data U_DEVLIST str "device-list";
 data U_DEVICE str "device";
 data U_PARTS str "participants";
@@ -1488,7 +1489,7 @@ func md_send_us(now, th, grp) {
   p = tp_node(p, U_QUERY.off, U_QUERY.len, 3);
   p = tp_body_cnt(p, 1);
   p = tp_node(p, U_DEVICES.off, U_DEVICES.len, (1 << 8) | 0);
-  p = tp_a_cc(p, sp_mk(O_V.off, O_V.len), sp_mk(O_V2.off, O_V2.len));
+  p = tp_a_cc(p, sp_mk(U_VERSION.off, U_VERSION.len), sp_mk(O_V2.off, O_V2.len));
   p = tp_node(p, T_LIST.off, T_LIST.len, 3);
   if (grp != 0) {
     let gn = ld64le(MD_GN);
@@ -1715,6 +1716,7 @@ func sd_to(p, ei, src, pk) {
   let sn = pk & 0xFFFFFFFF;
   let wm = (pk >> 32) & 1;
   let dir = (pk >> 33) & 1;
+  if (p - L_WB + sn + 512 > 0xF800) { return 0 - 5; }
   let e = MD_DEV + ei * 64;
   let jsp = sp_mk(e + 16, ld64le(e));
   let sl = wa_store::store_session_get(jsp, M_SESS, M_SESS_CAP);
@@ -1861,6 +1863,7 @@ func sd_alt_dsm(th, pbl) {
 func sd_parts(p, dir, pl, al) {
   let grp = md_is_group(ld64le(OB_THREAD));
   st64le(MD_WR, 0);
+  st64le(MD_SENT, 0);
   let n = ld64le(MD_N);
   let i = 0;
   while (i < n) {
@@ -1873,8 +1876,14 @@ func sd_parts(p, dir, pl, al) {
       if (grp != 0) { src = OB_PB; sn = al; wm = 0; }
       else if ((f & 1) != 0) { src = OB_PB; sn = al; }
       let q = sd_to(p, i, src, sn | (wm << 32) | (dir << 33));
-      if (q >= 0) { p = q; st64le(MD_WR, ld64le(MD_WR) + 1); }
-      else if (q != 0 - 3 || dir != 0) { return q; }
+      if (q >= 0) {
+        p = q;
+        st64le(MD_WR, ld64le(MD_WR) + 1);
+        if ((f & 1) == 0) { st64le(MD_SENT, ld64le(MD_SENT) + 1); }
+      } else if (q == 0 - 3 && dir == 0) {
+        // no usable bundle: this device did NOT get the SKDM, so it must not be marked as having it
+        st64le(e + 8, f - 16);
+      } else { return q; }
       if (p - L_WB > 0xF000) { return 0 - 5; }
     }
     i += 1;
@@ -1960,18 +1969,22 @@ func ob_send(now) {
     p = sd_parts(p, 0, pl, al);
     if (p < 0) { return sd_fail(p); }
     let wr = ld64le(MD_WR);
-    if (wr == 0 && grp == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
+    // 1:1: not one device of the contact got a copy (bundle error / absent / bad signature) -> the message would be lost silently
+    if (grp == 0 && ld64le(MD_SENT) == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
+    if (grp != 0 && wr == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
     st32be(pcnt, wr);
     nch += 1;
   }
   if (grp != 0) {
     let cl = sd_skmsg(th, pl);
     if (cl < 0) { return sd_fail(cl); }
+    if (p - L_WB + cl + 256 > 0xF800) { zero(OB_ENC, cl); return sd_abort(1, OE_BIG.off, OE_BIG.len); }
     p = sd_enc(p, 2, cl, 1);
     nch += 1;
   }
   if (ld64le(MD_ANYPK) != 0) {
     let dil = sup_device_identity(OB_PB2, OB_BUF_CAP);
+    if (dil > 0 && p - L_WB + dil + 64 > 0xF800) { zero(OB_PB2, dil); return sd_abort(1, OE_BIG.off, OE_BIG.len); }
     if (dil > 0) {
       p = tp_node(p, X_DEVID.off, X_DEVID.len, 2);
       p = tp_body_b(p, OB_PB2, dil);
@@ -1986,7 +1999,6 @@ func ob_send(now) {
   zero(OB_PAD, pl);
   zero(OB_PB, pbl > al ? pbl : al);
   if (sr < 0) { return ob_fail(0, OE_SEND.off, OE_SEND.len); }
-  if (grp != 0) { sd_mark(th); }
   st64le(OB_ST, 3);
   st64le(OB_DL, now + 30000);
   return 0;
@@ -2065,6 +2077,7 @@ func ob_on_ack(n) {
     else { ob_fail(1, OE_ACKE.off, OE_ACKE.len); }
     return 0;
   }
+  if (md_is_group(ld64le(OB_THREAD)) != 0) { sd_mark(ld64le(OB_THREAD)); }
   if (ld64le(OB_MKIND) == 9) { rx_done(); }
   else {
     wa_db_bridge::db_ob_complete(sp_mk(OB_PMID, 24));

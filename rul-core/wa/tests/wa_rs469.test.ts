@@ -309,6 +309,7 @@ describe("RS #469 multi-device 1:1 send", () => {
       expect(msg.attrs.to).toBe(CONTACT_PN_JID);
       // one usync (contact + own), ONE batched prekey fetch for the 3 new devices
       expect(rig.edge.usyncRequests.length).toBe(1);
+      expect(rig.edge.usyncRequests[0]!.devicesVersion).toBe("2"); // <devices version="2"/>, as WhatsApp Web / whatsmeow / Baileys
       expect(rig.edge.usyncRequests[0]!.jids.sort()).toEqual([CONTACT_PN_JID, OWN_PN_JID].sort());
       expect(rig.edge.preKeyFetchRequests.length).toBe(1);
       expect(rig.edge.preKeyFetchRequests[0]!.jids.slice().sort()).toEqual([CONTACT_PN_JID, "84911111111:5@s.whatsapp.net", OWN_PN_JID].sort());
@@ -448,6 +449,74 @@ describe("RS #469 group send (SenderKey)", () => {
       await pollUntil(() => ["failed", "retry_wait"].includes(jobState(rig, m).status), 15000, 50, "job fails");
       expect(jobState(rig, m).last_error ?? "").toContain("no participants");
       expect(rig.edge.outboundMessages.length).toBe(0);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+});
+
+describe("RS #469 QA fixes (B1-B3, N1)", () => {
+  test("B2: no bundle for any device of the contact (IQ error 406) -> the job FAILS, no half message with only the own copy", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b2");
+    try {
+      rig.edge.usyncDevices.set(CONTACT_PN_JID, [0, 5]);
+      rig.edge.usyncDevices.set(OWN_PN_JID, [0, 12]);
+      rig.edge.failPreKeyFetch = true;
+      const m = enqueue(rig, CONTACT_PN_JID, "direct", "se mat neu khong bao loi");
+      await pollUntil(() => jobState(rig, m).status === "failed", 15000, 50, "job fails");
+      expect(jobState(rig, m).last_error ?? "").toContain("no usable prekey bundle");
+      expect(rig.edge.outboundMessages.length).toBe(0);
+      // contact absent from the bundle list: same
+      rig.edge.failPreKeyFetch = false;
+      rig.edge.skipBundleFor.add(CONTACT_PN_JID);
+      rig.edge.skipBundleFor.add("84911111111:5@s.whatsapp.net");
+      const m2 = enqueue(rig, CONTACT_PN_JID, "direct", "vang trong danh sach");
+      await pollUntil(() => jobState(rig, m2).status === "failed", 15000, 50, "job 2 fails");
+      expect(rig.edge.outboundMessages.length).toBe(0);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("B3: a group device skipped (no bundle) is NOT marked as having the SKDM; it gets it on the next send, others are not repeated", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b3");
+    try {
+      rig.edge.groupParticipants.set(GROUP, [OWN_PN_JID, CONTACT_PN_JID, PEER2_JID]);
+      rig.edge.skipBundleFor.add(PEER2_JID);
+      const m1 = enqueue(rig, GROUP, "group", "lan dau");
+      const msg1 = (await rig.edge.waitForOutboundMessage(1, 20000)).node;
+      expect(toNodes(msg1).map((t: any) => t.attrs.jid)).toEqual([CONTACT_PN_JID]);
+      await pollUntil(() => jobState(rig, m1).status === "completed", 10000, 50, "group job 1");
+      rig.edge.skipBundleFor.clear();
+      const m2 = enqueue(rig, GROUP, "group", "lan hai");
+      const msg2 = (await rig.edge.waitForOutboundMessage(2, 20000)).node;
+      // only the device that missed the SKDM gets it now
+      expect(toNodes(msg2).map((t: any) => t.attrs.jid)).toEqual([PEER2_JID]);
+      await pollUntil(() => jobState(rig, m2).status === "completed", 10000, 50, "group job 2");
+      const m3 = enqueue(rig, GROUP, "group", "lan ba");
+      const msg3 = (await rig.edge.waitForOutboundMessage(3, 20000)).node;
+      expect(toNodes(msg3).length).toBe(0);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("N1: a 30000-char text to several devices fails cleanly before overflowing the stanza buffer; the next small message still goes out", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-n1");
+    try {
+      rig.edge.usyncDevices.set(CONTACT_PN_JID, [0, 5]);
+      rig.edge.usyncDevices.set(OWN_PN_JID, [0, 12]);
+      const big = enqueue(rig, CONTACT_PN_JID, "direct", "x".repeat(30000));
+      await pollUntil(() => ["failed", "retry_wait"].includes(jobState(rig, big).status), 15000, 50, "big job fails");
+      expect(jobState(rig, big).last_error ?? "").toMatch(/too large|too long/);
+      expect(rig.edge.outboundMessages.length).toBe(0);
+      const ok = enqueue(rig, CONTACT_PN_JID, "direct", "tin nho");
+      const msg = (await rig.edge.waitForOutboundMessage(1, 15000)).node;
+      expect(toNodes(msg).length).toBe(3);
+      await pollUntil(() => jobState(rig, ok).status === "completed", 10000, 50, "small job completed");
     } finally {
       await rig.stop();
     }

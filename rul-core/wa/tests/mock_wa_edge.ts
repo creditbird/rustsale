@@ -1921,7 +1921,11 @@ export class MockWaEdgeServer {
   readonly groupParticipants = new Map<string, string[]>();
   groupAddressingMode: string | undefined;
   /** RS #469: jids asked in every usync IQ. */
-  readonly usyncRequests: Array<{ iqId: string; jids: string[] }> = [];
+  readonly usyncRequests: Array<{ iqId: string; jids: string[]; devicesVersion?: string }> = [];
+  /** RS #469: answer every prekey fetch with an IQ error (406) */
+  failPreKeyFetch = false;
+  /** RS #469: jids left out of prekey fetch answers (device absent from the <list>) */
+  readonly skipBundleFor = new Set<string>();
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
   readonly profilePicRequests: RecordedProfilePicRequest[] = [];
   private readonly server: tls.Server;
@@ -2268,7 +2272,14 @@ export class MockWaEdgeServer {
             const q = Array.isArray(us?.content) ? us.content.find((c) => c.tag === "list") : undefined;
             const users = Array.isArray(q?.content) ? q.content.filter((c) => c.tag === "user" && c.attrs.jid) : [];
             const jids = users.map((u) => u.attrs.jid!);
-            instanceRef.usyncRequests.push({ iqId: n.attrs.id ?? "us", jids });
+            const qn = Array.isArray(us?.content) ? us.content.find((c) => c.tag === "query") : undefined;
+            const dn = Array.isArray(qn?.content) ? qn.content.find((c) => c.tag === "devices") : undefined;
+            instanceRef.usyncRequests.push({ iqId: n.attrs.id ?? "us", jids, devicesVersion: dn?.attrs.version });
+            if (dn?.attrs.version !== "2") {
+              // like the real server, a malformed device query is refused
+              activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "us", type: "error", from: "s.whatsapp.net" }, content: [{ tag: "error", attrs: { code: "400", text: "bad-request" } }] });
+              return;
+            }
             if (opts.autoRespondUsync !== false) {
               activeConn.sendUsyncResult(
                 n.attrs.id ?? "us",
@@ -2348,8 +2359,12 @@ export class MockWaEdgeServer {
                 : [];
               const jids = users.map((u) => u.attrs.jid!);
               instanceRef.preKeyFetchRequests.push({ iqId: n.attrs.id ?? "pk-get", jids });
+              if (instanceRef.failPreKeyFetch) {
+                activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "pk-get", type: "error", from: "s.whatsapp.net" }, content: [{ tag: "error", attrs: { code: "406", text: "not-acceptable" } }] });
+                return;
+              }
               if (opts.autoRespondPreKey !== false) {
-                activeConn.sendPreKeyFetchResult(n.attrs.id ?? "pk-get", jids);
+                activeConn.sendPreKeyFetchResult(n.attrs.id ?? "pk-get", jids.filter((j) => !instanceRef!.skipBundleFor.has(j)));
                 return;
               }
             }
