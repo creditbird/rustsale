@@ -47,6 +47,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Sat Dec 19 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-33
+- RS-V4 #474: Zalo 1-1 catch-up re-ask (bounded, checkpoint never regresses) + zalo-worker.log diagnostics (0 Rust)
+
 * Sat Dec 19 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-32
 - RS-V4 #465/#472/#473: WhatsApp linked-device name RustSale -> RSale; remove leftover visible "RustSale" strings (0 Rust)
 
