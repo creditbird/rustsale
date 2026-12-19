@@ -121,6 +121,17 @@ data DL_TG_CHAT str "chatstate";
 data DL_TG_CALL str "call";
 data DL_TG_IB str "ib";
 data DL_TG_FAIL str "failure";
+// RS #483: ib / active IQ / offline pull diagnostics
+data DL_W_DIRTY str "dirty";
+data DL_W_EDGE str "edge_routing";
+data DL_W_THREAD str "thread_metadata";
+data DL_E_IB str "ib";
+data DL_E_ACTIVE str "active_iq";
+data DL_E_OFFB str "offline_batch";
+data DL_E_OFFD str "offline_done";
+data DL_K_CHILD str " child=";
+data DL_K_TOTAL str " total=";
+data DL_K_PROC str " proc=";
 
 func dl_now_ms() { return sys_clock(0) / 1000000; }
 
@@ -399,6 +410,38 @@ func dl_frame_drop(err, plen, n) {
   p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
   p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
   p = ap_cd(p, DL_V_FDROP.off, DL_V_FDROP.len);
+  return dl_emit(p);
+}
+// RS #483: an <ib> child (word from a fixed list); n = count attribute (offline_preview / offline), m = messages announced / processed
+func dl_ib(wd, wn, n, m) {
+  let p = dl_beg(DL_E_IB.off, DL_E_IB.len);
+  p = ap_cd(p, DL_K_CHILD.off, DL_K_CHILD.len);
+  p = ap_cd(p, wd, wn);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
+  p = dl_n(p, DL_K_MSGS.off, DL_K_MSGS.len, m);
+  return dl_emit(p);
+}
+// RS #483: answer (or send failure 503 / timeout 408) of the <iq xmlns="passive"><active/></iq>
+func dl_active(ok, code) {
+  let p = dl_beg(DL_E_ACTIVE.off, DL_E_ACTIVE.len);
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, ok);
+  p = dl_n(p, DL_K_CODE.off, DL_K_CODE.len, code);
+  return dl_emit(p);
+}
+// RS #483: <ib><offline_batch count="200"/></ib> sent (n = batch number on this connection, -1 = send failed)
+func dl_off_batch(n, total, proc) {
+  let p = dl_beg(DL_E_OFFB.off, DL_E_OFFB.len);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
+  p = dl_n(p, DL_K_TOTAL.off, DL_K_TOTAL.len, total);
+  p = dl_n(p, DL_K_PROC.off, DL_K_PROC.len, proc);
+  return dl_emit(p);
+}
+// RS #483: all announced offline stanzas arrived
+func dl_off_done(total, proc, nb) {
+  let p = dl_beg(DL_E_OFFD.off, DL_E_OFFD.len);
+  p = dl_n(p, DL_K_TOTAL.off, DL_K_TOTAL.len, total);
+  p = dl_n(p, DL_K_PROC.off, DL_K_PROC.len, proc);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, nb);
   return dl_emit(p);
 }
 // periodic counters line (monotonic now in ms): first call only arms the timer

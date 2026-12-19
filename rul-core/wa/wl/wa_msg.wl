@@ -1014,6 +1014,8 @@ func sup_node(n) {
   let b = wa_ws::ws_tape_off();
   let t = tp_tag(b);
   dl_rx(t);
+  of_stanza(b);
+  if (eq_mem_cd(sp_off(t), sp_len(t), OF_T_IB.off, OF_T_IB.len)) { return of_on_ib(b); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(b); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(b); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(b); }
