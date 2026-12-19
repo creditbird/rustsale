@@ -114,6 +114,8 @@ import wa_signal::sig_bob_init(4) @mem,io,aux;
 import wa_signal::sig_decrypt(4) @mem,io,aux;
 import wa_signal::sig_group_process_skdm(4) @mem,io,aux;
 import wa_signal::sig_group_decrypt(4) @mem,io,aux;
+import wa_signal::sig_group_create(4) @mem,io,aux;
+import wa_signal::sig_group_encrypt(4) @mem,io,aux;
 import wa_signal::sig_wa_unpad(4) @mem,io,aux;
 import wa_signal::sig_last_sess_len(0) @mem,io,aux;
 import wa_proto::pb_init(4) @mem,io,aux;

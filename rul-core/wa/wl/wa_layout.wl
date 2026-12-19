@@ -89,7 +89,7 @@ const RC_END = 0x006B10D0;
 
 // ---- M4a step 5: outbox / media layer (0x00700000..WB_END is eager; MB_* is grown on demand with wa_crypto::ensure) ----
 const OB_CTL     = 0x00700000;   // 4 KiB outbox state
-const OB_ST      = 0x00700000;   // 0 idle, 1 wait media_conn, 2 wait prekey bundle, 3 wait ack
+const OB_ST      = 0x00700000;   // 0 idle, 1 wait media_conn, 2 wait prekey bundle(s), 3 wait ack, 4 resume, 5 wait usync devices, 6 wait group metadata
 const OB_DL      = 0x00700008;   // deadline of the current wait (monotonic ms)
 const OB_NC      = 0x00700010;   // next claim time (monotonic ms)
 const OB_IQ      = 0x00700018;   // iq counter
@@ -148,6 +148,33 @@ const OB_MMETA   = 0x00701090;   // span (metadata json)
 const OB_ACC     = 0x00701098;   // int account id
 const OB_ERRSP   = 0x007010A0;   // span last error text
 const OB_RECEND  = 0x007010B0;
+// RS #469: multi-device / group fan-out state (OB_CTL tail 0x00700C80..0x00700FFF + 0x00794000..0x0079FFFF, the unused tail of the OB_JSON window)
+const MD_OK      = 0x00700C80;   // 1 = device list of the current job is known
+const MD_N       = 0x00700C88;   // entries in MD_DEV
+const MD_BF      = 0x00700C90;   // 1 = prekey bundles of the current job were requested (or none were needed)
+const MD_CEXP    = 0x00700C98;   // expiry of the cached device list (monotonic ms), 0 = none
+const MD_CTL     = 0x00700CA0;   // length of the cached thread jid (MD_CTH)
+const MD_OWNL    = 0x00700CA8;   // length of the own bare jid (MD_OWN)
+const MD_GOK     = 0x00700CB0;   // 1 = group participants are known (MD_PAR)
+const MD_GN      = 0x00700CB8;   // entries in MD_PAR
+const MD_FALL    = 0x00700CC0;   // 1 = usync failed: fall back to the single device of the thread
+const MD_OWNDL   = 0x00700CC8;   // length of the own device jid (MD_OWND)
+const MD_ANYPK   = 0x00700CD0;   // 1 when at least one pkmsg went into the stanza being built
+const MD_OWNUC   = 0x00700CD8;   // own devices in MD_DEV (they get the DeviceSentMessage copy)
+const MD_SKL     = 0x00700CE0;   // length of the own SenderKeyDistributionMessage in MD_SKB
+const MD_ALM     = 0x00700CE8;   // 1 = the group is LID addressed
+const MD_WR      = 0x00700CF0;   // <to> nodes written by the last sd_parts
+const MD_OWN     = 0x00700D00;   // 64 B own bare jid (user@server) in the domain of the thread
+const MD_OWND    = 0x00700D40;   // 64 B own device jid (user:device@server)
+const MD_CTH     = 0x00700D80;   // 128 B thread jid the cached device list belongs to
+const MD_SKB     = 0x00700E00;   // 128 B own SenderKeyDistributionMessage of the current group
+const MD_KEYB    = 0x00700E80;   // 192 B composite sender-key store keys
+const MD_SENT    = 0x00700F40;   // 128 B one byte per device: 1 = got our SKDM in the stanza being built
+const MD_ESZ     = 64;           // device entry: +0 jid length, +8 flags (1 own, 2 session, 4 bundle), +16 jid (<= 47 B)
+const MD_MAX     = 128;
+const MD_DEV     = 0x00794000;   // 128 x 64 B device entries
+const MD_BND     = 0x00796000;   // 128 x 256 B parsed prekey bundles (same layout as OB_BNDL)
+const MD_PAR     = 0x0079E000;   // 128 x 64 B group participants: +0 jid length, +8 jid (<= 47 B)
 const OB_STR     = 0x00710000;   // 256 KiB job string arena
 const OB_STR_END = 0x00750000;
 const OB_PB      = 0x00750000;   // 64 KiB Message protobuf

@@ -1,10 +1,11 @@
 // RS #385 M4a step 5: outbound message_outbox_jobs drain + Media CDN upload (B2) (textually included into wa_domain_ops after wa_msg.wl).
 // Parity: crates/rustsale-core/src/conversation/service.rs (outbound dispatch), whatsapp/client.rs (send_media_message).
 // State machine driven by ob_tick(now) from the supervisor tick (online connection only):
-//   OB_ST 0 idle | 1 wait media_conn IQ | 2 wait prekey bundle IQ | 3 wait server ack | 4 ready to resume (IQ answered)
+//   OB_ST 0 idle | 1 wait media_conn IQ | 2 wait prekey bundle IQ | 3 wait server ack | 4 ready to resume (IQ answered) | 5 wait usync devices | 6 wait group metadata
 // The heavy work of one stage (file read, encryption, Signal, node build) runs inside ONE tick so the inbound handler
 // (which reuses M_* / L_WA / L_WB) cannot corrupt the outbox state between ticks.
-// Limits (reported): 1:1 chats only (no SenderKey group fan-out), single device (no usync), media <= 15 MiB.
+// RS #469: multi-device 1:1 (usync, own devices get a DeviceSentMessage copy) and group send (w:g2 members, SenderKey + SKDM per device).
+// Limits (reported): <= 128 devices / group members, stanza <= ~60 KB, usync cache 120 s, no broadcast / newsletter, media <= 15 MiB.
 // CDN endpoint (RUSTSALE_WA_CDN_BASE_URL or the media_conn host): https://<dns-or-ip>[:port] over the linked tls.rul (strict verify,
 // default CA + RUSTSALE_WA_CA_CERT / RUSTSALE_WA_WS_CA); plain http:// only for loopback (127.0.0.1 / localhost) test servers.
 
@@ -51,7 +52,7 @@ data O_HTTP_P str "http://";
 data O_HTTPS_P str "https://";
 data O_MMG str "https://mmg.whatsapp.net";
 data OE_NOTHREAD str "conversation has no recipient";
-data OE_UNSUP str "group, broadcast and newsletter sending is not supported";
+data OE_UNSUP str "broadcast and newsletter sending is not supported";
 data OE_EMPTY str "empty message";
 data OE_LONG str "text too long";
 data OE_BUILD str "failed to build message";
@@ -82,6 +83,31 @@ data OE_TMOA str "acknowledgement timeout";
 data OE_A401 str "authentication failure";
 data OE_ACKE str "message rejected by server";
 data OE_MAXR str "Max retries exceeded: ";
+data OE_USF str "device list request failed";
+data OE_GMF str "group metadata request failed";
+data OE_MANY str "too many devices to send to";
+data OE_BIG str "message too large for the number of devices";
+data OE_GEMPTY str "group has no participants";
+data U_US_ID str "ob-us-";
+data U_GM_ID str "ob-gm-";
+data U_USYNC str "usync";
+data U_SID str "sid";
+data U_MODE str "mode";
+data U_QUERY str "query";
+data U_LAST str "last";
+data U_TRUE str "true";
+data U_INDEX str "index";
+data U_CONTEXT str "context";
+data U_DEVICES str "devices";
+data U_DEVLIST str "device-list";
+data U_DEVICE str "device";
+data U_PARTS str "participants";
+data U_G2 str "w:g2";
+data U_REQUEST str "request";
+data U_INTER str "interactive";
+data U_GROUP str "group";
+data U_ADDRM str "addressing_mode";
+data U_LIDM str "lid";
 data O_MJ_DP hex "7b226469726563745f70617468223a";
 data O_MJ_MK hex "2c226d656469615f6b6579223a22";
 data O_MJ_SH hex "222c2266696c655f736861323536223a22";
@@ -233,6 +259,7 @@ func rx_start(now) {
   st64le(OB_BOK, 0);
   st64le(OB_PBLEN, 0);
   st64le(OB_DPATH, 0);
+  md_job_reset();
   ob_run(now);
   return 1;
 }
@@ -1038,25 +1065,6 @@ func ob_send_mc(now) {
   return 0;
 }
 
-// <iq id type="get" xmlns="encrypt" to="s.whatsapp.net"><key><user jid=THREAD/></key></iq>. 0 waiting / -1 finished.
-func ob_send_pk(now) {
-  ob_newid(O_PK_ID.off, O_PK_ID.len);
-  let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
-  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
-  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_GET.off, T_GET.len));
-  p = tp_a_cc(p, sp_mk(T_XMLNS.off, T_XMLNS.len), sp_mk(T_ENCRYPT.off, T_ENCRYPT.len));
-  p = tp_a_cc(p, sp_mk(T_TO.off, T_TO.len), sp_mk(T_SWA.off, T_SWA.len));
-  p = tp_body_cnt(p, 1);
-  p = tp_node(p, T_KEY.off, T_KEY.len, 3);
-  p = tp_body_cnt(p, 1);
-  p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
-  p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), ld64le(OB_THREAD));
-  if (wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB)) < 0) { return ob_fail(0, OE_PKF.off, OE_PKF.len); }
-  st64le(OB_ST, 2);
-  st64le(OB_DL, now + 20000);
-  return 0;
-}
-
 func ob_leaf(par, kd, kn, wl) {
   let c = tp_child(par, kd, kn);
   if (c < 0) { return 0 - 1; }
@@ -1087,42 +1095,6 @@ func ob_parse_mc(n) {
   }
   if (ttl > 3600) { ttl = 3600; }
   st64le(OB_MCEXP, now_ms() + ttl * 1000);
-  return 0;
-}
-
-// <list><user jid><registration/><identity/><skey>..</skey><key>..</key></user></list> -> OB_BNDL. 0 / -1
-func ob_parse_bundle(n) {
-  zero(OB_BNDL, 256);
-  st64le(OB_BOK, 0);
-  let lst = tp_child(n, T_LIST.off, T_LIST.len);
-  if (lst < 0) { return 0 - 1; }
-  let u = tp_child(lst, O_USER.off, O_USER.len);
-  if (u < 0) { return 0 - 1; }
-  if (tp_child(u, O_ERROR.off, O_ERROR.len) >= 0) { return 0 - 1; }
-  let rg = ob_leaf(u, T_REGISTRATION.off, T_REGISTRATION.len, 4);
-  let idn = ob_leaf(u, T_IDENTITY.off, T_IDENTITY.len, 32);
-  let sk = tp_child(u, T_SKEY.off, T_SKEY.len);
-  if (rg < 0 || idn < 0 || sk < 0) { return 0 - 1; }
-  let sid = ob_leaf(sk, T_ID.off, T_ID.len, 3);
-  let sv = ob_leaf(sk, T_VALUE.off, T_VALUE.len, 32);
-  let sg = ob_leaf(sk, T_SIGNATURE.off, T_SIGNATURE.len, 64);
-  if (sid < 0 || sv < 0 || sg < 0) { return 0 - 1; }
-  st32le(OB_BNDL, be_int(sp_off(rg), 4));
-  cpy(OB_BNDL + 16, sp_off(idn), 32);
-  st32le(OB_BNDL + 4, be_int(sp_off(sid), 3));
-  cpy(OB_BNDL + 48, sp_off(sv), 32);
-  cpy(OB_BNDL + 80, sp_off(sg), 64);
-  let ky = tp_child(u, T_KEY.off, T_KEY.len);
-  if (ky >= 0) {
-    let kid = ob_leaf(ky, T_ID.off, T_ID.len, 3);
-    let kv = ob_leaf(ky, T_VALUE.off, T_VALUE.len, 32);
-    if (kid >= 0 && kv >= 0) {
-      st32le(OB_BNDL + 8, be_int(sp_off(kid), 3));
-      cpy(OB_BNDL + 144, sp_off(kv), 32);
-      st32le(OB_BNDL + 12, 1);
-    }
-  }
-  st64le(OB_BOK, 1);
   return 0;
 }
 
@@ -1304,67 +1276,717 @@ func ob_wipe(pl, sl) {
   return 0;
 }
 
-// Builds, encrypts and sends the message. 0 sent (waiting for ack or for the prekey bundle) / -1 finished (failed)
+// ======================= RS #469: multi-device / group fan-out =======================
+// 1:1: <participants> carries one <to jid><enc/></to> per device of the recipient AND of our own account (the own copies are wrapped in a
+// DeviceSentMessage so the phone shows the message we sent from RSale). Groups: pairwise SenderKeyDistributionMessage per device that has not
+// got ours yet + one <enc type="skmsg"/>. Device lists come from usync (cached 120 s per chat), group members from w:g2 metadata.
+func md_job_reset() {
+  st64le(MD_OK, 0); st64le(MD_BF, 0); st64le(MD_GOK, 0); st64le(MD_FALL, 0); st64le(MD_ANYPK, 0); st64le(MD_OWNUC, 0);
+  return 0;
+}
+
+func md_is_group(th) { return jid_is(sp_off(th), sp_len(th), X_GJ.off, X_GJ.len); }
+
+// 1 when the chat is LID addressed (a @lid chat, or a group in lid addressing mode)
+func md_lm(th, grp) {
+  if (grp != 0) { return ld64le(MD_ALM); }
+  if (jid_is(sp_off(th), sp_len(th), X_LIDS.off, X_LIDS.len)) { return 1; }
+  return 0;
+}
+
+// own bare jid (MD_OWN) and own device jid (MD_OWND) in the domain of the chat
+func md_own(lm) {
+  let u = ld64le(SUP_USER);
+  let sv = X_SWAJ.off;
+  let sn = X_SWAJ.len;
+  if (lm != 0 && ld64le(SUP_LID) > 0) { u = ld64le(SUP_LID); sv = X_LIDS.off; sn = X_LIDS.len; }
+  let p = ap_i(MD_OWN, u);
+  p = ap_cd(p, sv, sn);
+  st64le(MD_OWNL, p - MD_OWN);
+  let q = ap_i(MD_OWND, u);
+  let dv = ld64le(SUP_DEV);
+  if (dv > 0) { mem[q] = 58; q = ap_i(q + 1, dv); }
+  q = ap_cd(q, sv, sn);
+  st64le(MD_OWNDL, q - MD_OWND);
+  return 0;
+}
+
+// Adds device `id` of the user jid mem[uo..uo+un) to MD_DEV (our own current device and hosted id 99 are skipped).
+// 1 added / 0 skipped / -1 list full
+func md_dev_add(uo, un, id) {
+  if (id < 0 || id >= 99) { return 0; }
+  let at = 0;
+  let found = 0;
+  while (at < un) { if (mem[uo + at] == 64) { found = 1; break; } at += 1; }
+  if (found == 0 || at == 0 || un - at > 20) { return 0; }
+  let ul = 0;
+  while (ul < at) { let ch = mem[uo + ul]; if (ch == 58 || ch == 46) { break; } ul += 1; }
+  if (ul == 0 || ul > 24) { return 0; }
+  if (id == ld64le(SUP_DEV) && is_own_jid(uo, un) != 0) { return 0; }
+  let p = ap_mem(OB_NUMB, uo, ul);
+  if (id > 0) { mem[p] = 58; p = ap_i(p + 1, id); }
+  p = ap_mem(p, uo + at, un - at);
+  let jl = p - OB_NUMB;
+  let n = ld64le(MD_N);
+  let i = 0;
+  while (i < n) {
+    let ee = MD_DEV + i * 64;
+    if (ld64le(ee) == jl && ceq(ee + 16, OB_NUMB, jl) != 0) { return 0; }
+    i += 1;
+  }
+  if (n >= MD_MAX) { return 0 - 1; }
+  let e = MD_DEV + n * 64;
+  zero(e, 64);
+  st64le(e, jl);
+  cpy(e + 16, OB_NUMB, jl);
+  st64le(MD_N, n + 1);
+  return 1;
+}
+
+// <iq><usync><list><user jid><devices><device-list><device id/>...  -> MD_DEV. 0 / -1 malformed / -2 too many devices
+func md_parse_usync(n) {
+  let us = tp_child(n, U_USYNC.off, U_USYNC.len);
+  if (us < 0) { return 0 - 1; }
+  let lst = tp_child(us, T_LIST.off, T_LIST.len);
+  if (lst < 0) { return 0 - 1; }
+  st64le(MD_N, 0);
+  let c = tp_nchild(lst);
+  let q = tp_child0(lst);
+  let i = 0;
+  while (i < c) {
+    if (tp_is_tag(q, O_USER.off, O_USER.len)) {
+      let jv = tp_attr(q, O_JID.off, O_JID.len);
+      let dv = tp_child(q, U_DEVICES.off, U_DEVICES.len);
+      if (jv >= 0 && dv >= 0) {
+        let dl = tp_child(dv, U_DEVLIST.off, U_DEVLIST.len);
+        if (dl >= 0) {
+          let dc = tp_nchild(dl);
+          let dq = tp_child0(dl);
+          let j = 0;
+          while (j < dc) {
+            if (tp_is_tag(dq, U_DEVICE.off, U_DEVICE.len)) {
+              let iv = tp_attr(dq, T_ID.off, T_ID.len);
+              if (iv >= 0) {
+                let did = js_int(sp_off(iv), sp_len(iv));
+                if (did >= 0) {
+                  if (md_dev_add(sp_off(jv), sp_len(jv), did) < 0) { return 0 - 2; }
+                }
+              }
+            }
+            dq = tp_skip(dq);
+            j += 1;
+          }
+        }
+      }
+    }
+    q = tp_skip(q);
+    i += 1;
+  }
+  return 0;
+}
+
+// flags every entry: bit0 = one of our own devices (1:1 chats with somebody else only; they get the DeviceSentMessage copy)
+func md_flag_own(th, grp) {
+  let n = ld64le(MD_N);
+  let selfc = is_own_jid(sp_off(th), sp_len(th));
+  let i = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = 0;
+    if (grp == 0 && selfc == 0 && is_own_jid(e + 16, ld64le(e)) != 0) { f = 1; }
+    st64le(e + 8, f);
+    i += 1;
+  }
+  return 0;
+}
+
+// the device list of the job is known: the recipient must be in it (else the chat's own jid = device 0), then it is cached
+func md_list_done(th, grp) {
+  md_flag_own(th, grp);
+  if (grp == 0) {
+    let n = ld64le(MD_N);
+    let i = 0;
+    let other = 0;
+    while (i < n) {
+      if ((ld64le(MD_DEV + i * 64 + 8) & 1) == 0) { other += 1; }
+      i += 1;
+    }
+    if (other == 0) { md_dev_add(sp_off(th), sp_len(th), 0); md_flag_own(th, grp); }
+  }
+  st64le(MD_OK, 1);
+  if (sp_len(th) <= 120 && ld64le(MD_FALL) == 0) {
+    cpy(MD_CTH, sp_off(th), sp_len(th));
+    st64le(MD_CTL, sp_len(th));
+    st64le(MD_CEXP, now_ms() + 120000);
+  } else { st64le(MD_CEXP, 0); }
+  return 0;
+}
+
+// <iq><group addressing_mode><participant jid/>... -> MD_PAR. 0 / -1 malformed / -2 too many members / -3 empty
+func md_parse_group(n) {
+  let g = tp_child(n, U_GROUP.off, U_GROUP.len);
+  if (g < 0) { return 0 - 1; }
+  let am = tp_attr(g, U_ADDRM.off, U_ADDRM.len);
+  st64le(MD_ALM, 0);
+  if (am >= 0 && eq_mem_cd(sp_off(am), sp_len(am), U_LIDM.off, U_LIDM.len)) { st64le(MD_ALM, 1); }
+  let c = tp_nchild(g);
+  let q = tp_child0(g);
+  let i = 0;
+  let gn = 0;
+  while (i < c) {
+    if (tp_is_tag(q, X_PART.off, X_PART.len)) {
+      let jv = tp_attr(q, O_JID.off, O_JID.len);
+      if (jv >= 0 && sp_len(jv) > 0 && sp_len(jv) <= 56) {
+        if (gn >= MD_MAX) { return 0 - 2; }
+        let e = MD_PAR + gn * 64;
+        st64le(e, sp_len(jv));
+        cpy(e + 8, sp_off(jv), sp_len(jv));
+        gn += 1;
+      }
+    }
+    q = tp_skip(q);
+    i += 1;
+  }
+  if (gn == 0) { return 0 - 3; }
+  st64le(MD_GN, gn);
+  return 0;
+}
+
+// <iq id type="get" xmlns="w:g2" to=GROUP><query request="interactive"/></iq>. 0 waiting / -1 finished
+func md_send_gm(now, th) {
+  ob_newid(U_GM_ID.off, U_GM_ID.len);
+  let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
+  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_GET.off, T_GET.len));
+  p = tp_a_cc(p, sp_mk(T_XMLNS.off, T_XMLNS.len), sp_mk(U_G2.off, U_G2.len));
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), th);
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, U_QUERY.off, U_QUERY.len, (1 << 8) | 0);
+  p = tp_a_cc(p, sp_mk(U_REQUEST.off, U_REQUEST.len), sp_mk(U_INTER.off, U_INTER.len));
+  if (wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB)) < 0) { return ob_fail(0, OE_GMF.off, OE_GMF.len); }
+  st64le(OB_ST, 6);
+  st64le(OB_DL, now + 20000);
+  return 0;
+}
+
+// usync device query for the chat user + our own user (1:1) or for every group member. 0 waiting / -1 finished
+func md_send_us(now, th, grp) {
+  ob_newid(U_US_ID.off, U_US_ID.len);
+  let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
+  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_GET.off, T_GET.len));
+  p = tp_a_cc(p, sp_mk(T_XMLNS.off, T_XMLNS.len), sp_mk(U_USYNC.off, U_USYNC.len));
+  p = tp_a_cc(p, sp_mk(T_TO.off, T_TO.len), sp_mk(T_SWA.off, T_SWA.len));
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, U_USYNC.off, U_USYNC.len, (5 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(U_SID.off, U_SID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
+  p = tp_a_cc(p, sp_mk(U_MODE.off, U_MODE.len), sp_mk(U_QUERY.off, U_QUERY.len));
+  p = tp_a_cc(p, sp_mk(U_LAST.off, U_LAST.len), sp_mk(U_TRUE.off, U_TRUE.len));
+  p = tp_a_cc(p, sp_mk(U_INDEX.off, U_INDEX.len), sp_mk(X_ZERO.off, X_ZERO.len));
+  p = tp_a_cc(p, sp_mk(U_CONTEXT.off, U_CONTEXT.len), sp_mk(T_MESSAGE.off, T_MESSAGE.len));
+  p = tp_body_cnt(p, 2);
+  p = tp_node(p, U_QUERY.off, U_QUERY.len, 3);
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, U_DEVICES.off, U_DEVICES.len, (1 << 8) | 0);
+  p = tp_a_cc(p, sp_mk(O_V.off, O_V.len), sp_mk(O_V2.off, O_V2.len));
+  p = tp_node(p, T_LIST.off, T_LIST.len, 3);
+  if (grp != 0) {
+    let gn = ld64le(MD_GN);
+    p = tp_body_cnt(p, gn);
+    let i = 0;
+    while (i < gn) {
+      let e = MD_PAR + i * 64;
+      p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
+      p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), sp_mk(e + 8, ld64le(e)));
+      i += 1;
+    }
+  } else {
+    let ownn = 0;
+    if (ld64le(MD_OWNL) > 0 && is_own_jid(sp_off(th), sp_len(th)) == 0) { ownn = 1; }
+    p = tp_body_cnt(p, 1 + ownn);
+    p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
+    p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), th);
+    if (ownn != 0) {
+      p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
+      p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), sp_mk(MD_OWN, ld64le(MD_OWNL)));
+    }
+  }
+  if (wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB)) < 0) { return ob_fail(0, OE_USF.off, OE_USF.len); }
+  st64le(OB_ST, 5);
+  st64le(OB_DL, now + 20000);
+  return 0;
+}
+
+// entries that have neither a session, a bundle nor a failure mark
+func md_missing() {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let m = 0;
+  while (i < n) {
+    if ((ld64le(MD_DEV + i * 64 + 8) & 14) == 0) { m += 1; }
+    i += 1;
+  }
+  return m;
+}
+
+// ONE batch prekey request for every device without a session. 0 waiting / -1 finished
+func md_send_pk(now) {
+  ob_newid(O_PK_ID.off, O_PK_ID.len);
+  let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
+  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_GET.off, T_GET.len));
+  p = tp_a_cc(p, sp_mk(T_XMLNS.off, T_XMLNS.len), sp_mk(T_ENCRYPT.off, T_ENCRYPT.len));
+  p = tp_a_cc(p, sp_mk(T_TO.off, T_TO.len), sp_mk(T_SWA.off, T_SWA.len));
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, T_KEY.off, T_KEY.len, 3);
+  p = tp_body_cnt(p, md_missing());
+  let n = ld64le(MD_N);
+  let i = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    if ((ld64le(e + 8) & 14) == 0) {
+      p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
+      p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), sp_mk(e + 16, ld64le(e)));
+    }
+    i += 1;
+  }
+  st64le(MD_BF, 1);
+  if (wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB)) < 0) { return ob_fail(0, OE_PKF.off, OE_PKF.len); }
+  st64le(OB_ST, 2);
+  st64le(OB_DL, now + 20000);
+  return 0;
+}
+
+// one <user jid><registration/><identity/><skey>..</skey><key>..</key></user> -> OB_BNDL. 0 / -1
+func ob_parse_user(u) {
+  zero(OB_BNDL, 256);
+  if (tp_child(u, O_ERROR.off, O_ERROR.len) >= 0) { return 0 - 1; }
+  let rg = ob_leaf(u, T_REGISTRATION.off, T_REGISTRATION.len, 4);
+  let idn = ob_leaf(u, T_IDENTITY.off, T_IDENTITY.len, 32);
+  let sk = tp_child(u, T_SKEY.off, T_SKEY.len);
+  if (rg < 0 || idn < 0 || sk < 0) { return 0 - 1; }
+  let sid = ob_leaf(sk, T_ID.off, T_ID.len, 3);
+  let sv = ob_leaf(sk, T_VALUE.off, T_VALUE.len, 32);
+  let sg = ob_leaf(sk, T_SIGNATURE.off, T_SIGNATURE.len, 64);
+  if (sid < 0 || sv < 0 || sg < 0) { return 0 - 1; }
+  st32le(OB_BNDL, be_int(sp_off(rg), 4));
+  cpy(OB_BNDL + 16, sp_off(idn), 32);
+  st32le(OB_BNDL + 4, be_int(sp_off(sid), 3));
+  cpy(OB_BNDL + 48, sp_off(sv), 32);
+  cpy(OB_BNDL + 80, sp_off(sg), 64);
+  let ky = tp_child(u, T_KEY.off, T_KEY.len);
+  if (ky >= 0) {
+    let kid = ob_leaf(ky, T_ID.off, T_ID.len, 3);
+    let kv = ob_leaf(ky, T_VALUE.off, T_VALUE.len, 32);
+    if (kid >= 0 && kv >= 0) {
+      st32le(OB_BNDL + 8, be_int(sp_off(kid), 3));
+      cpy(OB_BNDL + 144, sp_off(kv), 32);
+      st32le(OB_BNDL + 12, 1);
+    }
+  }
+  return 0;
+}
+
+// <list><user jid>..bundle..</user>...</list> -> MD_BND slots (flag 4 = bundle, 8 = no usable bundle). 0 / -1 malformed
+func md_parse_bundles(n) {
+  let lst = tp_child(n, T_LIST.off, T_LIST.len);
+  if (lst < 0) { return 0 - 1; }
+  let c = tp_nchild(lst);
+  let q = tp_child0(lst);
+  let i = 0;
+  let cnt = ld64le(MD_N);
+  while (i < c) {
+    if (tp_is_tag(q, O_USER.off, O_USER.len)) {
+      let jv = tp_attr(q, O_JID.off, O_JID.len);
+      if (jv >= 0) {
+        let k = 0;
+        while (k < cnt) {
+          let e = MD_DEV + k * 64;
+          if (ld64le(e) == sp_len(jv) && ceq(e + 16, sp_off(jv), sp_len(jv)) != 0) {
+            let f = ld64le(e + 8);
+            if (ob_parse_user(q) >= 0) { cpy(MD_BND + k * 256, OB_BNDL, 256); st64le(e + 8, f | 4); }
+            else { st64le(e + 8, f | 8); }
+            break;
+          }
+          k += 1;
+        }
+      }
+    }
+    q = tp_skip(q);
+    i += 1;
+  }
+  zero(OB_BNDL, 256);
+  return 0;
+}
+
+// marks the devices that already have a session (flag 2). 0 / -1 (job failed)
+func md_sessions() {
+  if (sess_open() < 0) { return ob_fail(0, OE_SESS.off, OE_SESS.len); }
+  let n = ld64le(MD_N);
+  let i = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 10) == 0) {
+      let sl = wa_store::store_session_get(sp_mk(e + 16, ld64le(e)), M_SESS, M_SESS_CAP);
+      if (sl > 0) { st64le(e + 8, f | 2); zero(M_SESS, sl); }
+      else if (sl != 0 - 42) { wa_store::store_close(); return ob_fail(0, OE_SESSR.off, OE_SESSR.len); }
+    }
+    i += 1;
+  }
+  wa_store::store_close();
+  return 0;
+}
+
+// Plans the fan-out of the claimed job: group members (w:g2), device list (usync), sessions, prekey bundles.
+// 1 ready / 0 waiting for an IQ / -1 finished (failed)
+func md_plan(now, th) {
+  let grp = md_is_group(th);
+  md_own(md_lm(th, grp));
+  if (ld64le(MD_OK) == 0) {
+    if (now < ld64le(MD_CEXP) && sp_len(th) == ld64le(MD_CTL) && ceq(sp_off(th), MD_CTH, sp_len(th)) != 0) {
+      md_flag_own(th, grp);
+      st64le(MD_OK, 1);
+    } else if (grp != 0 && ld64le(MD_GOK) == 0) {
+      return md_send_gm(now, th);
+    } else if (ld64le(MD_FALL) != 0) {
+      if (grp != 0) { return ob_fail(0, OE_USF.off, OE_USF.len); }
+      st64le(MD_N, 0);
+      md_dev_add(sp_off(th), sp_len(th), 0);
+      md_list_done(th, grp);
+    } else {
+      return md_send_us(now, th, grp);
+    }
+  }
+  if (md_sessions() < 0) { return 0 - 1; }
+  if (md_missing() > 0 && ld64le(MD_BF) == 0) { return md_send_pk(now); }
+  return 1;
+}
+
+// ---- encrypt stage ----
+func sd_wipe() {
+  zero(OB_PAD, OB_BUF_CAP);
+  zero(OB_PB, OB_BUF_CAP);
+  zero(OB_PB2, OB_BUF_CAP);
+  zero(OB_ENC, OB_BUF_CAP);
+  zero(M_PRM, 352);
+  return 0;
+}
+
+func sd_abort(cls, d, n) {
+  wa_store::store_close();
+  sd_wipe();
+  return ob_fail(cls, d, n);
+}
+
+func sd_fail(code) {
+  if (code == 0 - 1) { return sd_abort(0, OE_SESSR.off, OE_SESSR.len); }
+  if (code == 0 - 2) { return sd_abort(0, OE_SESSW.off, OE_SESSW.len); }
+  if (code == 0 - 3) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
+  if (code == 0 - 5) { return sd_abort(1, OE_BIG.off, OE_BIG.len); }
+  return sd_abort(0, OE_ENC.off, OE_ENC.len);
+}
+
+// <enc v="2" type="msg|pkmsg|skmsg" [mediatype]> OB_ENC[0..cl) </enc>; typ 0 msg / 1 pkmsg / 2 skmsg; wm = carry the mediatype
+func sd_enc(p, typ, cl, wm) {
+  let kind = ld64le(OB_MKIND);
+  let na = 2;
+  if (wm != 0 && kind >= 1 && kind <= 4) { na = 3; }
+  p = tp_node(p, X_ENC.off, X_ENC.len, (na << 8) | 2);
+  p = tp_a_cc(p, sp_mk(O_V.off, O_V.len), sp_mk(O_V2.off, O_V2.len));
+  if (typ == 1) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_PKMSG.off, X_PKMSG.len)); }
+  else if (typ == 2) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_SKMSG.off, X_SKMSG.len)); }
+  else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_MSGT.off, X_MSGT.len)); }
+  if (na == 3) {
+    if (kind == 1) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_IMG.off, O_T_IMG.len)); }
+    else if (kind == 2) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_VID.off, O_T_VID.len)); }
+    else if (kind == 3) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_AUD.off, O_T_AUD.len)); }
+    else { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_DOC.off, O_T_DOC.len)); }
+  }
+  p = tp_body_b(p, OB_ENC, cl);
+  zero(OB_ENC, cl);
+  return p;
+}
+
+// Encrypts mem[src..src+sn) for the device entry ei (existing session or X3DH from its bundle, saved back) and appends
+// <to jid><enc/></to> (dir = 1: only the <enc/>, the legacy single-device layout). New p / -1 session read / -2 session write /
+// -3 bundle unusable / -4 encryption failed
+func sd_to(p, ei, src, pk) {
+  let sn = pk & 0xFFFFFFFF;
+  let wm = (pk >> 32) & 1;
+  let dir = (pk >> 33) & 1;
+  let e = MD_DEV + ei * 64;
+  let jsp = sp_mk(e + 16, ld64le(e));
+  let sl = wa_store::store_session_get(jsp, M_SESS, M_SESS_CAP);
+  if (sl == 0 - 42) {
+    if ((ld64le(e + 8) & 4) == 0) { return 0 - 3; }
+    cpy(OB_BNDL, MD_BND + ei * 256, 256);
+    sl = ob_session_new(jsp);
+    zero(OB_BNDL, 256);
+    if (sl == 0 - 2) { return 0 - 2; }
+    if (sl <= 0) { return 0 - 3; }
+  } else if (sl <= 0) { return 0 - 1; }
+  let er = wa_signal::sig_encrypt(sp_mk(M_SESS, sl), sp_mk(src, sn), sp_mk(M_SESS2, M_SESS_CAP), sp_mk(OB_ENC, OB_BUF_CAP));
+  if (er < 0) { zero(M_SESS, sl); return 0 - 4; }
+  let mt = er >> 32;
+  let cl = er & 0xFFFFFFFF;
+  let nl = wa_signal::sig_last_sess_len();
+  let pr = wa_store::store_session_put(jsp, sp_mk(M_SESS2, nl), now_s());
+  zero(M_SESS, sl);
+  zero(M_SESS2, nl);
+  if (pr < 0) { zero(OB_ENC, cl); return 0 - 2; }
+  let typ = 0;
+  if (mt == 3) { typ = 1; st64le(MD_ANYPK, 1); }
+  if (dir == 0) {
+    p = tp_node(p, T_TO.off, T_TO.len, (1 << 8) | 3);
+    p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), jsp);
+    p = tp_body_cnt(p, 1);
+  }
+  return sd_enc(p, typ, cl, wm);
+}
+
+// the sender-key distribution marker of device entry e under the group: 1 = it has NOT got our current SKDM yet
+func sd_unmarked(th, e) {
+  let jl = ld64le(e);
+  let k = MD_KEYB + 64;
+  mem[k] = 100;
+  mem[k + 1] = 58;
+  cpy(k + 2, e + 16, jl);
+  let sl = wa_store::store_sender_key_get(th, sp_mk(k, jl + 2), M_SESS, 512);
+  if (sl <= 0) { return 1; }
+  let same = 0;
+  if (sl == ld64le(MD_SKL) && ceq(M_SESS, MD_SKB, sl) != 0) { same = 1; }
+  zero(M_SESS, sl);
+  if (same != 0) { return 0; }
+  return 1;
+}
+
+// pass 1: flag 16 on every usable device that gets a <to> in this stanza. Returns their count, MD_OWNUC = own devices among them (1:1)
+func sd_need(th, grp) {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let np = 0;
+  let ow = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8) & 15;
+    if ((f & 8) == 0 && (f & 6) != 0) {
+      let need = 1;
+      if (grp != 0) { need = sd_unmarked(th, e); }
+      if (need != 0) {
+        f = f | 16;
+        np += 1;
+        if ((f & 1) != 0 && grp == 0) { ow += 1; }
+      }
+    }
+    st64le(e + 8, f);
+    i += 1;
+  }
+  st64le(MD_OWNUC, ow);
+  return np;
+}
+
+// our own sender key of the group (own device jid) + its SKDM (MD_SKB / MD_SKL): loaded or created. 0 / -1
+func gk_ensure(th) {
+  let kl = ld64le(MD_OWNDL);
+  cpy(MD_KEYB, MD_OWND, kl);
+  mem[MD_KEYB + kl] = 35;
+  let own = sp_mk(MD_OWND, kl);
+  let ks = sp_mk(MD_KEYB, kl + 1);
+  let sl = wa_store::store_sender_key_get(th, own, M_SESS, M_SESS_CAP);
+  let kd = wa_store::store_sender_key_get(th, ks, MD_SKB, 128);
+  if (sl > 0) { zero(M_SESS, sl); }
+  if (sl > 0 && kd > 0) { st64le(MD_SKL, kd); return 0; }
+  wa_crypto::rand(OB_NUMB, 4, 0, 0);
+  let chain = ld32le(OB_NUMB) & 0x7FFFFFFF;
+  let skl = wa_signal::sig_group_create(chain, 0, sp_mk(M_SESS2, 256), sp_mk(MD_SKB, 128));
+  if (skl <= 0) { return 0 - 1; }
+  let nl = wa_signal::sig_last_sess_len();
+  let r1 = wa_store::store_sender_key_put(th, own, sp_mk(M_SESS2, nl), now_s());
+  let r2 = wa_store::store_sender_key_put(th, ks, sp_mk(MD_SKB, skl), now_s());
+  zero(M_SESS2, nl);
+  if (r1 < 0 || r2 < 0) { return 0 - 1; }
+  st64le(MD_SKL, skl);
+  return 0;
+}
+
+// skmsg of the padded message OB_PAD[0..pl) into OB_ENC. Length / -1 key missing / -2 write / -4 encryption failed
+func sd_skmsg(th, pl) {
+  let own = sp_mk(MD_OWND, ld64le(MD_OWNDL));
+  let sl = wa_store::store_sender_key_get(th, own, M_SESS, M_SESS_CAP);
+  if (sl <= 0) { return 0 - 1; }
+  let cl = wa_signal::sig_group_encrypt(sp_mk(M_SESS, sl), sp_mk(OB_PAD, pl), sp_mk(M_SESS2, M_SESS_CAP), sp_mk(OB_ENC, OB_BUF_CAP));
+  zero(M_SESS, sl);
+  if (cl < 0) { return 0 - 4; }
+  let nl = wa_signal::sig_last_sess_len();
+  let pr = wa_store::store_sender_key_put(th, own, sp_mk(M_SESS2, nl), now_s());
+  zero(M_SESS2, nl);
+  if (pr < 0) { zero(OB_ENC, cl); return 0 - 2; }
+  return cl;
+}
+
+// padded Message{senderKeyDistributionMessage{groupId, axolotlSenderKeyDistributionMessage}} into OB_PB. Length / <= 0 error
+func sd_alt_skdm(th) {
+  wa_proto::pbw_init(OB_PW2, OB_ENC, OB_BUF_CAP, 0);
+  let r = wa_proto::pbw_bytes(OB_PW2, 1, sp_off(th), sp_len(th));
+  if (r >= 0) { r = wa_proto::pbw_bytes(OB_PW2, 2, MD_SKB, ld64le(MD_SKL)); }
+  let il = wa_proto::pbw_pos(OB_PW2) - OB_ENC;
+  wa_proto::pbw_init(OB_PW, OB_PB2, OB_BUF_CAP, 0);
+  if (r >= 0) { r = wa_proto::pbw_bytes(OB_PW, 2, OB_ENC, il); }
+  let ol = wa_proto::pbw_pos(OB_PW) - OB_PB2;
+  zero(OB_ENC, il);
+  if (r < 0) { zero(OB_PB2, ol); return 0 - 1; }
+  let al = wa_signal::sig_wa_pad(sp_mk(OB_PB2, ol), OB_PB, OB_BUF_CAP, 0);
+  zero(OB_PB2, ol);
+  return al;
+}
+
+// padded Message{deviceSentMessage{destinationJid, message = OB_PB[0..pbl)}} into OB_PB (the plain message is consumed). Length / <= 0 error
+func sd_alt_dsm(th, pbl) {
+  wa_proto::pbw_init(OB_PW2, OB_ENC, OB_BUF_CAP, 0);
+  let r = wa_proto::pbw_bytes(OB_PW2, 1, sp_off(th), sp_len(th));
+  if (r >= 0) { r = wa_proto::pbw_bytes(OB_PW2, 2, OB_PB, pbl); }
+  let il = wa_proto::pbw_pos(OB_PW2) - OB_ENC;
+  wa_proto::pbw_init(OB_PW, OB_PB2, OB_BUF_CAP, 0);
+  if (r >= 0) { r = wa_proto::pbw_bytes(OB_PW, 31, OB_ENC, il); }
+  let ol = wa_proto::pbw_pos(OB_PW) - OB_PB2;
+  zero(OB_ENC, il);
+  if (r < 0) { zero(OB_PB2, ol); return 0 - 1; }
+  let al = wa_signal::sig_wa_pad(sp_mk(OB_PB2, ol), OB_PB, OB_BUF_CAP, 0);
+  zero(OB_PB2, ol);
+  return al;
+}
+
+// pass 2: one <to> per flagged device (MD_WR written). New p / negative sd_to code
+func sd_parts(p, dir, pl, al) {
+  let grp = md_is_group(ld64le(OB_THREAD));
+  st64le(MD_WR, 0);
+  let n = ld64le(MD_N);
+  let i = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 16) != 0) {
+      let src = OB_PAD;
+      let sn = pl;
+      let wm = 1;
+      if (grp != 0) { src = OB_PB; sn = al; wm = 0; }
+      else if ((f & 1) != 0) { src = OB_PB; sn = al; }
+      let q = sd_to(p, i, src, sn | (wm << 32) | (dir << 33));
+      if (q >= 0) { p = q; st64le(MD_WR, ld64le(MD_WR) + 1); }
+      else if (q != 0 - 3 || dir != 0) { return q; }
+      if (p - L_WB > 0xF000) { return 0 - 5; }
+    }
+    i += 1;
+  }
+  return p;
+}
+
+// remembers (after a successful send) which devices got our SKDM
+func sd_mark(th) {
+  if (sess_open() < 0) { return 0; }
+  let n = ld64le(MD_N);
+  let i = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    if ((ld64le(e + 8) & 16) != 0) {
+      let jl = ld64le(e);
+      let k = MD_KEYB + 64;
+      mem[k] = 100;
+      mem[k + 1] = 58;
+      cpy(k + 2, e + 16, jl);
+      wa_store::store_sender_key_put(th, sp_mk(k, jl + 2), sp_mk(MD_SKB, ld64le(MD_SKL)), now_s());
+    }
+    i += 1;
+  }
+  wa_store::store_close();
+  return 0;
+}
+
+// Builds, encrypts and sends the message. 0 sent (waiting for ack or for an IQ) / -1 finished (failed)
 func ob_send(now) {
   let kind = ld64le(OB_MKIND);
   let th = ld64le(OB_THREAD);
   if (kind != 0 && kind != 9) { ob_prep(); }
+  let mp = md_plan(now, th);
+  if (mp <= 0) { return mp; }
+  let grp = md_is_group(th);
   let br = ob_build();
   if (br == 0 - 2) { return ob_fail(1, OE_LONG.off, OE_LONG.len); }
   if (br == 0 - 3) { return ob_fail(1, OE_EMPTY.off, OE_EMPTY.len); }
   if (br < 0) { return ob_fail(1, OE_BUILD.off, OE_BUILD.len); }
   let pbl = ld64le(OB_PBLEN);
   let pl = wa_signal::sig_wa_pad(sp_mk(OB_PB, pbl), OB_PAD, OB_BUF_CAP, 0);
-  zero(OB_PB, pbl);
-  if (pl <= 0) { return ob_fail(0, OE_PAD.off, OE_PAD.len); }
-  if (sess_open() < 0) { ob_wipe(pl, 0); return ob_fail(0, OE_SESS.off, OE_SESS.len); }
-  let sl = wa_store::store_session_get(th, M_SESS, M_SESS_CAP);
-  if (sl == 0 - 42) {
-    if (ld64le(OB_BOK) == 0) {
-      wa_store::store_close();
-      ob_wipe(pl, 0);
-      return ob_send_pk(now);
-    }
-    sl = ob_session_new(th);
-    if (sl == 0 - 2) { wa_store::store_close(); ob_wipe(pl, 0); return ob_fail(0, OE_SESSW.off, OE_SESSW.len); }
-    if (sl <= 0) { wa_store::store_close(); ob_wipe(pl, 0); return ob_fail(2, OE_BNDL.off, OE_BNDL.len); }
-  } else if (sl <= 0) {
-    wa_store::store_close();
-    ob_wipe(pl, 0);
-    return ob_fail(0, OE_SESSR.off, OE_SESSR.len);
+  if (pl <= 0) { zero(OB_PB, pbl); return ob_fail(0, OE_PAD.off, OE_PAD.len); }
+  if (sess_open() < 0) { sd_wipe(); return ob_fail(0, OE_SESS.off, OE_SESS.len); }
+  if (grp != 0) {
+    if (gk_ensure(th) < 0) { return sd_abort(0, OE_SESSW.off, OE_SESSW.len); }
   }
-  let er = wa_signal::sig_encrypt(sp_mk(M_SESS, sl), sp_mk(OB_PAD, pl), sp_mk(M_SESS2, M_SESS_CAP), sp_mk(OB_ENC, OB_BUF_CAP));
-  if (er < 0) { wa_store::store_close(); ob_wipe(pl, sl); return ob_fail(0, OE_ENC.off, OE_ENC.len); }
-  let mt = er >> 32;
-  let cl = er & 0xFFFFFFFF;
-  let nl = wa_signal::sig_last_sess_len();
-  let pr = wa_store::store_session_put(th, sp_mk(M_SESS2, nl), now_s());
-  wa_store::store_close();
-  ob_wipe(pl, sl);
-  zero(M_SESS2, nl);
-  if (pr < 0) { zero(OB_ENC, cl); return ob_fail(0, OE_SESSW.off, OE_SESSW.len); }
+  let np = sd_need(th, grp);
+  let want = 0;
+  if (grp != 0 && np > 0) { want = 1; }
+  if (grp == 0 && ld64le(MD_OWNUC) > 0) { want = 1; }
+  let al = 0;
+  if (want != 0) {
+    if (grp != 0) { al = sd_alt_skdm(th); } else { al = sd_alt_dsm(th, pbl); }
+    if (al <= 0) { return sd_abort(0, OE_PAD.off, OE_PAD.len); }
+  }
+  if (pbl > al) { zero(OB_PB + al, pbl - al); }
+  if (grp == 0 && np == 0) { return sd_abort(2, OE_PKE.off, OE_PKE.len); }
+  st64le(MD_ANYPK, 0);
+  let dir = 0;
+  if (grp == 0 && np == 1 && ld64le(MD_OWNUC) == 0) { dir = 1; }
   ob_pmid_new();
-  let p = tp_node(L_WB, T_MESSAGE.off, T_MESSAGE.len, (3 << 8) | 3);
+  let na = 3;
+  if (grp != 0 && ld64le(MD_ALM) != 0) { na = 4; }
+  let p = tp_node(L_WB, T_MESSAGE.off, T_MESSAGE.len, (na << 8) | 3);
   p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_PMID, 24));
   p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), th);
   if (kind == 0) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_TXT.off, O_T_TXT.len)); }
   else if (kind == 9) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_REACT.off, O_T_REACT.len)); }
   else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_MEDIA.off, O_MEDIA.len)); }
-  p = tp_body_cnt(p, 1);
-  let na = 2;
-  if (kind != 0 && kind != 9) { na = 3; }
-  p = tp_node(p, X_ENC.off, X_ENC.len, (na << 8) | 2);
-  p = tp_a_cc(p, sp_mk(O_V.off, O_V.len), sp_mk(O_V2.off, O_V2.len));
-  if (mt == 3) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_PKMSG.off, X_PKMSG.len)); }
-  else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_MSGT.off, X_MSGT.len)); }
-  if (kind == 1) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_IMG.off, O_T_IMG.len)); }
-  else if (kind == 2) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_VID.off, O_T_VID.len)); }
-  else if (kind == 3) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_AUD.off, O_T_AUD.len)); }
-  else if (kind == 4) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_DOC.off, O_T_DOC.len)); }
-  p = tp_body_b(p, OB_ENC, cl);
+  if (na == 4) { p = tp_a_cc(p, sp_mk(U_ADDRM.off, U_ADDRM.len), sp_mk(U_LIDM.off, U_LIDM.len)); }
+  let cntp = p;
+  p = tp_body_cnt(p, 0);
+  let nch = 0;
+  if (dir != 0) {
+    p = sd_parts(p, 1, pl, al);
+    if (p < 0) { return sd_fail(p); }
+    nch += 1;
+  } else if (np > 0) {
+    p = tp_node(p, U_PARTS.off, U_PARTS.len, 3);
+    let pcnt = p;
+    p = tp_body_cnt(p, 0);
+    p = sd_parts(p, 0, pl, al);
+    if (p < 0) { return sd_fail(p); }
+    let wr = ld64le(MD_WR);
+    if (wr == 0 && grp == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
+    st32be(pcnt, wr);
+    nch += 1;
+  }
+  if (grp != 0) {
+    let cl = sd_skmsg(th, pl);
+    if (cl < 0) { return sd_fail(cl); }
+    p = sd_enc(p, 2, cl, 1);
+    nch += 1;
+  }
+  if (ld64le(MD_ANYPK) != 0) {
+    let dil = sup_device_identity(OB_PB2, OB_BUF_CAP);
+    if (dil > 0) {
+      p = tp_node(p, X_DEVID.off, X_DEVID.len, 2);
+      p = tp_body_b(p, OB_PB2, dil);
+      zero(OB_PB2, dil);
+      nch += 1;
+    }
+  }
+  if (p - L_WB > 0xF800) { return sd_abort(1, OE_BIG.off, OE_BIG.len); }
+  st32be(cntp, nch);
+  wa_store::store_close();
   let sr = wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
-  zero(OB_ENC, cl);
+  zero(OB_PAD, pl);
+  zero(OB_PB, pbl > al ? pbl : al);
   if (sr < 0) { return ob_fail(0, OE_SEND.off, OE_SEND.len); }
+  if (grp != 0) { sd_mark(th); }
   st64le(OB_ST, 3);
   st64le(OB_DL, now + 30000);
   return 0;
@@ -1374,7 +1996,7 @@ func ob_send(now) {
 func ob_run(now) {
   let th = ld64le(OB_THREAD);
   if (th == 0 || sp_len(th) == 0) { return ob_fail(1, OE_NOTHREAD.off, OE_NOTHREAD.len); }
-  if (jid_is(sp_off(th), sp_len(th), X_GJ.off, X_GJ.len) || jid_is(sp_off(th), sp_len(th), X_BC.off, X_BC.len) || jid_is(sp_off(th), sp_len(th), X_NL.off, X_NL.len)) {
+  if (jid_is(sp_off(th), sp_len(th), X_BC.off, X_BC.len) || jid_is(sp_off(th), sp_len(th), X_NL.off, X_NL.len)) {
     return ob_fail(1, OE_UNSUP.off, OE_UNSUP.len);
   }
   let kind = ld64le(OB_MKIND);
@@ -1390,24 +2012,40 @@ func ob_run(now) {
 }
 
 // ======================= stanza handlers =======================
-// <iq> answer for the media_conn / prekey request in flight
+// <iq> answer for the media_conn / prekey / usync / group metadata request in flight
 func ob_on_iq(n) {
   if (av_on_iq(n) != 0) { return 0; }
   let st = ld64le(OB_ST);
-  if (st != 1 && st != 2) { return 0; }
+  if (st != 1 && st != 2 && st != 5 && st != 6) { return 0; }
   let iv = tp_attr(n, T_ID.off, T_ID.len);
   if (iv < 0) { return 0; }
   let il = ld64le(OB_IQL);
   if (sp_len(iv) != il || ceq(sp_off(iv), OB_IQID, il) == 0) { return 0; }
+  let th = ld64le(OB_THREAD);
   let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), O_ERROR.off, O_ERROR.len)) {
-    if (st == 2) { ob_fail(2, OE_PKE.off, OE_PKE.len); } else { ob_fail(0, OE_MCF.off, OE_MCF.len); }
+    if (st == 1) { ob_fail(0, OE_MCF.off, OE_MCF.len); return 0; }
+    if (st == 6) { ob_fail(0, OE_GMF.off, OE_GMF.len); return 0; }
+    // prekey batch refused / usync refused: the job goes on (usync: single device of the chat; prekeys: devices without a bundle are skipped)
+    if (st == 5) { st64le(MD_FALL, 1); }
+    st64le(OB_ST, 4);
     return 0;
   }
   if (st == 1) {
     if (ob_parse_mc(n) < 0) { ob_fail(0, OE_MCI.off, OE_MCI.len); return 0; }
+  } else if (st == 2) {
+    md_parse_bundles(n);
+  } else if (st == 5) {
+    let ur = md_parse_usync(n);
+    if (ur == 0 - 2) { ob_fail(1, OE_MANY.off, OE_MANY.len); return 0; }
+    if (ur < 0) { st64le(MD_FALL, 1); }
+    else { md_list_done(th, md_is_group(th)); }
   } else {
-    if (ob_parse_bundle(n) < 0) { ob_fail(2, OE_PKE.off, OE_PKE.len); return 0; }
+    let gr = md_parse_group(n);
+    if (gr == 0 - 2) { ob_fail(1, OE_MANY.off, OE_MANY.len); return 0; }
+    if (gr == 0 - 3) { ob_fail(1, OE_GEMPTY.off, OE_GEMPTY.len); return 0; }
+    if (gr < 0) { ob_fail(0, OE_GMF.off, OE_GMF.len); return 0; }
+    st64le(MD_GOK, 1);
   }
   st64le(OB_ST, 4);
   return 0;
@@ -1442,6 +2080,7 @@ func ob_on_ack(n) {
 func ob_conn_lost(hard) {
   av_reset();
   st64le(OB_MCEXP, 0);
+  st64le(MD_CEXP, 0);
   let st = ld64le(OB_ST);
   if (st == 0) { return 0; }
   if (st == 3) { ob_fail(3, OE_LOSTA.off, OE_LOSTA.len); }
@@ -1513,11 +2152,13 @@ func ob_tick(now) {
     st64le(OB_BOK, 0);
     st64le(OB_PBLEN, 0);
     st64le(OB_DPATH, 0);
+    md_job_reset();
     return ob_run(now);
   }
   if (st == 4) { return ob_run(now); }
   if (now > ld64le(OB_DL)) {
     if (st == 3) { ob_fail(3, OE_TMOA.off, OE_TMOA.len); }
+    else if (st == 5) { st64le(MD_FALL, 1); st64le(OB_ST, 4); }
     else { ob_fail(0, OE_TMO.off, OE_TMO.len); }
   }
   return 0;

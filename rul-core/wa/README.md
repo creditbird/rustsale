@@ -38,4 +38,11 @@ Regenerate generated modules with `./regen.sh` (needs `bun`); `vendor/` is never
 - `RUSTSALE_WA_CLIENT_REV` is honoured only in `1000000000..4294967295`; anything else (`999`, `99999999999`, `12ab`) falls back to the built-in revision. Test: `tests/wa_client_rev_rs467.test.ts`.
 - The connect error `-62` (DNS) is only produced by a real DNS failure (the test env host must be loopback), so it has no deterministic test.
 - App: the worker's English login/send errors (`pairing was rejected`, `message rejected by server`, `logged_out`, …) are shown in Vietnamese (`app/stores/channelAccountStatus.ts`, `localizeSendError` in the failed-message tooltip). Test: `app/MolIssue467WhatsAppErrors.test.ts`.
-- Known limits (unchanged, documented in `wl/wa_outbox.wl`): sending is 1:1 to a single device (no usync / multi-device fan-out, no own-phone copy, no group/SenderKey send).
+- Known limits at that time: sending was 1:1 to a single device. Fixed in RS #469 below.
+
+## RS #469 — multi-device and group send, prekey top-up, retry keys
+- **Multi-device 1:1**: a send first asks `usync` (device list) for the contact and the account owner's own user, fetches the missing prekey bundles in ONE batch IQ, then sends `<participants><to jid><enc/></to>...` with a `<device-identity>` on any `pkmsg`. The owner's other devices (the phone) get a `DeviceSentMessage` copy, so the sent message shows on the phone. A contact with one device and no other own device still uses the old direct `<enc>`.
+- **Group send** (`@g.us`): group metadata (`w:g2`) gives the members (and `addressing_mode`), usync their devices. The worker creates its SenderKey once per group, sends the SKDM pairwise (`pkmsg`/`msg` in `<participants>`) to each device that has not got it yet, and the message itself as `<enc type="skmsg">`. A new device is added to the fan-out automatically.
+- **Prekey top-up**: an `encrypt` notification with `<count value>` below 30 uploads a fresh batch of 30 one-time prekeys (not only once at login).
+- **N2 retry receipt**: `<retry count>` grows per message id (max 5); from the 2nd retry it carries `<keys>` (type, identity, key, skey, device-identity).
+- Limits: <= 128 devices / group members per send, stanza <= ~60 KB (a long text to very many devices fails with a clear error), device list cache 120 s, usync error/timeout falls back to the chat's own device, no retry-receipt handling for `skmsg`, broadcast and newsletter sending are not supported.
