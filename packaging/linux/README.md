@@ -1,6 +1,6 @@
 # RSale (`rustsale-v4`) Linux Packages (GTK 4 / NSH `v0.10.1`)
 
-The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **12 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-31`).
+The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **12 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-32`).
 The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (`DT_NEEDED`), so a missing
 library stops the binary before it starts. WebKitGTK 6.0 is lazy-loaded via `dlopen` on demand (never `DT_NEEDED`). The
 packages here declare those dependencies, which the plain nsh `.tar.gz` does not.
