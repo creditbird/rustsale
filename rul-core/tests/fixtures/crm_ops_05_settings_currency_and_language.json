@@ -41,8 +41,8 @@
       "exchange_rate": 25400.0
     },
     "defaultLanguage": "vi",
-    "invalidCurrencyError": "Invalid currency 'JPY': RustSale CRM currently only supports 'VND' and 'USD'",
-    "invalidLanguageError": "Invalid language 'fr': RustSale CRM supports 'vi' and 'en'",
+    "invalidCurrencyError": "Invalid currency 'JPY': RSale CRM currently only supports 'VND' and 'USD'",
+    "invalidLanguageError": "Invalid language 'fr': RSale CRM supports 'vi' and 'en'",
     "negativeRateError": "Exchange rate must be a positive number",
     "readbackCurrency": {
       "base_currency": "USD",

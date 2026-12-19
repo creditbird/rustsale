@@ -11,7 +11,7 @@
     "missingId": 99999
   },
   "expected": {
-    "invalidCurrencyError": "Invalid currency 'BTC': RustSale CRM currently only supports 'VND' and 'USD'",
+    "invalidCurrencyError": "Invalid currency 'BTC': RSale CRM currently only supports 'VND' and 'USD'",
     "missingLeadError": "lead 99999 not found"
   }
 }

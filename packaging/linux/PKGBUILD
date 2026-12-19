@@ -1,4 +1,4 @@
-# Maintainer: RustSale Packagers <packaging@rustsale.invalid>
+# Maintainer: RSale Packagers <packaging@rustsale.invalid>
 # Repackages the output of `nsh package --target linux` (build it first; see README.md).
 # Put the tarball made by `packaging/linux/build-tarball.sh` next to this file, then run `makepkg`.
 pkgname=rustsale-v4

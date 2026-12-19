@@ -2,7 +2,7 @@
 set -e
 
 # ==============================================================================
-# RustSale CRM - Universal Linux One-Line Installer
+# RSale - Universal Linux One-Line Installer
 # ==============================================================================
 # Usage:
 #   curl -fsSL https://rustsale.trantrongtri.com/install-linux.sh | bash
@@ -63,7 +63,7 @@ echo -e "${GREEN}✅ Tìm thấy phiên bản:${RESET} ${BOLD}v${VERSION}${RESET
 DEB_URL="${BASE_URL}/v${VERSION}/RustSale%20CRM_${VERSION}_amd64.deb"
 DEB_FILE="${TMP_DIR}/rustsale.deb"
 
-echo -e "${CYAN}📥 Đang tải RustSale CRM v${VERSION} (~50MB)...${RESET}"
+echo -e "${CYAN}📥 Đang tải RSale v${VERSION} (~50MB)...${RESET}"
 if ! curl -# -fSL "$DEB_URL" -o "$DEB_FILE"; then
   # Fallback to dot naming if needed
   DEB_URL="${BASE_URL}/v${VERSION}/RustSale.CRM_${VERSION}_amd64.deb"
@@ -162,6 +162,6 @@ echo -e "${GREEN}${BOLD}🎉 CÀI ĐẶT RUSTSALE CRM v${VERSION} THÀNH CÔNG!$
 echo -e "${GREEN}${BOLD}======================================================${RESET}"
 echo -e "📂 Thư mục cài đặt:  ${CYAN}$INSTALL_PREFIX/bin/rustsale-crm${RESET}"
 echo -e "🚀 Cách khởi chạy:"
-echo -e "   1. Nhấp vào icon ${BOLD}RustSale CRM${RESET} trong Menu ứng dụng (Application Launcher)."
+echo -e "   1. Nhấp vào icon ${BOLD}RSale${RESET} trong Menu ứng dụng (Application Launcher)."
 echo -e "   2. Hoặc mở Terminal gõ lệnh: ${CYAN}${BOLD}rustsale${RESET}"
 echo -e "${GREEN}${BOLD}======================================================${RESET}\n"

@@ -57,12 +57,12 @@
         "ok": true
       },
       {
-        "error": "Invalid currency 'EUR': RustSale CRM currently only supports 'VND' and 'USD'",
+        "error": "Invalid currency 'EUR': RSale CRM currently only supports 'VND' and 'USD'",
         "input": "EUR",
         "ok": false
       },
       {
-        "error": "Invalid currency 'đồng': RustSale CRM currently only supports 'VND' and 'USD'",
+        "error": "Invalid currency 'đồng': RSale CRM currently only supports 'VND' and 'USD'",
         "input": "đồng",
         "ok": false
       }
