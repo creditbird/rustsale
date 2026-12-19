@@ -256,6 +256,16 @@ func sup_upl_failed() {
   return 0;
 }
 
+// RS #465: frames that decrypted but could not be unpacked/decoded (bigger than the decode window) are dropped by wa_ws with the link kept.
+// Logged here; an answer to the group-list query in flight is accounted to that query (GS-E413).
+func sup_drops(now) {
+  let d = wa_ws::ws_drop_take();
+  if (d <= 0) { return 0; }
+  dl_frame_drop(wa_ws::ws_drop_err(), wa_ws::ws_drop_len(), d);
+  gs_dropped(now);
+  return 0;
+}
+
 // Brings the supervisor online for the loaded account (keys must be loaded). 1 online / 0 backoff.
 func sup_go_online(now) {
   wa_ws::ws_disconnect();
@@ -321,6 +331,7 @@ func sup_tick(now) {
   }
   let n = wa_ws::ws_poll_step(5, L_WA, 65536);
   let ev = wa_ws::ws_last_event();
+  sup_drops(now);
   if (n < 0) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
   if (n == 0) {
     if (ev == 6) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }

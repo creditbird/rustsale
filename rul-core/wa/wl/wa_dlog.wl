@@ -94,6 +94,17 @@ data DL_E_HSERR str "hs_err";
 data DL_E_HSDONE str "hs_done";
 data DL_E_HB str "hb";
 data DL_E_START str "log_start";
+data DL_E_GSL str "gs_list";
+data DL_E_GSE str "gs_err";
+data DL_K_GSC str " code=GS-E";
+data DL_K_FULL str " full=";
+data DL_V_GSE str "Không lấy được danh sách nhóm WhatsApp (RS #465), sẽ thử lại sau";
+data DL_V_GS413 str "Danh sách nhóm WhatsApp trả về quá lớn so với bộ đệm nhận (RS #465), đã bỏ gói đó và vẫn giữ kết nối";
+data DL_E_FDROP str "frame_drop";
+data DL_K_WSC str " code=WS-E413";
+data DL_K_ERR str " err=";
+data DL_K_LEN str " len=";
+data DL_V_FDROP str "Bỏ một gói tin WhatsApp quá lớn hoặc không giải mã được (RS #465), vẫn giữ kết nối";
 data DL_W_PN str "pn";
 data DL_W_LID str "lid";
 data DL_W_G str "g";
@@ -359,6 +370,35 @@ func dl_hs_done(ty, conv, msgs, skip) {
   p = dl_n(p, DL_K_CONV.off, DL_K_CONV.len, conv);
   p = dl_n(p, DL_K_MSGS.off, DL_K_MSGS.len, msgs);
   p = dl_n(p, DL_K_SKIP.off, DL_K_SKIP.len, skip);
+  return dl_emit(p);
+}
+// RS #465: group list sync. ok=1 n=<groups stored> full=<0|1>
+func dl_gs_list(n, full) {
+  let p = dl_beg(DL_E_GSL.off, DL_E_GSL.len);
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, 1);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
+  p = dl_n(p, DL_K_FULL.off, DL_K_FULL.len, full);
+  return dl_emit(p);
+}
+// code = HTTP-like error code of the IQ (406, 429, 500 ...), 503 = link lost / no answer, 0 = unusable answer
+func dl_gs_err(code, full) {
+  let p = dl_beg(DL_E_GSE.off, DL_E_GSE.len);
+  p = dl_n(p, DL_K_GSC.off, DL_K_GSC.len, code);
+  p = dl_n(p, DL_K_FULL.off, DL_K_FULL.len, full);
+  p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
+  if (code == 413) { p = ap_cd(p, DL_V_GS413.off, DL_V_GS413.len); }
+  else { p = ap_cd(p, DL_V_GSE.off, DL_V_GSE.len); }
+  return dl_emit(p);
+}
+// RS #465: a frame was dropped with the link kept. err = wa_ws error (-7 too big, zlib/binary decode errors), len = Noise payload bytes, n = frames
+func dl_frame_drop(err, plen, n) {
+  let p = dl_beg(DL_E_FDROP.off, DL_E_FDROP.len);
+  p = ap_cd(p, DL_K_WSC.off, DL_K_WSC.len);
+  p = dl_n(p, DL_K_ERR.off, DL_K_ERR.len, 0 - err);
+  p = dl_n(p, DL_K_LEN.off, DL_K_LEN.len, plen);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
+  p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
+  p = ap_cd(p, DL_V_FDROP.off, DL_V_FDROP.len);
   return dl_emit(p);
 }
 // periodic counters line (monotonic now in ms): first call only arms the timer

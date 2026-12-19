@@ -445,6 +445,9 @@ func hs_conv(cs) {
   }
   if (failed != 0) { wa_db_bridge::db_hist_abort(); }
   else { wa_db_bridge::db_hist_commit(); }
+  // RS #465: a GROUP with a name but no storable message (empty / only unsupported kinds) is still a group of the phone: store it by name
+  // (record kind 6) so it is listed. Direct chats without messages are not created (no name source, would only add clutter).
+  if (failed == 0 && wrote == 0 && isg != 0 && title != 0) { gs_put_group(jo, jl, title); wa_db_bridge::db_close(); }
   if (wrote > 0) {
     st64le(HS_NCONV, ld64le(HS_NCONV) + 1);
     st64le(HS_NMSG, ld64le(HS_NMSG) + wrote);

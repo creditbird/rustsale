@@ -1927,6 +1927,18 @@ export class MockWaEdgeServer {
   /** RS #469: jids left out of prekey fetch answers (device absent from the <list>) */
   readonly skipBundleFor = new Set<string>();
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
+  /** RS #465: groups the account is in, answered to `<iq xmlns="w:g2" to="g.us"><participating/></iq>` (jid, subject, optional participants). */
+  readonly participatingGroups: Array<{ jid: string; subject: string; participants?: string[] }> = [];
+  /** RS #465: every `participating` IQ received (which optional children the worker asked for). */
+  readonly participatingRequests: Array<{ iqId: string; to: string; participants: boolean; description: boolean; atMs: number }> = [];
+  /** RS #465: how the edge answers `participating`: "ok" (default) | "error" (406) | "ignore" (no answer) | "drop" (close the socket, like an oversize frame). */
+  participatingReply: "ok" | "error" | "ignore" | "drop" = "ok";
+  /** RS #465: send the `participating` answer zlib-compressed (flag 0x02, like the edge does for big IQ results). */
+  participatingCompress = false;
+  /** RS #465: add the per-group fields whatsapp-rust 0.7.0 returns (s_o, addressing_mode, member_add_mode, membership_approval_mode/group_join, member_link_mode, description body). */
+  participatingRich = false;
+  /** RS #465: size of every `participating` answer put on the wire (Noise payload bytes after compression, before the 3-byte frame length). */
+  readonly participatingSent: Array<{ groups: number; wireBytes: number; rawBytes: number; compressed: boolean }> = [];
   readonly profilePicRequests: RecordedProfilePicRequest[] = [];
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
@@ -2293,6 +2305,76 @@ export class MockWaEdgeServer {
             return;
           }
           if (n.tag === "iq" && n.attrs.xmlns === "w:g2" && n.attrs.type === "get" && activeConn && instanceRef) {
+            const pk = Array.isArray(n.content) ? n.content.find((x) => x.tag === "participating") : undefined;
+            if (pk) {
+              const pkids = Array.isArray(pk.content) ? pk.content : [];
+              const iqId = n.attrs.id ?? "gp";
+              instanceRef.participatingRequests.push({
+                iqId,
+                to: n.attrs.to ?? "",
+                participants: pkids.some((x) => x.tag === "participants"),
+                description: pkids.some((x) => x.tag === "description"),
+                atMs: Date.now(),
+              });
+              const mode = instanceRef.participatingReply;
+              if (mode === "error") {
+                activeConn.sendNode({
+                  tag: "iq",
+                  attrs: { id: iqId, from: "g.us", type: "error" },
+                  content: [{ tag: "error", attrs: { code: "406", text: "not-acceptable" } }],
+                });
+              } else if (mode === "drop") {
+                activeConn.sendStreamError(503);
+              } else if (mode === "ok") {
+                const wantParts = pkids.some((x) => x.tag === "participants");
+                const rich = instanceRef.participatingRich;
+                const resNode: WaNode = {
+                  tag: "iq",
+                  attrs: { id: iqId, from: "g.us", type: "result" },
+                  content: [
+                    {
+                      tag: "groups",
+                      attrs: {},
+                      content: instanceRef.participatingGroups.map((g, gi) => {
+                        const kids: WaNode[] = [];
+                        if (wantParts) for (const pj of g.participants ?? []) kids.push({ tag: "participant", attrs: { jid: pj } });
+                        if (rich) {
+                          kids.push({ tag: "membership_approval_mode", attrs: {}, content: [{ tag: "group_join", attrs: { state: "off" } }] });
+                          kids.push({ tag: "member_add_mode", attrs: {}, content: "all_member_add" });
+                          kids.push({ tag: "member_link_mode", attrs: {}, content: "admin_link" });
+                          kids.push({
+                            tag: "description",
+                            attrs: { id: `D${gi}A1B2C3D4E5F60718`, participant: "84901234577@s.whatsapp.net", t: "1700000001" },
+                            content: [{ tag: "body", attrs: {}, content: `Mo ta nhom ${gi}: ban hang si le, chot don trong ngay, khong spam, khong quang cao ngoai le, lien he quan tri vien khi can ho tro. Moi thanh vien tu gioi thieu truoc khi dang bai, tuan thu noi quy cua nhom.` }],
+                          });
+                        }
+                        return {
+                          tag: "group",
+                          attrs: rich
+                            ? {
+                                id: g.jid.replace(/@g\.us$/, ""),
+                                subject: g.subject,
+                                s_o: "84901234577@s.whatsapp.net",
+                                s_t: "1700000000",
+                                creation: "1700000000",
+                                creator: "84901234577@s.whatsapp.net",
+                                addressing_mode: "pn",
+                                size: "256",
+                              }
+                            : { id: g.jid.replace(/@g\.us$/, ""), subject: g.subject, s_t: "1700000000", creation: "1700000000", creator: "84901234577@s.whatsapp.net" },
+                          content: kids.length > 0 ? kids : undefined,
+                        };
+                      }),
+                    },
+                  ],
+                };
+                const rawLen = wbEncodePacket(resNode, false).length - 1;
+                const wireLen = wbEncodePacket(resNode, instanceRef.participatingCompress).length + 16;
+                instanceRef.participatingSent.push({ groups: instanceRef.participatingGroups.length, wireBytes: wireLen, rawBytes: rawLen, compressed: instanceRef.participatingCompress });
+                activeConn.sendNode(resNode, instanceRef.participatingCompress);
+              }
+              return;
+            }
             const gj = n.attrs.to ?? "";
             instanceRef.groupRequests.push({ iqId: n.attrs.id ?? "gm", groupJid: gj });
             if (opts.autoRespondUsync !== false) {

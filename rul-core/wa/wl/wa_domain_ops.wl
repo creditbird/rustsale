@@ -36,6 +36,11 @@ import wa_ws::ws_connect(4) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_
 import wa_ws::ws_send_node(1) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 import wa_ws::ws_poll_step(3) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 import wa_ws::ws_disconnect(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
+import wa_ws::ws_set_big(3) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
+import wa_ws::ws_tape_off(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
+import wa_ws::ws_drop_take(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
+import wa_ws::ws_drop_err(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
+import wa_ws::ws_drop_len(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 import wa_ws::ws_get_fd(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 import wa_ws::ws_last_event(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 import wa_ws::ws_last_stream_error(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
@@ -299,6 +304,7 @@ include "wa_outbox.wl";
 include "wa_hist.wl";
 include "wa_dlog.wl";
 include "wa_avatar.wl";
+include "wa_grp.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to
@@ -577,9 +583,17 @@ func lg_keys() {
   return 0;
 }
 
+// RS #465: big rx window (wire frame / plaintext / inflate 2 MiB each, tape 4 MiB). Only configured here: wa_ws grows mem the first time an
+// oversize frame arrives, so the idle worker pays nothing. Without it an oversize frame is dropped (GS-E413) and the link is kept.
+func rx_setup() {
+  if (wa_ws::ws_set_big(RX_BIG, RX_BIG_TAPE, RX_BIG_BUF) < 0) { return 0 - 1; }
+  return 0;
+}
+
 // Endpoint + TLS options (loopback-only env overrides for tests). 0 ok, -1000 invalid env, else a wa_ws error code.
 func ep_setup() {
   wa_ws::ws_init(0, 0);
+  rx_setup();
   wa_pair::pair_init(0, 0);
   let rv = WA_REV;
   let erv = env_get(ENV_REV.off, ENV_REV.len, L_WC + 1100, 12);
@@ -874,6 +888,7 @@ export func init() {
   st64le(SUP_WANT, 1);
   lg_zero_keys();
   wa_ws::ws_init(0, 0);
+  rx_setup();
   wa_pair::pair_init(0, 0);
   wa_signal::sig_init(0, 0);
   return 0;

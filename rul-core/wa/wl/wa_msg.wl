@@ -711,6 +711,8 @@ func node_notification(n) {
   send_ack_notif(idv, fr, ty, part);
   // RS #469: the server reports its one-time prekey stock: <notification type="encrypt"><count value="N"/> -> top it up
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), T_ENCRYPT.off, T_ENCRYPT.len)) { notif_prekeys(n); }
+  // RS #465: group changes (w:gp2): a new subject renames / creates the group, any other change refreshes the group list
+  if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), GS_S_GP2.off, GS_S_GP2.len)) { gs_notif(n, fr); }
   return 0;
 }
 
@@ -882,6 +884,8 @@ func node_message(n) {
   if (jid_is(fo, fl, X_BC.off, X_BC.len) || jid_is(fo, fl, X_NL.off, X_NL.len)) { dl_skip(DL_W_BCAST.off, DL_W_BCAST.len, fo, fl); send_receipt(idv, fr, part); return 0; }
   let isg = jid_is(fo, fl, X_GJ.off, X_GJ.len);
   if (isg && part < 0) { dl_skip(DL_W_NOPART.off, DL_W_NOPART.len, fo, fl); send_receipt(idv, fr, part); return 0; }
+  // RS #465: a live group message hints that the group list (titles) may be stale
+  if (isg) { gs_hint(); }
   let who = fr;
   if (isg) { who = part; }
   // RS #465: spans used for the STORED record (chat / sender). `fr` / `part` stay the raw addresses of the Signal session and the receipts.
@@ -1005,14 +1009,15 @@ func node_receipt(n) {
   return 0;
 }
 
-// Handles one decoded stanza (tape root at L_WA).
+// Handles one decoded stanza (tape root: L_WA, or the big rx window for an oversize stanza, see wa_ws::ws_tape_off).
 func sup_node(n) {
-  let t = tp_tag(L_WA);
+  let b = wa_ws::ws_tape_off();
+  let t = tp_tag(b);
   dl_rx(t);
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_ACK.off, T_ACK.len)) { return ob_on_ack(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), X_NOTIF.off, X_NOTIF.len)) { return node_notification(L_WA); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_ACK.off, T_ACK.len)) { return ob_on_ack(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), X_NOTIF.off, X_NOTIF.len)) { return node_notification(b); }
   return 0;
 }
