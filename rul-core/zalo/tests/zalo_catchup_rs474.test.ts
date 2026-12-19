@@ -1,0 +1,415 @@
+/**
+ * RS #474: Zalo 1:1 catch-up (cmd 510) after RSale was closed.
+ *   (1) fallback: the first 510 request carries the `user_msg` checkpoint and the server has nothing newer
+ *       (the real incident: 0 direct messages ingested while 180+ group messages were). The worker then asks once more
+ *       for the latest page (`lastId` null), ingests what is new, pages while the page is newer than the checkpoint,
+ *       stops on an id <= checkpoint / a repeated id, and never moves the checkpoint backwards.
+ *   (2) cap: at most RUSTSALE_ZALO_CATCHUP_MAX_PAGES requests per chain, even if the server always has "more".
+ *   (3) diagnostic log `<data-dir>/logs/zalo-worker.log`: mode 0600, line format `t=<ms> ev=<stage> k=v ...`, per request / response
+ *       facts (stream, counts, masked ids, more/next flags, comparison with the checkpoint), no message text, no full ids.
+ *   (4) size limit: the active file stays <= RUSTSALE_ZALO_LOG_MAX (clamped >= 4 KiB), the previous file is kept as zalo-worker.log.1.
+ *
+ * Runs on the real Rul binary (`scripts/v4/build-rul-zalo-worker.sh`) against a loopback mock Zalo and a throwaway DB under /tmp
+ * (never the owner's real DB). RS474_ZALO_WORKER_BIN=/path/rustsale-zalo-worker tests an already built worker instead.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import zlib from "node:zlib";
+
+const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
+const BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-zalo-worker.sh");
+const LEGACY_SCHEMA = join(REPO_ROOT, "rul-core", "db", "legacy_schema.sql");
+const ZERO_IV = Buffer.alloc(16, 0);
+const SELF_UID = "90005";
+
+const md5Hex = (s: string) => createHash("md5").update(s, "utf8").digest("hex");
+function deriveZcidKey(zcid: string, zcidExt: string): Buffer {
+  const n = md5Hex(zcidExt).toUpperCase();
+  const even = [...n].filter((_, i) => i % 2 === 0);
+  const zEven = [...zcid].filter((_, i) => i % 2 === 0);
+  const zOdd = [...zcid].filter((_, i) => i % 2 === 1).reverse();
+  return Buffer.from(even.slice(0, 8).join("") + zEven.slice(0, 12).join("") + zOdd.slice(0, 12).join(""), "utf8");
+}
+function aesCbcEncrypt(key: Buffer, plain: string): string {
+  const c = createCipheriv(key.length === 16 ? "aes-128-cbc" : "aes-256-cbc", key, ZERO_IV);
+  return Buffer.concat([c.update(Buffer.from(plain, "utf8")), c.final()]).toString("base64");
+}
+function applySchema(target: Database): void {
+  for (const stmt of readFileSync(LEGACY_SCHEMA, "utf8").split("-- @@")) {
+    const sql = stmt.trim();
+    if (sql) target.exec(sql);
+  }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function waitUntil(cond: () => boolean, timeoutMs = 10000, label = "condition"): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > timeoutMs) throw new Error(`waitUntil timeout: ${label}`);
+    await sleep(40);
+  }
+}
+
+function encodeFrame(cmd: number, sub: number, payload: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(payload), "utf8");
+  const hdr = Buffer.alloc(4);
+  hdr[0] = 1;
+  hdr[1] = cmd & 0xff;
+  hdr[2] = (cmd >> 8) & 0xff;
+  hdr[3] = sub & 0xff;
+  return Buffer.concat([hdr, body]);
+}
+function decodeFrame(buf: Buffer): { cmd: number; json: any } {
+  let json: any = {};
+  try {
+    json = JSON.parse(buf.subarray(4).toString("utf8"));
+  } catch {}
+  return { cmd: buf[1]! | (buf[2]! << 8), json };
+}
+function encryptedPayload(type: number, key: Buffer, obj: unknown): { encrypt: number; data: string } {
+  const plain = Buffer.from(JSON.stringify(obj), "utf8");
+  if (type === 0) return { encrypt: 0, data: plain.toString("utf8") };
+  const deflated = zlib.deflateSync(plain);
+  if (type === 1) return { encrypt: 1, data: deflated.toString("base64") };
+  const iv = randomBytes(16);
+  const aad = randomBytes(16);
+  const c = createCipheriv("aes-256-gcm", key, iv);
+  c.setAAD(aad);
+  const ct = Buffer.concat([c.update(type === 2 ? deflated : plain), c.final()]);
+  return { encrypt: type, data: encodeURIComponent(Buffer.concat([iv, aad, ct, c.getAuthTag()]).toString("base64")) };
+}
+
+class Worker {
+  proc: ReturnType<typeof Bun.spawn>;
+  lines: any[] = [];
+  stderr = "";
+  private buf = "";
+  constructor(bin: string, args: string[], env: Record<string, string> = {}) {
+    this.proc = Bun.spawn({ cmd: [bin, ...args], stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+    (async () => {
+      const dec = new TextDecoder();
+      const reader = (this.proc.stdout as ReadableStream<Uint8Array>).getReader();
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          this.buf += dec.decode(value, { stream: true });
+          let i = this.buf.indexOf("\n");
+          while (i !== -1) {
+            const l = this.buf.slice(0, i).trim();
+            this.buf = this.buf.slice(i + 1);
+            if (l) {
+              try {
+                this.lines.push(JSON.parse(l));
+              } catch {
+                this.lines.push({ _raw: l });
+              }
+            }
+            i = this.buf.indexOf("\n");
+          }
+        }
+      } catch {}
+    })();
+    (async () => {
+      const dec = new TextDecoder();
+      const reader = (this.proc.stderr as ReadableStream<Uint8Array>).getReader();
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          this.stderr += dec.decode(value, { stream: true });
+        }
+      } catch {}
+    })();
+  }
+  async close() {
+    try {
+      (this.proc.stdin as import("bun").FileSink).end();
+    } catch {}
+    try {
+      this.proc.kill();
+    } catch {}
+    await this.proc.exited.catch(() => {});
+  }
+}
+
+let rootDir = "";
+let binPath = "";
+beforeAll(() => {
+  rootDir = mkdtempSync(join(tmpdir(), "rs474-"));
+  const prebuilt = process.env.RS474_ZALO_WORKER_BIN;
+  if (prebuilt) {
+    binPath = prebuilt;
+    expect(existsSync(binPath)).toBe(true);
+    return;
+  }
+  const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, join(rootDir, "bin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
+  if (built.exitCode !== 0) throw new Error(`build failed: ${built.stdout.toString()}\n${built.stderr.toString()}`);
+  binPath = join(rootDir, "bin", "rustsale-zalo-worker");
+  expect(existsSync(binPath)).toBe(true);
+});
+afterAll(() => {
+  if (rootDir && existsSync(rootDir)) rmSync(rootDir, { recursive: true, force: true });
+});
+
+// ids look like the real ones (14 digits, one shared increasing sequence). C = the stored user_msg checkpoint.
+const C = "14909665583130";
+const OLD = "14909665583000";
+const N1 = "14909665584000";
+const N2 = "14909665585000";
+const SECRET_TEXT_A = "NOI-DUNG-BI-MAT-474-A";
+const SECRET_TEXT_B = "NOI-DUNG-BI-MAT-474-B";
+const T1 = 1734300000000;
+
+type Handler = (cmd: number, json: any) => unknown | null;
+
+/** Starts mock Zalo (http + ws) and a worker on a fresh data dir seeded with the user_msg checkpoint. */
+async function startRig(opts: { handler: Handler; env?: Record<string, string>; onOpen?: (sock: any, key: Buffer) => void; checkpoint?: string }) {
+  const dataDir = mkdtempSync(join(tmpdir(), "rs474-data-"));
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const dbPath = join(dataDir, "rustsale.db");
+  const seed = new Database(dbPath);
+  applySchema(seed);
+  seed.exec(
+    "CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));",
+  );
+  seed
+    .query(
+      "INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES ('zalo', ?1, 'WS Owner', 1, 'connected', '{}', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z', ?1)",
+    )
+    .run(SELF_UID);
+  seed
+    .query(
+      "INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-474', 'zca-rl-test/1.0', ?1, 'vi', 'WS Owner', 'valid', ?2, 1)",
+    )
+    .run('[{"name":"zpw_sek","value":"ws_tok","domain":"chat.zalo.me","path":"/"}]', SELF_UID);
+  seed
+    .query("INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msg', ?1, '2026-12-19T08:40:00.000Z')")
+    .run(opts.checkpoint ?? C);
+  seed.close();
+  chmodSync(dbPath, 0o600);
+
+  const cipherKey = randomBytes(32);
+  const secretKeyB64 = Buffer.from("fedcba9876543210fedcba9876543210", "utf8").toString("base64");
+  const seen: { cmd: number; lastId: unknown }[] = [];
+  const ws = Bun.serve<{}>({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req, srv) {
+      if (srv.upgrade(req, { data: {} })) return;
+      return new Response("ws", { status: 400 });
+    },
+    websocket: {
+      open(sock) {
+        sock.send(encodeFrame(1, 1, { key: cipherKey.toString("base64") }));
+        opts.onOpen?.(sock, cipherKey);
+      },
+      message(sock, raw) {
+        if (!(raw instanceof Uint8Array || Buffer.isBuffer(raw))) return;
+        const f = decodeFrame(Buffer.from(raw));
+        if (![510, 511, 610, 611].includes(f.cmd)) return;
+        seen.push({ cmd: f.cmd, lastId: f.json.lastId });
+        const data = opts.handler(f.cmd, f.json);
+        if (data) sock.send(encodeFrame(f.cmd, 1, encryptedPayload(2, cipherKey, { data })));
+      },
+    },
+  });
+  const http = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname.includes("getLoginInfo")) {
+        const key = deriveZcidKey(u.searchParams.get("zcid") ?? "", u.searchParams.get("zcid_ext") ?? "");
+        const payload = { uid: SELF_UID, zpw_enk: secretKeyB64, zpw_ws: [`ws://127.0.0.1:${ws.port}/ws1`], zpw_service_map_v3: {} };
+        return Response.json({ error_code: 0, data: aesCbcEncrypt(key, JSON.stringify(payload)) });
+      }
+      return Response.json({ error_code: 0, data: { settings: {} } });
+    },
+  });
+  const w = new Worker(binPath, ["--stdio", "--data-dir", dataDir], { RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${http.port}`, ...(opts.env ?? {}) });
+  return {
+    dataDir,
+    dbPath,
+    w,
+    seen,
+    ids510: () => seen.filter((s) => s.cmd === 510).map((s) => s.lastId),
+    async stop() {
+      await w.close();
+      http.stop(true);
+      ws.stop(true);
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+const empty = (ids?: { lastActionId?: string }) => ({ msgs: [], ...(ids ?? {}) });
+
+describe("RS #474 Zalo 1:1 catch-up fallback + diagnostic log", () => {
+  test("1. nothing newer after the checkpoint -> one bounded re-ask (lastId null) fills the offline gap; checkpoint never goes backwards; log has no content", async () => {
+    const rig = await startRig({
+      handler: (cmd, json) => {
+        if (cmd === 510) {
+          if (json.lastId === C) return { msgs: [], lastActionId: C, more: 0 };
+          if (json.lastId == null)
+            return {
+              msgs: [
+                { actionId: OLD, msgId: "m_old", cliMsgId: "c_old", uidFrom: "88001", idTo: SELF_UID, dName: "Khach A", ts: String(T1 - 5000), msgType: "webchat", content: "tin cu" },
+                { actionId: N1, msgId: "m_new_in", cliMsgId: "c_n1", uidFrom: "88001", idTo: SELF_UID, dName: "Khach A", ts: String(T1), msgType: "webchat", content: SECRET_TEXT_A },
+                { actionId: N2, msgId: "m_new_out", cliMsgId: "c_n2", uidFrom: "0", idTo: "88001", ts: String(T1 + 1000), msgType: "webchat", content: SECRET_TEXT_B },
+              ],
+              lastActionId: N2,
+              more: 1,
+              next: 0,
+            };
+          return { msgs: [], lastActionId: json.lastId, more: 0 };
+        }
+        if (cmd === 511) return { groupMsgs: [] };
+        if (cmd === 610) return { reacts: [] };
+        if (cmd === 611) return { reactGroups: [] };
+        return null;
+      },
+    });
+    try {
+      const ids = ["m_new_in", "m_new_out"];
+      const seenIds = () => rig.w.lines.filter((e) => e.event === "conversation-message-delta").map((e) => e.data?.message?.providerMessageId);
+      await waitUntil(() => ids.every((id) => seenIds().includes(id)), 12000, "phone messages from the offline gap");
+
+      const rdb = new Database(rig.dbPath, { readonly: true });
+      const row = (id: string) =>
+        rdb
+          .query(
+            `SELECT m.direction, c.external_thread_id AS thread FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1`,
+          )
+          .get(id) as any;
+      expect(row("m_new_in")).toMatchObject({ direction: "inbound", thread: "88001" });
+      expect(row("m_new_out")).toMatchObject({ direction: "outbound", thread: "88001" });
+      await waitUntil(() => rig.ids510().length >= 3, 8000, "paging stops after the repeated id");
+      await sleep(600);
+      // asked with the checkpoint, then with null, then paged once from the page's last id; then stopped
+      expect(rig.ids510()).toEqual([C, null, N2]);
+      const cp = rdb.query("SELECT last_action_id AS id FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream='user_msg'").get() as any;
+      expect(BigInt(cp.id)).toBe(BigInt(N2));
+      rdb.close();
+
+      // diagnostic log
+      const logPath = join(rig.dataDir, "logs", "zalo-worker.log");
+      expect(existsSync(logPath)).toBe(true);
+      expect(statSync(logPath).mode & 0o777).toBe(0o600);
+      const log = readFileSync(logPath, "utf8");
+      for (const l of log.trim().split("\n")) expect(l).toMatch(/^t=\d+ ev=[a-z_0-9]+( [a-z_0-9]+=[-*0-9a-z_]+)*$/);
+      expect(log).toContain("ev=cu_req");
+      expect(log).toContain("ev=cu_resp");
+      expect(log).toContain("ev=cu_fallback");
+      expect(log).toContain("ev=cu_stop");
+      // per response facts: the first 510 answer is empty with lastActionId == checkpoint; the fallback page has 3 elements, more=1 next=0
+      const resp = log.split("\n").filter((l) => l.includes("ev=cu_resp") && l.includes(" s=0 "));
+      expect(resp.length).toBeGreaterThanOrEqual(3);
+      expect(resp[0]).toMatch(/ msgs=0 /);
+      expect(resp[0]).toMatch(/ more=0 /);
+      expect(resp[0]).toMatch(/ la_cmp=0 /);
+      expect(resp[1]).toMatch(/ msgs=3 /);
+      expect(resp[1]).toMatch(/ more=1 /);
+      expect(resp[1]).toMatch(/ next=0 /);
+      expect(resp[1]).toMatch(/ la_cmp=1 /);
+      expect(resp[1]).toMatch(/ la=\*\*\*5000 /);
+      const req = log.split("\n").filter((l) => l.includes("ev=cu_req") && l.includes(" s=0 "));
+      expect(req[0]).toMatch(/ last=\*\*\*3130 /);
+      expect(req[1]).toMatch(/ last=none /);
+      // redaction: no text, no full id, no key / cookie
+      for (const secret of [SECRET_TEXT_A, SECRET_TEXT_B, "tin cu", "Khach A", C, N1, N2, OLD, "m_new_in", "ws_tok", "imei-474"]) expect(log).not.toContain(secret);
+    } finally {
+      await rig.stop();
+    }
+  }, 60000);
+
+  test("2. page cap: RUSTSALE_ZALO_CATCHUP_MAX_PAGES=2 bounds every chain even when the server always has newer pages", async () => {
+    let n = 0;
+    const rig = await startRig({
+      env: { RUSTSALE_ZALO_CATCHUP_MAX_PAGES: "2" },
+      handler: (cmd, json) => {
+        if (cmd === 510) {
+          if (json.lastId === C) return { msgs: [], lastActionId: C };
+          n += 1;
+          const id = String(BigInt(N1) + BigInt(n) * 1000n);
+          return { msgs: [{ actionId: id, msgId: `m_cap_${n}`, cliMsgId: `c_cap_${n}`, uidFrom: "88002", idTo: SELF_UID, ts: String(T1 + n), msgType: "webchat", content: "x" }], lastActionId: id, more: 1 };
+        }
+        if (cmd === 511) return { groupMsgs: [] };
+        if (cmd === 610) return { reacts: [] };
+        if (cmd === 611) return { reactGroups: [] };
+        return null;
+      },
+    });
+    try {
+      await waitUntil(() => rig.ids510().length >= 3, 12000, "3 requests (checkpoint, null, one page)");
+      await sleep(1500);
+      expect(rig.ids510().length).toBe(3);
+      expect(rig.ids510()[0]).toBe(C);
+      expect(rig.ids510()[1]).toBeNull();
+    } finally {
+      await rig.stop();
+    }
+  }, 60000);
+
+  test("3. the checkpoint is never pulled backwards by an older fallback page", async () => {
+    const rig = await startRig({
+      checkpoint: N2,
+      handler: (cmd, json) => {
+        if (cmd === 510) {
+          if (json.lastId == null)
+            return { msgs: [{ actionId: OLD, msgId: "m_back", cliMsgId: "c_back", uidFrom: "88001", idTo: SELF_UID, ts: String(T1), msgType: "webchat", content: "x" }], lastActionId: OLD };
+          return { msgs: [], lastActionId: json.lastId };
+        }
+        if (cmd === 511) return { groupMsgs: [] };
+        if (cmd === 610) return { reacts: [] };
+        if (cmd === 611) return { reactGroups: [] };
+        return null;
+      },
+    });
+    try {
+      await waitUntil(() => rig.ids510().length >= 2, 12000, "fallback request");
+      await sleep(1000);
+      const rdb = new Database(rig.dbPath, { readonly: true });
+      const cp = rdb.query("SELECT last_action_id AS id FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream='user_msg'").get() as any;
+      expect(BigInt(cp.id)).toBe(BigInt(N2));
+      rdb.close();
+      // the older page ends the chain: [checkpoint, null] only
+      expect(rig.ids510()).toEqual([N2, null]);
+    } finally {
+      await rig.stop();
+    }
+  }, 60000);
+
+  test("4. log size limit: RUSTSALE_ZALO_LOG_MAX keeps zalo-worker.log <= limit (+ .1), lines stay whole, worker keeps ingesting", async () => {
+    const LIMIT = 4096;
+    const rig = await startRig({
+      env: { RUSTSALE_ZALO_LOG_MAX: String(LIMIT) },
+      onOpen: (sock, key) => {
+        for (let i = 0; i < 400; i++) {
+          sock.send(
+            encodeFrame(501, 0, encryptedPayload(0, key, { data: { msgs: [{ msgId: `flood_${i}`, cliMsgId: `fc_${i}`, uidFrom: "88003", idTo: SELF_UID, ts: String(T1 + i), msgType: "webchat", content: "x" }] } })),
+          );
+        }
+      },
+      handler: (cmd) => (cmd === 510 ? { msgs: [] } : cmd === 511 ? { groupMsgs: [] } : cmd === 610 ? { reacts: [] } : cmd === 611 ? { reactGroups: [] } : null),
+    });
+    try {
+      const deltas = () => rig.w.lines.filter((e) => e.event === "conversation-message-delta").length;
+      await waitUntil(() => deltas() >= 400, 20000, "400 flooded messages ingested");
+      const dir = join(rig.dataDir, "logs");
+      const files = readdirSync(dir).sort();
+      expect(files).toEqual(["zalo-worker.log", "zalo-worker.log.1"]);
+      for (const f of files) {
+        expect(statSync(join(dir, f)).size).toBeLessThanOrEqual(LIMIT);
+        expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
+        const txt = readFileSync(join(dir, f), "utf8");
+        for (const l of txt.trim().split("\n")) expect(l).toMatch(/^t=\d+ ev=[a-z_0-9]+( [a-z_0-9]+=[-*0-9a-z_]+)*$/);
+      }
+    } finally {
+      await rig.stop();
+    }
+  }, 90000);
+});

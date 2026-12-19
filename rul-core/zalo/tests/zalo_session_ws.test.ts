@@ -1247,7 +1247,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       // 1. Verify connection 1 (startup): all 4 commands sent with pre-seeded checkpoints + pagination + 5-page cap
       const c1 = framesByConn[0]!;
       const c1_510 = c1.filter((f) => f.cmd === 510).map((f) => f.json.lastId);
-      expect(c1_510).toEqual(["1000", "1002", "1004"]);
+      // RS #474: after the checkpoint chain ends, one bounded fallback re-ask (lastId null) is sent per connect.
+      expect(c1_510).toEqual(["1000", "1002", "1004", null]);
       const c1_511 = c1.filter((f) => f.cmd === 511).map((f) => f.json.lastId);
       // Safety cap: max 5 pages (2000 -> 2001 -> 2002 -> 2003 -> 2004), stops at 5!
       expect(c1_511).toEqual(["2000", "2001", "2002", "2003", "2004"]);
@@ -1258,7 +1259,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       // 2. Verify connection 2 (auto-reconnect): resumes from advanced checkpoints!
       const c2 = framesByConn[1]!;
-      expect(c2.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1004", "1005"]);
+      // RS #474: the trailing null fallback re-ask may or may not land before the mock drops conn 2.
+      expect(c2.filter((f) => f.cmd === 510).map((f) => f.json.lastId).filter((x) => x !== null)).toEqual(["1004", "1005"]);
       expect(c2.filter((f) => f.cmd === 511)[0]?.json.lastId).toBe("2005");
       // 610 received replayed cursor 3005 (<= start_cp 3005), so it MUST NOT loop for a 2nd page!
       expect(c2.filter((f) => f.cmd === 610).map((f) => f.json.lastId)).toEqual(["3005"]);
@@ -1266,7 +1268,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       // 3. Verify connection 3 (manual zalo.reconnect): resumes from 1005 -> ingests 1006!
       const c3 = framesByConn[2]!;
-      expect(c3.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1005", "1006"]);
+      expect(c3.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1005", "1006", null]);
       expect(c3.some((f) => f.cmd === 511 && f.json.lastId === "2005")).toBe(true);
       expect(c3.some((f) => f.cmd === 610 && f.json.lastId === "3005")).toBe(true);
       expect(c3.some((f) => f.cmd === 611 && f.json.lastId === "4005")).toBe(true);
