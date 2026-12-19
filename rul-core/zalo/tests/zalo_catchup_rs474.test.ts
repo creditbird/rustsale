@@ -1,13 +1,16 @@
 /**
  * RS #474: Zalo 1:1 catch-up (cmd 510) after RSale was closed.
- *   (1) fallback: the first 510 request carries the `user_msg` checkpoint and the server has nothing newer
- *       (the real incident: 0 direct messages ingested while 180+ group messages were). The worker then asks once more
- *       for the latest page (`lastId` null), ingests what is new, pages while the page is newer than the checkpoint,
- *       stops on an id <= checkpoint / a repeated id, and never moves the checkpoint backwards.
- *   (2) cap: at most RUSTSALE_ZALO_CATCHUP_MAX_PAGES requests per chain, even if the server always has "more".
- *   (3) diagnostic log `<data-dir>/logs/zalo-worker.log`: mode 0600, line format `t=<ms> ev=<stage> k=v ...`, per request / response
- *       facts (stream, counts, masked ids, more/next flags, comparison with the checkpoint), no message text, no full ids.
- *   (4) size limit: the active file stays <= RUSTSALE_ZALO_LOG_MAX (clamped >= 4 KiB), the previous file is kept as zalo-worker.log.1.
+ *   Real incident (0.1.0-33 log): the `user_msg` checkpoint was 14913774329712 (a LIVE push `actionId`, 14 digits) while a 510/511
+ *   reply numbers its messages by `msgId` (13 digits, actionId == msgId there). The checkpoint was far beyond every msgId, so the
+ *   server answered n=0 for good and the offline window never came. `lastId=null` returns the OLDEST retained page, so the old
+ *   "ask again with null, stop at id <= checkpoint" fallback only re-read 50 old messages.
+ *   (1) cursor: 510/511 are paged FORWARD from a msgId cursor stored as `user_msgid` / `group_msgid` (the poisoned `user_msg` row is ignored);
+ *       no row -> lastId null -> the whole retained history is paged; a live 501/521 push never moves the cursor.
+ *   (2) cap: at most RUSTSALE_ZALO_CATCHUP_MAX_PAGES requests per chain; the cursor stays on the last page read, the next start resumes there.
+ *   (3) the cursor never goes backwards, a page that does not progress ends the chain.
+ *   (4) diagnostic log `<data-dir>/logs/zalo-worker.log`: mode 0600, line format `t=<ms> ev=<stage> k=v ...`, per request / response
+ *       facts (stream, counts, masked ids, more/next flags), no message text, no full ids.
+ *   (5) size limit: the active file stays <= RUSTSALE_ZALO_LOG_MAX (clamped >= 4 KiB), the previous file is kept as zalo-worker.log.1.
  *
  * Runs on the real Rul binary (`scripts/v4/build-rul-zalo-worker.sh`) against a loopback mock Zalo and a throwaway DB under /tmp
  * (never the owner's real DB). RS474_ZALO_WORKER_BIN=/path/rustsale-zalo-worker tests an already built worker instead.
@@ -155,19 +158,41 @@ afterAll(() => {
   if (rootDir && existsSync(rootDir)) rmSync(rootDir, { recursive: true, force: true });
 });
 
-// ids look like the real ones (14 digits, one shared increasing sequence). C = the stored user_msg checkpoint.
-const C = "14909665583130";
-const OLD = "14909665583000";
-const N1 = "14909665584000";
-const N2 = "14909665585000";
+// The poisoned row of the real incident: a live actionId (14 digits) stored as the `user_msg` checkpoint.
+const C = "14913774329712";
+// Server side retained 1-1 history, ascending msgIds (13 digits like the real ones; the last one is newer than the "offline window").
+const S = ["8609991671111", "8609991672222", "8609991773333", "8609991774444", "8617395655555"];
 const SECRET_TEXT_A = "NOI-DUNG-BI-MAT-474-A";
 const SECRET_TEXT_B = "NOI-DUNG-BI-MAT-474-B";
 const T1 = 1734300000000;
+const el = (id: string, i: number, text: string, out = false) => ({
+  actionId: id,
+  msgId: id,
+  cliMsgId: `c_${id}`,
+  uidFrom: out ? "0" : "88001",
+  idTo: out ? "88001" : SELF_UID,
+  dName: "Khach A",
+  ts: String(T1 + i * 1000),
+  msgType: "webchat",
+  content: text,
+});
+/** Forward paging like the real server: msgs with msgId > lastId (null = from the oldest), `size` per page, lastId echoed when nothing is left. */
+function serverPage(lastId: unknown, size = 2) {
+  const rest = S.filter((id) => lastId == null || BigInt(id) > BigInt(String(lastId)));
+  if (rest.length === 0) return { msgs: [], lastActionId: lastId ?? null, more: 0 };
+  const page = rest.slice(0, size);
+  return {
+    msgs: page.map((id, k) => el(id, S.indexOf(id), id === S[1] ? SECRET_TEXT_A : id === S[3] ? SECRET_TEXT_B : `t${k}`, id === S[3])),
+    lastActionId: page[page.length - 1],
+    more: rest.length > size ? 1 : 0,
+    next: 0,
+  };
+}
 
 type Handler = (cmd: number, json: any) => unknown | null;
 
 /** Starts mock Zalo (http + ws) and a worker on a fresh data dir seeded with the user_msg checkpoint. */
-async function startRig(opts: { handler: Handler; env?: Record<string, string>; onOpen?: (sock: any, key: Buffer) => void; checkpoint?: string }) {
+async function startRig(opts: { handler: Handler; env?: Record<string, string>; onOpen?: (sock: any, key: Buffer) => void; checkpoint?: string; msgidCheckpoint?: string }) {
   const dataDir = mkdtempSync(join(tmpdir(), "rs474-data-"));
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const dbPath = join(dataDir, "rustsale.db");
@@ -189,6 +214,10 @@ async function startRig(opts: { handler: Handler; env?: Record<string, string>; 
   seed
     .query("INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msg', ?1, '2026-12-19T08:40:00.000Z')")
     .run(opts.checkpoint ?? C);
+  if (opts.msgidCheckpoint)
+    seed
+      .query("INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msgid', ?1, '2026-12-19T08:40:00.000Z')")
+      .run(opts.msgidCheckpoint);
   seed.close();
   chmodSync(dbPath, 0o600);
 
@@ -248,54 +277,44 @@ async function startRig(opts: { handler: Handler; env?: Record<string, string>; 
 
 const empty = (ids?: { lastActionId?: string }) => ({ msgs: [], ...(ids ?? {}) });
 
-describe("RS #474 Zalo 1:1 catch-up fallback + diagnostic log", () => {
-  test("1. nothing newer after the checkpoint -> one bounded re-ask (lastId null) fills the offline gap; checkpoint never goes backwards; log has no content", async () => {
+describe("RS #474 Zalo 1:1 catch-up: msgId cursor, forward paging, diagnostic log", () => {
+  const others = (cmd: number) => (cmd === 511 ? { groupMsgs: [] } : cmd === 610 ? { reacts: [] } : cmd === 611 ? { reactGroups: [] } : null);
+  const cpOf = (dbPath: string, stream: string) => {
+    const rdb = new Database(dbPath, { readonly: true });
+    try {
+      return (rdb.query("SELECT last_action_id AS id FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream=?1").get(stream) as any)?.id ?? null;
+    } finally {
+      rdb.close();
+    }
+  };
+
+  test("1. real incident: stored checkpoint in the live-actionId space -> the whole retained history is paged forward by msgId (offline gap filled), a live push never moves the cursor, log has no content", async () => {
     const rig = await startRig({
-      handler: (cmd, json) => {
-        if (cmd === 510) {
-          if (json.lastId === C) return { msgs: [], lastActionId: C, more: 0 };
-          if (json.lastId == null)
-            return {
-              msgs: [
-                { actionId: OLD, msgId: "m_old", cliMsgId: "c_old", uidFrom: "88001", idTo: SELF_UID, dName: "Khach A", ts: String(T1 - 5000), msgType: "webchat", content: "tin cu" },
-                { actionId: N1, msgId: "m_new_in", cliMsgId: "c_n1", uidFrom: "88001", idTo: SELF_UID, dName: "Khach A", ts: String(T1), msgType: "webchat", content: SECRET_TEXT_A },
-                { actionId: N2, msgId: "m_new_out", cliMsgId: "c_n2", uidFrom: "0", idTo: "88001", ts: String(T1 + 1000), msgType: "webchat", content: SECRET_TEXT_B },
-              ],
-              lastActionId: N2,
-              more: 1,
-              next: 0,
-            };
-          return { msgs: [], lastActionId: json.lastId, more: 0 };
-        }
-        if (cmd === 511) return { groupMsgs: [] };
-        if (cmd === 610) return { reacts: [] };
-        if (cmd === 611) return { reactGroups: [] };
-        return null;
+      onOpen: (sock, key) => {
+        // a live 501 push: actionId is in the 14-digit space, msgId in the 13-digit one
+        sock.send(
+          encodeFrame(501, 0, encryptedPayload(0, key, { data: { msgs: [{ actionId: "14913774400000", msgId: "8617395699999", cliMsgId: "c_live", uidFrom: "88001", idTo: SELF_UID, ts: String(T1 + 99000), msgType: "webchat", content: "live" }] } })),
+        );
       },
+      handler: (cmd, json) => (cmd === 510 ? serverPage(json.lastId) : others(cmd)),
     });
     try {
-      const ids = ["m_new_in", "m_new_out"];
       const seenIds = () => rig.w.lines.filter((e) => e.event === "conversation-message-delta").map((e) => e.data?.message?.providerMessageId);
-      await waitUntil(() => ids.every((id) => seenIds().includes(id)), 12000, "phone messages from the offline gap");
-
+      await waitUntil(() => S.every((id) => seenIds().includes(id)), 15000, "every retained 1-1 message ingested");
+      await waitUntil(() => rig.ids510().length >= 4, 8000, "last empty page");
+      await sleep(600);
+      // from the oldest (null: no msgId cursor yet), then each page from the msgId of its last element, ended by the empty page
+      expect(rig.ids510()).toEqual([null, S[1], S[3], S[4]]);
       const rdb = new Database(rig.dbPath, { readonly: true });
       const row = (id: string) =>
-        rdb
-          .query(
-            `SELECT m.direction, c.external_thread_id AS thread FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1`,
-          )
-          .get(id) as any;
-      expect(row("m_new_in")).toMatchObject({ direction: "inbound", thread: "88001" });
-      expect(row("m_new_out")).toMatchObject({ direction: "outbound", thread: "88001" });
-      await waitUntil(() => rig.ids510().length >= 3, 8000, "paging stops after the repeated id");
-      await sleep(600);
-      // asked with the checkpoint, then with null, then paged once from the page's last id; then stopped
-      expect(rig.ids510()).toEqual([C, null, N2]);
-      const cp = rdb.query("SELECT last_action_id AS id FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream='user_msg'").get() as any;
-      expect(BigInt(cp.id)).toBe(BigInt(N2));
+        rdb.query(`SELECT m.direction, c.external_thread_id AS thread FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1`).get(id) as any;
+      expect(row(S[0])).toMatchObject({ direction: "inbound", thread: "88001" });
+      expect(row(S[3])).toMatchObject({ direction: "outbound", thread: "88001" });
       rdb.close();
+      // cursor = msgId of the last catch-up element; the live push (msgId 8617395699999 / actionId 14913774400000) did not move it, the poisoned row is untouched
+      expect(cpOf(rig.dbPath, "user_msgid")).toBe(S[4]);
+      expect(cpOf(rig.dbPath, "user_msg")).toBe(C);
 
-      // diagnostic log
       const logPath = join(rig.dataDir, "logs", "zalo-worker.log");
       expect(existsSync(logPath)).toBe(true);
       expect(statSync(logPath).mode & 0o777).toBe(0o600);
@@ -303,81 +322,66 @@ describe("RS #474 Zalo 1:1 catch-up fallback + diagnostic log", () => {
       for (const l of log.trim().split("\n")) expect(l).toMatch(/^t=\d+ ev=[a-z_0-9]+( [a-z_0-9]+=[-*0-9a-z_]+)*$/);
       expect(log).toContain("ev=cu_req");
       expect(log).toContain("ev=cu_resp");
-      expect(log).toContain("ev=cu_fallback");
       expect(log).toContain("ev=cu_stop");
-      // per response facts: the first 510 answer is empty with lastActionId == checkpoint; the fallback page has 3 elements, more=1 next=0
+      expect(log).not.toContain("ev=cu_fallback");
+      expect(log).toMatch(/ev=cu_stop s=0 why=empty/);
       const resp = log.split("\n").filter((l) => l.includes("ev=cu_resp") && l.includes(" s=0 "));
-      expect(resp.length).toBeGreaterThanOrEqual(3);
-      expect(resp[0]).toMatch(/ msgs=0 /);
-      expect(resp[0]).toMatch(/ more=0 /);
-      expect(resp[0]).toMatch(/ la_cmp=0 /);
-      expect(resp[1]).toMatch(/ msgs=3 /);
-      expect(resp[1]).toMatch(/ more=1 /);
-      expect(resp[1]).toMatch(/ next=0 /);
-      expect(resp[1]).toMatch(/ la_cmp=1 /);
-      expect(resp[1]).toMatch(/ la=\*\*\*5000 /);
+      expect(resp.length).toBe(4);
+      expect(resp[0]).toMatch(/ msgs=2 /);
+      expect(resp[0]).toMatch(/ more=1 /);
+      expect(resp[3]).toMatch(/ msgs=0 /);
       const req = log.split("\n").filter((l) => l.includes("ev=cu_req") && l.includes(" s=0 "));
-      expect(req[0]).toMatch(/ last=\*\*\*3130 /);
-      expect(req[1]).toMatch(/ last=none /);
-      // redaction: no text, no full id, no key / cookie
-      for (const secret of [SECRET_TEXT_A, SECRET_TEXT_B, "tin cu", "Khach A", C, N1, N2, OLD, "m_new_in", "ws_tok", "imei-474"]) expect(log).not.toContain(secret);
+      expect(req[0]).toMatch(/ last=none /);
+      expect(req[1]).toMatch(/ last=\*\*\*2222 /);
+      for (const secret of [SECRET_TEXT_A, SECRET_TEXT_B, "Khach A", C, ...S, "ws_tok", "imei-474"]) expect(log).not.toContain(secret);
     } finally {
       await rig.stop();
     }
   }, 60000);
 
-  test("2. page cap: RUSTSALE_ZALO_CATCHUP_MAX_PAGES=2 bounds every chain even when the server always has newer pages", async () => {
-    let n = 0;
+  test("2. page cap: RUSTSALE_ZALO_CATCHUP_MAX_PAGES=2 bounds the chain; the cursor stays on the last page read and the next start resumes from it", async () => {
     const rig = await startRig({
       env: { RUSTSALE_ZALO_CATCHUP_MAX_PAGES: "2" },
-      handler: (cmd, json) => {
-        if (cmd === 510) {
-          if (json.lastId === C) return { msgs: [], lastActionId: C };
-          n += 1;
-          const id = String(BigInt(N1) + BigInt(n) * 1000n);
-          return { msgs: [{ actionId: id, msgId: `m_cap_${n}`, cliMsgId: `c_cap_${n}`, uidFrom: "88002", idTo: SELF_UID, ts: String(T1 + n), msgType: "webchat", content: "x" }], lastActionId: id, more: 1 };
-        }
-        if (cmd === 511) return { groupMsgs: [] };
-        if (cmd === 610) return { reacts: [] };
-        if (cmd === 611) return { reactGroups: [] };
-        return null;
-      },
+      handler: (cmd, json) => (cmd === 510 ? serverPage(json.lastId) : others(cmd)),
     });
     try {
-      await waitUntil(() => rig.ids510().length >= 3, 12000, "3 requests (checkpoint, null, one page)");
+      await waitUntil(() => rig.ids510().length >= 2, 12000, "2 requests");
       await sleep(1500);
-      expect(rig.ids510().length).toBe(3);
-      expect(rig.ids510()[0]).toBe(C);
-      expect(rig.ids510()[1]).toBeNull();
+      expect(rig.ids510()).toEqual([null, S[1]]);
+      expect(cpOf(rig.dbPath, "user_msgid")).toBe(S[3]);
+      const log = readFileSync(join(rig.dataDir, "logs", "zalo-worker.log"), "utf8");
+      expect(log).toMatch(/ev=cu_stop s=0 why=max_pages/);
     } finally {
       await rig.stop();
     }
-  }, 60000);
+    // next start: resumes from the stored msgId cursor, not from the beginning
+    const rig2 = await startRig({
+      msgidCheckpoint: S[3],
+      handler: (cmd, json) => (cmd === 510 ? serverPage(json.lastId) : others(cmd)),
+    });
+    try {
+      await waitUntil(() => rig2.ids510().length >= 2, 12000, "resume requests");
+      await sleep(600);
+      expect(rig2.ids510()).toEqual([S[3], S[4]]);
+      expect(cpOf(rig2.dbPath, "user_msgid")).toBe(S[4]);
+    } finally {
+      await rig2.stop();
+    }
+  }, 90000);
 
-  test("3. the checkpoint is never pulled backwards by an older fallback page", async () => {
+  test("3. the cursor never goes backwards: a page older than the stored cursor ends the chain without moving it", async () => {
     const rig = await startRig({
-      checkpoint: N2,
+      msgidCheckpoint: S[3],
       handler: (cmd, json) => {
-        if (cmd === 510) {
-          if (json.lastId == null)
-            return { msgs: [{ actionId: OLD, msgId: "m_back", cliMsgId: "c_back", uidFrom: "88001", idTo: SELF_UID, ts: String(T1), msgType: "webchat", content: "x" }], lastActionId: OLD };
-          return { msgs: [], lastActionId: json.lastId };
-        }
-        if (cmd === 511) return { groupMsgs: [] };
-        if (cmd === 610) return { reacts: [] };
-        if (cmd === 611) return { reactGroups: [] };
-        return null;
+        if (cmd === 510) return { msgs: [el(S[0], 0, "x")], lastActionId: S[0], more: 1 };
+        return others(cmd);
       },
     });
     try {
-      await waitUntil(() => rig.ids510().length >= 2, 12000, "fallback request");
+      await waitUntil(() => rig.ids510().length >= 1, 12000, "first request");
       await sleep(1000);
-      const rdb = new Database(rig.dbPath, { readonly: true });
-      const cp = rdb.query("SELECT last_action_id AS id FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream='user_msg'").get() as any;
-      expect(BigInt(cp.id)).toBe(BigInt(N2));
-      rdb.close();
-      // the older page ends the chain: [checkpoint, null] only
-      expect(rig.ids510()).toEqual([N2, null]);
+      expect(rig.ids510()).toEqual([S[3]]); // the older page makes no progress -> no further request
+      expect(cpOf(rig.dbPath, "user_msgid")).toBe(S[3]);
     } finally {
       await rig.stop();
     }

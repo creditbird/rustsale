@@ -1023,8 +1023,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       CREATE TABLE zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));
       INSERT INTO channel_accounts (channel, provider_account_key, display_name, connection_status, created_at, updated_at, self_external_id) VALUES ('zalo', '90007', 'Catchup Owner', 'connected', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z', '90007');
       INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-ws-07', 'zca-rl-test/1.0', '[{"name":"zpw_sek","value":"ws_tok_7","domain":"chat.zalo.me","path":"/"}]', 'vi', 'Catchup Owner', 'valid', '90007', 1);
-      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msg', '1000', '2026-12-16T00:00:00Z');
-      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'group_msg', '2000', '2026-12-16T00:00:00Z');
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msgid', '1000', '2026-12-16T00:00:00Z');
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'group_msgid', '2000', '2026-12-16T00:00:00Z');
       INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_react', '3000', '2026-12-16T00:00:00Z');
       INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'group_react', '4000', '2026-12-16T00:00:00Z');
     `);
@@ -1223,7 +1223,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
     const w = spawnWorker(
       ["--stdio", "--data-dir", dataDir],
-      { RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${httpServer.port}` },
+      { RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${httpServer.port}`, RUSTSALE_ZALO_CATCHUP_MAX_PAGES: "5" },
     );
     try {
       // Wait for connection 2 (auto-reconnect) to ingest msg 1005
@@ -1247,8 +1247,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       // 1. Verify connection 1 (startup): all 4 commands sent with pre-seeded checkpoints + pagination + 5-page cap
       const c1 = framesByConn[0]!;
       const c1_510 = c1.filter((f) => f.cmd === 510).map((f) => f.json.lastId);
-      // RS #474: after the checkpoint chain ends, one bounded fallback re-ask (lastId null) is sent per connect.
-      expect(c1_510).toEqual(["1000", "1002", "1004", null]);
+      // RS #474: forward paging from the msgId cursor, no lastId=null re-ask (null returns the OLDEST page).
+      expect(c1_510).toEqual(["1000", "1002", "1004"]);
       const c1_511 = c1.filter((f) => f.cmd === 511).map((f) => f.json.lastId);
       // Safety cap: max 5 pages (2000 -> 2001 -> 2002 -> 2003 -> 2004), stops at 5!
       expect(c1_511).toEqual(["2000", "2001", "2002", "2003", "2004"]);
@@ -1259,8 +1259,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       // 2. Verify connection 2 (auto-reconnect): resumes from advanced checkpoints!
       const c2 = framesByConn[1]!;
-      // RS #474: the trailing null fallback re-ask may or may not land before the mock drops conn 2.
-      expect(c2.filter((f) => f.cmd === 510).map((f) => f.json.lastId).filter((x) => x !== null)).toEqual(["1004", "1005"]);
+      expect(c2.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1004", "1005"]);
       expect(c2.filter((f) => f.cmd === 511)[0]?.json.lastId).toBe("2005");
       // 610 received replayed cursor 3005 (<= start_cp 3005), so it MUST NOT loop for a 2nd page!
       expect(c2.filter((f) => f.cmd === 610).map((f) => f.json.lastId)).toEqual(["3005"]);
@@ -1268,7 +1267,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       // 3. Verify connection 3 (manual zalo.reconnect): resumes from 1005 -> ingests 1006!
       const c3 = framesByConn[2]!;
-      expect(c3.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1005", "1006", null]);
+      expect(c3.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1005", "1006"]);
       expect(c3.some((f) => f.cmd === 511 && f.json.lastId === "2005")).toBe(true);
       expect(c3.some((f) => f.cmd === 610 && f.json.lastId === "3005")).toBe(true);
       expect(c3.some((f) => f.cmd === 611 && f.json.lastId === "4005")).toBe(true);
@@ -1298,9 +1297,9 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       const cps = db.query("SELECT stream, last_action_id FROM zalo_sync_checkpoints WHERE channel_account_id=1 ORDER BY stream").all() as any[];
       expect(cps).toEqual([
-        { stream: "group_msg", last_action_id: "2005" },
+        { stream: "group_msgid", last_action_id: "2005" },
         { stream: "group_react", last_action_id: "4005" },
-        { stream: "user_msg", last_action_id: "1006" },
+        { stream: "user_msgid", last_action_id: "1006" },
         { stream: "user_react", last_action_id: "3005" },
       ]);
       db.close();
@@ -1444,7 +1443,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       expect(delta2.data.message.textContent).toBe("Plain fallback msg");
 
       const db = new Database(path.join(dataDir, "rustsale.db"), { readonly: true });
-      const cp = db.query("SELECT last_action_id FROM zalo_sync_checkpoints WHERE stream='user_msg'").get() as any;
+      const cp = db.query("SELECT last_action_id FROM zalo_sync_checkpoints WHERE stream='user_msgid'").get() as any;
       expect(cp.last_action_id).toBe("5002");
       db.close();
     } finally {
@@ -1467,7 +1466,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));
       INSERT INTO channel_accounts (channel, provider_account_key, display_name, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES ('zalo', '90010', 'Avatar Owner', 'connected', '{}', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z', '90010');
       INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-ws-10', 'zca-rl-test/1.0', '[{"name":"zpw_sek","value":"ws_tok_10","domain":"chat.zalo.me","path":"/"}]', 'vi', 'Avatar Owner', 'valid', '90010', 1);
-      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msg', '7000', '2026-12-16T00:00:00Z');
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msgid', '7000', '2026-12-16T00:00:00Z');
       INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, avatar_url, created_at, updated_at) VALUES ('zalo', 1, 'zalo_uid', '77101', 'Co Avatar', 'https://av.test/77101.jpg', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
       INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, avatar_url, created_at, updated_at) VALUES ('zalo', 1, 'zalo_uid', '77102', 'Avatar Rong', '', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
     `);

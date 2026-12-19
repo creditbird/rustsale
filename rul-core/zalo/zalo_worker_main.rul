@@ -2851,7 +2851,7 @@ $c73_pi = Add 36 %sid
 %mp = RegionLoad i64x1 40 72
 $c73_mpz = CmpLt %mp 1
 If $c73_mpz
-  %mp = 5
+  %mp = 60
 End
 $c73_mpm = Sub %mp 1
 $c73_pmax = CmpGt %pages $c73_mpm
@@ -2866,21 +2866,9 @@ $c73_li = Add 48 %sid
 $c73_hl = CmpGt %llen 0
 If $c73_hl
   $c73_cmp1 = Call 72(60416, %clen, %lbase, %llen)
-  $c73_rep = CmpEq $c73_cmp1 0
+  $c73_rep = CmpLt $c73_cmp1 1
   If $c73_rep
     _ = Call 110(%sid, 3200, 9)
-    Return 0
-  End
-End
-%sbase = Add 1114112 $c73_sm
-$c73_si = Add 44 %sid
-%slen = RegionLoad i64x1 40 $c73_si
-$c73_hs = CmpGt %slen 0
-If $c73_hs
-  $c73_cmp2 = Call 72(60416, %clen, %sbase, %slen)
-  $c73_le = CmpLt $c73_cmp2 1
-  If $c73_le
-    _ = Call 110(%sid, 3209, 13)
     Return 0
   End
 End
@@ -4421,10 +4409,10 @@ If $i97_mxn
   %mx = 2097152
 End
 RegionStore i64x1 40 66 %mx
-%pgv = Call 95(3107, 32, 1, 20)
+%pgv = Call 95(3107, 32, 1, 200)
 $i97_pgn = CmpLt %pgv 0
 If $i97_pgn
-  %pgv = 5
+  %pgv = 60
 End
 RegionStore i64x1 40 72 %pgv
 %dl = RegionLoad i64x1 40 1
@@ -4826,7 +4814,7 @@ End
 _ = Call 103(%p)
 End 0
 
-# func 107: RS #474 cu_fallback() -> 0. Log line when the 1-1 stream is asked again from the newest page (lastId null)
+# func 107: RS #474 cu_fallback() -> 0. Unused since the msgId cursor (the null re-ask was wrong: lastId=null returns the OLDEST page, not the newest)
 Func 107
 local %p = 0
 %p = Call 100(3177, 11)
@@ -4878,24 +4866,12 @@ $g109_pg = RegionLoad i64x1 40 72
 _ = Call 103(%p)
 End 0
 
-# func 110: RS #474 cu_finish(sid, why_off, why_len) -> 0. A catch-up chain ended. Stream 0 (1-1 messages) that did not get anything newer than the checkpoint is asked once more from the newest page (lastId null); every other end just marks the stream done
+# func 110: RS #474 cu_finish(sid, why_off, why_len) -> 0. A catch-up chain ended (empty page, no progress, or the page cap): log it and mark the stream done for this connection. The stored cursor (msgId of the last page element) is what the next start resumes from
 Func 110
 local %sid = 0
 local %woff = 1
 local %wlen = 2
 _ = Call 106(%sid, %woff, %wlen)
-$f110_s0 = CmpEq %sid 0
-$f110_fb = RegionLoad i64x1 40 73
-$f110_nf = CmpEq $f110_fb 0
-$f110_do = MaskAnd $f110_s0 $f110_nf
-If $f110_do
-  RegionStore i64x1 40 73 1
-  RegionStore i64x1 40 36 1
-  RegionStore i64x1 40 40 0
-  _ = Call 107()
-  _ = Call 70(0, 1118208, 0)
-  Return 0
-End
 $f110_di = Add 40 %sid
 RegionStore i64x1 40 $f110_di 1
 End 0
