@@ -323,6 +323,7 @@ data seg 0 {
   X_CATEGORY = hex "63617465676f7279"
   X_PEER = hex "70656572"
   X_LIDS = hex "406c6964"
+  X_DOTLID = hex "2e6c6964"
   X_SPN = hex "73656e6465725f706e"
   X_PPN = hex "7061727469636970616e745f706e"
   X_RECIP = hex "726563697069656e74"
@@ -8847,7 +8848,9 @@ local %o_0 = 0
 local %n_1 = 1
 local %u_2_0 = 2
 local %t_3_1 = 3
-local %t_3_2 = 3
+local %t_4_2 = 4
+local %t_5_3 = 5
+local %t_5_4 = 5
 $f188_1 = Call 187(%o_0, %n_1)
 %u_2_0 = $f188_1
 $f188_3 = CmpGt %u_2_0 0
@@ -8855,38 +8858,60 @@ $f188_2 = MaskNot $f188_3
 If $f188_2
 Return 0
 End
+%t_3_1 = 0
 $f188_4 = Call 184(%o_0, %n_1, X_LIDS.off, X_LIDS.len)
 $f188_5 = CmpEq $f188_4 0
 $f188_6 = MaskNot $f188_5
 If $f188_6
-%t_3_1 = 0
-$f188_7 = Call 109(4395336)
-$f188_8 = CmpGt $f188_7 0
-If $f188_8
-$f188_9 = Call 109(4395336)
-$f188_10 = CmpEq %u_2_0 $f188_9
-If $f188_10
+%t_3_1 = 1
+Else
+%t_4_2 = 0
+$f188_7 = CmpGt %n_1 4
+If $f188_7
+$f188_8 = Add %o_0 %n_1
+$f188_9 = Sub $f188_8 4
+$f188_10 = Call 154($f188_9, 4, X_DOTLID.off, X_DOTLID.len)
+$f188_11 = CmpEq $f188_10 0
+$f188_12 = MaskNot $f188_11
+If $f188_12
+%t_4_2 = 1
+End
+End
+$f188_13 = CmpEq %t_4_2 1
+If $f188_13
 %t_3_1 = 1
 End
 End
-$f188_11 = CmpEq %t_3_1 1
-If $f188_11
+$f188_14 = CmpEq %t_3_1 1
+If $f188_14
+%t_5_3 = 0
+$f188_15 = Call 109(4395336)
+$f188_16 = CmpGt $f188_15 0
+If $f188_16
+$f188_17 = Call 109(4395336)
+$f188_18 = CmpEq %u_2_0 $f188_17
+If $f188_18
+%t_5_3 = 1
+End
+End
+$f188_19 = CmpEq %t_5_3 1
+If $f188_19
 Return 1
 End
 Return 0
 End
-%t_3_2 = 0
-$f188_12 = Call 109(4395280)
-$f188_13 = CmpGt $f188_12 0
-If $f188_13
-$f188_14 = Call 109(4395280)
-$f188_15 = CmpEq %u_2_0 $f188_14
-If $f188_15
-%t_3_2 = 1
+%t_5_4 = 0
+$f188_20 = Call 109(4395280)
+$f188_21 = CmpGt $f188_20 0
+If $f188_21
+$f188_22 = Call 109(4395280)
+$f188_23 = CmpEq %u_2_0 $f188_22
+If $f188_23
+%t_5_4 = 1
 End
 End
-$f188_16 = CmpEq %t_3_2 1
-If $f188_16
+$f188_24 = CmpEq %t_5_4 1
+If $f188_24
 Return 1
 End
 Return 0

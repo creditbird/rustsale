@@ -377,4 +377,32 @@ describe("RS #467 notification ack, retry receipt, hosted own device", () => {
       await rig.stop();
     }
   }, T);
+
+  test("N1: a hosted.lid device carrying the own LID is outbound; a hosted.lid contact whose digits equal the own phone is not", async () => {
+    if (skip()) return;
+    const rig = await makeRig("hosted-lid");
+    try {
+      rig.conn.sendInboundSignal1to1({
+        id: "H467-2",
+        from: `${OWN_LID}:99@hosted.lid`,
+        session: rig.sess(`${OWN_LID}:99@hosted.lid`),
+        protoBytes: encodeWaTextMessage("tu thiet bi hosted.lid cua minh"),
+        extraAttrs: { recipient: CONTACT_PN_JID },
+      });
+      await waitMsg(rig, "H467-2");
+      const mine = msgRow(rig.db, "H467-2")!;
+      expect(mine.d).toBe("outbound");
+      expect(mine.thread).toBe(CONTACT_PN_JID);
+      rig.conn.sendInboundSignal1to1({
+        id: "H467-3",
+        from: `${SELF_PN}@hosted.lid`,
+        session: rig.sess(`${SELF_PN}@hosted.lid`),
+        protoBytes: encodeWaTextMessage("nguoi la trung so"),
+      });
+      await waitMsg(rig, "H467-3");
+      expect(msgRow(rig.db, "H467-3")!.d).toBe("inbound");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
 });

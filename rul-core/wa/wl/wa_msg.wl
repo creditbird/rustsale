@@ -21,6 +21,7 @@ data X_CLASS str "class";
 data X_CATEGORY str "category";
 data X_PEER str "peer";
 data X_LIDS str "@lid";
+data X_DOTLID str ".lid";
 data X_SPN str "sender_pn";
 data X_PPN str "participant_pn";
 data X_RECIP str "recipient";
@@ -175,7 +176,8 @@ func jid_user_num(o, n) {
 func is_own_jid(o, n) {
   let u = jid_user_num(o, n);
   if (u <= 0) { return 0; }
-  if (jid_is(o, n, X_LIDS.off, X_LIDS.len)) { if (ld64le(SUP_LID) > 0 && u == ld64le(SUP_LID)) { return 1; } return 0; }
+  // @lid and @hosted.lid carry a LID user; @s.whatsapp.net, @c.us and @hosted carry the phone number
+  if (jid_is(o, n, X_LIDS.off, X_LIDS.len) || (n > 4 && eq_mem_cd(o + n - 4, 4, X_DOTLID.off, X_DOTLID.len))) { if (ld64le(SUP_LID) > 0 && u == ld64le(SUP_LID)) { return 1; } return 0; }
   // any other domain (@s.whatsapp.net, @c.us, @hosted for Business Cloud-API devices): the user part is the phone number
   if (ld64le(SUP_USER) > 0 && u == ld64le(SUP_USER)) { return 1; }
   return 0;

@@ -1,5 +1,5 @@
 // RS #467: the WhatsApp worker's English login / send errors reach the person in Vietnamese.
-import { expect, test } from "bun:test";
+import { expect, test } from "nsh/test";
 import { localizeChannelError, localizeSendError } from "./stores/channelAccountStatus";
 
 const LOGIN = [
