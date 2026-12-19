@@ -49,7 +49,7 @@ data seg 0 {
   S_DESKTOP = hex "4465736b746f70"
   S_EN = hex "656e"
   S_US = hex "5553"
-  S_RUSTSALE = hex "5275737453616c65"
+  S_RSALE = hex "5253616c65"
   S_IQ = hex "6971"
   S_ID = hex "6964"
   S_TYPE = hex "74797065"
@@ -1760,7 +1760,7 @@ $f57_56 = Call 20(%os_sp_10_8)
 $f57_57 = Call 17(19344, 1, $f57_55, $f57_56)
 %r_7_5 = $f57_57
 Else
-$f57_58 = Call 54(19344, 1, S_RUSTSALE.off, S_RUSTSALE.len)
+$f57_58 = Call 54(19344, 1, S_RSALE.off, S_RSALE.len)
 %r_7_5 = $f57_58
 End
 $f57_59 = CmpLt %r_7_5 0

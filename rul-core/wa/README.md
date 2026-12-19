@@ -57,3 +57,7 @@ The worker writes one text line per stage to `<data-dir>/logs/wa-worker.log` (06
 - **Size limit**: `RUSTSALE_WA_LOG_MAX` bytes per file (default 2 MiB, clamped 4 KiB..8 MiB). At the limit the file is renamed to `wa-worker.log.1` (replacing the old one) and a new file starts: at most 2x the limit on disk.
 - `RUSTSALE_WA_LOG_HB_MS` (default 300000, min 1000): interval of the `hb` counters line (`rx msg dec_ok dec_fail ingest_ok ingest_err retry hs_chunks dropped rotations phase`).
 - A failing log write is dropped and counted (`dropped=`); the log never changes the worker's behaviour. Tests: `tests/wa_diag_log_rs465.test.ts`.
+
+## RS #465 — linked-device name
+
+The name the phone shows under *Linked devices* is `RSale` (DeviceProps.os in the registration ClientPayload, `S_RSALE` in `vendor/wa_pair.rul`, generated from `wa-rl/tools/wl/wa_pair.wl`). It was `RustSale` before 0.1.0-32. An account that is already linked keeps the old name on the phone until it is unlinked and re-linked (the name is only sent at registration). Test: `tests/wa_device_name_rsale.test.ts`.

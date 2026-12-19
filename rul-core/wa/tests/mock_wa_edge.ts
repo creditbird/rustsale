@@ -345,7 +345,7 @@ export function buildRegistrationClientPayload(opts: {
   regIdBuf.writeUInt32BE(opts.regId >>> 0);
   const skeyIdBuf = Buffer.from([(opts.skeyId >> 16) & 0xff, (opts.skeyId >> 8) & 0xff, opts.skeyId & 0xff]);
   const devProps = Buffer.concat([
-    pbBytes(1, opts.deviceName ?? "RustSale"),
+    pbBytes(1, opts.deviceName ?? "RSale"),
     pbU(3, 7), // DESKTOP
     pbBool(4, false),
   ]);
