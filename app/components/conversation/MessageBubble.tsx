@@ -32,6 +32,7 @@ import {
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
 import { MAX_RESOLVED_MEDIA } from "../../stores/mediaSpool";
+import { localizeSendError } from "../../stores/channelAccountStatus";
 import { formatEmoticons } from "../../stores/emoticons";
 import { extractMessageMentions } from "../../stores/mentions";
 import {
@@ -1111,8 +1112,8 @@ export function MessageBubble(props: MessageBubbleProps) {
           <If when={statusKind() === "failed"}>
             <View
               testID={`msg-status-${r().id}`}
-              accessibilityLabel={`Gửi lỗi${r().errorMessage ? `: ${r().errorMessage}` : ""}`}
-              tooltip={<Tooltip text={r().errorMessage?.trim() || "Gửi lỗi"} placement="top" />}
+              accessibilityLabel={`Gửi lỗi${localizeSendError(r().errorMessage) ? `: ${localizeSendError(r().errorMessage)}` : ""}`}
+              tooltip={<Tooltip text={localizeSendError(r().errorMessage) ?? "Gửi lỗi"} placement="top" />}
               class="select-none flex-row items-center gap-1"
             >
               <Icon name="circle-alert" size={12} class="tint-danger" />

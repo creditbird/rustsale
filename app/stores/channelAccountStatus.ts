@@ -26,6 +26,35 @@ const ERROR_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ["invalid oauth access token", "Token Facebook đã hết hạn hoặc không hợp lệ. Dán lại access token mới."],
   ["session has expired", "Token Facebook đã hết hạn. Dán lại access token mới."],
   ["pairing failed", "Ghép đôi WhatsApp thất bại. Quét lại mã QR."],
+  // RS #467: strings the WhatsApp worker emits in English (login errors and failed sends); each gets its Vietnamese sentence.
+  ["max retries exceeded", "Gửi lỗi sau nhiều lần thử. Kiểm tra kết nối WhatsApp rồi gửi lại."],
+  ["logged_out", "Điện thoại đã gỡ thiết bị này khỏi WhatsApp. Bấm Kết nối lại để quét mã QR."],
+  ["pairing was rejected", "WhatsApp từ chối ghép đôi. Quét lại mã QR."],
+  ["all qr codes expired", "Các mã QR WhatsApp đã hết hạn. Bấm Thêm tài khoản WhatsApp để lấy mã mới."],
+  ["connection closed during pairing", "Kết nối bị ngắt khi ghép đôi WhatsApp. Thử lại."],
+  ["could not generate device keys", "Không tạo được khóa thiết bị WhatsApp. Thử lại."],
+  ["connection to whatsapp failed", "Không kết nối được tới WhatsApp. Kiểm tra mạng rồi thử lại."],
+  ["group, broadcast and newsletter sending is not supported", "Chưa hỗ trợ gửi tin vào nhóm, danh sách phát hoặc kênh WhatsApp. Hãy gửi từ điện thoại."],
+  ["recipient has no usable prekey bundle", "Không gửi được: người nhận chưa sẵn sàng nhận tin mã hóa. Thử lại sau."],
+  ["connection lost before the server acknowledged the message", "Mất kết nối trước khi WhatsApp xác nhận. Tin có thể đã đến, hãy kiểm tra trên điện thoại trước khi gửi lại."],
+  ["message rejected by server", "WhatsApp từ chối tin nhắn này."],
+  ["authentication failure", "Phiên WhatsApp không còn hợp lệ. Kết nối lại tài khoản trong Cài đặt."],
+  ["acknowledgement timeout", "WhatsApp không phản hồi kịp. Thử gửi lại."],
+  ["timeout waiting for the server", "WhatsApp không phản hồi kịp. Thử gửi lại."],
+  ["connection lost", "Mất kết nối tới WhatsApp. Tin sẽ được gửi lại khi có mạng."],
+  ["attachment too large", "Tệp đính kèm quá lớn (tối đa 15 MiB)."],
+  ["attachment is empty", "Tệp đính kèm rỗng."],
+  ["cannot read attachment file", "Không đọc được tệp đính kèm."],
+  ["attachment path missing", "Thiếu đường dẫn tệp đính kèm."],
+  ["remote attachment urls are not supported", "Chưa hỗ trợ gửi tệp từ đường dẫn mạng. Hãy tải tệp về máy rồi gửi."],
+  ["media upload failed", "Tải tệp lên WhatsApp thất bại. Thử lại."],
+  ["invalid upload response", "WhatsApp trả về phản hồi tải lên không hợp lệ. Thử lại."],
+  ["media encryption failed", "Mã hóa tệp đính kèm thất bại."],
+  ["media_conn request failed", "Không lấy được máy chủ tải tệp WhatsApp. Thử lại."],
+  ["cdn endpoint unsupported", "Máy chủ tải tệp WhatsApp không được hỗ trợ."],
+  ["text too long", "Tin nhắn quá dài."],
+  ["empty message", "Tin nhắn trống."],
+  ["conversation has no recipient", "Hội thoại không có người nhận."],
 ];
 
 const GENERIC = "Kênh báo lỗi. Thử lại sau ít phút; nếu vẫn lỗi, hãy kết nối lại tài khoản.";
@@ -44,6 +73,21 @@ export function localizeChannelError(raw: string | null | undefined): string | n
   }
   if (VIETNAMESE.test(text)) return text;
   return GENERIC;
+}
+
+/**
+ * RS #467: the text a failed message's tooltip shows: a known WhatsApp worker string in Vietnamese, anything else (Vietnamese or another channel's text) unchanged.
+ * Unlike `localizeChannelError`, an unknown English string is kept so Zalo/Facebook diagnostics are not hidden behind a generic sentence.
+ */
+export function localizeSendError(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (text === "") return null;
+  const lower = text.toLowerCase();
+  for (const [needle, sentence] of ERROR_SENTENCES) {
+    if (lower.includes(needle)) return sentence;
+  }
+  return text;
 }
 
 /** The sentence the Zalo QR dialog shows when the worker gives no usable diagnostic (or one that fails the allowlist below). */
