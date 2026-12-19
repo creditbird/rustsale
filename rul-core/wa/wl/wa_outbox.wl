@@ -1765,6 +1765,7 @@ func sd_unmarked(th, e) {
 
 // pass 1: flag 16 on every usable device that gets a <to> in this stanza. Returns their count, MD_OWNUC = own devices among them (1:1)
 func sd_need(th, grp) {
+  st64le(MD_SENT + 16, 0);
   let n = ld64le(MD_N);
   let i = 0;
   let np = 0;
@@ -1775,6 +1776,8 @@ func sd_need(th, grp) {
     if ((f & 8) == 0 && (f & 6) != 0) {
       let need = 1;
       if (grp != 0) { need = sd_unmarked(th, e); }
+      // group: a usable device that already holds our sender key can read the skmsg (MD_SENT+16 = how many)
+      if (grp != 0 && need == 0) { st64le(MD_SENT + 16, ld64le(MD_SENT + 16) + 1); }
       if (need != 0) {
         f = f | 16;
         np += 1;
@@ -1958,11 +1961,13 @@ func ob_send(now) {
   let cntp = p;
   p = tp_body_cnt(p, 0);
   let nch = 0;
+  st64le(MD_WR, 0);
   if (dir != 0) {
     p = sd_parts(p, 1, pl, al);
     if (p < 0) { return sd_fail(p); }
     nch += 1;
   } else if (np > 0) {
+    let p0 = p;
     p = tp_node(p, U_PARTS.off, U_PARTS.len, 3);
     let pcnt = p;
     p = tp_body_cnt(p, 0);
@@ -1971,10 +1976,11 @@ func ob_send(now) {
     let wr = ld64le(MD_WR);
     // 1:1: not one device of the contact got a copy (bundle error / absent / bad signature) -> the message would be lost silently
     if (grp == 0 && ld64le(MD_SENT) == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
-    if (grp != 0 && wr == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
     st32be(pcnt, wr);
-    nch += 1;
+    if (wr == 0) { p = p0; } else { nch += 1; }
   }
+  // group: nobody can read the skmsg (no device got the SKDM now and none had it before) -> the message would be lost silently
+  if (grp != 0 && ld64le(MD_WR) == 0 && ld64le(MD_SENT + 16) == 0) { return sd_abort(2, OE_BNDL.off, OE_BNDL.len); }
   if (grp != 0) {
     let cl = sd_skmsg(th, pl);
     if (cl < 0) { return sd_fail(cl); }

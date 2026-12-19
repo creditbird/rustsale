@@ -503,6 +503,33 @@ describe("RS #469 QA fixes (B1-B3, N1)", () => {
     }
   }, T);
 
+  test("B4: first group message with NO usable bundle (IQ 406 or every device absent) FAILS instead of sending an unreadable skmsg; recovers next time", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b4");
+    try {
+      rig.edge.groupParticipants.set(GROUP, [OWN_PN_JID, CONTACT_PN_JID, PEER2_JID]);
+      rig.edge.failPreKeyFetch = true;
+      const m1 = enqueue(rig, GROUP, "group", "nhom loi 406");
+      await pollUntil(() => jobState(rig, m1).status === "failed", 15000, 50, "406 job fails");
+      expect(jobState(rig, m1).last_error ?? "").toContain("prekey bundle");
+      rig.edge.failPreKeyFetch = false;
+      rig.edge.skipBundleFor.add(CONTACT_PN_JID);
+      rig.edge.skipBundleFor.add(PEER2_JID);
+      const m2 = enqueue(rig, GROUP, "group", "nhom vang het");
+      await pollUntil(() => jobState(rig, m2).status === "failed", 15000, 50, "absent job fails");
+      expect(rig.edge.outboundMessages.length).toBe(0);
+      // bundles back: the skmsg + SKDM go out
+      rig.edge.skipBundleFor.clear();
+      const m3 = enqueue(rig, GROUP, "group", "da phuc hoi");
+      const msg = (await rig.edge.waitForOutboundMessage(1, 20000)).node;
+      expect(toNodes(msg).length).toBe(2);
+      expect(encOf(msg)[0].attrs.type).toBe("skmsg");
+      await pollUntil(() => jobState(rig, m3).status === "completed", 10000, 50, "recovered job");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
   test("N1: a 30000-char text to several devices fails cleanly before overflowing the stanza buffer; the next small message still goes out", async () => {
     if (skip()) return;
     const rig = await makeRig("qa-n1");
