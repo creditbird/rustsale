@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 SRC="${1:?usage: build-deb.sh <nsh-output-dir> <out-dir>}"
 OUT="${2:?usage: build-deb.sh <nsh-output-dir> <out-dir>}"
 VERSION="${PKG_VERSION:-$(deb_version)}"
-MAINTAINER="${MAINTAINER:-RustSale Packagers <packaging@rustsale.invalid>}"
+MAINTAINER="${MAINTAINER:-RSale Packagers <packaging@rustsale.invalid>}"
 ARCH=amd64
 
 WORK="$(mktemp -d)"

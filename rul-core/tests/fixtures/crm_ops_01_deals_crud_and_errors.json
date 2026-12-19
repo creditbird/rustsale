@@ -86,7 +86,7 @@
         "value": 3200.0
       }
     ],
-    "invalidCurrencyError": "Invalid currency 'EUR': RustSale CRM currently only supports 'VND' and 'USD'",
+    "invalidCurrencyError": "Invalid currency 'EUR': RSale CRM currently only supports 'VND' and 'USD'",
     "missingDealStageError": "deal 999 not found",
     "missingLeadError": "lead 999 not found"
   }

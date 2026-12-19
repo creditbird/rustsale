@@ -1,4 +1,4 @@
-# RustSale v4 Phase 3 — Rootless Podman systemd Quadlet unit (RS-V4 #348)
+# RSale v4 Phase 3 — Rootless Podman systemd Quadlet unit (RS-V4 #348)
 # Install on VPS as a non-root user:
 #   mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
 #   cp packaging/container/rustsale-headless.container ~/.config/containers/systemd/
@@ -7,7 +7,7 @@
 #   systemctl --user enable --now rustsale-headless.service
 
 [Unit]
-Description=RustSale v4 Headless Server (daemon + pure-Rul workers + MCP)
+Description=RSale v4 Headless Server (daemon + pure-Rul workers + MCP)
 After=network-online.target
 Wants=network-online.target
 

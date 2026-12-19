@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manage RustSale local API clients. Never prints a token.
+# Manage RSale local API clients. Never prints a token.
 #   local-api-token.sh create <name> [scopes]   # scopes: comma list, default inbox,timeline,read,send
 #   local-api-token.sh revoke <name>
 #   local-api-token.sh list

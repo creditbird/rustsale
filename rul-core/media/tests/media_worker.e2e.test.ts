@@ -788,6 +788,9 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     const mail = smtpServer.received[smtpServer.received.length - 1];
     expect(mail.rcptTo).toContain("buyer@customer.test");
     expect(mail.data).toContain("Email body from pure Rul media worker");
+    // RS #465: the default subject customers see must be the product name RSale, never the legacy RustSale.
+    expect(mail.data).toMatch(/^Subject: RSale Message\r?$/m);
+    expect(mail.data).not.toContain("RustSale");
   });
 
   // ---- #446 Track 1B: real multipart/form-data (Messenger) & multipart/mixed (Email) ----

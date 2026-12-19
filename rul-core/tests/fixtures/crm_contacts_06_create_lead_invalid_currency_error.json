@@ -11,7 +11,7 @@
     "currency": "EUR"
   },
   "expected": {
-    "error": "Invalid currency 'EUR': RustSale CRM currently only supports 'VND' and 'USD'",
+    "error": "Invalid currency 'EUR': RSale CRM currently only supports 'VND' and 'USD'",
     "leadCountAfter": 0,
     "ok": false
   }
