@@ -253,6 +253,22 @@ const GS_NOFULL  = 0x007E3078;   // 1 = a full (members) query was lost: members
 const GS_IQID    = 0x007E3100;   // 32 B iq id
 const GS_ENVB    = 0x007E3200;   // 32 B env scratch
 
+// ---- RS #483: WhatsApp active IQ + offline pull (ib offline_preview/offline_batch); 0x007E3800..0x007E3BFF (free window inside the GS block) ----
+const OF_AQ      = 0x007E3800;   // 0 none, 1 = the active IQ was sent and its answer is pending
+const OF_AQ_DL   = 0x007E3808;   // deadline of that answer (monotonic ms)
+const OF_IQN     = 0x007E3810;   // active iq counter
+const OF_IQL     = 0x007E3818;   // length of OF_IQID
+const OF_ACTIVE  = 0x007E3820;   // 1 while the offline backlog of the current connection is being delivered
+const OF_DONE    = 0x007E3828;   // 1 once <ib><offline/> was seen on the current connection
+const OF_TOTAL   = 0x007E3830;   // stanzas announced by <offline_preview count>
+const OF_PROC    = 0x007E3838;   // stanzas with an offline attribute received
+const OF_ARM     = 0x007E3840;   // 1 = batch continuation armed (offline_resume.rs send_first_batch)
+const OF_INFL    = 0x007E3848;   // 1 = a batch is in flight and its first stanza has not arrived yet (prev_batch_inflight)
+const OF_NEXT    = 0x007E3850;   // monotonic ms when the next batch may be sent (0 = none scheduled)
+const OF_NB      = 0x007E3858;   // batches sent on the current connection
+const OF_IQID    = 0x007E3900;   // 32 B iq id
+const OF_TAPE    = 0x007E3A00;   // 512 B tape scratch for the ib / iq sent from this file (256..: digit scratch)
+
 // ---- RS #424: HistorySync (WhatsApp history download + ingest); 0x007E4000..0x007EFFFF + eager-grown 0x02800000..0x03FFFFFF ----
 const G_HIST     = 0x006B0328;   // 1 while a history message is being turned into a record (skips SKDM store, live-only effects)
 const HS_CTL     = 0x007E4000;   // 4 KiB state words

@@ -2032,6 +2032,7 @@ func ob_run(now) {
 // ======================= stanza handlers =======================
 // <iq> answer for the media_conn / prekey / usync / group metadata request in flight
 func ob_on_iq(n) {
+  if (of_on_iq(n) != 0) { return 0; }
   if (gs_on_iq(n) != 0) { return 0; }
   if (av_on_iq(n) != 0) { return 0; }
   let st = ld64le(OB_ST);

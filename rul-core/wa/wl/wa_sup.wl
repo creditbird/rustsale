@@ -273,12 +273,19 @@ func sup_go_online(now) {
   if (r < 0) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
   st64le(SUP_PH, 1);
   st64le(SUP_BO, 0);
+  // RS #483: post-login init of whatsapp-rust (node_io.rs 1069..1139): unified session, prekeys, then LEAVE PASSIVE MODE.
+  // The edge sends no live message and no backlog to a passive companion.
+  of_online(now);
   if (ld64le(SUP_UPL) == 0) {
     if (sup_upload_prekeys() < 0) {
       if (sup_upl_failed() == 1) { sup_logged_out(); return 0; }
       wa_ws::ws_disconnect(); sup_backoff(now); return 0;
     }
     st64le(SUP_UPL, 1);
+  }
+  if (of_send_active(now) < 0) {
+    if (sup_upl_failed() == 1) { sup_logged_out(); return 0; }
+    wa_ws::ws_disconnect(); sup_backoff(now); return 0;
   }
   dl_online();
   return 1;
@@ -335,6 +342,7 @@ func sup_tick(now) {
   if (n < 0) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
   if (n == 0) {
     if (ev == 6) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
+    of_tick(now);
     ob_tick(now);
     hs_tick(now);
     dl_tick(now);
@@ -350,6 +358,7 @@ func sup_tick(now) {
     return 0;
   }
   sup_node(n);
+  of_tick(now);
   ob_tick(now);
   hs_tick(now);
   return 1;

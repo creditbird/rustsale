@@ -305,6 +305,7 @@ include "wa_hist.wl";
 include "wa_dlog.wl";
 include "wa_avatar.wl";
 include "wa_grp.wl";
+include "wa_off.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to
@@ -790,10 +791,13 @@ func lg_finish() {
   st64le(SUP_WANT, 0);
   st64le(SUP_PH, 1);
   dl_online();
+  of_online(now_ms());
   // prekeys go out BEFORE login-success so a <stream:error 401/> that follows the login is still readable if the send fails
   let ur = sup_upload_prekeys();
   let gone = 0;
   if (ur < 0) { gone = sup_upl_failed(); } else { st64le(SUP_UPL, 1); }
+  // RS #483: leave passive mode after the prekeys (node_io.rs:1139), same as sup_go_online
+  if (ur >= 0 && of_send_active(now_ms()) < 0) { ur = -1; }
   wa_db_bridge::emit_line(L_RPL, evl);
   if (gone == 1) { sup_logged_out(); }
   else if (ur < 0) { wa_ws::ws_disconnect(); sup_backoff(now_ms()); }

@@ -1892,6 +1892,22 @@ export interface MockWaEdgeOptions {
   autoRespondUsync?: boolean;
   autoAckOutbound?: boolean;
   autoDeliveryReceiptOutbound?: boolean;
+  /**
+   * RS #483: like the real edge, a PASSIVE companion gets nothing: no live stanza and no backlog until it sends
+   * `<iq xmlns="passive" type="set"><active/></iq>` (answered with a bare result). With this option the edge then announces the backlog
+   * (`<ib><offline_preview count=N/></ib>`), sends only `primer` stanzas (default 5), and releases every further `batchSize` (default 200)
+   * stanzas only when it receives `<ib><offline_batch count=../></ib>` ("without those requests the backlog is silently dropped after the
+   * primer"). After the last backlog stanza it sends `<ib><offline count=N/></ib>` and then the `live` stanzas. Each entry is a sender that
+   * emits ONE stanza on the connection (add `extraAttrs: { offline: "<n>" }` to backlog stanzas, like the edge does).
+   */
+  offlineSync?: {
+    backlog: Array<(conn: MockWaEdgeConn) => void>;
+    live?: Array<(conn: MockWaEdgeConn) => void>;
+    primer?: number;
+    batchSize?: number;
+  };
+  /** RS #483: answer to the active IQ: "ok" (default) | "error" (406) | "ignore". */
+  activeIqReply?: "ok" | "error" | "ignore";
   onConn?: (conn: MockWaEdgeConn) => Promise<void>;
 }
 
@@ -1940,6 +1956,12 @@ export class MockWaEdgeServer {
   /** RS #465: size of every `participating` answer put on the wire (Noise payload bytes after compression, before the 3-byte frame length). */
   readonly participatingSent: Array<{ groups: number; wireBytes: number; rawBytes: number; compressed: boolean }> = [];
   readonly profilePicRequests: RecordedProfilePicRequest[] = [];
+  /** RS #483: every `<iq xmlns="passive">` received (child tag `active` / `passive`) and when. */
+  readonly passiveIqs: Array<{ iqId: string; child: string; atMs: number; connIndex: number }> = [];
+  /** RS #483: every `<ib>` received from the worker (unified_session, offline_batch ...). */
+  readonly ibReceived: Array<{ child: string; attrs: Record<string, string>; atMs: number; connIndex: number }> = [];
+  /** RS #483: stanzas released so far per connection index (backlog sent). */
+  readonly offlineSent = new Map<number, number>();
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
   private readonly connDone: Promise<void>[] = [];
@@ -2212,7 +2234,62 @@ export class MockWaEdgeServer {
           while (pongWaiters.length) clearTimeout(pongWaiters.shift()!.timer);
         });
 
+        const offl = { activeSeen: false, sent: 0, ended: false };
+        const offlineFlush = (upTo: number) => {
+          const sc = opts.offlineSync;
+          if (!sc || !activeConn) return;
+          while (offl.sent < sc.backlog.length && offl.sent < upTo) {
+            sc.backlog[offl.sent]!(activeConn);
+            offl.sent += 1;
+          }
+          instanceRef?.offlineSent.set(activeConn.index, offl.sent);
+          if (offl.sent >= sc.backlog.length && !offl.ended) {
+            offl.ended = true;
+            activeConn.sendNode({ tag: "ib", attrs: {}, content: [{ tag: "offline", attrs: { count: String(sc.backlog.length) } }] });
+            for (const live of sc.live ?? []) live(activeConn);
+          }
+        };
+
         const pushNode = (n: WaNode) => {
+          if (n.tag === "ib" && instanceRef) {
+            const kid = Array.isArray(n.content) ? n.content[0] : undefined;
+            instanceRef.ibReceived.push({ child: kid?.tag ?? "", attrs: { ...(kid?.attrs ?? {}) }, atMs: Date.now(), connIndex: activeConn?.index ?? -1 });
+            if (kid?.tag === "offline_batch" && offl.activeSeen && opts.offlineSync) {
+              const want = Math.max(1, Number(kid.attrs.count ?? "0") || 0);
+              offlineFlush(offl.sent + Math.min(want, opts.offlineSync.batchSize ?? 200));
+            }
+            return;
+          }
+          if (n.tag === "iq" && n.attrs.xmlns === "passive" && n.attrs.type === "set" && activeConn && instanceRef) {
+            const kid = Array.isArray(n.content) ? n.content[0] : undefined;
+            instanceRef.passiveIqs.push({ iqId: n.attrs.id ?? "", child: kid?.tag ?? "", atMs: Date.now(), connIndex: activeConn.index });
+            const mode = opts.activeIqReply ?? "ok";
+            if (mode === "ignore") return;
+            if (mode === "error") {
+              activeConn.sendNode({
+                tag: "iq",
+                attrs: { id: n.attrs.id ?? "", from: "s.whatsapp.net", type: "error" },
+                content: [{ tag: "error", attrs: { code: "406", text: "not-acceptable" } }],
+              });
+              return;
+            }
+            activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "", from: "s.whatsapp.net", type: "result" } });
+            if (kid?.tag === "active" && !offl.activeSeen) {
+              offl.activeSeen = true;
+              const sc = opts.offlineSync;
+              if (sc) {
+                if (sc.backlog.length > 0) {
+                  activeConn.sendNode({
+                    tag: "ib",
+                    attrs: {},
+                    content: [{ tag: "offline_preview", attrs: { count: String(sc.backlog.length), message: String(sc.backlog.length), notification: "0", receipt: "0", call: "0", appdata: "0" } }],
+                  });
+                }
+                offlineFlush(sc.primer ?? 5);
+              }
+            }
+            return;
+          }
           // Optional automatic handling for keepalive ping / media_conn / outbound ack+receipt
           if (
             opts.autoRespondPing &&
