@@ -101,6 +101,8 @@ interface RigOpts {
   groups?: Array<{ jid: string; subject: string; participants?: string[] }>;
   reply?: "ok" | "error" | "ignore" | "drop";
   env?: Record<string, string>;
+  compress?: boolean;
+  rich?: boolean;
 }
 
 async function makeRig(name: string, o: RigOpts = {}) {
@@ -114,6 +116,8 @@ async function makeRig(name: string, o: RigOpts = {}) {
   });
   for (const g of o.groups ?? []) edge.participatingGroups.push(g);
   if (o.reply) edge.participatingReply = o.reply;
+  if (o.compress) edge.participatingCompress = true;
+  if (o.rich) edge.participatingRich = true;
   const worker = spawnWaWorker(
     waWorkerBin!,
     dataDir,
@@ -333,6 +337,141 @@ describe("RS #465 WhatsApp group list sync (wa-worker real binary, temp DB)", ()
       }
       expect([...want]).toEqual([]);
       expect(conv(rig.db, G1)!.title).toBe("Ten Lan Hai");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// RS #465 round 2 (QA block on PR #477): a REAL oversize `participating` answer (no stream:error stand-in). The worker used to decode every
+// stanza into a 64 KiB tape and to close the link on any decode error, so >~300 groups saved nothing and the retry loop dropped the link again.
+// Now: Noise frame buffer 2 MiB, inflate 2 MiB, tape 4 MiB; a frame beyond that is dropped, the link kept, and logged as GS-E413.
+// ---------------------------------------------------------------------------------------------------------------------------------
+const gjid = (i: number) => `1203630${String(i).padStart(11, "0")}@g.us`;
+const manyGroups = (n: number, subj: (i: number) => string = (i) => `Nhom so ${i} - Khach si Ha Noi`) =>
+  Array.from({ length: n }, (_, i) => ({ jid: gjid(i + 1), subject: subj(i + 1) }));
+const countGroups = (db: Database) => (db.query("SELECT COUNT(*) c FROM channel_conversations WHERE kind = 'group'").get() as { c: number }).c;
+
+describe("RS #465 round 2: oversize `participating` answers (real frames), B1/B2/N1/N2/N3", () => {
+  for (const compress of [false, true]) {
+    test(`B1 ~40 KB answer (520 minimal groups, decodes to a tape far above the old 64 KiB${compress ? ", zlib" : ""}): all groups saved, link kept`, async () => {
+      if (skip()) return;
+      const rig = await makeRig(`b1-40-${compress ? "z" : "p"}`, { groups: manyGroups(520), rich: false, compress });
+      try {
+        await pollUntil(() => countGroups(rig.db) >= 520, 30000, 100, "520 groups saved");
+        const sent = rig.edge.participatingSent[0]!;
+        // the Noise payload the worker had to take in is bigger than the old 64 KiB tape allowed once decoded (tape ~ 2x binary)
+        expect(sent.rawBytes).toBeGreaterThan(36_000);
+        expect(sent.rawBytes).toBeLessThan(48_000);
+        expect(rig.edge.participatingRequests.length).toBe(1);
+        expect(rig.edge.connections.length).toBe(2); // pairing connection + the one login reconnect: the answer never cost a reconnect
+        expect(/ ev=gs_list ok=1 n=520 /.test(dlog(rig))).toBe(true);
+      } finally {
+        await rig.stop();
+      }
+    }, 120_000);
+
+    test(`B1 ~500 KB answer (1000 groups with the whatsapp-rust fields${compress ? ", zlib" : ""}): all 1000 groups saved, link kept`, async () => {
+      if (skip()) return;
+      const rig = await makeRig(`b1-500-${compress ? "z" : "p"}`, { groups: manyGroups(1000), rich: true, compress });
+      try {
+        await pollUntil(() => countGroups(rig.db) >= 1000, 60000, 200, "1000 groups saved");
+        const sent = rig.edge.participatingSent[0]!;
+        expect(sent.rawBytes).toBeGreaterThan(450_000);
+        expect(sent.rawBytes).toBeLessThan(700_000);
+        expect(rig.edge.participatingRequests.length).toBe(1);
+        expect(rig.edge.connections.length).toBe(2);
+        expect(/ ev=gs_list ok=1 n=1000 /.test(dlog(rig))).toBe(true);
+        expect(/ ev=frame_drop /.test(dlog(rig))).toBe(false);
+      } finally {
+        await rig.stop();
+      }
+    }, 150_000);
+  }
+
+  for (const [label, compress, n] of [
+    ["decoded size over the 2 MiB inflate cap (zlib bomb: small on the wire)", true, 9000],
+    ["wire size over the 2 MiB Noise frame cap (uncompressed)", false, 9000],
+  ] as const) {
+    test(`B1/N3 over-cap answer, ${label}: dropped ONCE with GS-E413 + Vietnamese sentence, link kept, no repeated disconnect, worker still ingests`, async () => {
+      if (skip()) return;
+      const rig = await makeRig(`b1-cap-${compress ? "z" : "p"}`, { groups: manyGroups(n), rich: true, compress });
+      try {
+        await pollUntil(() => / ev=gs_err code=GS-E413 /.test(dlog(rig)), 60000, 200, "GS-E413 log line");
+        const sent = rig.edge.participatingSent[0]!;
+        if (compress) expect(sent.rawBytes).toBeGreaterThan(2 * 1024 * 1024);
+        else expect(sent.wireBytes).toBeGreaterThan(2 * 1024 * 1024);
+        const lg = dlog(rig);
+        expect(lg.includes("Danh sách nhóm WhatsApp trả về quá lớn")).toBe(true);
+        expect(/ ev=frame_drop code=WS-E413 /.test(lg)).toBe(true);
+        // wait well beyond the gap (1 s) and the guard: the worker neither re-asks nor reconnects
+        await sleep(4000);
+        expect(rig.edge.participatingRequests.length).toBe(1);
+        expect(rig.edge.connections.length).toBe(2);
+        expect(countGroups(rig.db)).toBe(0);
+        // the link is alive: a live group message is still ingested
+        const group = new MockSenderKeyGroup(G2, 0x465003);
+        rig.conn.sendInboundGroupWithSkdm({
+          id: "G465-413",
+          groupJid: G2,
+          participant: MEMBER_A,
+          notify: "Anh A",
+          peerSession: rig.sess(MEMBER_A),
+          group,
+          protoBytes: encodeWaTextMessage("van song sau goi qua lon"),
+        });
+        await pollUntil(() => conv(rig.db, G2) !== null, 15000, 50, "live message after the dropped frame");
+      } finally {
+        await rig.stop();
+      }
+    }, 180_000);
+  }
+
+  test("B2: with GROUPS_FULL=1 the first full query lost turns members off until restart; a light success never turns them back on", async () => {
+    if (skip()) return;
+    const rig = await makeRig("b2", {
+      groups: [{ jid: G1, subject: "Nhom B2", participants: [MEMBER_A] }],
+      reply: "drop",
+      env: { RUSTSALE_WA_GROUPS_FULL: "1" },
+    });
+    try {
+      await pollUntil(() => rig.edge.participatingRequests.length >= 1, 20000, 50, "first (full) query");
+      expect(rig.edge.participatingRequests[0]!.participants).toBe(true);
+      rig.edge.participatingReply = "ok"; // the next answers are fine
+      await pollUntil(() => rig.edge.participatingRequests.length >= 2, 40000, 100, "second query after the reconnect");
+      await waitTitle(rig, G1, "Nhom B2", 20000);
+      expect(rig.edge.participatingRequests[1]!.participants).toBe(false); // light
+      // a light success must not re-arm the full query: hint again (w:gp2 change) and look at the next request
+      const before = rig.edge.participatingRequests.length;
+      rig.conn.sendNode({ tag: "notification", attrs: { id: "N465-B2", from: G1, type: "w:gp2", participant: MEMBER_A, t: "1700000900" }, content: [{ tag: "promote", attrs: {}, content: [{ tag: "participant", attrs: { jid: MEMBER_B } }] }] });
+      // the worker reconnected after the drop: the live connection is the latest one
+      const live = rig.edge.connections[rig.edge.connections.length - 1]!;
+      live.sendNode({ tag: "notification", attrs: { id: "N465-B2b", from: G1, type: "w:gp2", participant: MEMBER_A, t: "1700000901" }, content: [{ tag: "promote", attrs: {}, content: [{ tag: "participant", attrs: { jid: MEMBER_B } }] }] });
+      await pollUntil(() => rig.edge.participatingRequests.length > before, 20000, 100, "third query after the hint");
+      for (const r of rig.edge.participatingRequests.slice(1)) expect(r.participants).toBe(false);
+    } finally {
+      await rig.stop();
+    }
+  }, 120_000);
+
+  test("N1: a subject of 300 bytes (100 accented capitals) is stored; N2: only ids ending in @g.us are stored as groups", async () => {
+    if (skip()) return;
+    const long = "Ẫ".repeat(100); // 100 characters, 300 bytes of UTF-8
+    const rig = await makeRig("n1n2", {
+      groups: [
+        { jid: G1, subject: long },
+        { jid: "84901234999@s.whatsapp.net", subject: "Khong phai nhom" },
+        { jid: "120363999999999999@newsletter", subject: "Kenh khong luu nhu nhom" },
+        { jid: G2, subject: "Nhom Hop Le" },
+      ],
+    });
+    try {
+      await waitTitle(rig, G2, "Nhom Hop Le");
+      await waitTitle(rig, G1, long);
+      expect(conv(rig.db, "84901234999@s.whatsapp.net")).toBeNull();
+      expect(conv(rig.db, "120363999999999999@newsletter")).toBeNull();
+      expect(countGroups(rig.db)).toBe(2);
     } finally {
       await rig.stop();
     }

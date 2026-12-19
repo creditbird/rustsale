@@ -29,6 +29,12 @@ const L_LG       = 0x00431000;   // 4 KiB: login state machine + key material
 const L_LGP      = 0x00432000;   // 4 KiB: temp session db path of the active login attempt
 const L_PR       = 0x00440000;   // 64 KiB: PairResult blob
 const L_WA       = 0x00450000;   // 64 KiB work buffer A (rx tape)
+// RS #465: big rx window for frames that do not fit the wa_ws arena buffers (see vendor/wa_ws.rs465.patch, ws_set_big). Allocated on demand
+// (mem is grown only when such a frame arrives). It overlays the media plaintext zone (MB_PLAIN..): transient, the tape is consumed before
+// ob_tick can touch media (wa_sup.wl sup_tick), and ob_media is synchronous. Layout: tape 4 MiB | ciphertext 2 MiB | plaintext 2 MiB | inflate 2 MiB.
+const RX_BIG     = 0x00800000;
+const RX_BIG_TAPE = 0x00400000;
+const RX_BIG_BUF = 0x00200000;   // wire cap (Noise frame) = plaintext cap = inflate cap = 2 MiB
 const L_WB       = 0x00460000;   // 64 KiB work buffer B (tx tape / device blob)
 const L_WC       = 0x00470000;   // 64 KiB work buffer C (qr text)
 const L_WE       = 0x00480000;   // 64 KiB work buffer E (client payload)
@@ -243,6 +249,7 @@ const GS_WANT    = 0x007E3058;   // 1 = a live event hinted that the list change
 const GS_BAD     = 0x007E3060;   // queries lost in flight (connection dropped before the answer); >=2 gives up the list for this boot
 const GS_FULLQ   = 0x007E3068;   // 1 while the query in flight asked for participants
 const GS_NGRP    = 0x007E3070;   // groups stored by the last answer
+const GS_NOFULL  = 0x007E3078;   // 1 = a full (members) query was lost: members stay off until the worker restarts; a light success never clears it
 const GS_IQID    = 0x007E3100;   // 32 B iq id
 const GS_ENVB    = 0x007E3200;   // 32 B env scratch
 

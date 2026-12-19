@@ -1009,14 +1009,15 @@ func node_receipt(n) {
   return 0;
 }
 
-// Handles one decoded stanza (tape root at L_WA).
+// Handles one decoded stanza (tape root: L_WA, or the big rx window for an oversize stanza, see wa_ws::ws_tape_off).
 func sup_node(n) {
-  let t = tp_tag(L_WA);
+  let b = wa_ws::ws_tape_off();
+  let t = tp_tag(b);
   dl_rx(t);
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), T_ACK.off, T_ACK.len)) { return ob_on_ack(L_WA); }
-  if (eq_mem_cd(sp_off(t), sp_len(t), X_NOTIF.off, X_NOTIF.len)) { return node_notification(L_WA); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_ACK.off, T_ACK.len)) { return ob_on_ack(b); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), X_NOTIF.off, X_NOTIF.len)) { return node_notification(b); }
   return 0;
 }

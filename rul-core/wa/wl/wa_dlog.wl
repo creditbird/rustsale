@@ -99,6 +99,12 @@ data DL_E_GSE str "gs_err";
 data DL_K_GSC str " code=GS-E";
 data DL_K_FULL str " full=";
 data DL_V_GSE str "Không lấy được danh sách nhóm WhatsApp (RS #465), sẽ thử lại sau";
+data DL_V_GS413 str "Danh sách nhóm WhatsApp trả về quá lớn so với bộ đệm nhận (RS #465), đã bỏ gói đó và vẫn giữ kết nối";
+data DL_E_FDROP str "frame_drop";
+data DL_K_WSC str " code=WS-E413";
+data DL_K_ERR str " err=";
+data DL_K_LEN str " len=";
+data DL_V_FDROP str "Bỏ một gói tin WhatsApp quá lớn hoặc không giải mã được (RS #465), vẫn giữ kết nối";
 data DL_W_PN str "pn";
 data DL_W_LID str "lid";
 data DL_W_G str "g";
@@ -380,7 +386,19 @@ func dl_gs_err(code, full) {
   p = dl_n(p, DL_K_GSC.off, DL_K_GSC.len, code);
   p = dl_n(p, DL_K_FULL.off, DL_K_FULL.len, full);
   p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
-  p = ap_cd(p, DL_V_GSE.off, DL_V_GSE.len);
+  if (code == 413) { p = ap_cd(p, DL_V_GS413.off, DL_V_GS413.len); }
+  else { p = ap_cd(p, DL_V_GSE.off, DL_V_GSE.len); }
+  return dl_emit(p);
+}
+// RS #465: a frame was dropped with the link kept. err = wa_ws error (-7 too big, zlib/binary decode errors), len = Noise payload bytes, n = frames
+func dl_frame_drop(err, plen, n) {
+  let p = dl_beg(DL_E_FDROP.off, DL_E_FDROP.len);
+  p = ap_cd(p, DL_K_WSC.off, DL_K_WSC.len);
+  p = dl_n(p, DL_K_ERR.off, DL_K_ERR.len, 0 - err);
+  p = dl_n(p, DL_K_LEN.off, DL_K_LEN.len, plen);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
+  p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
+  p = ap_cd(p, DL_V_FDROP.off, DL_V_FDROP.len);
   return dl_emit(p);
 }
 // periodic counters line (monotonic now in ms): first call only arms the timer

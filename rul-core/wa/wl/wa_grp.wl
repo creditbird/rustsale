@@ -6,9 +6,10 @@
 // answer: <iq type="result"><groups><group id="<user part, no @g.us>" subject="..." [creation/creator]>[<participant jid [phone_number] [type]/>]</group>...</groups></iq>
 // Same machinery as wa_avatar.wl: runs only when the outbox is idle and the link is online, one IQ in flight, rate-limited, and any failure is
 // swallowed here (a diag line + a Vietnamese sentence, see dl_gs_err) so it can never stop the inbound loop.
-// FRAME CAP: the rx tape buffer is 64 KiB and an oversize node drops the link, so the default query is the LIGHT one (no members, no
-// description). RUSTSALE_WA_GROUPS_FULL=1 adds the members; two queries lost in flight in a row (the link dropped before the answer) switch the
-// sync off until the worker restarts. Storage: record kind 6 (group + subject, no message) and 7 (member) in wa_ingest.wl.
+// FRAME CAP (RS #465 round 2): wa_ws now receives Noise frames up to 2 MiB, inflates up to 2 MiB and decodes up to a 4 MiB tape; a bigger frame
+// is DROPPED with the link kept (GS-E413). The default query is still the LIGHT one (no members, no description). RUSTSALE_WA_GROUPS_FULL=1
+// adds the members; the first full query that is lost (link dropped / frame dropped / no answer) turns members off until the worker restarts
+// (GS_NOFULL, a light success never clears it); two light queries lost in flight switch the sync off until the worker restarts. Storage: record kind 6 (group + subject, no message) and 7 (member) in wa_ingest.wl.
 
 data GS_S_ID str "gs-";
 data GS_S_GUS str "g.us";
@@ -26,6 +27,7 @@ data GS_E_FULL str "RUSTSALE_WA_GROUPS_FULL";
 const GS_JIDB    = 0x007E3300;   // 128 B: group jid being stored
 const GS_MAXG    = 2000;         // groups stored per answer
 const GS_MAXP    = 1500;         // members stored per group
+const GS_MAXSUBJ = 400;          // subject bytes kept (WhatsApp allows 100 characters: accented uppercase is up to ~300 bytes of UTF-8)
 
 func gs_env_int(d, dn, def, lh) {
   let lo = sp_off(lh); let hi = sp_len(lh);
@@ -56,7 +58,8 @@ func gs_hint() { st64le(GS_WANT, 1); return 0; }
 // connection lost / stopped: a query in flight counts as lost, the warm-up is re-armed for the next connect
 func gs_reset() {
   if (ld64le(GS_ST) == 1) {
-    st64le(GS_BAD, ld64le(GS_BAD) + 1);
+    if (ld64le(GS_FULLQ) != 0) { st64le(GS_NOFULL, 1); }
+    else { st64le(GS_BAD, ld64le(GS_BAD) + 1); }
     dl_gs_err(503, ld64le(GS_FULLQ));
   }
   st64le(GS_ST, 0);
@@ -105,9 +108,9 @@ func gs_tick(now) {
   }
   if (ld64le(GS_WANT) == 0 || now < ld64le(GS_NEXT)) { return 0; }
   if (ld64le(GS_BAD) >= 2) { return 0; }
-  // members only while no query was lost: a huge answer is exactly what drops the link
+  // members only until a full query was lost (GS_NOFULL is never cleared by a light success)
   let full = 0;
-  if (ld64le(GS_C_FULL) != 0 && ld64le(GS_BAD) == 0) { full = 1; }
+  if (ld64le(GS_C_FULL) != 0 && ld64le(GS_NOFULL) == 0 && ld64le(GS_BAD) == 0) { full = 1; }
   st64le(GS_WANT, 0);
   st64le(GS_NEXT, now + ld64le(GS_C_GAP));
   if (gs_send(now, full) < 0) { return 0; }
@@ -118,13 +121,31 @@ func gs_tick(now) {
 func gs_guard(now) {
   if (ld64le(GS_ST) != 1 || now <= ld64le(GS_DL)) { return 0; }
   st64le(GS_ST, 0);
+  if (ld64le(GS_FULLQ) != 0) { st64le(GS_NOFULL, 1); st64le(GS_WANT, 1); }
   dl_gs_err(408, ld64le(GS_FULLQ));
+  return 0;
+}
+
+// RS #465: wa_ws dropped a frame (too big for the rx buffers) while our query was in flight: that was the answer. Link kept, no waiting for
+// the 30 s guard. A lost full query turns members off and a light one follows; a lost light query gives the list up for this boot.
+func gs_dropped(now) {
+  if (ld64le(GS_ST) != 1) { return 0; }
+  st64le(GS_ST, 0);
+  let full = ld64le(GS_FULLQ);
+  dl_gs_err(413, full);
+  if (full != 0) {
+    st64le(GS_NOFULL, 1);
+    st64le(GS_WANT, 1);
+    st64le(GS_NEXT, now + 60000);
+  } else {
+    st64le(GS_BAD, 2);
+  }
   return 0;
 }
 
 // kind-6 record: this group exists and has this subject (a live message leaves it without a message count). 0 ok / 1 skipped / -1 db error
 func gs_put_group(jo, jl, sj) {
-  if (sj < 0 || sp_len(sj) == 0 || sp_len(sj) > 200) { return 1; }
+  if (sj < 0 || sp_len(sj) == 0 || sp_len(sj) > GS_MAXSUBJ) { return 1; }
   rec_reset();
   st64le(RC_ACC, ld64le(SUP_ACC));
   st64le(RC_GRP, 1);
@@ -174,6 +195,8 @@ func gs_group_jid(g) {
     ap_cd(GS_JIDB + n, X_GJ.off, X_GJ.len);
     n += X_GJ.len;
   }
+  // RS #465 N2: only a real group jid ("...@g.us") is stored as a group; any other domain is skipped
+  if (jid_is(GS_JIDB, n, X_GJ.off, X_GJ.len) == 0) { return 0; }
   return n;
 }
 
