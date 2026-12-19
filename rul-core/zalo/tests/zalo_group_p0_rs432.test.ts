@@ -469,7 +469,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
       VALUES ('${IMEI}', 'Mozilla/5.0 RS432', '[{"name":"zpw_sek","value":"tok_432","domain":".zalo.me","path":"/"}]', 'vi', 'Shop RS432', '', 'valid', '${SELF_UID}', 1);
   `);
   for (const [stream, id] of Object.entries(o.checkpoints ?? {})) {
-    db.query("INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, ?1, ?2, ?3)").run(stream, id, nowIso);
+    db.query("INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, ?1, ?2, ?3)").run(cpStream(stream), id, nowIso);
   }
   o.seed?.(db);
   db.close();
@@ -529,7 +529,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
     cp(stream: string) {
       const d = ro();
       try {
-        const r = d.query("SELECT last_action_id v FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream=?1").get(stream) as any;
+        const r = d.query("SELECT last_action_id v FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream=?1").get(cpStream(stream)) as any;
         return r ? (r.v as string) : null;
       } finally {
         d.close();
@@ -552,6 +552,8 @@ function seedGroup(db: Database, id: number, thread: string, title: string, extr
      VALUES (${id}, 1, '${thread}', 'group', '${title}', 'active', ${extra ? `'${extra}', ` : ""}'${NOW}', '${NOW}')`,
   );
 }
+// RS #474: the 1-1 / group message cursor (msgId numbering, advanced only by old_messages pages) is stored under *_msgid; the tests keep the short names.
+const cpStream = (s: string) => (s === "user_msg" ? "user_msgid" : s === "group_msg" ? "group_msgid" : s);
 function seedMsg(db: Database, id: number, conv: number, pmid: string, cmid: string, text: string, dir = "inbound"): void {
   db.exec(
     `INSERT INTO messages (id, conversation_id, sender_identity_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status)
@@ -594,7 +596,7 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
     try {
       const wanted = ["s1_plain", "s1_aes", "s1_frag", "s1_beta"];
       await waitUntil(() => wanted.every((id) => env.worker.deltaIds().includes(id)), 20000, "4 group deltas");
-      expect(env.cp("group_msg")).toBe("60004");
+      expect(env.cp("group_msg")).toBeNull(); // RS #474: a live 521 push (actionId numbering) never moves the msgId cursor
       expect(env.ws!.pongs).toBeGreaterThanOrEqual(2); // control frames between fragments were answered
 
       const d = env.ro();
@@ -738,8 +740,8 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       expect(kind("s3_dw_dm")).toEqual({ k: "direct", t: "88001" });
       expect(kind("s3_null_msgs")).toEqual({ k: "group", t: "grp_alpha" });
       d.close();
-      expect(env.cp("group_msg")).toBe("62003");
-      expect(env.cp("user_msg")).toBe("62002");
+      expect(env.cp("group_msg")).toBeNull();
+      expect(env.cp("user_msg")).toBeNull();
     } finally {
       await env.close();
     }
@@ -748,7 +750,7 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
   // ===========================================================================================
   // 4. cmd 511 msgs:[] + groupMsgs + lastActionId
   // ===========================================================================================
-  test("4. cmd 511 msgs:[]+groupMsgs+lastActionId => group msgs ingested, group_msg checkpoint = lastActionId (stream 1)", async () => {
+  test("4. cmd 511 msgs:[]+groupMsgs+lastActionId => group msgs ingested, group_msg checkpoint = msgId of the last element (stream 1)", async () => {
     let served = 0;
     const env = await startEnv({
       tag: "s4",
@@ -763,7 +765,7 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
         c.zca(511, 1, 2, {
           data: {
             msgs: [],
-            groupMsgs: [gm("s4_h1", { actionId: "70001", ts: String(T1 - 2000) }), gm("s4_h2", { actionId: "70002", ts: String(T1 - 1000) })],
+            groupMsgs: [gm("s4_h1", { msgId: "70001", actionId: "70001", ts: String(T1 - 2000) }), gm("s4_h2", { msgId: "70002", actionId: "70002", ts: String(T1 - 1000) })],
             lastActionId: "70009",
           },
         });
@@ -773,16 +775,16 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       return true;
     };
     try {
-      await waitUntil(() => ["s4_h1", "s4_h2"].every((id) => env.worker.deltaIds().includes(id)), 20000, "511 history ingested");
-      await waitUntil(() => env.cp("group_msg") === "70009", 10000, "group_msg checkpoint = lastActionId");
+      await waitUntil(() => ["70001", "70002"].every((id) => env.worker.deltaIds().includes(id)), 20000, "511 history ingested");
+      await waitUntil(() => env.cp("group_msg") === "70002", 10000, "group_msg checkpoint = msgId of the last element");
       const d = env.ro();
-      const n = d.query("SELECT COUNT(*) c FROM messages m JOIN channel_conversations c ON c.id=m.conversation_id WHERE c.kind='group' AND m.provider_message_id LIKE 's4_h%'").get() as any;
+      const n = d.query("SELECT COUNT(*) c FROM messages m JOIN channel_conversations c ON c.id=m.conversation_id WHERE c.kind='group' AND m.provider_message_id IN ('70001','70002')").get() as any;
       expect(n.c).toBe(2);
       d.close();
       // the user-message checkpoint is untouched by a group-only page
       expect(env.cp("user_msg")).toBeNull();
       // worker keeps paging from the new cursor
-      await waitUntil(() => env.ws!.clientFrames.some((f) => f.cmd === 511 && String(f.json.lastId) === "70009"), 10000, "next 511 page asks from lastActionId");
+      await waitUntil(() => env.ws!.clientFrames.some((f) => f.cmd === 511 && String(f.json.lastId) === "70002"), 10000, "next 511 page asks from the msgId cursor");
     } finally {
       await env.close();
     }
@@ -1232,16 +1234,16 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
         if (f.cmd !== 510) return false;
         n++;
         const lastId = String(f.json?.lastId ?? "");
-        if (n === 1) c.zca(510, 1, 2, pg([dmMsg("p1_a", "50001"), dmMsg("p1_b", "50002")], "50009"));
-        else if (lastId === "50009") c.zca(510, 1, 2, pg([dmMsg("p1_c", "50010")], "50019"));
+        if (n === 1) c.zca(510, 1, 2, pg([dmMsg("50001", "50001"), dmMsg("50002", "50002")], "50009"));
+        else if (lastId === "50002") c.zca(510, 1, 2, pg([dmMsg("50010", "50010")], "50019"));
         else c.zca(510, 1, 2, { data: { msgs: [] } });
         return true;
       };
       try {
-        await waitUntil(() => env.worker.deltaIds().includes("p1_c"), 20000, "510 page 2 ingested");
-        await waitUntil(() => env.cp("user_msg") === "50019", 10000, "user_msg checkpoint");
+        await waitUntil(() => env.worker.deltaIds().includes("50010"), 20000, "510 page 2 ingested");
+        await waitUntil(() => env.cp("user_msg") === "50010", 10000, "user_msg checkpoint (msgId of the last element)");
         expect(env.cp("group_msg")).toBeNull();
-        expect(catchFrames(env)).not.toContain("511:50009");
+        expect(catchFrames(env)).not.toContain("511:50002");
       } finally {
         await env.close();
       }
@@ -1293,14 +1295,14 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       n511++;
       const lastId = String(f.json?.lastId ?? "");
       // answer 511 page 1 a bit later so the empty 510 page is processed first
-      if (n511 === 1) setTimeout(() => c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [gm("p3_g1", { actionId: "70001" }), gm("p3_g2", { actionId: "70002" })], lastActionId: "70009" } }), 300);
-      else if (lastId === "70009") c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [gm("p3_g3", { actionId: "70010" })], lastActionId: "70019" } });
+      if (n511 === 1) setTimeout(() => c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [gm("70001", { actionId: "70001" }), gm("70002", { actionId: "70002" })], lastActionId: "70009" } }), 300);
+      else if (lastId === "70002") c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [gm("70010", { actionId: "70010" })], lastActionId: "70019" } });
       else c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [] } });
       return true;
     };
     try {
-      await waitUntil(() => env.worker.deltaIds().includes("p3_g3"), 20000, "511 group page 2 ingested");
-      await waitUntil(() => env.cp("group_msg") === "70019", 10000, "group_msg checkpoint");
+      await waitUntil(() => env.worker.deltaIds().includes("70010"), 20000, "511 group page 2 ingested");
+      await waitUntil(() => env.cp("group_msg") === "70010", 10000, "group_msg checkpoint");
       expect(env.cp("user_msg")).toBeNull();
     } finally {
       await env.close();
