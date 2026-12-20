@@ -1,6 +1,6 @@
 # Build image for the Arch/CachyOS package (.pkg.tar.zst): Arch's own glibc, OpenSSL, GTK 4 and linker libs (#385: 0 Rust).
 # Used by build-arch-container.sh; nothing of the repo is copied in. makepkg refuses root, so a `builder` user exists.
 FROM archlinux:latest
-RUN pacman -Syu --noconfirm --needed base-devel git curl pkgconf openssl gtk4 webkitgtk-6.0 gstreamer gst-plugins-base clang cmake sqlite libxkbcommon wayland libx11 zstd \
+RUN pacman -Syu --noconfirm --needed base-devel git curl pkgconf openssl openssl-3 gtk4 webkitgtk-6.0 gstreamer gst-plugins-base clang cmake sqlite libxkbcommon wayland libx11 zstd \
     && pacman -Scc --noconfirm \
     && useradd -m builder

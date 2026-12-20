@@ -8,7 +8,7 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 | Format | Files | Declares |
 |---|---|---|
 | `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps` + `libsqlite3-0`, `zlib1g`, `libgdk-pixbuf-2.0-0`; `Recommends: libsecret-tools, webp-pixbuf-loader`; `Suggests: libwebkitgtk-6.0-4` |
-| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 gdk-pixbuf2 openssl glibc sqlite zlib)`, `optdepends=(webkitgtk-6.0)` |
+| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 gdk-pixbuf2 libssl.so=3-64 libcrypto.so=3-64 glibc sqlite zlib)` (pacman pulls `openssl-3`: Arch's `openssl` 4.x has no `libssl.so.3`, RS #489), `optdepends=(webkitgtk-6.0)` |
 | `.rpm` (Fedora) | `rsale.spec`, `build-rpm.sh` | `Requires: gtk4 >= 4.14, gdk-pixbuf2, glibc >= 2.44, libssl.so.4, libcrypto.so.4, sqlite-libs, zlib`; `Suggests: webkitgtk6.0` |
 
 Install tree (the same in all three): `/opt/rsale/` (runner `RSale`, bundle, all 12 pure-Rul binaries, and the `cloak-runtime` sidecar), `/usr/bin/rsale` (POSIX `#!/bin/sh` launcher: sets `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072`, moves the old data directory `~/.local/share/rustsale-v4` to `~/.local/share/rsale` once (atomic rename, never copy; see `rsale-launcher.sh`), then `exec /opt/rsale/RSale`; compat symlink `/usr/bin/rustsale-v4`), `/usr/bin/rsale-cli` (CLI binary at `/opt/rsale/rsale-cli`; legacy compat symlinks `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` point to it), `/usr/bin/rsale-mcp` (thin 10-tool MCP server at `/opt/rsale/rsale-mcp`; compat `/usr/bin/rustsale-mcp`), `/usr/bin/rsale-daemon` + pure-Rul workers (`rsale-rul-worker`, `rsale-zalo-worker`, `rsale-wa-worker`, `rsale-media-worker`, `rsale-scraper-worker`, `rsale-util-worker`, `rsale-license-worker`, `rsale-fb-poller`, `rsale-campaign-scheduler`),
@@ -51,7 +51,7 @@ The runner is linked against the libraries of the machine that built it (here Ar
 
 | Target | Result |
 |---|---|
-| Arch Linux (clean container, `pacman -U`) | pulls `gtk4`, `openssl`; `ldd` has no `not found`; the app starts and keeps running under Xvfb |
+| Arch Linux (clean container, `pacman -U`) | pulls `gtk4`, `openssl-3` (the Rul binaries need `libssl.so.3`); `ldd` of every binary in `/opt/rsale` has no `not found`; the app starts and keeps running under Xvfb |
 | Fedora 44 (glibc 2.43, OpenSSL 3, clean container) | `dnf install ./rustsale-*.rpm` is refused (`glibc >= 2.44`, `libssl.so.4`) |
 | Fedora 45 (clean container, `dnf install ./rustsale-*.rpm`) | pulls `gtk4` (and optional `webkitgtk6.0` via `Suggests`); `ldd` has no `not found` (Fedora 45 ships OpenSSL 4) |
 | Ubuntu 24.04 (glibc 2.39, OpenSSL 3) | the Arch-built `.deb` is refused (`libc6 (>= 2.44)`, and the binary needs `libssl.so.4`). The `.deb` built in `ubuntu:24.04` (`build-deb-container.sh`) installs in a clean `ubuntu:24.04`, `ldd` has no `not found`, and the app keeps running for 15 s under Xvfb |
@@ -67,6 +67,7 @@ Since RS #484 the Arch package is called `rsale` (it `provides`, `conflicts` wit
 sudo pacman -U --ask 4 rsale-0.1.0-38-x86_64.pkg.tar.zst
 ```
 
+- Tested in a clean `archlinux:latest` (20/12/2026, RS #489): `rustsale-v4 0.1.0-36` installed, then `pacman -U --ask 4 --noconfirm rsale-*.pkg.tar.zst` removes `rustsale-v4`, pulls `openssl-3` and installs `rsale`; without `--ask 4` the conflict question defaults to No and the transaction stops.
 - Close RSale first, or reopen it after the install: a running app keeps using the old binaries until it is restarted.
 - Back up `~/.local/share/rustsale-v4/rustsale.db` (`sqlite3 <db> ".backup '<copy>'"`, then `PRAGMA integrity_check`) before installing.
 - Environment variables `RUSTSALE_*` and the database name `rustsale.db` keep their names.
