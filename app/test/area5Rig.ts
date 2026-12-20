@@ -79,6 +79,8 @@ export interface Area5Rig {
   /** `system.openDetached` of the util worker (#438): what the app asked the detached launcher to open. */
   openDetached: Array<{ kind: string; target: string; dataDir?: string }>;
   copiedTexts: string[];
+  /** The app's key-value store (nsh Storage): hand the same Map to a second rig to model a restart. */
+  storage: Map<string, string>;
   pickResult: Array<{ name: string; size: number; status: string; file: null }>;
   clipboardImageUrl: string | null;
   /** RS #446: what `conversationNetwork.stageClipboardImage` (the media worker reading the clipboard itself) answers: a file name to stage, or `null` for an empty clipboard. */
@@ -151,6 +153,7 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
     engineCalls: [],
     openDetached: [],
     copiedTexts: [],
+    storage: new Map<string, string>(),
     pickResult: [],
     clipboardImageUrl: TINY_PNG,
     engineClipboardImageName: null,
@@ -857,6 +860,15 @@ export async function openMolArea5(rig: Area5Rig, opts: { platform?: "linux" | "
       ...prevNsh,
       "Clipboard.writeText": async (text: string) => {
         rig.copiedTexts.push(text);
+        return null;
+      },
+      "Storage.getItem": async (key: string) => rig.storage.get(key) ?? null,
+      "Storage.setItem": async (key: string, value: string) => {
+        rig.storage.set(key, value);
+        return null;
+      },
+      "Storage.removeItem": async (key: string) => {
+        rig.storage.delete(key);
         return null;
       },
       "Clipboard.readImage": async () =>

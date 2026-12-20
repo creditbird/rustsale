@@ -5,9 +5,10 @@ import { route } from "../stores/nav";
 import { inboxUnreadTotal } from "../stores/uiPrefs";
 import { Badge, Button, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, BLUR_FLOAT, PRESS, PRESS_SCALE, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
-import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, visibleChannels, type DirectChatAccount, type InboxChannel, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
-import { sessionChannel, sessionTab } from "../stores/inboxFilterSession";
-import { ChannelCorner, InboxChannelFilter, InboxStatusTabs } from "../components/conversation/InboxFilterBar";
+import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, toggleChannel, visibleChannels, type DirectChatAccount, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
+import { loadInboxChannels, sessionChannels, sessionTab, setInboxChannels } from "../stores/inboxFilterSession";
+import { type FilterableChannelId } from "../stores/channelRegistry";
+import { ChannelCorner, InboxChannelChip, InboxChannelFilter, InboxStatusTabs } from "../components/conversation/InboxFilterBar";
 import { rememberConversationMute } from "../stores/shellSettings";
 import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClient";
 import { coreDataDir, startCore, type Page } from "../stores/core";
@@ -157,13 +158,25 @@ export function ConversationScreen() {
   const sending = signal(false);
   // RS #488: the filters are remembered for the session (module-level signals), so leaving and re-entering keeps them.
   const tab = sessionTab;
-  const channel = sessionChannel;
+  const channels = sessionChannels;
   const tabMoreOpen = signal(false);
   const channelMenuOpen = signal(false);
   /** RS #488: exact totals for the tab badges and the channel menu (the loaded page only holds 50 rows). */
   const counts = signal<InboxCounts>(EMPTY_COUNTS);
-  const unreadTotal = () => counts().unread;
-  const waitingTotal = () => counts().waiting;
+  /**
+   * RS #510: the same totals narrowed to the chosen platforms (only read while platforms are chosen). `forKey` names the
+   * selection they were counted for: after a change the old numbers are never shown for the new selection.
+   */
+  const filteredCounts = signal<{ forKey: string; counts: InboxCounts } | null>(null);
+  const channelsKey = () => channels().join(",");
+  const tabCounts = (): InboxCounts | null => {
+    if (channels().length === 0) return counts();
+    const f = filteredCounts();
+    return f !== null && f.forKey === channelsKey() ? f.counts : null;
+  };
+  // The tab badges follow the platforms; the sidebar badge (`inboxUnreadTotal`) and the platform list below never do.
+  const unreadTotal = () => tabCounts()?.unread ?? 0;
+  const waitingTotal = () => tabCounts()?.waiting ?? 0;
   const channelUnread = () => counts().byChannel;
   /** Channels with an account set up (direct-chat account, Facebook page, SMTP account), connected or not. */
   const configured = signal<ReadonlySet<string>>(new Set());
@@ -486,7 +499,8 @@ export function ConversationScreen() {
   const inbox = pager<InboxItem>(
     async (cursor) => {
       await startCore();
-      const page = (await Conversations.inboxPage(inboxQuery(tab(), channel(), search()), cursor, 50)) as Page<InboxItem>;
+      await loadInboxChannels();
+      const page = (await Conversations.inboxPage(inboxQuery(tab(), channels(), search()), cursor, 50)) as Page<InboxItem>;
       if (Array.isArray(page.items)) {
         page.items = guardUnread(page.items);
         if (cursor === null) reconcileAfterInboxPage(page.items);
@@ -1143,10 +1157,13 @@ export function ConversationScreen() {
     return seen;
   });
   /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
-  const channelChips = computed(() => visibleChannels([channel(), ...rowChannels(), ...counts().present]));
+  const channelChips = computed(() =>
+    visibleChannels([...channels(), ...rowChannels(), ...counts().present])
+      .filter((c): c is { id: FilterableChannelId; label: string } => c.id !== "all"),
+  );
   /** A channel with no account set up and no conversation stays listed but dimmed (capability, RS #488). */
-  const channelEnabled = (id: InboxChannel): boolean => {
-    if (id === "all" || channel() === id || configured().has(id) || counts().present.includes(id)) return true;
+  const channelEnabled = (id: FilterableChannelId): boolean => {
+    if (channels().includes(id) || configured().has(id) || counts().present.includes(id)) return true;
     return rowChannels().some((k) => normalizeChannelKey(k) === id);
   };
 
@@ -1161,21 +1178,31 @@ export function ConversationScreen() {
     const seq = ++countsSeq;
     try {
       await startCore();
-      const [next, direct, facebook, smtp] = await Promise.all([
+      await loadInboxChannels();
+      const only = [...channels()];
+      const [next, narrowed, direct, facebook, smtp] = await Promise.all([
         // The open conversation held read counts as read here too (the same `guardUnread` rule as the list): no +1 flash.
         Conversations.inboxCounts(heldReadKey()) as Promise<InboxCounts>,
+        // RS #510: the tab badges for the chosen platforms (the host counts them: the fast worker count has no channel filter).
+        only.length > 0 ? (Conversations.inboxCounts(heldReadKey(), only) as Promise<InboxCounts>) : Promise.resolve(null),
         (Conversations.directChatAccounts() as Promise<DirectChatAccount[]>).catch(() => [] as DirectChatAccount[]),
         (Facebook.accounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
         (Templates.smtpAccounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
       ]);
       if (seq !== countsSeq) return;
       counts.set(next);
+      filteredCounts.set(narrowed === null ? null : { forKey: only.join(","), counts: narrowed });
       inboxUnreadTotal.set(next.unread);
       configured.set(configuredChannels({ direct, facebook, smtp }));
     } catch {
       /* the badges are decoration: the list itself reports its own failures */
     }
   };
+  // RS #510: a new platform choice recounts at once (the tab badges must not wait for the debounce).
+  effect(() => {
+    channelsKey();
+    void refreshCounts();
+  });
   effect(() => {
     inbox.items();
     inbox.ready();
@@ -1541,7 +1568,16 @@ export function ConversationScreen() {
   // ---- Filters & Lead linking ----
 
   const setTab = (next: InboxTab) => { tab.set(next); selectedKeys.set(new Set()); inboxFailed.set(false); void inbox.reload(); };
-  const setChannel = (next: InboxChannel) => { channel.set(next); selectedKeys.set(new Set()); inboxFailed.set(false); void inbox.reload(); };
+  /** RS #510: any change of the chosen platforms drops the batch selection and re-reads the list. */
+  const applyChannels = (next: readonly FilterableChannelId[]) => {
+    setInboxChannels(next);
+    selectedKeys.set(new Set());
+    inboxFailed.set(false);
+    void inbox.reload();
+  };
+  const toggleChannelFilter = (id: FilterableChannelId) => applyChannels(toggleChannel(channels(), id));
+  const selectAllChannelFilters = () => applyChannels(channelChips().map((c) => c.id));
+  const clearChannelFilters = () => applyChannels([]);
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   const setSearch = (next: string) => {
@@ -2109,12 +2145,13 @@ export function ConversationScreen() {
               <Input testID="inbox-search" variant="search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
             </View>
             <InboxChannelFilter
-              channel={channel}
+              channels={channels}
               options={channelChips}
               unread={channelUnread}
-              unreadAll={unreadTotal}
               enabled={channelEnabled}
-              onChannel={setChannel}
+              onToggle={toggleChannelFilter}
+              onSelectAll={selectAllChannelFilters}
+              onClear={clearChannelFilters}
               open={channelMenuOpen}
               onOpen={(o) => { if (o) tabMoreOpen.set(false); channelMenuOpen.set(o); }}
             />
@@ -2127,6 +2164,7 @@ export function ConversationScreen() {
             moreOpen={tabMoreOpen}
             onMoreOpen={(o) => { if (o) channelMenuOpen.set(false); tabMoreOpen.set(o); }}
           />
+          <InboxChannelChip channels={channels} options={channelChips} onClear={clearChannelFilters} />
           <If when={selectMode()}>
             <View testID="inbox-batch-bar" class="gap-2 rounded-[8px] bg-ink/4 px-3 py-2">
               <View class="flex-row items-center justify-between gap-2">
@@ -2157,8 +2195,8 @@ export function ConversationScreen() {
         <If when={!inbox.ready() && inboxFailed()}>
           <ErrorState message="Chưa tải được hộp thư. Kiểm tra kết nối rồi thử lại." onRetry={() => { inboxFailed.set(false); void inbox.reload(); }} />
         </If>
-        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), channel(), search())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
-        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channel(), search())}>
+        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), channels(), search())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
+        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channels(), search())}>
           <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
         </If>
         <If when={stripShown()}>

@@ -91,7 +91,7 @@ test("#488 the filter area is ONE tab row + a search/channel row, ≤96px down t
   expect(app.shows("id:inbox-tab-more")).toBe(true);
 
   // the channel chips are folded into the popover
-  for (const c of ["all", "zalo", "whatsapp", "messenger", "email"]) expect(app.shows(`id:inbox-channel-${c}`)).toBe(false);
+  for (const c of ["zalo", "whatsapp", "messenger", "email"]) expect(app.shows(`id:inbox-channel-${c}`)).toBe(false);
 
   const search = lay(app, "id:inbox-search");
   const filter = lay(app, "id:inbox-channel-filter");
@@ -145,7 +145,8 @@ test("#488 channel popover: icon + dot while filtered, dimmed when not connected
   const app = await open();
   expect(app.shows("id:inbox-channel-filter-dot")).toBe(false);
   await app.press("id:inbox-channel-filter");
-  for (const c of ["all", "zalo", "whatsapp", "messenger", "email"]) expect(app.shows(`id:inbox-channel-${c}`)).toBe(true);
+  for (const c of ["zalo", "whatsapp", "messenger", "email"]) expect(app.shows(`id:inbox-channel-${c}`)).toBe(true);
+  expect(app.shows("id:inbox-channel-all")).toBe(false); // RS #510: no "Mọi kênh" row; "Bỏ chọn" is the way back
   await app.waitUntil(() => app.shows("id:inbox-channel-count-zalo"), { timeout: 6000 }); // counts load ~400ms after the list
   expect(app.shows("id:inbox-channel-count-email")).toBe(false);
   // Email is not connected and has no conversation: it shows, dimmed
@@ -160,10 +161,12 @@ test("#488 channel popover: icon + dot while filtered, dimmed when not connected
   await app.press("id:inbox-channel-zalo");
   await app.waitUntil(() => has(app, "2 hội thoại"), { timeout: 4000 });
   expect(app.shows("id:inbox-channel-filter-dot")).toBe(true);
+  expect(app.shows("id:inbox-channel-zalo")).toBe(true); // RS #510: an item press no longer closes the popover
+  await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:inbox-channel-zalo"), { timeout: 3000 });
 
   await app.press("id:inbox-channel-filter");
-  await app.press("id:inbox-channel-all");
+  await app.press("id:inbox-channel-clear");
   await app.waitUntil(() => has(app, "5 hội thoại"), { timeout: 4000 });
   expect(app.shows("id:inbox-channel-filter-dot")).toBe(false);
 });

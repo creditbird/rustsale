@@ -1,8 +1,10 @@
 /** Pure helpers of the inbox filter and the new-chat form: no native calls, so they test without a core. */
-import { channelLabel, inboxChannelOptions, normalizeChannel, type FilterableChannelId } from "./channelRegistry";
+import { channelLabel, FILTERABLE_CHANNEL_IDS, inboxChannelOptions, normalizeChannel, type FilterableChannelId } from "./channelRegistry";
 
 export type InboxTab = "all" | "unread" | "pinned" | "waiting" | "customer" | "group" | "unknown";
 export type InboxChannel = "all" | FilterableChannelId;
+/** RS #510: the platforms the inbox is narrowed to, in registry order; empty means every platform. */
+export type InboxChannels = readonly FilterableChannelId[];
 
 /** RS #488: the tabs of the one-line status row. "Đã ghim" is gone (the collapsible ĐÃ GHIM section already covers it). */
 export const PRIMARY_TABS: { id: InboxTab; label: string }[] = [
@@ -99,18 +101,34 @@ export function visibleChannels(present: Iterable<string | null | undefined>): {
   return CHANNELS.filter((c) => c.id !== "telegram" || seen.has("telegram"));
 }
 
-/** The `InboxQuery` the core takes (`kind`, `channel`, `unreadOnly` and `search` are its own filters). */
+/**
+ * The `InboxQuery` the inbox reads take (`kind`, `channels`, `unreadOnly` and `search` are its own filters).
+ * RS #510: `channels` is a set (`channel IN (...)`): a row matches when it holds a badge for ANY of them.
+ */
 export interface InboxQuery {
   sort: "recent";
   search?: string;
   kind?: "customer" | "group" | "unknown";
-  channel?: Exclude<InboxChannel, "all">;
+  channels?: FilterableChannelId[];
   unreadOnly?: boolean;
   pinnedOnly?: boolean;
   waitingOnly?: boolean;
 }
 
-export function inboxQuery(tab: InboxTab, channel: InboxChannel, search: string): InboxQuery {
+/** RS #510: the platform ids of a saved or incoming value, valid ones only, deduped, in registry order. */
+export function parseChannelSelection(raw: unknown): FilterableChannelId[] {
+  const list: unknown[] = Array.isArray(raw) ? raw : [];
+  const keys = new Set<string>();
+  for (const v of list) if (typeof v === "string") keys.add(normalizeChannel(v));
+  return FILTERABLE_CHANNEL_IDS.filter((id) => keys.has(id));
+}
+
+/** RS #510: `id` added to the selection when absent, removed when present (registry order kept). */
+export function toggleChannel(selected: InboxChannels, id: FilterableChannelId): FilterableChannelId[] {
+  return parseChannelSelection(selected.includes(id) ? selected.filter((c) => c !== id) : [...selected, id]);
+}
+
+export function inboxQuery(tab: InboxTab, channels: InboxChannels, search: string): InboxQuery {
   const query: InboxQuery = { sort: "recent" };
   const text = search.trim();
   if (text !== "") query.search = text;
@@ -118,13 +136,13 @@ export function inboxQuery(tab: InboxTab, channel: InboxChannel, search: string)
   else if (tab === "pinned") query.pinnedOnly = true;
   else if (tab === "waiting") query.waitingOnly = true;
   else if (tab !== "all") query.kind = tab;
-  if (channel !== "all") query.channel = channel;
+  if (channels.length > 0) query.channels = [...channels];
   return query;
 }
 
 /** Whether any filter narrows the inbox (so an empty list reads "nothing matches", not "inbox is empty"). */
-export const isFiltered = (tab: InboxTab, channel: InboxChannel, search: string): boolean =>
-  tab !== "all" || channel !== "all" || search.trim() !== "";
+export const isFiltered = (tab: InboxTab, channels: InboxChannels, search: string): boolean =>
+  tab !== "all" || channels.length > 0 || search.trim() !== "";
 
 /** An account `ConversationNetwork.startDirect` can open a chat from (`Conversations.directChatAccounts`). */
 export interface DirectChatAccount {
