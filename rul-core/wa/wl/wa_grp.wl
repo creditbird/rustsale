@@ -15,6 +15,8 @@ data GS_S_ID str "gs-";
 data GS_S_GUS str "g.us";
 data GS_S_PART str "participating";
 data GS_S_GRPS str "groups";
+data GS_S_COMS str "communities";   // RS #480: wacore GroupParticipatingIq also reads <communities><community/></communities>
+data GS_S_COMM str "community";
 data GS_S_SUBJ str "subject";
 data GS_S_PHN str "phone_number";
 data GS_S_DESC str "description";
@@ -216,14 +218,15 @@ func gs_group_jid(g) {
   return n;
 }
 
-// Stores the answer's groups (and members when asked) in ONE write transaction. Returns the number of groups stored, -1 on a database error.
-func gs_store(root, full) {
+// Stores the <group> / <community> children of `root` (tag tn/tl; members too when GS_FULLQ) in the open write transaction. Returns the running count of stored
+// groups (starts at `stored`), -1 on a database error.
+func gs_store_list(root, tn, tl, stored0) {
+  let full = ld64le(GS_FULLQ);
   let c = tp_nchild(root);
   let g = tp_child0(root);
-  let i = 0; let stored = 0; let bad = 0;
-  st64le(G_HIST, 1);
+  let i = 0; let stored = stored0; let bad = 0;
   while (i < c && stored < GS_MAXG && bad == 0) {
-    if (tp_is_tag(g, U_GROUP.off, U_GROUP.len)) {
+    if (tp_is_tag(g, tn, tl)) {
       let jl = gs_group_jid(g);
       if (jl > 0) {
         let sj = tp_attr(g, GS_S_SUBJ.off, GS_S_SUBJ.len);
@@ -251,8 +254,19 @@ func gs_store(root, full) {
     g = tp_skip(g);
     i += 1;
   }
+  if (bad != 0) { return 0 - 1; }
+  return stored;
+}
+
+// Stores the answer's groups (<groups>, root) and community parent groups (<communities>, croot; each one may be missing = -1) and members
+// when asked, in ONE write transaction. Returns the number of groups stored, -1 on a database error.
+func gs_store(root, croot) {
+  let stored = 0;
+  st64le(G_HIST, 1);
+  if (root >= 0) { stored = gs_store_list(root, U_GROUP.off, U_GROUP.len, stored); }
+  if (stored >= 0 && croot >= 0) { stored = gs_store_list(croot, GS_S_COMM.off, GS_S_COMM.len, stored); }
   st64le(G_HIST, 0);
-  if (bad != 0) { wa_db_bridge::db_hist_abort(); wa_db_bridge::db_close(); return 0 - 1; }
+  if (stored < 0) { wa_db_bridge::db_hist_abort(); wa_db_bridge::db_close(); return 0 - 1; }
   if (wa_db_bridge::db_hist_commit() < 0) { wa_db_bridge::db_close(); return 0 - 1; }
   wa_db_bridge::db_close();
   return stored;
@@ -272,8 +286,9 @@ func gs_on_iq(n) {
   let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), T_RESULT.off, T_RESULT.len)) {
     let root = tp_child(n, GS_S_GRPS.off, GS_S_GRPS.len);
-    if (root < 0) { dl_gs_err(0, full); return 1; }
-    let ns = gs_store(root, full);
+    let croot = tp_child(n, GS_S_COMS.off, GS_S_COMS.len);
+    if (root < 0 && croot < 0) { dl_gs_err(0, full); return 1; }
+    let ns = gs_store(root, croot);
     if (ns < 0) { dl_gs_err(0, full); return 1; }
     st64le(GS_BAD, 0);
     st64le(GS_NGRP, ns);
