@@ -4,7 +4,7 @@ Name:           rsale
 Provides:       rustsale-v4
 Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:40}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:41}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-41
+- RS #479 phase 1: WhatsApp app-state sync (key shares, MAC, LTHash); RS #508: CI runs rul-core/worker/tests (0 Rust)
+
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-40
 - RS #480: WhatsApp stranger pushname + communities in the group list; RS #506: Conversations.inboxCounts counts directly with COUNT (P99 98->24ms) and -104 only after 30s (0 Rust)
 
