@@ -17,11 +17,12 @@ AutoReqProv:    no
 Requires:       gtk4 >= 4.14
 Suggests:       webkitgtk6.0
 # AutoReqProv is off, so the floor of the build machine is declared by hand (the .deb does the same with
-# `libc6 (>= 2.44)`). Without it dnf installs the package on Fedora 44 and older, where the runner then fails to
-# start: it needs GLIBC_2.44 and libssl.so.4 / libcrypto.so.4 (OpenSSL 4).
-Requires:       glibc >= 2.44
-Requires:       libssl.so.4()(64bit)
-Requires:       libcrypto.so.4()(64bit)
+# `libc6 (>= <glibc that built it>)`). build-rpm.sh reads the newest GLIBC_ symbol of the runner and passes it as
+# glibc_min (the 2.17 default only covers a manual rpmbuild without it). RS #502: the binaries link OpenSSL 3
+# (NEEDED libssl.so.3 / libcrypto.so.3, the same sonames the PKGBUILD names, RS #489), not OpenSSL 4.
+Requires:       glibc >= %{?glibc_min}%{!?glibc_min:2.17}
+Requires:       libssl.so.3()(64bit)
+Requires:       libcrypto.so.3()(64bit)
 Requires:       sqlite-libs
 Requires:       zlib
 Requires:       gdk-pixbuf2
