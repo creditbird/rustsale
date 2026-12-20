@@ -529,6 +529,23 @@ about 25 KB.
   multi-channel customers, unknowns and groups; parity with the host over the 1500 rows, N-a, N-b, the waiting rule per
   timestamp format, an empty inbox, `-104` for an older binary, a before/after timing).
 
+* **The unread rule on a big DB (issue #509, follow-up of #506 N1).** The rule (inbound, `status != 'read'`, `ingested_at` after
+  the newest outbound of the conversation) is written ONE way in both `inboxPage` and `inboxCounts`. On a DB with 313k messages
+  the old text recomputed `MAX(outbound)` for every candidate inbound message and `status != 'read'` cannot seek the covering
+  index `idx_messages_inbox_calc`; that was about 75% of the time. Now: (a) `status != 'read'` is written
+  `(m.status < 'read' OR m.status > 'read')` (same rows, two index seeks); (b) `MAX(outbound ingested_at)` is computed once per
+  conversation in a top-level `MO AS MATERIALIZED` CTE joined by conversation id (a subquery would be flattened back into the
+  per-message loop); (c) `inboxPage` counts messages and unread per conversation (`mc`, `uc`), no longer by joining every
+  message; the group arm reads its four counts and `messageCount` from `GX`. NO schema change, NO new index.
+  **Offsets:** the SQL is a slice of the seg: `Call 41(785913, 30842)` is the new `inboxPage` SQL and `Call 41(816755, 4237)`
+  the new tail of `inboxCounts`; its head is still `Call 41(746396, 2446)` (the unchanged `L`, `U`, `G` CTEs of the old
+  `inboxPage` text, byte for byte). The old `inboxPage` text (746396, 31148) and old tail (779745, 4080) stay in the seg as
+  dead bytes (about 35 KB) so no other offset moves; remove them only together with a re-cut of every later offset.
+  Result equality: 40 DBs, 18,218 `readKey`s, base vs new binary, 0 differences; the PR has the P50/P99 before and after.
+* Tests: `rul-core/worker/tests/inbox_unread_rs509.test.ts` pins the page badges and the counts to the rule written as plain
+  SQL (`!=`, correlated `MAX`) on adversarial data (stale unread before the last outbound, statuses `READ`, `Read`, `''`,
+  `'read '`, a conversation shared by two identities, manual unread 0/1/2/-1, epoch and empty stamps).
+
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of
