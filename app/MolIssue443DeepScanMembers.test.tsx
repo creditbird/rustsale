@@ -10,6 +10,7 @@
 import { expect, test } from "nsh/test";
 import { mergeGroupMembers, memberRoleRank, type GroupMemberDetail } from "./stores/conversationAdv";
 import { createArea5Rig, openMolArea5, setText, type App, type Area5Rig } from "./test/area5Rig";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 const ZALO_COMMUNITY = 801;
 const ZALO_BIG = 802;
@@ -107,7 +108,7 @@ test("RS #443 (Zalo community, modal): a 2-member scan keeps all 13 with lead ba
   seedCommunity(rig);
   const app = await openGroup(rig, ZALO_COMMUNITY);
 
-  await app.press("id:conv-group-members-btn");
+  await pressMenu(app, "id:conv-group-members-btn");
   await app.waitFor("id:group-member-row-12", { timeout: 6000 });
   expect(has(app, "Tất cả (13)")).toBe(true);
   expect(app.shows("id:group-scan-warning")).toBe(false);
@@ -135,7 +136,7 @@ test("RS #443 (Zalo community, modal): a 2-member scan keeps all 13 with lead ba
   // The banner goes away with the modal and a reopen starts clean.
   await app.press("id:group-members-modal-close");
   await app.waitFor("id:group-members-modal", { state: "gone", timeout: 4000 });
-  await app.press("id:conv-group-members-btn");
+  await pressMenu(app, "id:conv-group-members-btn");
   await app.waitFor("id:group-member-row-12", { timeout: 6000 });
   expect(app.shows("id:group-scan-warning")).toBe(false);
   await app.press("id:group-members-modal-close");
@@ -183,7 +184,7 @@ test("RS #443 (Zalo big group > 32, modal + drawer): every member is shown and t
   rig.groupMembersByConv[ZALO_BIG] = forty;
   const app = await openGroup(rig, ZALO_BIG);
 
-  await app.press("id:conv-group-members-btn");
+  await pressMenu(app, "id:conv-group-members-btn");
   await app.waitFor("id:group-member-row-39", { timeout: 6000 });
   await app.press("id:group-deep-scan-btn");
   await app.waitFor("id:group-scan-summary", { timeout: 6000 });
@@ -211,7 +212,7 @@ for (const [conv, channel, name] of [[WHATSAPP, "whatsapp", "WhatsApp"], [MESSEN
     rig.groupMembersByConv[conv] = [mem(300, "Chủ nhóm", { participant_role: "owner", lead_id: 55, lead_name: "Khách Chủ" }), mem(301, "Thành viên A"), mem(302, "Thành viên B"), mem(303, "Thành viên C"), mem(304, "Thành viên D")];
     const app = await openGroup(rig, conv);
 
-    await app.press("id:conv-group-members-btn");
+    await pressMenu(app, "id:conv-group-members-btn");
     await app.waitFor("id:group-member-row-4", { timeout: 6000 });
     await app.press("id:group-deep-scan-btn");
     await app.waitFor("id:group-scan-warning", { timeout: 6000 });

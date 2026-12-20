@@ -32,6 +32,7 @@ import {
   type InboxItem,
   type QuickTemplate,
 } from "./stores/conversationAdv";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 let seeded: Promise<unknown> | undefined;
 const dir = `/tmp/rustsale-v3-ui-conv-adv-${Date.now()}`;
@@ -177,11 +178,11 @@ test("UI-47: unknown contact can create & link a lead, relink to another lead, u
     await app.type("id:inbox-search", stamp);
     await app.waitFor(`id:inbox-${unknownRow!.key}`, { timeout: 8000 });
     await app.press(`id:inbox-${unknownRow!.key}`);
-    await app.waitFor("id:conv-create-lead-btn", { timeout: 8000 });
-    expect(app.shows("id:conv-link-btn")).toBe(true);
+    await waitMenu(app, "id:conv-create-lead-btn", { timeout: 8000 });
+    expect(await menuShows(app, "id:conv-link-btn")).toBe(true);
 
     // 1) Create lead & link (with empty-name validation first)
-    await app.press("id:conv-create-lead-btn");
+    await pressMenu(app, "id:conv-create-lead-btn");
     await app.waitFor("id:create-lead-name", { timeout: 4000 });
     await app.clear("id:create-lead-name");
     await app.press("id:create-lead-submit");
@@ -192,8 +193,8 @@ test("UI-47: unknown contact can create & link a lead, relink to another lead, u
     await app.press("id:create-lead-submit");
 
     // Conversation reloads into linked customer state
-    await app.waitFor("id:conv-relink-btn", { timeout: 8000 });
-    expect(app.shows("id:conv-unlink-btn")).toBe(true);
+    await waitMenu(app, "id:conv-relink-btn", { timeout: 8000 });
+    expect(await menuShows(app, "id:conv-unlink-btn")).toBe(true);
     await app.waitUntil(() => has(app, createdLeadName), { timeout: 8000 });
 
     const leadPage = (await Leads.page({ search: createdLeadName }, null, 10)) as { items: { id: number; name: string }[] };
@@ -201,7 +202,7 @@ test("UI-47: unknown contact can create & link a lead, relink to another lead, u
     expect(createdLeadId).not.toBeNull();
 
     // 2) Relink to altLeadId
-    await app.press("id:conv-relink-btn");
+    await pressMenu(app, "id:conv-relink-btn");
     await app.waitFor("id:link-lead-search", { timeout: 4000 });
     await app.type("id:link-lead-search", altLeadName);
     await app.waitFor(`id:link-lead-option-${altLeadId}`, { timeout: 8000 });
@@ -210,20 +211,20 @@ test("UI-47: unknown contact can create & link a lead, relink to another lead, u
     await app.waitUntil(() => has(app, altLeadName), { timeout: 8000 });
 
     // 3) Unlink back to unknown contact
-    await app.press("id:conv-unlink-btn");
+    await pressMenu(app, "id:conv-unlink-btn");
     await app.waitFor("id:unlink-lead-confirm", { timeout: 4000 });
     await app.press("id:unlink-lead-confirm");
-    await app.waitFor("id:conv-create-lead-btn", { timeout: 8000 });
-    expect(app.shows("id:conv-link-btn")).toBe(true);
+    await waitMenu(app, "id:conv-create-lead-btn", { timeout: 8000 });
+    expect(await menuShows(app, "id:conv-link-btn")).toBe(true);
 
     // 4) Link existing lead back via Link Lead dialog
-    await app.press("id:conv-link-btn");
+    await pressMenu(app, "id:conv-link-btn");
     await app.waitFor("id:link-lead-search", { timeout: 4000 });
     await app.type("id:link-lead-search", createdLeadName);
     await app.waitFor(`id:link-lead-option-${createdLeadId}`, { timeout: 8000 });
     await app.press(`id:link-lead-option-${createdLeadId}`);
     await app.press("id:link-lead-confirm");
-    await app.waitFor("id:conv-relink-btn", { timeout: 8000 });
+    await waitMenu(app, "id:conv-relink-btn", { timeout: 8000 });
   } finally {
     if (createdLeadId !== null) {
       await ConversationActions.unlinkLead({ leadId: createdLeadId }).catch(() => {});

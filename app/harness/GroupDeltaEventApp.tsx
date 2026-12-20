@@ -33,7 +33,7 @@ function GroupDeltaEventApp() {
   return (
     <View class="flex-1">
       <Shell />
-      <View class="absolute bottom-0 left-0 flex-row gap-1">
+      <View class="absolute bottom-0 left-60 flex-row gap-1">
         <Button testID="emit-zalo-group-delta" size="sm" label="delta-zalo" onPress={() => delta(4202, 921, "zalo", "Giá bao nhiêu?", "Bình Nguyễn")} />
         <Button testID="emit-wa-group-delta" size="sm" label="delta-wa" onPress={() => delta(4311, 931, "whatsapp", "WA mới", "Hà")} />
         <Button testID="emit-fb-group-delta" size="sm" label="delta-fb" onPress={() => delta(4312, 932, "messenger", "FB mới", "Hùng")} />

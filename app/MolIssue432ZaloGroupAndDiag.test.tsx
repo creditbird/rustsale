@@ -13,6 +13,7 @@ import type { Timers } from "./engine";
 import type { ChildExit, ChildLike } from "./worker/client";
 import type { InboxItem } from "./stores/conversationAdv";
 import type { TimelineMessage } from "./stores/format";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 const dir = `/tmp/rustsale-v4-mol432-${Date.now()}`;
 let prepared: Promise<unknown> | undefined;
@@ -344,13 +345,13 @@ test("RS #432 Conversation: Messenger / WhatsApp / Email conversations never cal
   await app.waitFor("id:msg-bubble-4302", { timeout: 8000 });
   await app.press("id:emit-fb-group-delta");
   await app.waitFor("id:msg-bubble-4312", { timeout: 8000 });
-  expect(app.shows("id:conv-sync-group-btn")).toBe(false);
+  expect(await menuShows(app, "id:conv-sync-group-btn")).toBe(false);
   expect(app.shows("id:conv-zalo-load-older-btn")).toBe(false);
 
   await app.press("id:inbox-lead:933");
   await app.waitFor("id:msg-bubble-4303", { timeout: 8000 });
   await pause(400);
   expect(syncCalls).toBe(0);
-  expect(app.shows("id:conv-sync-group-btn")).toBe(false);
+  expect(await menuShows(app, "id:conv-sync-group-btn")).toBe(false);
   expect(app.shows("id:conv-zalo-load-older-btn")).toBe(false);
 });

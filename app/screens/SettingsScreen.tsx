@@ -14,6 +14,7 @@ import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, openContainingFolder, realDeps, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
 import { BACKUP_CHANNELS, BACKUP_SAY, asCount, formatBackupDate, formatBytes, normalizeChannels, normalizeSummary, pickAndStageBackup, realBackupStageDeps } from "../stores/backupRestore";
+import { chatPattern, setChatPattern } from "../stores/uiPrefs";
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
 
@@ -755,6 +756,14 @@ function GeneralSettings() {
           </Each>
         </View>
         <Text class="text-xs text-ink-secondary">{t("settings.language.hint")}</Text>
+      </View>
+
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.chat.heading")}</Text>
+        <Checkbox testID="settings-chat-pattern" checked={chatPattern()}
+          label={t("settings.chat.pattern")}
+          onChange={setChatPattern} />
+        <Text class="text-xs text-ink-secondary">{t("settings.chat.patternHint")}</Text>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>

@@ -11,6 +11,7 @@ import { QUICK_REACTIONS, normalizeReactionEmoji, reactionIconToCode } from "./s
 import { TABS, visibleChannels } from "./stores/inboxFilter";
 import { isConversationMuted, rememberConversationMute, resetShellSettings } from "./stores/shellSettings";
 import { has, createArea5Rig, openMolArea5, type App, type Area5Rig } from "./test/area5Rig";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 const CHANNELS = ["zalo", "whatsapp", "messenger", "email"] as const;
 type Ch = (typeof CHANNELS)[number];
@@ -89,10 +90,10 @@ test("RS #426: pin and mute from the row, the header and the drawer, on Zalo / W
   expect(call(rig, "conversationActions.setConversationMuted")[0]?.args.muted).toBe(true);
 
   await app.press("id:inbox-pinned-lead:500");
-  await app.waitFor("id:conv-pin-btn", { timeout: 4000 });
-  await app.press("id:conv-pin-btn"); // unpin
+  await waitMenu(app, "id:conv-pin-btn", { timeout: 4000 });
+  await pressMenu(app, "id:conv-pin-btn"); // unpin
   await app.waitUntil(() => call(rig, "conversationActions.setConversationPinned").some((x) => x.args.pinned === false), { timeout: 4000 });
-  await app.press("id:conv-mute-btn");
+  await pressMenu(app, "id:conv-mute-btn");
   await app.waitFor("id:inbox-mute-icon-lead:500", { timeout: 4000 });
 
   // The drawer is closed by default, opens from the toggle and carries its own pin / mute buttons.

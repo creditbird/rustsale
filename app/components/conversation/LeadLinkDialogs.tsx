@@ -32,9 +32,19 @@ export interface LeadLinkChange {
   conversationIds?: number[];
 }
 
+/** The dialog a menu asks `LeadLinkActions` (variant `dialogs`) to open. */
+export type LeadLinkRequest = "create" | "link" | "relink" | "unlink";
+
 export interface LeadLinkActionsProps {
   item: () => InboxItem;
   onChanged: (change: LeadLinkChange) => void;
+  /**
+   * `inline` (default): the summary + icon buttons (info drawer). `dialogs`: only the three modals, opened by `request`
+   * from a menu item (chat header ⋯ menu, RS #494), so the header carries no link/add-customer buttons of its own.
+   */
+  variant?: "inline" | "dialogs";
+  request?: () => LeadLinkRequest | null;
+  onRequestHandled?: () => void;
 }
 
 /**
@@ -242,13 +252,22 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
     }
   };
 
+  effect(() => {
+    const r = props.request?.() ?? null;
+    if (r === null) return;
+    if (r === "create") openCreate();
+    else if (r === "unlink") dialog.set("unlink");
+    else openPicker(r);
+    props.onRequestHandled?.();
+  });
+
   const isGroup = () => props.item().kind === "group";
   const isLinked = () => (props.item().leadId ?? null) !== null;
   const hasIdentity = () => resolveIdentityId(props.item()) !== null;
 
   return (
-    <View class="flex-row flex-wrap items-center gap-2">
-      <If when={!isGroup() && isLinked()}>
+    <View class={props.variant === "dialogs" ? "" : "flex-row flex-wrap items-center gap-2"}>
+      <If when={props.variant !== "dialogs" && !isGroup() && isLinked()}>
         <View testID="linked-lead-summary" class="flex-row flex-wrap items-center gap-1.5">
           <If when={leadDetail() !== null}>
             <Badge label={leadDetail()?.status ?? "Lead"} tone="success" />
@@ -283,7 +302,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
         />
       </If>
 
-      <If when={!isGroup() && !isLinked()}>
+      <If when={props.variant !== "dialogs" && !isGroup() && !isLinked()}>
         <IconButton
           testID="conv-link-btn"
           icon="link"

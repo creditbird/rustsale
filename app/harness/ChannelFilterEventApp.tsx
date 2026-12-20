@@ -15,7 +15,7 @@ function ChannelFilterEventApp() {
   return (
     <View class="flex-1">
       <Shell />
-      <View class="absolute bottom-0 left-0 flex-row gap-1">
+      <View class="absolute bottom-0 left-60 flex-row gap-1">
         <Button
           testID="emit-hidden-messenger-delta"
           size="sm"

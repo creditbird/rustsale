@@ -67,8 +67,8 @@
       "chat-wall-start": "#f2f6fb",
       "chat-wall-mid": "#eef4f8",
       "chat-wall-end": "#f2f6f2",
-      "chat-doodle-ink": "#12407616",
-      "chat-doodle-accent": "#0d6b4b14"
+      "chat-doodle-ink": "#12407606",
+      "chat-doodle-accent": "#0d6b4b06"
     },
     "dark": {
       "app": "#121212",
@@ -131,8 +131,8 @@
       "chat-wall-start": "#0e1218",
       "chat-wall-mid": "#111722",
       "chat-wall-end": "#0e1518",
-      "chat-doodle-ink": "#9ec5ff13",
-      "chat-doodle-accent": "#6ee7b711"
+      "chat-doodle-ink": "#9ec5ff06",
+      "chat-doodle-accent": "#6ee7b706"
     }
   }
 }

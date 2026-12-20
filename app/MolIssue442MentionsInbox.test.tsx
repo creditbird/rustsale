@@ -494,7 +494,7 @@ test("RS #442 (inbox click): opening an unread conversation clears its badge and
   await app.wait(300);
   // The unread badge is gone (the row is a few px shorter); the order and the rows above the clicked one do not move.
   expect(order()).toEqual(before);
-  expect(yOf(app, "group:4401")).toBe(148); // RS #488: was 290 before the filter area shrank to one tab row + the search row
+  expect(yOf(app, "group:4401")).toBe(124); // RS #494: was 148 (RS #488) and 290 before; the "Hộp thư" title and its count now share one line
 });
 
 // ---------------------------------------------------------------------------

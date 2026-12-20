@@ -25,6 +25,7 @@ import {
 } from "./stores/conversationAdv";
 import { ComposerBox } from "./components/conversation/ComposerBox";
 import { MessageBubble } from "./components/conversation/MessageBubble";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 // Valid 1x1 transparent PNG data URL for headless image rendering tests.
 const TINY_PNG =
@@ -328,6 +329,8 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   expect(textOf(sys.writes.find((w) => w.path.endsWith("/exports/hop-dong-2026.pdf"))?.data ?? "")).toBe("PDF");
 
   // Click inline image -> opens ImageGalleryModal lightbox
+  // RS #494: the day separator sticks to the top while the thread scrolls; scroll to the start so it sits above the photo.
+  await app.scroll("id:chat-list", -4000);
   await app.press("id:msg-img-501");
   await app.waitFor("id:image-gallery-modal", { timeout: 4000 });
   await app.waitUntil(() => has(app, "1 / 2"), { timeout: 4000 });
@@ -580,10 +583,10 @@ test("RS #124: reply, reaction, copy, forward, recall, clipboard paste, emoji/st
   expect(recalledIds).toEqual([2002]);
 
   // 8) Group members modal (deep scan + import) & Zalo group history sync
-  await app.press("id:conv-sync-group-btn");
+  await pressMenu(app, "id:conv-sync-group-btn");
   await app.waitUntil(() => syncedGroupIds.includes(801), { timeout: 4000 });
 
-  await app.press("id:conv-group-members-btn");
+  await pressMenu(app, "id:conv-group-members-btn");
   await app.waitFor("id:group-members-modal", { timeout: 4000 });
   await app.waitFor("id:group-member-row-0", { timeout: 4000 });
   await app.press("id:group-deep-scan-btn");
@@ -595,7 +598,7 @@ test("RS #124: reply, reaction, copy, forward, recall, clipboard paste, emoji/st
   await app.waitFor("id:group-members-modal", { state: "gone", timeout: 4000 });
 
   // 9) Delete conversation modal
-  await app.press("id:conv-delete-btn");
+  await pressMenu(app, "id:conv-delete-btn");
   await app.waitFor("id:delete-conversation-modal", { timeout: 4000 });
   await app.press("id:delete-conv-confirm");
   await app.waitUntil(() => deletedReqs.length === 1, { timeout: 4000 });

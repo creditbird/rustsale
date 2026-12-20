@@ -1,4 +1,5 @@
-import { Canvas, Path2D, token, untracked, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, Path2D, token, untracked, View, type CanvasRenderingContext2D } from "nsh";
+import { chatPattern } from "../../stores/uiPrefs";
 
 /**
  * B2B / business / tech doodle wallpaper for the chat area (RS #412).
@@ -321,6 +322,11 @@ export function chatWallpaperDrawCount(): number {
  */
 export function ChatWallpaper() {
   return (
+    <>
+      <If when={!chatPattern()}>
+        <View testID="chat-flat-bg" style={{ pointerEvents: "none" }} class="pointer-events-none absolute inset-0 bg-app" />
+      </If>
+      <If when={chatPattern()}>
     <Canvas
       testID="chat-b2b-wallpaper"
       style={{ pointerEvents: "none" }}
@@ -337,5 +343,7 @@ export function ChatWallpaper() {
         untracked(() => paintChatWallpaper(cx, width, height, colors));
       }}
     />
+      </If>
+    </>
   );
 }

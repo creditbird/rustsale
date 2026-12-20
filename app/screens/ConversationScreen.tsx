@@ -1,8 +1,9 @@
 import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
-import { Button as Base } from "nsh/base";
+import { Button as Base, Popover } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Facebook, Templates, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
-import { Badge, Button, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip, type IconName } from "../ui";
+import { inboxUnreadTotal } from "../stores/uiPrefs";
+import { Badge, Button, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, BLUR_FLOAT, PRESS, PRESS_SCALE, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, visibleChannels, type DirectChatAccount, type InboxChannel, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
 import { sessionChannel, sessionTab } from "../stores/inboxFilterSession";
@@ -35,7 +36,8 @@ import {
   findDisplayRowIndexForMessageId,
   findSlashToken,
   findThreadMatches,
-  formatChatCaption,
+  chatSubline,
+  resolveIdentityId,
   groupTimelineDisplayRows,
   isAllChannelsActive,
   isChannelEnabled,
@@ -70,12 +72,13 @@ import {
   type StagedAttachment,
   type TimelineDisplayRow,
   type ZaloStickerRef,
+  stickyDateSeparatorIndices,
 } from "../stores/conversationAdv";
 import { createRefreshCoalescer } from "../stores/refreshCoalescer";
 import { formatEmoticons } from "../stores/emoticons";
 import { applyInboxDelta, findInboxRow } from "../stores/inboxRealtime";
 import { extractMessageLinkCard } from "../stores/linkParser";
-import { LeadLinkActions, type LeadLinkChange } from "../components/conversation/LeadLinkDialogs";
+import { LeadLinkActions, type LeadLinkChange, type LeadLinkRequest } from "../components/conversation/LeadLinkDialogs";
 import {
   Facebook24hPolicyBanner,
   InThreadSearchBar,
@@ -260,6 +263,9 @@ export function ConversationScreen() {
   const zaloLoadingMore = signal(false);
   const localExhausted = signal(false);
   const deleteConvOpen = signal(false);
+  /** RS #494: the chat header ⋯ menu and the lead-link dialog its items ask for. */
+  const convMenuOpen = signal(false);
+  const leadLinkRequest = signal<LeadLinkRequest | null>(null);
   // RS #426: "who reacted" popover (one for the whole timeline), right info drawer, multi-select and the "Đã ghim" strip.
   const activeReactionActorsKey = signal<string | null>(null);
   const infoDrawerOpen = signal(false);
@@ -522,6 +528,8 @@ export function ConversationScreen() {
   const activeTarget = () => resolveActiveTarget(current());
   const isFacebookThread = () => activeTarget()?.channel === "messenger";
   const facebookLastInbound = () => resolveFacebookLastInboundAt(activeTarget(), messages());
+  /** RS #494: the channel chip of a bubble is only for a conversation merged from several channels. */
+  const mergedChannels = () => canFilterConversationChannels(current());
   const isActiveGroup = () => isGroupConversation(current());
   const isZaloGroup = () => isActiveGroup() && normalizeChannelKey(activeTarget()?.channel) === "zalo";
 
@@ -532,6 +540,8 @@ export function ConversationScreen() {
     }),
   );
 
+  /** RS #494: the date separators stick to the top of the timeline while their day scrolls. */
+  const stickyDateIndices = computed<number[]>(() => stickyDateSeparatorIndices(displayRows()));
   /** Follows the newest message: state first, then the native scroll once the rows have been laid out. */
   let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
   const scrollToBottom = (animated = true) => {
@@ -1154,6 +1164,7 @@ export function ConversationScreen() {
       ]);
       if (seq !== countsSeq) return;
       counts.set(next);
+      inboxUnreadTotal.set(next.unread);
       configured.set(configuredChannels({ direct, facebook, smtp }));
     } catch {
       /* the badges are decoration: the list itself reports its own failures */
@@ -2017,18 +2028,26 @@ export function ConversationScreen() {
             <ChannelCorner channel={() => lastMessageChannel(c())} testID={`inbox-channel-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} />
           </View>
           <View class="min-w-0 flex-1 gap-0.5">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
-              <Text testID={`inbox-time-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="shrink-0 text-[11px] tabular-nums text-ink-tertiary">{inboxTimeLabel(c().lastMessageAt, fbNow())}</Text>
-              <If when={c().isPinned === true}><Icon testID={`inbox-pin-icon-${c().key}`} name="pin" size={12} class="tint-ink-secondary" /></If>
-              <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-secondary" /></If>
+            {/* Line 1: bold name, then ONE trailing slot: the time, swapped for the hover actions in place (RS #494). */}
+            <View class="flex-row items-center gap-2">
+              <Text class={`min-w-0 flex-1 truncate text-[13px] ${c().unreadCount > 0 && !muted() ? "font-semibold" : "font-medium"} text-ink`}>{c().title}</Text>
+              <View testID={`inbox-trailing-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="relative h-6 w-[68px] shrink-0 items-end justify-center">
+                <View class="transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/row:opacity-0 group-focus-within/row:opacity-0">
+                  <Text testID={`inbox-time-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="text-[11px] tabular-nums text-ink-tertiary">{inboxTimeLabel(c().lastMessageAt, fbNow())}</Text>
+                </View>
+              </View>
+            </View>
+            {/* Line 2: one-line preview, state icons and the unread badge on the right. */}
+            <View class="flex-row items-center gap-2">
+              <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="min-w-0 flex-1 truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt))}</Text>
+              <If when={c().isPinned === true}><Icon testID={`inbox-pin-icon-${c().key}`} name="pin" size={12} class="tint-ink-tertiary" /></If>
+              <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-tertiary" /></If>
               <If when={c().unreadCount > 0}><Badge testID={`inbox-unread-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} label={String(c().unreadCount)} tone={muted() ? "neutral" : "success"} /></If>
             </View>
-            <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt))}</Text>
           </View>
         </Base>
         <If when={!selectMode()}>
-          <View class="absolute right-2 top-1.5 flex-row gap-0.5 rounded-full bg-panel/95 opacity-0 transition-opacity duration-150 ease-out group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+          <View class="absolute right-3 top-[11px] h-6 w-[68px] flex-row items-center justify-end opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/row:opacity-100 group-focus-within/row:opacity-100">
             {rowAction(`inbox-pin-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().isPinned === true ? "pin-off" : "pin"), () => (c().isPinned === true ? "Bỏ ghim" : "Ghim hội thoại"), () => { void togglePinConversation(c()); })}
             {rowAction(`inbox-mute-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (muted() ? "bell" : "bell-off"), () => (muted() ? "Bật lại thông báo" : "Tắt thông báo"), () => { void toggleMuteConversation(c()); })}
             {rowAction(`inbox-unread-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().unreadCount > 0 ? "check-check" : "mail-open"), () => (c().unreadCount > 0 ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"), () => toggleUnreadConversation(c()))}
@@ -2037,8 +2056,21 @@ export function ConversationScreen() {
       </View>
     );
   };
+  const noIdentity = () => { const it = current(); return it === null || resolveIdentityId(it) === null; };
+  const convMenuItem = (testID: string, icon: IconName, label: string, onPress: () => void, danger = false, disabled = false) => (
+    <Base
+      testID={testID}
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={() => { convMenuOpen.set(false); onPress(); }}
+      class={`flex-row items-center gap-2.5 disabled:opacity-50 ${POPUP_ITEM} ${FOCUS}`}
+    >
+      <Icon name={icon} size={16} class={danger ? "tint-danger" : "tint-ink-secondary"} />
+      <Text class={`min-w-0 flex-1 text-[13px] ${danger ? "text-danger" : "text-ink"}`}>{label}</Text>
+    </Base>
+  );
   const rowAction = (testID: string, icon: () => IconName, label: () => string, onPress: () => void) => (
-    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-6 items-center justify-center rounded-full cursor-pointer ${PRESS} transition duration-150 ease-out active:scale-[0.96] motion-reduce:active:scale-100`}>
+    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-[22px] items-center justify-center rounded-full cursor-pointer ${PRESS} transition duration-150 ease-out active:scale-[0.96] motion-reduce:active:scale-100`}>
       <Icon name={icon()} size={13} class="tint-ink-secondary" />
     </Base>
   );
@@ -2046,12 +2078,12 @@ export function ConversationScreen() {
   return (
     <View class="min-h-0 flex-1 flex-row bg-app">
       {/* Left sidebar: Inbox */}
-      <View class="w-[320px] shrink-0 border-r-[0.5px] border-edge bg-panel">
-        <View class="gap-3 px-4 pb-2 pt-4">
-          <View class="flex-row items-center justify-between gap-2">
-            <View class="min-w-0 flex-1">
-              <Text class="truncate text-[20px] font-semibold text-ink">Hộp thư</Text>
-              <Text testID="inbox-caption" class="truncate text-xs text-ink-secondary">{inbox.ready() ? `${inbox.total()} hội thoại` : "Đang mở hộp thư…"}</Text>
+      <View testID="inbox-pane" class="w-[320px] shrink-0 border-r-[0.5px] border-edge bg-panel">
+        <View class="gap-2 px-4 pb-1 pt-3">
+          <View class="h-8 flex-row items-center justify-between gap-2">
+            <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
+              <Text testID="inbox-title" class="shrink-0 text-[18px] font-semibold text-ink">Hộp thư</Text>
+              <Text testID="inbox-caption" class="min-w-0 truncate text-xs text-ink-secondary">{inbox.ready() ? `${inbox.total()} hội thoại` : "Đang mở hộp thư…"}</Text>
             </View>
             <View class="shrink-0 flex-row items-center gap-1">
               <IconButton
@@ -2124,12 +2156,11 @@ export function ConversationScreen() {
           <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
         </If>
         <If when={stripShown()}>
-          <View testID="inbox-pinned-strip" class="border-b-[0.5px] border-edge px-2 pb-1">
-            <Base testID="inbox-pinned-header" accessibilityLabel={pinStripOpen() ? "Thu gọn mục đã ghim" : "Mở mục đã ghim"} onPress={() => pinStripOpen.set(!pinStripOpen())} class={`flex-row items-center gap-2 px-3 py-1.5 ${ROW}`}>
-              <Icon name="pin" size={14} class="tint-ink-secondary" />
-              <Text class="min-w-0 flex-1 text-xs font-semibold uppercase text-ink-secondary">Đã ghim</Text>
-              <Text testID="inbox-pinned-count" class="text-xs tabular-nums text-ink-secondary">{String(pinnedRows().length)}</Text>
-              <Icon name={pinStripOpen() ? "chevron-up" : "chevron-down"} size={14} class="tint-ink-secondary" />
+          <View testID="inbox-pinned-strip">
+            <Base testID="inbox-pinned-header" accessibilityLabel={pinStripOpen() ? "Thu gọn mục đã ghim" : "Mở mục đã ghim"} onPress={() => pinStripOpen.set(!pinStripOpen())} class={`h-6 flex-row items-center gap-1 px-3 cursor-pointer disabled:cursor-default ${FOCUS}`}>
+              <Icon name={pinStripOpen() ? "chevron-down" : "chevron-right"} size={12} class="tint-ink-tertiary" />
+              <Text class="min-w-0 flex-1 text-[11px] font-semibold text-ink-tertiary">Đã ghim</Text>
+              <Text testID="inbox-pinned-count" class="text-[11px] tabular-nums text-ink-tertiary">{String(pinnedRows().length)}</Text>
             </Base>
             <If when={pinStripOpen()}>
               <Scroll class="max-h-[190px]">
@@ -2152,44 +2183,42 @@ export function ConversationScreen() {
         <If when={current()}>
           {(c) => (
             <View class="min-h-0 flex-1">
-              {/* Header: title, ChannelViewFilter (multi-channel) / ChannelBadgeRow (single/group), caption, Lucide IconButton toolbar */}
-              <View class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge px-5 py-3">
-                <ConversationAvatar item={c} size={40} testID="chat-header-avatar" />
-                <View class="min-w-0 flex-1 gap-1">
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
+              {/* RS #494 header, 56px: avatar, name + channel glyph, sub-line (phone / group / channel); 3 buttons (search, info panel, ⋯ menu) */}
+              <View testID="chat-header" class="h-14 shrink-0 flex-row items-center gap-3 border-b-[0.5px] border-edge px-4">
+                <ConversationAvatar item={c} size={36} testID="chat-header-avatar" />
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <View class="flex-row items-center gap-1.5">
+                    <Text testID="chat-title" class="min-w-0 shrink truncate text-[15px] font-semibold text-ink">{c().title}</Text>
                     <If when={!canFilterConversationChannels(c())}>
                       <ChannelBadgeRow
                         channels={c().channels}
                         replyTargets={c().replyTargets}
-                        size="xs"
+                        variant="glyph"
                         testIDPrefix="header-channel-badge"
                       />
                     </If>
                   </View>
-                  <If when={canFilterConversationChannels(c())}>
+                  <If when={showZaloWorkerNotice()}>
+                    <Text testID="chat-zalo-worker-notice" class="truncate text-xs text-warning">{zaloWorkerNoticeText() ?? ""}</Text>
+                  </If>
+                  <If when={!showZaloWorkerNotice()}>
+                    <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">
+                      {chatSubline(c(), resolveChannelFilterOptions(c()).map((o) => o.channel), activeChannels())}
+                    </Text>
+                  </If>
+                </View>
+                <If when={canFilterConversationChannels(c())}>
+                  <View class="shrink-0">
                     <ChannelViewFilter
                       options={() => resolveChannelFilterOptions(c())}
                       activeChannels={activeChannels}
                       onToggle={toggleChannelView}
                       onSelectAll={selectAllChannelViews}
                     />
-                  </If>
-                  <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">
-                    {canFilterConversationChannels(c())
-                      ? formatChatCaption(
-                          messages().length,
-                          resolveChannelFilterOptions(c()).map((o) => o.channel),
-                          activeChannels(),
-                        )
-                      : `${messages().length} tin đã tải`}
-                  </Text>
-                  <If when={showZaloWorkerNotice()}>
-                    <Text testID="chat-zalo-worker-notice" class="truncate text-xs text-warning">{zaloWorkerNoticeText() ?? ""}</Text>
-                  </If>
-                </View>
+                  </View>
+                </If>
 
-                <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-1">
+                <View class="shrink-0 flex-row items-center gap-1">
                   <IconButton
                     testID="conv-search-toggle"
                     icon="search"
@@ -2207,62 +2236,66 @@ export function ConversationScreen() {
                     }}
                   />
                   <IconButton
-                    testID="conv-pin-btn"
-                    icon={c().isPinned === true ? "pin-off" : "pin"}
-                    label={c().isPinned === true ? "Bỏ ghim hội thoại" : "Ghim hội thoại"}
-                    tooltip={c().isPinned === true ? "Bỏ ghim hội thoại" : "Ghim hội thoại"}
-                    class={c().isPinned === true ? "bg-ink/10" : ""}
-                    iconClass={c().isPinned === true ? "tint-ink" : "tint-ink-secondary"}
-                    onPress={() => { void togglePinConversation(c()); }}
-                  />
-                  <IconButton
-                    testID="conv-mute-btn"
-                    icon={c().isMuted === true ? "bell-off" : "bell"}
-                    label={c().isMuted === true ? "Bật lại thông báo" : "Tắt thông báo"}
-                    tooltip={c().isMuted === true ? "Bật lại thông báo" : "Tắt thông báo"}
-                    class={c().isMuted === true ? "bg-ink/10" : ""}
-                    iconClass={c().isMuted === true ? "tint-ink" : "tint-ink-secondary"}
-                    onPress={() => { void toggleMuteConversation(c()); }}
-                  />
-                  <LeadLinkActions
-                    item={c}
-                    onChanged={(change) => { void handleLeadLinkChanged(change); }}
-                  />
-                  <If when={isActiveGroup()}>
-                    <IconButton
-                      testID="conv-group-members-btn"
-                      icon="users"
-                      label="Thành viên nhóm"
-                      tooltip="Thành viên nhóm"
-                      onPress={() => groupMembersOpen.set(true)}
-                    />
-                  </If>
-                  <If when={isZaloGroup()}>
-                    <IconButton
-                      testID="conv-sync-group-btn"
-                      icon="refresh-cw"
-                      label="Đồng bộ lịch sử nhóm Zalo"
-                      tooltip="Đồng bộ lịch sử nhóm Zalo"
-                      disabled={syncingGroup()}
-                      onPress={() => { void syncZaloGroupHistory(); }}
-                    />
-                  </If>
-                  <IconButton
-                    testID="conv-delete-btn"
-                    icon="trash-2"
-                    label="Xoá hội thoại"
-                    tooltip="Xoá hội thoại"
-                    iconClass="tint-danger"
-                    onPress={() => { batchDeleteItems.set([]); deleteConvOpen.set(true); }}
-                  />
-                  <IconButton
                     testID="conv-info-drawer-toggle"
                     icon="panel-right"
-                    label={infoDrawerOpen() ? "Đóng thông tin hội thoại" : "Thông tin hội thoại"}
-                    tooltip={infoDrawerOpen() ? "Đóng thông tin hội thoại" : "Thông tin hội thoại"}
+                    label={infoDrawerOpen() ? "Đóng thông tin khách" : "Thông tin khách"}
+                    tooltip={infoDrawerOpen() ? "Đóng thông tin khách" : "Thông tin khách"}
                     class={infoDrawerOpen() ? "bg-ink/10" : ""}
                     iconClass={infoDrawerOpen() ? "tint-ink" : "tint-ink-secondary"}
                     onPress={() => infoDrawerOpen.set(!infoDrawerOpen())}
+                  />
+                  <Popover
+                    open={convMenuOpen()}
+                    onOpenChange={(e) => convMenuOpen.set(e.open)}
+                    placement="bottom"
+                    align="end"
+                    offset={6}
+                    margin={12}
+                    closeOnEscape
+                    closeOnPressOutside
+                    popupClass={reduceMotion() ? undefined : POPUP_MOTION}
+                    popupStyle={{ backdropFilter: BLUR_FLOAT }}
+                    popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+                    popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
+                    trigger={
+                      <Base
+                        testID="conv-more-btn"
+                        accessibilityLabel="Thêm tuỳ chọn hội thoại"
+                        tooltip={<Tooltip text="Thêm" placement="bottom" delay={250} />}
+                        selected={convMenuOpen()}
+                        class={`h-8 w-8 items-center justify-center rounded-full cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/10 ${PRESS_SCALE} ${FOCUS}`}
+                      >
+                        <Icon name="ellipsis" size={18} class="tint-ink-secondary" />
+                      </Base>
+                    }
+                  >
+                    <View testID="conv-more-menu" class={`min-w-[220px] ${POPUP}`}>
+                      {convMenuItem("conv-pin-btn", c().isPinned === true ? "pin-off" : "pin", c().isPinned === true ? "Bỏ ghim hội thoại" : "Ghim hội thoại", () => { void togglePinConversation(c()); })}
+                      {convMenuItem("conv-mute-btn", c().isMuted === true ? "bell" : "bell-off", c().isMuted === true ? "Bật lại thông báo" : "Tắt thông báo", () => { void toggleMuteConversation(c()); })}
+                      <If when={!isActiveGroup() && (c().leadId ?? null) === null}>
+                        {convMenuItem("conv-link-btn", "link", "Liên kết khách hàng", () => leadLinkRequest.set("link"), false, noIdentity())}
+                        {convMenuItem("conv-create-lead-btn", "user-plus", "Thêm vào khách hàng", () => leadLinkRequest.set("create"), false, noIdentity())}
+                      </If>
+                      <If when={!isActiveGroup() && (c().leadId ?? null) !== null}>
+                        {convMenuItem("conv-relink-btn", "link", "Đổi khách hàng liên kết", () => leadLinkRequest.set("relink"))}
+                        {convMenuItem("conv-unlink-btn", "unlink", "Bỏ liên kết khách hàng", () => leadLinkRequest.set("unlink"))}
+                      </If>
+                      <If when={isActiveGroup()}>
+                        {convMenuItem("conv-group-members-btn", "users", "Thành viên nhóm", () => groupMembersOpen.set(true))}
+                      </If>
+                      <If when={isZaloGroup()}>
+                        {convMenuItem("conv-sync-group-btn", "refresh-cw", "Đồng bộ lịch sử nhóm Zalo", () => { void syncZaloGroupHistory(); })}
+                      </If>
+                      <View class="mx-2 my-1 h-px bg-edge" />
+                      {convMenuItem("conv-delete-btn", "trash-2", "Xoá hội thoại", () => { batchDeleteItems.set([]); deleteConvOpen.set(true); }, true)}
+                    </View>
+                  </Popover>
+                  <LeadLinkActions
+                    item={c}
+                    variant="dialogs"
+                    request={leadLinkRequest}
+                    onRequestHandled={() => leadLinkRequest.set(null)}
+                    onChanged={(change) => { void handleLeadLinkChanged(change); }}
                   />
                 </View>
               </View>
@@ -2347,6 +2380,7 @@ export function ConversationScreen() {
                       keyExtractor={(r) => r.key}
                       estimatedItemSize={76}
                       initialScrollAtEnd
+                      stickyHeaderIndices={stickyDateIndices()}
                       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: SCROLL_BOTTOM_THRESHOLD, animated: true }}
                       onViewableItemsChange={({ viewableItems }) => {
                         const rows = displayRows();
@@ -2369,7 +2403,7 @@ export function ConversationScreen() {
                           <View class="items-center py-2">
                             <View
                               testID={`chat-date-sep-${displayRow().dateKey ?? ""}`}
-                              class="rounded-full border border-edge bg-menu/90 px-3 py-1"
+                              class="rounded-full border border-edge bg-menu px-3 py-1"
                             >
                               <Text class="text-[11px] font-medium text-ink-secondary">{displayRow().dateLabel ?? ""}</Text>
                             </View>
@@ -2378,6 +2412,8 @@ export function ConversationScreen() {
                         <If when={displayRow().kind === "message"}>
                         <MessageBubble
                           isClusterContinuation={() => displayRow().isClusterContinuation}
+                          isClusterEnd={() => displayRow().isClusterEnd}
+                          showChannelChip={mergedChannels}
                           row={() => displayRow().message}
                           collageImages={() => displayRow().collageImages}
                           displayTimestamp={() => displayRow().occurredAt}

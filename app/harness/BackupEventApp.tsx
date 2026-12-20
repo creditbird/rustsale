@@ -19,7 +19,7 @@ function BackupEventApp() {
   return (
     <View class="flex-1">
       <Shell />
-      <View class="absolute bottom-0 left-0">
+      <View class="absolute bottom-0 left-60">
         <Text testID="probe-invalidated" class="text-[10px] text-ink">{`invalidated:${invalidated()}`}</Text>
       </View>
     </View>

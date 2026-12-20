@@ -72,8 +72,20 @@ export interface ComposerBoxProps {
  *   2. Borderless multiline Input (Enter sends via submitBehavior="submit", Shift+Enter newline, / templates)
  *   3. Bottom toolbar: paperclip, image (clipboard), smile (emoji/sticker), zap (templates) | target channel + round send
  */
+/** One line of the composer input in points (14px text, 21px line) and the line cap of its autogrow (RS #494). */
+export const COMPOSER_LINE_PX = 21;
+export const COMPOSER_MAX_LINES = 6;
+const COMPOSER_INPUT_PAD = 8;
+
+/** The input height for a measured content height: one line at least, `COMPOSER_MAX_LINES` lines at most (then it scrolls). */
+export function composerInputHeight(contentHeight: number): number {
+  const min = COMPOSER_LINE_PX + COMPOSER_INPUT_PAD;
+  const max = COMPOSER_LINE_PX * COMPOSER_MAX_LINES + COMPOSER_INPUT_PAD;
+  return Math.min(max, Math.max(min, Math.ceil(contentHeight) + COMPOSER_INPUT_PAD));
+}
+
 export function ComposerBox(props: ComposerBoxProps) {
-  const inputHeight = signal(36);
+  const inputHeight = signal(COMPOSER_LINE_PX + COMPOSER_INPUT_PAD);
 
   const mentionOptions = (): GroupMemberDetail[] => {
     const members = props.mentionMembers?.() ?? [];
@@ -195,66 +207,32 @@ export function ComposerBox(props: ComposerBoxProps) {
         </If>
 
         {/* Layer 1b + 2: @mention suggestions (groups only, a Popover over the input: Esc / press outside closes it) + borderless multiline input */}
-        <Popover
-          open={mentionOpen()}
-          placement="top"
-          align="start"
-          offset={6}
-          margin={8}
-          closeOnEscape
-          closeOnPressOutside
-          popupClass={`w-[280px] max-w-full gap-0.5 rounded-[10px] border border-edge ${GLASS_SURFACE} p-1 shadow-lg${reduceMotion() ? "" : ` ${POPUP_MOTION}`}`}
-          popupStyle={{ backdropFilter: BLUR_FLOAT }}
-          popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
-          popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
-          onOpenChange={(e) => {
-            // The input is the trigger: pressing it must not toggle the list, only Esc / outside presses dismiss it.
-            if (e.open) return;
-            const token = mentionToken();
-            if (token !== null) dismissedAt.set(tokenKey(token));
-          }}
-          trigger={
-            <BaseInput
-              testID="composer"
-              value={props.draft()}
-              multiline
-              submitBehavior="submit"
-              returnKeyType="send"
-              placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
-              onChange={({ value }) => props.onDraftChange(value)}
-              onSubmit={() => props.onSend()}
-              pasteBehavior="insert"
-              pasteMaxSize={COMPOSER_PASTE_MAX_BYTES}
-              onPaste={(e) => routeComposerPaste(e, props.onPasteFiles, props.onPasteImage)}
-              onContentSizeChange={({ size }) => {
-                const next = Math.min(136, Math.max(36, Math.ceil(size.height) + 8));
-                if (next !== inputHeight()) inputHeight.set(next);
+        <If when={props.replyTargets().length > 1}>
+          <View testID="composer-channel-selector" class="mb-1.5 flex-row items-center gap-1">
+            <Each of={props.replyTargets()} key={(t) => String(t.conversationId)}>
+              {(t) => {
+                const active = () => props.selectedTargetId() === t().conversationId;
+                return (
+                  <Base
+                    testID={`composer-target-${t().conversationId}`}
+                    accessibilityLabel={`Gửi qua ${channelDisplayLabel(t().channel)}`}
+                    selected={active()}
+                    onPress={() => props.onSelectTarget(t().conversationId)}
+                    class={`rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${active() ? "border-ink bg-ink" : "border-edge bg-transparent hover:bg-ink/6"}`}
+                  >
+                    <Text class={`text-[11px] font-medium ${active() ? "text-app" : "text-ink-secondary"}`}>
+                      {channelDisplayLabel(t().channel)}
+                    </Text>
+                  </Base>
+                );
               }}
-              style={{ height: inputHeight() }}
-              class="border-0 bg-transparent px-0.5 py-1 text-[14px] leading-[1.45] text-ink placeholder:text-ink-tertiary"
-            />
-          }
-        >
-          <View testID="composer-mention-list" class="gap-0.5">
-            <Each of={mentionOptions()} key={(m) => (m.identity_id === null ? "all" : String(m.identity_id))}>
-              {(m) => (
-                <Base
-                  testID={`composer-mention-${m().identity_id === null ? "all" : m().identity_id}`}
-                  accessibilityLabel={`Nhắc ${m().display_name}`}
-                  onPress={() => props.onPickMention?.(m())}
-                  class={`flex-row items-center rounded-[8px] px-2.5 py-1.5 cursor-pointer transition-colors duration-150 ease-out hover:bg-ink/6 active:bg-ink/10 ${FOCUS}`}
-                >
-                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{`@${m().display_name}`}</Text>
-                </Base>
-              )}
             </Each>
           </View>
-        </Popover>
+        </If>
 
-        {/* Layer 3: Bottom toolbar */}
-        <View class="flex-row items-center justify-between gap-2 pt-1.5">
-          {/* Left: OS file picker, clipboard paste image, emoji/sticker, quick templates */}
-          <View class="flex-row items-center gap-1">
+        {/* RS #494: ONE frame, ONE row: tools on the left, the input growing up to 6 lines, send on the right (accent with text, grey when empty) */}
+        <View class="flex-row items-end gap-1.5">
+          <View testID="composer-tools" class="shrink-0 flex-row items-center gap-0.5 pb-0.5">
             <IconButton
               testID="composer-attach-btn"
               icon="paperclip"
@@ -296,43 +274,73 @@ export function ComposerBox(props: ComposerBoxProps) {
               />
             )}
           </View>
-
-          {/* Right: Multi-channel target selector + Round send button */}
-          <View class="flex-row items-center gap-2">
-            <If when={props.replyTargets().length > 1}>
-              <View testID="composer-channel-selector" class="flex-row items-center gap-1">
-                <Each of={props.replyTargets()} key={(t) => String(t.conversationId)}>
-                  {(t) => {
-                    const active = () => props.selectedTargetId() === t().conversationId;
-                    return (
-                      <Base
-                        testID={`composer-target-${t().conversationId}`}
-                        accessibilityLabel={`Gửi qua ${channelDisplayLabel(t().channel)}`}
-                        selected={active()}
-                        onPress={() => props.onSelectTarget(t().conversationId)}
-                        class={`rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${active() ? "border-ink bg-ink" : "border-edge bg-transparent hover:bg-ink/6"}`}
-                      >
-                        <Text class={`text-[11px] font-medium ${active() ? "text-app" : "text-ink-secondary"}`}>
-                          {channelDisplayLabel(t().channel)}
-                        </Text>
-                      </Base>
-                    );
-                  }}
-                </Each>
-              </View>
-            </If>
-
-            <Base
+          <View class="min-w-0 flex-1">
+        <Popover
+          open={mentionOpen()}
+          placement="top"
+          align="start"
+          offset={6}
+          margin={8}
+          closeOnEscape
+          closeOnPressOutside
+          popupClass={`w-[280px] max-w-full gap-0.5 rounded-[10px] border border-edge ${GLASS_SURFACE} p-1 shadow-lg${reduceMotion() ? "" : ` ${POPUP_MOTION}`}`}
+          popupStyle={{ backdropFilter: BLUR_FLOAT }}
+          popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+          popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
+          onOpenChange={(e) => {
+            // The input is the trigger: pressing it must not toggle the list, only Esc / outside presses dismiss it.
+            if (e.open) return;
+            const token = mentionToken();
+            if (token !== null) dismissedAt.set(tokenKey(token));
+          }}
+          trigger={
+            <BaseInput
+              testID="composer"
+              value={props.draft()}
+              multiline
+              submitBehavior="submit"
+              returnKeyType="send"
+              placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
+              onChange={({ value }) => props.onDraftChange(value)}
+              onSubmit={() => props.onSend()}
+              pasteBehavior="insert"
+              pasteMaxSize={COMPOSER_PASTE_MAX_BYTES}
+              onPaste={(e) => routeComposerPaste(e, props.onPasteFiles, props.onPasteImage)}
+              onContentSizeChange={({ size }) => {
+                const next = composerInputHeight(size.height);
+                if (next !== inputHeight()) inputHeight.set(next);
+              }}
+              style={{ height: inputHeight() }}
+              class="border-0 bg-transparent px-0.5 py-1 text-[14px] leading-[21px] text-ink placeholder:text-ink-tertiary"
+            />
+          }
+        >
+          <View testID="composer-mention-list" class="gap-0.5">
+            <Each of={mentionOptions()} key={(m) => (m.identity_id === null ? "all" : String(m.identity_id))}>
+              {(m) => (
+                <Base
+                  testID={`composer-mention-${m().identity_id === null ? "all" : m().identity_id}`}
+                  accessibilityLabel={`Nhắc ${m().display_name}`}
+                  onPress={() => props.onPickMention?.(m())}
+                  class={`flex-row items-center rounded-[8px] px-2.5 py-1.5 cursor-pointer transition-colors duration-150 ease-out hover:bg-ink/6 active:bg-ink/10 ${FOCUS}`}
+                >
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{`@${m().display_name}`}</Text>
+                </Base>
+              )}
+            </Each>
+          </View>
+        </Popover>
+          </View>
+          <Base
               testID="send"
               disabled={props.sending()}
               accessibilityLabel="Gửi tin nhắn"
               tooltip={<Tooltip text="Gửi tin nhắn (Enter)" placement="top" delay={250} />}
               onPress={props.onSend}
-              class={`h-8 w-8 rounded-full bg-ink items-center justify-center cursor-pointer hover:bg-ink/90 active:bg-ink/80 disabled:opacity-35 disabled:cursor-default ${FOCUS} ${isEmpty() ? "opacity-45" : ""}`}
+              class={`h-8 w-8 shrink-0 rounded-full items-center justify-center cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out motion-reduce:transition-none ${FOCUS} ${isEmpty() ? "bg-ink/8 hover:bg-ink/12" : "bg-accent hover:bg-accent/90 active:bg-accent/80"} disabled:opacity-35`}
             >
-              <Icon name="arrow-up" size={16} class="tint-app" />
+              <Icon name="arrow-up" size={16} class={isEmpty() ? "tint-ink-tertiary" : "tint-accent-ink"} />
             </Base>
-          </View>
         </View>
       </View>
     </View>

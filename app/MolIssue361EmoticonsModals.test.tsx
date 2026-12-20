@@ -36,6 +36,7 @@ import type { GalleryImageItem, GroupMemberDetail, InboxItem } from "./stores/co
 import { fakeSystem, putFile } from "./gapFakes";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore, type TestOverrides } from "./test/testCore";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
@@ -473,8 +474,8 @@ test("GroupMembersModal (headless NSH): select-all on filtered(), selected count
 
   await app.waitFor("id:inbox-group:8361", { timeout: 8000 });
   await app.press("id:inbox-group:8361");
-  await app.waitFor("id:conv-group-members-btn", { timeout: 8000 });
-  await app.press("id:conv-group-members-btn");
+  await waitMenu(app, "id:conv-group-members-btn", { timeout: 8000 });
+  await pressMenu(app, "id:conv-group-members-btn");
   await app.waitFor("id:group-members-modal", { timeout: 4000 });
   await app.waitFor("id:group-select-all-checkbox", { timeout: 4000 });
   await app.waitFor("id:group-selected-counter", { timeout: 4000 });

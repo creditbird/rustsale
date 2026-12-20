@@ -13,6 +13,7 @@ import { WorkerError } from "./worker/errors";
 import { failure } from "./stores/core";
 import type { InboxItem } from "./stores/conversationAdv";
 import type { TimelineMessage } from "./stores/format";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 
 const dir = `/tmp/rustsale-v4-mol422-${Date.now()}`;
 let prepared: Promise<unknown> | undefined;
@@ -535,7 +536,7 @@ test("RS #422 Conversation: an auto-sync failure is silent, and a group that rep
   await pause(400);
   expect(calls).toBe(1);
   expect(app.shows("id:conv-zalo-load-older-btn")).toBe(false);
-  expect(app.shows("id:conv-sync-group-btn")).toBe(true);
+  expect(await menuShows(app, "id:conv-sync-group-btn")).toBe(true);
 });
 
 test("RS #422 Conversation: Messenger, WhatsApp and Email threads (groups included) never call zalo.sync_group_history", async () => {

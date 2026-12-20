@@ -20,7 +20,7 @@ import { backendFor, resetRoute, setRouteAllForTests } from "./stores/coreRoute"
 import { createNotificationSound, type ShownNote } from "./stores/notificationSound";
 import { autostartState, exportCsv, exportsDir, setAutostart, testNotification } from "./stores/gapShims";
 import { applyLanguage, resetLanguage } from "./stores/i18n";
-import { NAV } from "./stores/nav";
+import { NAV, NAV_GROUPS } from "./stores/nav";
 import {
   SETTINGS_AUTOSTART_KEYS,
   SETTINGS_KEYS,
@@ -522,7 +522,9 @@ test("B1 the shell is wired by the worker (routeAll=false), the sidebar has 14 m
   expect(app.shows("id:nav-ai_approval")).toBe(false);
   for (const n of NAV) {
     expect(app.shows(`id:nav-${n.id}`)).toBe(true);
-    expect(has(app, n.label)).toBe(true);
+    // RS #494: a channel entry can show a shorter text than the route's full label (Zalo Outreach -> "Zalo").
+    const shown = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === n.id)?.label ?? n.label;
+    expect(has(app, shown)).toBe(true);
   }
   expect(app.shows("id:sidebar-version")).toBe(true);
   // RS #406: the Nexus Pillar logo sits beside the RSale wordmark and the version.
