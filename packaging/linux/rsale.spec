@@ -52,10 +52,13 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-43
+- RS #517: Conversations.inboxCounts takes a platform list (no 1500 cap when filtering); RS #478: WhatsApp worker stores newsletter/channel messages (kind='newsletter'); RS #479 phase 2 A1: WhatsApp app-state sync of mute/pin/contacts (archive not written yet) (0 Rust)
+
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-42
 - RS #510: Inbox filters by several platforms at once; RS #478: channel_conversations migration adds the newsletter kind, runs automatically on first rw open (0 Rust)
 
-* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-42
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-41
 - RS #479 phase 1: WhatsApp app-state sync (key shares, MAC, LTHash); RS #508: CI runs rul-core/worker/tests (0 Rust)
 
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-40
