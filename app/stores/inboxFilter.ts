@@ -1,7 +1,7 @@
 /** Pure helpers of the inbox filter and the new-chat form: no native calls, so they test without a core. */
 import { channelLabel, FILTERABLE_CHANNEL_IDS, inboxChannelOptions, normalizeChannel, type FilterableChannelId } from "./channelRegistry";
 
-export type InboxTab = "all" | "unread" | "pinned" | "waiting" | "customer" | "group" | "unknown";
+export type InboxTab = "all" | "unread" | "pinned" | "waiting" | "customer" | "group" | "unknown" | "archived";
 export type InboxChannel = "all" | FilterableChannelId;
 /** RS #510: the platforms the inbox is narrowed to, in registry order; empty means every platform. */
 export type InboxChannels = readonly FilterableChannelId[];
@@ -18,6 +18,8 @@ export const PRIMARY_TABS: { id: InboxTab; label: string }[] = [
 export const OVERFLOW_TABS: { id: InboxTab; label: string }[] = [
   { id: "customer", label: "Khách" },
   { id: "unknown", label: "Người lạ" },
+  /** RS #522: conversations archived on the phone; hidden from every other tab. */
+  { id: "archived", label: "Lưu trữ" },
 ];
 
 export const TABS: { id: InboxTab; label: string }[] = [...PRIMARY_TABS, ...OVERFLOW_TABS];
@@ -109,6 +111,8 @@ export interface InboxQuery {
   sort: "recent";
   search?: string;
   kind?: "customer" | "group" | "unknown";
+  /** RS #522: only archived conversations (the "Lưu trữ" tab); absent = the inbox without them. */
+  archived?: boolean;
   channels?: FilterableChannelId[];
   unreadOnly?: boolean;
   pinnedOnly?: boolean;
@@ -135,6 +139,7 @@ export function inboxQuery(tab: InboxTab, channels: InboxChannels, search: strin
   if (tab === "unread") query.unreadOnly = true;
   else if (tab === "pinned") query.pinnedOnly = true;
   else if (tab === "waiting") query.waitingOnly = true;
+  else if (tab === "archived") query.archived = true;
   else if (tab !== "all") query.kind = tab;
   if (channels.length > 0) query.channels = [...channels];
   return query;

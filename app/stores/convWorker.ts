@@ -185,25 +185,26 @@ export function convHandlers(
   };
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
   /** Rows `offset..offset+size` of the inbox; a slice over the reply cap is read as two halves (down to one row). */
-  const readSlice = async (offset: number, size: number): Promise<InboxRow[]> => {
+  const readSlice = async (offset: number, size: number, archived: boolean): Promise<InboxRow[]> => {
     let reply: unknown;
     try {
-      reply = await call("conversations.inboxPage", { offset, limit: size });
+      // RS #522: `archived: 1` lists ONLY archived conversations (the "Lưu trữ" tab); absent = the inbox without them.
+      reply = await call("conversations.inboxPage", { offset, limit: size, archived: archived ? 1 : undefined });
     } catch (e) {
       if (!replyTooLarge(e) || size <= 1) throw e;
       const half = Math.ceil(size / 2);
-      const first = await readSlice(offset, half);
+      const first = await readSlice(offset, half, archived);
       if (first.length < half) return first;
-      return first.concat(await readSlice(offset + half, size - half));
+      return first.concat(await readSlice(offset + half, size - half, archived));
     }
     return Array.isArray(reply) ? (reply as InboxRow[]) : [];
   };
   /** Every inbox row, in v3 group order; a row seen twice (the inbox moved between slices) is kept once. */
-  const readInbox = async (): Promise<InboxRow[]> => {
+  const readInbox = async (archived = false): Promise<InboxRow[]> => {
     const rows: InboxRow[] = [];
     const seen = new Set<string>();
     for (let slice = 0; slice < INBOX_MAX_SLICES; slice += 1) {
-      const got = await readSlice(slice * INBOX_SLICE, INBOX_SLICE);
+      const got = await readSlice(slice * INBOX_SLICE, INBOX_SLICE, archived);
       for (const row of got) {
         if (seen.has(row.key)) continue;
         seen.add(row.key);
@@ -397,9 +398,10 @@ export function convHandlers(
         const top = await readTop(q, limit);
         if (top !== null) return top;
       }
-      const rows = await readInbox();
+      const rows = await readInbox(q.archived === true);
       rememberInboxRows(rows);
-      rememberInboxChannels(rows);
+      // The archived list must not add its platforms to the chips of the inbox.
+      if (q.archived !== true) rememberInboxChannels(rows);
       return pageInbox(rows, q, typeof cursor === "string" ? cursor : null, limit);
     },
   };
