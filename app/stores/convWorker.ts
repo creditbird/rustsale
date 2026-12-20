@@ -138,6 +138,13 @@ function unsupportedOp(e: unknown): boolean {
   return code === -104;
 }
 
+/**
+ * After a `-104` (a binary without the op) the host does not ask for that op again for this long, then asks once more:
+ * a worker upgraded in place (new binary, same handlers) is used within this time instead of counting the old way until
+ * the app restarts (RS #506 N3). On an old binary the price is one cheap `-104` per period.
+ */
+export const UNSUPPORTED_OP_RETRY_MS = 30_000;
+
 /** The `Conversations.markRead` argument is an inbox key: `lead:N`, `identity:N` or `conversation:N`. */
 function markReadTarget(key: unknown): Record<string, number> | null {
   if (typeof key !== "string") return null;
@@ -168,7 +175,14 @@ export function convHandlers(
   worker: CrmWorker,
   linked: LinkedEmitter = emitConversationLinked,
   invalidated: InvalidatedEmitter = emitConversationInvalidated,
+  now: () => number = Date.now,
 ): Readonly<Record<string, CrmHandler>> {
+  /** Op name -> the time before which the op is not asked again (it answered `-104`). */
+  const unsupportedUntil = new Map<string, number>();
+  const isUnsupported = (op: string): boolean => (unsupportedUntil.get(op) ?? 0) > now();
+  const markUnsupported = (op: string): void => {
+    unsupportedUntil.set(op, now() + UNSUPPORTED_OP_RETRY_MS);
+  };
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
   /** Rows `offset..offset+size` of the inbox; a slice over the reply cap is read as two halves (down to one row). */
   const readSlice = async (offset: number, size: number): Promise<InboxRow[]> => {
@@ -202,17 +216,16 @@ export function convHandlers(
   /**
    * The default first screen in ONE worker call (#221 B2, `rul-core-db.md` §12 "inboxTop"): the first `limit` rows of the
    * whole list in `pageInbox` order, plus the size of the list, about 25 KB instead of 1,500 rows (~950 KB, 7 calls).
-   * `null` means "read the slices": the binary has no such op (`-104`, remembered, so it is asked once), or one reply
-   * did not fit (`-102`).
+   * `null` means "read the slices": the binary has no such op (`-104`, remembered for `UNSUPPORTED_OP_RETRY_MS`, then
+   * asked again), or one reply did not fit (`-102`).
    */
-  let topUnsupported = false;
   const readTop = async (q: InboxPageQuery, limit: unknown): Promise<InboxPage | null> => {
-    if (topUnsupported) return null;
+    if (isUnsupported("conversations.inboxTop")) return null;
     let reply: unknown;
     try {
       reply = await call("conversations.inboxTop", { limit: inboxPageSize(limit) });
     } catch (e) {
-      if (unsupportedOp(e)) topUnsupported = true;
+      if (unsupportedOp(e)) markUnsupported("conversations.inboxTop");
       if (unsupportedOp(e) || replyTooLarge(e)) return null;
       throw e;
     }
@@ -224,15 +237,17 @@ export function convHandlers(
     rememberInboxChannels(o.items as InboxRow[]);
     return firstInboxPage(o.items as InboxRow[], o.total, q, limit);
   };
-  /** RS #492: the tab and channel counts in ONE worker call; `null` means "count from the slices" (`-104` or `-102`). */
-  let countsUnsupported = false;
+  /**
+   * RS #492: the tab and channel counts in ONE worker call; `null` means "count from the slices" (`-104`, remembered for
+   * `UNSUPPORTED_OP_RETRY_MS` and then asked again, or `-102`).
+   */
   const readCounts = async (readKey: string | null): Promise<InboxCounts | null> => {
-    if (countsUnsupported) return null;
+    if (isUnsupported("conversations.inboxCounts")) return null;
     let reply: unknown;
     try {
       reply = await call("conversations.inboxCounts", readKey === null ? undefined : { readKey });
     } catch (e) {
-      if (unsupportedOp(e)) countsUnsupported = true;
+      if (unsupportedOp(e)) markUnsupported("conversations.inboxCounts");
       if (unsupportedOp(e) || replyTooLarge(e)) return null;
       throw e;
     }
@@ -348,7 +363,7 @@ export function convHandlers(
     // RS #488 N3: exact tab / channel counts over the whole inbox (at most 1,500 rows), ONE read for the three numbers
     // the screen shows (unread, waiting, unread per channel), instead of one filtered `inboxPage` per number.
     // RS #492: the worker counts in SQL (`conversations.inboxCounts`, a few hundred bytes, no row crosses the pipe, no
-    // 1,500-row ceiling in the host). An older binary answers `-104` (remembered, asked once) and a reply over the cap
+    // 1,500-row ceiling in the host). An older binary answers `-104` (remembered for `UNSUPPORTED_OP_RETRY_MS`, then asked again) and a reply over the cap
     // `-102`; both fall back to the slices and the host-side count, which gives the same numbers.
     // The optional argument is the key of the open conversation the screen holds read (`guardUnread`, QA note N-a): it counts as read.
     "Conversations.inboxCounts": async ([held]) => {

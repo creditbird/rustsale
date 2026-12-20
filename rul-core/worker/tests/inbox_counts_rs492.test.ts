@@ -397,4 +397,83 @@ describe("RS #492 conversations.inboxCounts edge cases", () => {
       w.close();
     }
   });
+
+  test("RS #506 N2: shared conversations, manual-unread rules and answered threads count as the host counts them (every readKey)", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "shared-"));
+    const pre = new Database(join(dir, "s.db"), { create: true });
+    for (const part of readFileSync(LEGACY_SCHEMA, "utf8").split(/^-- @@.*$/m)) if (part.trim()) pre.exec(part);
+    pre.close();
+    const w = new Worker(exe, dir);
+    try {
+      const h = (await w.call("db.open", { path: "s.db", mode: "rw" })).h;
+      const db = new Database(join(dir, "s.db"));
+      db.run("PRAGMA busy_timeout = 5000");
+      const account = (ch: string) =>
+        Number(db.run("INSERT INTO channel_accounts (channel, provider_account_key, display_name, self_external_id, created_at, updated_at) VALUES (?,?,?,?,?,?)", [ch, `a-${ch}`, `S ${ch}`, `s-${ch}`, iso(BASE_MS), iso(BASE_MS)]).lastInsertRowid);
+      const accZ = account("zalo");
+      const accW = account("whatsapp");
+      const accE = account("email");
+      const T = BASE_MS + 3 * 86_400_000;
+      const lead = (n: string) => Number(db.run("INSERT INTO leads (name, company, status, last_activity, owner, email, phone) VALUES (?, 'Co', 'New', ?, '', ?, ?)", [n, iso(BASE_MS), `${n}@x.co`, n]).lastInsertRowid);
+      const identity = (leadId: number | null, ch: string, acc: number, ext: string) =>
+        Number(db.run("INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at) VALUES (?,?,?,'uid',?,?,?,?)", [leadId, ch, acc, ext, `N ${ext}`, iso(BASE_MS), iso(BASE_MS)]).lastInsertRowid);
+      const conv = (acc: number, kind: string, last: string | null, manual: number, people: number[]) => {
+        const cid = Number(db.run("INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at, is_manual_unread) VALUES (?,?,?,?,?,?,?,?)", [acc, `t${Math.random()}`, kind, `T ${kind}`, last, iso(BASE_MS), iso(BASE_MS), manual]).lastInsertRowid);
+        for (const p of people) db.run("INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) VALUES (?,?, 'member', ?)", [cid, p, iso(BASE_MS)]);
+        return cid;
+      };
+      let pm = 0;
+      const msg = (cid: number, identityId: number | null, direction: "inbound" | "outbound", status: string, at: number, stamp: string | null) =>
+        db.run("INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?,?,?,?, 'text', 'x', ?, ?, ?)", [cid, identityId, direction, `m${(pm += 1)}`, stamp, iso(at), status]);
+
+      // Lead A: two identities in ONE conversation (counted once) + a read whatsapp conversation. Lead B shares the first conversation.
+      const leadA = lead("A");
+      const a1 = identity(leadA, "zalo", accZ, "a1");
+      const a2 = identity(leadA, "whatsapp", accW, "a2");
+      const leadB = lead("B");
+      const b1 = identity(leadB, "zalo", accZ, "b1");
+      const shared = conv(accZ, "direct", fmt(T, 0), 0, [a1, a2, b1]);
+      msg(shared, a1, "inbound", "received", T, fmt(T, 0));
+      msg(shared, a2, "inbound", "received", T + 1000, fmt(T + 1000, 0));
+      const aw = conv(accW, "direct", fmt(T, 1), 0, [a2]);
+      msg(aw, a2, "inbound", "read", T, fmt(T, 1));
+      // Lead B: a second conversation with no message, manual unread 2 (direct: `> 0` counts).
+      conv(accW, "direct", null, 2, [identity(leadB, "whatsapp", accW, "b2")]);
+      // Lead D: unread inbound, then an answer ingested later (not unread); the inbound stamp is older than last_message_at.
+      const leadD = lead("D");
+      const d1 = identity(leadD, "zalo", accZ, "d1");
+      const dc = conv(accZ, "direct", fmt(T + 5000, 0), 0, [d1]);
+      msg(dc, d1, "inbound", "received", T, fmt(T, 0));
+      msg(dc, null, "outbound", "sent", T + 5000, fmt(T + 5000, 0));
+      // Lead E: an email thread whose inbound is the newest message (waiting) and an unanswered older whatsapp one.
+      const leadE = lead("E");
+      const e1 = identity(leadE, "email", accE, "e1");
+      const ec = conv(accE, "email_thread", fmt(T, 0), 0, [e1]);
+      msg(ec, e1, "inbound", "read", T, fmt(T, 0));
+      // Unknown identities: unread whatsapp; and one with a conversation of two outbound messages only.
+      const u1 = identity(null, "whatsapp", accW, "u1");
+      const uc = conv(accW, "direct", fmt(T + 9000, 0), 0, [u1]);
+      msg(uc, u1, "inbound", "received", T + 9000, fmt(T + 9000, 0));
+      const u2 = identity(null, "zalo", accZ, "u2");
+      const uo = conv(accZ, "direct", fmt(T, 0), 0, [u2]);
+      msg(uo, null, "outbound", "sent", T, fmt(T, 0));
+      // Groups: manual unread 2 is NOT unread (the group rule is `= 1`), 1 is; one group has an unread message.
+      conv(accZ, "group", fmt(T, 0), 2, []);
+      conv(accW, "group", fmt(T, 0), 1, []);
+      const gm = conv(accZ, "group", fmt(T + 100, 0), 0, []);
+      msg(gm, null, "inbound", "received", T + 100, fmt(T + 100, 0));
+      db.close();
+
+      const rows = await readAllRows(w, h);
+      expect(rows.length).toBeGreaterThanOrEqual(9);
+      const hostAll = inboxCounts(rows);
+      expect(await w.call("conversations.inboxCounts", { h })).toEqual(hostAll);
+      expect(hostAll.unread).toBeGreaterThanOrEqual(5);
+      for (const row of rows) {
+        expect(await w.call("conversations.inboxCounts", { h, readKey: row.key })).toEqual(inboxCounts(rows, row.key));
+      }
+    } finally {
+      w.close();
+    }
+  });
 });

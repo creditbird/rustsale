@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { CrmWorker } from "./stores/crmWorker";
-import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, CONV_TIMELINE_KEYS, CONV_WRITE_KEYS, INBOX_SLICE, W2_KEYS, convHandlers } from "./stores/convWorker";
+import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, CONV_TIMELINE_KEYS, CONV_WRITE_KEYS, INBOX_SLICE, UNSUPPORTED_OP_RETRY_MS, W2_KEYS, convHandlers } from "./stores/convWorker";
 import { emitConversationLinked, emitCoreEvent, joinCoreEventSources, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, routed } from "./stores/coreRoute";
 import { type InboxRow, pageInbox, parseInboxQuery } from "./stores/inboxPage";
@@ -349,6 +349,65 @@ test("RS #492 inboxCounts asks an old binary (-104) once, then counts from the s
   await h["Conversations.inboxCounts"]?.([]);
   expect(calls.filter((x) => x.op === "conversations.inboxCounts")).toHaveLength(1);
   expect(calls.filter((x) => x.op === "conversations.inboxPage")).toHaveLength(6);
+});
+
+/** A worker that is the old binary (no inboxCounts / inboxTop, `-104`) until `upgrade()`, then the new one; every op is recorded. */
+function upgradableWorker(n: number) {
+  const old = inboxWorker(n);
+  const fresh = inboxWorker(n, Infinity, true, (rows) => ({ unread: 7, waiting: 2, byChannel: { zalo: 7 }, present: ["zalo"], seen: rows.length }));
+  let upgraded = false;
+  const ops: string[] = [];
+  return {
+    worker: { call: async (op: string, args?: Record<string, unknown>) => { ops.push(op); return (upgraded ? fresh : old).worker.call(op, args); } },
+    upgrade: () => { upgraded = true; },
+    ops,
+  };
+}
+
+test("RS #506 N3 inboxCounts: -104 first, then the worker has the op: asked again after the retry period, not before", async () => {
+  let clock = 1_000_000;
+  const w = upgradableWorker(300);
+  const h = convHandlers(w.worker, recorder().linked, undefined, () => clock);
+  const first = (await h["Conversations.inboxCounts"]?.([])) as { unread: number };
+  expect(first.unread).toBe(200); // counted from the slices (300 rows, i % 3 unread)
+  expect(w.ops.filter((o) => o === "conversations.inboxCounts")).toHaveLength(1);
+  w.upgrade();
+  clock += UNSUPPORTED_OP_RETRY_MS - 1; // still inside the period: not asked, the slices again
+  expect(((await h["Conversations.inboxCounts"]?.([])) as { unread: number }).unread).toBe(200);
+  expect(w.ops.filter((o) => o === "conversations.inboxCounts")).toHaveLength(1);
+  clock += 1; // the period is over: asked again and the new worker answers in one call
+  const slicesBefore = w.ops.filter((o) => o === "conversations.inboxPage").length;
+  expect(await h["Conversations.inboxCounts"]?.([])).toMatchObject({ unread: 7, waiting: 2, byChannel: { zalo: 7 }, present: ["zalo"] });
+  expect(w.ops.filter((o) => o === "conversations.inboxCounts")).toHaveLength(2);
+  expect(w.ops.filter((o) => o === "conversations.inboxPage")).toHaveLength(slicesBefore); // no slice read
+  await h["Conversations.inboxCounts"]?.([]); // and from now on it is one call each time
+  expect(w.ops.filter((o) => o === "conversations.inboxCounts")).toHaveLength(3);
+});
+
+test("RS #506 N3 inboxCounts: an old binary that answers -104 again is asked once per period, not on every call", async () => {
+  let clock = 5_000;
+  const { worker, calls } = inboxWorker(300);
+  const h = convHandlers(worker, recorder().linked, undefined, () => clock);
+  for (let i = 0; i < 3; i += 1) await h["Conversations.inboxCounts"]?.([]);
+  expect(calls.filter((x) => x.op === "conversations.inboxCounts")).toHaveLength(1);
+  clock += UNSUPPORTED_OP_RETRY_MS;
+  for (let i = 0; i < 3; i += 1) await h["Conversations.inboxCounts"]?.([]);
+  expect(calls.filter((x) => x.op === "conversations.inboxCounts")).toHaveLength(2);
+});
+
+test("RS #506 N3 inboxTop: -104 first, then the op exists: the default first page asks again after the retry period", async () => {
+  let clock = 9_000;
+  const w = upgradableWorker(300);
+  const h = convHandlers(w.worker, recorder().linked, undefined, () => clock);
+  const a = (await h["Conversations.inboxPage"]?.([null, null, 50])) as Page;
+  expect(a.total).toBe(300);
+  w.upgrade();
+  await h["Conversations.inboxPage"]?.([null, null, 50]);
+  expect(w.ops.filter((o) => o === "conversations.inboxTop")).toHaveLength(1);
+  clock += UNSUPPORTED_OP_RETRY_MS;
+  const b = (await h["Conversations.inboxPage"]?.([null, null, 50])) as Page;
+  expect(b).toEqual(a);
+  expect(w.ops.filter((o) => o === "conversations.inboxTop")).toHaveLength(2);
 });
 
 test("RS #492 inboxCounts falls back to the slices on -102 for that call and asks again next time", async () => {
