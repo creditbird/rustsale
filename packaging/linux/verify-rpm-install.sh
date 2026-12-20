@@ -35,5 +35,5 @@ echo "ELF files checked under /opt/rsale: $n, with missing libs: $miss"
 [ "$miss" -eq 0 ]
 
 # The workers really resolve OpenSSL 3 here (not just "no missing"): dnf must have pulled a libssl.so.3 provider.
-ldd /opt/rsale/rsale-wa-worker | grep -E 'libssl\.so\.3 =>' 
+ldd /opt/rsale/rsale-wa-worker | grep -E 'libssl\.so\.3 =>'
 ldd /opt/rsale/rsale-wa-worker | grep -E 'libcrypto\.so\.3 =>'

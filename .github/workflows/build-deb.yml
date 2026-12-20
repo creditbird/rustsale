@@ -542,7 +542,8 @@ jobs:
               if ldd "$f" 2>&1 | grep "not found"; then echo "$f has missing libs"; miss=1; fi
             done < <(find /opt/rsale -type f -print0)
             echo "ELF files checked under /opt/rsale: $n_elf"
-            test "$miss" = 0 && test "$n_elf" -gt 0
+            test "$miss" = 0
+            test "$n_elf" -gt 0
             pacman -S --noconfirm xorg-server-xvfb xorg-xauth binutils dbus python python-gobject
             test "$(pacman -Q rsale)" = "rsale $EXPECTED_VER"
             test -f /usr/bin/rsale && test -x /usr/bin/rsale && test ! -L /usr/bin/rsale
