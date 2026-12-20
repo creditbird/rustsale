@@ -14,8 +14,8 @@ test("#488 tabs: four primary tabs, Khách/Người lạ behind the ⋯ popover,
   expect(OVERFLOW_TABS.map((t) => t.label)).toEqual(["Khách", "Người lạ"]);
   expect(TABS.some((t) => t.id === "pinned")).toBe(false);
   expect(rowTabs("all").map((t) => t.id)).toEqual(["all", "unread", "waiting", "group"]);
-  expect(rowTabs("unknown").map((t) => t.id)).toEqual(["all", "unread", "waiting", "group", "unknown"]);
-  expect(rowTabs("customer").at(-1)?.label).toBe("Khách");
+  expect(rowTabs("unknown").map((t) => t.id)).toEqual(["all", "unknown", "unread", "waiting", "group"]);
+  expect(rowTabs("customer")[1]?.label).toBe("Khách"); // right after Tất cả, never off the end of the row
 });
 
 test("#488 count badge shows only for n > 0 and caps at 99+", () => {
@@ -104,7 +104,13 @@ test("#488 the filter area is ONE tab row + a search/channel row, ≤96px down t
 test("#488 the count badge on Chưa đọc / Chờ trả lời appears only when n > 0", async () => {
   const app = await open();
   await app.waitUntil(() => app.shows("id:inbox-tab-count-unread"), { timeout: 6000 });
-  expect(has(app, "(3)")).toBe(true); // 3 conversations with unread: lead:10, lead:11, identity:55
+  expect(has(app, "3")).toBe(true); // 3 conversations with unread: lead:10, lead:11, identity:55
+  // N1: with the count badges showing, Tất cả / Chưa đọc / Chờ trả lời stay whole inside the frame (left of ⋯) and
+  // Nhóm starts inside it too; only Nhóm's tail may scroll (the row is a horizontal scroll, the tail hints at it).
+  const more = lay(app, "id:inbox-tab-more");
+  const waitingTab = lay(app, "id:inbox-tab-waiting");
+  expect(waitingTab.x + waitingTab.width).toBeLessThanOrEqual(more.x);
+  expect(lay(app, "id:inbox-tab-group").x).toBeLessThan(more.x - 16);
   expect(app.shows("id:inbox-tab-count-all")).toBe(false);
   expect(app.shows("id:inbox-tab-count-group")).toBe(false);
 });
@@ -122,6 +128,10 @@ test("#488 ⋯ opens Khách / Người lạ; the chosen one joins the row; Esc c
   await app.press("id:inbox-more-unknown");
   await app.waitUntil(() => has(app, "1 hội thoại"), { timeout: 4000 });
   expect(app.shows("id:inbox-tab-unknown")).toBe(true);
+  // B1: the chosen tab sits inside the sidebar frame (the scroll area ends left of the ⋯ button), not past its edge
+  const chosen = lay(app, "id:inbox-tab-unknown");
+  const more = lay(app, "id:inbox-tab-more");
+  expect(chosen.x + chosen.width).toBeLessThanOrEqual(more.x);
   expect(app.shows("id:inbox-identity:55")).toBe(true);
   await app.waitUntil(() => !app.shows("id:inbox-more-unknown"), { timeout: 3000 });
   await app.press("id:inbox-tab-all");

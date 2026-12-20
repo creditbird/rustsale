@@ -40,7 +40,7 @@ export function InboxStatusTabs(props: InboxStatusTabsProps) {
   return (
     <View testID="inbox-tabs" class="h-7 flex-row items-center gap-1">
       <Scroll horizontal scrollbar={false} class="h-7 min-w-0 flex-1">
-        <View class="flex-row items-center gap-1">
+        <View class="flex-row items-center gap-0.5">
           <Each of={rowTabs(props.tab())} key={(t) => t.id}>
             {(t) => (
               <Base
@@ -48,11 +48,11 @@ export function InboxStatusTabs(props: InboxStatusTabsProps) {
                 selected={props.tab() === t().id}
                 accessibilityLabel={countOf(t().id) === null ? t().label : `${t().label} (${countOf(t().id)})`}
                 onPress={() => props.onTab(t().id)}
-                class={`group h-7 flex-row items-center gap-1 rounded-full px-2.5 cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
+                class={`group h-7 flex-row items-center gap-1 rounded-full px-1.5 cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
               >
                 <Text class="shrink-0 text-xs font-medium text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink group-selected:text-ink">{t().label}</Text>
                 <If when={countOf(t().id) !== null}>
-                  <Text testID={`inbox-tab-count-${t().id}`} class="shrink-0 text-xs font-medium tabular-nums text-ink-secondary group-selected:text-ink">{`(${countOf(t().id)})`}</Text>
+                  <Text testID={`inbox-tab-count-${t().id}`} class="shrink-0 text-xs font-medium tabular-nums text-ink-secondary group-selected:text-ink">{countOf(t().id)}</Text>
                 </If>
               </Base>
             )}

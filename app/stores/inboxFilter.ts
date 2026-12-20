@@ -20,10 +20,15 @@ export const OVERFLOW_TABS: { id: InboxTab; label: string }[] = [
 
 export const TABS: { id: InboxTab; label: string }[] = [...PRIMARY_TABS, ...OVERFLOW_TABS];
 
-/** The tabs the row shows: the primary four, plus the chosen overflow tab (temporarily) after them. */
+/**
+ * The tabs the row shows: the primary four, plus the chosen overflow tab (temporarily) right after "Tất cả".
+ * It goes second, not last, so it always sits inside the 256px scroll frame and the user sees what is filtering.
+ */
 export function rowTabs(tab: InboxTab): { id: InboxTab; label: string }[] {
   const extra = OVERFLOW_TABS.find((t) => t.id === tab);
-  return extra ? [...PRIMARY_TABS, extra] : PRIMARY_TABS;
+  if (!extra) return PRIMARY_TABS;
+  const [first, ...rest] = PRIMARY_TABS;
+  return [first, extra, ...rest];
 }
 
 /** The tab badge: nothing for 0 (so the tab stays quiet), the number up to 99, else "99+". */
