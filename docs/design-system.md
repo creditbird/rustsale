@@ -46,8 +46,8 @@ Avatar · name · small channel icon · sub-line (status or phone, `chatSubline`
 
 ## 6. Messages
 
-- **Background:** doodle alpha ≤4% (`theme.json`), or flat; toggle in Cài đặt (`rs.ui.chatPattern`).
-- **Bubbles:** no channel chip when the conversation has a single channel (chips only for merged multi-channel). Messages from the same sender within 2 minutes (`CLUSTER_MAX_GAP_MS`) are grouped: joined corners (`CLUSTER_JOIN_RADIUS`), avatar and name on the first only. Date separators are sticky (`stickyHeaderIndices`).
+- **Background:** doodle alpha ≤3% (`theme.json`, now 06 = 2.4%), or flat; toggle in Cài đặt (`rs.ui.chatPattern`).
+- **Bubbles:** no channel chip when the conversation has a single channel (chips only for merged multi-channel). Messages from the same sender within 2 minutes (`CLUSTER_MAX_GAP_MS`) are grouped: joined corners (`CLUSTER_JOIN_RADIUS`), avatar and name on the first only. Date separators are sticky (`stickyHeaderIndices`, opaque pill) except the OLDEST one (`stickyDateSeparatorIndices`), so a pinned pill never covers the first bubble.
 - **Composer (`ComposerBox`):** one rounded frame; attach, image, emoji and quick templates inside on the left; send button on the right (primary colour with text, grey when empty); auto-grows up to 6 lines (`COMPOSER_MAX_LINES`).
 
 ## 7. Shared components and helpers

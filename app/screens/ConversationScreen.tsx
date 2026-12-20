@@ -72,6 +72,7 @@ import {
   type StagedAttachment,
   type TimelineDisplayRow,
   type ZaloStickerRef,
+  stickyDateSeparatorIndices,
 } from "../stores/conversationAdv";
 import { createRefreshCoalescer } from "../stores/refreshCoalescer";
 import { formatEmoticons } from "../stores/emoticons";
@@ -540,11 +541,7 @@ export function ConversationScreen() {
   );
 
   /** RS #494: the date separators stick to the top of the timeline while their day scrolls. */
-  const stickyDateIndices = computed<number[]>(() => {
-    const out: number[] = [];
-    displayRows().forEach((r, i) => { if (r.kind === "date_separator") out.push(i); });
-    return out;
-  });
+  const stickyDateIndices = computed<number[]>(() => stickyDateSeparatorIndices(displayRows()));
   /** Follows the newest message: state first, then the native scroll once the rows have been laid out. */
   let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
   const scrollToBottom = (animated = true) => {
@@ -2406,7 +2403,7 @@ export function ConversationScreen() {
                           <View class="items-center py-2">
                             <View
                               testID={`chat-date-sep-${displayRow().dateKey ?? ""}`}
-                              class="rounded-full border border-edge bg-menu/90 px-3 py-1"
+                              class="rounded-full border border-edge bg-menu px-3 py-1"
                             >
                               <Text class="text-[11px] font-medium text-ink-secondary">{displayRow().dateLabel ?? ""}</Text>
                             </View>

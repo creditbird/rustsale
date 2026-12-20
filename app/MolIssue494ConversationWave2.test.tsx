@@ -12,7 +12,7 @@ import { expect, test } from "nsh/test";
 import { Storage } from "nsh";
 import theme from "./theme.json";
 import { channelSpec } from "./stores/channelRegistry";
-import { CLUSTER_MAX_GAP_MS, chatSubline, groupTimelineDisplayRows, type InboxItem } from "./stores/conversationAdv";
+import { CLUSTER_MAX_GAP_MS, chatSubline, groupTimelineDisplayRows, stickyDateSeparatorIndices, type InboxItem } from "./stores/conversationAdv";
 import { badgeText, chatPattern, setChatPattern, setSidebarCollapsed, sidebarCollapsed } from "./stores/uiPrefs";
 import { NAV_GROUPS } from "./stores/nav";
 import { COMPOSER_LINE_PX, COMPOSER_MAX_LINES, composerInputHeight } from "./components/conversation/ComposerBox";
@@ -38,12 +38,19 @@ test("#494 every platform has its own icon and colour: Zalo, WhatsApp, Messenger
   expect(CHANNEL_GLYPH_PX).toBe(16);
 });
 
-test("#494 the wallpaper pattern is at most 4% ink in both themes", () => {
+test("#494 the wallpaper pattern is at most 3% ink in both themes (theme.json alpha 06 = 2.4%)", () => {
   const themes = theme as unknown as Record<string, unknown>;
   const text = JSON.stringify(themes);
   const found = [...text.matchAll(/"chat-doodle-(?:ink|accent)":\s*"#([0-9a-fA-F]{8})"/g)];
   expect(found.length).toBe(4);
-  for (const m of found) expect(parseInt((m[1] as string).slice(6, 8), 16) / 255).toBeLessThanOrEqual(0.04);
+  for (const m of found) expect(parseInt((m[1] as string).slice(6, 8), 16) / 255).toBeLessThanOrEqual(0.03);
+});
+
+test("#494 the oldest date separator never sticks (it would cover the first bubble); later days still pin", () => {
+  const rows = [{ kind: "date_separator" }, { kind: "message" }, { kind: "message" }, { kind: "date_separator" }, { kind: "message" }, { kind: "date_separator" }];
+  expect(stickyDateSeparatorIndices(rows)).toEqual([3, 5]);
+  expect(stickyDateSeparatorIndices([{ kind: "date_separator" }, { kind: "message" }])).toEqual([]);
+  expect(stickyDateSeparatorIndices([])).toEqual([]);
 });
 
 test("#494 sidebar groups: Bán hàng, Hội thoại & kênh, Công cụ; Cài đặt is not in a group", () => {

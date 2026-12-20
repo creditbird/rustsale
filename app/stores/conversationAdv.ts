@@ -1567,3 +1567,16 @@ export function parseAttachmentPaths(raw: string): string[] {
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
 }
+
+/**
+ * RS #494: indices of the date separators that stick to the top of the timeline.
+ * The OLDEST separator (index 0) never sticks: with `initialScrollAtEnd` the list rests a little scrolled, and a pinned
+ * pill would sit on top of the first bubble's text. Every later day still pins while its messages scroll under it.
+ */
+export function stickyDateSeparatorIndices(rows: ReadonlyArray<{ kind: string }>): number[] {
+  const out: number[] = [];
+  rows.forEach((r, i) => {
+    if (r.kind === "date_separator" && i > 0) out.push(i);
+  });
+  return out;
+}
