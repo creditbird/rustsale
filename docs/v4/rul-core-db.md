@@ -565,8 +565,9 @@ about 25 KB.
   Cost (this machine, P99 of 30 calls): 1,500 rows `(500+500+500)`: unfiltered 25.3 ms (master 24.6), 2 platforms 17.7 ms;
   6,000 rows (7,996 conversations): unfiltered 44.1 ms (master 43.1), 2 platforms 67.3 ms, 5 platforms 86.5 ms.
   Tests: `rul-core/worker/tests/inbox_counts_channels_rs517.test.ts` (all 31 subsets x with/without `readKey` against the
-  host twin, a two-shard DB over every cap, the contract above, P50/P99; the master-vs-PR fuzz runs when
-  `RUSTSALE_BASE_WORKER_BIN` is set).
+  host twin, a two-shard DB over every cap, the contract above, P50/P99). The master-vs-PR fuzz is the on-demand
+  script `scripts/v4/fuzz-inbox-counts-vs-master.ts` (needs `RUSTSALE_BASE_WORKER_BIN` + `RUSTSALE_WORKER_BIN`; kept out of
+  `rul-core/worker/tests/` because the CI gate there fails on any skipped test).
 
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
