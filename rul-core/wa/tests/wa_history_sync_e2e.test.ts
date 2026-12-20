@@ -725,6 +725,180 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
       await rig.stop();
     }
   }, 120_000);
+
+  // ---- RS #478: tin kênh (newsletter / channel) ----
+  const NL_JID = "120363555555555555@newsletter";
+  const NL2_JID = "120363666666666666@newsletter";
+  const nlStanza = (id: string, text: string, from: string = NL_JID) => ({
+    tag: "message",
+    attrs: { from, id, t: String(Math.floor(Date.now() / 1000)), type: "text", server_id: "1001" },
+    content: [
+      { tag: "plaintext", attrs: {}, content: encodeWaTextMessage(text) },
+      { tag: "views_count", attrs: { count: "12" } },
+    ],
+  });
+  const wlog = (rig: Rig) => fs.readFileSync(path.join(rig.dataDir, "logs", "wa-worker.log"), "utf8");
+  const histBlob = (rig: Rig, convs: HConv[]) => {
+    const blob = buildBlob(pbHistorySync(convs, FIXTURE_PUSHNAMES));
+    const dp = `/v/t62.7118-24/${crypto.randomBytes(6).toString("hex")}_n.enc?ccb=11-4`;
+    rig.cdn.blobs.set(dp.split("?")[0]!, blob.enc);
+    return { blob, dp };
+  };
+
+  test("RS #478 (1/3): tin newsletter live được lưu kind='newsletter', không tạo identity, idempotent; status@broadcast vẫn bị bỏ", async () => {
+    if (skip()) return;
+    const rig = await makeRig("nl-live");
+    try {
+      rig.conn.sendNode(nlStanza("NLMSG0001", "Khuyen mai kenh thang 12") as any);
+      await pollUntil(() => scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Khuyen mai kenh thang 12'") === 1, 10000, 100, "newsletter live ingest");
+      const c = rig.db
+        .query("SELECT kind, title FROM channel_conversations WHERE channel_account_id = ?1 AND external_thread_id = ?2")
+        .get(rig.accountId, NL_JID) as { kind: string; title: string } | null;
+      expect(c?.kind).toBe("newsletter");
+      expect(c?.title).toBe("WhatsApp Channel");
+      const m = rig.db
+        .query("SELECT direction, provider_message_id pid FROM messages WHERE text_content = 'Khuyen mai kenh thang 12'")
+        .get() as { direction: string; pid: string };
+      expect(m.direction).toBe("inbound");
+      expect(m.pid).toBe("NLMSG0001");
+      // kênh không phải người: không tạo identity cho JID kênh
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_identities WHERE external_id LIKE '%@newsletter%'")).toBe(0);
+      // gửi lại cùng id: vẫn 1 dòng
+      rig.conn.sendNode(nlStanza("NLMSG0001", "Khuyen mai kenh thang 12") as any);
+      // tin thứ hai cùng kênh + một status@broadcast (phải bị bỏ)
+      rig.conn.sendNode(nlStanza("NLMSG0002", "Tin thu hai cua kenh") as any);
+      rig.conn.sendNode(nlStanza("BCAST0001", "status khong luu", "status@broadcast") as any);
+      await pollUntil(() => scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Tin thu hai cua kenh'") === 1, 10000, 100, "second newsletter message");
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Khuyen mai kenh thang 12'")).toBe(1);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id = ?", NL_JID)).toBe(1);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'status khong luu'")).toBe(0);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id = 'status@broadcast'")).toBe(0);
+      // worker vẫn sống, log không có nl_skip, không lộ nội dung/JID
+      const log = wlog(rig);
+      expect(log.includes("nl_skip")).toBe(false);
+      expect(log.includes("Khuyen mai")).toBe(false);
+      expect(log.includes("120363555555555555")).toBe(false);
+      expect(rig.edge.errors).toEqual([]);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("RS #478 (2/3): tin newsletter trong HistorySync được lưu (kind='newsletter', tên kênh), kênh rỗng vẫn không tạo, 1:1 + nhóm không đổi, idempotent", async () => {
+    if (skip()) return;
+    const rig = await makeRig("nl-hist");
+    try {
+      const { blob, dp } = histBlob(rig, [
+        {
+          id: NL_JID,
+          name: "Kenh Tin",
+          msgs: [
+            { id: "NLH1", ts: T_BASE + 100, text: "Ban tin kenh so 1" },
+            { id: "NLH2", ts: T_BASE + 110, text: "Ban tin kenh so 2" },
+          ],
+        },
+        { id: NL2_JID, name: "Kenh Rong", msgs: [] },
+        ...FIXTURE,
+      ]);
+      rig.notify(blob, dp);
+      const ev = await waitHist(rig, 1);
+      expect(ev.data.stage).toBe("done");
+      expect(ev.data.messages).toBe(FIXTURE_MSGS + 2);
+      const c = rig.db
+        .query("SELECT kind, title FROM channel_conversations WHERE channel_account_id = ?1 AND external_thread_id = ?2")
+        .get(rig.accountId, NL_JID) as { kind: string; title: string } | null;
+      expect(c?.kind).toBe("newsletter");
+      expect(c?.title).toBe("Kenh Tin");
+      expect(
+        scalar(
+          rig.db,
+          "SELECT COUNT(*) c FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.external_thread_id = ? AND m.direction = 'inbound'",
+          NL_JID,
+        ),
+      ).toBe(2);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_identities WHERE external_id LIKE '%@newsletter%'")).toBe(0);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id = ?", NL2_JID)).toBe(0);
+      // phần 1:1 + nhóm vẫn đủ
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Cho em xin gia si'")).toBe(1);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE kind = 'group'")).toBe(1);
+      // cùng blob lần hai: idempotent
+      rig.notify(blob, dp);
+      await waitHist(rig, 2);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Ban tin kenh so 1'")).toBe(1);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE kind = 'newsletter'")).toBe(1);
+      const log = wlog(rig);
+      expect(log.includes("nl_skip")).toBe(false);
+      expect(log.includes("Ban tin kenh")).toBe(false);
+      expect(log.includes("120363555555555555")).toBe(false);
+      expect(rig.edge.errors).toEqual([]);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("RS #478 (3/3): DB schema cũ (CHECK chưa có 'newsletter') -> bỏ tin kênh, ghi ĐÚNG 1 dòng log chỉ có số đếm, worker không chết, 1:1/nhóm vẫn ingest", async () => {
+    if (skip()) return;
+    const rig = await makeRig("nl-oldschema");
+    try {
+      // hạ schema: bỏ 'newsletter' khỏi CHECK(kind) của channel_conversations (giống DB trước migration #516)
+      const w = new Database(rig.dbPath);
+      w.exec("PRAGMA busy_timeout = 5000;");
+      const before = (w.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
+      expect(before.includes("'newsletter'")).toBe(true);
+      // bun:sqlite chạy defensive (cấm sửa sqlite_master): dựng lại bảng với CHECK cũ
+      const aux = w
+        .query("SELECT sql FROM sqlite_master WHERE tbl_name = 'channel_conversations' AND type IN ('index', 'trigger') AND sql IS NOT NULL")
+        .all() as Array<{ sql: string }>;
+      const oldSql = before.replace(", 'newsletter'", "").replace("CREATE TABLE channel_conversations", "CREATE TABLE channel_conversations_old").replace('CREATE TABLE "channel_conversations"', 'CREATE TABLE "channel_conversations_old"');
+      w.exec("PRAGMA foreign_keys = OFF;");
+      w.exec("BEGIN;");
+      w.exec(oldSql);
+      w.exec("INSERT INTO channel_conversations_old SELECT * FROM channel_conversations;");
+      w.exec("DROP TABLE channel_conversations;");
+      w.exec("ALTER TABLE channel_conversations_old RENAME TO channel_conversations;");
+      for (const x of aux) w.exec(x.sql);
+      w.exec("COMMIT;");
+      w.exec("PRAGMA foreign_keys = ON;");
+      w.close();
+      const chk = new Database(rig.dbPath);
+      const after = (chk.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
+      chk.close();
+      expect(after.includes("'newsletter'")).toBe(false);
+
+      // (a) live: tin kênh bị chặn, không crash; tin 1:1 sau đó vẫn vào
+      rig.conn.sendNode(nlStanza("NLOLD0001", "tin kenh schema cu") as any);
+      const liveKeys = rig.edge.getOrCreatePeerKeys(PEER_LIVE);
+      const liveSess = MockSignalSession.initAlice(liveKeys, noOpkBundle(rig.edge));
+      rig.conn.sendInboundSignal1to1({ id: "3EB0OLD00001", from: PEER_LIVE, notify: "Khach Live", session: liveSess, protoBytes: encodeWaTextMessage("tin 1-1 sau tin kenh") });
+      await pollUntil(() => scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'tin 1-1 sau tin kenh'") === 1, 10000, 100, "direct message after blocked newsletter");
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'tin kenh schema cu'")).toBe(0);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id = ?", NL_JID)).toBe(0);
+
+      // (b) history: kênh bị bỏ, FIXTURE vẫn đủ
+      const { blob, dp } = histBlob(rig, [
+        { id: NL_JID, name: "Kenh Tin", msgs: [{ id: "NLH1", ts: T_BASE + 100, text: "Ban tin kenh cu" }] },
+        ...FIXTURE,
+      ]);
+      rig.notify(blob, dp);
+      const ev = await waitHist(rig, 1);
+      expect(ev.data.stage).toBe("done");
+      expect(ev.data.messages).toBe(FIXTURE_MSGS);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Ban tin kenh cu'")).toBe(0);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE text_content = 'Cho em xin gia si'")).toBe(1);
+
+      // log: có dòng nl_skip chỉ với số đếm, không lộ JID/nội dung
+      const log = wlog(rig);
+      const lines = log.split("\n").filter((l) => l.includes("ev=nl_skip"));
+      expect(lines.length).toBeGreaterThanOrEqual(1);
+      for (const l of lines) expect(/ ev=nl_skip n=\d+$/.test(l)).toBe(true);
+      expect(log.includes("120363555555555555")).toBe(false);
+      expect(log.includes("tin kenh schema cu")).toBe(false);
+      expect(log.includes("Ban tin kenh cu")).toBe(false);
+      expect(rig.edge.errors).toEqual([]);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
 });
 
 function worker_text(rig: Rig): string {

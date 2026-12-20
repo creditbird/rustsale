@@ -31,6 +31,7 @@ const DL_C_RTR = 0x004A4080;
 const DL_C_HSC = 0x004A4088;   // HistorySync chunks accepted
 const DL_C_DRP = 0x004A4090;   // log lines dropped (write error)
 const DL_C_ROT = 0x004A4098;   // rotations
+const DL_C_NLS = 0x004A40A0;   // RS #478: channel (newsletter) messages skipped because the database predates kind 'newsletter'
 
 const DL_DEF_MAX = 2097152;
 const DL_MIN_MAX = 4096;
@@ -83,6 +84,7 @@ data DL_E_MSG str "msg";
 data DL_E_DEC str "dec";
 data DL_E_ING str "ingest";
 data DL_E_ACK str "ack";
+data DL_E_NLS str "nl_skip";
 data DL_E_RETRY str "retry";
 data DL_E_SKIP str "skip";
 data DL_E_ONLINE str "online";
@@ -121,6 +123,8 @@ data DL_W_BCAST str "broadcast";
 data DL_W_NOPART str "group_no_participant";
 data DL_W_NOTMINE str "own_device_not_ingested";
 data DL_W_NOSESS str "session_open_failed";
+data DL_W_NLNOPT str "newsletter_no_plaintext";
+data DL_W_NLKIND str "newsletter_unsupported";
 data DL_TG_PRES str "presence";
 data DL_TG_CHAT str "chatstate";
 data DL_TG_CALL str "call";
@@ -332,6 +336,15 @@ func dl_ingest(rc, kind) {
   let p = dl_beg(DL_E_ING.off, DL_E_ING.len);
   p = dl_n(p, DL_K_KIND.off, DL_K_KIND.len, kind);
   p = dl_n(p, DL_K_RC.off, DL_K_RC.len, rc);
+  return dl_emit(p);
+}
+// RS #478: one line with the running COUNT only, at the 1st skipped channel message and then every 100th (no JID, no content)
+func dl_nl_skip() {
+  dl_cnt(DL_C_NLS);
+  let n = ld64le(DL_C_NLS);
+  if (n != 1 && (n % 100) != 0) { return 0; }
+  let p = dl_beg(DL_E_NLS.off, DL_E_NLS.len);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
   return dl_emit(p);
 }
 func dl_ack(rc) {
