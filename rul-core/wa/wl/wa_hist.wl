@@ -419,8 +419,10 @@ func hs_conv(cs) {
   }
   if (id == 0 || sp_len(id) == 0 || sp_len(id) > 200) { return 0; }
   let jo = sp_off(id); let jl = sp_len(id);
-  if (jid_is(jo, jl, X_BC.off, X_BC.len) || jid_is(jo, jl, X_NL.off, X_NL.len)) { return 0; }
+  if (jid_is(jo, jl, X_BC.off, X_BC.len)) { return 0; }
+  // RS #478: isg 0 direct chat, 1 group, 2 newsletter / channel (stored with kind 'newsletter', only when it has a storable message)
   let isg = jid_is(jo, jl, X_GJ.off, X_GJ.len);
+  if (jid_is(jo, jl, X_NL.off, X_NL.len)) { isg = 2; }
   // a LID chat with a known phone number is stored under the phone JID (same as the live path)
   let chat = id;
   if (isg == 0 && pn != 0 && sp_len(pn) > 0 && sp_len(pn) <= 200 && jid_is(jo, jl, HG_LID.off, HG_LID.len)) { chat = pn; }
@@ -438,6 +440,7 @@ func hs_conv(cs) {
       let w = pb_find(hm, 1, HS_C2);
       if (w != 0) {
         let rc = hs_msg(w, chat, isg, title);
+        if (rc == NLS_RC) { dl_nl_skip(); rc = 0; }
         if (rc < 0) { failed = 1; }
         if (rc > 0) { wrote += 1; }
       }
@@ -447,7 +450,7 @@ func hs_conv(cs) {
   else { wa_db_bridge::db_hist_commit(); }
   // RS #465: a GROUP with a name but no storable message (empty / only unsupported kinds) is still a group of the phone: store it by name
   // (record kind 6) so it is listed. Direct chats without messages are not created (no name source, would only add clutter).
-  if (failed == 0 && wrote == 0 && isg != 0 && title != 0) { gs_put_group(jo, jl, title); wa_db_bridge::db_close(); }
+  if (failed == 0 && wrote == 0 && isg == 1 && title != 0) { gs_put_group(jo, jl, title); wa_db_bridge::db_close(); }
   if (wrote > 0) {
     st64le(HS_NCONV, ld64le(HS_NCONV) + 1);
     st64le(HS_NMSG, ld64le(HS_NMSG) + wrote);
@@ -498,9 +501,13 @@ func hs_msg(wm, chat, isg, title) {
   let cj = jid_norm(sp_off(chat), sp_len(chat));
   st64le(RC_CHAT, cj);
   let snd = 0;
-  if (isg != 0) {
+  if (isg == 1) {
     if (mine == 0 && part != 0 && sp_len(part) > 0 && sp_len(part) <= 200) { snd = jid_norm(sp_off(part), sp_len(part)); }
     if (mine == 0 && snd == 0) { st64le(G_HIST, 0); st64le(HS_NSKIP, ld64le(HS_NSKIP) + 1); return 0; }
+    if (title != 0) { st64le(RC_GNAME, str_keep(sp_off(title), sp_len(title))); }
+  } else if (isg == 2) {
+    // a channel: the sender is the channel itself (no identity is stored), its name is the conversation title
+    snd = cj;
     if (title != 0) { st64le(RC_GNAME, str_keep(sp_off(title), sp_len(title))); }
   } else {
     snd = cj;
@@ -510,7 +517,9 @@ func hs_msg(wm, chat, isg, title) {
   st64le(RC_TS, ts);
   st64le(RC_PMID, str_keep(sp_off(pid), sp_len(pid)));
   st64le(RC_FME, mine | 2);
-  if (mine == 0) {
+  if (isg == 2) {
+    // no push name for a channel
+  } else if (mine == 0) {
     if (isg == 0 && title != 0) { st64le(RC_NAME, str_keep(sp_off(title), sp_len(title))); }
     else if (push != 0 && sp_len(push) > 0 && sp_len(push) <= 200) { st64le(RC_NAME, str_keep(sp_off(push), sp_len(push))); }
   } else if (isg == 0 && title != 0) {
@@ -519,6 +528,7 @@ func hs_msg(wm, chat, isg, title) {
   if (ld64le(G_ERR) != 0) { st64le(G_HIST, 0); st64le(HS_NSKIP, ld64le(HS_NSKIP) + 1); return 0; }
   let rc = wa_db_bridge::db_ingest_msg();
   st64le(G_HIST, 0);
+  if (rc == NLS_RC) { return NLS_RC; }
   if (rc < 0) { return 0 - 1; }
   if (kind == 0 || kind == 1) {
     // WebMessageInfo.reactions (field 32): reactions already attached to this (target) message
@@ -546,7 +556,7 @@ func hs_react_one(rs, chat, isg, pid) {
   st64le(RC_CHAT, cj);
   let snd = 0;
   if (fme != 1) {
-    if (isg != 0) {
+    if (isg == 1) {
       if (kpart == 0 || sp_len(kpart) == 0 || sp_len(kpart) > 200) { st64le(G_HIST, 0); return 0; }
       snd = jid_norm(sp_off(kpart), sp_len(kpart));
     } else {
@@ -567,6 +577,7 @@ func hs_react_one(rs, chat, isg, pid) {
   if (ld64le(G_ERR) != 0) { st64le(G_HIST, 0); return 0; }
   let rc = wa_db_bridge::db_ingest_msg();
   st64le(G_HIST, 0);
+  if (rc == NLS_RC) { return 0; }
   if (rc < 0) { return 0 - 1; }
   return 1;
 }

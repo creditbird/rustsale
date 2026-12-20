@@ -67,7 +67,7 @@ const M_STR_END  = 0x00700000;
 // inbound record (u64 slots; strings are spans, 0 = absent)
 const RC_ACC = 0x006B1000;    // int channel_account_id
 const RC_CHAT = 0x006B1008;   // span normalized chat jid
-const RC_GRP = 0x006B1010;    // int 1 group
+const RC_GRP = 0x006B1010;    // int 1 group, 2 newsletter / channel (RS #478)
 const RC_SENDER = 0x006B1018; // span normalized sender jid
 const RC_PHONE = 0x006B1020;  // span digits (7..15) or 0
 const RC_PMID = 0x006B1028;   // span provider message id
@@ -369,3 +369,6 @@ const AS_KIDMAX  = 32;           // key ids are 6 bytes in practice
 const AS_KDLEN   = 32;           // key data is a 32-byte secret
 const AS_SCR     = 0x007EE000;   // 8 KiB default scratch for the MAC builders
 const AS_SCR_CAP = 0x00002000;
+
+// RS #478: db_ingest_msg result for a channel message skipped because the database predates kind 'newsletter' (not an error)
+const NLS_RC = -90;

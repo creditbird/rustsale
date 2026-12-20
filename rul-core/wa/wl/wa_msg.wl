@@ -4,6 +4,7 @@
 // Parity: crates/rustsale-core/src/conversation/whatsapp/{phone.rs,normalizer.rs}.
 
 data X_ENC str "enc";
+data X_PLAINTEXT str "plaintext";
 data X_PKMSG str "pkmsg";
 data X_MSGT str "msg";
 data X_SKMSG str "skmsg";
@@ -874,6 +875,39 @@ func rec_header(n, fr, part) {
   return 0;
 }
 
+// ---------- RS #478: <message from="<id>@newsletter"> (a channel the account follows) ----------
+// A channel message is NOT end-to-end encrypted: the Message protobuf sits in a <plaintext> child. It is stored as an inbound message of a
+// conversation with kind 'newsletter' (RC_GRP = 2; no phone identity: the sender is the channel itself). Text and media only. A database whose
+// channel_conversations.kind CHECK predates 'newsletter' makes the write fail: the message is skipped and only a running count is logged
+// (NLS_RC from db_ingest_msg), the worker never stops. The receipt is sent in every case, as it was when channels were ignored.
+func node_newsletter(n, idv, fr) {
+  let fo = sp_off(fr); let fl = sp_len(fr);
+  let pt = tp_child(n, X_PLAINTEXT.off, X_PLAINTEXT.len);
+  let cs = 0 - 1;
+  if (pt >= 0) { cs = tp_content(pt); }
+  if (cs < 0 || sp_len(cs) == 0) { dl_skip(DL_W_NLNOPT.off, DL_W_NLNOPT.len, fo, fl); send_receipt(idv, fr, 0 - 1); return 0; }
+  rec_reset();
+  st64le(G_GRP, 0); st64le(G_SND, 0); st64le(G_ADDR, 0); st64le(AS_OWN, 0);
+  // G_HIST = 1: no SKDM is stored (no session database is open here) and no live-only side effect runs
+  st64le(G_HIST, 1);
+  msg_unwrap(cs);
+  rec_content();
+  st64le(G_HIST, 0);
+  let kind = ld64le(RC_KIND);
+  dl_dec(fo, fl, (kind + 1) << 8, (1 << 16) | 1);
+  if (kind != 0 && kind != 1) { dl_skip(DL_W_NLKIND.off, DL_W_NLKIND.len, fo, fl); send_receipt(idv, fr, 0 - 1); return 0; }
+  rec_header(n, fr, 0 - 1);
+  st64le(RC_GRP, 2);
+  st64le(RC_PMID, str_keep(sp_off(idv), sp_len(idv)));
+  if (ld64le(G_ERR) == 0 && ld64le(SUP_ACC) > 0) {
+    let rc = wa_db_bridge::db_ingest_msg();
+    if (rc == NLS_RC) { dl_nl_skip(); } else { dl_ingest(rc, kind); }
+  } else { dl_ingest(0 - 99, kind); }
+  wa_db_bridge::db_close();
+  dl_ack(send_receipt(idv, fr, 0 - 1));
+  return 0;
+}
+
 // ---------- <message> ----------
 func node_message(n) {
   let idv = tp_attr(n, T_ID.off, T_ID.len);
@@ -882,7 +916,8 @@ func node_message(n) {
   let part = tp_attr(n, X_PART.off, X_PART.len);
   let fo = sp_off(fr); let fl = sp_len(fr);
   dl_msg_reset();
-  if (jid_is(fo, fl, X_BC.off, X_BC.len) || jid_is(fo, fl, X_NL.off, X_NL.len)) { dl_skip(DL_W_BCAST.off, DL_W_BCAST.len, fo, fl); send_receipt(idv, fr, part); return 0; }
+  if (jid_is(fo, fl, X_NL.off, X_NL.len)) { return node_newsletter(n, idv, fr); }
+  if (jid_is(fo, fl, X_BC.off, X_BC.len)) { dl_skip(DL_W_BCAST.off, DL_W_BCAST.len, fo, fl); send_receipt(idv, fr, part); return 0; }
   let isg = jid_is(fo, fl, X_GJ.off, X_GJ.len);
   if (isg && part < 0) { dl_skip(DL_W_NOPART.off, DL_W_NOPART.len, fo, fl); send_receipt(idv, fr, part); return 0; }
   // RS #465: a live group message hints that the group list (titles) may be stale
