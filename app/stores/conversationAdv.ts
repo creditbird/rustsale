@@ -41,7 +41,7 @@ export interface ConversationMemberAvatar {
 
 export interface InboxItem {
   key: string;
-  kind?: "customer" | "unknown" | "group";
+  kind?: "customer" | "unknown" | "group" | "newsletter";
   leadId?: number | null;
   conversationId?: number | null;
   identityId?: number | null;

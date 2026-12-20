@@ -344,6 +344,25 @@ describe("RS-V4 #355 · Pure-Rul rsale-campaign-scheduler", () => {
     db.close();
   });
 
+  test("RS #479 PR B: a direct conversation with status 'archived' is still the routing target (scheduler accepts 'active' and 'archived')", () => {
+    const { dir, db } = makeCaseDir("archived-routing");
+    const now = "2020-01-01T00:00:00Z";
+    db.run(`INSERT INTO leads (id, name, company, status, value, email, phone, address) VALUES (1, 'Nguyen An', 'Acme VN', 'NEW', 0, 'an@acme.vn', '0901111111', 'HCMC')`);
+    db.run(`INSERT INTO channel_accounts (id, channel, provider_account_key, enabled, connection_status, created_at, updated_at) VALUES (10, 'zalo', 'zalo-acc-1', 1, 'connected', ?, ?)`, [now, now]);
+    db.run(`INSERT INTO channel_identities (id, lead_id, channel, channel_account_id, external_id, created_at, updated_at) VALUES (100, 1, 'zalo', 10, 'z-u1', ?, ?)`, [now, now]);
+    db.run(`INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, status, created_at, updated_at) VALUES (200, 10, 'z-u1', 'direct', 'archived', ?, ?)`, [now, now]);
+    db.run(`INSERT INTO conversation_participants (conversation_id, identity_id) VALUES (200, 100)`);
+    db.run(`INSERT INTO campaigns (id, name, status, created_at, updated_at) VALUES (1, 'Promo', 'ACTIVE', ?, ?)`, [now, now]);
+    db.run(`INSERT INTO campaign_steps (id, campaign_id, step_order, channel, delay_minutes, condition_type, template_content, created_at) VALUES (1, 1, 1, 'zalo', 0, 'ALWAYS', 'Chao {{name}}', ?)`, [now]);
+    db.run(`INSERT INTO campaign_executions (id, campaign_id, step_id, lead_id, status, scheduled_at, created_at) VALUES (1, 1, 1, 1, 'PENDING', '2020-01-01T00:00:01Z', ?)`, [now]);
+    const out = runSched(["--data-dir", dir, "--claim", "--limit", "10"]);
+    expect(out.code).toBe(0);
+    const it = JSON.parse(out.stdout).ok.claimed[0];
+    expect(it.dispatch_op).toBe("conversationActions.sendMessage");
+    expect(it.dispatch_args.conversationId).toBe(200); // the archived conversation, not a new startDirect
+    db.close();
+  });
+
   test("Condition evaluator: IF_NOT_REPLIED (journey + v4 messages), IF_DEAL_STAGE_IS, IF_INTENT_IS, retired step CANCELLED", () => {
     const { dir, db } = makeCaseDir("conditions");
     const now = "2020-01-01T00:00:00Z";
