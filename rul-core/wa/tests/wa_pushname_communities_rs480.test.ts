@@ -362,6 +362,11 @@ describe("RS #480 WhatsApp: push name of a sender that is not in the address boo
       await historyDone(rig, [[STRANGER2, "Ten Moi"]], "3");
       expect(ident(rig.db, "84977777777")!.n).toBe("Ten Trong Danh Ba");
       expect(conv(rig.db, BOOK)!.title).toBe("Ten Trong Danh Ba");
+      // A1 (Alice, PR #505 B1): a message WITHOUT notify from a contact that already has a real name must not swap it for the stored push name
+      rig.conn.sendInboundSignal1to1({ id: "S480-A1", from: BOOK, session: rig.sess(BOOK), protoBytes: encodeWaTextMessage("chao shop") });
+      await pollUntil(() => count(rig.db, "SELECT COUNT(*) c FROM messages WHERE provider_message_id = 'S480-A1'") === 1, 15000, 50, "A1 message");
+      expect(ident(rig.db, "84977777777")!.n).toBe("Ten Trong Danh Ba");
+      expect(conv(rig.db, BOOK)!.title).toBe("Ten Trong Danh Ba");
       expect(ident(rig.db, "84966666666")).toBeNull();
       rig.conn.sendInboundSignal1to1({ id: "S480-2", from: STRANGER2, session: rig.sess(STRANGER2), protoBytes: encodeWaTextMessage("alo") });
       await waitTitle(rig, STRANGER2, "Ten Moi", 15000);
@@ -370,6 +375,14 @@ describe("RS #480 WhatsApp: push name of a sender that is not in the address boo
       rig.conn.sendInboundSignal1to1({ id: "S480-3", from: STRANGER2, session: rig.sess(STRANGER2), protoBytes: encodeWaTextMessage("alo 2"), notify: "Ten Notify" });
       await pollUntil(() => count(rig.db, "SELECT COUNT(*) c FROM messages WHERE provider_message_id = 'S480-3'") === 1, 15000, 50, "second message");
       expect(ident(rig.db, "84966666666")!.n).toBe("Ten Notify");
+      // A2 (Alice, PR #505 B1): the live notify is newer than the stored (history) push name: a later HistorySync with the OLD name and a
+      // later message without notify never bring the old name back; the table follows the live notify
+      expect(rig.db.query("SELECT name FROM whatsapp_pushnames WHERE external_id = '84966666666'").get()).toEqual({ name: "Ten Notify" });
+      await historyDone(rig, [[STRANGER2, "Ten Cu Lich Su"]], "5");
+      rig.conn.sendInboundSignal1to1({ id: "S480-A2", from: STRANGER2, session: rig.sess(STRANGER2), protoBytes: encodeWaTextMessage("alo 3") });
+      await pollUntil(() => count(rig.db, "SELECT COUNT(*) c FROM messages WHERE provider_message_id = 'S480-A2'") === 1, 15000, 50, "A2 message");
+      expect(ident(rig.db, "84966666666")!.n).toBe("Ten Notify");
+      expect(conv(rig.db, STRANGER2)!.title).toBe("Ten Notify");
     } finally {
       await rig.stop();
     }
