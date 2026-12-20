@@ -4716,7 +4716,7 @@ $q104_ss = Call 43($q104_lb, %clen)
 _ = Call 103(%p)
 End 0
 
-# func 105: RS #474 cu_resp(sid) -> 0. Log line for one 510/511/610/611 response: counts, more/next flags (gmsgs/more/next/hasla/lalen/dn only on message streams s=0/1), lastActionId (masked) and its order vs the sent checkpoint / the lastId we sent
+# func 105: RS #474 cu_resp(sid) -> 0. Log line for one 510/511/610/611 response: counts, more/next flags (msgs/gmsgs/more/next/hasla/dn only on message streams s=0/1), lastActionId (masked) and its order vs the sent checkpoint / the lastId we sent
 Func 105
 local %sid = 0
 local %p = 1
