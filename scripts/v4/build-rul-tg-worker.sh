@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# RS #499 M4: builds `rsale-tg-worker`, the 100% pure-Rul Telegram worker (0 Rust, 0 .rls, MTProto 2.0 via tg-rl).
+# Zero GTK4/WebKit/X11; links only libc.so.6 for now (sqlite arrives with the inbox/outbox slice).
+# Output stays outside the repo.
+#
+#   scripts/v4/build-rul-tg-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/tg-worker)
+#   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/tg-worker}"
+rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
+stdlib="${RUL_STDLIB_DIR:-}"
+if [ -z "$stdlib" ]; then
+  for cand in "$HOME/Project/rul/stdlib" "$root/../rul/stdlib" "$root/../../rul/stdlib" "/usr/local/share/rul/stdlib"; do
+    if [ -d "$cand" ]; then
+      stdlib="$cand"
+      break
+    fi
+  done
+fi
+target="${RUL_TARGET:-}"
+
+case "$out" in
+  "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
+esac
+[ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
+[ -n "$stdlib" ] && [ -d "$stdlib" ] || { echo "Rul stdlib dir not found (set RUL_STDLIB_DIR)" >&2; exit 2; }
+
+stdlib_mods=()
+
+exe=rsale-tg-worker
+case "$target" in x86_64-windows) exe=rsale-tg-worker.exe ;; esac
+target_args=()
+[ -n "$target" ] && target_args=(--target "$target")
+
+mkdir -p "$out"
+
+tg_dir="$root/rul-core/tg"
+tg_mods=(
+  "$tg_dir/vendor/tg_crypto.rul"
+  "$tg_dir/vendor/tg_net.rul"
+  "$tg_dir/vendor/tg_auth.rul"
+  "$tg_dir/vendor/tg_mtproto.rul"
+  "$tg_dir/vendor/tg_tl.rul"
+  "$tg_dir/vendor/tg_session.rul"
+  "$tg_dir/vendor/tg_client.rul"
+  "$tg_dir/vendor/tg_api.rul"
+  "$tg_dir/vendor/tg_qr.rul"
+  "$tg_dir/vendor/tg_login.rul"
+  "$tg_dir/tgw_db.rul"
+  "$tg_dir/tgw_ops.rul"
+  "$tg_dir/tgw_main.rul"
+)
+
+for m in "${tg_mods[@]}"; do
+  [ -f "$m" ] || { echo "missing Telegram pure-Rul module: $m" >&2; exit 2; }
+  "$rul_bin" check --module "$m" >&2
+done
+
+# Link stdlib + vendored wa-rl + DB bridge/domain/main -> AOT native ELF64 binary.
+"$rul_bin" link -O \
+  "${stdlib_mods[@]+"${stdlib_mods[@]}"}" \
+  "${tg_mods[@]}" \
+  --entry tgw_main::main \
+  -o "$out/rsale-tg-worker.rl" >&2
+
+"$rul_bin" build -O "$out/rsale-tg-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-tg-worker.rl"
+chmod 0755 "$out/$exe"
+echo "$out/$exe"

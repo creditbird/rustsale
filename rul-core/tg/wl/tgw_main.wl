@@ -1,0 +1,269 @@
+module tgw_main;
+cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
+
+// RS #499 M4: entry point of `rsale-tg-worker` (pure Rul Telegram worker, 0 Rust). Same CLI contract as rsale-wa-worker:
+//   rsale-tg-worker --data-dir <abs path> [--secret-store <v>] [--secrets-dir <dir>]   (env fallback RUSTSALE_DATA_DIR)
+// Exit codes: 0 ok, 64 usage, 74 IO, 75 lock busy, 78 data dir unusable, 70 internal. NDJSON over stdin/stdout (see tgw_ops.wl);
+// stdin EOF => clean shutdown (login attempt cancelled, never-authorised session files removed).
+region mem "tgm.mem" 0 u8 67108864 import;
+region io "tgm.io" 1 u8 67108864 import;
+region aux "tgm.aux" 2 u8 4096 import;
+
+import tg_crypto::init(0);
+import tg_net::net_init(0);
+import tgw_ops::init(0) @mem,io,aux;
+import tgw_ops::handle_line(2) @mem,io,aux;
+import tgw_ops::line_too_long(0) @mem,io,aux;
+import tgw_ops::tick(1) @mem,io,aux;
+import tgw_ops::tg_fd(0) @mem,io,aux;
+import tgw_ops::shutdown(0) @mem,io,aux;
+
+ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
+ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
+ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
+ffi c_open "libc.so.6" "open" (ro, i, i) -> i32;
+ffi c_close "libc.so.6" "close" (i) -> i32;
+ffi c_flock "libc.so.6" "flock" (i, i) -> i32;
+ffi c_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
+ffi c_chmod "libc.so.6" "chmod" (nul, i) -> i32;
+ffi c_umask "libc.so.6" "umask" (i) -> i32;
+ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
+ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
+// SysExit clamps to 0..=63, so the engine-compatible codes 64/74/75/78 need libc _exit.
+ffi c_exit "libc.so.6" "_exit" (i) -> i64;
+// RS #454 T3 / RS #499: PR_SET_THP_DISABLE=41 keeps the sparse mem/io regions from being backed by 2 MiB zero huge pages (THP=always).
+ffi c_prctl "libc.so.6" "prctl" (i, i, i, i, i) -> i64;
+
+data F_DD str "--data-dir";
+data F_SS str "--secret-store";
+data F_SD str "--secrets-dir";
+data F_EQ_DD str "--data-dir=";
+data F_EQ_SS str "--secret-store=";
+data F_EQ_SD str "--secrets-dir=";
+data ENV_DD str "RUSTSALE_DATA_DIR";
+data N_LOCK str "/engine.lock";
+data N_SESS str "/telegram-sessions";
+data N_LOGS str "/logs";
+data N_SPOOL str "/attachments-spool";
+data N_LEGACY str "com.rustsale.crm";
+data N_LEGACY_V4 str "com.rustsale.crm.v4";
+data N_DOTDOT str "..";
+data L_USAGE str "rsale-tg-worker: usage: rsale-tg-worker --data-dir <absolute path> [--secret-store <v>] [--secrets-dir <dir>]\n";
+data L_BADDIR str "rsale-tg-worker: data directory is not usable\n";
+data L_BUSY str "rsale-tg-worker: another instance already holds engine.lock\n";
+data L_IO str "rsale-tg-worker: cannot open engine.lock\n";
+data L_INT str "rsale-tg-worker: internal error\n";
+
+include "tgw_prelude.wl";
+include "tgw_layout.wl";
+include "tgw_json.wl";
+
+const A_BUF = 0x001F0000;     // argv scratch (4 KiB), inside the grown region
+const A_MAX = 3900;
+
+func i32s(v) {
+  let x = v & 0xFFFFFFFF;
+  if (x >= 0x80000000) { return x - 0x100000000; }
+  return x;
+}
+func now_ms() { return sys_clock(1) / 1000000; }
+
+func pfx(o, n, d, dn) {
+  if (n < dn) { return 0; }
+  let i = 0;
+  while (i < dn) { if (mem[o + i] != cd[d + i]) { return 0; } i += 1; }
+  return 1;
+}
+func die(code, d, dn) {
+  let i = 0;
+  while (i < dn) { mem[L_TMP1 + i] = cd[d + i]; i += 1; }
+  c_write(2, @mem(L_TMP1, dn), dn);
+  c_exit(code);
+  return code;
+}
+// path + literal suffix -> NUL-terminated at dst; returns total length.
+func join(dst, bn, d, dn) {
+  cpy(dst, L_DATA_DIR, bn);
+  let i = 0;
+  while (i < dn) { mem[dst + bn + i] = cd[d + i]; i += 1; }
+  mem[dst + bn + dn] = 0;
+  return bn + dn;
+}
+func find_lit(o, n, d, dn) {
+  let i = 0;
+  while (i + dn <= n) {
+    let j = 0; let ok = 1;
+    while (j < dn) { if (mem[o + i + j] != cd[d + j]) { ok = 0; break; } j += 1; }
+    if (ok) { return i; }
+    i += 1;
+  }
+  return -1;
+}
+// ".." as a whole path component.
+func has_dotdot(o, n) {
+  let i = 0;
+  while (i + 1 < n) {
+    if (mem[o + i] == 46 && mem[o + i + 1] == 46) {
+      let before = i == 0 || mem[o + i - 1] == 47;
+      let after = i + 2 >= n || mem[o + i + 2] == 47;
+      if (before && after) { return 1; }
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+// ---------- argv ----------
+func arg_at(i) {
+  let n = sys_argv(i, mem, A_BUF, A_MAX + 1);
+  if (n < 0 || n > A_MAX) { return -1; }
+  mem[A_BUF + n] = 0;
+  return n;
+}
+// On success the data dir is stored at L_DATA_DIR and its length returned. Exits 64 on usage errors.
+func parse_args() {
+  let argc = sys_argc();
+  let dd = -1;
+  let i = 0;
+  while (i < argc) {
+    let n = arg_at(i);
+    if (n < 0) { die(64, L_USAGE.off, L_USAGE.len); }
+    let kind = 0; let eq = 0;
+    if (n == F_DD.len && pfx(A_BUF, n, F_DD.off, F_DD.len)) { kind = 1; }
+    else if (n == F_SS.len && pfx(A_BUF, n, F_SS.off, F_SS.len)) { kind = 2; }
+    else if (n == F_SD.len && pfx(A_BUF, n, F_SD.off, F_SD.len)) { kind = 3; }
+    else if (pfx(A_BUF, n, F_EQ_DD.off, F_EQ_DD.len)) { kind = 1; eq = F_EQ_DD.len; }
+    else if (pfx(A_BUF, n, F_EQ_SS.off, F_EQ_SS.len)) { kind = 2; eq = F_EQ_SS.len; }
+    else if (pfx(A_BUF, n, F_EQ_SD.off, F_EQ_SD.len)) { kind = 3; eq = F_EQ_SD.len; }
+    if (kind == 0) { die(64, L_USAGE.off, L_USAGE.len); }
+    let vl = 0;
+    if (eq > 0) {
+      vl = n - eq;
+      if (kind == 1) { cpy(L_DATA_DIR, A_BUF + eq, vl); }
+    } else {
+      i += 1;
+      if (i >= argc) { die(64, L_USAGE.off, L_USAGE.len); }
+      vl = arg_at(i);
+      if (vl < 0) { die(64, L_USAGE.off, L_USAGE.len); }
+      if (kind == 1) { cpy(L_DATA_DIR, A_BUF, vl); }
+    }
+    if (kind == 1) { dd = vl; }
+    i += 1;
+  }
+  if (dd < 0) {
+    ap_cd(L_ENV, ENV_DD.off, ENV_DD.len);
+    mem[L_ENV + ENV_DD.len] = 0;
+    let ptr = c_getenv(@mem(L_ENV, ENV_DD.len + 1));
+    if (ptr != 0) {
+      let en = c_strlen(ptr);
+      if (en > 0 && en <= A_MAX) { c_memcpy(@mem(L_DATA_DIR, en), ptr, en); dd = en; }
+    }
+  }
+  if (dd <= 0) { die(64, L_USAGE.off, L_USAGE.len); }
+  if (mem[L_DATA_DIR] != 47) { die(64, L_USAGE.off, L_USAGE.len); }
+  while (dd > 1 && mem[L_DATA_DIR + dd - 1] == 47) { dd -= 1; }
+  return dd;
+}
+// mkdir one level (ignore EEXIST) + chmod 0700.
+func ensure_dir(dd, d, dn) {
+  let n = join(L_TMP1, dd, d, dn);
+  c_mkdir(@mem(L_TMP1, n + 1), 0x1C0);
+  c_chmod(@mem(L_TMP1, n + 1), 0x1C0);
+  return 0;
+}
+func is_blank(o, n) {
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    if (c != 32 && c != 9 && c != 13 && c != 10) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+// ---------- main loop ----------
+// returns: new state packed (fill<<1 | over), or -1 on EOF/error
+func pump_stdin(fill, over) {
+  let cap = REQ_CAP - fill;
+  if (cap > 65536) { cap = 65536; }
+  let n = sys_read(0, mem, L_REQ + fill, cap);
+  if (n <= 0) { return -1; }
+  let end = fill + n;
+  let start = 0;
+  let i = fill;
+  while (i < end) {
+    if (mem[L_REQ + i] == 10) {
+      if (over) { tgw_ops::line_too_long(); over = 0; }
+      else {
+        let len = i - start;
+        if (len > 0 && mem[L_REQ + start + len - 1] == 13) { len -= 1; }
+        if (len >= LINE_MAX) { tgw_ops::line_too_long(); }
+        else if (len > 0 && !is_blank(L_REQ + start, len)) { tgw_ops::handle_line(L_REQ + start, len); }
+        // lines never stay in the buffer after handling (a 2FA password was already overwritten by its op)
+        zero(L_REQ + start, i - start);
+      }
+      start = i + 1;
+    }
+    i += 1;
+  }
+  let rem = end - start;
+  if (over) { rem = 0; }
+  else if (rem >= LINE_MAX) { over = 1; rem = 0; }
+  if (rem > 0 && start > 0) { cpy(L_REQ, L_REQ + start, rem); zero(L_REQ + rem, start < rem ? start : rem); }
+  if (rem == 0 && over) { zero(L_REQ + start, end - start); }
+  return (rem << 1) | over;
+}
+
+export func main() {
+  c_umask(0x3F);   // new files 0600, dirs 0700
+  c_prctl(41, 1, 0, 0, 0);
+  tg_crypto::init();
+  tg_net::net_init();
+  if (ensure_mem(0x200000) < 0) { die(70, L_INT.off, L_INT.len); }
+  let dd = parse_args();
+  if (find_lit(L_DATA_DIR, dd, N_DOTDOT.off, N_DOTDOT.len) >= 0 && has_dotdot(L_DATA_DIR, dd)) { die(78, L_BADDIR.off, L_BADDIR.len); }
+  let lg = find_lit(L_DATA_DIR, dd, N_LEGACY.off, N_LEGACY.len);
+  if (lg >= 0 && find_lit(L_DATA_DIR, dd, N_LEGACY_V4.off, N_LEGACY_V4.len) != lg) { die(78, L_BADDIR.off, L_BADDIR.len); }
+
+  // data dir must exist and be a directory (O_RDONLY|O_DIRECTORY|O_CLOEXEC)
+  mem[L_DATA_DIR + dd] = 0;
+  let dfd = i32s(c_open(@mem(L_DATA_DIR, dd + 1), 0x90000, 0));
+  if (dfd < 0) { die(78, L_BADDIR.off, L_BADDIR.len); }
+  c_close(dfd);
+
+  // exclusive, non-blocking lock on <data>/engine.lock (kept for the process lifetime)
+  let ln = join(L_TMP1, dd, N_LOCK.off, N_LOCK.len);
+  let lfd = i32s(c_open(@mem(L_TMP1, ln + 1), 0x80042, 0x180));   // O_RDWR|O_CREAT|O_CLOEXEC, 0600
+  if (lfd < 0) { die(74, L_IO.off, L_IO.len); }
+  if (i32s(c_flock(lfd, 6)) != 0) { die(75, L_BUSY.off, L_BUSY.len); }
+
+  // harden + layout
+  c_chmod(@mem(L_DATA_DIR, dd + 1), 0x1C0);
+  ensure_dir(dd, N_LOGS.off, N_LOGS.len);
+  ensure_dir(dd, N_SESS.off, N_SESS.len);
+  ensure_dir(dd, N_SPOOL.off, N_SPOOL.len);
+  join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
+  mem[L_DATA_DIR + dd] = 0;
+  tgw_ops::init();
+
+  let fill = 0; let over = 0; let active = 0;
+  while (1) {
+    active = tgw_ops::tick(now_ms());
+    st32le(L_POLL, 0); mem[L_POLL + 4] = 1; mem[L_POLL + 5] = 0; mem[L_POLL + 6] = 0; mem[L_POLL + 7] = 0;
+    let nfds = 1;
+    let tfd = tgw_ops::tg_fd();
+    if (tfd >= 0) {
+      st32le(L_POLL + 8, tfd); mem[L_POLL + 12] = 1; mem[L_POLL + 13] = 0; mem[L_POLL + 14] = 0; mem[L_POLL + 15] = 0;
+      nfds = 2;
+    }
+    let rc = i32s(c_poll(@mem(L_POLL, 16), nfds, active ? 50 : 200));
+    if (rc > 0 && (mem[L_POLL + 6] & 0x19) != 0) {
+      let st = pump_stdin(fill, over);
+      if (st < 0) { break; }
+      fill = st >> 1; over = st & 1;
+    }
+  }
+  tgw_ops::shutdown();
+  c_exit(0);
+  return 0;
+}
