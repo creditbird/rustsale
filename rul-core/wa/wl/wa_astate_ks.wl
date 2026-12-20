@@ -38,5 +38,6 @@ func as_keyshare(ps) {
   let ok = res & 0xFFFF;
   st64le(AS_NKEY, ld64le(AS_NKEY) + ok);
   dl_as_keys(n, ok, (res >> 16) & 0xFFFF, ld64le(AS_NBAD));
+  if (ok > 0) { ax_hint(31); }   // RS #479 phase 2: collections that waited for a key are fetched again
   return 0;
 }
