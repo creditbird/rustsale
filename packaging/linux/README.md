@@ -1,6 +1,6 @@
 # RSale (`rsale`, formerly `rustsale-v4`) Linux Packages (GTK 4 / NSH `v0.10.1`)
 
-The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **12 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-36`).
+The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **12 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-37`).
 The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (`DT_NEEDED`), so a missing
 library stops the binary before it starts. WebKitGTK 6.0 is lazy-loaded via `dlopen` on demand (never `DT_NEEDED`). The
 packages here declare those dependencies, which the plain nsh `.tar.gz` does not.
@@ -56,6 +56,20 @@ The runner is linked against the libraries of the machine that built it (here Ar
 | Fedora 45 (clean container, `dnf install ./rustsale-*.rpm`) | pulls `gtk4` (and optional `webkitgtk6.0` via `Suggests`); `ldd` has no `not found` (Fedora 45 ships OpenSSL 4) |
 | Ubuntu 24.04 (glibc 2.39, OpenSSL 3) | the Arch-built `.deb` is refused (`libc6 (>= 2.44)`, and the binary needs `libssl.so.4`). The `.deb` built in `ubuntu:24.04` (`build-deb-container.sh`) installs in a clean `ubuntu:24.04`, `ldd` has no `not found`, and the app keeps running for 15 s under Xvfb |
 | Debian 13 (glibc 2.41, OpenSSL 3.5) | the `.deb` built in `debian:13` installs in a clean `debian:13`, `ldd` has no `not found`, the app keeps running for 15 s under Xvfb |
+
+### Upgrading from `rustsale-v4` to `rsale` (Arch)
+
+Since RS #484 the Arch package is called `rsale` (it `provides`, `conflicts` with and `replaces` `rustsale-v4`).
+`pacman -U` then asks whether to remove the old package. To answer that prompt automatically use `--ask 4`
+(`4` is the "answer yes to conflict/removal questions" bit of `pacman --ask`):
+
+```sh
+sudo pacman -U --ask 4 rsale-0.1.0-37-x86_64.pkg.tar.zst
+```
+
+- Close RSale first, or reopen it after the install: a running app keeps using the old binaries until it is restarted.
+- Back up `~/.local/share/rustsale-v4/rustsale.db` (`sqlite3 <db> ".backup '<copy>'"`, then `PRAGMA integrity_check`) before installing.
+- Environment variables `RUSTSALE_*` and the database name `rustsale.db` keep their names.
 
 A runner is only installable on a distro at least as new as the machine that built it, so the `.deb` is built inside the target distro
 (issue #57):
