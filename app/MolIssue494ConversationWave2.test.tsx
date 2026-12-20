@@ -128,6 +128,22 @@ test("#494 motion stays at 150ms or less and nothing animates `all`", async () =
   }
 });
 
+test("#494 every tint-* colour token used by the shell/screen/bubble/composer exists in both themes (the send arrow was black on blue)", async () => {
+  const vars = (theme as unknown as { cssVars: { light: Record<string, string>; dark: Record<string, string> } }).cssVars;
+  const composer = await (await fetch(srcComposer)).text();
+  expect(composer).not.toContain("tint-accent-foreground");
+  expect(composer).toContain("tint-accent-ink");
+  for (const url of [srcShell, srcScreen, srcBubble, srcComposer, srcBadge, srcWallpaper, srcFilterBar]) {
+    const text = await (await fetch(url)).text();
+    for (const m of text.matchAll(/\b(?:tint|bg|text)-([a-z][a-z0-9-]*)\b/g)) {
+      const token = m[1] as string;
+      if (!token.startsWith("accent-") && !token.startsWith("ink-")) continue;
+      expect(token in vars.light).toBe(true);
+      expect(token in vars.dark).toBe(true);
+    }
+  }
+});
+
 // ---- the screen ----
 
 function rows() {

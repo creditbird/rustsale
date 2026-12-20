@@ -339,7 +339,7 @@ export function ComposerBox(props: ComposerBoxProps) {
               onPress={props.onSend}
               class={`h-8 w-8 shrink-0 rounded-full items-center justify-center cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out motion-reduce:transition-none ${FOCUS} ${isEmpty() ? "bg-ink/8 hover:bg-ink/12" : "bg-accent hover:bg-accent/90 active:bg-accent/80"} disabled:opacity-35`}
             >
-              <Icon name="arrow-up" size={16} class={isEmpty() ? "tint-ink-tertiary" : "tint-accent-foreground"} />
+              <Icon name="arrow-up" size={16} class={isEmpty() ? "tint-ink-tertiary" : "tint-accent-ink"} />
             </Base>
         </View>
       </View>
