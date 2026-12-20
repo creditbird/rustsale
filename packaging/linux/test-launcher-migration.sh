@@ -56,10 +56,10 @@ stop_holder
 run "$H" >/dev/null
 [[ -d "$D/rsale" && ! -L "$D/rsale" && -L "$D/rustsale-v4" && "$(cat "$D/rsale/rustsale.db")" == db-busy ]] && ok "4 moved once the old instance is gone" || bad "4 retry after stop"
 
-# 5. explicit data dir: never migrates.
+# 5. RSALE_DATA_DIR set: the GUI ignores it, so the launcher still migrates $HOME/.local/share.
 H="$(mkhome explicit)"; D="$H/.local/share"
 run "$H" RSALE_DATA_DIR="$T/elsewhere" >/dev/null
-[[ -d "$D/rustsale-v4" && ! -L "$D/rustsale-v4" && ! -e "$D/rsale" ]] && ok "5 RSALE_DATA_DIR set: untouched" || bad "5 explicit dir"
+[[ -d "$D/rsale" && ! -L "$D/rsale" && -L "$D/rustsale-v4" ]] && ok "5 RSALE_DATA_DIR set: still migrates the GUI's fixed dir" || bad "5 env set"
 
 # 6. fresh install (no old dir): nothing created.
 H="$T/fresh"; mkdir -p "$H/.local/share"; run "$H" >/dev/null

@@ -10,15 +10,16 @@
 #   - if the rename fails, `rsale` stays a symlink to the old directory, so the app keeps running on the old data;
 #   - if `rsale` already exists as a real directory, nothing is touched (the old directory stays as it is);
 #   - after a successful move `rustsale-v4` becomes a symlink to `rsale` (old paths and old CLI defaults keep working);
-#   - an explicit RSALE_DATA_DIR / RUSTSALE_DATA_DIR means the user chose the place: no migration at all.
+#   - always works on $HOME/.local/share (the GUI's fixed data home), whatever XDG_DATA_HOME / RSALE_DATA_DIR say.
 # Every decision is appended to <data home>/rsale-migration.log. RSALE_MIGRATE_MV is a test hook (replaces `mv`).
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
 
 rsale_migrate_data_dir() {
-  [ -z "${RSALE_DATA_DIR:-}${RUSTSALE_DATA_DIR:-}" ] || return 0
-  base="${XDG_DATA_HOME:-${HOME:-}/.local/share}"
-  [ -n "${HOME:-}${XDG_DATA_HOME:-}" ] && [ -d "$base" ] || return 0
+  # The GUI (nsh.json dataDir) always uses $HOME/.local/share/rsale and ignores XDG_DATA_HOME / *_DATA_DIR, so the
+  # migration must target that same place regardless of those variables (otherwise the GUI opens an empty dir).
+  base="${HOME:-}/.local/share"
+  [ -n "${HOME:-}" ] && [ -d "$base" ] || return 0
   new="$base/rsale"
   old="$base/rustsale-v4"
   log="$base/rsale-migration.log"
