@@ -1949,6 +1949,10 @@ export class MockWaEdgeServer {
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
   /** RS #465: groups the account is in, answered to `<iq xmlns="w:g2" to="g.us"><participating/></iq>` (jid, subject, optional participants). */
   readonly participatingGroups: Array<{ jid: string; subject: string; participants?: string[] }> = [];
+  /** RS #480: parent groups of communities, answered in a `<communities><community/></communities>` sibling of `<groups>` (like whatsapp-rust expects). */
+  readonly participatingCommunities: Array<{ jid: string; subject: string }> = [];
+  /** RS #480: leave the `<groups>` container out of the answer (an account that is only in communities). */
+  participatingOmitGroups = false;
   /** RS #465: every `participating` IQ received (which optional children the worker asked for). */
   readonly participatingRequests: Array<{ iqId: string; to: string; participants: boolean; description: boolean; atMs: number }> = [];
   /** RS #465: how the edge answers `participating`: "ok" (default) | "error" (406) | "ignore" (no answer) | "drop" (close the socket, like an oversize frame). */
@@ -2420,7 +2424,7 @@ export class MockWaEdgeServer {
                   tag: "iq",
                   attrs: { id: iqId, from: "g.us", type: "result" },
                   content: [
-                    {
+                    ...(instanceRef.participatingOmitGroups ? [] : [{
                       tag: "groups",
                       attrs: {},
                       content: instanceRef.participatingGroups.map((g, gi) => {
@@ -2453,7 +2457,18 @@ export class MockWaEdgeServer {
                           content: kids.length > 0 ? kids : undefined,
                         };
                       }),
-                    },
+                    } as WaNode]),
+                    ...(instanceRef.participatingCommunities.length > 0
+                      ? [{
+                          tag: "communities",
+                          attrs: {},
+                          content: instanceRef.participatingCommunities.map((c) => ({
+                            tag: "community",
+                            attrs: { id: c.jid.replace(/@g\.us$/, ""), subject: c.subject, s_t: "1700000000", creation: "1700000000", creator: "84901234577@s.whatsapp.net" },
+                            content: [{ tag: "parent", attrs: { default_membership_approval_mode: "request_required" } }],
+                          })),
+                        } as WaNode]
+                      : []),
                   ],
                 };
                 const rawLen = wbEncodePacket(resNode, false).length - 1;
