@@ -4,7 +4,7 @@ Name:           rsale
 Provides:       rustsale-v4
 Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:36}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:37}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -51,6 +51,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-37
+- RS #484: package, binaries, process names and install files renamed rustsale-* to rsale-* (env vars RUSTSALE_* and rustsale.db keep their names); RS #482: Zalo catch-up log nits (0 Rust)
+
 * Sun Dec 20 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-36
 - RS-V4 #483: WhatsApp leaves passive mode (unified_session + <iq xmlns=passive><active/>) after login and pulls the offline backlog with <ib><offline_batch count=200/> until <ib><offline/>; new active_iq/offline_batch/offline_done diagnostics (0 Rust)
 
