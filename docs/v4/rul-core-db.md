@@ -490,17 +490,22 @@ about 25 KB.
 * `readKey` (QA note N-a): that row counts as having no unread message, as `guardUnread` does for the list, so the badge
   does not come back for the 400 ms before its `markRead` lands. A key that is not in the inbox changes nothing. A
   `readKey` that is not text (a number, object, array or bool) answers `-100`; `null`, absent and an empty string all mean "no key".
-* How: ONE statement. It wraps the SQL of `inboxPage` (`json_each((<inboxPage SQL>))`, `?1` = 1500, `?2` = NULL), so the rows
-  are the same rows (at most 500 per group, 1500 in all) and the counts cannot drift from the list; SQLite then does
-  `COUNT(*) ... GROUP BY channel` over them and answers only the totals. Nothing is capped in the host and nothing crosses
-  the pipe. The CTE over the rows is `MATERIALIZED`: without it SQLite ran the inbox query once for each count (5x slower).
+* How: ONE statement that builds no row. The row set is the same as `inboxPage`'s: its three ranked CTEs (`L`, `U`, `G`,
+  at most 500 each, 1500 in all) are reused byte for byte, so the counts cannot drift from the list. From there SQLite
+  works on plain columns, never on JSON text: `RC` (row key, conversation) pairs, `CV` one line per conversation (mapped
+  channel, newest message time, "has an unread inbound message after the last outbound, or a manual unread mark"), `RX`
+  the conversations of a row ranked as `replyTargets` are (first = `replyTargets[0]`), `RW` one line per row (unread flag,
+  newest message time, first target). `lastInboundAt` is read for the first target of a row only, and only when the row has no
+  unread (an unread row is waiting anyway). Then `COUNT` / `SUM` / `GROUP BY channel` answer the totals. Nothing is capped in the
+  host and nothing crosses the pipe. #492 wrapped the `inboxPage` SQL in `json_each` and counted its JSON (P50 92 ms, P99 98 ms
+  at 1,500 rows); this statement answers the same numbers in P50 21 ms, P99 24 ms (RS #506 N2, see the PR).
+* Rules kept exactly as `inboxPage` writes them: a conversation counts for a row only with its channel account (the badges and
+  targets join `channel_accounts`), a channel other than the five known is `zalo`, manual unread is `COALESCE(is_manual_unread, 0) > 0`
+  for a direct or email conversation and `is_manual_unread = 1` for a group, a conversation shared by two rows counts for both, and
+  `lastMessageAt` of a row is the newest message time, else the `last_message_at` of its first target.
 * Known differences from the host's `isWaitingReply` (tested on seven timestamp formats, all equal there): an offset
   without a colon (`+0700`) is read by JS and not by SQLite `julianday`; a number-like text is recognized by a GLOB, not
   by `Number()`; instants are compared in whole milliseconds. Unparseable stamps are "not waiting" in both.
-* Cost: the SQL still builds the JSON of the 1500 rows inside SQLite, so the counting itself is not faster than the host's
-  1 ms pass; what goes away is the 6 slice calls, the ~1 MB of replies and their JSON parse (P50 ~160 ms to ~100 ms on a
-  1500-row DB, see the PR). A leaner statement that counts without building rows would duplicate the 31 KB `inboxPage` SQL
-  and is a possible follow-up.
 * Tests: `rul-core/worker/tests/inbox_counts_rs492.test.ts` (real binary, a temp DB of 2,400+ conversations with
   multi-channel customers, unknowns and groups; parity with the host over the 1500 rows, N-a, N-b, the waiting rule per
   timestamp format, an empty inbox, `-104` for an older binary, a before/after timing).
@@ -508,8 +513,8 @@ about 25 KB.
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of
-`inboxPage` (they need the whole list). A `-104` (a binary without the op) is remembered for the life of the handlers and
-the slices are read; a `-102` falls back for that call only; any other error reaches the screen.
+`inboxPage` (they need the whole list). A `-104` (a binary without the op) is remembered for `UNSUPPORTED_OP_RETRY_MS` (30 s), then the
+op is asked again, so a worker upgraded in place is used without restarting the app (RS #506 N3); until then the slices are read; a `-102` falls back for that call only; any other error reaches the screen.
 `Conversations.inboxCounts` works the same way with `conversations.inboxCounts`: one call; on `-104` (remembered) or `-102`
 the host reads the slices and counts with `inboxCounts(rows, readKey)`, which gives the same numbers. A reply of the wrong
 shape reaches the screen as an error. The fallback also fills the row and channel caches (`rememberInboxRows`); the fast
