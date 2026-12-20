@@ -4,7 +4,7 @@ Name:           rsale
 Provides:       rustsale-v4
 Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:41}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:42}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -52,7 +52,10 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
-* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-41
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-42
+- RS #510: Inbox filters by several platforms at once; RS #478: channel_conversations migration adds the newsletter kind, runs automatically on first rw open (0 Rust)
+
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-42
 - RS #479 phase 1: WhatsApp app-state sync (key shares, MAC, LTHash); RS #508: CI runs rul-core/worker/tests (0 Rust)
 
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-40
