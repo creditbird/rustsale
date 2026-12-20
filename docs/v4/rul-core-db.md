@@ -537,7 +537,7 @@ about 25 KB.
   conversation in a top-level `MO AS MATERIALIZED` CTE joined by conversation id (a subquery would be flattened back into the
   per-message loop); (c) `inboxPage` counts messages and unread per conversation (`mc`, `uc`), no longer by joining every
   message; the group arm reads its four counts and `messageCount` from `GX`. NO schema change, NO new index.
-  **Offsets:** the SQL is a slice of the seg: `Call 41(783825, 30842)` is the new `inboxPage` SQL and `Call 41(814667, 4237)`
+  **Offsets:** the SQL is a slice of the seg: `Call 41(785913, 30842)` is the new `inboxPage` SQL and `Call 41(816755, 4237)`
   the new tail of `inboxCounts`; its head is still `Call 41(746396, 2446)` (the unchanged `L`, `U`, `G` CTEs of the old
   `inboxPage` text, byte for byte). The old `inboxPage` text (746396, 31148) and old tail (779745, 4080) stay in the seg as
   dead bytes (about 35 KB) so no other offset moves; remove them only together with a re-cut of every later offset.
