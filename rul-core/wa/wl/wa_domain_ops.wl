@@ -84,6 +84,7 @@ import wa_proto::pbw_u(3) @mem,io,aux;
 import wa_proto::pbw_bytes(4) @mem,io,aux;
 import wa_proto::pbw_pos(1) @mem,io,aux;
 import wa_crypto::sha256(4) @mem,io,aux;
+import wa_crypto::sha512(4) @mem,io,aux;
 import wa_crypto::hmac_sha256(4) @mem,io,aux;
 import wa_crypto::hkdf(4) @mem,io,aux;
 import wa_crypto::aes_cbc_encrypt(4) @mem,io,aux;
@@ -113,6 +114,8 @@ import wa_store::store_prekey_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_del(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_sender_key_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_sender_key_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_app_state_key_put(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_app_state_key_get(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_signal::sig_init(2) @mem,io,aux;
 import wa_signal::sig_parse_prekey(4) @mem,io,aux;
 import wa_signal::sig_bob_init(4) @mem,io,aux;
@@ -307,6 +310,8 @@ include "wa_avatar.wl";
 include "wa_grp.wl";
 include "wa_rev.wl";
 include "wa_off.wl";
+include "wa_astate.wl";
+include "wa_astate_ks.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to
