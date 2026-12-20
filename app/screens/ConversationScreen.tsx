@@ -168,9 +168,9 @@ export function ConversationScreen() {
    * selection they were counted for: after a change the old numbers are never shown for the new selection.
    */
   const filteredCounts = signal<{ forKey: string; counts: InboxCounts } | null>(null);
-  const channelsKey = () => channels().join(",");
+  const channelsKey = () => effectiveChannels().join(",");
   const tabCounts = (): InboxCounts | null => {
-    if (channels().length === 0) return counts();
+    if (effectiveChannels().length === 0) return counts();
     const f = filteredCounts();
     return f !== null && f.forKey === channelsKey() ? f.counts : null;
   };
@@ -500,7 +500,7 @@ export function ConversationScreen() {
     async (cursor) => {
       await startCore();
       await loadInboxChannels();
-      const page = (await Conversations.inboxPage(inboxQuery(tab(), channels(), search()), cursor, 50)) as Page<InboxItem>;
+      const page = (await Conversations.inboxPage(inboxQuery(tab(), effectiveChannels(), search()), cursor, 50)) as Page<InboxItem>;
       if (Array.isArray(page.items)) {
         page.items = guardUnread(page.items);
         if (cursor === null) reconcileAfterInboxPage(page.items);
@@ -1161,6 +1161,16 @@ export function ConversationScreen() {
     visibleChannels([...channels(), ...rowChannels(), ...counts().present])
       .filter((c): c is { id: FilterableChannelId; label: string } => c.id !== "all"),
   );
+  /**
+   * RS #517 N3: the platforms the inbox is really narrowed to. Ticking every platform ("Chọn tất cả") is no filter: this is
+   * empty then, so the list, the counts, the chip and the "filtered" empty state all read as unfiltered (the checkboxes
+   * keep the raw `channels()`).
+   */
+  const effectiveChannels = computed((): readonly FilterableChannelId[] => {
+    const raw = channels();
+    const chips = channelChips();
+    return raw.length > 0 && chips.length > 0 && chips.every((c) => raw.includes(c.id)) ? [] : raw;
+  });
   /** A channel with no account set up and no conversation stays listed but dimmed (capability, RS #488). */
   const channelEnabled = (id: FilterableChannelId): boolean => {
     if (channels().includes(id) || configured().has(id) || counts().present.includes(id)) return true;
@@ -1179,7 +1189,7 @@ export function ConversationScreen() {
     try {
       await startCore();
       await loadInboxChannels();
-      const only = [...channels()];
+      const only = [...effectiveChannels()];
       const [next, narrowed, direct, facebook, smtp] = await Promise.all([
         // The open conversation held read counts as read here too (the same `guardUnread` rule as the list): no +1 flash.
         Conversations.inboxCounts(heldReadKey()) as Promise<InboxCounts>,
@@ -1199,8 +1209,15 @@ export function ConversationScreen() {
     }
   };
   // RS #510: a new platform choice recounts at once (the tab badges must not wait for the debounce).
+  // RS #517 N2: not at mount: the debounced effect below already counts once when the inbox loads (two reads at start).
+  // The effect also reruns when what feeds `effectiveChannels` changes without the platforms changing (the saved choice
+  // landing as an equal list, the counts that feed `channelChips`): only a changed key recounts, and never at mount.
+  let countsKey: string | null = null;
   effect(() => {
-    channelsKey();
+    const key = channelsKey();
+    const before = countsKey;
+    countsKey = key;
+    if (before === null || before === key) return;
     void refreshCounts();
   });
   effect(() => {
@@ -2146,6 +2163,7 @@ export function ConversationScreen() {
             </View>
             <InboxChannelFilter
               channels={channels}
+              effective={effectiveChannels}
               options={channelChips}
               unread={channelUnread}
               enabled={channelEnabled}
@@ -2164,7 +2182,7 @@ export function ConversationScreen() {
             moreOpen={tabMoreOpen}
             onMoreOpen={(o) => { if (o) channelMenuOpen.set(false); tabMoreOpen.set(o); }}
           />
-          <InboxChannelChip channels={channels} options={channelChips} onClear={clearChannelFilters} />
+          <InboxChannelChip channels={effectiveChannels} options={channelChips} onClear={clearChannelFilters} />
           <If when={selectMode()}>
             <View testID="inbox-batch-bar" class="gap-2 rounded-[8px] bg-ink/4 px-3 py-2">
               <View class="flex-row items-center justify-between gap-2">
@@ -2195,8 +2213,8 @@ export function ConversationScreen() {
         <If when={!inbox.ready() && inboxFailed()}>
           <ErrorState message="Chưa tải được hộp thư. Kiểm tra kết nối rồi thử lại." onRetry={() => { inboxFailed.set(false); void inbox.reload(); }} />
         </If>
-        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), channels(), search())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
-        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channels(), search())}>
+        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), effectiveChannels(), search())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
+        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), effectiveChannels(), search())}>
           <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
         </If>
         <If when={stripShown()}>

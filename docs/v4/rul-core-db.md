@@ -497,7 +497,7 @@ about 25 KB.
 
 | Op | Request | Reply |
 |----|---------|-------|
-| `conversations.inboxCounts` (read) | `h`, optional `readKey` (text): the key of the open conversation the screen holds read | `{"ok":{"unread":N,"waiting":N,"byChannel":{"zalo":N,...},"present":["email","zalo",...]}}` (a few hundred bytes; `-102` never) |
+| `conversations.inboxCounts` (read) | `h`, optional `readKey` (text): the key of the open conversation the screen holds read; optional `channels` (RS #517, below) | `{"ok":{"unread":N,"waiting":N,"byChannel":{"zalo":N,...},"present":["email","zalo",...]}}` (a few hundred bytes; `-102` never) |
 
 * `unread`: rows with `unreadCount > 0`. `waiting`: rows waiting for our reply: `unreadCount > 0`, or `replyTargets[0].lastInboundAt`
   is not empty and (`lastMessageAt` is empty or `lastInboundAt >= lastMessageAt`), as `isWaitingReply` in `inboxPage.ts`.
@@ -546,13 +546,38 @@ about 25 KB.
   SQL (`!=`, correlated `MAX`) on adversarial data (stale unread before the last outbound, statuses `READ`, `Read`, `''`,
   `'read '`, a conversation shared by two identities, manual unread 0/1/2/-1, epoch and empty stamps).
 
+* **`channels` (RS #517, follow-up of #510 / PR #514 N1):** optional array of `zalo|whatsapp|messenger|email|telegram`
+  (`null`, absent and `[]` mean "not given"; a non-array, a non-string or any other name is `-100`; duplicates are fine).
+  With at least one platform the worker counts, in SQL, only the rows that hold a badge for ANY of them (same rule as the
+  host's `inboxCounts(rows, readKey, channels)`: `unread`, `waiting`, `byChannel` and `present` are over the kept rows; an
+  unknown account channel counts as `zalo`; a row with no account has no badge) and has **no 1,500-row ceiling** (the
+  `LIMIT 500` per arm and the ranking are gone from that SQL: ids are `SELECT DISTINCT`). The reply then carries
+  `"filtered":1`, so a host talking to an older binary (which ignores `channels` and answers the unfiltered numbers) can tell
+  and falls back to the slices. WITHOUT platforms the call, its SQL and its answer are byte-identical to before (the old
+  `Call 41(746396, 2446)` + `Call 41(816755, 4237)`; fuzz: 12 DBs, 324 counts, 12 first pages, master binary vs this one, 0 differences).
+  **Offsets (appended at the END of the seg, 820992 -> 823153 bytes; no old offset moved):**
+  `H2` (L/U/G CTEs, no ranking, no limit) `(820992, 676)`, `P2` (old `RC` renamed `RC0` + `CH`, the platform of each
+  conversation as a `sel` flag from binds `?4..?8` + the new `RC` keeping the rids with `MAX(sel)=1`) `(821668, 1113)`,
+  the old remainder `(817326, 3317)` (from `, MO AS MATERIALIZED`, shared), `F2` (final `SELECT`, adds `'filtered', 1`)
+  `(822781, 364)`, `"telegram"` `(823145, 8)`. The filtered SQL is `Call 41` of `H2`, `P2`, `(817326, 3317)`, `F2`; binds:
+  `?3` readKey (as before), `?4` zalo (also the unknown channel), `?5` whatsapp, `?6` messenger, `?7` email, `?8` telegram
+  (int 0/1). `region_decl` count of `rsale_worker` is unchanged.
+  Cost (this machine, P99 of 30 calls): 1,500 rows `(500+500+500)`: unfiltered 25.3 ms (master 24.6), 2 platforms 17.7 ms;
+  6,000 rows (7,996 conversations): unfiltered 44.1 ms (master 43.1), 2 platforms 67.3 ms, 5 platforms 86.5 ms.
+  Tests: `rul-core/worker/tests/inbox_counts_channels_rs517.test.ts` (all 31 subsets x with/without `readKey` against the
+  host twin, a two-shard DB over every cap, the contract above, P50/P99). The master-vs-PR fuzz is the on-demand
+  script `scripts/v4/fuzz-inbox-counts-vs-master.ts` (needs `RUSTSALE_BASE_WORKER_BIN` + `RUSTSALE_WORKER_BIN`; kept out of
+  `rul-core/worker/tests/` because the CI gate there fails on any skipped test).
+
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of
 `inboxPage` (they need the whole list). A `-104` (a binary without the op) is remembered for `UNSUPPORTED_OP_RETRY_MS` (30 s), then the
 op is asked again, so a worker upgraded in place is used without restarting the app (RS #506 N3); until then the slices are read; a `-102` falls back for that call only; any other error reaches the screen.
-`Conversations.inboxCounts` works the same way with `conversations.inboxCounts`: one call; on `-104` (remembered) or `-102`
-the host reads the slices and counts with `inboxCounts(rows, readKey)`, which gives the same numbers. A reply of the wrong
+`Conversations.inboxCounts` works the same way with `conversations.inboxCounts`: one call (RS #517: also with platforms, which
+go in `channels`); on `-104` (remembered), `-102`, or a platform-filtered reply without `filtered: 1` (a binary from before
+#517) the host reads the slices and counts with `inboxCounts(rows, readKey, channels)`, which gives the same numbers
+(the slices hold at most 1,500 rows; the worker's filtered count has no such ceiling). A reply of the wrong
 shape reaches the screen as an error. The fallback also fills the row and channel caches (`rememberInboxRows`); the fast
 path does not, because no row is read (`inboxTop` and the page reads fill them).
 

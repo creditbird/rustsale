@@ -120,8 +120,13 @@ export interface ChannelOption {
 }
 
 export interface InboxChannelFilterProps {
-  /** The platforms the inbox is narrowed to (empty = every platform). */
+  /** The platforms ticked in the menu (the raw choice; every platform may be ticked). */
   channels: () => readonly FilterableChannelId[];
+  /**
+   * RS #517 N3: the platforms the inbox is really narrowed to: empty when the ticks cover every listed platform ("Chọn
+   * tất cả" = no filter). The button, its dot/badge and the chip follow this; the ticks follow `channels`. Omitted: the same as `channels`.
+   */
+  effective?: () => readonly FilterableChannelId[];
   options: () => ChannelOption[];
   /** Conversations with unread messages per channel id (`channelUnreadCounts`), never narrowed by the filter itself. */
   unread: () => Record<string, number>;
@@ -139,8 +144,8 @@ export interface InboxChannelFilterProps {
 const channelIcon = (id: FilterableChannelId) => channelSpec(id).icon;
 
 /** The names of the chosen platforms, in the order of the list ("Zalo, WhatsApp"). */
-const chosenLabel = (props: Pick<InboxChannelFilterProps, "channels" | "options">): string =>
-  props.options().filter((o) => props.channels().includes(o.id)).map((o) => o.label).join(", ");
+const chosenLabel = (props: Pick<InboxChannelFilterProps, "channels" | "options">, chosen: () => readonly FilterableChannelId[] = props.channels): string =>
+  props.options().filter((o) => chosen().includes(o.id)).map((o) => o.label).join(", ");
 
 /**
  * RS #510: the "Nền tảng" button (right of the search box) and its popover: one checkbox row per platform (icon, name,
@@ -149,10 +154,14 @@ const chosenLabel = (props: Pick<InboxChannelFilterProps, "channels" | "options"
  * or the filter glyph + the number of platforms (two or more). Rows are a plain `Each` over a short list: no per-row signal.
  */
 export function InboxChannelFilter(props: InboxChannelFilterProps) {
-  const count = () => props.channels().length;
+  // The button speaks for the real filter (`effective`); the ticks and the two menu buttons for the raw choice.
+  const eff = () => (props.effective ? props.effective() : props.channels());
+  const count = () => eff().length;
   const active = () => count() > 0;
-  const single = () => (count() === 1 ? props.channels()[0] : null);
-  const label = () => (active() ? `Nền tảng: ${chosenLabel(props)}` : "Lọc theo nền tảng");
+  const single = () => (count() === 1 ? eff()[0] : null);
+  const ticked = () => props.channels().length;
+  const chosen = () => chosenLabel(props, eff);
+  const label = () => (active() ? `Nền tảng: ${chosen()}` : "Lọc theo nền tảng");
   return (
     <Popover
       open={props.open()}
@@ -174,7 +183,7 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
           hasPopup
           expanded={props.open()}
           accessibilityLabel={label()}
-          tooltip={<Tooltip testID="inbox-channel-filter-tooltip" text={active() ? `Nền tảng: ${chosenLabel(props)}` : "Nền tảng"} placement="bottom" delay={250} />}
+          tooltip={<Tooltip testID="inbox-channel-filter-tooltip" text={active() ? `Nền tảng: ${chosen()}` : "Nền tảng"} placement="bottom" delay={250} />}
           class={`relative h-8 w-8 shrink-0 items-center justify-center rounded-[8px] cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
         >
           <Icon testID="inbox-channel-filter-icon" name={single() !== null ? channelIcon(single() as FilterableChannelId) : "list-filter"} size={16} class={active() ? "tint-ink" : "tint-ink-secondary"} />
@@ -217,7 +226,7 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
           <Base
             testID="inbox-channel-select-all"
             accessibilityLabel="Chọn tất cả nền tảng"
-            disabled={count() === props.options().length}
+            disabled={ticked() === props.options().length}
             onPress={() => props.onSelectAll()}
             class={`h-7 flex-1 items-center justify-center rounded-[6px] cursor-pointer hover:bg-menu-hover active:bg-menu-active disabled:cursor-default disabled:opacity-40 ${FOCUS}`}
           >
@@ -226,7 +235,7 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
           <Base
             testID="inbox-channel-clear"
             accessibilityLabel="Bỏ chọn nền tảng"
-            disabled={!active()}
+            disabled={ticked() === 0}
             onPress={() => props.onClear()}
             class={`h-7 flex-1 items-center justify-center rounded-[6px] cursor-pointer hover:bg-menu-hover active:bg-menu-active disabled:cursor-default disabled:opacity-40 ${FOCUS}`}
           >

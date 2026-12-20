@@ -13,6 +13,8 @@ import {
   Zalo,
 } from "../stores/coreBridge";
 import { CoreError } from "../stores/coreError";
+import { parseChannelSelection } from "../stores/inboxFilter";
+import { inboxCounts, type InboxRow } from "../stores/inboxPage";
 import { backendFor, resetRoute, routed, setRouteAllForTests } from "../stores/coreRoute";
 import { mapEngineError } from "../stores/engineBridge";
 import { useEngineCaller } from "../stores/engineOps";
@@ -101,6 +103,8 @@ export interface Area5Rig {
     connectionState: string;
   }>;
   inboxRows: Array<Record<string, unknown>>;
+  /** RS #517: answer `conversations.inboxCounts` like the worker does (`channels` filtered, `filtered: 1`); off = `-104`, the older binary. */
+  inboxCountsOp: boolean;
   /** RS #488: `templates.smtpAccounts` / `facebook.accounts` answers (configured-but-not-connected channels). */
   smtpAccounts: Array<Record<string, unknown>>;
   facebookAccounts: Array<Record<string, unknown>>;
@@ -184,6 +188,7 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
       },
     ],
     inboxRows: [],
+    inboxCountsOp: false,
     smtpAccounts: [],
     facebookAccounts: [],
     timelinesByConv: {},
@@ -316,6 +321,12 @@ export async function handleWorkerOp(rig: Area5Rig, op: string, args: Record<str
       const lim = typeof args.limit === "number" && args.limit > 0 ? args.limit : 40;
       const sorted = [...rig.inboxRows];
       return { items: sorted.slice(0, lim), total: sorted.length };
+    }
+    case "conversations.inboxCounts": {
+      if (!rig.inboxCountsOp) throw new RpcThrow(-104, "unsupported op", true);
+      const only = parseChannelSelection(args.channels);
+      const out = inboxCounts(rig.inboxRows as unknown as InboxRow[], typeof args.readKey === "string" ? args.readKey : null, only);
+      return only.length > 0 ? { ...out, filtered: 1 } : out;
     }
     case "conversations.inboxPage": {
       const offset = typeof args.offset === "number" ? args.offset : 0;

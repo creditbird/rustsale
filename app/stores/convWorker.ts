@@ -240,12 +240,18 @@ export function convHandlers(
   /**
    * RS #492: the tab and channel counts in ONE worker call; `null` means "count from the slices" (`-104`, remembered for
    * `UNSUPPORTED_OP_RETRY_MS` and then asked again, or `-102`).
+   * RS #517: `only` (the platforms the inbox is narrowed to) goes to the worker, which counts the rows holding a badge for
+   * one of them in SQL with no 1,500-row ceiling. A binary without #517 ignores `channels` and answers the unfiltered
+   * numbers; it does not say `filtered: 1`, so a filtered request without that mark is treated as unsupported (`null`).
    */
-  const readCounts = async (readKey: string | null): Promise<InboxCounts | null> => {
+  const readCounts = async (readKey: string | null, only: readonly string[]): Promise<InboxCounts | null> => {
     if (isUnsupported("conversations.inboxCounts")) return null;
     let reply: unknown;
     try {
-      reply = await call("conversations.inboxCounts", readKey === null ? undefined : { readKey });
+      const args: Record<string, unknown> = {};
+      if (readKey !== null) args.readKey = readKey;
+      if (only.length > 0) args.channels = [...only];
+      reply = await call("conversations.inboxCounts", only.length === 0 && readKey === null ? undefined : args);
     } catch (e) {
       if (unsupportedOp(e)) markUnsupported("conversations.inboxCounts");
       if (unsupportedOp(e) || replyTooLarge(e)) return null;
@@ -257,6 +263,7 @@ export function convHandlers(
     if (!okCount(o.unread) || !okCount(o.waiting) || !Array.isArray(o.present) || !o.present.every((c) => typeof c === "string") || !Object.values(by).every(okCount)) {
       throw new Error("conversations.inboxCounts: expected {unread, waiting, byChannel: {channel: count}, present: [channel]}");
     }
+    if (only.length > 0 && o.filtered !== 1) return null;
     return { unread: o.unread, waiting: o.waiting, byChannel: by as Record<string, number>, present: o.present as string[] };
   };
   return {
@@ -367,15 +374,15 @@ export function convHandlers(
     // `-102`; both fall back to the slices and the host-side count, which gives the same numbers.
     // The optional argument is the key of the open conversation the screen holds read (`guardUnread`, QA note N-a): it counts as read.
     // RS #510: an optional second argument, the platforms the inbox is narrowed to (`channels`), counts only the rows
-    // that hold a badge for one of them, so the tab badges equal the size of the filtered list. The worker's SQL count
-    // knows no such filter, so a platform-filtered count reads the slices (the same read the filtered `inboxPage` does).
+    // that hold a badge for one of them, so the tab badges equal the size of the filtered list.
+    // RS #517: the worker takes the platforms too (`channels`), so a platform-filtered count is also one SQL call with no
+    // 1,500-row ceiling. A binary from before #517 (no `filtered: 1` in the reply), `-104` and `-102` fall back to the
+    // slices and the host-side count (at most 1,500 rows), which give the same numbers under the cap.
     "Conversations.inboxCounts": async ([held, channels]) => {
       const readKey = typeof held === "string" && held !== "" ? held : null;
       const only = parseChannelSelection(channels);
-      if (only.length === 0) {
-        const fast = await readCounts(readKey);
-        if (fast !== null) return fast;
-      }
+      const fast = await readCounts(readKey, only);
+      if (fast !== null) return fast;
       const rows = await readInbox();
       rememberInboxRows(rows);
       rememberInboxChannels(rows);
