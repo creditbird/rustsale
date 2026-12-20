@@ -175,11 +175,14 @@ test("#510 the choice is saved in Storage as a JSON array and read back after a 
 
 const exact = (app: App, text: string) => app.texts().includes(text);
 
-async function open(): Promise<App> {
+let lastRig: ReturnType<typeof createArea5Rig> | null = null;
+async function open(withCountsOp = false): Promise<App> {
   resetInboxChannelsForTests();
   await Storage.removeItem(KEY_INBOX_CHANNELS);
   const rig = createArea5Rig(`/tmp/rs-510-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
   rig.inboxRows = fixture() as unknown as typeof rig.inboxRows;
+  rig.inboxCountsOp = withCountsOp;
+  lastRig = rig;
   const app = await openMolArea5(rig);
   await app.setViewport(1280, 800);
   await app.waitFor("id:inbox-list", { timeout: 8000 });
@@ -232,14 +235,18 @@ test("#510 1, 2, 3 and 4 platforms × 4 tabs on the screen: the list, the captio
   }
 });
 
-test("#510 Chọn tất cả ticks every platform, Bỏ chọn and the chip's x both go back to every platform", async () => {
+test("#510 / #517 N3 Chọn tất cả ticks every platform but is NOT a filter (no badge, no chip, every row); Bỏ chọn and the chip's x go back to every platform", async () => {
   const app = await open();
   const total = fixture().length;
   await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-select-all");
-  await app.waitUntil(() => app.shows("id:inbox-channel-filter-badge"), { timeout: 4000 });
-  expect(app.shows("id:inbox-channel-zalo-tick")).toBe(true);
-  expect(app.shows("id:inbox-channel-telegram-tick")).toBe(true);
+  await app.waitUntil(() => app.shows("id:inbox-channel-zalo-tick") && app.shows("id:inbox-channel-telegram-tick"), { timeout: 4000 });
+  // every platform ticked = no filter: the button wears no badge/dot, there is no chip, the list holds every row
+  expect(app.shows("id:inbox-channel-filter-badge")).toBe(false);
+  expect(app.shows("id:inbox-channel-filter-dot")).toBe(false);
+  expect(app.shows("id:inbox-channel-chip")).toBe(false);
+  expect(exact(app, `${total} hội thoại`)).toBe(true);
+  expect(app.accessibility("id:inbox-channel-select-all")?.disabled).toBe(true);
   await app.press("id:inbox-channel-clear");
   await app.waitUntil(() => !app.shows("id:inbox-channel-chip") && exact(app, `${total} hội thoại`), { timeout: 4000 });
   expect(app.shows("id:inbox-channel-zalo-tick")).toBe(false);
@@ -251,6 +258,26 @@ test("#510 Chọn tất cả ticks every platform, Bỏ chọn and the chip's x 
   await app.waitUntil(() => exact(app, `${total} hội thoại`) && !app.shows("id:inbox-channel-chip"), { timeout: 4000 });
   expect(app.shows("id:inbox-channel-filter-badge")).toBe(false);
   expect(app.shows("id:inbox-channel-filter-dot")).toBe(false);
+});
+
+test("#517 N2 opening the screen does not count at mount (only the debounced count after the inbox loads); a platform choice recounts with `channels`", async () => {
+  const app = await open(true);
+  const calls = () => (lastRig?.workerCalls ?? []).filter((c) => c.op === "conversations.inboxCounts");
+  // `open()` returns as soon as the list shows: the old mount-time recount had already asked by then, the debounce (400 ms) has not
+  expect(calls()).toHaveLength(0);
+  await app.waitUntil(() => calls().length >= 1, { timeout: 4000 });
+  expect(calls()[0]?.args.channels).toBeUndefined();
+  await app.wait(900);
+  // the open conversation marks itself read (a real inbox change) and recounts once more: never more than one count per change
+  expect(calls().length).toBeLessThanOrEqual(2);
+  expect(calls().every((c) => c.args.channels === undefined)).toBe(true);
+  await choose(app, ["zalo", "whatsapp"]);
+  await app.waitUntil(() => calls().some((c) => Array.isArray(c.args.channels)), { timeout: 4000 });
+  const unread = expected(fixture(), "unread", ["zalo", "whatsapp"]);
+  await app.waitUntil(() => app.accessibility("id:inbox-tab-count-unread")?.name === String(unread), { timeout: 4000 });
+  // each tick recounts (zalo, then zalo + whatsapp): the last asked set is the final choice, in registry order
+  const filtered = calls().filter((c) => Array.isArray(c.args.channels));
+  expect(filtered.at(-1)?.args.channels).toEqual(["zalo", "whatsapp"]);
 });
 
 test("#510 the popover stays open while ticking and Esc closes it; the sidebar unread badge never narrows", async () => {
