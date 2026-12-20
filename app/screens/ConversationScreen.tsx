@@ -477,6 +477,11 @@ export function ConversationScreen() {
     return { ...r, unreadCount: 0, channels: r.channels?.map((b) => (b.unreadCount === 0 ? b : { ...b, unreadCount: 0 })) };
   };
   const guardUnread = (rows: InboxItem[]): InboxItem[] => rows.map((r) => (holdsRead(r.key) ? withoutUnread(r) : r));
+  /** The key `Conversations.inboxCounts` must count as read: the open conversation `guardUnread` holds read, else null (RS #492, N-a). */
+  const heldReadKey = (): string | null => {
+    const cur = current();
+    return cur && holdsRead(cur.key) ? cur.key : null;
+  };
 
   const inbox = pager<InboxItem>(
     async (cursor) => {
@@ -1157,7 +1162,8 @@ export function ConversationScreen() {
     try {
       await startCore();
       const [next, direct, facebook, smtp] = await Promise.all([
-        Conversations.inboxCounts() as Promise<InboxCounts>,
+        // The open conversation held read counts as read here too (the same `guardUnread` rule as the list): no +1 flash.
+        Conversations.inboxCounts(heldReadKey()) as Promise<InboxCounts>,
         (Conversations.directChatAccounts() as Promise<DirectChatAccount[]>).catch(() => [] as DirectChatAccount[]),
         (Facebook.accounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
         (Templates.smtpAccounts() as Promise<unknown[]>).catch(() => [] as unknown[]),

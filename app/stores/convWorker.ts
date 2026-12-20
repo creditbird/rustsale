@@ -28,6 +28,7 @@ import {
   rememberInboxChannels,
   rememberTimelineMessages,
 } from "./engineBridge";
+import type { InboxCounts } from "./inboxFilter";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxCounts, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 import { rememberInboxRows, setActiveConversationId } from "./shellSettings";
 
@@ -223,6 +224,26 @@ export function convHandlers(
     rememberInboxChannels(o.items as InboxRow[]);
     return firstInboxPage(o.items as InboxRow[], o.total, q, limit);
   };
+  /** RS #492: the tab and channel counts in ONE worker call; `null` means "count from the slices" (`-104` or `-102`). */
+  let countsUnsupported = false;
+  const readCounts = async (readKey: string | null): Promise<InboxCounts | null> => {
+    if (countsUnsupported) return null;
+    let reply: unknown;
+    try {
+      reply = await call("conversations.inboxCounts", readKey === null ? undefined : { readKey });
+    } catch (e) {
+      if (unsupportedOp(e)) countsUnsupported = true;
+      if (unsupportedOp(e) || replyTooLarge(e)) return null;
+      throw e;
+    }
+    const o = asObject(reply);
+    const by = asObject(o.byChannel);
+    const okCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+    if (!okCount(o.unread) || !okCount(o.waiting) || !Array.isArray(o.present) || !o.present.every((c) => typeof c === "string") || !Object.values(by).every(okCount)) {
+      throw new Error("conversations.inboxCounts: expected {unread, waiting, byChannel: {channel: count}, present: [channel]}");
+    }
+    return { unread: o.unread, waiting: o.waiting, byChannel: by as Record<string, number>, present: o.present as string[] };
+  };
   return {
     "ConversationActions.linkIdentity": async ([req]) => {
       const { identityId, leadId } = asObject(req);
@@ -326,11 +347,18 @@ export function convHandlers(
 
     // RS #488 N3: exact tab / channel counts over the whole inbox (at most 1,500 rows), ONE read for the three numbers
     // the screen shows (unread, waiting, unread per channel), instead of one filtered `inboxPage` per number.
-    "Conversations.inboxCounts": async () => {
+    // RS #492: the worker counts in SQL (`conversations.inboxCounts`, a few hundred bytes, no row crosses the pipe, no
+    // 1,500-row ceiling in the host). An older binary answers `-104` (remembered, asked once) and a reply over the cap
+    // `-102`; both fall back to the slices and the host-side count, which gives the same numbers.
+    // The optional argument is the key of the open conversation the screen holds read (`guardUnread`, QA note N-a): it counts as read.
+    "Conversations.inboxCounts": async ([held]) => {
+      const readKey = typeof held === "string" && held !== "" ? held : null;
+      const fast = await readCounts(readKey);
+      if (fast !== null) return fast;
       const rows = await readInbox();
       rememberInboxRows(rows);
       rememberInboxChannels(rows);
-      return inboxCounts(rows);
+      return inboxCounts(rows, readKey);
     },
 
     // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).

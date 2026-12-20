@@ -312,25 +312,30 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
 }
 
 /**
- * RS #488 N3: the tab and channel counts over EVERY inbox row, one pass (the SQL equivalent is
- * `COUNT(*) … GROUP BY channel` over `list_inbox`). A conversation counts once for each channel that holds unread
- * messages (falls back to its reply targets when a row lists no channel summary); `present` lists every channel with a
- * conversation, read or not.
+ * RS #488 N3 / RS #492: the tab and channel counts over EVERY inbox row, one pass (the worker op
+ * `conversations.inboxCounts` does the same in SQL, `COUNT(*) … GROUP BY channel`; this is its host-side twin and the
+ * fallback for a binary that answers `-104`).
+ *
+ * `byChannel[X]` is the size of the filter "Chưa đọc + kênh X": rows with unread messages that hold a badge for channel
+ * X (a conversation on two channels counts once on each). `present` lists every channel with a conversation, read or not.
+ * `readKey` is the open conversation the user holds read (the screen's `guardUnread`): that row counts as having no
+ * unread message, so the badge does not come back for the 400 ms before its `markRead` lands (RS #492, QA note N-a).
  */
-export function inboxCounts(rows: readonly InboxRow[]): InboxCounts {
+export function inboxCounts(rows: readonly InboxRow[], readKey?: string | null): InboxCounts {
   const out: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
   const present = new Set<string>();
-  for (const r of rows) {
+  for (const row of rows) {
+    const r = row.key === readKey && row.unreadCount !== 0 ? { ...row, unreadCount: 0 } : row;
     if (r.unreadCount > 0) out.unread += 1;
     if (isWaitingReply(r)) out.waiting += 1;
     const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as { channel?: unknown }[]) : [];
     const unreadKeys = new Set<string>();
     for (const b of r.channels ?? []) {
-      present.add(normalizeChannel(b.channel));
-      if (typeof b.unreadCount === "number" && b.unreadCount > 0) unreadKeys.add(normalizeChannel(b.channel));
+      const ch = normalizeChannel(b.channel);
+      present.add(ch);
+      if (r.unreadCount > 0) unreadKeys.add(ch);
     }
     for (const t of targets) if (typeof t.channel === "string") present.add(normalizeChannel(t.channel));
-    if (unreadKeys.size === 0 && r.unreadCount > 0) for (const t of targets) if (typeof t.channel === "string") unreadKeys.add(normalizeChannel(t.channel));
     for (const k of unreadKeys) out.byChannel[k] = (out.byChannel[k] ?? 0) + 1;
   }
   out.present = [...present].sort();
