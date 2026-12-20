@@ -96,6 +96,10 @@ data DL_E_HB str "hb";
 data DL_E_START str "log_start";
 data DL_E_GSL str "gs_list";
 data DL_E_REV str "wa_rev";
+data DL_E_ASK str "as_keys";
+data DL_K_CONF str " conflict=";
+data DL_K_BAD str " bad=";
+data DL_V_ASREJ str "Bỏ khoá đồng bộ app-state WhatsApp không đến từ thiết bị của chính tài khoản (RS #479)";
 data DL_E_GSE str "gs_err";
 data DL_K_GSC str " code=GS-E";
 data DL_K_FULL str " full=";
@@ -390,6 +394,17 @@ func dl_gs_list(n, full) {
   p = dl_n(p, DL_K_OK.off, DL_K_OK.len, 1);
   p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
   p = dl_n(p, DL_K_FULL.off, DL_K_FULL.len, full);
+  return dl_emit(p);
+}
+// RS #479: app-state sync key share. n = keys in the share (-1 = rejected: not an own device), ok = keys stored, conflict = id already stored
+// with other bytes (kept), bad = malformed keys dropped. Counts only: key ids and key bytes are never logged.
+func dl_as_keys(n, ok, conf, bad) {
+  let p = dl_beg(DL_E_ASK.off, DL_E_ASK.len);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, ok);
+  p = dl_n(p, DL_K_CONF.off, DL_K_CONF.len, conf);
+  p = dl_n(p, DL_K_BAD.off, DL_K_BAD.len, bad);
+  if (n < 0) { p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len); p = ap_cd(p, DL_V_ASREJ.off, DL_V_ASREJ.len); }
   return dl_emit(p);
 }
 // RS #481: client revision lookup. ok=1 n=<revision> | ok=0 n=<-error code>

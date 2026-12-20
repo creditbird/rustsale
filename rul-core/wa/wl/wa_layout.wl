@@ -347,3 +347,25 @@ const RX_PW3     = 0x007E2F00;   // 16 B protobuf writer ctx (reactionMessage bo
 const L_DLG      = 0x004A2000;   // 4 KiB: one diagnostic-log line under construction
 const L_DLP      = 0x004A3000;   // 4 KiB: <data>/logs/wa-worker.log (NUL-terminated); the rotated name ".1" sits at +2048
 const L_DLS      = 0x004A4000;   // 256 B: diagnostic-log state words (see wa_dlog.wl)
+
+// ---- RS #479: WhatsApp app-state sync (wa_astate.wl); 0x007EC000..0x007EFFFF (free window between HS_RSP and HS_INL) ----
+const AS_OWN     = 0x007EC000;   // 1 while the stanza being decoded comes from an own device (set by node_message, cleared after the decrypt loop)
+const AS_NKEY    = 0x007EC008;   // keys stored over the lifetime of the process (diagnostic)
+const AS_NREJ    = 0x007EC010;   // key shares rejected (not from an own device)
+const AS_NBAD    = 0x007EC018;   // keys of a share dropped as malformed (diagnostic)
+const AS_KBP     = 0x007EC020;   // context: address of the 160 B mutation-key block in use (0 = AS_KEYS)
+const AS_SCP     = 0x007EC028;   // context: scratch span sp_mk(off, cap) in use (0 = AS_SCR / AS_SCR_CAP)
+const AS_CUR0    = 0x007EC040;   // 3 x 64 B protobuf cursors
+const AS_CUR1    = 0x007EC080;
+const AS_CUR2    = 0x007EC0C0;
+const AS_KEYS    = 0x007EC100;   // 160 B expanded mutation keys (kb) of the current operation
+const AS_LTHB    = 0x007EC200;   // 128 B expanded LTHash item
+const AS_INFO    = 0x007EC300;   // 32 B hkdf info copy
+const AS_KCMP    = 0x007EC340;   // 32 B stored key data read back for the "already known" comparison
+const AS_KTAB    = 0x007EC400;   // parsed key table: AS_KMAX entries of AS_KESZ bytes: +0 id len, +8 data len, +16 id[<=32], +64 data[32]
+const AS_KMAX    = 32;           // keys taken from one share (the phone sends a handful)
+const AS_KESZ    = 192;
+const AS_KIDMAX  = 32;           // key ids are 6 bytes in practice
+const AS_KDLEN   = 32;           // key data is a 32-byte secret
+const AS_SCR     = 0x007EE000;   // 8 KiB default scratch for the MAC builders
+const AS_SCR_CAP = 0x00002000;

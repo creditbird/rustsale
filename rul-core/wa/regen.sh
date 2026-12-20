@@ -10,3 +10,6 @@ for w in wa_db_bridge wa_domain_ops wa_worker_main; do
   "$bun" tools/wlc.ts "wl/$w.wl" "$w.rul"
   echo "regenerated $w.rul"
 done
+# RS #479: unit harness of wl/wa_astate.wl (tests only, never linked into the worker)
+"$bun" tools/wlc.ts wl/wa_astate_harness.wl tests/wa_astate_harness.rul
+echo "regenerated tests/wa_astate_harness.rul"

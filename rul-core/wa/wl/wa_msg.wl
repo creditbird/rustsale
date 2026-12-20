@@ -519,6 +519,7 @@ func rec_media(t, sp) {
 func rec_proto(ps) {
   let ty = pb_getv(ps, 2, M_CUR);
   if (ty == 5) { hs_stage(ps); return 0; }
+  if (ty == 6) { as_keyshare(ps); return 0; }   // RS #479: APP_STATE_SYNC_KEY_SHARE (own devices only, see AS_OWN)
   if (ty > 0) { return 0; }
   let key = pb_find(ps, 1, M_CUR);
   if (key == 0) { return 0; }
@@ -925,6 +926,10 @@ func node_message(n) {
   if (part >= 0) { st64le(G_GRP, fr); st64le(G_SND, part); st64le(G_ADDR, part); }
   else { st64le(G_GRP, 0); st64le(G_SND, fr); st64le(G_ADDR, fr); }
   if (sess_open() < 0) { dl_skip(DL_W_NOSESS.off, DL_W_NOSESS.len, fo, fl); return 0; }
+  // RS #479: app-state key shares are honoured only when the stanza comes from an own device (peer, or a 1:1 message the phone sent), never from a group
+  let asown = 0;
+  if (peer != 0 || (mine != 0 && isg == 0)) { asown = 1; }
+  st64le(AS_OWN, asown);
   let oks = 0; let encs = 0;
   let cnt = tp_nchild(n);
   let q = tp_child0(n);
@@ -942,6 +947,7 @@ func node_message(n) {
     q = tp_skip(q);
     i += 1;
   }
+  st64le(AS_OWN, 0);
   wa_store::store_close();
   zero(M_PT2, M_PT_CAP);
   if (peer != 0) { st64le(RC_KIND, 0 - 1); }
