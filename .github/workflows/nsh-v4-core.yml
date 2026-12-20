@@ -3,7 +3,7 @@ run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})
 
 # RS-V4 #248 + #190 + #380 + #381 + #385 + #430: active core gate for master and v4/main (100% Rust-free):
 # builds pure-Rul rsale-wa-worker (wa-rl), verifies ldd (0 GUI libs) + engine.info + exit codes,
-# runs rul-core/wa/tests/, verifies rsale_worker.rul + all pure-Rul workers, runs backup_restore +
+# runs rul-core/wa/tests/ and (RS #508) rul-core/worker/tests/ on the built worker, verifies rsale_worker.rul + all pure-Rul workers, runs backup_restore +
 # util/CLI test suites on Ubuntu 24.04 (libsqlite3 3.45.1), checks secret-guard, and enforces 0 tracked
 # *.rs / Cargo.toml / Cargo.lock files repo-wide (zero-new-rust), and (RS #448) forbids canonical `node $` lines
 # in rul-core/**/*.rul outside rul-core/vendor/stdlib/ (compact_rul_format).
@@ -150,6 +150,40 @@ jobs:
             echo "### rul-core/wa/tests"
             echo '```'
             tail -n 30 "$RUNNER_TEMP/wa-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Run rul-core/worker/tests/ on the freshly built worker (RS #508: locks the inboxCounts SQL cut from inboxPage)"
+        run: |
+          set -euo pipefail
+          echo "RUSTSALE_WORKER_BIN=${RUSTSALE_WORKER_BIN}"
+          test -x "${RUSTSALE_WORKER_BIN}"
+          NO_COLOR=1 bun test rul-core/worker/tests/ 2>&1 | tee "$RUNNER_TEMP/worker-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/worker-tests.log"; then
+            echo "::error::One or more rul-core/worker/tests cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          nfiles="$(grep -Eo 'across [0-9]+ files' "$RUNNER_TEMP/worker-tests.log" | tail -n 1 | awk '{print $2}')"
+          if [ -z "$nfiles" ] || [ "$nfiles" -lt 6 ]; then
+            echo "::error::Expected at least 6 worker test files (got '${nfiles:-0}'); a suite was dropped" >&2
+            exit 1
+          fi
+          test -f rul-core/worker/tests/inbox_counts_rs492.test.ts
+          passed="$(grep -Eo '[0-9]+ pass' "$RUNNER_TEMP/worker-tests.log" | tail -n 1 | awk '{print $1}')"
+          failed="$(grep -Eo '[0-9]+ fail' "$RUNNER_TEMP/worker-tests.log" | tail -n 1 | awk '{print $1}')"
+          echo "Verified worker gate: pass=${passed:-0}, fail=${failed:-unknown}"
+          if [ -z "$passed" ] || [ "$passed" -lt 55 ]; then
+            echo "::error::Expected at least 55 passing worker tests (got '${passed:-0}')" >&2
+            exit 1
+          fi
+          if [ -z "$failed" ] || [ "$failed" -ne 0 ]; then
+            echo "::error::Expected 0 failing worker tests (got '${failed:-unknown}')" >&2
+            exit 1
+          fi
+          {
+            echo "### rul-core/worker/tests"
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/worker-tests.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
