@@ -489,7 +489,7 @@ about 25 KB.
   fake 1500-row set.) The host's `inboxCounts()` uses the same rule.
 * `readKey` (QA note N-a): that row counts as having no unread message, as `guardUnread` does for the list, so the badge
   does not come back for the 400 ms before its `markRead` lands. A key that is not in the inbox changes nothing. A
-  `readKey` that is not text answers `-100`.
+  `readKey` that is not text (a number, object, array or bool) answers `-100`; `null`, absent and an empty string all mean "no key".
 * How: ONE statement. It wraps the SQL of `inboxPage` (`json_each((<inboxPage SQL>))`, `?1` = 1500, `?2` = NULL), so the rows
   are the same rows (at most 500 per group, 1500 in all) and the counts cannot drift from the list; SQLite then does
   `COUNT(*) ... GROUP BY channel` over them and answers only the totals. Nothing is capped in the host and nothing crosses
