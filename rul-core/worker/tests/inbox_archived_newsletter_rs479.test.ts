@@ -206,6 +206,7 @@ describe("RS #479 PR B: archived + newsletter in the inbox SQL", () => {
     expect(n.kind).toBe("newsletter");
     expect(n.replyTargets).toEqual([]);
     expect(n.unreadCount).toBe(2);
+    expect(n.conversationId).toBe(ids.n1); // the host reads the timeline of a newsletter by this id (no reply target)
     expect((n.channels as any[]).map((c) => [c.channel, c.unreadCount, c.messageCount])).toEqual([["whatsapp", 2, 2]]);
     expect(byKey(rows, `conversation:${ids.n2}`)).toBeUndefined(); // archived newsletter
     expect(byKey(rows, `conversation:${ids.g1}`).kind).toBe("group"); // a group stays a group

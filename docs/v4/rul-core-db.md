@@ -579,7 +579,9 @@ about 25 KB.
   * **Newsletter:** has no identities / participants (#519), so it goes through the group arm `G` (shares its `LIMIT 500`):
     `kind: 'newsletter'`, `replyTargets: []`, a channel badge and an unread count like a group. It counts in `unread` and
     `byChannel` but NOT in `waiting` (it cannot be replied to); the host twin does the same (`isWaitingReply` is false for
-    `kind === 'newsletter'`; `InboxKind` += `newsletter`).
+    `kind === 'newsletter'`; `InboxKind` += `newsletter`). The open row has no reply target, so `ConversationScreen` reads its timeline (and marks it read) by the row's own
+    `conversationId` (`newsletterConversationId`); the composer stays inert ("chưa có kênh để trả lời"). Fully styled newsletter UI
+    (avatar, `isGroupConversation`, a tab) is the follow-up issue.
   * **Campaign:** `rul-core/campaigns/campaign_sched.rul` accepts `cc.status IN ('active', 'archived')` for the routing
     conversation (seg 8478 -> 9071 bytes; new SQL `(8478, 593)`; the old `(3394, 578)` stays as dead bytes).
   * **Dependency:** the CRM write of A1 (#518: archive / unarchive from the app-state sync) stays disabled until this PR is

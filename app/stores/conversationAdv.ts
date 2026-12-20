@@ -1323,6 +1323,15 @@ export function validateNewLeadForm(name: string): string | null {
   return name.trim() === "" ? "Cần nhập tên khách hàng." : null;
 }
 
+/**
+ * RS #479 PR B: a newsletter row has no reply target (it cannot be answered), so its timeline is read by its own
+ * conversation id. Null for every other row (those read through their reply target / lead / identity as before).
+ */
+export function newsletterConversationId(item: InboxItem | null): number | null {
+  if (!item || item.kind !== "newsletter") return null;
+  return typeof item.conversationId === "number" && item.conversationId > 0 ? item.conversationId : null;
+}
+
 export function itemConversationIds(item: InboxItem): number[] {
   const ids = new Set<number>();
   if (typeof item.conversationId === "number" && item.conversationId > 0) ids.add(item.conversationId);
