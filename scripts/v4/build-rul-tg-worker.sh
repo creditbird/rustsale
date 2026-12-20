@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # RS #499 M4: builds `rsale-tg-worker`, the 100% pure-Rul Telegram worker (0 Rust, 0 .rls, MTProto 2.0 via tg-rl).
-# Zero GTK4/WebKit/X11; links only libc.so.6 for now (sqlite arrives with the inbox/outbox slice).
+# Zero GTK4/WebKit/X11; links libc.so.6 and, via the sqlite_stmt stdlib module, libsqlite3/libz (packages must depend on zlib).
 # Output stays outside the repo.
 #
 #   scripts/v4/build-rul-tg-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/tg-worker)
@@ -27,7 +27,7 @@ esac
 [ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
 [ -n "$stdlib" ] && [ -d "$stdlib" ] || { echo "Rul stdlib dir not found (set RUL_STDLIB_DIR)" >&2; exit 2; }
 
-stdlib_mods=()
+stdlib_mods=("$stdlib/sqlite_stmt.rul")
 
 exe=rsale-tg-worker
 case "$target" in x86_64-windows) exe=rsale-tg-worker.exe ;; esac
@@ -49,6 +49,7 @@ tg_mods=(
   "$tg_dir/vendor/tg_qr.rul"
   "$tg_dir/vendor/tg_login.rul"
   "$tg_dir/tgw_db.rul"
+  "$tg_dir/tgw_mig.rul"
   "$tg_dir/tgw_ops.rul"
   "$tg_dir/tgw_main.rul"
 )

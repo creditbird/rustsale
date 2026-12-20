@@ -8,15 +8,20 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 region mem "tgm.mem" 0 u8 67108864 import;
 region io "tgm.io" 1 u8 67108864 import;
 region aux "tgm.aux" 2 u8 4096 import;
+region sql_h "sqlitx.handles" 3 i64 64 import;
+region sql_s "sqlitx.sql" 4 u8 1048576 import;
+region sql_b "sqlitx.buf" 5 u8 67108864 import;
+region sql_n "sqlitx.null" 6 u8 16 import;
 
 import tg_crypto::init(0);
 import tg_net::net_init(0);
-import tgw_ops::init(0) @mem,io,aux;
-import tgw_ops::handle_line(2) @mem,io,aux;
-import tgw_ops::line_too_long(0) @mem,io,aux;
-import tgw_ops::tick(1) @mem,io,aux;
-import tgw_ops::tg_fd(0) @mem,io,aux;
-import tgw_ops::shutdown(0) @mem,io,aux;
+import tgw_ops::init(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::set_db_len(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::handle_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::line_too_long(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::tick(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::tg_fd(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::shutdown(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
@@ -43,6 +48,7 @@ data F_EQ_SD str "--secrets-dir=";
 data ENV_DD str "RUSTSALE_DATA_DIR";
 data N_LOCK str "/engine.lock";
 data N_SESS str "/telegram-sessions";
+data N_DB str "/rustsale.db";
 data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
 data N_LEGACY str "com.rustsale.crm";
@@ -245,6 +251,7 @@ export func main() {
   join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
   mem[L_DATA_DIR + dd] = 0;
   tgw_ops::init();
+  tgw_ops::set_db_len(join(L_DB_PATH, dd, N_DB.off, N_DB.len));
 
   let fill = 0; let over = 0; let active = 0;
   while (1) {

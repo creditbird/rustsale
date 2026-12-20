@@ -9,6 +9,10 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 region mem "tgm.mem" 0 u8 67108864 import;
 region io "tgm.io" 1 u8 67108864 import;
 region aux "tgm.aux" 2 u8 4096 import;
+region sql_h "sqlitx.handles" 3 i64 64 import;
+region sql_s "sqlitx.sql" 4 u8 1048576 import;
+region sql_b "sqlitx.buf" 5 u8 67108864 import;
+region sql_n "sqlitx.null" 6 u8 16 import;
 
 import tg_net::unix_now(0);
 import tg_net::net_close(0);
@@ -39,6 +43,8 @@ import tg_login::lg_probe(4);
 import tg_login::lg_password(4);
 import tgw_db_bridge::emit_line(2) @mem,io,aux;
 import tgw_db_bridge::fs_unlink(2) @mem,io,aux;
+import tgw_db_bridge::fs_exists(2) @mem,io,aux;
+import tgw_mig::migrate(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
@@ -76,7 +82,17 @@ data S_OP_QR str "conversationNetwork.startTelegramQr";
 data S_OP_PHONE str "conversationNetwork.startTelegramPhone";
 data S_OP_CODE str "conversationNetwork.submitTelegramCode";
 data S_OP_PWD str "conversationNetwork.submitTelegramPassword";
+data S_OP_MIG str "telegram.migrateDb";
 data S_OP_CANCEL str "conversationNetwork.cancelTelegramLogin";
+data R_OK_MIG str ",\"ok\":{\"status\":\"migrated\"}}";
+data R_OK_ALREADY str ",\"ok\":{\"status\":\"already\"}}";
+data R_OK_NODB str ",\"ok\":{\"status\":\"no-db\"}}";
+data T_MG_PATH str "Không xác định được đường dẫn cơ sở dữ liệu RSale; chưa thay đổi gì.";
+data T_MG_SCHEMA str "Cơ sở dữ liệu RSale chưa đúng lược đồ mong đợi; chưa thay đổi gì. Hãy cập nhật RSale rồi thử lại.";
+data T_MG_BACKUP str "Không tạo được bản sao lưu trước khi nâng cấp cơ sở dữ liệu; đã dừng và chưa thay đổi gì.";
+data T_MG_CHECK str "Kiểm tra toàn vẹn sau khi nâng cấp không đạt; đã khôi phục cơ sở dữ liệu từ bản sao lưu.";
+data T_MG_RESTORE str "Nâng cấp lỗi và không khôi phục tự động được. Bản sao lưu *.pre-telegram-*.bak nằm cạnh rustsale.db; hãy liên hệ quản trị viên, đừng chạy tiếp.";
+data T_MG_SQL str "Không nâng cấp được cơ sở dữ liệu RSale (cơ sở dữ liệu bận hoặc bị khóa). Thử lại sau.";
 data K_ID str "id";
 data K_OP str "op";
 data K_ARGS str "args";
@@ -962,6 +978,27 @@ func op_cancel(id_o, id_l, ops, asp) {
   return reply_lit(id_o, id_l, R_OK_NULL.off, R_OK_NULL.len);
 }
 
+const ST_DBLEN = 0x00108108;     // length of the path at L_DB_PATH (0 = none)
+export func set_db_len(n) { st64le(ST_DBLEN, n); return 0; }
+
+// telegram.migrateDb: widen the channel CHECK of 4 tables to accept 'telegram' (once; backup first; see tgw_mig.wl)
+func op_migrate_db(id_o, id_l, ops, asp) {
+  let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
+  let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
+  if (al > 2) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  let dn = ld64le(ST_DBLEN);
+  if (dn <= 0 || tgw_db_bridge::fs_exists(L_DB_PATH, dn) != 1) { return reply_lit(id_o, id_l, R_OK_NODB.off, R_OK_NODB.len); }
+  let rc = tgw_mig::migrate(dn, unix_now());
+  if (rc == 0) { return reply_lit(id_o, id_l, R_OK_MIG.off, R_OK_MIG.len); }
+  if (rc == 1) { return reply_lit(id_o, id_l, R_OK_ALREADY.off, R_OK_ALREADY.len); }
+  if (rc == -91) { return reply_domain(id_o, id_l, T_MG_PATH.off, T_MG_PATH.len); }
+  if (rc == -92) { return reply_domain(id_o, id_l, T_MG_BACKUP.off, T_MG_BACKUP.len); }
+  if (rc == -93) { return reply_domain(id_o, id_l, T_MG_SCHEMA.off, T_MG_SCHEMA.len); }
+  if (rc == -94) { return reply_domain(id_o, id_l, T_MG_CHECK.off, T_MG_CHECK.len); }
+  if (rc == -95) { return reply_domain(id_o, id_l, T_MG_RESTORE.off, T_MG_RESTORE.len); }
+  return reply_domain(id_o, id_l, T_MG_SQL.off, T_MG_SQL.len);
+}
+
 export func handle_line(off, len) {
   if (len > 524288) { return reply_code(0, 0, ERR_INVALID, sp_mk(M_INVALID.off, M_INVALID.len)); }
   let e = off + len;
@@ -997,5 +1034,6 @@ export func handle_line(off, len) {
   if (eq_cd(op_o, op_l, S_OP_CODE.off, S_OP_CODE.len)) { return op_submit_code(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
   if (eq_cd(op_o, op_l, S_OP_PWD.off, S_OP_PWD.len)) { return op_submit_password(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
   if (eq_cd(op_o, op_l, S_OP_CANCEL.off, S_OP_CANCEL.len)) { return op_cancel(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
+  if (eq_cd(op_o, op_l, S_OP_MIG.off, S_OP_MIG.len)) { return op_migrate_db(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
   return reply_code(id_o, id_l, ERR_UNSUPPORTED, sp_mk(M_UNSUPPORTED.off, M_UNSUPPORTED.len));
 }

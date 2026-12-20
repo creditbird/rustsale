@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bun="${BUN:-bun}"
-for w in tgw_db tgw_ops tgw_main; do
+for w in tgw_db tgw_mig tgw_ops tgw_main; do
   [ -f "wl/$w.wl" ] || continue
   "$bun" tools/wlc.ts "wl/$w.wl" "$w.rul"
   echo "regenerated $w.rul"
