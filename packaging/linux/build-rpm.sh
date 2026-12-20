@@ -20,6 +20,10 @@ else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi
 tar --owner=0 --group=0 --numeric-owner -czf "$WORK/rpmbuild/SOURCES/rsale-root.tar.gz" -C "$WORK/root" .
-rpmbuild -bb --define "_topdir $WORK/rpmbuild" --define "pkg_version $VERSION" --define "pkg_release $(pkg_release)" "$HERE/rsale.spec" >/dev/null
+# RS #502: the glibc floor is what the runner really needs (newest GLIBC_ symbol), as the .deb gets from dpkg-shlibdeps.
+GLIBC_MIN="$(min_glibc "$(find_runner "$SRC")")"
+[[ -n "$GLIBC_MIN" ]] || { echo "cannot read the glibc floor of the runner (readelf -V found no GLIBC_ symbol)" >&2; exit 1; }
+rpmbuild -bb --define "_topdir $WORK/rpmbuild" --define "pkg_version $VERSION" --define "pkg_release $(pkg_release)" \
+  --define "glibc_min $GLIBC_MIN" "$HERE/rsale.spec" >/dev/null
 cp "$WORK"/rpmbuild/RPMS/*/*.rpm "$OUT/"
 ls "$OUT"/*.rpm

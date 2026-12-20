@@ -22,6 +22,10 @@ on:
         description: 'Also build the Arch/CachyOS package (.pkg.tar.zst) in an archlinux container'
         type: boolean
         default: true
+      rpm:
+        description: 'Also build the Fedora .rpm from the ubuntu:24.04 .deb tree and install it in clean Fedora containers (RS #502)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -225,6 +229,15 @@ jobs:
                 if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
               fi
             done
+            # RS #502 (N1): every ELF under /opt/rsale, subdirectories included (the loop above only sees /usr/bin)
+            n_elf=0
+            while IFS= read -r -d "" f; do
+              if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d " \n")" = "7f454c46" ]; then
+                n_elf=$((n_elf + 1))
+                if ldd "$f" 2>&1 | grep "not found"; then echo "missing libs in $f"; exit 1; fi
+              fi
+            done < <(find /opt/rsale -type f -print0)
+            echo "ELF files checked under /opt/rsale: $n_elf"; [ "$n_elf" -gt 0 ]
             if ldd /opt/rsale/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             if readelf -d /opt/rsale/RSale | grep -iE "libwebkit|libjavascriptcore"; then echo "runner unexpectedly has eager WebKitGTK DT_NEEDED"; exit 1; fi
             test -x /usr/bin/rsale-rul-worker
@@ -330,6 +343,72 @@ jobs:
         with:
           name: rsale-deb-${{ steps.tag.outputs.tag }}
           path: ${{ runner.temp }}/out/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  rpm:
+    # RS #502 (N2): the .rpm declares the OpenSSL 3 sonames the binaries link. It is built from the /opt/rsale tree of the
+    # ubuntu:24.04 .deb (the same binaries), installed with dnf in CLEAN Fedora containers (no build tools first, so dnf
+    # must resolve the package's own Requires), then every ELF under /opt/rsale is ldd-checked (verify-rpm-install.sh).
+    name: .rpm (Fedora)
+    needs: [plan, deb]
+    if: ${{ inputs.rpm != false && inputs.rpm != 'false' && contains(needs.plan.outputs.matrix, 'ubuntu:24.04') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Built commit must be on a branch of this repo
+        run: |
+          if [ -z "$(git branch -r --contains HEAD)" ] && ! git tag --contains HEAD | grep -q .; then
+            echo "HEAD is not on any branch or tag of this repo; refusing" >&2; exit 1
+          fi
+          git log -1 --format='building %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rsale-deb-ubuntu-24.04
+          path: ${{ runner.temp }}/deb
+      - name: Unpack the .deb (its /opt/rsale is the nsh package dir the .rpm is built from)
+        run: |
+          set -euo pipefail
+          dpkg-deb -x "$RUNNER_TEMP"/deb/*.deb "$RUNNER_TEMP/debroot"
+          test -x "$RUNNER_TEMP/debroot/opt/rsale/RSale"
+          find "$RUNNER_TEMP/debroot/opt/rsale" -type f | wc -l
+      - name: Build the .rpm in a fedora container (rpmbuild)
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out-rpm"
+          docker run --rm -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY \
+            -v "$PWD":/repo:ro -v "$RUNNER_TEMP/debroot/opt/rsale":/src:ro -v "$RUNNER_TEMP/out-rpm":/out \
+            fedora:latest bash -euxc '
+            dnf -y install rpm-build binutils tar gzip findutils >/dev/null
+            cp -a /repo /w && cd /w
+            packaging/linux/build-rpm.sh /src /out
+            rpm -qpR /out/rsale-*.rpm | sort'
+          sha256sum "$RUNNER_TEMP"/out-rpm/*.rpm | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install in clean Fedora containers (dnf), ldd every ELF under /opt/rsale
+        run: |
+          set -euo pipefail
+          for img in fedora:44 fedora:latest; do
+            log="$RUNNER_TEMP/verify-${img//[:\/]/-}.log"
+            echo "::group::$img"
+            docker run --rm -v "$PWD/packaging/linux/verify-rpm-install.sh":/verify-rpm-install.sh:ro \
+              -v "$RUNNER_TEMP/out-rpm":/out:ro "$img" bash -euxc '
+              cat /etc/fedora-release
+              /verify-rpm-install.sh /out/rsale-*.rpm' 2>&1 | tee "$log"
+            echo "::endgroup::"
+            { echo "### $img: dnf install + ldd"; grep -E 'ELF files checked|^rsale-|^(libssl|libcrypto|glibc|gtk4)|libssl\.so\.3 =>' "$log" | tail -8; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rsale-rpm-fedora
+          path: ${{ runner.temp }}/out-rpm/*.rpm
           if-no-files-found: error
           retention-days: 14
 
@@ -455,12 +534,16 @@ jobs:
             pacman -U --noconfirm /tmp/rsale.pkg.tar.zst
             pacman -Qi rsale
             pacman -Q openssl-3
-            miss=0
-            for f in /opt/rsale/*; do
-              [ -f "$f" ] && [ -x "$f" ] && head -c4 "$f" | grep -q ELF || continue
-              if ldd "$f" | grep "not found"; then echo "$f has missing libs"; miss=1; fi
-            done
+            # RS #502 (N1): every ELF under /opt/rsale, subdirectories included
+            miss=0; n_elf=0
+            while IFS= read -r -d "" f; do
+              [ "$(head -c4 "$f" | od -An -tx1 | tr -d " \n")" = "7f454c46" ] || continue
+              n_elf=$((n_elf + 1))
+              if ldd "$f" 2>&1 | grep "not found"; then echo "$f has missing libs"; miss=1; fi
+            done < <(find /opt/rsale -type f -print0)
+            echo "ELF files checked under /opt/rsale: $n_elf"
             test "$miss" = 0
+            test "$n_elf" -gt 0
             pacman -S --noconfirm xorg-server-xvfb xorg-xauth binutils dbus python python-gobject
             test "$(pacman -Q rsale)" = "rsale $EXPECTED_VER"
             test -f /usr/bin/rsale && test -x /usr/bin/rsale && test ! -L /usr/bin/rsale
