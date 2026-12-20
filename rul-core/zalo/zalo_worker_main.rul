@@ -4716,7 +4716,7 @@ $q104_ss = Call 43($q104_lb, %clen)
 _ = Call 103(%p)
 End 0
 
-# func 105: RS #474 cu_resp(sid) -> 0. Log line for one 510/511/610/611 response: counts, more/next flags, lastActionId (masked) and its order vs the sent checkpoint / the lastId we sent
+# func 105: RS #474 cu_resp(sid) -> 0. Log line for one 510/511/610/611 response: counts, more/next flags (msgs/gmsgs/more/next/hasla/dn only on message streams s=0/1), lastActionId (masked) and its order vs the sent checkpoint / the lastId we sent
 Func 105
 local %sid = 0
 local %p = 1
@@ -4732,24 +4732,27 @@ local %fb = 8
 $r105_v17a = Add ZDB_S64_META 17
 %v = RegionLoad i64x1 40 $r105_v17a
 %p = Call 101(%p, 3274, 3, %v)
-$r105_v19a = Add ZDB_S64_META 19
-%v = RegionLoad i64x1 40 $r105_v19a
-%p = Call 101(%p, 3277, 6, %v)
-$r105_v20a = Add ZDB_S64_META 20
-%v = RegionLoad i64x1 40 $r105_v20a
-%p = Call 101(%p, 3283, 7, %v)
-$r105_v21a = Add ZDB_S64_META 21
-%v = RegionLoad i64x1 40 $r105_v21a
-%p = Call 101(%p, 3290, 6, %v)
-$r105_v22a = Add ZDB_S64_META 22
-%v = RegionLoad i64x1 40 $r105_v22a
-%p = Call 101(%p, 3296, 6, %v)
-$r105_v23a = Add ZDB_S64_META 23
-%v = RegionLoad i64x1 40 $r105_v23a
-%p = Call 101(%p, 3302, 7, %v)
-$r105_v24a = Add ZDB_S64_META 24
-%v = RegionLoad i64x1 40 $r105_v24a
-%p = Call 101(%p, 3338, 4, %v)
+$r105_ismsg = CmpLt %sid 2
+If $r105_ismsg
+  $r105_v19a = Add ZDB_S64_META 19
+  %v = RegionLoad i64x1 40 $r105_v19a
+  %p = Call 101(%p, 3277, 6, %v)
+  $r105_v20a = Add ZDB_S64_META 20
+  %v = RegionLoad i64x1 40 $r105_v20a
+  %p = Call 101(%p, 3283, 7, %v)
+  $r105_v21a = Add ZDB_S64_META 21
+  %v = RegionLoad i64x1 40 $r105_v21a
+  %p = Call 101(%p, 3290, 6, %v)
+  $r105_v22a = Add ZDB_S64_META 22
+  %v = RegionLoad i64x1 40 $r105_v22a
+  %p = Call 101(%p, 3296, 6, %v)
+  $r105_v23a = Add ZDB_S64_META 23
+  %v = RegionLoad i64x1 40 $r105_v23a
+  %p = Call 101(%p, 3302, 7, %v)
+  $r105_v24a = Add ZDB_S64_META 24
+  %v = RegionLoad i64x1 40 $r105_v24a
+  %p = Call 101(%p, 3338, 4, %v)
+End
 $r105_la18a = Add ZDB_S64_META 18
 %la = RegionLoad i64x1 40 $r105_la18a
 %p = Call 101(%p, 3309, 7, %la)
@@ -4823,7 +4826,7 @@ local %p = 0
 _ = Call 103(%p)
 End 0
 
-# func 108: RS #474 ws_frame(evl) -> 0. Log line per WebSocket frame (first 300 per run; always the catch-up commands 510/511/610/611)
+# func 108: RS #474 ws_frame(evl) -> 0. Log line per WebSocket frame (first 300 per run of any cmd; catch-up commands 510/511/610/611 are always logged)
 Func 108
 local %evl = 0
 local %c = 1

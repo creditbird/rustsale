@@ -14,13 +14,14 @@
 - No cursor row → `lastId = null` → the retained history is paged forward from the oldest page; ingest is idempotent (`ON CONFLICT(conversation_id, provider_message_id)`), so overlaps are harmless.
 - Paging (worker func 73): continue while the page is non-empty and its last id is greater than the id sent. Stops: `empty`, `same_last` (no progress / older page), `max_pages`. The `le_checkpoint` stop and the `lastId = null` fallback of #475 are removed.
 - Page cap per stream per connect: `RUSTSALE_ZALO_CATCHUP_MAX_PAGES` (default **60**, clamped 1..200). The cursor stays on the last page read, so the next start resumes there.
+- First launch after an upgrade: an account without a stored msgId cursor (`lastId = null`) is paged forward from the oldest retained page, up to the page cap (60 pages, about 3000 messages) per stream per connect. That is fine for the current volume (~350 messages per account); later launches resume from the stored cursor.
 - Reactions (610/611) are untouched: their `actionId` numbering is consistent (13 digits) and their checkpoints work.
 
 ## Log `<data-dir>/logs/zalo-worker.log`
 Same pattern as `wa-worker.log` (see `rul-core/wa/README.md`): `t=<epoch ms> ev=<stage> key=value ...`, mode 0600, directory 0700.
-- Stages: `log_start`, `ws` (first 300 frames per run, only cmds 510/511/610/611), `cu_req`, `cu_resp`, `cu_stop` (`cu_fallback` is no longer written).
+- Stages: `log_start`, `ws` (one line per WebSocket frame: the first 300 frames per run of any cmd, e.g. cmd 1 / 501 / 521, plus every catch-up frame 510/511/610/611 beyond that limit), `cu_req`, `cu_resp`, `cu_stop` (`cu_fallback` is no longer written).
 - `cu_req`: stream, page, masked `last` (`***` + last 4 chars, or `none`) and its length.
-- `cu_resp`: `msgs`, `gmsgs`, `more`, `next`, `hasla`, `lalen`, masked `la` (id of the last element for 510/511), `la_cmp` / `last_cmp` (compare vs the id sent), `dn` (node size).
+- `cu_resp`: `n` (elements in the batch), then on message streams s=0/1 only (reaction streams s=2/3 omit them) `msgs`, `gmsgs`, `more`, `next`, `hasla`, `dn` (node size); always `lalen`, masked `la` (id of the last element for 510/511), `la_cmp` / `last_cmp` (compare vs the id sent), `page`, `fb`.
 - `cu_stop`: `why` = `empty | same_last | max_pages`.
 - Never logged: message text, names, full ids, keys, cookies.
 - Size: `RUSTSALE_ZALO_LOG_MAX` bytes per file (default 2 MiB, clamped 4 KiB..8 MiB); at the limit the file is renamed to `zalo-worker.log.1`. A failed write is dropped and counted (`dropped=`).
