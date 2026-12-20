@@ -4,7 +4,7 @@ Name:           rsale
 Provides:       rustsale-v4
 Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:38}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:39}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-39
+- RS #500: PKGBUILD depends on openssl-3; RS #501: Conversations.inboxCounts; RS #481: WhatsApp rx hardening + client revision via /sw.js; RS #502: .rpm Requires OpenSSL 3 sonames, ldd smoke scans /opt/rsale subdirs (0 Rust)
+
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-38
 - RS #488: compact inbox filter (status tabs, channel popover, corner channel icon, 64px rows), per-channel unread counts via Conversations.inboxCounts (0 Rust)
 
