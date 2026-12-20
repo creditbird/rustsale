@@ -3691,18 +3691,6 @@ If $z63_isu
               BrIf $z63u_anot 1
               $z63u_el = Call json::arr_get(%cur_arr, %ai)
               %cur = Call 50(%acc, $z63u_el, %cur)
-              %cp_len = Call 48($z63u_el, 18789, 8, 61440)
-              $z63u_cp0 = CmpLt %cp_len 1
-              If $z63u_cp0
-                %cp_len = Call 48($z63u_el, 16198, 5, 61440)
-              End
-              $z63u_has = CmpGt %cp_len 0
-              If $z63u_has
-                $z63u_cap = CmpGt %cp_len 512
-                If $z63u_cap
-                  %cp_len = 512
-                End
-              End
               %ai = Add %ai 1
               Br 0
             End

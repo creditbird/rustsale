@@ -330,6 +330,13 @@ describe("RS #474 Zalo 1:1 catch-up: msgId cursor, forward paging, diagnostic lo
       expect(resp[0]).toMatch(/ msgs=2 /);
       expect(resp[0]).toMatch(/ more=1 /);
       expect(resp[3]).toMatch(/ msgs=0 /);
+      // RS #482 N1: reaction streams (s=2/3) must not print the message-stream fields (msgs/gmsgs/more/next/hasla/dn) left over from the previous response
+      const reactResp = log.split("\n").filter((l) => l.includes("ev=cu_resp") && / s=[23] /.test(l));
+      expect(reactResp.length).toBeGreaterThan(0);
+      for (const l of reactResp) {
+        expect(l).toMatch(/ n=\d+ /);
+        expect(l).not.toMatch(/ (msgs|gmsgs|more|next|hasla|dn)=/);
+      }
       const req = log.split("\n").filter((l) => l.includes("ev=cu_req") && l.includes(" s=0 "));
       expect(req[0]).toMatch(/ last=none /);
       expect(req[1]).toMatch(/ last=\*\*\*2222 /);
