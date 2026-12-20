@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-44
+- RS #521 (RS #478/#479 PR B): inbox hides archived chats and shows WhatsApp newsletter channels; RS #523 (closes RS #522): newsletter UI and Archived tab, archived/LIMIT/select-all fixes (0 Rust)
+
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-43
 - RS #517: Conversations.inboxCounts takes a platform list (no 1500 cap when filtering); RS #478: WhatsApp worker stores newsletter/channel messages (kind='newsletter'); RS #479 phase 2 A1: WhatsApp app-state sync of mute/pin/contacts (archive not written yet) (0 Rust)
 
