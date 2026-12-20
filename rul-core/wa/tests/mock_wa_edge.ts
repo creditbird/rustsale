@@ -1783,6 +1783,10 @@ export interface MockWaEdgeConn {
   isRegistration: boolean;
   sendNode: (node: WaNode, compress?: boolean) => void;
   sendNodesCoalesced: (nodes: WaNode[]) => void;
+  /** RS #481: send one node as ONE Noise frame, but cut the bytes over several WS messages (`msg`) or WS fragments (`frag`). */
+  sendNodeSplit: (node: WaNode, o: { mode: "msg" | "frag"; chunk: number; gapMs?: number }) => Promise<void>;
+  /** RS #481: send an unrelated node of `bytes` random payload bytes as one Noise frame (one WS message). */
+  sendJunk: (bytes: number) => void;
   sendWsPing: (data: Buffer) => void;
   nextNode: (timeoutMs?: number) => Promise<WaNode>;
   nextPong: (timeoutMs?: number) => Promise<Buffer>;
@@ -1951,6 +1955,12 @@ export class MockWaEdgeServer {
   participatingReply: "ok" | "error" | "ignore" | "drop" = "ok";
   /** RS #465: send the `participating` answer zlib-compressed (flag 0x02, like the edge does for big IQ results). */
   participatingCompress = false;
+  /** RS #481: wait this long before answering `participating` (lets a test slip an unrelated frame in between). */
+  participatingDelayMs = 0;
+  /** RS #481: send an unrelated junk frame of this many bytes right after the `participating` request, before the (delayed) answer. */
+  participatingPreJunkBytes = 0;
+  /** RS #481: cut the answer over several WS messages / fragments. */
+  participatingSplit: { mode: "msg" | "frag"; chunk: number; gapMs?: number } | null = null;
   /** RS #465: add the per-group fields whatsapp-rust 0.7.0 returns (s_o, addressing_mode, member_add_mode, membership_approval_mode/group_join, member_link_mode, description body). */
   participatingRich = false;
   /** RS #465: size of every `participating` answer put on the wire (Noise payload bytes after compression, before the 3-byte frame length). */
@@ -2394,6 +2404,7 @@ export class MockWaEdgeServer {
                 atMs: Date.now(),
               });
               const mode = instanceRef.participatingReply;
+              if (instanceRef.participatingPreJunkBytes > 0) activeConn.sendJunk(instanceRef.participatingPreJunkBytes);
               if (mode === "error") {
                 activeConn.sendNode({
                   tag: "iq",
@@ -2448,7 +2459,14 @@ export class MockWaEdgeServer {
                 const rawLen = wbEncodePacket(resNode, false).length - 1;
                 const wireLen = wbEncodePacket(resNode, instanceRef.participatingCompress).length + 16;
                 instanceRef.participatingSent.push({ groups: instanceRef.participatingGroups.length, wireBytes: wireLen, rawBytes: rawLen, compressed: instanceRef.participatingCompress });
-                activeConn.sendNode(resNode, instanceRef.participatingCompress);
+                const conn0 = activeConn;
+                const inst = instanceRef;
+                const deliver = () => {
+                  if (inst.participatingSplit) void conn0.sendNodeSplit(resNode, inst.participatingSplit);
+                  else conn0.sendNode(resNode, inst.participatingCompress);
+                };
+                if (inst.participatingDelayMs > 0) setTimeout(deliver, inst.participatingDelayMs);
+                else deliver();
               }
               return;
             }
@@ -2693,6 +2711,28 @@ export class MockWaEdgeServer {
                     frames.push(noiseFrame(ct));
                   }
                   socket.write(wsEncodeFrame(2, Buffer.concat(frames), false));
+                },
+                sendNodeSplit: async (node, o) => {
+                  const wire = wbEncodePacket(node, false);
+                  const ct = aesGcmEnc(txWriteKey, txWriteCtr++, Buffer.alloc(0), wire);
+                  const all = noiseFrame(ct);
+                  const total = Math.ceil(all.length / o.chunk);
+                  for (let i = 0; i < total; i++) {
+                    const part = all.subarray(i * o.chunk, Math.min(all.length, (i + 1) * o.chunk));
+                    if (o.mode === "msg") {
+                      socket.write(wsEncodeFrame(2, part, false));
+                    } else {
+                      const op = i === 0 ? 2 : 0;
+                      const fin = i === total - 1;
+                      const fr = wsEncodeFrame(op, part, false);
+                      if (!fin) fr[0] = fr[0]! & 0x7f; // clear FIN
+                      socket.write(fr);
+                    }
+                    if (o.gapMs) await new Promise((r) => setTimeout(r, o.gapMs));
+                  }
+                },
+                sendJunk: (bytes) => {
+                  sendNode({ tag: "ib", attrs: {}, content: [{ tag: "junk", attrs: {}, content: crypto.randomBytes(bytes) }] });
                 },
                 sendWsPing: (data) => {
                   socket.write(wsEncodeFrame(9, data, false));

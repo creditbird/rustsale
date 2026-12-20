@@ -572,8 +572,10 @@ func ob_encrypt(kind, plen) {
 // Host bytes are limited to [A-Za-z0-9._-] so CR/LF/control bytes, '@', '\\', '?', '#', spaces can never reach the request head.
 func ob_cdn_target() { return ob_cdn_target2(OB_MCHOST, ld64le(OB_MCHL)); }
 // same, with the fallback base (fo, fn) used when the env override is unset (RS #424: history download falls back to mmg.whatsapp.net)
-func ob_cdn_target2(fo, fn) {
-  let n = env_get(O_ENV_CDN.off, O_ENV_CDN.len, OB_CDNB, 120);
+func ob_cdn_target2(fo, fn) { return ob_cdn_target3(fo, fn, O_ENV_CDN.off, O_ENV_CDN.len); }
+// RS #481: same with the name of the env override (the client revision page has its own, so a media CDN override never redirects it)
+func ob_cdn_target3(fo, fn, eo, el) {
+  let n = env_get(eo, el, OB_CDNB, 120);
   let src = OB_CDNB;
   st64le(OB_USSRF, 0);
   if (n <= 0) { src = fo; n = fn; st64le(OB_USSRF, 1); }

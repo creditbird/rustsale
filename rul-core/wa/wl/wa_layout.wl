@@ -29,7 +29,7 @@ const L_LG       = 0x00431000;   // 4 KiB: login state machine + key material
 const L_LGP      = 0x00432000;   // 4 KiB: temp session db path of the active login attempt
 const L_PR       = 0x00440000;   // 64 KiB: PairResult blob
 const L_WA       = 0x00450000;   // 64 KiB work buffer A (rx tape)
-// RS #465: big rx window for frames that do not fit the wa_ws arena buffers (see vendor/wa_ws.rs465.patch, ws_set_big). Allocated on demand
+// RS #465: big rx window for frames that do not fit the wa_ws arena buffers (see vendor/wa_ws.rs481.patch, ws_set_big). Allocated on demand
 // (mem is grown only when such a frame arrives). It overlays the media plaintext zone (MB_PLAIN..): transient, the tape is consumed before
 // ob_tick can touch media (wa_sup.wl sup_tick), and ob_media is synchronous. Layout: tape 4 MiB | ciphertext 2 MiB | plaintext 2 MiB | inflate 2 MiB.
 const RX_BIG     = 0x00800000;
@@ -250,6 +250,9 @@ const GS_BAD     = 0x007E3060;   // queries lost in flight (connection dropped b
 const GS_FULLQ   = 0x007E3068;   // 1 while the query in flight asked for participants
 const GS_NGRP    = 0x007E3070;   // groups stored by the last answer
 const GS_NOFULL  = 0x007E3078;   // 1 = a full (members) query was lost: members stay off until the worker restarts; a light success never clears it
+const GS_LOST    = 0x007E3080;   // RS #481: 1 = an oversize frame was dropped while the answer was awaited (it may have been the answer): decided when the guard expires
+const RV_CACHE   = 0x007E3088;   // RS #481: client revision read from web.whatsapp.com (0 = none yet)
+const RV_NEXT    = 0x007E3090;   // monotonic ms before which the page is not fetched again (6 h after a success, 10 min after a failure)
 const GS_IQID    = 0x007E3100;   // 32 B iq id
 const GS_ENVB    = 0x007E3200;   // 32 B env scratch
 

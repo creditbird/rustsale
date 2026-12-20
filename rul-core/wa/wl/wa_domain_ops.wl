@@ -305,12 +305,13 @@ include "wa_hist.wl";
 include "wa_dlog.wl";
 include "wa_avatar.wl";
 include "wa_grp.wl";
+include "wa_rev.wl";
 include "wa_off.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to
 // the live web.whatsapp.com one (RS #462); RUSTSALE_WA_CLIENT_REV overrides it without a rebuild.
-const WA_REV = 1059899371;
+const WA_REV = 1060065557;
 const LG_PHASE = 0x00431000;     // 0 idle, 1 connect pending, 2 await pair-device, 3 QR active, 4 await 515
 const LG_ATTLEN = 0x00431008;
 const LG_ATT = 0x00431010;       // attempt id (<= 128 B)
@@ -601,6 +602,10 @@ func ep_setup() {
   if (erv > 0) {
     let t = js_int(L_WC + 1100, erv);
     if (t >= 1000000000 && t <= 4294967295) { rv = t; }   // RS #467: a uint32 tertiary; out of range -> keep the built-in revision
+  } else {
+    // RS #481: no explicit revision: take the one the web client currently runs when it is newer than the built-in one (cached, never fatal)
+    let fr = rv_resolve(now_ms());
+    if (fr > rv) { rv = fr; }
   }
   wa_pair::pair_set_app_version(2, 3000, rv);
   let host = L_WC; let port = L_WC + 256; let ca = L_WC + 512; let root = L_WC + 800;

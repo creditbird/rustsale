@@ -63,6 +63,7 @@ func gs_reset() {
     dl_gs_err(503, ld64le(GS_FULLQ));
   }
   st64le(GS_ST, 0);
+  st64le(GS_LOST, 0);
   st64le(GS_WARM, 0);
   return 0;
 }
@@ -89,6 +90,7 @@ func gs_send(now, full) {
   }
   if (wa_ws::ws_send_node(sp_mk(L_WB, q - L_WB)) < 0) { return -1; }
   st64le(GS_FULLQ, full);
+  st64le(GS_LOST, 0);
   st64le(GS_ST, 1);
   st64le(GS_DL, now + 30000);
   return 0;
@@ -117,20 +119,34 @@ func gs_tick(now) {
   return 1;
 }
 
-// no answer within the deadline: logged, retried only after a new hint / reconnect
+// no answer within the deadline: logged, retried only after a new hint / reconnect. If an oversize frame was dropped meanwhile (GS_LOST)
+// that frame was most likely the answer: same outcome as before #481 (GS-E413), only decided now instead of at the drop.
 func gs_guard(now) {
   if (ld64le(GS_ST) != 1 || now <= ld64le(GS_DL)) { return 0; }
+  if (ld64le(GS_LOST) != 0) { return gs_lost(now); }
   st64le(GS_ST, 0);
   if (ld64le(GS_FULLQ) != 0) { st64le(GS_NOFULL, 1); st64le(GS_WANT, 1); }
   dl_gs_err(408, ld64le(GS_FULLQ));
   return 0;
 }
 
-// RS #465: wa_ws dropped a frame (too big for the rx buffers) while our query was in flight: that was the answer. Link kept, no waiting for
-// the 30 s guard. A lost full query turns members off and a light one follows; a lost light query gives the list up for this boot.
+// RS #465 / #481: wa_ws dropped a frame (too big for the rx buffers) while our query was in flight. It may have been the answer, or an
+// unrelated frame (QA N1 of PR #477: a 3 MiB junk frame switched the sync off for good although the real answer came 1.5 s later).
+// So: keep waiting for the answer, but only a short grace (10 s) and never past the 30 s deadline; the link is kept either way.
 func gs_dropped(now) {
   if (ld64le(GS_ST) != 1) { return 0; }
+  if (ld64le(GS_LOST) == 0) {
+    st64le(GS_LOST, 1);
+    if (now + 10000 < ld64le(GS_DL)) { st64le(GS_DL, now + 10000); }
+  }
+  return 0;
+}
+
+// the grace after a drop ended without an answer: that frame was the answer. A lost full query turns members off and a light one follows;
+// a lost light query gives the list up for this boot.
+func gs_lost(now) {
   st64le(GS_ST, 0);
+  st64le(GS_LOST, 0);
   let full = ld64le(GS_FULLQ);
   dl_gs_err(413, full);
   if (full != 0) {
@@ -250,6 +266,7 @@ func gs_on_iq(n) {
   let il = ld64le(GS_IQL);
   if (sp_len(iv) != il || ceq(sp_off(iv), GS_IQID, il) == 0) { return 0; }
   st64le(GS_ST, 0);
+  st64le(GS_LOST, 0);
   let now = now_ms();
   let full = ld64le(GS_FULLQ);
   let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
