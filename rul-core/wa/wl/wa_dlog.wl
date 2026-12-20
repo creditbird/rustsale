@@ -431,7 +431,12 @@ data DL_K_CHGD str " changed=";
 data DL_K_ARCI str " archive_ignored=";
 data DL_K_ACODE str " code=AS-E";
 data DL_V_ASX str "Đồng bộ app-state WhatsApp (RS #479) dừng ở collection này, các thay đổi của patch lỗi KHÔNG được áp dụng";
-data DL_V_ASX100 str "Server trả snapshot app-state (RS #479): chưa hỗ trợ ở bước này, bỏ qua collection này";
+data DL_V_ASX100 str "Snapshot app-state (RS #479 A2): tải / giải mã / xác thực lỗi, collection này dừng, KHÔNG có thay đổi nào được áp dụng (mã - 100 = mã lỗi tải của history sync)";
+data DL_V_ASX115 str "Snapshot app-state (RS #479 A2): tham chiếu ExternalBlobReference không hợp lệ, bỏ qua collection này";
+data DL_E_ASS str "as_snap";
+data DL_E_ASO str "as_owner";
+data DL_K_RECS str " records=";
+data DL_V_ASO str "State app-state WhatsApp của tài khoản đã bị xoá vì tài khoản đổi số điện thoại hoặc chưa có chủ sở hữu (RS #479 A2, N1 của PR #518)";
 func dl_as_sync(ci, np, nm, ch) {
   let p = dl_beg(DL_E_ASY.off, DL_E_ASY.len);
   p = dl_n(p, DL_K_COLL.off, DL_K_COLL.len, ci);
@@ -441,15 +446,34 @@ func dl_as_sync(ci, np, nm, ch) {
   p = dl_n(p, DL_K_ARCI.off, DL_K_ARCI.len, ld64le(AX_ARCD));
   return dl_emit(p);
 }
-// code = 1 version gap, 2 key not known, 3 malformed / MAC mismatch, 4 database, 5 not handled in A1, 100 snapshot answer, 408 timeout, 503 link lost,
+// code = 1 version gap, 2 key not known, 3 malformed / MAC mismatch / duplicate index, 4 database, 5 not handled (externalMutations, too many records, too slow),
+// 101..114 snapshot download / open (100 + the history-sync code: 104 connect / TLS, 105 send, 106 HTTP, 107 body, 108 sha256(enc), 109 blob shape, 110 crypto,
+// 111 MAC, 112 decrypt, 113 sha256(plain)), 115 unusable snapshot reference, 408 timeout, 503 link lost,
 // other = HTTP-like code of the server's <error>
 func dl_as_err(code, ci) {
   let p = dl_beg(DL_E_ASX.off, DL_E_ASX.len);
   p = dl_n(p, DL_K_ACODE.off, DL_K_ACODE.len, code);
   p = dl_n(p, DL_K_COLL.off, DL_K_COLL.len, ci);
   p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
-  if (code == 100) { p = ap_cd(p, DL_V_ASX100.off, DL_V_ASX100.len); }
+  if (code == 115) { p = ap_cd(p, DL_V_ASX115.off, DL_V_ASX115.len); }
+  else if (code > 100 && code < 115) { p = ap_cd(p, DL_V_ASX100.off, DL_V_ASX100.len); }
   else { p = ap_cd(p, DL_V_ASX.off, DL_V_ASX.len); }
+  return dl_emit(p);
+}
+// RS #479 A2: one snapshot applied. Counts only.
+func dl_as_snap(ci, nr, ch) {
+  let p = dl_beg(DL_E_ASS.off, DL_E_ASS.len);
+  p = dl_n(p, DL_K_COLL.off, DL_K_COLL.len, ci);
+  p = dl_n(p, DL_K_RECS.off, DL_K_RECS.len, nr);
+  p = dl_n(p, DL_K_CHGD.off, DL_K_CHGD.len, ch);
+  p = dl_n(p, DL_K_ARCI.off, DL_K_ARCI.len, ld64le(AX_ARCD));
+  return dl_emit(p);
+}
+// RS #479 A2 (N1): the appstate of the account was deleted (owner changed / unknown)
+func dl_as_owner() {
+  let p = dl_beg(DL_E_ASO.off, DL_E_ASO.len);
+  p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
+  p = ap_cd(p, DL_V_ASO.off, DL_V_ASO.len);
   return dl_emit(p);
 }
 // RS #481: client revision lookup. ok=1 n=<revision> | ok=0 n=<-error code>

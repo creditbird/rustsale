@@ -7,6 +7,7 @@
 // Field numbers: waproto 0.7.0 whatsapp.proto (Conversation.name = 13, NOT 26 = wallpaper).
 
 data HI_KEYS str "WhatsApp History Keys";
+data HI_ASKEYS str "WhatsApp App State Keys";
 data HE_HEAD str "{\"event\":\"whatsapp-history-sync\",\"data\":{\"stage\":\"";
 data HE_ERR str "error\",\"code\":";
 data HE_DONE str "done\",\"syncType\":";
@@ -297,14 +298,18 @@ func hs_download() {
   return tot;
 }
 
-// verify + decrypt + inflate the blob of `tot` bytes at HS_ENC. Returns the inflated length or a negative error code.
-func hs_open(tot) {
+// verify + decrypt (+ inflate) the blob of `tot` bytes at HS_ENC. Returns the plaintext length or a negative error code.
+//   kind 0 (history sync): HKDF info "WhatsApp History Keys", the plaintext is inflated into HS_RAW (the inflated length is returned)
+//   kind 1 (RS #479 A2, app-state snapshot): HKDF info "WhatsApp App State Keys" (same 112 B derivation), NO zlib: the verified plaintext stays at
+//   HS_DEC (the caller applies it and zeroes it). HS_ENC is zeroed in both cases once the MAC / sha256 checks passed.
+func hs_open2(tot, kind) {
   let cl = tot - 10;
   if (tot < 26 || (cl & 15) != 0) { return 0 - 9; }
   if (cl > HS_DEC_CAP) { return 0 - 9; }
   if (wa_crypto::sha256(HS_ENC, tot, HS_HASH, 0) < 0) { return 0 - 10; }
   if (!ceq(HS_HASH, HS_AESHA, 32)) { return 0 - 8; }
   let il = ap_cd(HS_INFO, HI_KEYS.off, HI_KEYS.len) - HS_INFO;
+  if (kind == 1) { il = ap_cd(HS_INFO, HI_ASKEYS.off, HI_ASKEYS.len) - HS_INFO; }
   if (wa_crypto::hkdf(sp_mk(HS_AKEY, 32), sp_mk(HS_AKEY, 0), sp_mk(HS_INFO, il), sp_mk(HS_DER, 112)) < 0) { return 0 - 10; }
   cpy(HS_IVP, HS_DER, 16);
   if (wa_crypto::hmac_sha256(sp_mk(HS_DER + 48, 32), sp_mk(HS_IVP, 16 + cl), HS_MAC, 0) < 0) { return 0 - 10; }
@@ -316,11 +321,13 @@ func hs_open(tot) {
   if (wa_crypto::sha256(HS_DEC, pl, HS_HASH, 0) < 0) { zero(HS_DEC, pl); return 0 - 10; }
   if (!ceq(HS_HASH, HS_ASHA, 32)) { zero(HS_DEC, pl); return 0 - 13; }
   zero(HS_ENC, tot);
+  if (kind == 1) { return pl; }
   let n = wa_crypto::zlib_inflate(sp_mk(HS_DEC, pl), HS_RAW, HS_RAW_CAP, 0);
   zero(HS_DEC, pl);
   if (n <= 0) { return 0 - 14; }
   return n;
 }
+func hs_open(tot) { return hs_open2(tot, 0); }
 
 // error codes (event "error"): 1 memory, 2 CDN target, 3 directPath, 4 connect/TLS, 5 send, 6 HTTP head/status, 7 body,
 // 8 sha256(enc) mismatch, 9 blob shape, 10 crypto, 11 MAC mismatch, 12 decrypt, 13 sha256(plain) mismatch, 14 inflate, 15 protobuf
