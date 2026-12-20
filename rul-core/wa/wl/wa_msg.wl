@@ -715,6 +715,8 @@ func node_notification(n) {
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), T_ENCRYPT.off, T_ENCRYPT.len)) { notif_prekeys(n); }
   // RS #465: group changes (w:gp2): a new subject renames / creates the group, any other change refreshes the group list
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), GS_S_GP2.off, GS_S_GP2.len)) { gs_notif(n, fr); }
+  // RS #479: the server says app-state collections changed (<notification type="server_sync"><collection name="..."/>): fetch them again
+  if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), AX_S_SRVSYNC.off, AX_S_SRVSYNC.len)) { ax_notif(n); }
   return 0;
 }
 

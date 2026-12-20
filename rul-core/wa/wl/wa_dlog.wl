@@ -420,6 +420,38 @@ func dl_as_keys(n, ok, conf, bad) {
   if (n < 0) { p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len); p = ap_cd(p, DL_V_ASREJ.off, DL_V_ASREJ.len); }
   return dl_emit(p);
 }
+// RS #479 phase 2: app-state sync. coll = collection index (0 critical_block, 1 critical_unblock_low, 2 regular_high, 3 regular_low, 4 regular).
+// Counts only: no key, no jid, no name and no message text is ever logged.
+data DL_E_ASY str "as_sync";
+data DL_E_ASX str "as_err";
+data DL_K_COLL str " coll=";
+data DL_K_PATS str " patches=";
+data DL_K_MUTS str " mutations=";
+data DL_K_CHGD str " changed=";
+data DL_K_ARCI str " archive_ignored=";
+data DL_K_ACODE str " code=AS-E";
+data DL_V_ASX str "Đồng bộ app-state WhatsApp (RS #479) dừng ở collection này, các thay đổi của patch lỗi KHÔNG được áp dụng";
+data DL_V_ASX100 str "Server trả snapshot app-state (RS #479): chưa hỗ trợ ở bước này, bỏ qua collection này";
+func dl_as_sync(ci, np, nm, ch) {
+  let p = dl_beg(DL_E_ASY.off, DL_E_ASY.len);
+  p = dl_n(p, DL_K_COLL.off, DL_K_COLL.len, ci);
+  p = dl_n(p, DL_K_PATS.off, DL_K_PATS.len, np);
+  p = dl_n(p, DL_K_MUTS.off, DL_K_MUTS.len, nm);
+  p = dl_n(p, DL_K_CHGD.off, DL_K_CHGD.len, ch);
+  p = dl_n(p, DL_K_ARCI.off, DL_K_ARCI.len, ld64le(AX_ARCD));
+  return dl_emit(p);
+}
+// code = 1 version gap, 2 key not known, 3 malformed / MAC mismatch, 4 database, 5 not handled in A1, 100 snapshot answer, 408 timeout, 503 link lost,
+// other = HTTP-like code of the server's <error>
+func dl_as_err(code, ci) {
+  let p = dl_beg(DL_E_ASX.off, DL_E_ASX.len);
+  p = dl_n(p, DL_K_ACODE.off, DL_K_ACODE.len, code);
+  p = dl_n(p, DL_K_COLL.off, DL_K_COLL.len, ci);
+  p = ap_cd(p, DL_K_MSGC.off, DL_K_MSGC.len);
+  if (code == 100) { p = ap_cd(p, DL_V_ASX100.off, DL_V_ASX100.len); }
+  else { p = ap_cd(p, DL_V_ASX.off, DL_V_ASX.len); }
+  return dl_emit(p);
+}
 // RS #481: client revision lookup. ok=1 n=<revision> | ok=0 n=<-error code>
 func dl_rev(ok, v) {
   let p = dl_beg(DL_E_REV.off, DL_E_REV.len);

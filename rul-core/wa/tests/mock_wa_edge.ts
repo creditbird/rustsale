@@ -1947,6 +1947,12 @@ export class MockWaEdgeServer {
   /** RS #469: jids left out of prekey fetch answers (device absent from the <list>) */
   readonly skipBundleFor = new Set<string>();
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
+  /** RS #479 A1: every `<iq xmlns="w:sync:app:state" type="set"><sync><collection name version return_snapshot/>` the worker sent (in order). */
+  readonly appStateRequests: Array<{ iqId: string; collection: string; version: number; returnSnapshot: string; atMs: number }> = [];
+  /** RS #479 A1: how the edge answers a collection request. Default: no patches (empty `<collection/>`). `ignore` = no answer, `error` = type="error" iq. */
+  appStateHandler: (req: { iqId: string; collection: string; version: number; returnSnapshot: string }) =>
+    | { patches?: Buffer[]; hasMore?: boolean; version?: number; snapshot?: boolean; error?: number; ignore?: boolean }
+    | undefined = () => undefined;
   /** RS #465: groups the account is in, answered to `<iq xmlns="w:g2" to="g.us"><participating/></iq>` (jid, subject, optional participants). */
   readonly participatingGroups: Array<{ jid: string; subject: string; participants?: string[] }> = [];
   /** RS #480: parent groups of communities, answered in a `<communities><community/></communities>` sibling of `<groups>` (like whatsapp-rust expects). */
@@ -2394,6 +2400,32 @@ export class MockWaEdgeServer {
               );
             }
             return;
+          }
+          if (n.tag === "iq" && n.attrs.xmlns === "w:sync:app:state" && n.attrs.type === "set" && activeConn && instanceRef) {
+            const sy = Array.isArray(n.content) ? n.content.find((x) => x.tag === "sync") : undefined;
+            const co = sy && Array.isArray(sy.content) ? sy.content.find((x) => x.tag === "collection") : undefined;
+            if (co) {
+              const iqId = n.attrs.id ?? "as";
+              const req = { iqId, collection: co.attrs.name ?? "", version: Number(co.attrs.version ?? "0"), returnSnapshot: co.attrs.return_snapshot ?? "" };
+              instanceRef.appStateRequests.push({ ...req, atMs: Date.now() });
+              const rep = instanceRef.appStateHandler(req);
+              if (rep?.ignore) return;
+              if (rep?.error) {
+                activeConn.sendNode({ tag: "iq", attrs: { id: iqId, from: "s.whatsapp.net", type: "error" }, content: [{ tag: "error", attrs: { code: String(rep.error), text: "err" } }] });
+                return;
+              }
+              const cattrs: Record<string, string> = { name: req.collection, version: String(rep?.version ?? req.version) };
+              if (rep?.hasMore) cattrs.has_more_patches = "true";
+              const kids: WaNode[] = [];
+              if (rep?.snapshot) kids.push({ tag: "snapshot", attrs: {}, content: Buffer.from("00", "hex") });
+              if (rep?.patches && rep.patches.length > 0) kids.push({ tag: "patches", attrs: {}, content: rep.patches.map((b) => ({ tag: "patch", attrs: {}, content: b })) });
+              activeConn.sendNode({
+                tag: "iq",
+                attrs: { id: iqId, from: "s.whatsapp.net", type: "result" },
+                content: [{ tag: "sync", attrs: {}, content: [{ tag: "collection", attrs: cattrs, content: kids.length > 0 ? kids : undefined }] }],
+              });
+              return;
+            }
           }
           if (n.tag === "iq" && n.attrs.xmlns === "w:g2" && n.attrs.type === "get" && activeConn && instanceRef) {
             const pk = Array.isArray(n.content) ? n.content.find((x) => x.tag === "participating") : undefined;

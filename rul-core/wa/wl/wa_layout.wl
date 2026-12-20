@@ -372,3 +372,48 @@ const AS_SCR_CAP = 0x00002000;
 
 // RS #478: db_ingest_msg result for a channel message skipped because the database predates kind 'newsletter' (not an error)
 const NLS_RC = -90;
+
+// RS #479 phase 2 (A1): app-state sync engine (wa_astate_sync.wl). State words + small buffers in the free KiB 0x007EDC00..0x007EDFFF.
+const AX_ST      = 0x007EDC00;   // 0 idle, 1 waiting for the IQ answer
+const AX_DL      = 0x007EDC08;   // deadline of the IQ in flight (monotonic ms)
+const AX_NEXT    = 0x007EDC10;   // earliest time of the next collection query (monotonic ms)
+const AX_IQN     = 0x007EDC18;   // iq counter
+const AX_IQL     = 0x007EDC20;   // length of AX_IQID
+const AX_WARM    = 0x007EDC28;   // 1 once the post-connect warm-up was armed
+const AX_CI      = 0x007EDC30;   // collection index (0..4) of the query in flight
+const AX_FAIL    = 0x007EDC38;   // bitmask of collections given up for this boot (bad MAC, snapshot needed, version gap)
+const AX_WANT    = 0x007EDC40;   // bitmask of collections to fetch
+const AX_CFG_OK  = 0x007EDC48;   // 1 once the env config was read
+const AX_C_OFF   = 0x007EDC50;   // 1 = disabled (RUSTSALE_WA_APPSTATE_SYNC=0)
+const AX_C_WARM  = 0x007EDC58;   // ms to wait after (re)connect before the first query
+const AX_C_GAP   = 0x007EDC60;   // ms between two queries
+const AX_CHG     = 0x007EDC68;   // CRM rows changed by the answer being processed
+const AX_NMUT    = 0x007EDC70;   // mutations verified over the lifetime of the process (diagnostic)
+const AX_NPAT    = 0x007EDC78;   // patches committed over the lifetime of the process (diagnostic)
+const AX_NSKIP   = 0x007EDC80;   // apply statements the database refused (old schema ...), skipped
+const AX_NAPP    = 0x007EDC88;   // mutations applied to the CRM over the lifetime of the process
+const AX_PVER    = 0x007EDC90;   // stored version of the collection being processed
+const AX_NARC    = 0x007EDCA0;   // archive actions verified but NOT written to the CRM (PR #518 B1: PR B owns the status), over the lifetime of the process
+const AX_ACC     = 0x007EDC98;   // account id of the answer being processed
+const AX_NML     = 0x007EDCA8;   // length of the collection name at AX_NAME
+const AX_ARCD    = 0x007EDCB0;   // archive actions ignored by the answer being logged (read by dl_as_sync)
+const AX_VSTR    = 0x007EDCC0;   // 32 B decimal version of the request
+const AX_IQID    = 0x007EDD00;   // 32 B iq id
+const AX_PREV    = 0x007EDD20;   // 32 B previous value MAC of an index
+const AX_IDX     = 0x007EDD40;   // 32 B index MAC of the mutation
+const AX_VAL     = 0x007EDD60;   // 32 B value MAC of the mutation
+const AX_H       = 0x007EDD80;   // 128 B LTHash of the collection being processed
+const AX_ACT     = 0x007EDE00;   // 64 B apply request: +0 kind (1 mute 2 pin 3 archive 4 contact) +8 flag +16 ts ms +24 jid span +32 name span
+const AX_CUR3    = 0x007EDE40;   // 64 B protobuf cursor (patch / mutation loop)
+const AX_CUR4    = 0x007EDE80;   // 64 B protobuf cursor
+const AX_NAME    = 0x007EDEC0;   // 32 B collection name of the query in flight
+const AX_KD      = 0x007EDEE0;   // 32 B key data of the patch (cleared after the expansion)
+const AX_HEXB    = 0x007EDF00;   // 256 B hex text scratch of the database side
+// big overlay = L_WC (64 KiB, login / connect scratch, idle while online and never used by the sync at the same time)
+const AX_HB      = 0x00470000;   // 16 KiB head of the patch MAC: snapshotMAC (32 B) + the value-MAC tail of every mutation
+const AX_HB_CAP  = 0x00004000;
+const AX_SC      = 0x00474000;   // 24 KiB scratch of the MAC builders
+const AX_SC_CAP  = 0x00006000;
+const AX_PT      = 0x0047A000;   // 24 KiB decrypted SyncActionData of the mutation
+const AX_BLOB_MAX = 20000;       // largest value blob handled
+const AX_MUT_MAX = 511;          // mutations of one patch ((AX_HB_CAP - 32) / 32)
