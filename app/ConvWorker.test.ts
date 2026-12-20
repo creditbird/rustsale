@@ -29,7 +29,7 @@ function recorder() {
 }
 
 test("W2 answers the batch A commands, the inbox, and the five batch B commands (B1): nothing is left on the native core", () => {
-  expect(W2_KEYS).toHaveLength(14);
+  expect(W2_KEYS).toHaveLength(15);
   expect([...CONV_LINK_KEYS, ...CONV_PIN_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_TIMELINE_KEYS, ...CONV_WRITE_KEYS].sort()).toEqual([...W2_KEYS]);
   for (const key of [
     "Conversations.markRead", "Conversations.timeline",
@@ -302,6 +302,16 @@ test("inboxPage reads the rows in slices of INBOX_SLICE and pages them like v3 (
   }
   expect(seen).toHaveLength(600);
   expect(new Set(seen).size).toBe(600);
+});
+
+test("RS #488 inboxCounts is ONE full read of the inbox and counts every row (600 rows, not the first 200)", async () => {
+  const { worker, calls } = inboxWorker(600);
+  const h = convHandlers(worker, recorder().linked);
+  const c = (await h["Conversations.inboxCounts"]?.([])) as { unread: number; waiting: number; byChannel: Record<string, number>; present: string[] };
+  expect(c.unread).toBe(400); // i % 3 > 0 for 600 rows
+  expect(c.byChannel.zalo).toBe(400);
+  expect(c.present).toEqual(["zalo"]);
+  expect(calls.map((x) => x.op)).toEqual(["conversations.inboxPage", "conversations.inboxPage", "conversations.inboxPage"]);
 });
 
 test("inboxPage halves a slice that answers -102 and still reads every row once", async () => {

@@ -17,7 +17,7 @@ import { configureCoreRuntime } from "../stores/core";
 import { CoreError } from "../stores/coreError";
 import { registerRulPort, setRouteAllForTests } from "../stores/coreRoute";
 import { useEngineCaller } from "../stores/engineOps";
-import { pageInbox, parseInboxQuery, type InboxRow } from "../stores/inboxPage";
+import { inboxCounts, pageInbox, parseInboxQuery, type InboxRow } from "../stores/inboxPage";
 import { configureDemoHarness, type DemoSeedDriver } from "./demoHarness";
 import {
   DEMO_ACCOUNT,
@@ -978,6 +978,8 @@ class TestCoreState {
         const parsed = parseInboxQuery(rawQuery ?? {});
         return pageInbox(this.toInboxRows(), parsed, typeof cursor === "string" ? cursor : null, typeof limit === "number" ? limit : 50);
       }
+      case "Conversations.inboxCounts":
+        return inboxCounts(this.toInboxRows());
       case "Conversations.timeline": {
         const id = Number(args[0]);
         const c = this.conversations.find((x) => x.id === id && !x.deleted);

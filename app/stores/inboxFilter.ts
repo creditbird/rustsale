@@ -55,6 +55,37 @@ export function channelUnreadCounts(
   return out;
 }
 
+/**
+ * RS #488 N3: the exact numbers behind the tab badges and the channel menu, counted over the WHOLE inbox (not the first
+ * page): conversations with unread messages, conversations waiting for our reply, unread conversations per channel
+ * (`byChannel`, keys normalized) and every channel that has at least one conversation (`present`).
+ */
+export interface InboxCounts {
+  unread: number;
+  waiting: number;
+  byChannel: Record<string, number>;
+  present: string[];
+}
+
+export const EMPTY_COUNTS: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
+
+/**
+ * RS #488: channels the user has set up, whatever their link state: any direct-chat account (Zalo / WhatsApp, even
+ * disconnected, it only needs a re-scan), any Facebook page (Messenger) and any SMTP account (Email). A configured
+ * channel is never dimmed in the channel menu just because it is not "connected" right now.
+ */
+export function configuredChannels(input: {
+  direct: readonly { channel: string }[];
+  facebook: readonly unknown[];
+  smtp: readonly unknown[];
+}): Set<string> {
+  const out = new Set<string>();
+  for (const a of input.direct) out.add(normalizeChannel(a.channel));
+  if (input.facebook.length > 0) out.add("messenger");
+  if (input.smtp.length > 0) out.add("email");
+  return out;
+}
+
 /** "Mọi kênh" plus every channel of the registry (Zalo, WhatsApp, Messenger, Email, Telegram). */
 export const CHANNELS: { id: InboxChannel; label: string }[] = inboxChannelOptions();
 

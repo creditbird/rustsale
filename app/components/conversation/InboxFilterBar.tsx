@@ -38,27 +38,33 @@ export interface InboxStatusTabsProps {
 export function InboxStatusTabs(props: InboxStatusTabsProps) {
   const countOf = (id: InboxTab): string | null => (id === "unread" ? countBadge(props.unread()) : id === "waiting" ? countBadge(props.waiting()) : null);
   return (
-    <View testID="inbox-tabs" class="h-7 flex-row items-center gap-1">
-      <Scroll horizontal scrollbar={false} class="h-7 min-w-0 flex-1">
-        <View class="flex-row items-center gap-0.5">
-          <Each of={rowTabs(props.tab())} key={(t) => t.id}>
-            {(t) => (
-              <Base
-                testID={`inbox-tab-${t().id}`}
-                selected={props.tab() === t().id}
-                accessibilityLabel={countOf(t().id) === null ? t().label : `${t().label} (${countOf(t().id)})`}
-                onPress={() => props.onTab(t().id)}
-                class={`group h-7 flex-row items-center gap-1 rounded-full px-1.5 cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
-              >
-                <Text class="shrink-0 text-xs font-medium text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink group-selected:text-ink">{t().label}</Text>
-                <If when={countOf(t().id) !== null}>
-                  <Text testID={`inbox-tab-count-${t().id}`} class="shrink-0 text-xs font-medium tabular-nums text-ink-secondary group-selected:text-ink">{countOf(t().id)}</Text>
-                </If>
-              </Base>
-            )}
-          </Each>
-        </View>
-      </Scroll>
+    <View testID="inbox-tabs" class="h-7 flex-row items-center gap-0.5">
+      <View class="relative h-7 min-w-0 flex-1">
+        <Scroll horizontal scrollbar={false} class="h-7 min-w-0 flex-1">
+          <View class="flex-row items-center">
+            <Each of={rowTabs(props.tab())} key={(t) => t.id}>
+              {(t) => (
+                <Base
+                  testID={`inbox-tab-${t().id}`}
+                  selected={props.tab() === t().id}
+                  accessibilityLabel={countOf(t().id) === null ? t().label : `${t().label} (${countOf(t().id)})`}
+                  onPress={() => props.onTab(t().id)}
+                  class={`group h-7 flex-row items-center gap-0.5 rounded-full px-1 cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
+                >
+                  <Text class="shrink-0 text-[11px] font-medium text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink group-selected:text-ink">{t().label}</Text>
+                  <If when={countOf(t().id) !== null}>
+                    <Text testID={`inbox-tab-count-${t().id}`} class="shrink-0 text-[11px] font-medium tabular-nums text-ink-secondary group-selected:text-ink">{countOf(t().id)}</Text>
+                  </If>
+                </Base>
+              )}
+            </Each>
+          </View>
+        </Scroll>
+        {/* The four tabs fit as they are; with Khách / Người lạ joined the row scrolls, so its right edge fades (16px). */}
+        <If when={OVERFLOW_TABS.some((t) => t.id === props.tab())}>
+          <View testID="inbox-tabs-fade" class="pointer-events-none absolute right-0 top-0 h-7 w-4 bg-linear-to-l from-panel to-panel/0" />
+        </If>
+      </View>
       <Popover
         open={props.moreOpen()}
         onOpenChange={(e) => props.onMoreOpen(e.open)}
@@ -78,7 +84,7 @@ export function InboxStatusTabs(props: InboxStatusTabsProps) {
             accessibilityLabel="Thêm bộ lọc trạng thái"
             tooltip={<Tooltip testID="inbox-tab-more-tooltip" text="Khách, người lạ" placement="bottom" delay={250} />}
             selected={props.moreOpen() || OVERFLOW_TABS.some((t) => t.id === props.tab())}
-            class={`h-7 w-7 shrink-0 items-center justify-center rounded-full cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
+            class={`h-7 w-6 shrink-0 items-center justify-center rounded-full cursor-pointer hover:bg-ink/6 active:bg-ink/8 selected:bg-ink/8 ${PRESS_SCALE} ${FOCUS}`}
           >
             <Icon name="ellipsis" size={16} />
           </Base>

@@ -86,6 +86,7 @@ export const CORE_CALL_SITES: readonly string[] = [
   "ConversationNetwork.whatsappAccounts",
   "ConversationNetwork.whatsappQrImage",
   "Conversations.directChatAccounts",
+  "Conversations.inboxCounts",
   "Conversations.inboxPage",
   "Conversations.markRead",
   "Conversations.markUnread",

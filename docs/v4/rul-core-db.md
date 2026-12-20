@@ -474,6 +474,12 @@ about 25 KB.
 * Parity test (same as `inboxPage`): on the same database `inboxTop(limit)` equals the first `limit` rows and the size
   of the host's full read, for several `limit` values and for ties of `lastMessageAt`.
 
+**`Conversations.inboxCounts`** (RS #488, host-side, no new worker op): the inbox's tab and channel numbers. One full read of
+the slices of `inboxPage` (the whole inbox, at most 1500 rows), one pass in `inboxCounts()` (`inboxPage.ts`) that answers
+`{unread, waiting, byChannel, present}`: conversations with unread messages, conversations waiting for a reply, unread
+conversations per normalized channel, and the channels that have any conversation. Nothing is capped at the first 200 rows.
+A worker-side `COUNT ... GROUP BY channel` op would save the transfer of the rows and is a possible follow-up.
+
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of

@@ -1,10 +1,10 @@
 import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
+import { ConversationActions, ConversationNetwork, Conversations, Facebook, Templates, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
 import { Badge, Button, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
-import { channelUnreadCounts, inboxQuery, isFiltered, visibleChannels, type DirectChatAccount, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
+import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, visibleChannels, type DirectChatAccount, type InboxChannel, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
 import { sessionChannel, sessionTab } from "../stores/inboxFilterSession";
 import { ChannelCorner, InboxChannelFilter, InboxStatusTabs } from "../components/conversation/InboxFilterBar";
 import { rememberConversationMute } from "../stores/shellSettings";
@@ -47,6 +47,7 @@ import {
   mergePinnedMessages,
   normalizeChannelKey,
   reconcileActiveChannels,
+  lastMessageChannel,
   resolveItemChannels,
   replaceSlashToken,
   resolveChannelFilterOptions,
@@ -157,10 +158,12 @@ export function ConversationScreen() {
   const tabMoreOpen = signal(false);
   const channelMenuOpen = signal(false);
   /** RS #488: exact totals for the tab badges and the channel menu (the loaded page only holds 50 rows). */
-  const unreadTotal = signal(0);
-  const waitingTotal = signal(0);
-  const channelUnread = signal<Record<string, number>>({});
-  const connectedChannels = signal<ReadonlySet<string>>(new Set());
+  const counts = signal<InboxCounts>(EMPTY_COUNTS);
+  const unreadTotal = () => counts().unread;
+  const waitingTotal = () => counts().waiting;
+  const channelUnread = () => counts().byChannel;
+  /** Channels with an account set up (direct-chat account, Facebook page, SMTP account), connected or not. */
+  const configured = signal<ReadonlySet<string>>(new Set());
   const search = signal("");
   const newChat = signal(false);
 
@@ -1112,28 +1115,29 @@ export function ConversationScreen() {
   /** The strip shows the pinned ones above the list (RS #488: the "Đã ghim" chip is gone, this section covers it). */
   const stripShown = computed(() => pinnedRows().length > 0);
   const listRows = computed(() => (stripShown() ? inbox.items().filter((r) => r.isPinned !== true) : inbox.items()));
-  /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
-  const channelChips = computed(() => {
-    const present: string[] = [channel()];
+  /**
+   * RS #488 N4: ONE pass over the loaded rows per list change, shared by the channel menu (its options) and the dimming
+   * of the channels that have nothing yet. `seen` holds the raw channel keys of every row and reply target.
+   */
+  const rowChannels = computed(() => {
+    const seen: string[] = [];
     for (const r of inbox.items()) {
-      for (const b of r.channels ?? []) present.push(b.channel);
-      for (const t of r.replyTargets) present.push(t.channel);
+      for (const b of r.channels ?? []) seen.push(b.channel);
+      for (const t of r.replyTargets) seen.push(t.channel);
     }
-    return visibleChannels(present);
+    return seen;
   });
-  /** Channels that have a conversation in the loaded rows. */
-  const presentChannels = computed(() => {
-    const out = new Set<string>();
-    for (const r of inbox.items()) for (const k of resolveItemChannels(r)) out.add(normalizeChannelKey(k));
-    return out;
-  });
-  /** A channel with no connected account and no conversation stays listed but dimmed (capability, RS #488). */
-  const channelEnabled = (id: InboxChannel): boolean =>
-    id === "all" || channel() === id || connectedChannels().has(id) || presentChannels().has(id);
+  /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
+  const channelChips = computed(() => visibleChannels([channel(), ...rowChannels(), ...counts().present]));
+  /** A channel with no account set up and no conversation stays listed but dimmed (capability, RS #488). */
+  const channelEnabled = (id: InboxChannel): boolean => {
+    if (id === "all" || channel() === id || configured().has(id) || counts().present.includes(id)) return true;
+    return rowChannels().some((k) => normalizeChannelKey(k) === id);
+  };
 
   /**
-   * RS #488: exact tab/channel counts. The server has no per-tab totals, so two light queries read them: the unread
-   * conversations (their `total`, and the channels that hold unread messages) and the first "waiting" row (its `total`).
+   * RS #488 N3: exact tab/channel counts from ONE worker read of the whole inbox (`Conversations.inboxCounts`: unread,
+   * waiting and unread per channel, not the first 200 rows), plus the accounts that decide which channels are dimmed.
    * Debounced after every inbox change, so a burst of events costs one read. Decoration only: a failure keeps old numbers.
    */
   let countsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1142,16 +1146,15 @@ export function ConversationScreen() {
     const seq = ++countsSeq;
     try {
       await startCore();
-      const [unread, waiting, accounts] = await Promise.all([
-        Conversations.inboxPage({ sort: "recent", unreadOnly: true }, null, 200) as Promise<Page<InboxItem>>,
-        Conversations.inboxPage({ sort: "recent", waitingOnly: true }, null, 1) as Promise<Page<InboxItem>>,
-        Conversations.directChatAccounts() as Promise<DirectChatAccount[]>,
+      const [next, direct, facebook, smtp] = await Promise.all([
+        Conversations.inboxCounts() as Promise<InboxCounts>,
+        (Conversations.directChatAccounts() as Promise<DirectChatAccount[]>).catch(() => [] as DirectChatAccount[]),
+        (Facebook.accounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
+        (Templates.smtpAccounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
       ]);
       if (seq !== countsSeq) return;
-      unreadTotal.set(unread.total);
-      waitingTotal.set(waiting.total);
-      channelUnread.set(channelUnreadCounts(guardUnread(unread.items)));
-      connectedChannels.set(new Set(accounts.filter((a) => a.connectionStatus === "connected").map((a) => normalizeChannelKey(a.channel))));
+      counts.set(next);
+      configured.set(configuredChannels({ direct, facebook, smtp }));
     } catch {
       /* the badges are decoration: the list itself reports its own failures */
     }
@@ -2011,7 +2014,7 @@ export function ConversationScreen() {
           </If>
           <View class="relative shrink-0">
             <ConversationAvatar item={c} size={40} testID={zone === "pinned" ? `inbox-pinned-avatar-${c().key}` : `inbox-avatar-${c().key}`} />
-            <ChannelCorner channel={() => resolveItemChannels(c())[0] ?? null} testID={`inbox-channel-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} />
+            <ChannelCorner channel={() => lastMessageChannel(c())} testID={`inbox-channel-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} />
           </View>
           <View class="min-w-0 flex-1 gap-0.5">
             <View class="flex-row items-center justify-between gap-2">
