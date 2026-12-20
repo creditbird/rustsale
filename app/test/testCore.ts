@@ -979,7 +979,7 @@ class TestCoreState {
         return pageInbox(this.toInboxRows(), parsed, typeof cursor === "string" ? cursor : null, typeof limit === "number" ? limit : 50);
       }
       case "Conversations.inboxCounts":
-        return inboxCounts(this.toInboxRows());
+        return inboxCounts(this.toInboxRows(), typeof args[0] === "string" ? args[0] : null);
       case "Conversations.timeline": {
         const id = Number(args[0]);
         const c = this.conversations.find((x) => x.id === id && !x.deleted);

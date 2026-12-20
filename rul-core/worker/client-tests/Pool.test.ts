@@ -83,6 +83,7 @@ describe("routing", () => {
       "conversationActions.contactTimeline",
       "conversations.inboxPage",
       "conversations.inboxTop",
+      "conversations.inboxCounts",
       "conversationNetwork.groupMembers",
       "conversationNetwork.whatsappAccounts",
       "zalo.accounts",

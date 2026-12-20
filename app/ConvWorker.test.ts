@@ -264,9 +264,14 @@ function row(i: number) {
  * `conversations.inboxTop`: `false` is a binary without the op (`-104`), `true` answers the first rows of the whole
  * list in `pageInbox` order and its size, `"too-large"` answers `-102`.
  */
-function inboxWorker(n: number, cap = Infinity, top: boolean | "too-large" = false) {
+function inboxWorker(n: number, cap = Infinity, top: boolean | "too-large" = false, counts: false | "too-large" | ((rows: InboxRow[]) => unknown) = false) {
   const rows = Array.from({ length: n }, (_, i) => row(i));
   return fake((op, args) => {
+    if (op === "conversations.inboxCounts") {
+      if (counts === false) throw new WorkerError(-104, "unsupported op", true);
+      if (counts === "too-large") throw new WorkerError(-102, "reply too large", true);
+      return counts(rows as InboxRow[]);
+    }
     if (op === "conversations.inboxTop") {
       if (top === false) throw new WorkerError(-104, "unsupported op", true);
       if (top === "too-large") throw new WorkerError(-102, "reply too large", true);
@@ -311,7 +316,58 @@ test("RS #488 inboxCounts is ONE full read of the inbox and counts every row (60
   expect(c.unread).toBe(400); // i % 3 > 0 for 600 rows
   expect(c.byChannel.zalo).toBe(400);
   expect(c.present).toEqual(["zalo"]);
-  expect(calls.map((x) => x.op)).toEqual(["conversations.inboxPage", "conversations.inboxPage", "conversations.inboxPage"]);
+  expect(calls.map((x) => x.op)).toEqual(["conversations.inboxCounts", "conversations.inboxPage", "conversations.inboxPage", "conversations.inboxPage"]);
+});
+
+test("RS #492 inboxCounts is ONE worker call when the binary has the op (no row read, no 1,500-row ceiling)", async () => {
+  const answer = { unread: 1700, waiting: 1800, byChannel: { zalo: 1200, email: 500 }, present: ["email", "zalo"] };
+  const { worker, calls } = inboxWorker(3, Infinity, false, () => answer);
+  const h = convHandlers(worker, recorder().linked);
+  expect(await h["Conversations.inboxCounts"]?.([])).toEqual(answer);
+  expect(await h["Conversations.inboxCounts"]?.([])).toEqual(answer);
+  expect(calls.map((x) => x.op)).toEqual(["conversations.inboxCounts", "conversations.inboxCounts"]);
+});
+
+test("RS #492 N-a: the open conversation held read is passed as readKey and counts as read (worker and slice fallback agree)", async () => {
+  let seen: Record<string, unknown> | undefined;
+  const fastW = inboxWorker(3, Infinity, false, () => ({ unread: 0, waiting: 0, byChannel: {}, present: ["zalo"] }));
+  const spy = { call: async (op: string, args?: Record<string, unknown>) => { if (op === "conversations.inboxCounts") seen = args; return fastW.worker.call(op, args); } };
+  await convHandlers(spy, recorder().linked)["Conversations.inboxCounts"]?.(["lead:1"]);
+  expect(seen).toEqual({ readKey: "lead:1" });
+  await convHandlers(spy, recorder().linked)["Conversations.inboxCounts"]?.([null]);
+  expect(seen).toBeUndefined();
+  // Slice fallback: lead:1 and lead:2 have unread (i % 3), holding lead:1 read leaves one.
+  const h = convHandlers(inboxWorker(3).worker, recorder().linked);
+  expect(((await h["Conversations.inboxCounts"]?.([])) as { unread: number }).unread).toBe(2);
+  expect(((await h["Conversations.inboxCounts"]?.(["lead:1"])) as { unread: number; byChannel: Record<string, number> })).toMatchObject({ unread: 1, byChannel: { zalo: 1 } });
+});
+
+test("RS #492 inboxCounts asks an old binary (-104) once, then counts from the slices every time", async () => {
+  const { worker, calls } = inboxWorker(600);
+  const h = convHandlers(worker, recorder().linked);
+  await h["Conversations.inboxCounts"]?.([]);
+  await h["Conversations.inboxCounts"]?.([]);
+  expect(calls.filter((x) => x.op === "conversations.inboxCounts")).toHaveLength(1);
+  expect(calls.filter((x) => x.op === "conversations.inboxPage")).toHaveLength(6);
+});
+
+test("RS #492 inboxCounts falls back to the slices on -102 for that call and asks again next time", async () => {
+  const { worker, calls } = inboxWorker(300, Infinity, false, "too-large");
+  const h = convHandlers(worker, recorder().linked);
+  const c = (await h["Conversations.inboxCounts"]?.([])) as { unread: number };
+  expect(c.unread).toBe(200);
+  await h["Conversations.inboxCounts"]?.([]);
+  expect(calls.filter((x) => x.op === "conversations.inboxCounts")).toHaveLength(2);
+});
+
+test("RS #492 inboxCounts rejects a malformed worker answer and passes on any other worker error", async () => {
+  for (const bad of [null, { unread: -1, waiting: 0, byChannel: {}, present: [] }, { unread: 1, waiting: 0, byChannel: { zalo: "x" }, present: [] }, { unread: 1, waiting: 0, byChannel: {}, present: [1] }]) {
+    const h = convHandlers(inboxWorker(1, Infinity, false, () => bad).worker, recorder().linked);
+    await expect(h["Conversations.inboxCounts"]?.([])).rejects.toThrow("conversations.inboxCounts: expected");
+  }
+  const failing = fake(() => { throw new WorkerError("APP_ERROR", "db is locked", true); });
+  const h = convHandlers(failing.worker, recorder().linked);
+  await expect(h["Conversations.inboxCounts"]?.([])).rejects.toMatchObject({ code: "APP_ERROR" });
 });
 
 test("inboxPage halves a slice that answers -102 and still reads every row once", async () => {

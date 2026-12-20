@@ -474,17 +474,46 @@ about 25 KB.
 * Parity test (same as `inboxPage`): on the same database `inboxTop(limit)` equals the first `limit` rows and the size
   of the host's full read, for several `limit` values and for ties of `lastMessageAt`.
 
-**`Conversations.inboxCounts`** (RS #488, host-side, no new worker op): the inbox's tab and channel numbers. One full read of
-the slices of `inboxPage` (the whole inbox, at most 1500 rows), one pass in `inboxCounts()` (`inboxPage.ts`) that answers
-`{unread, waiting, byChannel, present}`: conversations with unread messages, conversations waiting for a reply, unread
-conversations per normalized channel, and the channels that have any conversation. Nothing is capped at the first 200 rows.
-A worker-side `COUNT ... GROUP BY channel` op would save the transfer of the rows and is a possible follow-up.
+### `conversations.inboxCounts`: the tab and channel counts of the whole inbox in one call (issue #492, follow-up of #488 N3)
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `conversations.inboxCounts` (read) | `h`, optional `readKey` (text): the key of the open conversation the screen holds read | `{"ok":{"unread":N,"waiting":N,"byChannel":{"zalo":N,...},"present":["email","zalo",...]}}` (a few hundred bytes; `-102` never) |
+
+* `unread`: rows with `unreadCount > 0`. `waiting`: rows waiting for our reply: `unreadCount > 0`, or `replyTargets[0].lastInboundAt`
+  is not empty and (`lastMessageAt` is empty or `lastInboundAt >= lastMessageAt`), as `isWaitingReply` in `inboxPage.ts`.
+  `present`: every channel that has a badge or a reply target in some row, sorted.
+* **`byChannel[X]` is the size of the filter "Chưa đọc + kênh X"** (QA note N-b of PR #491): rows with unread messages that
+  hold a badge for channel X. A conversation on two channels counts once on each, so the per-channel numbers can add up to
+  more than `unread`. (#488 counted the channels that hold the unread messages, which gave 223 against 248 for Zalo on a
+  fake 1500-row set.) The host's `inboxCounts()` uses the same rule.
+* `readKey` (QA note N-a): that row counts as having no unread message, as `guardUnread` does for the list, so the badge
+  does not come back for the 400 ms before its `markRead` lands. A key that is not in the inbox changes nothing. A
+  `readKey` that is not text answers `-100`.
+* How: ONE statement. It wraps the SQL of `inboxPage` (`json_each((<inboxPage SQL>))`, `?1` = 1500, `?2` = NULL), so the rows
+  are the same rows (at most 500 per group, 1500 in all) and the counts cannot drift from the list; SQLite then does
+  `COUNT(*) ... GROUP BY channel` over them and answers only the totals. Nothing is capped in the host and nothing crosses
+  the pipe. The CTE over the rows is `MATERIALIZED`: without it SQLite ran the inbox query once for each count (5x slower).
+* Known differences from the host's `isWaitingReply` (tested on seven timestamp formats, all equal there): an offset
+  without a colon (`+0700`) is read by JS and not by SQLite `julianday`; a number-like text is recognized by a GLOB, not
+  by `Number()`; instants are compared in whole milliseconds. Unparseable stamps are "not waiting" in both.
+* Cost: the SQL still builds the JSON of the 1500 rows inside SQLite, so the counting itself is not faster than the host's
+  1 ms pass; what goes away is the 6 slice calls, the ~1 MB of replies and their JSON parse (P50 ~160 ms to ~100 ms on a
+  1500-row DB, see the PR). A leaner statement that counts without building rows would duplicate the 31 KB `inboxPage` SQL
+  and is a possible follow-up.
+* Tests: `rul-core/worker/tests/inbox_counts_rs492.test.ts` (real binary, a temp DB of 2,400+ conversations with
+  multi-channel customers, unknowns and groups; parity with the host over the 1500 rows, N-a, N-b, the waiting rule per
+  timestamp format, an empty inbox, `-104` for an older binary, a before/after timing).
 
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of
 `inboxPage` (they need the whole list). A `-104` (a binary without the op) is remembered for the life of the handlers and
 the slices are read; a `-102` falls back for that call only; any other error reaches the screen.
+`Conversations.inboxCounts` works the same way with `conversations.inboxCounts`: one call; on `-104` (remembered) or `-102`
+the host reads the slices and counts with `inboxCounts(rows, readKey)`, which gives the same numbers. A reply of the wrong
+shape reaches the screen as an error. The fallback also fills the row and channel caches (`rememberInboxRows`); the fast
+path does not, because no row is read (`inboxTop` and the page reads fill them).
 
 ## 13. Quick templates: `conversationActions.*QuickTemplate*` (issue #174, W3-rul, first slice)
 

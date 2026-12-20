@@ -1,6 +1,6 @@
 // RS-V4 #173 PR 3: `inboxPage.ts` against the v3 `page_inbox` tests (crates/rustsale-core/src/paging/inbox/tests.rs).
 import { expect, test } from "nsh/test";
-import { type InboxPage, type InboxPageQuery, type InboxRow, compareText, inboxPageSize, pageInbox, parseInboxQuery, rustTrim } from "./stores/inboxPage";
+import { type InboxPage, type InboxPageQuery, type InboxRow, compareText, inboxCounts, inboxPageSize, pageInbox, parseInboxQuery, rustTrim } from "./stores/inboxPage";
 
 function item(key: string, title: string, at: string | null, unread: number, channel: string): InboxRow {
   return {
@@ -154,4 +154,19 @@ test("text order is by code point like Rust, not by UTF-16 unit", () => {
   expect(compareText("Đ", "Đ")).toBe(0);
   expect(rustTrim("  x  ")).toBe("x");
   expect(rustTrim("﻿x")).toBe("﻿x");
+});
+
+test("RS #492 inboxCounts: byChannel[X] is the size of the filter 'unread + channel X' (N-b), readKey counts a row as read (N-a)", () => {
+  const multi: InboxRow = { ...item("lead:1", "Multi", "2026-01-03", 2, "zalo"), channels: [{ channel: "zalo", messageCount: 3, unreadCount: 0 }, { channel: "email", messageCount: 2, unreadCount: 2 }] };
+  const rows = [multi, item("lead:2", "Z", "2026-01-02", 1, "zalo"), item("lead:3", "R", "2026-01-01", 0, "email")];
+  const c = inboxCounts(rows);
+  // The Zalo badge of `multi` holds no unread message, but the row has unread and a Zalo badge: the filter lists it.
+  expect(c.byChannel).toEqual({ zalo: 2, email: 1 });
+  expect(c.byChannel.zalo).toBe(pageInbox(rows, q({ unreadOnly: true, channel: "zalo" }), null, 50).total);
+  expect(c.byChannel.email).toBe(pageInbox(rows, q({ unreadOnly: true, channel: "email" }), null, 50).total);
+  expect(c).toMatchObject({ unread: 2, present: ["email", "zalo"] });
+  const held = inboxCounts(rows, "lead:1");
+  expect(held).toMatchObject({ unread: 1, byChannel: { zalo: 1 } });
+  expect(held.byChannel.email).toBeUndefined();
+  expect(inboxCounts(rows, "lead:404")).toEqual(c);
 });
