@@ -449,9 +449,19 @@ jobs:
             -v "$pkg":/tmp/rsale.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
-            pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth binutils dbus python python-gobject
+            # RS #489: install the package FIRST on the bare image so pacman must resolve its own depends (the test tools
+            # below could pull openssl-3 by accident and hide a wrong `depends`), then check every ELF in /opt/rsale.
+            pacman -Syu --noconfirm
             pacman -U --noconfirm /tmp/rsale.pkg.tar.zst
             pacman -Qi rsale
+            pacman -Q openssl-3
+            miss=0
+            for f in /opt/rsale/*; do
+              [ -f "$f" ] && [ -x "$f" ] && head -c4 "$f" | grep -q ELF || continue
+              if ldd "$f" | grep "not found"; then echo "$f has missing libs"; miss=1; fi
+            done
+            test "$miss" = 0
+            pacman -S --noconfirm xorg-server-xvfb xorg-xauth binutils dbus python python-gobject
             test "$(pacman -Q rsale)" = "rsale $EXPECTED_VER"
             test -f /usr/bin/rsale && test -x /usr/bin/rsale && test ! -L /usr/bin/rsale
             head -n1 /usr/bin/rsale | grep -qx "#!/bin/sh"
