@@ -39,14 +39,14 @@ describe("app/nsh.json grants (Ishar B1)", () => {
   test("the worker the app spawns is found in app/worker and must be in process.execute", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const used = usages(REAL_APP);
-    const worker = used.filter((x) => x.need === "process" && x.program === "/opt/rustsale-v4/rustsale-rul-worker");
+    const worker = used.filter((x) => x.need === "process" && x.program === "/opt/rsale/rsale-rul-worker");
     expect(worker.length).toBeGreaterThan(0);
     expect(worker.every((x) => x.file.startsWith("worker/"))).toBe(true);
-    expect(manifest.capabilities.process.execute).toContain("/opt/rustsale-v4/rustsale-rul-worker");
+    expect(manifest.capabilities.process.execute).toContain("/opt/rsale/rsale-rul-worker");
     const noWorker = structuredClone(manifest);
-    noWorker.capabilities.process.execute = noWorker.capabilities.process.execute.filter((e: string) => e !== "/opt/rustsale-v4/rustsale-rul-worker");
+    noWorker.capabilities.process.execute = noWorker.capabilities.process.execute.filter((e: string) => e !== "/opt/rsale/rsale-rul-worker");
     const problems = check(noWorker, used);
-    expect(problems.some((p) => p.rule.includes("/opt/rustsale-v4/rustsale-rul-worker") && p.where.startsWith("worker/"))).toBe(true);
+    expect(problems.some((p) => p.rule.includes("/opt/rsale/rsale-rul-worker") && p.where.startsWith("worker/"))).toBe(true);
   });
 });
 
@@ -99,7 +99,7 @@ describe("a widened grant is refused (#238 N1)", () => {
     for (const host of ENGINE_ONLY_HOSTS) {
       const m = real();
       http(m).push({ host, schemes: ["https"], methods: ["GET"] });
-      expect(problemsOf(m).some((x) => x.includes(host) && x.includes("only the rustsale-engine sidecar"))).toBe(true);
+      expect(problemsOf(m).some((x) => x.includes(host) && x.includes("only the rsale-engine sidecar"))).toBe(true);
     }
   });
 
@@ -212,8 +212,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("(c4) a fixed per-OS data path is red again (#235: the root is ${dataDir}, not a path that XDG_DATA_HOME can move)", () => {
     const m = real();
-    m.capabilities.fs.read.push("${homeDir}/.local/share/rustsale-v4/exports");
-    expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rustsale-v4/exports"))).toBe(true);
+    m.capabilities.fs.read.push("${homeDir}/.local/share/rsale/exports");
+    expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rsale/exports"))).toBe(true);
   });
 
   test("the whole data folder (it holds the database) and a bare `fs: true` are refused as well", () => {
@@ -281,34 +281,34 @@ describe("check()", () => {
   });
 
   test("the worker the app starts is a program like any other, named by its absolute path", () => {
-    const used = [u("process", { file: "worker/locate.ts", line: 17, program: "/opt/rustsale-v4/rustsale-rul-worker" })];
+    const used = [u("process", { file: "worker/locate.ts", line: 17, program: "/opt/rsale/rsale-rul-worker" })];
     const caps = (execute: string[]) => ({ process: { execute } });
     expect(check({ capabilities: caps([]) }, used).map((x) => x.where)).toEqual(["worker/locate.ts:17"]);
-    expect(check({ capabilities: caps(["/opt/rustsale-v4/rustsale-rul-worker"]) }, used)).toEqual([]);
-    expect(check({ capabilities: caps(["/opt/rustsale-v4/rustsale-rul-worker", "other"]) }, used).map((x) => x.rule)).toEqual([
+    expect(check({ capabilities: caps(["/opt/rsale/rsale-rul-worker"]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["/opt/rsale/rsale-rul-worker", "other"]) }, used).map((x) => x.rule)).toEqual([
       "`process.execute` lists other, which no code runs",
     ]);
   });
 
   test("a worker named without a path resolves through PATH and is refused (#241)", () => {
-    const bare = [u("process", { file: "worker/locate.ts", line: 17, program: "rustsale-rul-worker" })];
-    const problems = check({ capabilities: { process: { execute: ["rustsale-rul-worker"] } } }, bare);
+    const bare = [u("process", { file: "worker/locate.ts", line: 17, program: "rsale-rul-worker" })];
+    const problems = check({ capabilities: { process: { execute: ["rsale-rul-worker"] } } }, bare);
     expect(problems.map((x) => x.rule)).toEqual([
-      "the worker is named `rustsale-rul-worker`, which resolves through PATH; use its absolute install path (#241)",
+      "the worker is named `rsale-rul-worker`, which resolves through PATH; use its absolute install path (#241)",
     ]);
     // a bare grant is refused even when the code already uses the absolute path
-    const abs = [u("process", { file: "worker/locate.ts", line: 17, program: "/opt/rustsale-v4/rustsale-rul-worker" })];
-    const mixed = check({ capabilities: { process: { execute: ["/opt/rustsale-v4/rustsale-rul-worker", "rustsale-rul-worker"] } } }, abs).map((x) => x.rule);
+    const abs = [u("process", { file: "worker/locate.ts", line: 17, program: "/opt/rsale/rsale-rul-worker" })];
+    const mixed = check({ capabilities: { process: { execute: ["/opt/rsale/rsale-rul-worker", "rsale-rul-worker"] } } }, abs).map((x) => x.rule);
     expect(mixed.some((r) => r.includes("resolves through PATH"))).toBe(true);
-    expect(mixed.some((r) => r.includes("lists rustsale-rul-worker, which no code runs"))).toBe(true);
+    expect(mixed.some((r) => r.includes("lists rsale-rul-worker, which no code runs"))).toBe(true);
   });
 
   test("the real app starts the worker by absolute path only (no PATH lookup in app/worker)", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
-    const workers = usages(REAL_APP).filter((x) => x.need === "process" && x.program?.endsWith("rustsale-rul-worker"));
+    const workers = usages(REAL_APP).filter((x) => x.need === "process" && x.program?.endsWith("rsale-rul-worker"));
     expect(workers.length).toBeGreaterThan(0);
     expect(workers.every((x) => x.program?.startsWith("/"))).toBe(true);
-    expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rustsale-rul-worker"))).toEqual(["/opt/rustsale-v4/rustsale-rul-worker"]);
+    expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rsale-rul-worker"))).toEqual(["/opt/rsale/rsale-rul-worker"]);
   });
 
   test("a program the code runs must be listed in process.execute, and each entry must be run", () => {

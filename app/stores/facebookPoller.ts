@@ -1,10 +1,10 @@
 /**
  * RS-V4 #356: Background & on-demand runner for the pure-Rul Facebook Comment Automation poller
- * (`/opt/rustsale-v4/rustsale-fb-poller`).
+ * (`/opt/rsale/rsale-fb-poller`).
  *
  * - Mounted once in `app/Shell.tsx` via `startFacebookCommentPoller()`, polling every 30 s with a
  *   strict single-flight guard so overlapping ticks or rapid button presses never spawn concurrent pollers.
- * - Runs `/opt/rustsale-v4/rustsale-fb-poller --data-dir <dataDir> --once` via `process.run`; NSH passes
+ * - Runs `/opt/rsale/rsale-fb-poller --data-dir <dataDir> --once` via `process.run`; NSH passes
  *   the 7 desktop-session environment variables in `app/nsh.json` (`capabilities.process.env`) so the
  *   OS keyring works without TSX ever reading `process.env`.
  * - Emits `facebook-comments-polled` through `emitCoreEvent` when new comments match or errors occur
@@ -98,8 +98,8 @@ function emptyPollStats(): FacebookPollStats {
 }
 
 /**
- * Lightweight DB pre-check through `rustsale-rul-worker` (`Facebook.accounts()`) so background ticks
- * never fork/exec `rustsale-fb-poller` when no active (`tokenStatus === "valid"`) Fanpage exists (#392).
+ * Lightweight DB pre-check through `rsale-rul-worker` (`Facebook.accounts()`) so background ticks
+ * never fork/exec `rsale-fb-poller` when no active (`tokenStatus === "valid"`) Fanpage exists (#392).
  */
 async function defaultHasActiveFacebookPages(): Promise<boolean> {
   try {
@@ -196,7 +196,7 @@ function posIntOrNull(v: unknown): number | null {
 }
 
 /**
- * RS #432 R3: parses the `{"event":"conversation-invalidated","data":{...}}` NDJSON lines `rustsale-fb-poller --once`
+ * RS #432 R3: parses the `{"event":"conversation-invalidated","data":{...}}` NDJSON lines `rsale-fb-poller --once`
  * prints before its `{"ok":...}` summary (a reaction on an OLD Messenger message ingests nothing, so only these lines
  * tell the UI to refresh). Only that one event name is allowed; `data` must be an object with a positive
  * `conversationId` (`reason: "profile"` may carry `0` / `null`, RS #437); at most `MAX_MESSENGER_UPDATED_IDS` events are kept.
@@ -231,7 +231,7 @@ export function parseInvalidationEvents(stdout: string): ConversationInvalidated
   return out;
 }
 
-/** Parses the single-line `{"ok": {...}}` JSON summary printed by `rustsale-fb-poller --once`. */
+/** Parses the single-line `{"ok": {...}}` JSON summary printed by `rsale-fb-poller --once`. */
 export function parsePollerOutput(stdout: string): FacebookPollStats | null {
   const lines = stdout.trim().split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -312,7 +312,7 @@ export async function pollFacebookCommentsOnce(
     return inFlight;
   }
   const deps = resolveDeps(opts.deps);
-  const command = deps.command ?? "/opt/rustsale-v4/rustsale-fb-poller";
+  const command = deps.command ?? "/opt/rsale/rsale-fb-poller";
   const dir = deps.dataDir();
   if (!dir) {
     const err = "Không xác định được thư mục dữ liệu để quét bình luận Facebook.";
@@ -396,7 +396,7 @@ export async function pollFacebookCommentsOnce(
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const msg = raw.includes("ENOENT")
-        ? "Không tìm thấy tiến trình quét bình luận Facebook (/opt/rustsale-v4/rustsale-fb-poller)."
+        ? "Không tìm thấy tiến trình quét bình luận Facebook (/opt/rsale/rsale-fb-poller)."
         : `Không thể chạy tiến trình quét bình luận Facebook: ${raw}`;
       if (!opts.silent) {
         deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source: "manual" });

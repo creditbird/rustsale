@@ -3,7 +3,7 @@
 # imports never overwrite each other; dir 0700 created if missing, file 0600 O_EXCL, a symlink --file is refused, <= 32 MiB, only that
 # exact file is removed afterwards) because the util worker only reads spooled files, then calls engine op importLeads.execute with
 #   {"file_path":..,"has_header":..,"conflict_strategy":..,"default_status":..,"mapping":{"name_col":N,...}}.
-# Data dir: --data-dir, RSALE_DATA_DIR, RUSTSALE_DATA_DIR, $XDG_DATA_HOME/rustsale-v4, $HOME/.local/share/rustsale-v4.
+# Data dir: --data-dir, RSALE_DATA_DIR, RUSTSALE_DATA_DIR, $XDG_DATA_HOME/rsale, $HOME/.local/share/rsale (the launcher migrates the legacy rustsale-v4 dir).
 # Export: func clli::try_run(gid) -> -1 (not `leads import`) | 0 ok | 1 api error | 2 usage/stage error.
 
 cap FS_READ|FS_WRITE|FFI|DIVERGE|CLOCK
@@ -67,8 +67,8 @@ data seg 0 {
   K_E_RUD = "RUSTSALE_DATA_DIR"
   K_E_XDG = "XDG_DATA_HOME"
   K_E_HOME = "HOME"
-  K_S_XDG = "/rustsale-v4"
-  K_S_HOME = "/.local/share/rustsale-v4"
+  K_S_XDG = "/rsale"
+  K_S_HOME = "/.local/share/rsale"
   K_ISP = "/import-spool"
   K_DPFX = "/cli-import-"
   K_DASH = "-"

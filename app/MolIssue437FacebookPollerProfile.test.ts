@@ -1,4 +1,4 @@
-// RS #437: `rustsale-fb-poller --once` prints a `reason: "profile"` event when it enriches a Messenger profile (name, photo). The
+// RS #437: `rsale-fb-poller --once` prints a `reason: "profile"` event when it enriches a Messenger profile (name, photo). The
 // event may name no single conversation (`conversationId` 0 / null / missing), and the runner must still forward it so
 // ConversationScreen reloads the inbox. Every other reason still needs a positive conversation id.
 import { expect, test } from "nsh/test";

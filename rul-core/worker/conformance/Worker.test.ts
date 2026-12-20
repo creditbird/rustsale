@@ -1,5 +1,5 @@
 // Runs against the real worker on a desktop development host:
-//   PATH="<dir of rustsale-rul-worker>:$PATH" nsh test --target tui
+//   PATH="<dir of rsale-rul-worker>:$PATH" nsh test --target tui
 // (headless runs have no `process`; the TUI host does, with a data directory per `open`).
 import { expect, open, test } from "nsh/test";
 

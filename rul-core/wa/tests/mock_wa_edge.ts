@@ -1,5 +1,5 @@
 // RS #385 (M4a): Self-contained Mock WhatsApp TLS/WSS Edge Server + Noise_XX + WABinary v3 +
-// waproto 0.7.0 + Mock Media CDN + Loopback Client + `rustsale-wa-worker` NDJSON E2E harness.
+// waproto 0.7.0 + Mock Media CDN + Loopback Client + `rsale-wa-worker` NDJSON E2E harness.
 //
 // Zero `.rs`, zero `.rls`, zero hardcoded local user paths, zero external binary dependencies.
 import { Database } from "bun:sqlite";
@@ -3419,7 +3419,7 @@ export class MockWaEdgeClient {
 }
 
 // ============================================================================
-// 7. `rustsale-wa-worker` Binary Resolver, NDJSON Spawner & SQLite DB Helpers
+// 7. `rsale-wa-worker` Binary Resolver, NDJSON Spawner & SQLite DB Helpers
 // ============================================================================
 
 export function resolveWaWorkerBin(buildOutDir?: string): string | null {

@@ -22,7 +22,7 @@ export function isTransientLock(message: string): boolean {
 }
 
 /**
- * State-machine refusals from `rustsale-wa-worker` and the Rul worker (#354): the entity moved to another state before
+ * State-machine refusals from `rsale-wa-worker` and the Rul worker (#354): the entity moved to another state before
  * the press landed. They are `conflict` (refresh the list), never `invalid_request` ("Dữ liệu chưa hợp lệ"), even when the
  * sentence says "invalid transition". Checked BEFORE the invalid/required/unsupported branch.
  */

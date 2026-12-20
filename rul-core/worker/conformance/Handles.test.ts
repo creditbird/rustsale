@@ -1,5 +1,5 @@
 // RS-V4 #215: the worker's handle table as a fixture table (see handles.ts). Run on the TUI host:
-//   PATH="<dir of rustsale-rul-worker>:$PATH" nsh test Handles.test.ts --target tui
+//   PATH="<dir of rsale-rul-worker>:$PATH" nsh test Handles.test.ts --target tui
 import { expect, open, test } from "nsh/test";
 
 const BAD_HANDLE =

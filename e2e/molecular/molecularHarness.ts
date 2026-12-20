@@ -2,12 +2,12 @@
  * RS-V4 #335: molecular E2E harness for the real worker + engine, driven from `bun test`.
  *
  * `nsh test` is headless and has no `process.spawn` ("process is available on desktop hosts"), so a test opened by
- * it can never reach `/opt/rustsale-v4/*`. This harness runs the app's OWN `WorkerPool`, `EngineClient`,
+ * it can never reach `/opt/rsale/*`. This harness runs the app's OWN `WorkerPool`, `EngineClient`,
  * `scraperHandlers` and `engineHandlers` (the same code `workerWire.connect` wires, with the same routing and the
  * same snake/camel normalisation) over real child processes spawned by Bun.
  *
  * Safety: every process runs in a folder under `/tmp/rs-mol-toro-*`, with `HOME`/`XDG_*` pointing into it. The
- * owner's real data folder (`~/.local/share/rustsale-v4`) is refused by `assertSandbox`.
+ * owner's real data folder (`~/.local/share/rsale`) is refused by `assertSandbox`.
  */
 import { mock } from "bun:test";
 import { EngineClient } from "../../app/engine/client";
@@ -40,7 +40,7 @@ export const SANDBOX_PREFIX = "/tmp/rs-mol-toro-";
 
 /** Throws unless `dir` is a folder this harness may write to. */
 export function assertSandbox(dir: string): void {
-  if (!dir.startsWith(SANDBOX_PREFIX) || dir.includes("..") || dir.includes("rustsale-v4") || dir.includes("com.rustsale")) {
+  if (!dir.startsWith(SANDBOX_PREFIX) || dir.includes("..") || dir.includes("rustsale-v4") || dir.includes("com.rustsale") || dir.includes("com.rsale") || dir.includes("/rsale/") || dir.endsWith("/rsale")) {
     throw new Error(`molecular harness refuses ${dir}: only ${SANDBOX_PREFIX}* is allowed, never the real data folder`);
   }
 }

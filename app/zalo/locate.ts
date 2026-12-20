@@ -1,18 +1,18 @@
 /**
- * RS-V4 #370 (M4-UI): where the app finds the pure-Rul Zalo worker sidecar (`rustsale-zalo-worker`).
+ * RS-V4 #370 (M4-UI): where the app finds the pure-Rul Zalo worker sidecar (`rsale-zalo-worker`).
  * Same security rule as `app/engine/locate.ts` and `app/worker/locate.ts`: shipped in the package
  * and started by its exact absolute path, never looked up in PATH.
  */
 import { isAbsolutePath } from "../worker/locate";
 
-/** The file name of the Zalo worker binary, as installed in `/opt/rustsale-v4/`. */
-export const ZALO_WORKER_FILE = "rustsale-zalo-worker";
+/** The file name of the Zalo worker binary, as installed in `/opt/rsale/`. */
+export const ZALO_WORKER_FILE = "rsale-zalo-worker";
 
 /**
- * Packaged Linux path for `rustsale-zalo-worker`.
+ * Packaged Linux path for `rsale-zalo-worker`.
  * `capabilities.process.execute` in `app/nsh.json` lists this exact string (NSH requires exact match).
  */
-export const ZALO_WORKER_PROGRAM = "/opt/rustsale-v4/rustsale-zalo-worker";
+export const ZALO_WORKER_PROGRAM = "/opt/rsale/rsale-zalo-worker";
 
 /** Why the Zalo worker cannot start or accept writes. `retry: false` means retrying cannot help. */
 export class ZaloWorkerError extends Error {
@@ -26,7 +26,7 @@ export class ZaloWorkerError extends Error {
   }
 }
 
-/** Resolves an explicit absolute override (tests/dev) or the packaged Linux `rustsale-zalo-worker` path. */
+/** Resolves an explicit absolute override (tests/dev) or the packaged Linux `rsale-zalo-worker` path. */
 export function resolveZaloWorkerCommand(command: string | undefined, platform: string): string {
   if (command !== undefined) {
     if (!isAbsolutePath(command)) {
@@ -45,7 +45,7 @@ export function resolveZaloWorkerCommand(command: string | undefined, platform: 
       false,
     );
   }
-  return command ?? "/opt/rustsale-v4/rustsale-zalo-worker";
+  return command ?? "/opt/rsale/rsale-zalo-worker";
 }
 
 /** Human-readable spawn failure diagnostic; marks ENOENT/EACCES as non-retryable. */

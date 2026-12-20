@@ -116,7 +116,7 @@ test("startFacebookCommentPoller enforces single-flight and emits only on matche
     tickFn!();
     tickFn!();
     expect(calls.length).toBe(1);
-    expect(calls[0].program).toBe("/opt/rustsale-v4/rustsale-fb-poller");
+    expect(calls[0].program).toBe("/opt/rsale/rsale-fb-poller");
     expect(calls[0].args).toEqual(["--data-dir", "/tmp/rs-356-fake-data", "--once"]);
     expect(pollingComments()).toBe(true);
 
@@ -215,7 +215,7 @@ test("FacebookHubScreen: fb-poll-comments-now blocks double-click, shows toast, 
     modules: {
       process: {
         "default.run": (program: string, args: string[]) => {
-          if (program === "/opt/rustsale-v4/rustsale-fb-poller") {
+          if (program === "/opt/rsale/rsale-fb-poller") {
             pollerRuns.push({ program, args });
             if (nextRunResult !== null) {
               const r = nextRunResult;

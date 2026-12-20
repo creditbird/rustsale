@@ -1,10 +1,10 @@
 # RSale v4 Phase 3 — Rootless Podman systemd Quadlet unit (RS-V4 #348)
 # Install on VPS as a non-root user:
 #   mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
-#   cp packaging/container/rustsale-headless.container ~/.config/containers/systemd/
+#   cp packaging/container/rsale-headless.container ~/.config/containers/systemd/
 #   # Optional: put RUSTSALE_SECRET_STORE=env secrets in ~/.config/rustsale-headless/env (chmod 0600)
 #   systemctl --user daemon-reload
-#   systemctl --user enable --now rustsale-headless.service
+#   systemctl --user enable --now rsale-headless.service
 
 [Unit]
 Description=RSale v4 Headless Server (daemon + pure-Rul workers + MCP)
@@ -12,13 +12,13 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=localhost/rustsale-headless:0.1.0-36
-ContainerName=rustsale-headless
+Image=localhost/rsale-headless:0.1.0-36
+ContainerName=rsale-headless
 # Rootless UID mapping: host UID maps to container UID 1000 so /data ownership stays clean (0700).
 UserNS=keep-id
 # Bind loopback ONLY on VPS: never expose 8787 directly to public interfaces.
 PublishPort=127.0.0.1:8787:8787
-# Dedicated headless data dir (never share with desktop ~/.local/share/rustsale-v4).
+# Dedicated headless data dir (never share with desktop ~/.local/share/rsale).
 Volume=%h/.local/share/rustsale-headless:/data:Z
 # Read-only root filesystem with bounded writable /tmp for Chromium/SQLite scratch.
 ReadOnly=true

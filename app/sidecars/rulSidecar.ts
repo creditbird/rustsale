@@ -1,9 +1,9 @@
 /**
  * RS-V4 #380 (M4): generic pure-TSX locator, supervisor, and NDJSON client for the 4 new pure-Rul sidecars:
- *   - `license` -> `/opt/rustsale-v4/rustsale-license-worker`
- *   - `util`    -> `/opt/rustsale-v4/rustsale-util-worker`
- *   - `scraper` -> `/opt/rustsale-v4/rustsale-scraper-worker`
- *   - `media`   -> `/opt/rustsale-v4/rustsale-media-worker`
+ *   - `license` -> `/opt/rsale/rsale-license-worker`
+ *   - `util`    -> `/opt/rsale/rsale-util-worker`
+ *   - `scraper` -> `/opt/rsale/rsale-scraper-worker`
+ *   - `media`   -> `/opt/rsale/rsale-media-worker`
  *
  * Mirrors `app/zalo/{locate,supervisor,client}.ts`:
  *   - packaged absolute paths only (never looked up in PATH);
@@ -23,7 +23,7 @@ export type RulSidecarKind = "license" | "util" | "scraper" | "media";
 
 /**
  * RS #414 (M3): a sidecar with no call in flight, no unsolicited event and no background work for this long is stopped
- * (stdin EOF -> clean exit 0) and respawned transparently by the next `callRulSidecar`. Never applies to `rustsale-zalo-worker`.
+ * (stdin EOF -> clean exit 0) and respawned transparently by the next `callRulSidecar`. Never applies to `rsale-zalo-worker`.
  */
 export const RUL_SIDECAR_IDLE_TIMEOUT_MS = 45_000;
 
@@ -80,34 +80,34 @@ export interface RulSidecarSpec {
 
 /**
  * Exact packaged Linux paths listed in `app/nsh.json` `capabilities.process.execute`.
- * Keeping `program: "/opt/rustsale-v4/..."` literals lets `check-capabilities.ts` verify every grant statically.
+ * Keeping `program: "/opt/rsale/..."` literals lets `check-capabilities.ts` verify every grant statically.
  */
 export const RUL_SIDECAR_SPECS: Readonly<Record<RulSidecarKind, RulSidecarSpec>> = {
   license: {
     kind: "license",
-    fileName: "rustsale-license-worker",
-    program: "/opt/rustsale-v4/rustsale-license-worker",
+    fileName: "rsale-license-worker",
+    program: "/opt/rsale/rsale-license-worker",
     envVar: "RUSTSALE_LICENSE_WORKER_BIN",
     label: "license worker",
   },
   util: {
     kind: "util",
-    fileName: "rustsale-util-worker",
-    program: "/opt/rustsale-v4/rustsale-util-worker",
+    fileName: "rsale-util-worker",
+    program: "/opt/rsale/rsale-util-worker",
     envVar: "RUSTSALE_UTIL_WORKER_BIN",
     label: "util worker",
   },
   scraper: {
     kind: "scraper",
-    fileName: "rustsale-scraper-worker",
-    program: "/opt/rustsale-v4/rustsale-scraper-worker",
+    fileName: "rsale-scraper-worker",
+    program: "/opt/rsale/rsale-scraper-worker",
     envVar: "RUSTSALE_SCRAPER_WORKER_BIN",
     label: "scraper worker",
   },
   media: {
     kind: "media",
-    fileName: "rustsale-media-worker",
-    program: "/opt/rustsale-v4/rustsale-media-worker",
+    fileName: "rsale-media-worker",
+    program: "/opt/rsale/rsale-media-worker",
     envVar: "RUSTSALE_MEDIA_WORKER_BIN",
     label: "media worker",
   },
@@ -139,7 +139,7 @@ export class RulSidecarError extends Error {
 
 /**
  * Resolves the absolute binary path for one of the 4 pure-Rul sidecars.
- * Priority: explicit `command` -> `env?.[spec.envVar]` -> packaged `/opt/rustsale-v4/rustsale-<kind>-worker` on Linux.
+ * Priority: explicit `command` -> `env?.[spec.envVar]` -> packaged `/opt/rsale/rustsale-<kind>-worker` on Linux.
  */
 export function resolveRulSidecarCommand(
   kind: RulSidecarKind,

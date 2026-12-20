@@ -6,13 +6,13 @@ run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_nam
 # no cargo, no rustc, no native/, 0 tracked *.rs / Cargo files repo-wide.
 #
 # Jobs:
-#   worker       Always runs. Installs the pinned rul, builds rustsale-rul-worker for the 4 platforms
+#   worker       Always runs. Installs the pinned rul, builds rsale-rul-worker for the 4 platforms
 #                (#188), verifies SHA256SUMS + manifest + a ping smoke, uploads the package.
 #   app          Needs only rul + nsh + bun (no cargo, no native/, no rustsale-core). Runs `nsh check`
 #                and headless `nsh test -j 1` in `app/` (no `--target tui`, no `xvfb-run`), enforcing
 #                the §3.2 #1/#8 guards (no `"rust"` in `app/nsh.json`, no `native/`, zero `rustsale/native`
 #                imports in `app/`).
-#   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rul and
+#   conformance  Needs only rul + nsh. Builds the worker from the committed rsale_worker.rul and
 #                runs rul-core/worker/conformance/test.sh --lifecycle (`nsh test --target tui` for real
 #                `process.spawn` worker tests, protocol, limits, #161 B1-B4, child lifecycle).
 #   buildcfg     Bun only (no cargo, no nsh). Runs build-config tests, capabilities tests + check,
@@ -104,8 +104,8 @@ jobs:
             if [ -x "$script" ]; then
               bin="$(RUL_TARGET=x86_64 "$script" "$RUNNER_TEMP/${kind}-worker" | tail -n 1)"
               test -x "$bin"
-              if ldd "$bin" | grep "not found"; then echo "rustsale-${kind}-worker has missing libs" >&2; exit 1; fi
-              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-${kind}-worker links GUI libs" >&2; exit 1; fi
+              if ldd "$bin" | grep "not found"; then echo "rsale-${kind}-worker has missing libs" >&2; exit 1; fi
+              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-${kind}-worker links GUI libs" >&2; exit 1; fi
               "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
               reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$bin" --stdio)"
               case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
@@ -114,8 +114,8 @@ jobs:
           if [ -x scripts/v4/build-rul-wa-worker.sh ]; then
             bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
             test -x "$bin"
-            if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
-            if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+            if ldd "$bin" | grep "not found"; then echo "rsale-wa-worker has missing libs" >&2; exit 1; fi
+            if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-wa-worker links GUI libs" >&2; exit 1; fi
             d="$(mktemp -d)"
             trap 'rm -rf "$d"' EXIT
             reply="$(printf '{"id":"sup-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
@@ -133,14 +133,14 @@ jobs:
               esac
             done
             echo "wa-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
-            case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+            case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-wa-worker\"*) ;; *) exit 1 ;; esac
             wa_in="${WA[1]}"; exec {wa_in}>&-
             wait "$WA_PID"
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.has.outputs.worker == 'true'
         with:
-          name: rustsale-rul-worker
+          name: rsale-rul-worker
           path: ${{ env.WORKER_PKG }}
           if-no-files-found: error
           retention-days: 14

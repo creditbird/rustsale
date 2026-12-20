@@ -216,7 +216,7 @@ data R_RX_END str "}}";
 data R_ID0 str "{\"id\":";
 data R_OK_NULL str ",\"ok\":null}";
 data R_OK_PONG str ",\"ok\":\"pong\"}";
-data R_OK_INFO str ",\"ok\":{\"name\":\"rustsale-wa-worker\",\"version\":\"0.1.0\",\"protocol\":1}}";
+data R_OK_INFO str ",\"ok\":{\"name\":\"rsale-wa-worker\",\"version\":\"0.1.0\",\"protocol\":1}}";
 data R_OK_QR str ",\"ok\":{\"qr_code\":";
 data R_QR_END str ",\"format\":\"raw\"}}";
 data R_ERR_CODE str ",\"err\":{\"code\":";

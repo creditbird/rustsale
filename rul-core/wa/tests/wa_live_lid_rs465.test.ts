@@ -6,7 +6,7 @@
  *   (3) the user's own phone sends in a group (participant = own LID) -> outbound message in the group, no identity for the account itself
  *   (4) a message to the account itself (`recipient` = own number) is not ingested
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker bun test rul-core/wa/tests/wa_live_lid_rs465.test.ts
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker bun test rul-core/wa/tests/wa_live_lid_rs465.test.ts
  * Everything lives in a mkdtemp dir under /tmp (no real user data).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -31,7 +31,7 @@ let waWorkerBin: string | null = null;
 beforeAll(() => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs465-wa-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_live_lid_rs465] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_live_lid_rs465] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
 }, 600_000);
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });

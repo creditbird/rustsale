@@ -19,5 +19,5 @@ cp nsh.json "$here/.nsh.json.orig"
 restore() { mv -f "$here/.workerPath.ts.orig" workerPath.ts; mv -f "$here/.nsh.json.orig" nsh.json; }
 trap restore EXIT
 printf 'export const REAL_WORKER: string | undefined = "%s";\n' "$exe" > workerPath.ts
-sed "s#/opt/rustsale-v4/rustsale-rul-worker#$exe#" "$here/.nsh.json.orig" > nsh.json
+sed "s#/opt/rsale/rsale-rul-worker#$exe#" "$here/.nsh.json.orig" > nsh.json
 nsh test --target tui Real.test.ts

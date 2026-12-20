@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# RS-V4 #380 (M3, Epic #131): builds `rustsale-scraper-worker`, the 100% pure-Rul NET-1 & Google Maps Scraper Supervisor.
+# RS-V4 #380 (M3, Epic #131): builds `rsale-scraper-worker`, the 100% pure-Rul NET-1 & Google Maps Scraper Supervisor.
 # Needs only the `rul` CLI (v1.3.1+), Rul stdlib (base64, json_tape, tls, http_client, sqlite_stmt),
 # and vendored `rul-core/vendor/stdlib/zip.rul` — zero new Rust, zero Cargo, zero GTK4/WebKit/X11.
 # Links only libc.so.6, libsqlite3.so.0, libssl.so.3, libcrypto.so.3, libz.so.1.
 # Output stays outside the repo.
 #
-#   scripts/v4/build-rul-scraper-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/scraper-worker)
+#   scripts/v4/build-rul-scraper-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/scraper-worker)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/scraper-worker}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/scraper-worker}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-}"
 if [ -z "$stdlib" ]; then
@@ -41,8 +41,8 @@ for mod in "${stdlib_mods[@]}"; do
   [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
-exe=rustsale-scraper-worker
-case "$target" in x86_64-windows) exe=rustsale-scraper-worker.exe ;; esac
+exe=rsale-scraper-worker
+case "$target" in x86_64-windows) exe=rsale-scraper-worker.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -65,9 +65,9 @@ done
   "${stdlib_mods[@]}" \
   "${scraper_mods[@]}" \
   --entry scraper_worker::main \
-  -o "$out/rustsale-scraper-worker.rl" >&2
+  -o "$out/rsale-scraper-worker.rl" >&2
 
-"$rul_bin" build -O "$out/rustsale-scraper-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-scraper-worker.rl"
+"$rul_bin" build -O "$out/rsale-scraper-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-scraper-worker.rl"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

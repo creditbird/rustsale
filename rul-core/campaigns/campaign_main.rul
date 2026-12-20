@@ -21,7 +21,7 @@ ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
 ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64
 ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
-data seg 0 "RUSTSALE_DATA_DIR\0--data-dir--claim--complete--limit--recover-stale-seconds--execution-id--outcome--error-message--account-id--help-h--version-VSENTFAILEDRETRYrustsale-campaign-scheduler 0.1.0\nrustsale-campaign-scheduler 0.1.0 (pure Rul Unified Multi-Step Campaign Scheduler)\nUsage:\n  rustsale-campaign-scheduler --data-dir <abs_dir> --claim [--limit <N>] [--recover-stale-seconds <S>]\n  rustsale-campaign-scheduler --data-dir <abs_dir> --complete --execution-id <id> --outcome <SENT|FAILED|RETRY> [--error-message <msg>] [--account-id <acc>]\nrustsale-campaign-scheduler: invalid arguments (use --help)\nrustsale-campaign-scheduler: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-campaign-scheduler: --outcome must be SENT, FAILED, or RETRY\nrustsale-campaign-scheduler: --execution-id must be a positive integer\n"
+data seg 0 "RUSTSALE_DATA_DIR\0--data-dir--claim--complete--limit--recover-stale-seconds--execution-id--outcome--error-message--account-id--help-h--version-VSENTFAILEDRETRYrustsale-campaign-scheduler 0.1.0\nrustsale-campaign-scheduler 0.1.0 (pure Rul Unified Multi-Step Campaign Scheduler)\nUsage:\n  rustsale-campaign-scheduler --data-dir <abs_dir> --claim [--limit <N>] [--recover-stale-seconds <S>]\n  rustsale-campaign-scheduler --data-dir <abs_dir> --complete --execution-id <id> --outcome <SENT|FAILED|RETRY> [--error-message <msg>] [--account-id <acc>]\nrustsale-campaign-scheduler: invalid arguments (use --help)\nrustsale-campaign-scheduler: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-campaign-scheduler: --outcome must be SENT, FAILED, or RETRY\nrustsale-campaign-scheduler: --execution-id must be a positive integer\nrsale-campaign-scheduler 0.1.0 (pure Rul Unified Multi-Step Campaign Scheduler)\nUsage:\n  rsale-campaign-scheduler --data-dir <abs_dir> --claim [--limit <N>] [--recover-stale-seconds <S>]\n  rsale-campaign-scheduler --data-dir <abs_dir> --complete --execution-id <id> --outcome <SENT|FAILED|RETRY> [--error-message <msg>] [--account-id <acc>]\nrsale-campaign-scheduler 0.1.0\nrsale-campaign-scheduler: invalid arguments (use --help)\nrsale-campaign-scheduler: --execution-id must be a positive integer\nrsale-campaign-scheduler: --outcome must be SENT, FAILED, or RETRY\nrsale-campaign-scheduler: --data-dir is required and must be an existing absolute directory without '..'\n"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=8192 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=64 witness=i64:plain
@@ -283,7 +283,7 @@ $26 = Call 5($23, 131, 2)
 $27 = CmpEq $26 1
 $28 = MaskOr $25 $27
 If $28
-Call 4(1, 193, 350)
+Call 4(1, 852, 341)
 SysExit 0
 End
 $29 = Call 5($23, 133, 9)
@@ -292,7 +292,7 @@ $31 = Call 5($23, 142, 2)
 $32 = CmpEq $31 1
 $33 = MaskOr $30 $32
 If $33
-Call 4(1, 159, 34)
+Call 4(1, 1193, 31)
 SysExit 0
 End
 $34 = Call 5($23, 28, 7)
@@ -314,7 +314,7 @@ If $39
 $40 = CmpLt %9 $19
 $41 = MaskNot $40
 If $41
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 %0 = SysArgv %9 1 0 1400
@@ -327,7 +327,7 @@ If $43
 $44 = CmpLt %9 $19
 $45 = MaskNot $44
 If $45
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 $46 = SysArgv %9 8 0 64
@@ -335,7 +335,7 @@ $47 = Call 6($46)
 $48 = CmpGt $47 0
 $49 = MaskNot $48
 If $49
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 %3 = $47
@@ -348,14 +348,14 @@ If $51
 $52 = CmpLt %9 $19
 $53 = MaskNot $52
 If $53
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 $54 = SysArgv %9 8 0 64
 $55 = Call 6($54)
 $56 = CmpLt $55 0
 If $56
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 %4 = $55
@@ -368,7 +368,7 @@ If $58
 $59 = CmpLt %9 $19
 $60 = MaskNot $59
 If $60
-Call 4(2, 781, 71)
+Call 4(2, 1281, 68)
 SysExit 2
 End
 $61 = SysArgv %9 8 0 64
@@ -376,7 +376,7 @@ $62 = Call 6($61)
 $63 = CmpGt $62 0
 $64 = MaskNot $63
 If $64
-Call 4(2, 781, 71)
+Call 4(2, 1281, 68)
 SysExit 2
 End
 %5 = $62
@@ -389,7 +389,7 @@ If $66
 $67 = CmpLt %9 $19
 $68 = MaskNot $67
 If $68
-Call 4(2, 711, 70)
+Call 4(2, 1349, 67)
 SysExit 2
 End
 $69 = SysArgv %9 8 0 64
@@ -410,7 +410,7 @@ If $75
 End
 $76 = CmpEq %6 0
 If $76
-Call 4(2, 711, 70)
+Call 4(2, 1349, 67)
 SysExit 2
 End
 %10 = 1
@@ -422,7 +422,7 @@ If $78
 $79 = CmpLt %9 $19
 $80 = MaskNot $79
 If $80
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 %7 = SysArgv %9 1 4096 2000
@@ -435,7 +435,7 @@ If $82
 $83 = CmpLt %9 $19
 $84 = MaskNot $83
 If $84
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 %8 = SysArgv %9 1 6144 256
@@ -443,7 +443,7 @@ End
 End
 $85 = CmpEq %10 0
 If $85
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End
 %9 = Add %9 1
@@ -465,7 +465,7 @@ End
 $93 = Call 7(%0)
 $94 = CmpEq $93 0
 If $94
-Call 4(2, 603, 108)
+Call 4(2, 1416, 105)
 SysExit 2
 End
 $95 = CmpEq %2 1
@@ -487,12 +487,12 @@ If $100
 $101 = CmpGt %5 0
 $102 = MaskNot $101
 If $102
-Call 4(2, 781, 71)
+Call 4(2, 1281, 68)
 SysExit 2
 End
 $103 = CmpEq %6 0
 If $103
-Call 4(2, 711, 70)
+Call 4(2, 1349, 67)
 SysExit 2
 End
 RegionStore 2 14 %8
@@ -508,7 +508,7 @@ Call 8(2, $105)
 SysExit 1
 End
 End
-Call 4(2, 543, 60)
+Call 4(2, 1224, 57)
 SysExit 2
 End 2
 output $f9

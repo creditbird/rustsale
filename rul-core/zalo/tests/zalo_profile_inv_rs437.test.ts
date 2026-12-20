@@ -1,6 +1,6 @@
 /**
- * RS #437 (Track 1, Zalo): hai đầu thật. `rustsale-zalo-worker` (Rul thật, DB tạm) ingest + enrich hồ sơ 1:1,
- * rồi `rustsale-rul-worker` (Rul thật) đọc `conversations.inboxTop`.
+ * RS #437 (Track 1, Zalo): hai đầu thật. `rsale-zalo-worker` (Rul thật, DB tạm) ingest + enrich hồ sơ 1:1,
+ * rồi `rsale-rul-worker` (Rul thật) đọc `conversations.inboxTop`.
  *
  * Bao phủ:
  *  (1) cmd 501 outbound self-echo (uidFrom "0", dName = tên CHÍNH CHỦ) tới `4432994366848299114`:
@@ -149,7 +149,7 @@ class ZaloWorker {
   }
 }
 
-/** rustsale-rul-worker client (NDJSON {id,op,args} -> {id,ok|err}). */
+/** rsale-rul-worker client (NDJSON {id,op,args} -> {id,ok|err}). */
 class RulWorker {
   private proc: ReturnType<typeof Bun.spawn>;
   private reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -329,7 +329,7 @@ beforeAll(() => {
   } else {
     const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, join(rootDir, "zbin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (built.exitCode !== 0) throw new Error(`zalo build failed: ${built.stderr.toString()}`);
-    zaloBin = join(rootDir, "zbin", "rustsale-zalo-worker");
+    zaloBin = join(rootDir, "zbin", "rsale-zalo-worker");
   }
   const pr = process.env.RS437_RUL_WORKER_BIN;
   if (pr) {
@@ -337,7 +337,7 @@ beforeAll(() => {
   } else {
     const built = Bun.spawnSync({ cmd: ["bash", RUL_BUILD_SCRIPT, join(rootDir, "rbin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (built.exitCode !== 0) throw new Error(`rul-worker build failed: ${built.stderr.toString()}`);
-    rulBin = join(rootDir, "rbin", "rustsale-rul-worker");
+    rulBin = join(rootDir, "rbin", "rsale-rul-worker");
   }
   expect(existsSync(zaloBin)).toBe(true);
   expect(existsSync(rulBin)).toBe(true);

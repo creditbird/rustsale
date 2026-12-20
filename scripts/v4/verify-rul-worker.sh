@@ -11,7 +11,7 @@ sha256sum -c SHA256SUMS >&2
 python3 -I - <<'PY'
 import hashlib, json, os, sys
 m = json.load(open("manifest.json"))
-assert m["schema"] == 1 and m["name"] == "rustsale-rul-worker", "bad manifest header"
+assert m["schema"] == 1 and m["name"] == "rsale-rul-worker", "bad manifest header"
 for p, e in m["platforms"].items():
     d = open(e["file"], "rb").read()
     assert hashlib.sha256(d).hexdigest() == e["sha256"], f"{p}: sha256 mismatch"
@@ -24,7 +24,7 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) host=macos-aarch64 ;;
   *) echo "no smoke for this host; hash check only" >&2; exit 0 ;;
 esac
-bin="$host/rustsale-rul-worker"
+bin="$host/rsale-rul-worker"
 [ -x "$bin" ] || { echo "no $host binary in $dir; hash check only" >&2; exit 0; }
 
 reply="$(printf '{"id":1,"op":"ping"}\n' | (cd "$(mktemp -d)" && timeout 10 "$OLDPWD/$bin" 2>/dev/null))" || { echo "worker exited non-zero on EOF" >&2; exit 1; }

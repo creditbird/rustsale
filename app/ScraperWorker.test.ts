@@ -73,7 +73,7 @@ test("laneOf puts the 7 W7 read ops on the reader lane and keeps deleteJob plus 
     expect(laneOf(op)).toBe("read");
   }
   expect(laneOf("googleMaps.deleteJob")).toBe("write");
-  // Moved to rustsale-wa-worker (#314) or HTTP/Nominatim: not registered in worker READ_OPS.
+  // Moved to rsale-wa-worker (#314) or HTTP/Nominatim: not registered in worker READ_OPS.
   expect(laneOf("googleMaps.resultsPage")).toBe("write");
   expect(laneOf("googleMapsMore.planGrid")).toBe("write");
   expect(laneOf("googleMapsMore.resolveBounds")).toBe("write");

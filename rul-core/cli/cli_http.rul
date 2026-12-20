@@ -250,7 +250,7 @@ data seg 12 "/cli.token"
 data seg 13 "{\"ok\":false,\"error\":{\"code\":\""
 data seg 14 "NO_TOKEN\",\"message\":\"no API token: pass --token-file, set RSALE_TOKEN_FILE or RSALE_TOKEN (legacy RUSTSALE_*), or run `rsale-cli token create`"
 data seg 15 "BAD_URL\",\"message\":\"unsupported --api-url: use http://<IPv4|localhost>:<port>"
-data seg 16 "CONNECT_FAILED\",\"message\":\"cannot reach rustsale-daemon (is `rsale-cli serve` running?)"
+data seg 16 "CONNECT_FAILED\",\"message\":\"cannot reach rsale-daemon (is `rsale-cli serve` running?)"
 data seg 17 "SEND_FAILED\",\"message\":\"connection lost while sending request"
 data seg 18 "BAD_RESPONSE\",\"message\":\"daemon returned an invalid HTTP response"
 data seg 19 "TOO_LARGE\",\"message\":\"request or response exceeds the CLI buffer"
@@ -260,7 +260,7 @@ data seg 22 "chunked"
 data seg 23 "POST /v1/rpc HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: "
 data seg 24 "\r\n"
 data seg 25 "GET /healthz HTTP/1.1\r\n"
-data seg 26 "Host: rustsale\r\nAccept: application/json\r\nConnection: close\r\n"
+data seg 26 "Host: rsale\r\nAccept: application/json\r\nConnection: close\r\n"
 data seg 27 "Authorization: Bearer "
 data seg 28 "\"ok\""
 data seg 29 "true"
@@ -3233,7 +3233,7 @@ Func 64
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 87
+$0 = CmpLt %1 84
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -3245,7 +3245,7 @@ RegionStore u8x1 2 $2 $5
 Br 0
 End
 End
-$6 = Add %0 87
+$6 = Add %0 84
 Return $6
 End 0
 # __cl_17__cli_http_resp
@@ -3514,7 +3514,7 @@ Func 75
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 61
+$0 = CmpLt %1 58
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -3527,7 +3527,7 @@ RegionStore u8x1 0 $m85 $5
 Br 0
 End
 End
-$6 = Add %0 61
+$6 = Add %0 58
 Return $6
 End 0
 # __cl_27__cli_http_hdr

@@ -21,7 +21,7 @@ const EXEMPT = /(\.test\.(ts|tsx)|\.generated\.ts)$/u;
 
 const RULES: { rule: string; re: RegExp }[] = [
   {
-    rule: "mentions VITE_SUPABASE_* or RUSTSALE_SUPABASE_* (Supabase settings stay in rustsale-engine / build config only)",
+    rule: "mentions VITE_SUPABASE_* or RUSTSALE_SUPABASE_* (Supabase settings stay in rsale-engine / build config only)",
     re: /(?:VITE|RUSTSALE)_SUPABASE/u,
   },
   {

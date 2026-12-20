@@ -252,7 +252,7 @@ export async function resolveZaloFriendRequest(
   return { kind: "compose", accounts: matching, defaultAccountId: preferred.id };
 }
 
-/** Sends a Zalo friend request through `ConversationNetwork.sendZaloFriendRequest` (`rustsale-zalo-worker`). */
+/** Sends a Zalo friend request through `ConversationNetwork.sendZaloFriendRequest` (`rsale-zalo-worker`). */
 export async function sendMemberZaloFriendRequest(
   profile: GroupMemberProfileTarget,
   channelAccountId: number | null,

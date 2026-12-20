@@ -425,12 +425,12 @@ afterAll(() => {
   }
 });
 
-describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 Signkey & Real-Time WSS)", () => {
+describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 Signkey & Real-Time WSS)", () => {
   test("1. CLI --version, --help, NDJSON ping (string & numeric id), zalo.info, error codes & 0700/0600 perms", async () => {
     const vProc = Bun.spawn([workerBin, "--version"], { stdout: "pipe", stderr: "pipe" });
     const vOut = await new Response(vProc.stdout).text();
     expect(await vProc.exited).toBe(0);
-    expect(vOut).toBe("rustsale-zalo-worker 0.1.0\n");
+    expect(vOut).toBe("rsale-zalo-worker 0.1.0\n");
 
     const hProc = Bun.spawn([workerBin, "--help"], { stdout: "pipe", stderr: "pipe" });
     const hOut = await new Response(hProc.stdout).text();
@@ -450,7 +450,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       w.send({ id: 43, op: "zalo.info" });
       const info = await w.nextLine();
       expect(info.id).toBe(43);
-      expect(info.ok.name).toBe("rustsale-zalo-worker");
+      expect(info.ok.name).toBe("rsale-zalo-worker");
       expect(info.ok.version).toBe("0.1.0");
       expect(info.ok.pureRul).toBe(true);
 
@@ -1574,7 +1574,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
     ).map((r) => r.name);
     refDb.close();
 
-    // Part A: Fresh empty dataDir -> rustsale-zalo-worker FIRST (creates rustsale.db), THEN rustsale-rul-worker db.open
+    // Part A: Fresh empty dataDir -> rsale-zalo-worker FIRST (creates rustsale.db), THEN rsale-rul-worker db.open
     const emptyDir = path.join(workTmpDir, "b1_empty_dir");
     fs.mkdirSync(emptyDir, { recursive: true, mode: 0o700 });
 

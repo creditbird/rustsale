@@ -81,7 +81,7 @@ function zaloRig(answers: "first" | "all", extra: Record<string, unknown> = {}) 
   const children: Child[] = [];
   const sup = new ZaloWorkerSupervisor({
     dataDir: "/data/rs",
-    command: "/opt/x/rustsale-zalo-worker",
+    command: "/opt/x/rsale-zalo-worker",
     timers: clock,
     onEvent: (e) => events.push(e),
     pingIntervalMs: 1_000,
@@ -104,7 +104,7 @@ function engineRig(answers: "first" | "all") {
   const children: Child[] = [];
   const sup = new EngineSupervisor({
     dataDir: "/data/rs",
-    command: "/opt/x/rustsale-wa-worker",
+    command: "/opt/x/rsale-wa-worker",
     timers: clock,
     pingIntervalMs: 1_000,
     maxRestarts: 2,

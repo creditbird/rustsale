@@ -1,14 +1,14 @@
 /**
  * RS-V4 #335 — Sandboxed real-binary harness for Area 5 (`Hội thoại`: `ConversationScreen` + 12 subcomponents/modals).
  *
- * Drives the REAL installed `/opt/rustsale-v4/rustsale-rul-worker` and `/opt/rustsale-v4/rustsale-engine` through
+ * Drives the REAL installed `/opt/rsale/rsale-rul-worker` and `/opt/rsale/rsale-engine` through
  * the production `connectWorker` (`workerWire.ts` with `routeAll = false`, `convWorker`, `networkWorker`,
  * `quickWorker`, `crmWorker`, `engineBridge`, `mediaBridge`, `mediaSpool`).
  *
  * Hard isolation guarantees:
- * 1. `assertArea5Sandbox` refuses any directory outside `/tmp/rs-mol-alice-*` (never `~/.local/share/rustsale-v4`
+ * 1. `assertArea5Sandbox` refuses any directory outside `/tmp/rs-mol-alice-*` (never `~/.local/share/rsale`
  *    or `~/.config/autostart`).
- * 2. Every spawn of `rustsale-engine` passes explicit `--secret-store file --secrets-dir <dir>/secrets --data-dir <dir>`
+ * 2. Every spawn of `rsale-engine` passes explicit `--secret-store file --secrets-dir <dir>/secrets --data-dir <dir>`
  *    with `DBUS_SESSION_BUS_ADDRESS` stripped from `env`, guaranteeing the owner's OS keyring is never read or written.
  */
 import { mock } from "bun:test";
@@ -41,7 +41,10 @@ export function assertArea5Sandbox(dir: string): void {
     !dir.startsWith(AREA5_SANDBOX_PREFIX) ||
     dir.includes("..") ||
     dir.includes("rustsale-v4") ||
-    dir.includes("com.rustsale")
+    dir.includes("com.rustsale") ||
+    dir.includes("com.rsale") ||
+    dir.includes("/rsale/") ||
+    dir.endsWith("/rsale")
   ) {
     throw new Error(
       `Area 5 molecular harness refuses ${dir}: only ${AREA5_SANDBOX_PREFIX}* is allowed, never real user data`,
@@ -110,7 +113,7 @@ export function bunArea5Spawn(cwd: string): SpawnFn {
   mkdirSync(secretsDir, { recursive: true });
 
   return (command, rawArgs) => {
-    const isEngine = command === ENGINE_PROGRAM || command.endsWith("/rustsale-engine");
+    const isEngine = command === ENGINE_PROGRAM || command.endsWith("/rsale-engine");
     const args =
       isEngine && !rawArgs.includes("--secret-store")
         ? ["--secret-store", "file", "--secrets-dir", secretsDir, ...rawArgs]
@@ -236,11 +239,11 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
 
   engine.start();
   for (let i = 0; i < 400 && engine.state !== "running"; i += 1) {
-    if (engine.state === "dead") throw new Error("rustsale-engine died during Area 5 startup");
+    if (engine.state === "dead") throw new Error("rsale-engine died during Area 5 startup");
     await new Promise((r) => setTimeout(r, 25));
   }
   if (engine.state !== "running") {
-    throw new Error(`rustsale-engine failed to enter running state (${engine.state})`);
+    throw new Error(`rsale-engine failed to enter running state (${engine.state})`);
   }
 
   // Trigger a core op on engine first so `CoreHost` runs all conversation SQLite migrations on `<dir>/rustsale.db`!
@@ -263,7 +266,7 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
   await pool.ready();
   const mainDb = await pool.openDb("rustsale.db");
 
-  // RS-V4 #370: start real `rustsale-zalo-worker` when installed (9th binary) so Zalo ops & Zalo outbox route to it.
+  // RS-V4 #370: start real `rsale-zalo-worker` when installed (9th binary) so Zalo ops & Zalo outbox route to it.
   let zaloWorker: ZaloWorkerClient | null = null;
   const zaloWorkerBin = await resolveArea5ZaloWorkerBin();
   if (zaloWorkerBin !== null) {
@@ -279,11 +282,11 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
     } as ConstructorParameters<typeof ZaloWorkerClient>[0]);
     zaloWorker.start();
     for (let i = 0; i < 400 && zaloWorker.state !== "running"; i += 1) {
-      if (zaloWorker.state === "dead") throw new Error("rustsale-zalo-worker died during Area 5 startup");
+      if (zaloWorker.state === "dead") throw new Error("rsale-zalo-worker died during Area 5 startup");
       await new Promise((r) => setTimeout(r, 25));
     }
     if (zaloWorker.state !== "running") {
-      throw new Error(`rustsale-zalo-worker failed to enter running state (${zaloWorker.state})`);
+      throw new Error(`rsale-zalo-worker failed to enter running state (${zaloWorker.state})`);
     }
   }
 

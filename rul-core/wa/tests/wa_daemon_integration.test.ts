@@ -1,22 +1,22 @@
 /**
- * RS #385 (M4a + M4b): End-to-End Integration Test Suite for `rustsale-daemon` + `rustsale-wa-worker`.
+ * RS #385 (M4a + M4b): End-to-End Integration Test Suite for `rsale-daemon` + `rsale-wa-worker`.
  *
  * Verifies:
- *  1. Starting `rustsale-daemon` with `--wa-worker-bin <bin>` routes `target: "wa"` AND backward-compat
- *     alias `target: "engine"` to `rustsale-wa-worker` (`ping`, `engine.info`, `whatsappQrImage`).
- *  2. Starting `rustsale-daemon` with `RUSTSALE_WA_WORKER_BIN` env override (taking precedence over
- *     `RUSTSALE_ENGINE_BIN`) routes both `target: "wa"` and `target: "engine"` to `rustsale-wa-worker`.
- *  3. Gate 0 B1 legacy v1 `session_<account_key>.db` migration on `rustsale-wa-worker` boot emits
- *     `conversation-invalidated`, which `rustsale-daemon` collects into its `daemon.events` ring buffer
+ *  1. Starting `rsale-daemon` with `--wa-worker-bin <bin>` routes `target: "wa"` AND backward-compat
+ *     alias `target: "engine"` to `rsale-wa-worker` (`ping`, `engine.info`, `whatsappQrImage`).
+ *  2. Starting `rsale-daemon` with `RUSTSALE_WA_WORKER_BIN` env override (taking precedence over
+ *     `RUSTSALE_ENGINE_BIN`) routes both `target: "wa"` and `target: "engine"` to `rsale-wa-worker`.
+ *  3. Gate 0 B1 legacy v1 `session_<account_key>.db` migration on `rsale-wa-worker` boot emits
+ *     `conversation-invalidated`, which `rsale-daemon` collects into its `daemon.events` ring buffer
  *     and serves via `prefix` and `since_seq` filters.
- *  4. `media.info` routes directly to slot 6 (`rustsale-media-worker`) without spawning or falling
- *     through to `rustsale-wa-worker`.
+ *  4. `media.info` routes directly to slot 6 (`rsale-media-worker`) without spawning or falling
+ *     through to `rsale-wa-worker`.
  *
  * Binary resolution:
  *  - `RUSTSALE_DAEMON_BIN` / `RUSTSALE_WA_WORKER_BIN` (and optional `RUSTSALE_WORKER_BIN`,
  *    `RUSTSALE_MEDIA_WORKER_BIN`) from environment; or auto-built when both
  *    `scripts/v4/build-rul-daemon.sh` and `scripts/v4/build-rul-wa-worker.sh` are present.
- *  - When `rustsale-wa-worker` is not available on an isolated branch, offline self-checks run and
+ *  - When `rsale-wa-worker` is not available on an isolated branch, offline self-checks run and
  *    live integration tests skip cleanly so `bun test` exits `0`.
  *
  * All temporary data lives under `/tmp` and is removed in `afterEach`/`afterAll`.
@@ -43,8 +43,8 @@ const WORKER_BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-worker.s
 const MEDIA_BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-media-worker.sh");
 const LEGACY_SCHEMA_SQL = join(REPO_ROOT, "rul-core", "db", "legacy_schema.sql");
 
-const EXPECTED_WA_WORKER_NAME = "rustsale-wa-worker";
-const EXPECTED_MEDIA_WORKER_NAME = "rustsale-media-worker";
+const EXPECTED_WA_WORKER_NAME = "rsale-wa-worker";
+const EXPECTED_MEDIA_WORKER_NAME = "rsale-media-worker";
 const GATE0_B1_LAST_ERROR =
   "Cần quét lại mã QR 1 lần sau khi nâng cấp hệ thống (toàn bộ tin nhắn & khách hàng được giữ nguyên).";
 
@@ -326,7 +326,7 @@ async function startDaemon(opts: {
     } catch {
       // ignore
     }
-    throw new Error(`rustsale-daemon failed to bind port (exit=${proc.exitCode}). stderr:\n${log}`);
+    throw new Error(`rsale-daemon failed to bind port (exit=${proc.exitCode}). stderr:\n${log}`);
   }
 
   const handle: DaemonHandle = {
@@ -391,7 +391,7 @@ beforeAll(() => {
     return;
   }
 
-  daemonBin = buildBinaryIfNeeded(ENV_DAEMON_BIN, null, DAEMON_BUILD_SCRIPT, "rustsale-daemon");
+  daemonBin = buildBinaryIfNeeded(ENV_DAEMON_BIN, null, DAEMON_BUILD_SCRIPT, "rsale-daemon");
   waWorkerBin = buildBinaryIfNeeded(
     ENV_WA_WORKER_BIN,
     null,
@@ -400,13 +400,13 @@ beforeAll(() => {
   );
   rulWorkerBin = buildBinaryIfNeeded(
     ENV_WORKER_BIN,
-    "/opt/rustsale-v4/rustsale-rul-worker",
+    "/opt/rsale/rsale-rul-worker",
     WORKER_BUILD_SCRIPT,
-    "rustsale-rul-worker",
+    "rsale-rul-worker",
   );
   mediaWorkerBin = buildBinaryIfNeeded(
     ENV_MEDIA_WORKER_BIN,
-    "/opt/rustsale-v4/rustsale-media-worker",
+    "/opt/rsale/rsale-media-worker",
     MEDIA_BUILD_SCRIPT,
     EXPECTED_MEDIA_WORKER_NAME,
   );
@@ -459,8 +459,8 @@ describe("wa_daemon_integration: offline workspace & legacy v1 fixture self-chec
 // 1. CLI --wa-worker-bin: target='wa' & compat alias target='engine'
 // ===========================================================================
 
-describe("1. rustsale-daemon --wa-worker-bin: target='wa' and alias target='engine' routing", () => {
-  liveTest("routes ping, engine.info, and whatsappQrImage to rustsale-wa-worker via both target='wa' and target='engine'", async () => {
+describe("1. rsale-daemon --wa-worker-bin: target='wa' and alias target='engine' routing", () => {
+  liveTest("routes ping, engine.info, and whatsappQrImage to rsale-wa-worker via both target='wa' and target='engine'", async () => {
     const ws = seedDaemonWorkspace();
     const daemon = await startDaemon({
       dataDir: ws.dataDir,
@@ -531,8 +531,8 @@ describe("1. rustsale-daemon --wa-worker-bin: target='wa' and alias target='engi
 // 2. Env RUSTSALE_WA_WORKER_BIN override & precedence over RUSTSALE_ENGINE_BIN
 // ===========================================================================
 
-describe("2. rustsale-daemon RUSTSALE_WA_WORKER_BIN env override", () => {
-  liveTest("spawns rustsale-wa-worker from RUSTSALE_WA_WORKER_BIN (taking precedence over RUSTSALE_ENGINE_BIN)", async () => {
+describe("2. rsale-daemon RUSTSALE_WA_WORKER_BIN env override", () => {
+  liveTest("spawns rsale-wa-worker from RUSTSALE_WA_WORKER_BIN (taking precedence over RUSTSALE_ENGINE_BIN)", async () => {
     const ws = seedDaemonWorkspace();
     const daemon = await startDaemon({
       dataDir: ws.dataDir,
@@ -575,7 +575,7 @@ describe("2. rustsale-daemon RUSTSALE_WA_WORKER_BIN env override", () => {
 // ===========================================================================
 
 describe("3. Gate 0 B1 legacy v1 boot event collected in daemon.events", () => {
-  liveTest("drains conversation-invalidated emitted by rustsale-wa-worker on legacy v1 migration and filters by prefix & since_seq", async () => {
+  liveTest("drains conversation-invalidated emitted by rsale-wa-worker on legacy v1 migration and filters by prefix & since_seq", async () => {
     const ws = seedDaemonWorkspace({ withLegacyV1WaAccount: true });
     expect(existsSync(ws.sessionDbPath!)).toBe(true);
 
@@ -585,7 +585,7 @@ describe("3. Gate 0 B1 legacy v1 boot event collected in daemon.events", () => {
       extraArgs: ["--wa-worker-bin", waWorkerBin],
     });
 
-    // Trigger lazy spawn of rustsale-wa-worker so Gate 0 B1 runs on startup
+    // Trigger lazy spawn of rsale-wa-worker so Gate 0 B1 runs on startup
     const bootInfo = await postRpc(daemon.baseUrl, { target: "wa", op: "engine.info", args: {} });
     expect(bootInfo.status).toBe(200);
     expect(bootInfo.json.result.name).toBe(EXPECTED_WA_WORKER_NAME);
@@ -670,11 +670,11 @@ describe("3. Gate 0 B1 legacy v1 boot event collected in daemon.events", () => {
 });
 
 // ===========================================================================
-// 4. media.info routes to slot 6 (rustsale-media-worker), NEVER rustsale-wa-worker
+// 4. media.info routes to slot 6 (rsale-media-worker), NEVER rsale-wa-worker
 // ===========================================================================
 
-describe("4. media.info routes to slot 6 (media-worker) and does not fall through to rustsale-wa-worker", () => {
-  liveTest("routes media.info directly to rustsale-media-worker (slot 6) across targets, isolated from rustsale-wa-worker", async () => {
+describe("4. media.info routes to slot 6 (media-worker) and does not fall through to rsale-wa-worker", () => {
+  liveTest("routes media.info directly to rsale-media-worker (slot 6) across targets, isolated from rsale-wa-worker", async () => {
     const ws = seedDaemonWorkspace();
     const daemon = await startDaemon({
       dataDir: ws.dataDir,
@@ -683,7 +683,7 @@ describe("4. media.info routes to slot 6 (media-worker) and does not fall throug
     });
 
     // Call media.info via target='media', target='engine', and target='wa':
-    // all must route to slot 6 (rustsale-media-worker), NOT rustsale-wa-worker.
+    // all must route to slot 6 (rsale-media-worker), NOT rsale-wa-worker.
     for (const target of ["media", "engine", "wa"] as const) {
       const resp = await postRpc(daemon.baseUrl, { target, op: "media.info", args: {} });
       expect(resp.status).toBe(200);
@@ -693,7 +693,7 @@ describe("4. media.info routes to slot 6 (media-worker) and does not fall throug
       expect(resp.json.result.pureRul).toBe(true);
     }
 
-    // Contrasting WA op on the same daemon reaches rustsale-wa-worker cleanly
+    // Contrasting WA op on the same daemon reaches rsale-wa-worker cleanly
     const waInfo = await postRpc(daemon.baseUrl, { target: "wa", op: "engine.info", args: {} });
     expect(waInfo.status).toBe(200);
     expect(waInfo.json.ok).toBe(true);

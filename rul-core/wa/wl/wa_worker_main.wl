@@ -1,8 +1,8 @@
 module wa_worker;
 cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 
-// RS #385 M4a step (c): entry point of `rustsale-wa-worker` (pure Rul, replaces the still-Rust `rustsale-engine`).
-// Same CLI contract as the engine:   rustsale-wa-worker --data-dir <abs path> [--secret-store <v>] [--secrets-dir <dir>]
+// RS #385 M4a step (c): entry point of `rsale-wa-worker` (pure Rul, replaces the still-Rust legacy engine).
+// Same CLI contract as the engine:   rsale-wa-worker --data-dir <abs path> [--secret-store <v>] [--secrets-dir <dir>]
 //   env fallback RUSTSALE_DATA_DIR (flag wins; empty ignored). Exit codes: 0 ok, 64 usage, 74 IO, 75 lock busy, 78 data dir unusable.
 //   NDJSON over stdin/stdout (see wa_domain_ops.wl); stdin EOF => clean shutdown (QR attempt cancelled, temp db removed).
 region mem "wam.mem" 0 u8 67108864 import;
@@ -67,11 +67,11 @@ data N_DB str "/rustsale.db";
 data N_LEGACY str "com.rustsale.crm";
 data N_LEGACY_V4 str "com.rustsale.crm.v4";
 data N_DOTDOT str "..";
-data L_USAGE str "rustsale-wa-worker: usage: rustsale-wa-worker --data-dir <absolute path> [--secret-store <v>] [--secrets-dir <dir>]\n";
-data L_BADDIR str "rustsale-wa-worker: data directory is not usable\n";
-data L_BUSY str "rustsale-wa-worker: another instance already holds engine.lock\n";
-data L_IO str "rustsale-wa-worker: cannot open engine.lock\n";
-data L_BOOT str "rustsale-wa-worker: boot step failed (non-fatal)\n";
+data L_USAGE str "rsale-wa-worker: usage: rsale-wa-worker --data-dir <absolute path> [--secret-store <v>] [--secrets-dir <dir>]\n";
+data L_BADDIR str "rsale-wa-worker: data directory is not usable\n";
+data L_BUSY str "rsale-wa-worker: another instance already holds engine.lock\n";
+data L_IO str "rsale-wa-worker: cannot open engine.lock\n";
+data L_BOOT str "rsale-wa-worker: boot step failed (non-fatal)\n";
 
 include "prelude.wl";
 include "wa_layout.wl";

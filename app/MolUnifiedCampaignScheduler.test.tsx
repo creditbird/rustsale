@@ -94,7 +94,7 @@ test("tickUnifiedCampaignsOnce passes boot recovery once, dispatches real engine
     expect(runningCampaignTick()).toBe(true);
     const p2 = tickUnifiedCampaignsOnce({ silent: true });
     expect(procCalls.length).toBe(1);
-    expect(procCalls[0]?.program).toBe("/opt/rustsale-v4/rustsale-campaign-scheduler");
+    expect(procCalls[0]?.program).toBe("/opt/rsale/rsale-campaign-scheduler");
     expect(procCalls[0]?.args).toContain("--recover-stale-seconds");
 
     releaseClaim!({
@@ -227,7 +227,7 @@ test("CampaignCenterScreen triggers immediate scheduler tick on Start and refres
     modules: {
       process: {
         "default.run": (program: string, args: string[]) => {
-          if (program === "/opt/rustsale-v4/rustsale-campaign-scheduler") {
+          if (program === "/opt/rsale/rsale-campaign-scheduler") {
             schedRuns.push({ program, args });
             return Promise.resolve({
               code: 0,

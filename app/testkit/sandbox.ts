@@ -1,7 +1,7 @@
 /**
  * RS-V4 #187: `Demo.prepare`, `Demo.tempDir` and `Demo.shotsOnly` in TSX, with the same safety rules as native
  * `demo.rs`: a sandbox is a new or empty folder under the system temp folder, marked with a file, and never a path
- * that names the app's own data (`com.rustsale.crm*`, `rustsale-v4`).
+ * that names the app's own data (`com.rsale.crm*`, `rsale`, and the legacy `com.rustsale.crm*`, `rustsale-v4`).
  *
  * Differences from native: nsh's `os` has no `tmpdir` and `fs/promises` has no `realpath`, so the temp folder is the
  * constant `TEMP_DIR` and paths are normalised lexically (`.`/`..`/`//`), not through symlinks. The app is not granted
@@ -14,14 +14,14 @@ import { mkdir, readdir, stat, writeFile } from "fs/promises";
 export const MARKER = ".rustsale-demo-sandbox";
 /** The system temp folder a sandbox must live under. */
 export const TEMP_DIR = "/tmp";
-const REAL_DATA = "com.rustsale.crm";
-const REAL_V4_DATA = "rustsale-v4";
+const REAL_DATA = ["com.rsale.crm", "com.rustsale.crm"];
+const REAL_V4_DATA = ["rsale", "rustsale-v4"];
 
 /** Whether any component of `dir` names the app's own data folder. Pure. */
 export function namesRealData(dir: string): boolean {
   return dir.split("/").some((part) => {
     const name = part.toLowerCase();
-    return name.startsWith(REAL_DATA) || name === REAL_V4_DATA;
+    return REAL_DATA.some((d) => name.startsWith(d)) || REAL_V4_DATA.includes(name);
   });
 }
 

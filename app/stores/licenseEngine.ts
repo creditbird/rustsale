@@ -1,5 +1,5 @@
 /**
- * RS-V4 #230: TSX adapter and reactive store for `license.*` ops on `rustsale-wa-worker`.
+ * RS-V4 #230: TSX adapter and reactive store for `license.*` ops on `rsale-wa-worker`.
  *
  * Mirrors the NDJSON contract of the `license.*` ops written down in
  * `docs/v4/license-move-to-engine.md` (Q1–Q4 locked 13/12/2026):
@@ -586,7 +586,7 @@ export interface LicenseEngineClient {
 export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClient {
   return {
     async status(): Promise<LicenseSnapshot> {
-      // `license.status` is Fast read-only in `rustsale-wa-worker`; never pass `refresh: true`.
+      // `license.status` is Fast read-only in `rsale-wa-worker`; never pass `refresh: true`.
       const raw = await call("license.status", {});
       return sanitizeSnapshot(raw);
     },
@@ -665,7 +665,7 @@ export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClie
 }
 
 export interface LicenseEngineStoreOptions {
-  /** Calls a single NDJSON op on `rustsale-wa-worker`. */
+  /** Calls a single NDJSON op on `rsale-wa-worker`. */
   call: EngineCaller;
   /** Optional event subscription wiring `license-changed` and `license-payment-updated`. */
   subscribe?: EngineEventSubscribe;
@@ -713,7 +713,7 @@ export interface LicenseEngineStore {
   openModal(): void;
   /** Closes the modal unless `preventClose` is active; stops polling without canceling the order. */
   closeModal(): void;
-  /** Authenticates via `license.signIn` (tokens stay inside `rustsale-wa-worker`). */
+  /** Authenticates via `license.signIn` (tokens stay inside `rsale-wa-worker`). */
   signIn(email: string, password: string): Promise<void>;
   /** Registers an account via `license.register`; leaves current session untouched. */
   register(email: string, password: string): Promise<boolean>;
@@ -732,7 +732,7 @@ export interface LicenseEngineStore {
 }
 
 /**
- * Creates a reactive license store backed entirely by `rustsale-wa-worker` ops and events.
+ * Creates a reactive license store backed entirely by `rsale-wa-worker` ops and events.
  * Contains no outbound HTTP calls, no polling timers, and never persists tokens in TSX `Storage`.
  */
 export function createLicenseEngineStore(options: LicenseEngineStoreOptions): LicenseEngineStore {

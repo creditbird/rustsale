@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# RS #385 M4a: builds `rustsale-wa-worker`, the 100% pure-Rul WhatsApp worker (0 Rust, 0 .rls) that replaces the
-# still-Rust `rustsale-engine`. Needs only the `rul` CLI and Rul stdlib (base64, tls, ws_frame, sqlite_stmt).
+# RS #385 M4a: builds `rsale-wa-worker`, the 100% pure-Rul WhatsApp worker (0 Rust, 0 .rls) that replaces the
+# still-Rust `rsale-engine`. Needs only the `rul` CLI and Rul stdlib (base64, tls, ws_frame, sqlite_stmt).
 # Zero GTK4/WebKit/X11; links only libc.so.6, libsqlite3.so.0, libssl.so.3, libcrypto.so.3, libz.so.1.
 # Output stays outside the repo.
 #
-#   scripts/v4/build-rul-wa-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/wa-worker)
+#   scripts/v4/build-rul-wa-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/wa-worker)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/wa-worker}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/wa-worker}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-}"
 if [ -z "$stdlib" ]; then
@@ -39,8 +39,8 @@ for mod in "${stdlib_mods[@]}"; do
   [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
-exe=rustsale-wa-worker
-case "$target" in x86_64-windows) exe=rustsale-wa-worker.exe ;; esac
+exe=rsale-wa-worker
+case "$target" in x86_64-windows) exe=rsale-wa-worker.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -71,9 +71,9 @@ done
   "${stdlib_mods[@]}" \
   "${wa_mods[@]}" \
   --entry wa_worker::main \
-  -o "$out/rustsale-wa-worker.rl" >&2
+  -o "$out/rsale-wa-worker.rl" >&2
 
-"$rul_bin" build -O "$out/rustsale-wa-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-wa-worker.rl"
+"$rul_bin" build -O "$out/rsale-wa-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-wa-worker.rl"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

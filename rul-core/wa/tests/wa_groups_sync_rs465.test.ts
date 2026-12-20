@@ -7,7 +7,7 @@
  *   <iq type="get" xmlns="w:g2" to="g.us"><participating>[<participants/>][<description/>]</participating></iq>
  * and reads `<groups><group id subject>[<participant jid/>..]</group>..</groups>`.
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker bun test rul-core/wa/tests/wa_groups_sync_rs465.test.ts
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker bun test rul-core/wa/tests/wa_groups_sync_rs465.test.ts
  * Everything lives in a mkdtemp dir under /tmp (no real user data).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -32,7 +32,7 @@ let waWorkerBin: string | null = null;
 beforeAll(() => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs465-wagrp-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_groups_sync_rs465] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_groups_sync_rs465] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
 }, 600_000);
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });

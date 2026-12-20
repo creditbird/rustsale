@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packaging/linux/rustsale-v4.png" width="112" height="112" alt="RSale">
+  <img src="packaging/linux/rsale.png" width="112" height="112" alt="RSale">
 </p>
 
 <h1 align="center">RSale</h1>
@@ -43,7 +43,7 @@ The Linux desktop app renders natively on **GTK 4 / NSH `0.10.1`** with pure Typ
 |---|---|
 | **Omnichannel Inbox (4 Channels)** | Unified conversations for **Zalo** (pure-Rul `zca-rl`), **WhatsApp** (pure-Rul `wa-rl`), **Facebook Messenger**, and **Email** — replies, reactions, pins, recall, forwarding, `@mentions`, link cards, clipboard paste, and multi-channel file/image sending. |
 | **Native UI (GTK 4 / NSH `0.10.1`)** | Crisp `150ms` motion (`<= 200ms` cap, honors `reduceMotion()`), iOS-style frosted glass surfaces (`backdropFilter <= 16px`, zero glass inside `<List>` rows), and bundled chime notification sound. |
-| **Local-First SQLite & Low RAM** | Isolated SQLite WAL store (`~/.local/share/rustsale-v4/rustsale.db`), `rustsale-zalo-worker` ~12–13 MiB RSS (THP disabled + scratch trim), and `rustsale-media-worker` ~18 MiB RSS with `<= 320px` local thumbnail cache (`thumbs/`). |
+| **Local-First SQLite & Low RAM** | Isolated SQLite WAL store (`~/.local/share/rsale/rustsale.db`), `rsale-zalo-worker` ~12–13 MiB RSS (THP disabled + scratch trim), and `rsale-media-worker` ~18 MiB RSS with `<= 320px` local thumbnail cache (`thumbs/`). |
 | **Lead Gen & CRM Pipeline** | Google Maps headless scraping (`cloak-runtime`), leads/categories/contacts/deals Kanban pipeline, multi-step campaigns, quick replies & templates, `.csv`/`.xlsx` lead import & `.csv` export, and `.rsbak` backup/restore. |
 | **CLI-First + Thin MCP** | Full-coverage `rsale-cli` (22 groups, `--json --compact --fields ... --limit 20`), thin 10-tool `rsale-mcp` (~990 tokens), and compact AI skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~290 tokens). |
 
@@ -53,13 +53,13 @@ The Linux desktop app renders natively on **GTK 4 / NSH `0.10.1`** with pure Typ
 
 | Distro | Package | Notes |
 |---|---|---|
-| Ubuntu 24.04 / Debian 13 | `rustsale-v4_<ver>_amd64.deb` | Built in target distro container (`packaging/linux/build-deb-container.sh`) |
-| Arch Linux / CachyOS | `rustsale-v4-<ver>-x86_64.pkg.tar.zst` | Built via `PKGBUILD` (`packaging/linux/build-arch-container.sh`) |
-| Fedora | `rustsale-v4-*.rpm` | Spec in `packaging/linux/rustsale.spec` |
+| Ubuntu 24.04 / Debian 13 | `rsale_<ver>_amd64.deb` | Built in target distro container (`packaging/linux/build-deb-container.sh`) |
+| Arch Linux / CachyOS | `rsale-<ver>-x86_64.pkg.tar.zst` | Built via `PKGBUILD` (`packaging/linux/build-arch-container.sh`) |
+| Fedora | `rsale-*.rpm` | Spec in `packaging/linux/rsale.spec` |
 
-All desktop packages install to `/opt/rustsale-v4/` and store data in `~/.local/share/rustsale-v4` (app id `com.rustsale.crm.v4`):
+All desktop packages install to `/opt/rsale/` and store data in `~/.local/share/rsale` (app id `com.rsale.crm`):
 
-- **GUI:** `/usr/bin/rsale` (symlink to `/usr/bin/rustsale-v4`, wraps `/opt/rustsale-v4/RSale` with glibc arena limits)
+- **GUI:** `/usr/bin/rsale` (launcher script, wraps `/opt/rsale/RSale` with glibc arena limits)
 - **CLI:** `/usr/bin/rsale-cli` (legacy compat symlinks: `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`)
 - **MCP:** `/usr/bin/rsale-mcp` (legacy compat symlink: `/usr/bin/rustsale-mcp`)
 
@@ -73,18 +73,18 @@ Run 24/7 on a Linux VPS with **0 GTK4 / WebKitGTK / X11 / Wayland** packages (`d
 # Build from a directory containing the 13 headless Linux x86_64 binaries
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-36 \
+  -t localhost/rsale-headless:0.1.0-36 \
   /path/to/staged-13-binaries
 
 # Install and start the rootless systemd Quadlet unit
 mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
 install -m 0600 /dev/null ~/.config/rustsale-headless/env
-cp packaging/container/rustsale-headless.container ~/.config/containers/systemd/
+cp packaging/container/rsale-headless.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
-systemctl --user enable --now rustsale-headless.service
+systemctl --user enable --now rsale-headless.service
 
 # Create a scoped Bearer token (printed once; stored as SHA-256)
-podman exec rustsale-headless rsale token create \
+podman exec rsale-headless rsale token create \
   --data-dir /data --name agent --scopes inbox,timeline,read,crm_write,send
 ```
 
@@ -127,17 +127,17 @@ RSale isolates UI, domain workers, and browser automation across strict OS proce
 app/  (NSH 0.10.1 pure TSX, 0 Rust)
   │
   ├── stdio NDJSON ──▶ rul-core/ (12 pure-Rul v1.3.1 Compact .rul binaries, 0 GUI libs)
-  │                      • rustsale-rul-worker          SQLite WAL CRM, inbox/timelines, AI rules
-  │                      • rustsale-daemon              Loopback HTTP /healthz, /v1/rpc, /mcp supervisor
+  │                      • rsale-rul-worker          SQLite WAL CRM, inbox/timelines, AI rules
+  │                      • rsale-daemon              Loopback HTTP /healthz, /v1/rpc, /mcp supervisor
   │                      • rsale-cli / rsale-mcp        22-group CLI + thin 10-tool MCP server
-  │                      • rustsale-zalo-worker         Pure-Rul Zalo worker (zca-rl)
-  │                      • rustsale-wa-worker           Thin pure-Rul WhatsApp worker sidecar (wa-rl)
-  │                      • rustsale-media-worker        Spool, <=320px thumbnails, QR PNG, FB/Email/WA outbox
-  │                      • rustsale-scraper-worker      Google Maps & catalog scraper + NET-1 SSRF guard
-  │                      • rustsale-util-worker         HWID, .csv/.xlsx import, SMTP test & email outreach
-  │                      • rustsale-license-worker      Secret vault + compile-time baked Supabase billing
-  │                      • rustsale-fb-poller           Facebook comment automation poller
-  │                      • rustsale-campaign-scheduler  Multi-step campaign scheduler
+  │                      • rsale-zalo-worker         Pure-Rul Zalo worker (zca-rl)
+  │                      • rsale-wa-worker           Thin pure-Rul WhatsApp worker sidecar (wa-rl)
+  │                      • rsale-media-worker        Spool, <=320px thumbnails, QR PNG, FB/Email/WA outbox
+  │                      • rsale-scraper-worker      Google Maps & catalog scraper + NET-1 SSRF guard
+  │                      • rsale-util-worker         HWID, .csv/.xlsx import, SMTP test & email outreach
+  │                      • rsale-license-worker      Secret vault + compile-time baked Supabase billing
+  │                      • rsale-fb-poller           Facebook comment automation poller
+  │                      • rsale-campaign-scheduler  Multi-step campaign scheduler
   │
   └── scraper exec ──▶ sidecars/cloak-runtime (headless Chromium sidecar for Google Maps)
 ```
@@ -172,7 +172,7 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 | [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md) | 3-layer architecture, RAM/perf benchmarks, security controls, CI |
 | [docs/v4/rul-cli.md](docs/v4/rul-cli.md) | `rsale-cli` 22 groups, `--fields`/`--compact`/`--limit`, env precedence |
 | [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | Thin 10-tool `rsale-mcp` (`--stdio` & `--http`, MCP `2025-06-18`) |
-| [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rustsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, scopes, rate limits |
+| [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, scopes, rate limits |
 | [docs/local-api.md](docs/local-api.md) | Local API HTTP & RPC reference, scopes, image safety, audit log |
 | [docs/v4/WORKER_PROTOCOL.md](docs/v4/WORKER_PROTOCOL.md) | NDJSON framing, op groups, handle table, limits, idempotency |
 | [rul-core/README.md](rul-core/README.md) | Pure-Rul `v1.3.1` Compact `.rul` layout, region budgets, build scripts |

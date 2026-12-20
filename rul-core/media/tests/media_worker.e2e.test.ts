@@ -363,7 +363,7 @@ function startMockSmtpServer(): Promise<{
   });
 }
 
-describe("rustsale-media-worker pure-Rul E2E", () => {
+describe("rsale-media-worker pure-Rul E2E", () => {
   let workDir = "";
   let binPath = "";
   let dataDir = "";
@@ -395,7 +395,7 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     if (proc.exitCode !== 0) {
       throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
     }
-    binPath = join(buildOut, "rustsale-media-worker");
+    binPath = join(buildOut, "rsale-media-worker");
 
     dataDir = join(workDir, "data");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -1374,7 +1374,7 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     const mInfo = await worker.call("media.info");
     expect(wInfo.err).toBeUndefined();
     expect(wInfo.ok).toEqual(mInfo.ok);
-    expect((wInfo.ok as { name: string; pureRul: boolean }).name).toBe("rustsale-media-worker");
+    expect((wInfo.ok as { name: string; pureRul: boolean }).name).toBe("rsale-media-worker");
     expect((wInfo.ok as { pureRul: boolean }).pureRul).toBe(true);
 
     // 6. CLI --flag=<val> form works for --data-dir=, --secret-store=, --secrets-dir=
@@ -1393,7 +1393,7 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     try {
       const eqInfo = await eqWorker.call("worker.info");
       expect(eqInfo.err).toBeUndefined();
-      expect((eqInfo.ok as { name: string }).name).toBe("rustsale-media-worker");
+      expect((eqInfo.ok as { name: string }).name).toBe("rsale-media-worker");
       const eqRx = await eqWorker.call("conversationActions.messageReactions", { messageIds: [100] });
       expect(eqRx.err).toBeUndefined();
       const eqMap = eqRx.ok as Record<string, Array<{ reactionIcon: string }>>;
@@ -1405,7 +1405,7 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
 });
 
 // RS #446 Track 1B: conversationNetwork.stageClipboardImage (pure Rul: fork+execvp, 0 shell).
-describe("rustsale-media-worker stageClipboardImage (#446)", () => {
+describe("rsale-media-worker stageClipboardImage (#446)", () => {
   let workDir = "";
   let dataDir = "";
   let mockDir = "";
@@ -1474,7 +1474,7 @@ exec cat "$D/${tool}.payload"
     db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
     db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
     worker = new MediaWorkerHarness(
-      join(buildOut, "rustsale-media-worker"),
+      join(buildOut, "rsale-media-worker"),
       ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
       {
         PATH: `${mockDir}:${process.env.PATH ?? ""}`,
@@ -1621,7 +1621,7 @@ exec cat "$D/${tool}.payload"
   });
 });
 
-describe("rustsale-media-worker startup sweep keeps fresh spool files (#451)", () => {
+describe("rsale-media-worker startup sweep keeps fresh spool files (#451)", () => {
   let workDir = "";
   let dataDir = "";
   let db!: Database;
@@ -1670,7 +1670,7 @@ describe("rustsale-media-worker startup sweep keeps fresh spool files (#451)", (
     lutimesSync(symPath, t, t);
 
     worker = new MediaWorkerHarness(
-      join(buildOut, "rustsale-media-worker"),
+      join(buildOut, "rsale-media-worker"),
       ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
       { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: randomBytes(32).toString("base64") },
     );

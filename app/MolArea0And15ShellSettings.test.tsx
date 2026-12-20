@@ -7,9 +7,9 @@
 //  B. app VM, `harness/MolShellApp.tsx`: the real `Shell` + `SettingsScreen`, same wiring, `routeAll = false`.
 //  C. the OS shims (CSV export, autostart, clipboard) on a fake disk under `/tmp/rs-mol-ishar-*`.
 //
-// The real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-wa-worker` cannot be spawned from `nsh test` (headless NSH has no
+// The real `/opt/rsale/rsale-rul-worker` + `rsale-wa-worker` cannot be spawned from `nsh test` (headless NSH has no
 // `process.spawn`), and `nsh test --target tui` was seen to attach to the owner's live app, so nothing here starts them
-// and nothing here touches `~/.local/share/rustsale-v4` or `~/.config/autostart`. The real-binary proof is the packaged
+// and nothing here touches `~/.local/share/rsale` or `~/.config/autostart`. The real-binary proof is the packaged
 // app on a throw-away HOME (see the PR notes).
 import { expect, open, test } from "nsh/test";
 import { fakeSystem, gapModules, type FakeSystem } from "./gapFakes";
@@ -461,7 +461,7 @@ test("C1 CSV export lands in <dataDir>/exports of the sandbox, never next to the
   const dataDir = `${SANDBOX}-csv`;
   const path = await exportCsv("khach hang.csv", "a,b\n1,2\n", dataDir, sys.deps);
   expect(path.startsWith(`${exportsDir(dataDir)}/`)).toBe(true);
-  expect(path.includes("/.local/share/rustsale-v4")).toBe(false);
+  expect(path.includes("/.local/share/rsale")).toBe(false);
   expect(sys.writes.map((w) => w.path)).toEqual([path]);
   const second = await exportCsv("khach hang.csv", "x", dataDir, sys.deps);
   expect(second).not.toBe(path); // never replaces an earlier export

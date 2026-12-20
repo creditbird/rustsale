@@ -6,14 +6,14 @@
 import { WorkerError } from "./errors";
 
 /** The file name of the worker, as `nsh package` and the .deb / .rpm install it. */
-export const WORKER_FILE = "rustsale-rul-worker";
+export const WORKER_FILE = "rsale-rul-worker";
 
 /**
  * Where the Linux package installs the worker: next to the runner in the install folder
  * (packaging/linux/common.sh, `INSTALL_DIR`). `capabilities.process.execute` in app/nsh.json lists exactly this
  * path (NSH matches the command string exactly), and scripts/v4/nsh-capabilities checks the two agree.
  */
-export const WORKER_PROGRAM = "/opt/rustsale-v4/rustsale-rul-worker";
+export const WORKER_PROGRAM = "/opt/rsale/rsale-rul-worker";
 
 /** `/x`, `C:\x` and `C:/x`; a bare name or a relative path (resolved through PATH or the cwd) is not. */
 export function isAbsolutePath(path: string): boolean {

@@ -40,7 +40,7 @@ const EXPECTED_TOOLS = [
   "ai_proposals",
 ];
 
-// ---- Real rustsale-rul-worker NDJSON client ----
+// ---- Real rsale-rul-worker NDJSON client ----
 class RulWorkerClient {
   private proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   private reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -75,7 +75,7 @@ class RulWorkerClient {
         return parsed;
       }
       const { value, done } = await this.reader.read();
-      if (done) throw new Error("rustsale-rul-worker closed stdout unexpectedly");
+      if (done) throw new Error("rsale-rul-worker closed stdout unexpectedly");
       this.buf += new TextDecoder().decode(value);
     }
   }
@@ -223,13 +223,13 @@ beforeAll(async () => {
   const dataDir = join(tmpRoot, "data");
   await Bun.$`mkdir -p ${outDir} ${dataDir}`.quiet();
 
-  // 1. Build real pure-Rul rustsale-mcp and rustsale-rul-worker binaries outside repo
+  // 1. Build real pure-Rul rustsale-mcp and rsale-rul-worker binaries outside repo
   mcpBin = (await Bun.$`${BUILD_MCP} ${outDir}`.text()).trim();
   workerBin = (await Bun.$`${BUILD_WORKER} ${outDir}`.text()).trim();
   expect(mcpBin).toContain("rsale-mcp");
-  expect(workerBin).toContain("rustsale-rul-worker");
+  expect(workerBin).toContain("rsale-rul-worker");
 
-  // 2. Start real rustsale-rul-worker and open temp SQLite DB (creating full v4 schema)
+  // 2. Start real rsale-rul-worker and open temp SQLite DB (creating full v4 schema)
   worker = new RulWorkerClient(workerBin, dataDir);
   const pingRes = await worker.call("ping");
   expect(pingRes.ok).toBe("pong");
@@ -534,7 +534,7 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
     }
   });
 
-  test("all 10/10 tools over stdio (real rustsale-rul-worker SQLite + MCP image block + >512KiB streaming + chunked)", async () => {
+  test("all 10/10 tools over stdio (real rsale-rul-worker SQLite + MCP image block + >512KiB streaming + chunked)", async () => {
     const client = new McpStdioClient(mcpBin, ["--api-url", daemonUrl], {
       RUSTSALE_TOKEN_FILE: tokenFileFull,
     });
@@ -616,7 +616,7 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       expect(r6.result.isError).toBe(false);
       expect(JSON.parse(r6.result.content[0].text).queued).toBe(1);
 
-      // 7. leads_search -> REAL rustsale-rul-worker SQLite leads.page!
+      // 7. leads_search -> REAL rsale-rul-worker SQLite leads.page!
       const r7 = await client.request({
         jsonrpc: "2.0",
         id: 7,
@@ -648,7 +648,7 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       expect(r9.result.isError).toBe(false);
       expect(JSON.parse(r9.result.content[0].text).title).toBe("Hop dong Q4");
 
-      // 10. ai_proposals -> list, edit, reject, approve against REAL rustsale-rul-worker SQLite!
+      // 10. ai_proposals -> list, edit, reject, approve against REAL rsale-rul-worker SQLite!
       const r10List = await client.request({
         jsonrpc: "2.0",
         id: 10,

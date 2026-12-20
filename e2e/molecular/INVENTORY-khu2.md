@@ -1,7 +1,7 @@
 # Khu 2 (ScraperScreen + ScraperAreaPicker) — Molecular Inventory Matrix (RS #335)
 
 UI tests: `app/MolArea2Scraper.test.tsx` (`nsh test MolArea2Scraper.test.tsx`, M2-*).
-Real stack: `e2e/molecular/MolArea2Real.spec.ts` (`bun test e2e/molecular`; needs `/opt/rustsale-v4`, skipped otherwise;
+Real stack: `e2e/molecular/MolArea2Real.spec.ts` (`bun test e2e/molecular`; needs `/opt/rsale`, skipped otherwise;
 set `CLOAKBROWSER_CACHE_DIR=<existing browser cache>` to also run the real job lifecycle). Sandbox is always `/tmp/rs-mol-toro-*`.
 
 | Component (testID / control) | Backend command | UI test | Real-stack test | Result |

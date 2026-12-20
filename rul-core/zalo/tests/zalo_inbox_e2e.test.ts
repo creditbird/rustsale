@@ -1,5 +1,5 @@
 /**
- * RS #424 (Phần 1 + 3): Zalo hai đầu thật. `rustsale-zalo-worker` (Rul thật) ingest vào DB tạm, rồi `rustsale-rul-worker`
+ * RS #424 (Phần 1 + 3): Zalo hai đầu thật. `rsale-zalo-worker` (Rul thật) ingest vào DB tạm, rồi `rsale-rul-worker`
  * (Rul thật) đọc `conversations.inboxTop` + `conversations.timeline`. Bao phủ: 1:1 vào, self_listen `uidFrom="0"`, nhóm,
  * payload lớn (>100 KiB getlg/getmg, >512 KiB getfriends), độ trễ >4s, worker không chết và vẫn trả `ping`,
  * và ca tự chữa (DB có hội thoại 1:1 + tin nhắn nhưng 0 conversation_participants).
@@ -165,7 +165,7 @@ beforeAll(() => {
   }
   const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, join(rootDir, "bin")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
   if (built.exitCode !== 0) throw new Error(`build failed: ${built.stdout.toString()}\n${built.stderr.toString()}`);
-  binPath = join(rootDir, "bin", "rustsale-zalo-worker");
+  binPath = join(rootDir, "bin", "rsale-zalo-worker");
   expect(existsSync(binPath)).toBe(true);
 });
 afterAll(() => {
@@ -174,7 +174,7 @@ afterAll(() => {
 
 
 // ---------------------------------------------------------------------------------------------
-// rustsale-rul-worker client (NDJSON {id,op,args} -> {id,ok|err})
+// rsale-rul-worker client (NDJSON {id,op,args} -> {id,ok|err})
 const RUL_BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-worker.sh");
 let rulBuildDir = "";
 let rulBin = "";

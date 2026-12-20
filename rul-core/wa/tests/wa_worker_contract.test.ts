@@ -1,5 +1,5 @@
 /**
- * RS #385 (M4a): Black-box Contract Test Suite for `rustsale-wa-worker`.
+ * RS #385 (M4a): Black-box Contract Test Suite for `rsale-wa-worker`.
  *
  * Covers:
  *  1. NDJSON transport contract (`ping`, `engine.info`, CRLF, blank lines, clean stdin EOF -> exit 0).
@@ -16,7 +16,7 @@
  *  5. Exclusive `engine.lock` & BSD sysexits exit codes (`0`, `64`, `74`, `75`, `78`).
  *
  * Execution modes:
- *  - Set `RUSTSALE_WA_WORKER_BIN=/abs/path/to/rustsale-wa-worker` to test a prebuilt binary directly.
+ *  - Set `RUSTSALE_WA_WORKER_BIN=/abs/path/to/rsale-wa-worker` to test a prebuilt binary directly.
  *  - Otherwise, if `scripts/v4/build-rul-wa-worker.sh` exists, `beforeAll` builds it into `/tmp`.
  *  - If neither is present yet (e.g. before Toro's M4a branch is merged), offline fixture/schema
  *    self-checks run and live-binary tests are skipped cleanly with an explicit reason so
@@ -43,7 +43,7 @@ const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-wa-worker.sh");
 const LEGACY_SCHEMA_SQL = join(REPO_ROOT, "rul-core", "db", "legacy_schema.sql");
 
-const EXPECTED_WORKER_NAME = "rustsale-wa-worker";
+const EXPECTED_WORKER_NAME = "rsale-wa-worker";
 const GATE0_B1_LAST_ERROR =
   "Cần quét lại mã QR 1 lần sau khi nâng cấp hệ thống (toàn bộ tin nhắn & khách hàng được giữ nguyên).";
 const GATE0_B1_SESSION_ERROR = "legacy_store_v1_reauth_required";
@@ -656,7 +656,7 @@ function getErrCode(reply: RpcReply): number | undefined {
 beforeAll(() => {
   if (!HAS_WA_WORKER_TARGET) {
     console.info(
-      `[wa_worker_contract] Skipping live rustsale-wa-worker tests: RUSTSALE_WA_WORKER_BIN is unset and ${BUILD_SCRIPT} is not present on this branch.`,
+      `[wa_worker_contract] Skipping live rsale-wa-worker tests: RUSTSALE_WA_WORKER_BIN is unset and ${BUILD_SCRIPT} is not present on this branch.`,
     );
     return;
   }
@@ -783,7 +783,7 @@ describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", (
     expect(GATE0_B1_LAST_ERROR).toBe(
       "Cần quét lại mã QR 1 lần sau khi nâng cấp hệ thống (toàn bộ tin nhắn & khách hàng được giữ nguyên).",
     );
-    expect(EXPECTED_WORKER_NAME).toBe("rustsale-wa-worker");
+    expect(EXPECTED_WORKER_NAME).toBe("rsale-wa-worker");
     expect(MAX_QR_BYTES).toBe(2_331);
     expect(MAX_ATTEMPT_ID_BYTES).toBe(128);
     expect(MAX_PARSE_BYTES).toBe(524_288);
@@ -821,7 +821,7 @@ describe("1. NDJSON transport: ping, engine.info, blank lines & clean EOF", () =
     expect(exitCode).toBe(EXIT.OK);
   });
 
-  liveTest("engine.info returns name=rustsale-wa-worker, version string, protocol=1 as single-line NDJSON", async () => {
+  liveTest("engine.info returns name=rsale-wa-worker, version string, protocol=1 as single-line NDJSON", async () => {
     const dataDir = makeTempDir("rsv4-wa-info-");
     initFullCrmDb(join(dataDir, "rustsale.db")).close();
 
@@ -1394,7 +1394,7 @@ describe("4. 5 WhatsApp ops & protocol/domain error boundaries (-100..-109, -300
         initialMessage: "Should fail disconnected",
       });
 
-      // Under Gate 0 B6, rustsale-wa-worker owns the 5 WA ops while rustsale-media-worker owns
+      // Under Gate 0 B6, rsale-wa-worker owns the 5 WA ops while rsale-media-worker owns
       // outbox queueing (`sendMessage`/`sendBatch`/`startDirect`).
       // Therefore either:
       //  - All 3 ops are intentionally unregistered on wa-worker -> every call MUST return -104, OR

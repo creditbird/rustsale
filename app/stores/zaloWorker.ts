@@ -1,5 +1,5 @@
 /**
- * RS-V4 #370 (M4-UI): reactive store for the pure-Rul `rustsale-zalo-worker` sidecar.
+ * RS-V4 #370 (M4-UI): reactive store for the pure-Rul `rsale-zalo-worker` sidecar.
  * Mirrors `app/stores/engine.ts` cleanly: single `ZaloWorkerClient` per app process, signals for
  * state/restarts/problem, and `useZaloWorkerFactory` test hook.
  */
@@ -76,7 +76,7 @@ export function zaloWorkerClient(opts: Partial<ZaloWorkerClientOptions> = {}): Z
   return c;
 }
 
-/** Starts `rustsale-zalo-worker`; missing binary or bad path is captured in `zaloWorkerProblem`, never thrown. */
+/** Starts `rsale-zalo-worker`; missing binary or bad path is captured in `zaloWorkerProblem`, never thrown. */
 export function startZaloWorker(opts: Partial<ZaloWorkerClientOptions> = {}): void {
   try {
     const c = zaloWorkerClient(opts);
@@ -104,7 +104,7 @@ export function recoverZaloWorkerOnScreenOpen(): boolean {
   }
 }
 
-/** Stops `rustsale-zalo-worker` cleanly and waits for exit. */
+/** Stops `rsale-zalo-worker` cleanly and waits for exit. */
 export async function stopZaloWorker(): Promise<void> {
   if (client === null) return;
   const c = client;

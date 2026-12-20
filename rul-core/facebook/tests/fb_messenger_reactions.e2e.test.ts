@@ -2,8 +2,8 @@
  * RS-V4 #432 (Track R2): Real 2-End Facebook Messenger Reactions Sync E2E
  *
  * Compiles and executes BOTH real pure-Rul binaries on isolated temporary SQLite DBs:
- *   1. `rustsale-fb-poller --data-dir <tmp> --secret-store env --once` against a local mock Graph API.
- *   2. `rustsale-rul-worker` over NDJSON stdio RPC (`db.open`, `conversations.timeline`).
+ *   1. `rsale-fb-poller --data-dir <tmp> --secret-store env --once` against a local mock Graph API.
+ *   2. `rsale-rul-worker` over NDJSON stdio RPC (`db.open`, `conversations.timeline`).
  *
  * Verifies:
  *   - Graph API `/conversations?fields=...` includes `,reactions`.
@@ -14,7 +14,7 @@
  *   - Upsert idempotency into `message_reactions` (`count=1`, `removed_at=NULL`, no duplicates).
  *   - Emits `conversation-invalidated` (`reason: "reaction"`, `channel: "messenger"`, `conversationId`, `messageId`)
  *     on new/changed reactions, and suppresses spurious events on idempotent re-syncs.
- *   - Real `rustsale-rul-worker` `conversations.timeline` returns synced `reactions` AND `actions.react = false`.
+ *   - Real `rsale-rul-worker` `conversations.timeline` returns synced `reactions` AND `actions.react = false`.
  *   - Incremental reaction added to an ALREADY-SYNCED message updates DB, emits `conversation-invalidated`,
  *     records `messenger_updated_conversation_ids`, and shows in `conversations.timeline`.
  *   - Re-activating a previously soft-deleted (`removed_at IS NOT NULL`) reaction restores `removed_at = NULL`
@@ -111,7 +111,7 @@ class RulWorkerClient {
         return line;
       }
       const { value, done } = await this.reader.read();
-      if (done) throw new Error("rustsale-rul-worker closed stdout unexpectedly");
+      if (done) throw new Error("rsale-rul-worker closed stdout unexpectedly");
       this.buf += this.decoder.decode(value, { stream: true });
     }
   }
@@ -158,7 +158,7 @@ async function runPoller(
   return { exitCode, stdout, stderr };
 }
 
-describe("RS #432: FB Messenger Reactions 2-End E2E (rustsale-fb-poller -> rustsale-rul-worker)", () => {
+describe("RS #432: FB Messenger Reactions 2-End E2E (rsale-fb-poller -> rsale-rul-worker)", () => {
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fb-react-e2e-"));
 
@@ -195,7 +195,7 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rustsale-fb-poller -> rusts
     }
   });
 
-  test("syncs reactions ({data:[...]}, direct [...], users:[...]), normalizes labels, emits conversation-invalidated, is idempotent, handles incremental & re-activated reactions, and reads via rustsale-rul-worker", async () => {
+  test("syncs reactions ({data:[...]}, direct [...], users:[...]), normalizes labels, emits conversation-invalidated, is idempotent, handles incremental & re-activated reactions, and reads via rsale-rul-worker", async () => {
     const masterKey = randomBytes(32);
     const pageToken = "EAA_SECRET_REACTIONS_E2E_TOKEN_432";
     const pageId = "page_rx_432";
@@ -410,7 +410,7 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rustsale-fb-poller -> rusts
       ]);
       expect(rxOf(idEmpty)).toEqual([]);
 
-      // Verify REAL rustsale-rul-worker `conversations.timeline` reads reactions AND gates actions.react = false!
+      // Verify REAL rsale-rul-worker `conversations.timeline` reads reactions AND gates actions.react = false!
       const tl1 = await worker.call("conversations.timeline", { h: dbHandle, conversationId: convId, limit: 50 });
       expect(tl1.items).toHaveLength(3);
       for (const item of tl1.items as Json[]) {
@@ -616,7 +616,7 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rustsale-fb-poller -> rusts
     }
   });
 
-  test("RS #435 2-End: reaction removal, remove-all, re-react, and users.paging.next guard reflect live in rustsale-rul-worker conversations.timeline", async () => {
+  test("RS #435 2-End: reaction removal, remove-all, re-react, and users.paging.next guard reflect live in rsale-rul-worker conversations.timeline", async () => {
     const masterKey = randomBytes(32);
     const pageToken = "EAA_SECRET_REACTIONS_435_2END_TOKEN";
     const pageId = "page_rx_435";

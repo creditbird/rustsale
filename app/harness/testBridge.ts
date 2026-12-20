@@ -2,7 +2,7 @@
  * RS-V4 #187: headless test RPC bridge inside `app/harness/`.
  *
  * Headless `nsh test` runs the opened app in its own QuickJS VM with no native module and no real
- * `rustsale-rul-worker` / `rustsale-wa-worker` binaries. This bridge routes every `coreBridge` (`coreRoute.ts`) and
+ * `rsale-rul-worker` / `rsale-wa-worker` binaries. This bridge routes every `coreBridge` (`coreRoute.ts`) and
  * `engineOps` (`useEngineCaller`) call over `process.run("__rs_test_rpc__", [json])`, which `openTestApp()` in
  * `app/test/testCore.ts` intercepts via `open(..., { modules: { process: { "default.run": ... } } })` so both the
  * app VM and the test file share one stateful in-memory core plus per-test command overrides.

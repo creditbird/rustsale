@@ -412,7 +412,7 @@ test("RS #414: realScraperQueueDeps().listJobs()/resumeJob() wait for startCore(
     const listing = deps.listJobs();
     const resuming = deps.resumeJob("job-1");
     await new Promise((resolve) => { setTimeout(resolve, 5); });
-    // core is still booting: nothing may have reached GoogleMaps (that is what spawned rustsale-scraper-worker)
+    // core is still booting: nothing may have reached GoogleMaps (that is what spawned rsale-scraper-worker)
     expect(order).toEqual(["connect:start"]);
     release();
     await listing;

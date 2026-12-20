@@ -1,5 +1,5 @@
 // RS-V4 #380 (M4): verifies app/ TSX routes all 4 non-WA clusters to the 4 pure-Rul sidecars
-// (`rustsale-{license,util,scraper,media}-worker`), leaving ONLY the 5 WA ops on `rustsale-wa-worker`.
+// (`rustsale-{license,util,scraper,media}-worker`), leaving ONLY the 5 WA ops on `rsale-wa-worker`.
 import { expect, test } from "nsh/test";
 import {
   RUL_SIDECAR_KINDS,
@@ -95,7 +95,7 @@ test("resolveRulSidecarCommand supports packaged defaults, env map override, exp
   }
 });
 
-test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 5 WA ops on rustsale-wa-worker", async () => {
+test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 5 WA ops on rsale-wa-worker", async () => {
   cleanup();
   try {
     const calls: Record<RulSidecarKind | "engine" | "zalo", string[]> = {
@@ -134,13 +134,13 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
       return { qrPath: "/tmp/qr-spool/wa-1.png" };
     });
 
-    // 1. License cluster -> rustsale-license-worker
+    // 1. License cluster -> rsale-license-worker
     await loadHardwareInfo();
     await loadSubscriptionPlans();
     expect(calls.license.includes("license.status")).toBe(true);
     expect(calls.license.includes("license.plans")).toBe(true);
 
-    // 2. NetEngine (Facebook discover/save + GeoNames catalog) -> rustsale-scraper-worker
+    // 2. NetEngine (Facebook discover/save + GeoNames catalog) -> rsale-scraper-worker
     await discoverPagesChecked("EAAB_TOKEN");
     await saveDiscoveredPage({ pageRef: "ref-1", name: "My Page", avatarUrl: null });
     await loadCountryStatus("VN", false);
@@ -150,7 +150,7 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
       "catalog.loadCountry",
     ]);
 
-    // 3. MediaSpool (5 ops) -> rustsale-media-worker
+    // 3. MediaSpool (5 ops) -> rsale-media-worker
     const mediaDeps = realMediaDeps();
     await mediaDeps.engine.call("conversationNetwork.stageAttachmentPaths", { conversationId: 1, paths: [] });
     await mediaDeps.engine.call("conversationNetwork.discardStagedAttachment", { stagedAttachmentId: "stage-1" });
@@ -212,7 +212,7 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
     ]);
     expect(calls.zalo).toEqual(["conversationActions.sendMessage"]);
 
-    // 5. WhatsApp cluster: ONLY these 5 ops hit rustsale-wa-worker!
+    // 5. WhatsApp cluster: ONLY these 5 ops hit rsale-wa-worker!
     await handlers["Campaigns.startWhatsappCampaign"]([7]);
     await handlers["ConversationNetwork.startWhatsappQr"](["att-1"]);
     await handlers["ConversationNetwork.cancelWhatsappQr"](["att-1"]);

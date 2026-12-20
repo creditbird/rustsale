@@ -2,10 +2,10 @@
  * RS-V4 #424: Real 2-End Facebook Messenger Initial Sync E2E
  *
  * Compiles and executes BOTH real pure-Rul binaries on the EXACT SAME temporary SQLite DB:
- *   1. `rustsale-fb-poller --data-dir <tmp> --secret-store env --once` against a local paginated
+ *   1. `rsale-fb-poller --data-dir <tmp> --secret-store env --once` against a local paginated
  *      mock Graph API (`>=2` conversation pages + `>=2` message pages via `paging.next`,
  *      inbound + outbound/page-echo without `participants` + image/file/sticker attachments).
- *   2. `rustsale-rul-worker` over real NDJSON stdio RPC (`db.open`, `conversations.inboxTop`,
+ *   2. `rsale-rul-worker` over real NDJSON stdio RPC (`db.open`, `conversations.inboxTop`,
  *      `conversations.inboxPage`, `conversations.timeline`) verifying every synced conversation,
  *      `conversation_participants` visibility, chronological timeline order & attachments,
  *      disabled-page isolation (`enabled = 0`), and 2x strict idempotency.
@@ -81,7 +81,7 @@ class RulWorkerClient {
       }
       const { value, done } = await this.reader.read();
       if (done) {
-        throw new Error("rustsale-rul-worker closed stdout unexpectedly");
+        throw new Error("rsale-rul-worker closed stdout unexpectedly");
       }
       this.buf += this.decoder.decode(value, { stream: true });
     }
@@ -155,7 +155,7 @@ async function runPoller(
   return { exitCode, stdout, stderr };
 }
 
-describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rustsale-rul-worker)", () => {
+describe("RS #424: 2-end Facebook Messenger sync E2E (rsale-fb-poller -> rsale-rul-worker)", () => {
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fb-2end-e2e-"));
 
@@ -196,7 +196,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
     }
   });
 
-  test("paginated initial sync (>=2 conv pages, >=2 msg pages, inbound/outbound/attachments) is immediately visible in rustsale-rul-worker inboxTop, inboxPage & timeline and 2x idempotent", async () => {
+  test("paginated initial sync (>=2 conv pages, >=2 msg pages, inbound/outbound/attachments) is immediately visible in rsale-rul-worker inboxTop, inboxPage & timeline and 2x idempotent", async () => {
     const masterKey = randomBytes(32);
     const activeToken = "EAA_SECRET_2END_ACTIVE_PAGE_TOKEN_424";
     const disabledToken = "EAA_SECRET_2END_DISABLED_PAGE_TOKEN_424";
@@ -207,7 +207,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
     mkdirSync(dataDir, { recursive: true });
     const dbPath = join(dataDir, "rustsale.db");
 
-    // 1. Initialize rustsale.db through the REAL rustsale-rul-worker `db.open` (exact production schema & WAL).
+    // 1. Initialize rustsale.db through the REAL rsale-rul-worker `db.open` (exact production schema & WAL).
     const worker = new RulWorkerClient(workerBin, dataDir);
     const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
     expect(dbHandle).toBeGreaterThan(0);
@@ -515,7 +515,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
     ];
 
     try {
-      // 3. Run 1: REAL rustsale-fb-poller --once initial sync
+      // 3. Run 1: REAL rsale-fb-poller --once initial sync
       const r1 = await runPoller(pollerArgs, pollerEnv);
       expect(r1.exitCode).toBe(0);
       expect(r1.stdout).not.toContain(activeToken);
@@ -574,7 +574,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
         expect(partCount).toBe(1);
       }
 
-      // 4. Query REAL rustsale-rul-worker on the EXACT SAME SQLite DB!
+      // 4. Query REAL rsale-rul-worker on the EXACT SAME SQLite DB!
       const inboxTop = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 50 });
       expect(inboxTop.total).toBe(4);
       expect(inboxTop.items.length).toBe(4);
@@ -614,7 +614,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
       expect(Array.isArray(inboxPage)).toBe(true);
       expect(inboxPage.length).toBe(4);
 
-      // 5. Verify `conversations.timeline` for EACH conversation via REAL rustsale-rul-worker
+      // 5. Verify `conversations.timeline` for EACH conversation via REAL rsale-rul-worker
       const tl1 = await worker.call("conversations.timeline", {
         h: dbHandle,
         conversationId: idByThread.get("t_e2e_1")!,
@@ -708,7 +708,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
         remoteUrl: "https://cdn.example.test/sticker_ok.png",
       });
 
-      // 6. Run 2: Re-run `rustsale-fb-poller --once` -> strict idempotency (checkpoint skip + 0 duplicate messages)
+      // 6. Run 2: Re-run `rsale-fb-poller --once` -> strict idempotency (checkpoint skip + 0 duplicate messages)
       const r2 = await runPoller(pollerArgs, pollerEnv);
       expect(r2.exitCode).toBe(0);
       const s2 = JSON.parse(r2.stdout.trim()).ok;
@@ -729,7 +729,7 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
       expect(s3.messenger_messages_ingested).toBe(0);
       expect(s3.messenger_updated_conversation_ids).toEqual([]);
 
-      // Re-verify through REAL rustsale-rul-worker: zero duplicates in inboxTop & all 4 timelines
+      // Re-verify through REAL rsale-rul-worker: zero duplicates in inboxTop & all 4 timelines
       const inboxAfter = await worker.call("conversations.inboxTop", { h: dbHandle, limit: 50 });
       expect(inboxAfter.total).toBe(4);
       expect(inboxAfter.items.length).toBe(4);

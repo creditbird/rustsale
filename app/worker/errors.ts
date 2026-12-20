@@ -1,5 +1,5 @@
 /**
- * RS-V4 #166 (P2-1): errors and limits of the `rustsale-rul-worker` client.
+ * RS-V4 #166 (P2-1): errors and limits of the `rsale-rul-worker` client.
  * Protocol: docs/v4/WORKER_PROTOCOL.md. API notes: issue #166 (pinned comment).
  */
 

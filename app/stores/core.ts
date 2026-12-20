@@ -91,7 +91,7 @@ async function hasEnabledWhatsappAccountFromWorker(): Promise<boolean> {
 }
 
 /**
- * Starts the v4 runtime once (`WorkerPool`, `rustsale-zalo-worker`, and conditional `EngineClient` when at least
+ * Starts the v4 runtime once (`WorkerPool`, `rsale-zalo-worker`, and conditional `EngineClient` when at least
  * one WhatsApp account is enabled) against the active data directory (`switchDataDir` override or `process.dataDir`),
  * without calling `Host.start`. Pure-Rul sidecars (`license`, `util`, `scraper`, `media`) stay lazy-started on
  * first op (#392). A failed start can be retried.
@@ -104,7 +104,7 @@ export function startCore(): Promise<void> {
       runtimeDeps.startEngine !== undefined && runtimeDeps.hasEnabledWhatsappAccount === undefined;
     const runStartEngine = runtimeDeps.startEngine ?? ((opts?: { dataDir?: string }) => startEngine(opts));
     const checkEnabledWhatsapp = runtimeDeps.hasEnabledWhatsappAccount ?? hasEnabledWhatsappAccountFromWorker;
-    // Start `rustsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked.
+    // Start `rsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked.
     // The 4 pure-Rul sidecars (`license`/`util`/`scraper`/`media`) are lazy-started on demand (#392).
     const runStartZaloWorker =
       runtimeDeps.startZaloWorker ??
@@ -121,7 +121,7 @@ export function startCore(): Promise<void> {
       .then(() => runConnectWorker())
       .then(async () => {
         if (!enabled || dataDir === undefined || started !== boot) return;
-        // Start `rustsale-zalo-worker` (and any injected sidecars) strictly AFTER `connectWorker()` finishes
+        // Start `rsale-zalo-worker` (and any injected sidecars) strictly AFTER `connectWorker()` finishes
         // initializing `rustsale.db` so a fresh `--data-dir` never races DB schema creation (#392 B1).
         runStartZaloWorker?.({ dataDir });
         runStartRulSidecars?.({ dataDir });

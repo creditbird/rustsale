@@ -236,6 +236,9 @@ test("the sandbox rules: real data folders, relative paths and folders outside t
   expect(namesRealData("/tmp/com.rustsale.crm.v3-dev/x")).toBe(true);
   expect(namesRealData("/tmp/Com.RustSale.CRM")).toBe(true);
   expect(namesRealData("/tmp/rustsale-v4")).toBe(true);
+  expect(namesRealData("/tmp/rsale")).toBe(true);
+  expect(namesRealData("/tmp/com.rsale.crm")).toBe(true);
+  expect(namesRealData("/tmp/rsale-test-1")).toBe(false);
   expect(namesRealData("/tmp/rustsale-v4-test-1")).toBe(false);
   expect(throwawayError("/home/u/x", "/tmp")).not.toBeNull();
   expect(throwawayError("/tmp/x", "/tmp")).toBeNull();

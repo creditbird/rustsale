@@ -62,7 +62,7 @@ ffi 5 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
 ffi 6 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 7 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
 ffi 8 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64
-data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_LOCAL_API_PORT\0RUSTSALE_WORKER_BIN\0RUSTSALE_ENGINE_BIN\0RUSTSALE_LOCAL_API_CLIENTS_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_ALLOWED_IMAGE_DIRS\0RUSTSALE_RATE_LIMIT_SEND_PER_MIN\0RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN\0RUSTSALE_CAMPAIGN_TICK_MS\0--data-dir--secret-store--secrets-dir--port--worker-bin--engine-bin--help-h--version-Vrustsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rustsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrustsale-daemon 0.1.0\nrustsale-daemon: invalid argument\nrustsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrustsale-daemon: failed to bind 127.0.0.1 listen socket\nrustsale-daemon listening on http://127.0.0.1:\ncom.rustsale.crmcom.rustsale.crm.v4/proc/self/exe\0/rustsale-rul-worker/rustsale-engine/opt/rustsale-v4/rustsale-rul-worker/opt/rustsale-v4/rustsale-engine--data-dir=--secret-store=--secrets-dir=/rustsale.db/local-api-clients.json/audit.jsonl/allowed-images:/tmp/rustsale-allowed-imagesGETPOST/healthz/v1/rpc/mcpcontent-length:origin:authorization:bearer http.authHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"worker\":true,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":true,\"engine\":false,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":false,\"version\":\"0.1.0\"}RUSTSALE_ZALO_WORKER_BIN\0--zalo-worker-bin/rustsale-zalo-worker/opt/rustsale-v4/rustsale-zalo-workerRUSTSALE_LICENSE_WORKER_BIN\0--license-worker-bin/rustsale-license-worker/opt/rustsale-v4/rustsale-license-workerRUSTSALE_UTIL_WORKER_BIN\0--util-worker-bin/rustsale-util-worker/opt/rustsale-v4/rustsale-util-workerRUSTSALE_SCRAPER_WORKER_BIN\0--scraper-worker-bin/rustsale-scraper-worker/opt/rustsale-v4/rustsale-scraper-workerRUSTSALE_MEDIA_WORKER_BIN\0--media-worker-bin/rustsale-media-worker/opt/rustsale-v4/rustsale-media-workerRUSTSALE_WA_WORKER_BIN\0--wa-worker-bin/rustsale-wa-worker/opt/rustsale-v4/rustsale-wa-workerRUSTSALE_PORT\0"
+data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_LOCAL_API_PORT\0RUSTSALE_WORKER_BIN\0RUSTSALE_ENGINE_BIN\0RUSTSALE_LOCAL_API_CLIENTS_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_ALLOWED_IMAGE_DIRS\0RUSTSALE_RATE_LIMIT_SEND_PER_MIN\0RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN\0RUSTSALE_CAMPAIGN_TICK_MS\0--data-dir--secret-store--secrets-dir--port--worker-bin--engine-bin--help-h--version-Vrustsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rustsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrustsale-daemon 0.1.0\nrustsale-daemon: invalid argument\nrustsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrustsale-daemon: failed to bind 127.0.0.1 listen socket\nrustsale-daemon listening on http://127.0.0.1:\ncom.rustsale.crmcom.rustsale.crm.v4/proc/self/exe\0/rustsale-rul-worker/rustsale-engine/opt/rustsale-v4/rustsale-rul-worker/opt/rustsale-v4/rustsale-engine--data-dir=--secret-store=--secrets-dir=/rustsale.db/local-api-clients.json/audit.jsonl/allowed-images:/tmp/rustsale-allowed-imagesGETPOST/healthz/v1/rpc/mcpcontent-length:origin:authorization:bearer http.authHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"worker\":true,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":true,\"engine\":false,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":false,\"version\":\"0.1.0\"}RUSTSALE_ZALO_WORKER_BIN\0--zalo-worker-bin/rustsale-zalo-worker/opt/rustsale-v4/rustsale-zalo-workerRUSTSALE_LICENSE_WORKER_BIN\0--license-worker-bin/rustsale-license-worker/opt/rustsale-v4/rustsale-license-workerRUSTSALE_UTIL_WORKER_BIN\0--util-worker-bin/rustsale-util-worker/opt/rustsale-v4/rustsale-util-workerRUSTSALE_SCRAPER_WORKER_BIN\0--scraper-worker-bin/rustsale-scraper-worker/opt/rustsale-v4/rustsale-scraper-workerRUSTSALE_MEDIA_WORKER_BIN\0--media-worker-bin/rustsale-media-worker/opt/rustsale-v4/rustsale-media-workerRUSTSALE_WA_WORKER_BIN\0--wa-worker-bin/rustsale-wa-worker/opt/rustsale-v4/rustsale-wa-workerRUSTSALE_PORT\0rsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrsale-daemon 0.1.0\nrsale-daemon: invalid argument\nrsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrsale-daemon: failed to bind 127.0.0.1 listen socket\nrsale-daemon listening on http://127.0.0.1:/rsale-rul-worker/opt/rsale/rsale-rul-worker/rsale-wa-worker/rsale-engine/opt/rsale/rsale-wa-worker/opt/rsale/rsale-engine/rsale-zalo-worker/opt/rsale/rsale-zalo-worker/rsale-license-worker/opt/rsale/rsale-license-worker/rsale-util-worker/opt/rsale/rsale-util-worker/rsale-scraper-worker/opt/rsale/rsale-scraper-worker/rsale-media-worker/opt/rsale/rsale-media-worker"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=i64:plain
@@ -1787,7 +1787,7 @@ $201 = Call 16(0, $198, 376, 2)
 $202 = CmpEq $201 1
 $203 = MaskOr $200 $202
 If $203
-Call 15(1, 389, 221)
+Call 15(1, 4271, 215)
 SysExit 0
 End
 $204 = Call 16(0, $198, 378, 9)
@@ -1796,7 +1796,7 @@ $206 = Call 16(0, $198, 387, 2)
 $207 = CmpEq $206 1
 $208 = MaskOr $205 $207
 If $208
-Call 15(1, 610, 22)
+Call 15(1, 4486, 19)
 SysExit 0
 End
 $209 = Call 16(0, $198, 303, 10)
@@ -1806,7 +1806,7 @@ If $210
 $211 = CmpLt %45 $194
 $212 = MaskNot $211
 If $212
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 %1 = SysArgv %45 18 0 3900
@@ -1819,7 +1819,7 @@ If $214
 $215 = CmpLt %45 $194
 $216 = MaskNot $215
 If $216
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $217 = SysArgv %45 34 0 128
@@ -1878,7 +1878,7 @@ If $239
 $240 = CmpLt %45 $194
 $241 = MaskNot $240
 If $241
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $242 = SysArgv %45 34 0 1800
@@ -1937,7 +1937,7 @@ If $264
 $265 = CmpLt %45 $194
 $266 = MaskNot $265
 If $266
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $267 = SysArgv %45 34 0 32
@@ -1946,7 +1946,7 @@ $269 = CmpLt $268 0
 $270 = CmpGt $268 65535
 $271 = MaskOr $269 $270
 If $271
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 %0 = $268
@@ -1959,7 +1959,7 @@ If $273
 $274 = CmpLt %45 $194
 $275 = MaskNot $274
 If $275
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 %2 = SysArgv %45 18 4096 3900
@@ -1972,7 +1972,7 @@ If $277
 $278 = CmpLt %45 $194
 $279 = MaskNot $278
 If $279
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 %3 = SysArgv %45 18 8192 3900
@@ -1985,7 +1985,7 @@ If $281
 $282 = CmpLt %45 $194
 $283 = MaskNot $282
 If $283
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 %3 = SysArgv %45 18 8192 3900
@@ -1998,7 +1998,7 @@ If $285
 $286 = CmpLt %45 $194
 $287 = MaskNot $286
 If $287
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $288 = SysArgv %45 18 20480 3900
@@ -2012,7 +2012,7 @@ If $290
 $291 = CmpLt %45 $194
 $292 = MaskNot $291
 If $292
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $293 = SysArgv %45 18 24576 3900
@@ -2027,7 +2027,7 @@ If $295
 $296 = CmpLt %45 $194
 $297 = MaskNot $296
 If $297
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $298 = SysArgv %45 18 28672 3900
@@ -2042,7 +2042,7 @@ If $300
 $301 = CmpLt %45 $194
 $302 = MaskNot $301
 If $302
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $303 = SysArgv %45 18 32768 3900
@@ -2057,7 +2057,7 @@ If $305
 $306 = CmpLt %45 $194
 $307 = MaskNot $306
 If $307
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 $308 = SysArgv %45 18 36864 3900
@@ -2067,7 +2067,7 @@ RegionStore 17 95 1
 End
 $309 = CmpEq %46 0
 If $309
-Call 15(2, 632, 34)
+Call 15(2, 4505, 31)
 SysExit 2
 End
 %45 = Add %45 1
@@ -2089,7 +2089,7 @@ $316 = LocalGet 1
 $317 = Call 19($316)
 $318 = CmpEq $317 0
 If $318
-Call 15(2, 666, 97)
+Call 15(2, 4536, 94)
 SysExit 2
 End
 $319 = Cast u8x1 0
@@ -2141,20 +2141,20 @@ RegionStore u8x1 34 $339 $340
 $341 = SysSocket 2 1 0
 $342 = CmpLt $341 0
 If $342
-Call 15(2, 763, 56)
+Call 15(2, 4630, 53)
 SysExit 1
 End
 SysSetsockopt $341 1 1
 $343 = SysBind $341 34 0 16
 $344 = CmpLt $343 0
 If $344
-Call 15(2, 763, 56)
+Call 15(2, 4630, 53)
 SysExit 1
 End
 $345 = SysListen $341 128
 $346 = CmpLt $345 0
 If $346
-Call 15(2, 763, 56)
+Call 15(2, 4630, 53)
 SysExit 1
 End
 SysGetsockname $341 34 0 16
@@ -2169,10 +2169,10 @@ $352 = BitOr $349 $351
 Block
 Loop
 $353 = LocalGet 61
-$354 = CmpLt $353 46
+$354 = CmpLt $353 43
 $355 = MaskNot $354
 BrIf $355 1
-$356 = Add 819 $353
+$356 = Add 4683 $353
 $357 = ConstDataLoad u8x1 0 $356
 $358 = Cast $357
 $359 = LocalGet 59
@@ -2530,10 +2530,10 @@ End
 Block
 Loop
 $136 = LocalGet 42
-$137 = CmpLt $136 20
+$137 = CmpLt $136 17
 $138 = MaskNot $137
 BrIf $138 1
-$139 = Add 916 $136
+$139 = Add 4726 $136
 $140 = ConstDataLoad u8x1 0 $139
 $141 = Cast $140
 $142 = LocalGet 8
@@ -2567,10 +2567,10 @@ If $152
 Block
 Loop
 $153 = LocalGet 43
-$154 = CmpLt $153 36
+$154 = CmpLt $153 27
 $155 = MaskNot $154
 BrIf $155 1
-$156 = Add 952 $153
+$156 = Add 4743 $153
 $157 = ConstDataLoad u8x1 0 $156
 $158 = Cast $157
 $159 = LocalGet 8
@@ -2581,7 +2581,7 @@ RegionStore u8x1 18 $159 $160
 Br 0
 End
 End
-%6 = 36
+%6 = 27
 End
 End
 $161 = Add 4096 %6
@@ -2624,10 +2624,10 @@ $177 = Add %8 %34
 Block
 Loop
 $178 = LocalGet 49
-$179 = CmpLt $178 19
+$179 = CmpLt $178 16
 $180 = MaskNot $179
 BrIf $180 1
-$181 = Add 4203 $178
+$181 = Add 4770 $178
 $182 = ConstDataLoad u8x1 0 $181
 $183 = Cast $182
 $184 = LocalGet 8
@@ -2660,10 +2660,10 @@ If $194
 Block
 Loop
 $195 = LocalGet 49
-$196 = CmpLt $195 16
+$196 = CmpLt $195 13
 $197 = MaskNot $196
 BrIf $197 1
-$198 = Add 936 $195
+$198 = Add 4786 $195
 $199 = ConstDataLoad u8x1 0 $198
 $200 = Cast $199
 $201 = LocalGet 8
@@ -2698,10 +2698,10 @@ If $211
 Block
 Loop
 $212 = LocalGet 50
-$213 = CmpLt $212 35
+$213 = CmpLt $212 26
 $214 = MaskNot $213
 BrIf $214 1
-$215 = Add 4222 $212
+$215 = Add 4799 $212
 $216 = ConstDataLoad u8x1 0 $215
 $217 = Cast $216
 $218 = LocalGet 8
@@ -2716,12 +2716,12 @@ $220 = LocalGet 8
 $221 = Cast u8x1 0
 RegionStore u8x1 18 $220 $221
 RegionLease u8x1 18
-$222 = FfiBuf 18 ptr_nul 8192 36
+$222 = FfiBuf 18 ptr_nul 8192 27
 $223 = FfiCall 7 $222 1
 RegionEndLease u8x1 18
 $224 = CmpEq $223 0
 If $224
-%7 = 35
+%7 = 26
 %44 = 1
 End
 End
@@ -2732,10 +2732,10 @@ If $225
 Block
 Loop
 $226 = LocalGet 50
-$227 = CmpLt $226 32
+$227 = CmpLt $226 23
 $228 = MaskNot $227
 BrIf $228 1
-$229 = Add 988 $226
+$229 = Add 4825 $226
 $230 = ConstDataLoad u8x1 0 $229
 $231 = Cast $230
 $232 = LocalGet 8
@@ -2746,7 +2746,7 @@ RegionStore u8x1 18 $232 $233
 Br 0
 End
 End
-%7 = 32
+%7 = 23
 End
 End
 $234 = Add 8192 %7
@@ -2780,10 +2780,10 @@ End
 Block
 Loop
 $246 = LocalGet 62
-$247 = CmpLt $246 21
+$247 = CmpLt $246 18
 $248 = MaskNot $247
 BrIf $248 1
-$249 = Add 3679 $246
+$249 = Add 4848 $246
 $250 = ConstDataLoad u8x1 0 $249
 $251 = Cast $250
 $252 = Add 20480 %34
@@ -2794,7 +2794,7 @@ RegionStore u8x1 18 $253 $254
 Br 0
 End
 End
-%63 = Add %34 21
+%63 = Add %34 18
 $255 = Add 20480 %63
 $256 = Cast u8x1 0
 RegionStore u8x1 18 $255 $256
@@ -2816,10 +2816,10 @@ If $262
 Block
 Loop
 $263 = LocalGet 62
-$264 = CmpLt $263 37
+$264 = CmpLt $263 28
 $265 = MaskNot $264
 BrIf $265 1
-$266 = Add 3700 $263
+$266 = Add 4866 $263
 $267 = ConstDataLoad u8x1 0 $266
 $268 = Cast $267
 $269 = Add 20480 $263
@@ -2829,7 +2829,7 @@ RegionStore u8x1 18 $269 $270
 Br 0
 End
 End
-%60 = 37
+%60 = 28
 End
 End
 $271 = Add 20480 %60
@@ -2863,10 +2863,10 @@ End
 Block
 Loop
 $283 = LocalGet 62
-$284 = CmpLt $283 24
+$284 = CmpLt $283 21
 $285 = MaskNot $284
 BrIf $285 1
-$286 = Add 3785 $283
+$286 = Add 4894 $283
 $287 = ConstDataLoad u8x1 0 $286
 $288 = Cast $287
 $289 = Add 24576 %34
@@ -2877,7 +2877,7 @@ RegionStore u8x1 18 $290 $291
 Br 0
 End
 End
-%63 = Add %34 24
+%63 = Add %34 21
 $292 = Add 24576 %63
 $293 = Cast u8x1 0
 RegionStore u8x1 18 $292 $293
@@ -2901,10 +2901,10 @@ If $300
 Block
 Loop
 $301 = LocalGet 62
-$302 = CmpLt $301 40
+$302 = CmpLt $301 31
 $303 = MaskNot $302
 BrIf $303 1
-$304 = Add 3809 $301
+$304 = Add 4915 $301
 $305 = ConstDataLoad u8x1 0 $304
 $306 = Cast $305
 $307 = Add 24576 $301
@@ -2914,13 +2914,13 @@ RegionStore u8x1 18 $307 $308
 Br 0
 End
 End
-$309 = ConstI64 40
+$309 = ConstI64 31
 %60 = $309
 $310 = Add 24576 $309
 $311 = Cast u8x1 0
 RegionStore u8x1 18 $310 $311
 RegionLease u8x1 18
-$312 = FfiBuf 18 ptr_nul 24576 41
+$312 = FfiBuf 18 ptr_nul 24576 32
 $313 = FfiCall 7 $312 1
 RegionEndLease u8x1 18
 $314 = CmpEq $313 0
@@ -2962,10 +2962,10 @@ End
 Block
 Loop
 $329 = LocalGet 62
-$330 = CmpLt $329 21
+$330 = CmpLt $329 18
 $331 = MaskNot $330
 BrIf $331 1
-$332 = Add 3891 $329
+$332 = Add 4946 $329
 $333 = ConstDataLoad u8x1 0 $332
 $334 = Cast $333
 $335 = Add 28672 %34
@@ -2976,7 +2976,7 @@ RegionStore u8x1 18 $336 $337
 Br 0
 End
 End
-%63 = Add %34 21
+%63 = Add %34 18
 $338 = Add 28672 %63
 $339 = Cast u8x1 0
 RegionStore u8x1 18 $338 $339
@@ -3000,10 +3000,10 @@ If $346
 Block
 Loop
 $347 = LocalGet 62
-$348 = CmpLt $347 37
+$348 = CmpLt $347 28
 $349 = MaskNot $348
 BrIf $349 1
-$350 = Add 3912 $347
+$350 = Add 4964 $347
 $351 = ConstDataLoad u8x1 0 $350
 $352 = Cast $351
 $353 = Add 28672 $347
@@ -3013,13 +3013,13 @@ RegionStore u8x1 18 $353 $354
 Br 0
 End
 End
-$355 = ConstI64 37
+$355 = ConstI64 28
 %60 = $355
 $356 = Add 28672 $355
 $357 = Cast u8x1 0
 RegionStore u8x1 18 $356 $357
 RegionLease u8x1 18
-$358 = FfiBuf 18 ptr_nul 28672 38
+$358 = FfiBuf 18 ptr_nul 28672 29
 $359 = FfiCall 7 $358 1
 RegionEndLease u8x1 18
 $360 = CmpEq $359 0
@@ -3061,10 +3061,10 @@ End
 Block
 Loop
 $375 = LocalGet 62
-$376 = CmpLt $375 24
+$376 = CmpLt $375 21
 $377 = MaskNot $376
 BrIf $377 1
-$378 = Add 3997 $375
+$378 = Add 4992 $375
 $379 = ConstDataLoad u8x1 0 $378
 $380 = Cast $379
 $381 = Add 32768 %34
@@ -3075,7 +3075,7 @@ RegionStore u8x1 18 $382 $383
 Br 0
 End
 End
-%63 = Add %34 24
+%63 = Add %34 21
 $384 = Add 32768 %63
 $385 = Cast u8x1 0
 RegionStore u8x1 18 $384 $385
@@ -3099,10 +3099,10 @@ If $392
 Block
 Loop
 $393 = LocalGet 62
-$394 = CmpLt $393 40
+$394 = CmpLt $393 31
 $395 = MaskNot $394
 BrIf $395 1
-$396 = Add 4021 $393
+$396 = Add 5013 $393
 $397 = ConstDataLoad u8x1 0 $396
 $398 = Cast $397
 $399 = Add 32768 $393
@@ -3112,13 +3112,13 @@ RegionStore u8x1 18 $399 $400
 Br 0
 End
 End
-$401 = ConstI64 40
+$401 = ConstI64 31
 %60 = $401
 $402 = Add 32768 $401
 $403 = Cast u8x1 0
 RegionStore u8x1 18 $402 $403
 RegionLease u8x1 18
-$404 = FfiBuf 18 ptr_nul 32768 41
+$404 = FfiBuf 18 ptr_nul 32768 32
 $405 = FfiCall 7 $404 1
 RegionEndLease u8x1 18
 $406 = CmpEq $405 0
@@ -3160,10 +3160,10 @@ End
 Block
 Loop
 $421 = LocalGet 62
-$422 = CmpLt $421 22
+$422 = CmpLt $421 19
 $423 = MaskNot $422
 BrIf $423 1
-$424 = Add 4105 $421
+$424 = Add 5044 $421
 $425 = ConstDataLoad u8x1 0 $424
 $426 = Cast $425
 $427 = Add 36864 %34
@@ -3174,7 +3174,7 @@ RegionStore u8x1 18 $428 $429
 Br 0
 End
 End
-%63 = Add %34 22
+%63 = Add %34 19
 $430 = Add 36864 %63
 $431 = Cast u8x1 0
 RegionStore u8x1 18 $430 $431
@@ -3198,10 +3198,10 @@ If $438
 Block
 Loop
 $439 = LocalGet 62
-$440 = CmpLt $439 38
+$440 = CmpLt $439 29
 $441 = MaskNot $440
 BrIf $441 1
-$442 = Add 4127 $439
+$442 = Add 5063 $439
 $443 = ConstDataLoad u8x1 0 $442
 $444 = Cast $443
 $445 = Add 36864 $439
@@ -3211,13 +3211,13 @@ RegionStore u8x1 18 $445 $446
 Br 0
 End
 End
-$447 = ConstI64 38
+$447 = ConstI64 29
 %60 = $447
 $448 = Add 36864 $447
 $449 = Cast u8x1 0
 RegionStore u8x1 18 $448 $449
 RegionLease u8x1 18
-$450 = FfiBuf 18 ptr_nul 36864 39
+$450 = FfiBuf 18 ptr_nul 36864 30
 $451 = FfiCall 7 $450 1
 RegionEndLease u8x1 18
 $452 = CmpEq $451 0

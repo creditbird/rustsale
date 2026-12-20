@@ -1,7 +1,7 @@
 /**
- * RS-V4 #370 (M4-UI): single entry point for calling NDJSON ops on the pure-Rul `rustsale-zalo-worker` sidecar.
+ * RS-V4 #370 (M4-UI): single entry point for calling NDJSON ops on the pure-Rul `rsale-zalo-worker` sidecar.
  *
- * Mirrors `app/stores/engineOps.ts`: lazily starts `rustsale-zalo-worker` on first use, waits up to
+ * Mirrors `app/stores/engineOps.ts`: lazily starts `rsale-zalo-worker` on first use, waits up to
  * `ZALO_WORKER_READY_WAIT_MS` for `running`, then dispatches through `ZaloWorkerClient`.
  * Tests replace the transport with `useZaloWorkerCaller(fake)` (or `useZaloWorkerFactory(fake)`).
  */
@@ -9,14 +9,14 @@ import { WorkerError } from "../worker/errors";
 import { onLocalEvent } from "./coreEvents";
 import { startZaloWorker, zaloWorkerClient, zaloWorkerState } from "./zaloWorker";
 
-/** One NDJSON op call to `rustsale-zalo-worker`. */
+/** One NDJSON op call to `rsale-zalo-worker`. */
 export type ZaloWorkerCall = (
   op: string,
   args?: Record<string, unknown>,
   o?: { timeoutMs?: number },
 ) => Promise<unknown>;
 
-/** Max wait for a starting `rustsale-zalo-worker` before rejecting (`WORKER_EXITED`, `maybeRan: false`). */
+/** Max wait for a starting `rsale-zalo-worker` before rejecting (`WORKER_EXITED`, `maybeRan: false`). */
 export const ZALO_WORKER_READY_WAIT_MS = 15_000;
 const READY_STEP_MS = 50;
 
@@ -55,7 +55,7 @@ async function readyClient(): Promise<ReturnType<typeof zaloWorkerClient>> {
   }
 }
 
-/** Runs one NDJSON op on `rustsale-zalo-worker`. Rejects with `WorkerError`. */
+/** Runs one NDJSON op on `rsale-zalo-worker`. Rejects with `WorkerError`. */
 export async function callZaloWorker(
   op: string,
   args?: Record<string, unknown>,
@@ -66,7 +66,7 @@ export async function callZaloWorker(
   return c.call(op, args, o);
 }
 
-/** Subscribes to unsolicited events emitted by `rustsale-zalo-worker` (routed via `emitCoreEvent`). */
+/** Subscribes to unsolicited events emitted by `rsale-zalo-worker` (routed via `emitCoreEvent`). */
 export function onZaloWorkerEvent(handler: (name: string, data: unknown) => void): () => void {
   return onLocalEvent(handler);
 }

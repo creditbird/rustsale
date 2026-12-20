@@ -1,6 +1,6 @@
 // RS-V4 #347: tests of the pure-Rul rustsale-cli (cli_main + cli_http + sha256_hex + qr_ascii + cli_token) — 0 Rust.
 // Needs the `rul` CLI (RUL_BIN, default ~/.cargo/bin/rul). Everything runs in /tmp/rsv4-p3-ishar-*-<pid>, on ephemeral
-// loopback ports; nothing touches a real data dir or port 8787.   Run: bun test rul-core/cli/rustsale_cli.test.ts
+// loopback ports; nothing touches a real data dir or port 8787.   Run: bun test rul-core/cli/rsale_cli.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -11,7 +11,7 @@ const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "../..");
 const RUL = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul");
 const TMP = `/tmp/rsv4-p3-ishar-test-${process.pid}`;
-const BIN = join(TMP, "rustsale-cli");
+const BIN = join(TMP, "rsale-cli");
 
 function sh(cmd: string[], opts: { stdin?: string | Uint8Array; env?: Record<string, string> } = {}) {
   const p = Bun.spawnSync(cmd, { stdin: typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...opts.env } });
@@ -28,7 +28,7 @@ function build(out: string, mods: string[], opt = false) {
 function run(args: string[], env: Record<string, string> = {}, stdin?: string) { return sh([BIN, ...args], { env, stdin }); }
 const j = (s: string) => JSON.parse(s.trim());
 
-// ---- mock rustsale-daemon (contract: GET /healthz; POST /v1/rpc with Bearer)
+// ---- mock rsale-daemon (contract: GET /healthz; POST /v1/rpc with Bearer)
 type Mock = { port: number; stop: () => void; calls: any[]; started: Record<string, number> };
 function mockDaemon(token: string, qrAfterStartMs = 600): Mock {
   const calls: any[] = []; const started: Record<string, number> = {}; let aid = "x";
@@ -224,7 +224,7 @@ describe("rustsale-cli vs mock daemon", () => {
 });
 
 describe("rustsale-cli serve", () => {
-  test("execs rustsale-daemon with forwarded flags (fake daemon, nothing listens)", () => {
+  test("execs rsale-daemon with forwarded flags (fake daemon, nothing listens)", () => {
     const fake = join(TMP, "fake-daemon.sh");
     writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\necho "ENV:$RUSTSALE_SECRET_STORE"\nexit 7\n'); chmodSync(fake, 0o755);
     const r = run(["serve", "--data-dir", "/tmp/x y", "--secret-store", "env", "--port", "0", "--api-url", "http://ignored"], { RUSTSALE_DAEMON_BIN: fake, RUSTSALE_SECRET_STORE: "file" });

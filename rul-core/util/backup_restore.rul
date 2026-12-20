@@ -292,12 +292,13 @@ data seg 0 {
   K_DASH = "-"
   K_SL1 = "/"
   K_DOT = "."
+  K_E_RSD = "RSALE_DATA_DIR"
   K_E_RDD = "RUSTSALE_DATA_DIR"
   K_E_XDG = "XDG_DATA_HOME"
   K_E_HOME = "HOME"
   K_P_DB = "/rustsale.db"
-  K_P_XDG = "/rustsale-v4/rustsale.db"
-  K_P_HOME = "/.local/share/rustsale-v4/rustsale.db"
+  K_P_XDG = "/rsale/rustsale.db"
+  K_P_HOME = "/.local/share/rsale/rustsale.db"
   K_CLI_ERR = "error: "
   K_U1 = hex "6572726f723a206d697373696e6720726571756972656420666c6167202d2d696e707574203c66696c653e0a"
   K_U2 = hex "6572726f723a2063616e6e6f74207265736f6c7665207468652064656661756c7420646174616261736520706174683b2070617373202d2d6462203c706174683e0a"
@@ -6761,6 +6762,13 @@ $f135_t1 = Add 8192 0
 $f135_t2 = Add 0 0
 $f135_t3 = Cast u8x1 $f135_t2
 _ = RegionStore u8x1 4 $f135_t1 $f135_t3
+$f135_r1 = Call 134(K_E_RSD.off, K_E_RSD.len, K_P_DB.off, K_P_DB.len)
+%n = $f135_r1
+$f135_r2 = CmpGt %n 0
+If $f135_r2
+  $f135_r3 = Call 43(8192)
+  Return $f135_r3
+End
 $f135_t4 = Call 134(K_E_RDD.off, K_E_RDD.len, K_P_DB.off, K_P_DB.len)
 %n = $f135_t4
 $f135_t5 = CmpGt %n 0

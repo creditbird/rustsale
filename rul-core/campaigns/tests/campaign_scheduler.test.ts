@@ -1,6 +1,6 @@
 /**
- * RS-V4 #355: Real-binary molecular unit & integration tests for pure-Rul `rustsale-campaign-scheduler`.
- * Runs strictly inside an isolated `/tmp/rs-355-unit-*` sandbox; never touches `~/.local/share/rustsale-v4`.
+ * RS-V4 #355: Real-binary molecular unit & integration tests for pure-Rul `rsale-campaign-scheduler`.
+ * Runs strictly inside an isolated `/tmp/rs-355-unit-*` sandbox; never touches `~/.local/share/rsale`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -226,7 +226,7 @@ afterAll(() => {
   rmSync(SANDBOX, { recursive: true, force: true });
 });
 
-describe("RS-V4 #355 · Pure-Rul rustsale-campaign-scheduler", () => {
+describe("RS-V4 #355 · Pure-Rul rsale-campaign-scheduler", () => {
   test("ELF links only libc.so.6 + libsqlite3.so.0 (0 GTK4/WebKit/X11) and validates CLI args", () => {
     const r = Bun.spawnSync(["readelf", "-d", SCHED_BIN], { stdout: "pipe", stderr: "pipe" });
     expect(r.exitCode).toBe(0);

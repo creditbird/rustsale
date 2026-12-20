@@ -1,5 +1,5 @@
 /**
- * RS-V4 #335: the `settings.*` ops of `rustsale-rul-worker` as a table of rows, for tests that must run the real wiring
+ * RS-V4 #335: the `settings.*` ops of `rsale-rul-worker` as a table of rows, for tests that must run the real wiring
  * (`workerWire.ts` -> `settingsWorker.ts` -> `shellSettings.ts`) with `routeAll = false`.
  *
  * `SettingsDb` stands in for the `settings` rows of SQLite (`docs/v4/rul-core-db.md`): a write changes the row and a

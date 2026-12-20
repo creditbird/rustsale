@@ -5,7 +5,7 @@
  * Every test here runs with `routeAll = false` through `connectWorker` (`workerWire.ts` -> `convWorker.ts`,
  * `networkWorker.ts`, `quickWorker.ts`, `crmWorker.ts`, `engineBridge.ts`, `mediaBridge.ts`, `mediaSpool.ts`):
  * - Part 1 verifies the 187-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
- *   commands, all `-300..-327` `rustsale-wa-worker` error mappings, and `pickAndStageAttachments` file spooling.
+ *   commands, all `-300..-327` `rsale-wa-worker` error mappings, and `pickAndStageAttachments` file spooling.
  * - Part 2 mounts `./harness/MolArea5App.tsx` (`<Shell />` on `routeAll = false`) and exercises every UI molecule
  *   (`testID`) across Inbox tabs/channels, multi-channel `ChannelViewFilter`, cursor pagination, `markRead`,
  *   `NewChatDialog`, `MessageBubble`, `RecallMessageModal`, `ComposerBox`, `EmojiStickerPopover`,

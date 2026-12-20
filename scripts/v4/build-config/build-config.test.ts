@@ -285,7 +285,7 @@ describe("packaging/linux/common.sh parity", () => {
   });
 
   test("assert_supabase_baked passes only when both URL and anon key exist in the target binary, without printing values", () => {
-    const bin = join(root, "rustsale-engine");
+    const bin = join(root, "rsale-engine");
     writeFileSync(bin, Buffer.from(`\x7fELF\0${GOOD_URL}\0${ANON_JWT}\0`));
     const ok = runSh(`assert_supabase_baked "${bin}"`, { [URL_VAR]: GOOD_URL, [KEY_VAR]: ANON_JWT });
     expect(ok.code).toBe(0);

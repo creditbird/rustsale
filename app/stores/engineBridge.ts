@@ -1,14 +1,14 @@
 /**
  * RS-V4 #190a + #370 (M4-UI): pure-TSX bridge from the 40 domain commands of Engine Train 1 (#322) +
- * Zalo Rul Cutover (#370) to `callEngine` (`rustsale-wa-worker`) and `callZaloWorker` (`rustsale-zalo-worker`).
+ * Zalo Rul Cutover (#370) to `callEngine` (`rsale-wa-worker`) and `callZaloWorker` (`rsale-zalo-worker`).
  *
  * Pure TSX with zero native-module import:
  * - All 14 `ZALO_WORKER_KEYS` (the 11 legacy Zalo ops + `sendZaloFriendRequest` + `Zalo.syncGroupHistory` + `enrichZaloMember`) route to
- *   `rustsale-zalo-worker` (`callZaloWorker`).
+ *   `rsale-zalo-worker` (`callZaloWorker`).
  * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
- *   `rustsale-zalo-worker` when the target conversation/account is Zalo, and to `rustsale-wa-worker` for
+ *   `rsale-zalo-worker` when the target conversation/account is Zalo, and to `rsale-wa-worker` for
  *   WhatsApp, Facebook Messenger, and Email.
- * - `ConversationNetwork.importGroupMembers` writes SQLite CRM only (no Zalo network) and stays on `rustsale-wa-worker`.
+ * - `ConversationNetwork.importGroupMembers` writes SQLite CRM only (no Zalo network) and stays on `rsale-wa-worker`.
  * - Legacy tests that only install `useEngineCaller(fake)` without `useZaloWorkerCaller` / `useZaloWorkerFactory`
  *   transparently fall back to `callEngine` so zero existing tests break.
  *
@@ -141,7 +141,7 @@ export interface BackupStageChunkResult { writtenBytes: number }
 export interface BackupStageFinishResult { stagePath: string; sizeBytes: number }
 export interface BackupStageDiscardResult { discarded: boolean }
 
-/** Lookup context used to decide whether an outbox op targets Zalo (`rustsale-zalo-worker`) or another channel (`rustsale-wa-worker`). */
+/** Lookup context used to decide whether an outbox op targets Zalo (`rsale-zalo-worker`) or another channel (`rsale-wa-worker`). */
 export interface OutboxChannelLookup {
   conversationId?: number | null;
   channelAccountId?: number | null;
@@ -186,7 +186,7 @@ export const ENGINE_OUTBOX_KEYS: readonly string[] = [
   "ConversationNetwork.importGroupMembers",
 ];
 
-/** The 4 network outbox ops whose Zalo branch routes to `rustsale-zalo-worker` (non-Zalo stays on `rustsale-wa-worker`). */
+/** The 4 network outbox ops whose Zalo branch routes to `rsale-zalo-worker` (non-Zalo stays on `rsale-wa-worker`). */
 export const ZALO_OUTBOX_KEYS: readonly string[] = [
   "ConversationActions.sendMessage",
   "ConversationActions.sendBatch",
@@ -194,7 +194,7 @@ export const ZALO_OUTBOX_KEYS: readonly string[] = [
   "ConversationNetwork.forwardMessage",
 ];
 
-/** All 14 Zalo ops routed to the pure-Rul `rustsale-zalo-worker` sidecar (#370: 11 legacy + `sendZaloFriendRequest`, RS #442: `enrichZaloMember`, + `Zalo.syncGroupHistory`). */
+/** All 14 Zalo ops routed to the pure-Rul `rsale-zalo-worker` sidecar (#370: 11 legacy + `sendZaloFriendRequest`, RS #442: `enrichZaloMember`, + `Zalo.syncGroupHistory`). */
 export const ZALO_WORKER_KEYS: readonly string[] = [
   "Campaigns.startZaloOutreach",
   "ConversationNetwork.searchStickers",
@@ -276,7 +276,7 @@ export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_UTIL_KEYS,
 ];
 
-/** Map from `Module.command` to the exact NDJSON op name on `rustsale-wa-worker` / `rustsale-zalo-worker`. */
+/** Map from `Module.command` to the exact NDJSON op name on `rsale-wa-worker` / `rsale-zalo-worker`. */
 export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   // Outbox (5; 4 network ops split by channel, importGroupMembers stays on engine)
   "ConversationActions.sendMessage": "conversationActions.sendMessage",
@@ -327,7 +327,7 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "ImportLeads.discardFile": "importLeads.discardFile",
   // Util (1)
   "Util.hardwareId": "util.hardwareId",
-  // RS #422: single-file backup & restore (`.rsbak`) on rustsale-util-worker
+  // RS #422: single-file backup & restore (`.rsbak`) on rsale-util-worker
   "Settings.createBackup": "backup.create",
   "Settings.inspectBackup": "backup.inspect",
   "Settings.restoreBackup": "backup.restore",
@@ -337,7 +337,7 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "Settings.stageBackupDiscard": "backup.stageDiscard",
 };
 
-/** Exact NDJSON op names handled by `rustsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
+/** Exact NDJSON op names handled by `rsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
 export const ZALO_WORKER_OPS: Readonly<Record<string, string>> = {
   "ConversationActions.sendMessage": "conversationActions.sendMessage",
   "ConversationActions.sendBatch": "conversationActions.sendBatch",
@@ -548,8 +548,8 @@ export function cachedChannelForOutbox(lookup: OutboxChannelLookup): string | nu
 }
 
 /**
- * Resolves whether an outbox request targets Zalo (`true` -> `rustsale-zalo-worker`) or another channel
- * (`false` -> `rustsale-wa-worker`). Checks explicit hints, structural clues (sticker/messageTag), the
+ * Resolves whether an outbox request targets Zalo (`true` -> `rsale-zalo-worker`) or another channel
+ * (`false` -> `rsale-wa-worker`). Checks explicit hints, structural clues (sticker/messageTag), the
  * in-memory channel cache, and finally an optional async fallback resolver.
  */
 export async function isZaloOutboxRequest(
@@ -619,7 +619,7 @@ const KNOWN_CONVERSATION_CODES: ReadonlySet<string> = new Set(Object.values(CONV
 const CODE_PREFIX = /^([a-z][a-z0-9_]*): ([\s\S]*)$/u;
 
 /**
- * Maps a `WorkerError` from `rustsale-wa-worker` or `rustsale-zalo-worker` to a `CoreError` with the native string code.
+ * Maps a `WorkerError` from `rsale-wa-worker` or `rsale-zalo-worker` to a `CoreError` with the native string code.
  * Numeric codes (`-300..-327`, `-100..-109`) map by table. A domain error carries its code as a text prefix
  * (`account_disconnected: ...`): when the prefix is a known conversation code it becomes `CoreError.code`, so the
  * screen offers the right retry instead of a generic failure. An unknown prefix is left in the message.
@@ -643,7 +643,7 @@ export function mapEngineError(e: unknown): unknown {
 }
 
 /**
- * RS #422: the numeric codes `backup.*` ops of `rustsale-util-worker` (`rul-core/util/backup_restore.rul`) answer with.
+ * RS #422: the numeric codes `backup.*` ops of `rsale-util-worker` (`rul-core/util/backup_restore.rul`) answer with.
  * They share the number line with the shared table above (-102/-103/-108/-109 mean other things there), so only the
  * 7 `backup.*` handlers use this table, through `invokeBackup`.
  */
@@ -721,7 +721,7 @@ function normalizeImportGroupMembers(raw: unknown): Record<string, unknown> {
 }
 
 /**
- * Normalizes `sendZaloFriendRequest` to canonical camelCase for `rustsale-zalo-worker`, omitting null/undefined optionals.
+ * Normalizes `sendZaloFriendRequest` to canonical camelCase for `rsale-zalo-worker`, omitting null/undefined optionals.
  */
 function normalizeSendZaloFriendRequest(raw: unknown): Record<string, unknown> {
   const r = asRecord(raw);
@@ -737,7 +737,7 @@ function normalizeSendZaloFriendRequest(raw: unknown): Record<string, unknown> {
   });
 }
 
-/** Normalizes `enrichZaloMember` to canonical camelCase for `rustsale-zalo-worker`, omitting null/undefined optionals. */
+/** Normalizes `enrichZaloMember` to canonical camelCase for `rsale-zalo-worker`, omitting null/undefined optionals. */
 function normalizeEnrichZaloMember(raw: unknown): Record<string, unknown> {
   const r = asRecord(raw);
   const channelAccountId = r.channelAccountId !== undefined ? r.channelAccountId : r.channel_account_id;
@@ -808,10 +808,10 @@ async function invoke(
  * All bridged handlers keyed by `Module.command`, matching the legacy positional signatures so
  * `workerWire.ts` can wire them directly onto `coreRoute` without any native fallback.
  *
- * - All 13 `ZALO_WORKER_KEYS` call `zaloCall` (`rustsale-zalo-worker`).
+ * - All 13 `ZALO_WORKER_KEYS` call `zaloCall` (`rsale-zalo-worker`).
  * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
- *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rustsale-wa-worker`) otherwise.
- * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rustsale-wa-worker`).
+ *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rsale-wa-worker`) otherwise.
+ * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rsale-wa-worker`).
  */
 function defaultSidecarCaller(kind: "util" | "scraper" | "media", live: RulSidecarCall): RulSidecarCall {
   if (hasRulSidecarOverride(kind)) return live;
@@ -904,7 +904,7 @@ export function engineHandlers(
         explicitChannel: typeof r.channel === "string" ? r.channel : null,
       });
     },
-    // CRM SQLite-only import -> pure-Rul rustsale-media-worker (#380 M4).
+    // CRM SQLite-only import -> pure-Rul rsale-media-worker (#380 M4).
     "ConversationNetwork.importGroupMembers": ([request]) =>
       invokeMedia("conversationNetwork.importGroupMembers", normalizeImportGroupMembers(request)),
 
@@ -964,7 +964,7 @@ export function engineHandlers(
     "ConversationNetwork.deepScanGroupMembers": async ([conversationId, explicitChannel]) => {
       // RS #443: route by channel (callers with one argument keep working). Only Zalo has a live member scan; every other
       // channel answers from the members RSale already synced, flagged `membership_complete: false` with a plain warning,
-      // and never reaches `rustsale-zalo-worker`.
+      // and never reaches `rsale-zalo-worker`.
       const lookup: OutboxChannelLookup = {
         conversationId: positiveInt(conversationId),
         explicitChannel: typeof explicitChannel === "string" ? explicitChannel : null,
@@ -1024,7 +1024,7 @@ export function engineHandlers(
     "ConversationNetwork.disconnectWhatsappAccount": ([channelAccountId]) =>
       invoke(call, "conversationNetwork.disconnectWhatsappAccount", { channel_account_id: channelAccountId }),
 
-    // ---- Scraper (12 ops, #182 C -> pure-Rul rustsale-scraper-worker #380 M4) ----
+    // ---- Scraper (12 ops, #182 C -> pure-Rul rsale-scraper-worker #380 M4) ----
     "GoogleMaps.runtimeStatus": () => invokeScraper("googleMaps.runtimeStatus", {}),
     "GoogleMaps.createJob": ([request]) => invokeScraper("googleMaps.createJob", normalizeCreateJob(request)),
     "GoogleMaps.pauseJob": ([jobId]) => invokeScraper("googleMaps.pauseJob", { job_id: jobId }),
@@ -1055,7 +1055,7 @@ export function engineHandlers(
         compact({ query, country_code: countryCode == null ? undefined : countryCode }),
       ),
 
-    // ---- SMTP (2 ops, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    // ---- SMTP (2 ops, #182 A -> pure-Rul rsale-util-worker #380 M4) ----
     "Templates.testSmtpConnection": ([host, port]) =>
       invokeUtil("templates.testSmtpConnection", { host, port }),
     "Campaigns.sendEmailOutreach": ([smtpId, templateId, leadIds]) =>
@@ -1065,7 +1065,7 @@ export function engineHandlers(
         long,
       ),
 
-    // ---- ImportLeads (3 ops, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    // ---- ImportLeads (3 ops, #182 A -> pure-Rul rsale-util-worker #380 M4) ----
     "ImportLeads.inspectFile": ([filePath, sheetName]) =>
       invokeUtil(
         "importLeads.inspectFile",
@@ -1076,10 +1076,10 @@ export function engineHandlers(
     "ImportLeads.discardFile": ([filePath]) =>
       invokeUtil("importLeads.discardFile", { file_path: filePath }),
 
-    // ---- Util (1 op, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    // ---- Util (1 op, #182 A -> pure-Rul rsale-util-worker #380 M4) ----
     "Util.hardwareId": () => invokeUtil("util.hardwareId", {}),
 
-    // ---- RS #422: Backup & Restore (pure-Rul rustsale-util-worker `backup.*`) ----
+    // ---- RS #422: Backup & Restore (pure-Rul rsale-util-worker `backup.*`) ----
     "Settings.createBackup": ([outputPath]) =>
       invokeBackup("backup.create", typeof outputPath === "string" && outputPath !== "" ? { outputPath } : {}, {
         timeoutMs: 300_000,

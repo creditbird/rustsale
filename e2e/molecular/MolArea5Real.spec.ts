@@ -1,12 +1,12 @@
 /**
  * RS-V4 #335 — Real-process molecular E2E suite for Area 5 (`Hội thoại`: `ConversationScreen` + 12 modals/components).
  *
- * Drives the REAL `/opt/rustsale-v4/rustsale-rul-worker` and `/opt/rustsale-v4/rustsale-engine`
+ * Drives the REAL `/opt/rsale/rsale-rul-worker` and `/opt/rsale/rsale-engine`
  * (`--secret-store file --secrets-dir /tmp/rs-mol-alice-.../secrets --data-dir /tmp/rs-mol-alice-...`)
  * through `connectWorker` (`routeAll = false`) across `convWorker`, `networkWorker`, `quickWorker`,
  * `crmWorker`, `engineBridge`, `mediaBridge`, `mediaSpool`, and `gapShims`.
  *
- * Gracefully skips when `/opt/rustsale-v4/*` binaries are absent (pure-TSX CI runners).
+ * Gracefully skips when `/opt/rsale/*` binaries are absent (pure-TSX CI runners).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -43,10 +43,10 @@ function p99Of(samplesMs: number[]): number {
   return sorted[idx] ?? 0;
 }
 
-suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (routeAll = false, RS #335)", () => {
+suite("Area 5 (Hội thoại) · Real rsale-rul-worker + rsale-engine (routeAll = false, RS #335)", () => {
   let s: Area5RealStack;
   const sandboxDir = `/tmp/rs-mol-alice-real5-${Date.now()}`;
-  const realUserDataDir = "/home/arch/.local/share/rustsale-v4";
+  const realUserDataDir = "/home/arch/.local/share/rsale";
   let realUserDataMtimeBefore: number | null = null;
 
   const withSql = <T>(fn: (db: Database) => T, readonly = false): T => {
@@ -74,7 +74,7 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
   });
 
   test("1. Sandbox & keyring isolation + 168-key wiring with routeAll = false", async () => {
-    expect(() => assertArea5Sandbox("/home/arch/.local/share/rustsale-v4")).toThrow();
+    expect(() => assertArea5Sandbox("/home/arch/.local/share/rsale")).toThrow();
     expect(() => assertArea5Sandbox("/tmp/rs-mol-alice-x/../escape")).toThrow();
 
     expect(s.wiredNotes).toEqual([]);
@@ -169,7 +169,7 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
       runtimeStatus: "disconnected",
     });
 
-    // Error codes on real `rustsale-engine`: `-311` (`invalid_request`) and `-312` (`not_found`)
+    // Error codes on real `rsale-engine`: `-311` (`invalid_request`) and `-312` (`not_found`)
     const badTarget = await expectError(
       s.callFacade("ConversationNetwork", "startDirect", {
         channelAccountId: 101,
@@ -523,7 +523,7 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
     };
     const convId = inbox.items[0]!.replyTargets[0]!.conversationId;
 
-    // 1) Pick & stage real PNG via `ConversationNetwork.pickAndStageAttachments` -> `attachment-spool` -> `rustsale-engine`
+    // 1) Pick & stage real PNG via `ConversationNetwork.pickAndStageAttachments` -> `attachment-spool` -> `rsale-engine`
     s.nshCtrl.pickedFiles = [{ name: "bao-gia-khach.png", bytes: TINY_PNG_BYTES }];
     const stagedList = (await s.callFacade(
       "ConversationNetwork",
@@ -548,7 +548,7 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
       expect(readdirSync(incomingFolder)).toEqual([]);
     }
 
-    // Pin Bug A5-2 on real `rustsale-engine`: `bao-gia-khach.png` was renamed to `<uuid>.png`
+    // Pin Bug A5-2 on real `rsale-engine`: `bao-gia-khach.png` was renamed to `<uuid>.png`
     expect(staged.fileName).toMatch(/^[0-9a-f-]{36}\.png$/u);
 
     // Read staged thumbnail back via `ConversationNetwork.readStagedImageDataUrl`

@@ -1,9 +1,9 @@
-// RS #385 (M4a): Black-box E2E Protocol / Signal / Media / Campaign / Login test suite for `rustsale-wa-worker`
+// RS #385 (M4a): Black-box E2E Protocol / Signal / Media / Campaign / Login test suite for `rsale-wa-worker`
 // plus self-contained loopback tests of `mock_wa_edge.ts`.
 //
 // Run:
 //   bun test rul-core/wa/tests/wa_worker_protocol.test.ts
-//   RUSTSALE_WA_WORKER_BIN=/path/to/rustsale-wa-worker bun test rul-core/wa/tests/wa_worker_protocol.test.ts
+//   RUSTSALE_WA_WORKER_BIN=/path/to/rsale-wa-worker bun test rul-core/wa/tests/wa_worker_protocol.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -160,7 +160,7 @@ async function pollUntil(
   throw new Error(`Timeout after ${timeoutMs}ms waiting for ${label}`);
 }
 
-/** Drives a complete QR pairing flow against a live `rustsale-wa-worker` and `MockWaEdgeServer`. */
+/** Drives a complete QR pairing flow against a live `rsale-wa-worker` and `MockWaEdgeServer`. */
 async function pairWorkerViaMockEdge(opts: {
   worker: ReturnType<typeof spawnWaWorker>;
   edge: MockWaEdgeServer;
@@ -242,7 +242,7 @@ beforeAll(() => {
         "running full mock_wa_edge loopback self-tests and cleanly skipping binary-dependent E2E cases.",
     );
   } else {
-    console.log(`[wa_worker_protocol] Using rustsale-wa-worker binary: ${waWorkerBin}`);
+    console.log(`[wa_worker_protocol] Using rsale-wa-worker binary: ${waWorkerBin}`);
   }
 });
 
@@ -896,7 +896,7 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
 });
 
 // ============================================================================
-// Suite 2: `rustsale-wa-worker` Black-Box E2E Protocol / Media / Campaign / Login
+// Suite 2: `rsale-wa-worker` Black-Box E2E Protocol / Media / Campaign / Login
 // (Runs automatically when RUSTSALE_WA_WORKER_BIN is set or build script exists)
 // ============================================================================
 
@@ -908,7 +908,7 @@ function skipIfNoWorker(caseName: string): boolean {
   return false;
 }
 
-describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
+describe("rsale-wa-worker: black-box E2E over mock_wa_edge", () => {
   test("E2E-0: Real CLI (--data-dir) & 7 NDJSON ops contract (ping, engine.info, whatsappQrImage, cancelWhatsappQr, error codes)", async () => {
     if (skipIfNoWorker("E2E-0 IPC contract")) return;
 
@@ -922,7 +922,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
 
       worker.send({ id: 2, op: "engine.info" });
       const info = await worker.waitFor((m) => m.id === 2);
-      expect(info.ok).toEqual({ name: "rustsale-wa-worker", version: "0.1.0", protocol: 1 });
+      expect(info.ok).toEqual({ name: "rsale-wa-worker", version: "0.1.0", protocol: 1 });
 
       worker.send({
         id: 3,

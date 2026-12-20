@@ -1,11 +1,11 @@
 /**
  * RS #432 (Track R1, WhatsApp): reaction hai đầu thật.
  *
- * `rustsale-wa-worker` (Rul thật) ingest reaction (1) live qua Signal, (2) trong HistorySync (WebMessageInfo.message
+ * `rsale-wa-worker` (Rul thật) ingest reaction (1) live qua Signal, (2) trong HistorySync (WebMessageInfo.message
  * reactionMessage kind==2, fromMe => actor self; và WebMessageInfo.reactions field 32), rồi (3) gửi reaction đi
  * (`conversationNetwork.setReaction`): protobuf Message.reactionMessage field 46 qua Signal thật tới mock edge.
  *
- *   RUSTSALE_WA_WORKER_BIN=/path/rustsale-wa-worker RS424_RUL_WORKER_BIN=/path/rustsale-rul-worker \
+ *   RUSTSALE_WA_WORKER_BIN=/path/rsale-wa-worker RS424_RUL_WORKER_BIN=/path/rsale-rul-worker \
  *     bun test rul-core/wa/tests/wa_reactions_rs432.test.ts
  *
  * Không đụng DB thật của người dùng: toàn bộ dữ liệu ở /tmp và bị xoá sau test.
@@ -42,7 +42,7 @@ let rulBin = "";
 beforeAll(async () => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs432-wareact-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
-  if (!waWorkerBin) console.log("[wa_history_sync_e2e] no rustsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (!waWorkerBin) console.log("[wa_history_sync_e2e] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
   const pre = (process.env.RS424_RUL_WORKER_BIN ?? "").trim();
   if (pre) rulBin = pre;
   else if (waWorkerBin) rulBin = (await Bun.$`${RUL_BUILD_SCRIPT} ${path.join(suiteTmpDir, "rulw")}`.text()).trim().split("\n").pop()!;
@@ -230,7 +230,7 @@ async function pair(worker: ReturnType<typeof spawnWaWorker>, edge: MockWaEdgeSe
 }
 
 // ---------------------------------------------------------------------------------------------
-// rustsale-rul-worker client
+// rsale-rul-worker client
 
 class RulWorker {
   private proc: ReturnType<typeof Bun.spawn>;
@@ -506,7 +506,7 @@ describe("RS #432 WhatsApp reactions E2E: wa-worker thật (live + HistorySync) 
       expect(activeReactions(rig.db, "HA2")).toEqual([{ actor: PHONE_A, reaction: "❤️" }]);
       expect(scalar(rig.db, "SELECT COUNT(*) c FROM message_reactions WHERE removed_at IS NULL")).toBe(4);
 
-      // ---- hai đầu: rustsale-rul-worker timeline thấy reaction ----
+      // ---- hai đầu: rsale-rul-worker timeline thấy reaction ----
       const cid = (rig.db.query("SELECT id FROM channel_conversations WHERE external_thread_id = ?").get(PEER_A) as { id: number }).id;
       const r = await readerFor(rig.dbPath);
       try {

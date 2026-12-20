@@ -1,6 +1,6 @@
 /**
  * RS-V4 #422 (Mui 2): e2e suite for the pure-Rul Backup & Restore (rul-core/util/backup_restore.rul) through the compiled
- * `rustsale-util-worker` (ops backup.create / stage* / inspect / restore). Everything runs on temp databases under /tmp;
+ * `rsale-util-worker` (ops backup.create / stage* / inspect / restore). Everything runs on temp databases under /tmp;
  * the owner's real databases are never opened. Run: bun test rul-core/util/tests/backup_restore.e2e.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";

@@ -59,7 +59,7 @@ async function withReactions(page: unknown): Promise<unknown> {
   const items = o.items;
   if (!Array.isArray(items) || items.length === 0) return page;
   // The Rul worker answers `reactions: [...]` on every message itself: nothing to put back, so no
-  // `messageReactions` command and no `rustsale-media-worker` spawn just to open a conversation.
+  // `messageReactions` command and no `rsale-media-worker` spawn just to open a conversation.
   if (items.every((m) => Array.isArray(asObject(m).reactions))) return page;
   const ids: number[] = [];
   for (const m of items) {

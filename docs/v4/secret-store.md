@@ -1,6 +1,6 @@
 # Secret Vault (`rul-core/common/secret_vault.rul`)
 
-RSale stores channel tokens, the Facebook vault master key, and license sessions through a single pure-Rul vault module: [`rul-core/common/secret_vault.rul`](../../rul-core/common/secret_vault.rul) (Compact `.rul`, `0` Rust), shared by `rustsale-license-worker`, `rustsale-fb-poller`, and `rustsale-scraper-worker`.
+RSale stores channel tokens, the Facebook vault master key, and license sessions through a single pure-Rul vault module: [`rul-core/common/secret_vault.rul`](../../rul-core/common/secret_vault.rul) (Compact `.rul`, `0` Rust), shared by `rsale-license-worker`, `rsale-fb-poller`, and `rsale-scraper-worker`.
 
 ## Backends
 
@@ -19,7 +19,7 @@ RSale stores channel tokens, the Facebook vault master key, and license sessions
 |---|---|---|---|
 | Backend | `--secret-store <keyring\|env\|file>` | `RSALE_SECRET_STORE` / `RUSTSALE_SECRET_STORE` | `keyring` (desktop), `env` (headless container) |
 | Secrets directory | `--secrets-dir <abs-path>` | `RSALE_SECRETS_DIR` / `RUSTSALE_SECRETS_DIR` | `<data-dir>/secrets` |
-| Data directory | `--data-dir <abs-path>` | `RSALE_DATA_DIR` / `RUSTSALE_DATA_DIR` | `~/.local/share/rustsale-v4` (desktop), `/data` (container) |
+| Data directory | `--data-dir <abs-path>` | `RSALE_DATA_DIR` / `RUSTSALE_DATA_DIR` | `~/.local/share/rsale` (desktop), `/data` (container) |
 
 Flags override environment variables; environment variables override defaults. Unknown backends or empty flag values fail closed with no silent fallback.
 
@@ -34,4 +34,4 @@ Flags override environment variables; environment variables override defaults. U
 
 - Secret values are never logged or printed in errors (`<redacted>`).
 - `env` backend never writes; a missing key raises an explicit error naming only the variable to configure.
-- `rustsale-util-worker` (`rul-core/util/smtp_outreach.rul`) calls `smtp::zero_secrets()` after every SMTP exchange and redacts credentials from error output.
+- `rsale-util-worker` (`rul-core/util/smtp_outreach.rul`) calls `smtp::zero_secrets()` after every SMTP exchange and redacts credentials from error output.

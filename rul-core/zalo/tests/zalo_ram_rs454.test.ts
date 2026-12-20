@@ -1,6 +1,6 @@
 /**
  * RS #454 (Track 3, Zalo - 100% pure Rul, 0 Rust):
- * Real /proc/<pid>/smaps proof that `rustsale-zalo-worker` stays under 20 MiB RSS
+ * Real /proc/<pid>/smaps proof that `rsale-zalo-worker` stays under 20 MiB RSS
  * (PSS under 15 MiB) at startup, in steady state (WS + direct message + text send) and
  * after 1 / 8 / 12 / 14 MiB attachment uploads.
  *
@@ -367,7 +367,7 @@ describe("RS #454 T3 zalo-worker steady-state memory", () => {
       const binDir = join(rootDir, "bin");
       const built = Bun.spawnSync({ cmd: ["bash", BUILD_SCRIPT, binDir], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
       if (built.exitCode !== 0) throw new Error(`build-rul-zalo-worker.sh failed: ${built.stderr.toString()}`);
-      zaloBin = join(binDir, "rustsale-zalo-worker");
+      zaloBin = join(binDir, "rsale-zalo-worker");
     }
   }, 600_000);
   afterAll(() => {

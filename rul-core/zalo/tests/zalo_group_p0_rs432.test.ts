@@ -2,8 +2,8 @@
  * RS #432 (Track 1) — Zalo group P0: real 2-end-binary E2E.
  *
  * Both real compiled pure-Rul ELF64 binaries run against loopback fakes:
- *   - `rustsale-zalo-worker` (WS ingest + `zalo.sync_group_history` + backfill) ingests into a TEMP SQLite DB;
- *   - `rustsale-rul-worker` reads it back (`conversations.inboxTop` + `conversations.timeline`).
+ *   - `rsale-zalo-worker` (WS ingest + `zalo.sync_group_history` + backfill) ingests into a TEMP SQLite DB;
+ *   - `rsale-rul-worker` reads it back (`conversations.inboxTop` + `conversations.timeline`).
  * The fake Zalo WS server is a hand-rolled RFC 6455 server (raw TCP) so that frames can be fragmented
  * (FIN=0 + PING + CONT + FIN=1), which Bun's own `ws.send` cannot produce.
  *
@@ -410,14 +410,14 @@ beforeAll(() => {
   else {
     const b = Bun.spawnSync({ cmd: ["bash", ZALO_BUILD_SCRIPT, join(buildDir, "zalo")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (b.exitCode !== 0) throw new Error(`zalo build failed: ${b.stdout.toString()}\n${b.stderr.toString()}`);
-    zaloBin = join(buildDir, "zalo", "rustsale-zalo-worker");
+    zaloBin = join(buildDir, "zalo", "rsale-zalo-worker");
   }
   const preRul = process.env.RS432_RUL_WORKER_BIN;
   if (preRul && existsSync(preRul)) rulBin = preRul;
   else {
     const b = Bun.spawnSync({ cmd: ["bash", RUL_BUILD_SCRIPT, join(buildDir, "worker")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (b.exitCode !== 0) throw new Error(`rul worker build failed: ${b.stdout.toString()}\n${b.stderr.toString()}`);
-    rulBin = join(buildDir, "worker", "rustsale-rul-worker");
+    rulBin = join(buildDir, "worker", "rsale-rul-worker");
   }
   expect(existsSync(zaloBin)).toBe(true);
   expect(existsSync(rulBin)).toBe(true);
@@ -634,7 +634,7 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       expect(delta.data.message.direction).toBe("inbound");
       expect(env.worker.stderr).not.toMatch(/zw diag [126] /);
 
-      // 2nd end: rustsale-rul-worker reads the same DB
+      // 2nd end: rsale-rul-worker reads the same DB
       const r = await readerFor(rulBin, env.dbPath);
       try {
         const top = await r.top(100);
@@ -1186,7 +1186,7 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       expect(inv.some((e) => e.data.conversationId === 10 && e.data.messageId === 401)).toBe(true);
       expect(inv.some((e) => e.data.conversationId === 11 && e.data.messageId === 411)).toBe(true);
 
-      // 2nd end: rustsale-rul-worker timeline
+      // 2nd end: rsale-rul-worker timeline
       const r = await readerFor(rulBin, env.dbPath);
       try {
         const tl = await r.timeline(10, 50);

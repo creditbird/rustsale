@@ -1,6 +1,6 @@
-# RSale Local API (`rustsale-daemon`)
+# RSale Local API (`rsale-daemon`)
 
-Loopback-only HTTP control plane exposed by the pure-Rul **`rustsale-daemon`** on `127.0.0.1:8787` (`--port` / `RSALE_LOCAL_API_PORT` / `RSALE_PORT`, fallback `RUSTSALE_*`). All authenticated routes require `Authorization: Bearer <token>`.
+Loopback-only HTTP control plane exposed by the pure-Rul **`rsale-daemon`** on `127.0.0.1:8787` (`--port` / `RSALE_LOCAL_API_PORT` / `RSALE_PORT`, fallback `RUSTSALE_*`). All authenticated routes require `Authorization: Bearer <token>`.
 
 For full daemon architecture and supervisor flags, see [`docs/v4/rul-daemon.md`](v4/rul-daemon.md). For CLI and MCP clients, see [`docs/v4/rul-cli.md`](v4/rul-cli.md) and [`docs/v4/rul-mcp.md`](v4/rul-mcp.md).
 
@@ -17,7 +17,7 @@ For full daemon architecture and supervisor flags, see [`docs/v4/rul-daemon.md`]
 ## Clients, Tokens & Scopes
 
 - **Clients registry:** `<data-dir>/local-api-clients.json` (override `RSALE_LOCAL_API_CLIENTS_FILE` / `RUSTSALE_LOCAL_API_CLIENTS_FILE`), mode `0600`, entries `[{"name","sha256","scopes":[...],"disabled":false}]`. Only SHA-256 digests are stored; verified in constant time; hot-reloaded on file `mtime`/`size` change with no restart.
-- **Data dir safety:** Must be absolute, contain no `..`, and never target legacy `com.rustsale.crm` (desktop default: `~/.local/share/rustsale-v4`; container default: `/data`, mode `0700`).
+- **Data dir safety:** Must be absolute, contain no `..`, and never target legacy `com.rustsale.crm` (desktop default: `~/.local/share/rsale`; container default: `/data`, mode `0700`).
 - **Legacy env token:** `RSALE_LOCAL_API_TOKEN` / `RUSTSALE_LOCAL_API_TOKEN` acts as client `legacy-env` with all 5 scopes (prefer per-client tokens in `local-api-clients.json`).
 - **Manage tokens with `rsale-cli`** (alias `rsale` in headless containers):
   ```bash
@@ -96,7 +96,7 @@ For standalone stdio or dedicated HTTP MCP transport, run [`rsale-mcp`](v4/rul-m
   - `paths`: `1..=20` absolute paths, no `..`, no NUL (`\0`), no symlinks (`realpath` + `O_NOFOLLOW` + regular-file check).
   - Containment: paths must stay inside `RSALE_ALLOWED_IMAGE_DIRS` / `RUSTSALE_ALLOWED_IMAGE_DIRS` (default `<data-dir>/allowed-images:/tmp/rustsale-allowed-images`).
   - Content verification: JPG, PNG, or WebP magic bytes + header dimension check; max **`10 MiB`** and max **`24 MP`** (`413 IMAGE_TOO_LARGE` when exceeded).
-  - Spooling: copied `0600` into `<data-dir>/attachment-spool/`, staged via `rustsale-media-worker`, and rolled back via `discardStagedAttachment` if enqueue fails.
+  - Spooling: copied `0600` into `<data-dir>/attachment-spool/`, staged via `rsale-media-worker`, and rolled back via `discardStagedAttachment` if enqueue fails.
 - **`daemon.readAttachment` / `read_attachment`:**
   - Downloads/reads image bytes via `O_RDONLY | O_NOFOLLOW`, capped at **`8 MiB`**. Never exposes raw local paths or provider URLs.
 

@@ -2,12 +2,12 @@
  * RS-V4 #355 — Real-Binary Molecular E2E Test Suite (`0` new Rust).
  *
  * Exercises the complete production pipeline against real compiled ELF binaries in an isolated
- * `/tmp/rs-355-e2e-*` sandbox (strictly zero contact with `~/.local/share/rustsale-v4`):
- *   - `rustsale-campaign-scheduler` (pure Rul ELF64)
- *   - `rustsale-daemon` (pure Rul ELF64 with in-process campaign tick + `daemon.runCampaignTick` RPC)
- *   - `rustsale-rul-worker` (pure Rul ELF64)
- *   - `rustsale-engine` (real engine sidecar with `campaigns.sendEmailOutreach`, `conversationActions.sendMessage`, `conversationNetwork.startDirect`)
- *   - Real loopback TCP SMTP server capturing actual SMTP deliveries from `rustsale-engine` (`lettre`)
+ * `/tmp/rs-355-e2e-*` sandbox (strictly zero contact with `~/.local/share/rsale`):
+ *   - `rsale-campaign-scheduler` (pure Rul ELF64)
+ *   - `rsale-daemon` (pure Rul ELF64 with in-process campaign tick + `daemon.runCampaignTick` RPC)
+ *   - `rsale-rul-worker` (pure Rul ELF64)
+ *   - `rsale-engine` (real engine sidecar with `campaigns.sendEmailOutreach`, `conversationActions.sendMessage`, `conversationNetwork.startDirect`)
+ *   - Real loopback TCP SMTP server capturing actual SMTP deliveries from `rsale-engine` (`lettre`)
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -18,13 +18,13 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
-const PROD_DATA_DIR = join(homedir(), ".local/share/rustsale-v4");
+const PROD_DATA_DIR = join(homedir(), ".local/share/rsale");
 const SANDBOX = `/tmp/rs-355-e2e-${process.pid}-${Date.now()}`;
 const BIN_DIR = join(SANDBOX, "bin");
 const trackedPids = new Set<number>();
 
 function assertSandbox(dir: string): void {
-  if (!dir.startsWith("/tmp/rs-355-") || dir.includes("..") || dir.includes("rustsale-v4")) {
+  if (!dir.startsWith("/tmp/rs-355-") || dir.includes("..") || dir.includes("rustsale-v4") || dir.includes("/rsale/") || dir.endsWith("/rsale")) {
     throw new Error(`Refusing unsafe path outside /tmp/rs-355-*: ${dir}`);
   }
 }
@@ -245,17 +245,17 @@ beforeAll(async () => {
     prodMtimeBefore = statSync(PROD_DATA_DIR).mtimeMs;
   }
   mkdirSync(BIN_DIR, { recursive: true, mode: 0o700 });
-  SCHED_BIN = resolveBin("rustsale-campaign-scheduler", "scripts/v4/build-rul-campaign-scheduler.sh", null);
-  DAEMON_BIN = resolveBin("rustsale-daemon", "scripts/v4/build-rul-daemon.sh", null);
-  WORKER_BIN = resolveBin("rustsale-rul-worker", null, "/opt/rustsale-v4/rustsale-rul-worker");
-  ENGINE_BIN = resolveBin("rustsale-engine", null, "/opt/rustsale-v4/rustsale-engine");
+  SCHED_BIN = resolveBin("rsale-campaign-scheduler", "scripts/v4/build-rul-campaign-scheduler.sh", null);
+  DAEMON_BIN = resolveBin("rsale-daemon", "scripts/v4/build-rul-daemon.sh", null);
+  WORKER_BIN = resolveBin("rsale-rul-worker", null, "/opt/rsale/rsale-rul-worker");
+  ENGINE_BIN = resolveBin("rsale-engine", null, "/opt/rsale/rsale-engine");
   const envZaloBin = (process.env.RUSTSALE_ZALO_WORKER_BIN ?? "").trim();
   if (envZaloBin && existsSync(envZaloBin)) {
     ZALO_WORKER_BIN = envZaloBin;
   } else if (existsSync(join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh"))) {
-    ZALO_WORKER_BIN = resolveBin("rustsale-zalo-worker", "scripts/v4/build-rul-zalo-worker.sh", "/opt/rustsale-v4/rustsale-zalo-worker");
-  } else if (existsSync("/opt/rustsale-v4/rustsale-zalo-worker")) {
-    ZALO_WORKER_BIN = "/opt/rustsale-v4/rustsale-zalo-worker";
+    ZALO_WORKER_BIN = resolveBin("rsale-zalo-worker", "scripts/v4/build-rul-zalo-worker.sh", "/opt/rsale/rsale-zalo-worker");
+  } else if (existsSync("/opt/rsale/rsale-zalo-worker")) {
+    ZALO_WORKER_BIN = "/opt/rsale/rsale-zalo-worker";
   }
   smtp = new MockSmtpServer();
   await smtp.start();
@@ -452,7 +452,7 @@ describe("RS-V4 #355 · Real-Binary Molecular E2E (Campaign Scheduler + Daemon +
       expect(tick2.result.skipped).toBe(1);
       expect((db.query("SELECT status FROM campaign_executions WHERE id = ?").get(step2Row.id) as { status: string }).status).toBe("SKIPPED");
 
-      // T4: Zalo direct sendMessage real dispatch through rustsale-engine (queues real outbound message row in `messages`)
+      // T4: Zalo direct sendMessage real dispatch through rsale-engine (queues real outbound message row in `messages`)
       db.run(
         `INSERT INTO campaign_steps (id, campaign_id, step_order, channel, delay_minutes, condition_type, template_content, created_at)
          VALUES (4, 1, 3, 'zalo', 0, 'IF_DEAL_STAGE_IS:PROPOSAL', 'Zalo hello {{name}}', ?)`,
@@ -548,7 +548,7 @@ describe("RS-V4 #355 · Real-Binary Molecular E2E (Campaign Scheduler + Daemon +
     }
   }, 20000);
 
-  test("T6: Production data directory ~/.local/share/rustsale-v4 was never touched", () => {
+  test("T6: Production data directory ~/.local/share/rsale was never touched", () => {
     if (prodMtimeBefore !== null && existsSync(PROD_DATA_DIR)) {
       expect(statSync(PROD_DATA_DIR).mtimeMs).toBe(prodMtimeBefore);
     }

@@ -118,7 +118,7 @@ export function isValidZaloAuthStatus(status: string | null | undefined): boolea
 }
 
 /**
- * Normalizes a `Zalo.accounts()` item from either the real `rustsale-rul-worker` `camelCase` shape
+ * Normalizes a `Zalo.accounts()` item from either the real `rsale-rul-worker` `camelCase` shape
  * (`accountKey`, `displayName`, `authStatus`) or legacy `snake_case` fixtures (`account_key`, `display_name`, `auth_status`).
  */
 export function normalizeZaloAccount(raw: unknown): ZaloAccount | null {

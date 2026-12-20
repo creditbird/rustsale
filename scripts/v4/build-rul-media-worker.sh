@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# RS-V4 #380 (M4, Epic #131): builds `rustsale-media-worker`, the 100% pure-Rul media_spool + outbox_ops worker.
+# RS-V4 #380 (M4, Epic #131): builds `rsale-media-worker`, the 100% pure-Rul media_spool + outbox_ops worker.
 # Needs only the `rul` CLI, Rul stdlib (base64, json_tape, tls, http_client, sqlite_stmt, sha256),
 # vendored smtp.rul, and fb_vault.rul. Zero Rust, zero GTK4/WebKit/X11.
 # Output stays outside the repo.
 #
-#   scripts/v4/build-rul-media-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/media-worker)
+#   scripts/v4/build-rul-media-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/media-worker)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/media-worker}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/media-worker}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-}"
 if [ -z "$stdlib" ]; then
@@ -58,22 +58,22 @@ for m in "${vendor_mods[@]}" "${media_mods[@]}"; do
   "$rul_bin" check --module "$m" >&2
 done
 
-exe=rustsale-media-worker
-case "$target" in x86_64-windows) exe=rustsale-media-worker.exe ;; esac
+exe=rsale-media-worker
+case "$target" in x86_64-windows) exe=rsale-media-worker.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
 mkdir -p "$out"
-trap 'rm -f "$out/rustsale-media-worker.rl"' EXIT
+trap 'rm -f "$out/rsale-media-worker.rl"' EXIT
 
 "$rul_bin" link -O \
   "${stdlib_mods[@]}" \
   "${vendor_mods[@]}" \
   "${media_mods[@]}" \
   --entry media_worker::main \
-  -o "$out/rustsale-media-worker.rl" >&2
+  -o "$out/rsale-media-worker.rl" >&2
 
-"$rul_bin" build -O "$out/rustsale-media-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-media-worker.rl"
+"$rul_bin" build -O "$out/rsale-media-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-media-worker.rl"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

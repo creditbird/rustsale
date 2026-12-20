@@ -1,8 +1,8 @@
-// RS #403: black-box E2E of the WhatsApp profile-picture fetcher of `rustsale-wa-worker` over `mock_wa_edge.ts`.
+// RS #403: black-box E2E of the WhatsApp profile-picture fetcher of `rsale-wa-worker` over `mock_wa_edge.ts`.
 //
 // Run:
 //   bun test rul-core/wa/tests/wa_worker_avatar.test.ts
-//   RUSTSALE_WA_WORKER_BIN=/path/to/rustsale-wa-worker bun test rul-core/wa/tests/wa_worker_avatar.test.ts
+//   RUSTSALE_WA_WORKER_BIN=/path/to/rsale-wa-worker bun test rul-core/wa/tests/wa_worker_avatar.test.ts
 //
 // Covers: (a) 1:1 contact IQ + identity write, (b) group -> channel_conversations, (c) 401/404 -> cooldown without re-query / crash,
 // (d) non-https urls rejected without DB pollution, (e) per-window cap, TTL / cooldown / existing avatar respected.
@@ -175,7 +175,7 @@ function row<T>(dbPath: string, sql: string, ...args: unknown[]): T {
   }
 }
 
-describe("rustsale-wa-worker: WhatsApp profile-picture fetch (RS #403)", () => {
+describe("rsale-wa-worker: WhatsApp profile-picture fetch (RS #403)", () => {
   test("(a)+(b) contact and group: correct IQ, https url stored in identity / direct conversation / group conversation; warm-up respected", async () => {
     if (skipIfNoWorker("avatar a+b")) return;
     const url = "https://pps.whatsapp.net/v/t61.24694-24/abc_def.jpg?ccb=11-4&oh=01_X&oe=65A1B2C3&_nc_sid=5e03e0";

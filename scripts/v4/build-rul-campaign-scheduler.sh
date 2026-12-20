@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# RS-V4 #355: builds `rustsale-campaign-scheduler`, the standalone pure-Rul Unified Multi-Step
+# RS-V4 #355: builds `rsale-campaign-scheduler`, the standalone pure-Rul Unified Multi-Step
 # Campaign Scheduler.
 # Needs only the `rul` CLI and Rul stdlib (io.rul) — zero Rust, zero Cargo, zero GTK4/WebKit/X11.
 # Links only libc.so.6 and libsqlite3.so.0. Output stays outside the repo.
 #
-#   scripts/v4/build-rul-campaign-scheduler.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/campaign-scheduler)
+#   scripts/v4/build-rul-campaign-scheduler.sh [OUT_DIR]   (default: ~/.cache/rsale/campaign-scheduler)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/campaign-scheduler}"
+out="${1:-${RSALE_V4_OUT:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rsale}}/campaign-scheduler}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
 stdlib="${RUL_STDLIB_DIR:-/home/arch/Project/rul/stdlib}"
 target="${RUL_TARGET:-}"
@@ -22,8 +22,8 @@ for mod in io.rul; do
   [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
-exe=rustsale-campaign-scheduler
-case "$target" in x86_64-windows) exe=rustsale-campaign-scheduler.exe ;; esac
+exe=rsale-campaign-scheduler
+case "$target" in x86_64-windows) exe=rsale-campaign-scheduler.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -43,9 +43,9 @@ done
   "$root/rul-core/campaigns/campaign_sched.rul" \
   "$root/rul-core/campaigns/campaign_main.rul" \
   --entry csched_cli::main \
-  -o "$out/rustsale-campaign-scheduler.rl" >&2
+  -o "$out/rsale-campaign-scheduler.rl" >&2
 
-"$rul_bin" build "$out/rustsale-campaign-scheduler.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-campaign-scheduler.rl"
+"$rul_bin" build "$out/rsale-campaign-scheduler.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-campaign-scheduler.rl"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

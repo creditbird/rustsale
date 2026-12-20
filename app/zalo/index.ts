@@ -1,4 +1,4 @@
-/** RS-V4 #370 (M4-UI): pure-TSX NDJSON client and supervisor for `rustsale-zalo-worker`. */
+/** RS-V4 #370 (M4-UI): pure-TSX NDJSON client and supervisor for `rsale-zalo-worker`. */
 export {
   ZALO_WORKER_FILE,
   ZALO_WORKER_PROGRAM,

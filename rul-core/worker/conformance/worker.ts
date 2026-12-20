@@ -1,4 +1,4 @@
-// Client for `rustsale-rul-worker`: one child process, NDJSON over stdio.
+// Client for `rsale-rul-worker`: one child process, NDJSON over stdio.
 // Protocol: docs/v4/WORKER_PROTOCOL.md.
 import process from "process";
 
@@ -93,7 +93,7 @@ export class RulWorker {
 
   constructor(opts: WorkerOptions = {}) {
     this.opts = {
-      command: "rustsale-rul-worker",
+      command: "rsale-rul-worker",
       args: [],
       maxRestarts: 3,
       callTimeoutMs: 30_000,

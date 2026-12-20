@@ -1,5 +1,5 @@
 /**
- * RS-V4 #166 (P2-1): TSX client for the `rustsale-rul-worker` pool. Import from here only.
+ * RS-V4 #166 (P2-1): TSX client for the `rsale-rul-worker` pool. Import from here only.
  * API contract: issue #166 (pinned comment). Protocol: docs/v4/WORKER_PROTOCOL.md.
  */
 export {
