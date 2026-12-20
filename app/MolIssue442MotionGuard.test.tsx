@@ -75,6 +75,7 @@ import srcConvConversationAvatar from "./components/conversation/ConversationAva
 import srcConvConversationInfoDrawer from "./components/conversation/ConversationInfoDrawer.tsx?url";
 import srcConvDeleteConversationModal from "./components/conversation/DeleteConversationModal.tsx?url";
 import srcConvEmojiStickerPopover from "./components/conversation/EmojiStickerPopover.tsx?url";
+import srcConvInboxFilterBar from "./components/conversation/InboxFilterBar.tsx?url";
 import srcConvForwardConversationDialog from "./components/conversation/ForwardConversationDialog.tsx?url";
 import srcConvGroupMemberProfileModal from "./components/conversation/GroupMemberProfileModal.tsx?url";
 import srcConvGroupMembersModal from "./components/conversation/GroupMembersModal.tsx?url";
@@ -154,6 +155,7 @@ const SCANNED_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["components/conversation/ConversationInfoDrawer.tsx", srcConvConversationInfoDrawer],
   ["components/conversation/DeleteConversationModal.tsx", srcConvDeleteConversationModal],
   ["components/conversation/EmojiStickerPopover.tsx", srcConvEmojiStickerPopover],
+  ["components/conversation/InboxFilterBar.tsx", srcConvInboxFilterBar],
   ["components/conversation/ForwardConversationDialog.tsx", srcConvForwardConversationDialog],
   ["components/conversation/GroupMemberProfileModal.tsx", srcConvGroupMemberProfileModal],
   ["components/conversation/GroupMembersModal.tsx", srcConvGroupMembersModal],
@@ -554,8 +556,8 @@ test("#442 guard self-test: catches duration>200ms, transitionDuration, createMo
   expect(badListSignal.map((v) => v.rule)).toEqual(["per-row-signal"]);
 });
 
-test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 77 app/ UI/screen/component sources", async () => {
-  expect(SCANNED_SOURCES.length).toBe(77);
+test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 78 app/ UI/screen/component sources", async () => {
+  expect(SCANNED_SOURCES.length).toBe(78);
 
   const violations: MotionViolation[] = [];
   let scannedBytes = 0;

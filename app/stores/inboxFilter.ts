@@ -4,15 +4,51 @@ import { channelLabel, inboxChannelOptions, normalizeChannel, type FilterableCha
 export type InboxTab = "all" | "unread" | "pinned" | "waiting" | "customer" | "group" | "unknown";
 export type InboxChannel = "all" | FilterableChannelId;
 
-export const TABS: { id: InboxTab; label: string }[] = [
+/** RS #488: the tabs of the one-line status row. "Đã ghim" is gone (the collapsible ĐÃ GHIM section already covers it). */
+export const PRIMARY_TABS: { id: InboxTab; label: string }[] = [
   { id: "all", label: "Tất cả" },
   { id: "unread", label: "Chưa đọc" },
-  { id: "pinned", label: "Đã ghim" },
   { id: "waiting", label: "Chờ trả lời" },
-  { id: "customer", label: "Khách" },
   { id: "group", label: "Nhóm" },
+];
+
+/** RS #488: the tabs behind the `⋯` popover; one of them joins the row while it is chosen. */
+export const OVERFLOW_TABS: { id: InboxTab; label: string }[] = [
+  { id: "customer", label: "Khách" },
   { id: "unknown", label: "Người lạ" },
 ];
+
+export const TABS: { id: InboxTab; label: string }[] = [...PRIMARY_TABS, ...OVERFLOW_TABS];
+
+/** The tabs the row shows: the primary four, plus the chosen overflow tab (temporarily) after them. */
+export function rowTabs(tab: InboxTab): { id: InboxTab; label: string }[] {
+  const extra = OVERFLOW_TABS.find((t) => t.id === tab);
+  return extra ? [...PRIMARY_TABS, extra] : PRIMARY_TABS;
+}
+
+/** The tab badge: nothing for 0 (so the tab stays quiet), the number up to 99, else "99+". */
+export function countBadge(n: number): string | null {
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n > 99 ? "99+" : String(Math.floor(n));
+}
+
+/**
+ * Conversations with unread messages per channel (a conversation counts once for each channel that holds unread
+ * messages). Channel keys are normalized (`fb` -> `messenger`); falls back to the reply targets of a row that lists
+ * no channel summary.
+ */
+export function channelUnreadCounts(
+  items: readonly { unreadCount: number; channels?: { channel: string; unreadCount: number }[]; replyTargets?: { channel: string }[] }[],
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of items) {
+    const keys = new Set<string>();
+    for (const b of r.channels ?? []) if (b.unreadCount > 0) keys.add(normalizeChannel(b.channel));
+    if (keys.size === 0 && r.unreadCount > 0) for (const t of r.replyTargets ?? []) keys.add(normalizeChannel(t.channel));
+    for (const k of keys) out[k] = (out[k] ?? 0) + 1;
+  }
+  return out;
+}
 
 /** "Mọi kênh" plus every channel of the registry (Zalo, WhatsApp, Messenger, Email, Telegram). */
 export const CHANNELS: { id: InboxChannel; label: string }[] = inboxChannelOptions();

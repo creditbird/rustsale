@@ -53,7 +53,7 @@ async function openInbox(rig: Area5Rig): Promise<App> {
 }
 
 test("RS #426: tabs, channel chips (Telegram only when it exists) and the 7 quick reactions", () => {
-  expect(TABS.map((t) => t.label)).toEqual(["Tất cả", "Chưa đọc", "Đã ghim", "Chờ trả lời", "Khách", "Nhóm", "Người lạ"]);
+  expect(TABS.map((t) => t.label)).toEqual(["Tất cả", "Chưa đọc", "Chờ trả lời", "Nhóm", "Khách", "Người lạ"]);
   expect(visibleChannels(new Set()).map((c) => c.id)).toEqual(["all", "zalo", "whatsapp", "messenger", "email"]);
   expect(visibleChannels(new Set(["telegram"])).map((c) => c.id)).toContain("telegram");
   expect(QUICK_REACTIONS.length).toBe(7);
@@ -106,8 +106,8 @@ test("RS #426: pin and mute from the row, the header and the drawer, on Zalo / W
   await app.press("id:conv-info-drawer-close");
   await app.waitFor("id:conv-info-drawer", { state: "gone", timeout: 4000 });
 
-  // The "Đã ghim" tab lists only pinned rows.
-  await app.press("id:inbox-tab-pinned");
+  // RS #488: no "Đã ghim" chip; the collapsible ĐÃ GHIM section lists the pinned rows.
+  expect(app.shows("id:inbox-tab-pinned")).toBe(false);
   await app.waitUntil(() => app.shows("id:inbox-lead:500") || app.shows("id:inbox-pinned-lead:500"), { timeout: 4000 });
 });
 
@@ -182,6 +182,7 @@ test("RS #426: Telegram chip stays hidden until a Telegram conversation exists",
   const rig = createArea5Rig(`/tmp/rs-426-ux-tg-${Date.now()}`);
   seedFour(rig);
   let app = await openInbox(rig);
+  await app.press("id:inbox-channel-filter");
   expect(app.shows("id:inbox-channel-telegram")).toBe(false);
   for (const c of CHANNELS) expect(app.shows(`id:inbox-channel-${c}`)).toBe(true);
 
@@ -189,6 +190,7 @@ test("RS #426: Telegram chip stays hidden until a Telegram conversation exists",
   seedFour(rig2);
   rig2.inboxRows.push(customerRow(4, "email" as Ch, { channels: [{ channel: "telegram", messageCount: 1, unreadCount: 0 }], replyTargets: [{ conversationId: 8504, channelAccountId: 9, channel: "telegram", conversationKind: "direct" }], title: "Khách telegram" }));
   app = await openInbox(rig2);
+  await app.press("id:inbox-channel-filter");
   await app.waitFor("id:inbox-channel-telegram", { timeout: 4000 });
 });
 

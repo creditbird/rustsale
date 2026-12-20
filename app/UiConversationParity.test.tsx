@@ -299,8 +299,7 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
 
   // 1) ChannelBadge in inbox row
   await app.waitFor("id:inbox-lead:77", { timeout: 8000 });
-  expect(app.shows("id:inbox-channel-badge-lead:77-zalo")).toBe(true);
-  expect(app.shows("id:inbox-channel-badge-lead:77-whatsapp")).toBe(true);
+  expect(app.shows("id:inbox-channel-badge-lead:77")).toBe(true); // RS #488: one corner icon on the avatar
 
   await app.press("id:inbox-lead:77");
   await app.waitFor("id:header-channel-filter-all", { timeout: 8000 });

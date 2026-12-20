@@ -353,10 +353,9 @@ test("Area 5 · Inbox tabs, single & multi-channel filters, search, cursor pagin
   await app.waitFor("id:inbox-list", { timeout: 8000 });
   await app.waitUntil(() => has(app, "42 hội thoại"), { timeout: 8000 });
 
-  // ChannelBadge rendered on multi-channel inbox row
-  expect(app.shows("id:inbox-channel-badge-lead:10-zalo")).toBe(true);
-  expect(app.shows("id:inbox-channel-badge-lead:10-whatsapp")).toBe(true);
-  expect(app.shows("id:inbox-channel-badge-lead:10-messenger")).toBe(true);
+  // RS #488: the row carries ONE 16px channel icon on the avatar corner (no pill row); the header still lists every channel
+  expect(app.shows("id:inbox-channel-badge-lead:10")).toBe(true);
+  expect(app.shows("id:inbox-channel-badge-lead:10-whatsapp")).toBe(false);
 
   // Test all 5 inbox tabs (`all`, `unread`, `customer`, `group`, `unknown`)
   await app.press("id:inbox-tab-unread");
@@ -364,23 +363,31 @@ test("Area 5 · Inbox tabs, single & multi-channel filters, search, cursor pagin
   await app.press("id:inbox-tab-group");
   await app.waitUntil(() => has(app, "1 hội thoại"), { timeout: 4000 });
   expect(app.shows("id:inbox-group:801")).toBe(true);
-  await app.press("id:inbox-tab-unknown");
+  await app.press("id:inbox-tab-more");
+  await app.press("id:inbox-more-unknown");
   await app.waitUntil(() => has(app, "1 hội thoại"), { timeout: 4000 });
   expect(app.shows("id:inbox-identity:55")).toBe(true);
-  await app.press("id:inbox-tab-customer");
+  expect(app.shows("id:inbox-tab-unknown")).toBe(true); // RS #488: the chosen overflow tab joins the row
+  await app.press("id:inbox-tab-more");
+  await app.press("id:inbox-more-customer");
   await app.waitUntil(() => has(app, "40 hội thoại"), { timeout: 4000 });
   await app.press("id:inbox-tab-all");
   await app.waitUntil(() => has(app, "42 hội thoại"), { timeout: 4000 });
 
   // Test all 5 single-channel sidebar chips (`all`, `zalo`, `whatsapp`, `messenger`, `email`)
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-zalo");
   await app.waitUntil(() => has(app, "2 hội thoại"), { timeout: 4000 });
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-whatsapp");
   await app.waitUntil(() => has(app, "2 hội thoại"), { timeout: 4000 });
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-messenger");
   await app.waitUntil(() => has(app, "1 hội thoại"), { timeout: 4000 });
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-email");
   await app.waitUntil(() => has(app, "39 hội thoại"), { timeout: 4000 });
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-all");
   await app.waitUntil(() => has(app, "42 hội thoại"), { timeout: 4000 });
 
