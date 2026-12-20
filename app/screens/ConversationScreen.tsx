@@ -47,6 +47,7 @@ import {
   inboxProfileChanged,
   isImageAttachment,
   itemConversationIds,
+  newsletterConversationId,
   mergePinnedMessages,
   normalizeChannelKey,
   reconcileActiveChannels,
@@ -611,9 +612,9 @@ export function ConversationScreen() {
     } else if (c.kind === "unknown" && typeof c.identityId === "number") {
       page = (await ConversationActions.identityTimeline(c.identityId, cursor, 50)) as TimelinePage;
     } else {
-      const t = resolveActiveTarget(c);
-      if (!t) return { items: [], nextCursor: null };
-      page = (await Conversations.timeline(t.conversationId, cursor, 50)) as TimelinePage;
+      const convId = resolveActiveTarget(c)?.conversationId ?? newsletterConversationId(c);
+      if (convId === null || convId === undefined) return { items: [], nextCursor: null };
+      page = (await Conversations.timeline(convId, cursor, 50)) as TimelinePage;
     }
     if (!isGroupConversation(c) && available.length >= 2 && !isAllChannelsActive(available, effectiveActive)) {
       return {
@@ -735,7 +736,7 @@ export function ConversationScreen() {
     messages.set([]);
     before = null;
     localExhausted.set(false);
-    if (c.kind !== "customer" && c.kind !== "unknown" && !resolveActiveTarget(c)) {
+    if (c.kind !== "customer" && c.kind !== "unknown" && !resolveActiveTarget(c) && newsletterConversationId(c) === null) {
       timelineReady.set(true);
       return;
     }

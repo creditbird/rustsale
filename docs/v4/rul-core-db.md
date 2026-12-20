@@ -569,6 +569,45 @@ about 25 KB.
   script `scripts/v4/fuzz-inbox-counts-vs-master.ts` (needs `RUSTSALE_BASE_WORKER_BIN` + `RUSTSALE_WORKER_BIN`; kept out of
   `rul-core/worker/tests/` because the CI gate there fails on any skipped test).
 
+* **Archived + newsletter (RS #479 PR B, Refs #478; Alice #519 N1, B1 of #518):** the inbox SQL of `inboxTop`, `inboxPage`
+  and `inboxCounts` (normal and `channels` path) now knows `channel_conversations.status` and the `newsletter` kind.
+  * **Archived:** every `kind IN ('direct', 'email_thread')` reference of a conversation (rows, reply targets, badges,
+    unread, pin / mute, preview, `present`) adds `AND cc.status IS NOT 'archived'`; the group / newsletter arm filters its
+    candidate CTE the same way. A customer or identity whose conversations are ALL archived has no row; a mixed customer
+    keeps its active ones, and archived unread counts nowhere. Search and filters are host-side on rows: no change. A
+    "Lưu trữ" tab / row is NOT in this PR (follow-up issue; no UI here).
+  * **Newsletter:** has no identities / participants (#519), so it goes through the group arm `G` (shares its `LIMIT 500`):
+    `kind: 'newsletter'`, `replyTargets: []`, a channel badge and an unread count like a group. It counts in `unread` and
+    `byChannel` but NOT in `waiting` (it cannot be replied to); the host twin does the same (`isWaitingReply` is false for
+    `kind === 'newsletter'`; `InboxKind` += `newsletter`). The open row has no reply target, so `ConversationScreen` reads its timeline (and marks it read) by the row's own
+    `conversationId` (`newsletterConversationId`); the composer stays inert ("chưa có kênh để trả lời"). Fully styled newsletter UI
+    (avatar, `isGroupConversation`, a tab) is the follow-up issue.
+  * **Campaign:** `rul-core/campaigns/campaign_sched.rul` accepts `cc.status IN ('active', 'archived')` for the routing
+    conversation (seg 8478 -> 9071 bytes; new SQL `(8478, 593)`; the old `(3394, 578)` stays as dead bytes).
+  * **Dependency:** the CRM write of A1 (#518: archive / unarchive from the app-state sync) stays disabled until this PR is
+    merged; with it merged, an archived conversation disappears from the inbox as above instead of staying visible.
+  * **Offsets (appended at the END of the seg, 823153 -> 889244 bytes; no old offset moved or changed, old SQL stays as dead bytes):**
+
+    | Piece | Offset | Length | Used by |
+    |---|---|---|---|
+    | `TOP` | 823153 | 24973 | `inboxTop` (was `(679175, 24169)`) |
+    | `PAGE` | 848126 | 31646 | `inboxPage` (was `(785913, 30842)`) |
+    | `HEAD` | 879772 | 2556 | `inboxCounts` normal path (was `(746396, 2446)`) |
+    | `RC` | 882328 | 635 | `inboxCounts` normal path, rid part (was the first 571 bytes of `(816755, 4237)`) |
+    | `REST` | 882963 | 3334 | normal and filtered path (was `(817326, 3317)`) |
+    | `FIN` | 886297 | 483 | `inboxCounts` normal path, final `SELECT` (was the last 349 bytes of `(816755, 4237)`) |
+    | `H3` | 886780 | 789 | `inboxCounts` `channels` path (was `H2` `(820992, 676)`) |
+    | `P3` | 887569 | 1177 | `inboxCounts` `channels` path (was `P2` `(821668, 1113)`) |
+    | `F3` | 888746 | 498 | `inboxCounts` `channels` path (was `F2` `(822781, 364)`) |
+
+    `"telegram"` stays `(823145, 8)`. `region_decl` count of `rsale_worker` unchanged.
+  * **No-change proof:** `scripts/v4/fuzz-inbox-counts-vs-master.ts` (master @ 81f265c vs this PR, DBs without archived /
+    newsletter rows): 324 counts identical, 0 differences. Cost (P99 of 30 calls, this machine, 1,500 / 6,000 rows, master vs PR):
+    `inboxPage` limit 50 25-26 / 51 ms vs 25-26 / 51 ms, `inboxCounts` 25 / 57 ms vs 25 / 56 ms; within noise.
+  * **Tests:** `rul-core/worker/tests/inbox_archived_newsletter_rs479.test.ts` (archived out of page / top / counts / filtered
+    counts, mixed customer, newsletter row + unread + not waiting, host-twin parity), and
+    `rul-core/campaigns/tests/campaign_scheduler.test.ts` (archived routing conversation).
+
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of

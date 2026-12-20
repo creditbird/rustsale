@@ -20,7 +20,8 @@ import { FILTERABLE_CHANNEL_IDS, normalizeChannel, type FilterableChannelId } fr
 import type { InboxCounts } from "./inboxFilter";
 import { parseTimestampMs } from "./format";
 
-export type InboxKind = "customer" | "unknown" | "group";
+/** `newsletter` (RS #479 PR B): a channel/newsletter conversation; shown with an unread badge, never "waiting" (it cannot be replied to). */
+export type InboxKind = "customer" | "unknown" | "group" | "newsletter";
 export type InboxChannelId = FilterableChannelId;
 export type InboxSort = "recent" | "unread" | "title";
 
@@ -171,6 +172,7 @@ function asObj(v: unknown): Record<string, unknown> {
  * (`lastInboundAt` is at or after `lastMessageAt`, or there is no `lastMessageAt` at all).
  */
 export function isWaitingReply(item: InboxRow): boolean {
+  if (item.kind === "newsletter") return false; // RS #479 PR B: nothing to reply to
   if (item.unreadCount > 0) return true;
   const targets = Array.isArray(item.replyTargets) ? (item.replyTargets as unknown[]) : [];
   const target = asObj(targets[0] ?? item.replyTarget);
