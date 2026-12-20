@@ -376,7 +376,7 @@ export function lastMessageChannel(item: Pick<InboxItem, "channels" | "replyTarg
 
 export function isGroupConversation(item: InboxItem | null): boolean {
   if (!item) return false;
-  if (item.kind === "group") return true;
+  if (item.kind === "group" || item.kind === "newsletter") return true; // RS #522: a channel is a one-to-many chat like a group
   return item.replyTargets.some((t) => t.conversationKind === "group");
 }
 
@@ -513,7 +513,7 @@ export function chatSubline(
 ): string {
   let base: string;
   if (isGroupConversation(item)) {
-    base = "Nhóm";
+    base = item.kind === "newsletter" ? "Kênh" : "Nhóm";
   } else {
     const phone = resolveInitialPhone(item);
     const title = item.title.trim();

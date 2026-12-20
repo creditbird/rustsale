@@ -48,6 +48,8 @@ export interface InboxPageQuery {
   /** RS #510: `channel IN (...)`: a row matches when any of its badges is one of these (absent or empty = every channel). */
   channels?: InboxChannelId[];
   unreadOnly: boolean;
+  /** RS #522: only archived conversations (the "Lưu trữ" tab); the worker reads them with `archived: 1`, every other query reads the inbox without them. */
+  archived?: boolean;
   /** RS #426: only pinned conversations. */
   pinnedOnly?: boolean;
   /** RS #426: only conversations waiting for our reply (unread, or the customer wrote last). */
@@ -140,6 +142,7 @@ export function parseInboxQuery(raw: unknown): InboxPageQuery {
     kind: optEnum<InboxKind>(o, "kind", KINDS),
     channels: optEnumList<InboxChannelId>(o, "channels", "channel", CHANNELS),
     unreadOnly: bool(o, "unreadOnly"),
+    archived: bool(o, "archived"),
     pinnedOnly: bool(o, "pinnedOnly"),
     waitingOnly: bool(o, "waitingOnly"),
     sort: optEnum<InboxSort>(o, "sort", SORTS) ?? "recent",
@@ -301,7 +304,7 @@ function encodeCursor(tag: string, key: KeyValue, id: string): string {
 export function isDefaultInboxQuery(q: InboxPageQuery): boolean {
   const text = q.search === undefined ? "" : rustTrim(q.search);
   return (
-    text === "" && q.kind === undefined && channelSet(q) === null && !q.unreadOnly && q.pinnedOnly !== true && q.waitingOnly !== true && q.sort === "recent" && !q.reverse
+    text === "" && q.kind === undefined && channelSet(q) === null && !q.unreadOnly && q.archived !== true && q.pinnedOnly !== true && q.waitingOnly !== true && q.sort === "recent" && !q.reverse
   );
 }
 

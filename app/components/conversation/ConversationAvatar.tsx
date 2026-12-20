@@ -183,7 +183,7 @@ export interface ConversationAvatarProps {
 }
 
 function isGroupItem(item: InboxItem): boolean {
-  return item.kind === "group" || item.replyTargets.some((t) => t.conversationKind === "group");
+  return item.kind === "group" || item.kind === "newsletter" || item.replyTargets.some((t) => t.conversationKind === "group");
 }
 
 /**

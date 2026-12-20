@@ -54,7 +54,7 @@ async function openInbox(rig: Area5Rig): Promise<App> {
 }
 
 test("RS #426: tabs, channel chips (Telegram only when it exists) and the 7 quick reactions", () => {
-  expect(TABS.map((t) => t.label)).toEqual(["Tất cả", "Chưa đọc", "Chờ trả lời", "Nhóm", "Khách", "Người lạ"]);
+  expect(TABS.map((t) => t.label)).toEqual(["Tất cả", "Chưa đọc", "Chờ trả lời", "Nhóm", "Khách", "Người lạ", "Lưu trữ"]);
   expect(visibleChannels(new Set()).map((c) => c.id)).toEqual(["all", "zalo", "whatsapp", "messenger", "email"]);
   expect(visibleChannels(new Set(["telegram"])).map((c) => c.id)).toContain("telegram");
   expect(QUICK_REACTIONS.length).toBe(7);

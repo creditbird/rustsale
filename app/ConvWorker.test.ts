@@ -286,6 +286,20 @@ function inboxWorker(n: number, cap = Infinity, top: boolean | "too-large" = fal
   });
 }
 
+test("RS #522 the 'Lưu trữ' query reads the archived rows with `archived: 1` on every slice, never inboxTop; a normal query sends no archived", async () => {
+  const { worker, calls } = inboxWorker(300, Infinity, true);
+  const h = convHandlers(worker, recorder().linked);
+  const page = (await h["Conversations.inboxPage"]?.([{ sort: "recent", archived: true }, null, 50])) as { items: unknown[]; total: number };
+  expect(page.total).toBe(300);
+  const slices = calls.filter((c) => c.op === "conversations.inboxPage");
+  expect(slices.length).toBeGreaterThan(0);
+  expect(slices.every((c) => c.args?.archived === 1)).toBe(true);
+  expect(calls.some((c) => c.op === "conversations.inboxTop")).toBe(false);
+  calls.length = 0;
+  await h["Conversations.inboxPage"]?.([{ sort: "recent", unreadOnly: true }, null, 50]);
+  expect(calls.filter((c) => c.op === "conversations.inboxPage").every((c) => c.args?.archived === undefined)).toBe(true);
+});
+
 test("inboxPage reads the rows in slices of INBOX_SLICE and pages them like v3 (recent first, cursor, total)", async () => {
   const { worker, calls } = inboxWorker(600);
   const h = convHandlers(worker, recorder().linked);

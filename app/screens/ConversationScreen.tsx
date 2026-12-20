@@ -6,7 +6,7 @@ import { inboxUnreadTotal } from "../stores/uiPrefs";
 import { Badge, Button, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, BLUR_FLOAT, PRESS, PRESS_SCALE, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, toggleChannel, visibleChannels, type DirectChatAccount, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
-import { loadInboxChannels, sessionChannels, sessionTab, setInboxChannels } from "../stores/inboxFilterSession";
+import { loadInboxChannels, sessionAllPlatforms, sessionChannels, sessionTab, setInboxChannels } from "../stores/inboxFilterSession";
 import { type FilterableChannelId } from "../stores/channelRegistry";
 import { ChannelCorner, InboxChannelChip, InboxChannelFilter, InboxStatusTabs } from "../components/conversation/InboxFilterBar";
 import { rememberConversationMute } from "../stores/shellSettings";
@@ -160,6 +160,7 @@ export function ConversationScreen() {
   // RS #488: the filters are remembered for the session (module-level signals), so leaving and re-entering keeps them.
   const tab = sessionTab;
   const channels = sessionChannels;
+  const allPlatforms = sessionAllPlatforms;
   const tabMoreOpen = signal(false);
   const channelMenuOpen = signal(false);
   /** RS #488: exact totals for the tab badges and the channel menu (the loaded page only holds 50 rows). */
@@ -551,6 +552,8 @@ export function ConversationScreen() {
   /** RS #494: the channel chip of a bubble is only for a conversation merged from several channels. */
   const mergedChannels = () => canFilterConversationChannels(current());
   const isActiveGroup = () => isGroupConversation(current());
+  /** RS #522: a WhatsApp channel: a group-like chat with no member list to show. */
+  const isActiveNewsletter = () => current()?.kind === "newsletter";
   const isZaloGroup = () => isActiveGroup() && normalizeChannelKey(activeTarget()?.channel) === "zalo";
 
   const displayRows = computed<TimelineDisplayRow[]>(() =>
@@ -1168,10 +1171,19 @@ export function ConversationScreen() {
    * keep the raw `channels()`).
    */
   const effectiveChannels = computed((): readonly FilterableChannelId[] => {
+    // RS #522: "Chọn tất cả" is a mode, not a list frozen at click time: never a filter, whatever platforms appear later.
+    if (allPlatforms()) return [];
     const raw = channels();
     const chips = channelChips();
     return raw.length > 0 && chips.length > 0 && chips.every((c) => raw.includes(c.id)) ? [] : raw;
   });
+  /**
+   * RS #522: what the menu shows as ticked: every platform now listed while "Chọn tất cả" is on (a platform that appears
+   * later is ticked too), else the raw choice.
+   */
+  const tickedChannels = computed((): readonly FilterableChannelId[] =>
+    allPlatforms() ? channelChips().map((c) => c.id) : channels(),
+  );
   /** A channel with no account set up and no conversation stays listed but dimmed (capability, RS #488). */
   const channelEnabled = (id: FilterableChannelId): boolean => {
     if (channels().includes(id) || configured().has(id) || counts().present.includes(id)) return true;
@@ -1593,8 +1605,14 @@ export function ConversationScreen() {
     inboxFailed.set(false);
     void inbox.reload();
   };
-  const toggleChannelFilter = (id: FilterableChannelId) => applyChannels(toggleChannel(channels(), id));
-  const selectAllChannelFilters = () => applyChannels(channelChips().map((c) => c.id));
+  const toggleChannelFilter = (id: FilterableChannelId) => applyChannels(toggleChannel(tickedChannels(), id));
+  /** RS #522: turns the "all platforms" mode on instead of storing today's list (a new platform would be left out). */
+  const selectAllChannelFilters = () => {
+    setInboxChannels([], true);
+    selectedKeys.set(new Set());
+    inboxFailed.set(false);
+    void inbox.reload();
+  };
   const clearChannelFilters = () => applyChannels([]);
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2163,7 +2181,7 @@ export function ConversationScreen() {
               <Input testID="inbox-search" variant="search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
             </View>
             <InboxChannelFilter
-              channels={channels}
+              channels={tickedChannels}
               effective={effectiveChannels}
               options={channelChips}
               unread={channelUnread}
@@ -2343,7 +2361,7 @@ export function ConversationScreen() {
                         {convMenuItem("conv-relink-btn", "link", "Đổi khách hàng liên kết", () => leadLinkRequest.set("relink"))}
                         {convMenuItem("conv-unlink-btn", "unlink", "Bỏ liên kết khách hàng", () => leadLinkRequest.set("unlink"))}
                       </If>
-                      <If when={isActiveGroup()}>
+                      <If when={isActiveGroup() && !isActiveNewsletter()}>
                         {convMenuItem("conv-group-members-btn", "users", "Thành viên nhóm", () => groupMembersOpen.set(true))}
                       </If>
                       <If when={isZaloGroup()}>

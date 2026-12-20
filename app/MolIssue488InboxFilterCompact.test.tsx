@@ -11,9 +11,9 @@ import { createArea5Rig, has, openMolArea5, type App } from "./test/area5Rig";
 
 // ---- pure helpers ----
 
-test("#488 tabs: four primary tabs, Khách/Người lạ behind the ⋯ popover, no Đã ghim", () => {
+test("#488 tabs: four primary tabs, Khách/Người lạ/Lưu trữ behind the ⋯ popover, no Đã ghim", () => {
   expect(PRIMARY_TABS.map((t) => t.label)).toEqual(["Tất cả", "Chưa đọc", "Chờ trả lời", "Nhóm"]);
-  expect(OVERFLOW_TABS.map((t) => t.label)).toEqual(["Khách", "Người lạ"]);
+  expect(OVERFLOW_TABS.map((t) => t.label)).toEqual(["Khách", "Người lạ", "Lưu trữ"]);
   expect(TABS.some((t) => t.id === "pinned")).toBe(false);
   expect(rowTabs("all").map((t) => t.id)).toEqual(["all", "unread", "waiting", "group"]);
   expect(rowTabs("unknown").map((t) => t.id)).toEqual(["all", "unknown", "unread", "waiting", "group"]);
@@ -139,6 +139,27 @@ test("#488 ⋯ opens Khách / Người lạ; the chosen one joins the row; Esc c
   await app.press("id:inbox-tab-all");
   await app.waitUntil(() => has(app, "5 hội thoại"), { timeout: 4000 });
   expect(app.shows("id:inbox-tab-unknown")).toBe(false); // the temporary tab leaves the row again
+});
+
+test("#522 ⋯ → Lưu trữ asks the worker for the archived rows (`archived: 1`); Tất cả goes back to the normal read", async () => {
+  const rig = createArea5Rig(`/tmp/rs-522-archive-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+  rig.inboxRows = rows();
+  const app = await openMolArea5(rig);
+  await app.setViewport(1280, 800);
+  await app.waitFor("id:inbox-list", { timeout: 8000 });
+  await app.waitUntil(() => has(app, "5 hội thoại"), { timeout: 8000 });
+  const archivedReads = () => rig.workerCalls.filter((c) => c.op === "conversations.inboxPage" && c.args.archived === 1);
+  expect(archivedReads()).toHaveLength(0);
+  await app.press("id:inbox-tab-more");
+  expect(app.shows("id:inbox-more-archived")).toBe(true);
+  await app.press("id:inbox-more-archived");
+  await app.waitUntil(() => archivedReads().length > 0, { timeout: 4000 });
+  expect(app.shows("id:inbox-tab-archived")).toBe(true); // the temporary tab joins the row, like Khách / Người lạ
+  rig.workerCalls.length = 0;
+  await app.press("id:inbox-tab-all");
+  await app.waitUntil(() => rig.workerCalls.some((c) => c.op === "conversations.inboxPage"), { timeout: 4000 });
+  expect(archivedReads()).toHaveLength(0);
+  expect(app.shows("id:inbox-tab-archived")).toBe(false);
 });
 
 test("#488 channel popover: icon + dot while filtered, dimmed when not connected, unread counts, Esc / item press close", async () => {

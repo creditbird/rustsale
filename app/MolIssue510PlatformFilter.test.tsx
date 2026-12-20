@@ -7,7 +7,7 @@ import { Storage } from "nsh";
 import { expect, test } from "nsh/test";
 import type { FilterableChannelId } from "./stores/channelRegistry";
 import { inboxQuery, parseChannelSelection, toggleChannel, type InboxTab } from "./stores/inboxFilter";
-import { KEY_INBOX_CHANNELS, loadInboxChannels, resetInboxChannelsForTests, sessionChannels, setInboxChannels } from "./stores/inboxFilterSession";
+import { KEY_INBOX_ALL, KEY_INBOX_CHANNELS, loadInboxChannels, resetInboxChannelsForTests, sessionAllPlatforms, sessionChannels, setInboxChannels } from "./stores/inboxFilterSession";
 import { inboxCounts, pageInbox, parseInboxQuery, type InboxRow } from "./stores/inboxPage";
 import { createArea5Rig, openMolArea5, type App } from "./test/area5Rig";
 
@@ -171,6 +171,35 @@ test("#510 the choice is saved in Storage as a JSON array and read back after a 
   resetInboxChannelsForTests();
 });
 
+test("#522 'Chọn tất cả' is saved as a mode (not today's platform list) and read back; any other choice turns it off", async () => {
+  resetInboxChannelsForTests();
+  await Storage.removeItem(KEY_INBOX_CHANNELS);
+  await Storage.removeItem(KEY_INBOX_ALL);
+  setInboxChannels([], true);
+  expect(sessionAllPlatforms()).toBe(true);
+  expect(sessionChannels()).toEqual([]);
+  await new Promise((r) => setTimeout(r, 30));
+  expect(await Storage.getItem(KEY_INBOX_ALL)).toBe("1");
+  expect(await Storage.getItem(KEY_INBOX_CHANNELS)).toBe("[]");
+
+  resetInboxChannelsForTests(); // "restart"
+  expect(sessionAllPlatforms()).toBe(false);
+  await loadInboxChannels();
+  expect(sessionAllPlatforms()).toBe(true);
+
+  setInboxChannels(["zalo"]);
+  expect(sessionAllPlatforms()).toBe(false);
+  await new Promise((r) => setTimeout(r, 30));
+  expect(await Storage.getItem(KEY_INBOX_ALL)).toBe("0");
+  resetInboxChannelsForTests();
+  await loadInboxChannels();
+  expect(sessionAllPlatforms()).toBe(false);
+  expect(sessionChannels()).toEqual(["zalo"]);
+  await Storage.removeItem(KEY_INBOX_CHANNELS);
+  await Storage.removeItem(KEY_INBOX_ALL);
+  resetInboxChannelsForTests();
+});
+
 // ---- the screen ----
 
 const exact = (app: App, text: string) => app.texts().includes(text);
@@ -179,6 +208,7 @@ let lastRig: ReturnType<typeof createArea5Rig> | null = null;
 async function open(withCountsOp = false): Promise<App> {
   resetInboxChannelsForTests();
   await Storage.removeItem(KEY_INBOX_CHANNELS);
+  await Storage.removeItem(KEY_INBOX_ALL);
   const rig = createArea5Rig(`/tmp/rs-510-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
   rig.inboxRows = fixture() as unknown as typeof rig.inboxRows;
   rig.inboxCountsOp = withCountsOp;
@@ -258,6 +288,41 @@ test("#510 / #517 N3 Chọn tất cả ticks every platform but is NOT a filter 
   await app.waitUntil(() => exact(app, `${total} hội thoại`) && !app.shows("id:inbox-channel-chip"), { timeout: 4000 });
   expect(app.shows("id:inbox-channel-filter-badge")).toBe(false);
   expect(app.shows("id:inbox-channel-filter-dot")).toBe(false);
+});
+
+test("#522 item 5: after 'Chọn tất cả', a platform that shows up later (Telegram) is still listed, counted and ticked", async () => {
+  const app = await open();
+  const rig = lastRig;
+  if (rig === null) throw new Error("no rig");
+  // the world starts without Telegram: its rows arrive after the user chose "all"
+  const all = fixture();
+  const withoutTelegram = all.filter((r) => r.platform !== "telegram");
+  rig.inboxRows = withoutTelegram as unknown as typeof rig.inboxRows;
+  await app.press("id:inbox-tab-unread");
+  await app.press("id:inbox-tab-all");
+  await app.waitUntil(() => exact(app, `${withoutTelegram.length} hội thoại`), { timeout: 6000 });
+  await app.press("id:inbox-channel-filter");
+  await app.press("id:inbox-channel-select-all");
+  await app.waitUntil(() => app.shows("id:inbox-channel-zalo-tick"), { timeout: 4000 });
+  expect(app.shows("id:inbox-channel-chip")).toBe(false);
+  await app.keyboard.press("escape");
+
+  // Telegram conversations arrive
+  rig.inboxRows = all as unknown as typeof rig.inboxRows;
+  await app.press("id:inbox-tab-unread");
+  await app.press("id:inbox-tab-all");
+  await app.waitUntil(() => exact(app, `${all.length} hội thoại`), { timeout: 6000 });
+  expect(app.shows("id:inbox-channel-chip")).toBe(false);
+  expect(app.shows("id:inbox-channel-filter-badge")).toBe(false);
+  await app.press("id:inbox-channel-filter");
+  await app.waitUntil(() => app.shows("id:inbox-channel-telegram-tick"), { timeout: 4000 });
+  expect(app.shows("id:inbox-channel-zalo-tick")).toBe(true);
+  // unticking one platform leaves "all": the others stay ticked, the list narrows to them
+  await app.press("id:inbox-channel-telegram");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => exact(app, `${expected(all, "all", ["zalo", "whatsapp", "messenger"])} hội thoại`), { timeout: 6000 });
+  expect(app.shows("id:inbox-channel-chip")).toBe(true);
+  resetInboxChannelsForTests();
 });
 
 test("#517 N2 opening the screen does not count at mount (only the debounced count after the inbox loads); a platform choice recounts with `channels`", async () => {

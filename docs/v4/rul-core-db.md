@@ -608,6 +608,39 @@ about 25 KB.
     counts, mixed customer, newsletter row + unread + not waiting, host-twin parity), and
     `rul-core/campaigns/tests/campaign_scheduler.test.ts` (archived routing conversation).
 
+* **Archived tab, newsletter limit, case-insensitive status (RS #522, follow-up of #521):**
+  * **`archived` arg of `inboxPage`:** optional number, default 0 (`{h, offset?, limit?, archived?}`; a non-number answers
+    `-100`). With `archived: 1` the same SQL lists ONLY the archived conversations (`(x.status IS 'archived' COLLATE NOCASE) =
+    COALESCE(?3, 0)`), so the rows keep their normal shape (badges, unread, reply targets). The host (`Conversations.inboxPage`,
+    query `archived: true`, tab "Lưu trữ" in the `⋯` popover) reads them through the same slices; `inboxTop` and the counts are
+    never asked for it (an archived read is not a default query and does not feed the channel list).
+  * **Case-insensitive:** every `status IS NOT 'archived'` is now `IS NOT 'archived' COLLATE NOCASE` (the app-state sync may
+    write `Archived`): `Archived` / `ARCHIVED` never leaks into the inbox, the top page or any count. The campaign scheduler
+    `status IN ('active','archived')` is unchanged.
+  * **Newsletter limit:** in the group arm `G` the candidates are ranked `PARTITION BY (kind = 'newsletter')` and cut with
+    `g.rk <= 500`, so 500 newer groups no longer hide a newsletter: groups and newsletters have 500 each.
+  * **Offsets (appended at the END of the seg, 889244 -> 952231 bytes; no old offset moved, the #521 pieces stay as dead bytes):**
+
+    | Piece | Offset | Length | Used by |
+    |---|---|---|---|
+    | `TOP` | 889244 | 25317 | `inboxTop` (was `(823153, 24973)`) |
+    | `PAGE` | 914561 | 32326 | `inboxPage` (was `(848126, 31646)`) |
+    | `HEAD` | 946887 | 2630 | `inboxCounts` normal path (was `(879772, 2556)`) |
+    | `RC` | 949517 | 665 | `inboxCounts` normal path (was `(882328, 635)`) |
+    | `H3` | 950182 | 834 | `inboxCounts` `channels` path (was `(886780, 789)`) |
+    | `P3` | 951016 | 1207 | `inboxCounts` `channels` path (was `(887569, 1177)`) |
+    | `"archived"` | 952223 | 8 | the arg name read by `inboxPage` |
+
+    `REST` (882963, 3334), `FIN` (886297, 483), `F3` (888746, 498) and `"telegram"` (823145, 8) are unchanged.
+  * **"Chọn tất cả" (host only):** the platform filter keeps a mode (`rs.ui.inboxChannelsAll`), not today's list, so a platform
+    that appears later (Telegram) stays counted; any other choice turns the mode off.
+  * **Newsletter UI (host only):** avatar and `isGroupConversation` treat `kind: 'newsletter'` as a group-like chat (subline
+    "Kênh", no "Thành viên nhóm").
+  * **Tests:** `rul-core/worker/tests/inbox_archived_tab_rs522.test.ts` (5: `archived` / `Archived` / `ARCHIVED` out of the
+    inbox, top and counts and in the `archived: 1` list, a wrong arg type, 500 groups + 3 newsletters), `app/MolIssue510PlatformFilter`,
+    `MolIssue488InboxFilterCompact`, `MolIssue479NewsletterRow`, `ConvWorker`. No-change proof: `fuzz-inbox-counts-vs-master.ts`
+    (#521 head 69320e7 vs this PR, DBs without archived / newsletter rows): 324 counts identical, 0 differences.
+
 **Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
 cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
 would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of
