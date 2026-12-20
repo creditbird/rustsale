@@ -2,6 +2,7 @@ import { reduceMotion, Scroll, Text, View } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { BLUR_FLOAT, FOCUS, Icon, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, PRESS_SCALE, Tooltip } from "../../ui";
 import { channelSpec } from "../../stores/channelRegistry";
+import { ChannelBadge } from "./ChannelBadge";
 import { countBadge, OVERFLOW_TABS, rowTabs, type InboxChannel, type InboxTab } from "../../stores/inboxFilter";
 
 /**
@@ -195,21 +196,15 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
 }
 
 /**
- * The 16px channel glyph pinned to the bottom-right corner of a row's avatar (Beeper style). `channel` is the raw
- * channel key of the row's first channel. No state: safe inside a recycled `<List>` cell.
+ * The channel badge pinned to the bottom-right corner of a row's avatar (RS #494: the shared `ChannelBadge`, `corner`
+ * variant: 16px brand glyph with a 2px ring). `channel` is the raw key of the row's LAST message channel. No state: safe
+ * inside a recycled `<List>` cell.
  */
-export function ChannelCorner(props: { channel: () => string | null; testID?: string }) {
-  const tone = () => channelSpec(props.channel()).badge.pill.split(" ").filter((c) => c.startsWith("bg-")).join(" ");
+export function ChannelCorner(props: { channel: () => string | null; testID?: string; ringClass?: string }) {
   return (
     <If when={props.channel() !== null}>
-      <View
-        testID={props.testID}
-        accessibilityLabel={`Kênh ${channelSpec(props.channel()).label}`}
-        class="absolute -bottom-0.5 -right-0.5 h-4 w-4 items-center justify-center rounded-full bg-panel"
-      >
-        <View class={`h-[14px] w-[14px] items-center justify-center rounded-full ${tone()}`}>
-          <Icon name={channelSpec(props.channel()).icon} size={9} class={channelSpec(props.channel()).badge.tint} />
-        </View>
+      <View class="absolute -bottom-1 -right-1">
+        <ChannelBadge variant="corner" channel={props.channel() ?? ""} testID={props.testID} ringClass={props.ringClass} />
       </View>
     </If>
   );

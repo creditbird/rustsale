@@ -6,6 +6,7 @@
  * Pure data and pure functions (the icon is a type-only import): it tests without a core or a window.
  * Colors are semantic tokens of `app/theme.json` only (Daylight and Midnight), never raw hex.
  */
+import type { Tokens } from "nsh";
 import type { IconName } from "../ui/Icon";
 
 export type ChannelId = "zalo" | "whatsapp" | "messenger" | "email" | "telegram" | "other";
@@ -20,6 +21,16 @@ export interface ChannelBadgeStyle {
   text: string;
   /** Icon tint. */
   tint: string;
+}
+
+/** RS #494: the round brand glyph of a channel (corner of an avatar, chat header, merged-conversation chip). */
+export interface ChannelGlyphStyle {
+  /** Disc fill (a semantic token class). */
+  bg: string;
+  /** Glyph tint on the disc. */
+  tint: string;
+  /** Theme tokens of a two-colour gradient disc (Messenger); the fill `bg` is the fallback. */
+  gradient?: readonly [keyof Tokens, keyof Tokens];
 }
 
 export interface ChannelFilterStyle {
@@ -37,6 +48,7 @@ export interface ChannelSpec {
   aliases: readonly string[];
   icon: IconName;
   badge: ChannelBadgeStyle;
+  glyph: ChannelGlyphStyle;
   filter: ChannelFilterStyle;
 }
 
@@ -45,8 +57,9 @@ export const CHANNEL_REGISTRY: Readonly<Record<ChannelId, ChannelSpec>> = {
     id: "zalo",
     label: "Zalo",
     aliases: [],
-    icon: "message-circle",
+    icon: "channel-zalo",
     badge: { pill: "border border-accent/25 bg-accent/15", text: "text-accent-text", tint: "tint-accent-text" },
+    glyph: { bg: "bg-accent", tint: "tint-accent-ink" },
     filter: {
       activePill: "border-accent bg-accent hover:bg-accent/90 active:bg-accent/80",
       activeText: "text-accent-ink",
@@ -59,8 +72,9 @@ export const CHANNEL_REGISTRY: Readonly<Record<ChannelId, ChannelSpec>> = {
     id: "whatsapp",
     label: "WhatsApp",
     aliases: ["wa"],
-    icon: "phone",
+    icon: "channel-whatsapp",
     badge: { pill: "border border-success/25 bg-success/15", text: "text-success", tint: "tint-success" },
+    glyph: { bg: "bg-success", tint: "tint-success-ink" },
     filter: {
       activePill: "border-success bg-success hover:bg-success/90 active:bg-success/80",
       activeText: "text-success-ink",
@@ -73,12 +87,13 @@ export const CHANNEL_REGISTRY: Readonly<Record<ChannelId, ChannelSpec>> = {
     id: "messenger",
     label: "Messenger",
     aliases: ["facebook", "fb"],
-    icon: "message-square",
+    icon: "zap",
     badge: {
       pill: "border border-messenger/25 bg-messenger/15",
       text: "text-messenger-text",
       tint: "tint-messenger-text",
     },
+    glyph: { bg: "bg-messenger", tint: "tint-messenger-ink", gradient: ["messenger", "accent"] },
     filter: {
       activePill: "border-messenger bg-messenger hover:bg-messenger/90 active:bg-messenger/80",
       activeText: "text-messenger-ink",
@@ -93,6 +108,7 @@ export const CHANNEL_REGISTRY: Readonly<Record<ChannelId, ChannelSpec>> = {
     aliases: ["mail"],
     icon: "mail",
     badge: { pill: "border border-warning/25 bg-warning/15", text: "text-warning", tint: "tint-warning" },
+    glyph: { bg: "bg-ink-tertiary", tint: "tint-app" },
     filter: {
       activePill: "border-warning bg-warning hover:bg-warning/90 active:bg-warning/80",
       activeText: "text-warning-ink",
@@ -111,6 +127,7 @@ export const CHANNEL_REGISTRY: Readonly<Record<ChannelId, ChannelSpec>> = {
       text: "text-telegram-text",
       tint: "tint-telegram-text",
     },
+    glyph: { bg: "bg-telegram", tint: "tint-telegram-ink" },
     filter: {
       activePill: "border-telegram bg-telegram hover:bg-telegram/90 active:bg-telegram/80",
       activeText: "text-telegram-ink",
@@ -125,6 +142,7 @@ export const CHANNEL_REGISTRY: Readonly<Record<ChannelId, ChannelSpec>> = {
     aliases: [],
     icon: "globe",
     badge: { pill: "border border-edge bg-ink/8", text: "text-ink-secondary", tint: "tint-ink-secondary" },
+    glyph: { bg: "bg-ink-tertiary", tint: "tint-app" },
     filter: {
       activePill: "border-ink bg-ink hover:bg-ink/90 active:bg-ink/80",
       activeText: "text-app",

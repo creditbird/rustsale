@@ -501,6 +501,34 @@ export function formatChatCaption(
   return `${base} · Đang xem: ${labels.join(", ")}`;
 }
 
+/**
+ * RS #494: the one-line sub-title of the 56px chat header, replacing the old "N tin đã tải" caption: the phone number
+ * of a person (unless the title already is the number), "Nhóm" for a group, else the channel names. When a multi-channel
+ * conversation is narrowed to some of its channels the narrowing is appended ("Đang xem: …").
+ */
+export function chatSubline(
+  item: InboxItem,
+  available: readonly string[],
+  active: readonly string[],
+): string {
+  let base: string;
+  if (isGroupConversation(item)) {
+    base = "Nhóm";
+  } else {
+    const phone = resolveInitialPhone(item);
+    const title = item.title.trim();
+    base = phone !== "" && phone !== title ? phone : available.map((ch) => channelDisplayLabel(ch)).join(" · ");
+  }
+  if (available.length >= 2) {
+    const reconciled = reconcileActiveChannels(available, active);
+    if (!isAllChannelsActive(available, reconciled)) {
+      const labels = reconciled.map((ch) => channelDisplayLabel(ch));
+      return `${base} · Đang xem: ${labels.join(", ")}`;
+    }
+  }
+  return base;
+}
+
 export function resolveMessageChannel(
   msg: Pick<TimelineMessage, "channel" | "conversationId">,
   item: Pick<InboxItem, "channels" | "replyTargets"> | null,
@@ -754,7 +782,7 @@ export function collectGalleryImages(
 
 export const COLLAGE_MAX_GAP_MS = 90_000;
 /** Consecutive messages of one sender within this gap form a cluster (name/avatar once, tighter spacing). */
-export const CLUSTER_MAX_GAP_MS = 180_000;
+export const CLUSTER_MAX_GAP_MS = 120_000;
 
 export type TimelineMessageWithSender = TimelineMessage & {
   senderIdentityId?: number | null;
@@ -791,6 +819,8 @@ export interface TimelineDisplayRow {
   isClusterStart: boolean;
   /** Later bubble of a cluster: hides the repeated name/avatar and tightens the gap above. */
   isClusterContinuation: boolean;
+  /** Last bubble of its cluster (no continuation follows): keeps its full bottom corner (RS #494 seamless corners). */
+  isClusterEnd: boolean;
 }
 
 export type CollageLayoutKind = "none" | "single" | "two_col" | "one_plus_two" | "grid_2x2" | "grid_2x2_more";
@@ -924,7 +954,7 @@ function canClusterMessages(prev: TimelineMessage, next: TimelineMessage, fallba
  * - Consecutive image-only messages (no text, no files, no reply quote, not recalled/sticker)
  *   from the same sender, direction and channel within `maxGapMs` (default 90s) coalesce into
  *   one album row.
- * - Consecutive rows of the same sender, direction, channel and day within 3 minutes are a cluster:
+ * - Consecutive rows of the same sender, direction, channel and day within 2 minutes (RS #494) are a cluster:
  *   `isClusterStart` on the first, `isClusterContinuation` on the rest.
  * - With `nowMs`, a `date_separator` row ("Hôm nay", "Hôm qua", "dd/MM/yyyy" in the machine's time zone)
  *   precedes the first message of every day. Without it the rows are bubbles only.
@@ -970,6 +1000,7 @@ export function groupTimelineDisplayRows(
         dateLabel: dateSeparatorLabel(m.occurredAt, nowMs),
         isClusterStart: false,
         isClusterContinuation: false,
+        isClusterEnd: true,
       });
       prevBubble = null;
     }
@@ -987,7 +1018,9 @@ export function groupTimelineDisplayRows(
       kind: "message",
       isClusterStart: !continues,
       isClusterContinuation: continues,
+      isClusterEnd: true,
     };
+    if (continues && prevBubble !== null) prevBubble.isClusterEnd = false;
     rows.push(row);
     prevBubble = row;
   }

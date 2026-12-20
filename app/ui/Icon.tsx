@@ -71,6 +71,9 @@ import pinOff from "./icons/pin-off.svg";
 import squareCheck from "./icons/square-check.svg";
 import square from "./icons/square.svg";
 import panelRight from "./icons/panel-right.svg";
+import panelLeft from "./icons/panel-left.svg";
+import channelZalo from "./icons/channel-zalo.svg";
+import channelWhatsapp from "./icons/channel-whatsapp.svg";
 import mailOpen from "./icons/mail-open.svg";
 import listChecks from "./icons/list-checks.svg";
 import checkCheck from "./icons/check-check.svg";
@@ -148,6 +151,9 @@ const ICONS = {
   "square-check": squareCheck,
   "square": square,
   "panel-right": panelRight,
+  "panel-left": panelLeft,
+  "channel-zalo": channelZalo,
+  "channel-whatsapp": channelWhatsapp,
   "mail-open": mailOpen,
   "list-checks": listChecks,
   "check-check": checkCheck,

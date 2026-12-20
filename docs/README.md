@@ -27,6 +27,7 @@ For the project overview and quick start, see [README.md](../README.md) ([Tiến
 | [v4/rul-mcp.md](v4/rul-mcp.md) | Thin 10-tool `rsale-mcp` (`--stdio` and `--http`, MCP `2025-06-18`, ~990 tokens) |
 | [v4/rul-daemon.md](v4/rul-daemon.md) | `rsale-daemon` loopback HTTP server (`/healthz`, `/v1/rpc`, `/mcp`), 5 Bearer scopes, rate limits, `audit.jsonl` |
 | [local-api.md](local-api.md) | Concise Local API HTTP/RPC & MCP reference, scopes (`conversations.markUnread` in `crm_write`), and image safety rules |
+| [design-system.md](design-system.md) | UI design system for `app/` (RS #494): tokens, 4/8 grid, motion, inbox row, corner channel icon, chat header, bubbles, composer |
 | [skills/rsale-cli/SKILL.md](../skills/rsale-cli/SKILL.md) | Compact AI agent skill (~290 tokens) for driving `rsale-cli` |
 
 ## Packaging, Deployment & CI

@@ -82,8 +82,12 @@ export interface MessageBubbleProps {
   collageImages?: () => CollageImageEntry[];
   /** Optional footer timestamp override (newest message in a coalesced album). */
   displayTimestamp?: () => string;
-  /** Later bubble of a same-sender 3-minute cluster: hides the repeated name/avatar and tightens the gap above. */
+  /** Later bubble of a same-sender 2-minute cluster: hides the repeated name/avatar and tightens the gap above. */
   isClusterContinuation?: () => boolean;
+  /** Last bubble of its cluster (default true); a bubble followed by a continuation squares its bottom corner on the sender side (RS #494). */
+  isClusterEnd?: () => boolean;
+  /** Show the channel chip in the footer: only a conversation merged from several channels needs it (default true for a standalone bubble). */
+  showChannelChip?: () => boolean;
   /** Click handler for group sender headers and inline `@mention` tokens. */
   onOpenMemberProfile?: (member: GroupMemberProfileTarget) => void;
   /** Click handler for quoted replies (`msg-reply-quote-*`) to scroll & highlight the original message. */
@@ -637,6 +641,9 @@ interface RenderMentionPart {
  * emoticon rendering across channels, clickable `@mention`/sender profile triggers, clickable reply-quote jump,
  * inline media/sticker/file rendering, recalled state, reactions and Lucide IconButton actions.
  */
+/** Corner radius of the sender-side corner that joins two bubbles of one run. */
+export const CLUSTER_JOIN_RADIUS = 4;
+
 export function MessageBubble(props: MessageBubbleProps) {
   const r = props.row;
   const reactOpen = () => props.reactionPickerOpen?.() ?? false;
@@ -734,6 +741,15 @@ export function MessageBubble(props: MessageBubbleProps) {
   const reactions = () => r().reactions ?? [];
   const footerTime = () => hhmm(props.displayTimestamp?.() ?? r().occurredAt);
   const continuation = () => props.isClusterContinuation?.() ?? false;
+  const clusterEnd = () => props.isClusterEnd?.() ?? true;
+  /** Seamless cluster: the sender-side corner touching a neighbour of the same run is squared to 4px (the other corners stay 18px). */
+  const clusterCorners = () => {
+    const side = out() ? "Right" : "Left";
+    const style: Record<string, number> = {};
+    if (continuation()) style[`borderTop${side}Radius`] = CLUSTER_JOIN_RADIUS;
+    if (!clusterEnd()) style[`borderBottom${side}Radius`] = CLUSTER_JOIN_RADIUS;
+    return style;
+  };
   const statusKind = () => outboundStatusKind(r());
   const senderName = () => (r().senderDisplayName ?? "").trim();
   const showAvatarColumn = () => !out() && props.isGroup();
@@ -832,6 +848,7 @@ export function MessageBubble(props: MessageBubbleProps) {
       <View class={`relative w-full items-center gap-1.5 justify-start ${out() ? "flex-row-reverse" : "flex-row"}`}>
       <View
         testID={`msg-bubble-${r().id}`}
+        style={clusterCorners()}
         class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-menu"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
       >
         {/* Reply quote: the sender name opens the member profile card (group chats); the frame/snippet jumps to the original message */}
@@ -1068,7 +1085,7 @@ export function MessageBubble(props: MessageBubbleProps) {
 
         {/* Footer: channel badge, pinned indicator, time (excluded from text selection) */}
         <View class="select-none mt-1 flex-row items-center justify-end gap-1.5">
-          <If when={channel() !== ""}>
+          <If when={channel() !== "" && (props.showChannelChip?.() ?? true)}>
             <ChannelBadge
               channel={channel()}
               size="xs"

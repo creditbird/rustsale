@@ -27,3 +27,34 @@ export const NAV: { id: RouteId; label: string; icon: IconName }[] = [
 
 /** The screen on show. */
 export const route = signal<RouteId>("leads");
+
+/** RS #494: the sidebar's groups, in order. `settings` is not in a group: it sits alone at the bottom. */
+export interface NavGroup {
+  id: "sales" | "channels" | "tools";
+  heading: string;
+  items: { id: RouteId; /** Shorter text than the route's full label (the channel entries). */ label?: string }[];
+}
+
+export const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    id: "sales",
+    heading: "Bán hàng",
+    items: [{ id: "dashboard" }, { id: "leads" }, { id: "pipeline" }, { id: "contacts" }],
+  },
+  {
+    id: "channels",
+    heading: "Hội thoại & kênh",
+    items: [
+      { id: "conversation" },
+      { id: "outreach", label: "Zalo" },
+      { id: "whatsapp_outreach" },
+      { id: "facebook_hub", label: "Messenger" },
+      { id: "email_outreach" },
+    ],
+  },
+  {
+    id: "tools",
+    heading: "Công cụ",
+    items: [{ id: "scraper" }, { id: "campaign_center" }, { id: "template_center" }, { id: "categories" }],
+  },
+];

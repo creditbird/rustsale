@@ -586,8 +586,10 @@ test("RS-V4 #362 (Items 2 & 3): emoticons render in inbox preview, bubbles, ment
     const outId = c.convId * 10 + 2;
     await app.waitFor(`id:msg-bubble-${outId}`, { timeout: 6000 });
 
-    // Outbound bubble badge present for every channel
-    expect(app.shows(`id:msg-channel-badge-${outId}`)).toBe(true);
+    // RS #494: a single-channel conversation shows no channel chip on its bubbles (only merged ones do); the channel is
+    // on the avatar corner of the inbox row and next to the name in the header.
+    expect(app.shows(`id:msg-channel-badge-${outId}`)).toBe(false);
+    expect(app.shows(`id:header-channel-badge-${c.channel}`) || app.shows(`id:channel-glyph-${c.channel}`)).toBe(true);
 
     // 1. Plain inbound bubble body
     expect(has(app, `Chào shop trên ${c.label} 😂 👍`)).toBe(true);

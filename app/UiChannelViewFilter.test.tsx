@@ -264,7 +264,8 @@ test("RS #129: ChannelViewFilter supports All, 2-channel subset, single channel,
   expect(app.accessibility("id:header-channel-filter-all")?.name).toBe("Tất cả kênh (đang bật)");
   expect(app.accessibility("id:header-channel-filter-zalo")?.name).toBe("Zalo (đang bật)");
   expect(app.accessibility("id:header-channel-filter-messenger")?.name).toBe("Messenger (đang bật)");
-  expect(has(app, "3 tin đã tải")).toBe(true);
+  // RS #494: the "N tin đã tải" line is gone from the header (the sub-line is the phone or the channel names).
+  expect(has(app, "3 tin đã tải")).toBe(false);
   expect(has(app, "Đang xem:")).toBe(false);
   expect(app.shows("id:msg-bubble-3001")).toBe(true);
   expect(app.shows("id:msg-bubble-3002")).toBe(true);
@@ -279,7 +280,7 @@ test("RS #129: ChannelViewFilter supports All, 2-channel subset, single channel,
   await app.press("id:header-channel-filter-messenger");
   await app.waitUntil(() => timelineCalls.length === 2, { timeout: 4000 });
   expect(timelineCalls[1].channels).toEqual(["zalo", "whatsapp"]);
-  await app.waitUntil(() => has(app, "2 tin đã tải · Đang xem: Zalo, WhatsApp"), { timeout: 4000 });
+  await app.waitUntil(() => has(app, "Đang xem: Zalo, WhatsApp"), { timeout: 4000 });
   expect(app.shows("id:msg-bubble-3001")).toBe(true);
   expect(app.shows("id:msg-bubble-3002")).toBe(true);
   expect(app.shows("id:msg-bubble-3003")).toBe(false);
@@ -295,7 +296,7 @@ test("RS #129: ChannelViewFilter supports All, 2-channel subset, single channel,
   await app.press("id:header-channel-filter-whatsapp");
   await app.waitUntil(() => timelineCalls.length === 3, { timeout: 4000 });
   expect(timelineCalls[2].channels).toEqual(["zalo"]);
-  await app.waitUntil(() => has(app, "1 tin đã tải · Đang xem: Zalo"), { timeout: 4000 });
+  await app.waitUntil(() => has(app, "Đang xem: Zalo"), { timeout: 4000 });
   expect(app.shows("id:msg-bubble-3001")).toBe(true);
   expect(app.shows("id:msg-bubble-3002")).toBe(false);
   expect(app.shows("id:msg-bubble-3003")).toBe(false);
@@ -317,7 +318,8 @@ test("RS #129: ChannelViewFilter supports All, 2-channel subset, single channel,
   await app.waitUntil(() => timelineCalls.length === 4, { timeout: 4000 });
   expect(timelineCalls[3].channels).toEqual(["zalo", "whatsapp", "messenger"]);
   await app.waitUntil(() => app.shows("id:msg-bubble-3003"), { timeout: 4000 });
-  expect(has(app, "3 tin đã tải")).toBe(true);
+  // RS #494: the "N tin đã tải" line is gone from the header (the sub-line is the phone or the channel names).
+  expect(has(app, "3 tin đã tải")).toBe(false);
   expect(has(app, "Đang xem:")).toBe(false);
 });
 
@@ -549,10 +551,12 @@ test("RS #129: older() pagination, delta suppression, composer sync, per-key mem
   // older() pagination passes active channels ["zalo", "whatsapp"] + cursor "cursor-p1"
   await app.scroll("id:chat-list", -4000);
   await app.waitUntil(
-    () => timelineCalls.some((c) => c.leadId === 300 && c.cursor === "cursor-p1"),
+    () => timelineCalls.some((c) => c.leadId === 300 && c.cursor === "cursor-p1" && c.channels.join(",") === "zalo,whatsapp"),
     { timeout: 6000 },
   );
-  const olderCall = timelineCalls.find((c) => c.leadId === 300 && c.cursor === "cursor-p1");
+  // RS #494: the thread now fits the taller viewport, so the list may fetch its first older page right when it opens (with all
+  // three channels); the call under test is the one that follows the Messenger toggle.
+  const olderCall = timelineCalls.find((c) => c.leadId === 300 && c.cursor === "cursor-p1" && c.channels.length === 2);
   expect(olderCall?.channels).toEqual(["zalo", "whatsapp"]);
 
   // Realtime delta suppression (RS #129 + #442): the hidden Messenger delta must NOT be inserted into the timeline,
@@ -609,7 +613,7 @@ test("RS #129: older() pagination, delta suppression, composer sync, per-key mem
   await app.waitFor("id:header-channel-filter-whatsapp", { timeout: 4000 });
   await app.waitFor("id:msg-bubble-6002", { timeout: 4000 });
   await app.press("id:header-channel-filter-whatsapp");
-  await app.waitUntil(() => has(app, "1 tin đã tải · Đang xem: Zalo"), { timeout: 4000 });
+  await app.waitUntil(() => has(app, "Đang xem: Zalo"), { timeout: 4000 });
   expect(app.shows("id:msg-bubble-6001")).toBe(true);
   expect(app.shows("id:msg-bubble-6002")).toBe(false);
 });

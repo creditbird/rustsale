@@ -56,5 +56,6 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 - [`docs/v4/ARCHITECTURE.md`](docs/v4/ARCHITECTURE.md) — System architecture, binary inventory, security, CI
 - [`docs/v4/WORKER_PROTOCOL.md`](docs/v4/WORKER_PROTOCOL.md) — NDJSON framing, op groups, handles, limits
 - [`docs/v4/rul-cli.md`](docs/v4/rul-cli.md) · [`docs/v4/rul-mcp.md`](docs/v4/rul-mcp.md) · [`docs/v4/rul-daemon.md`](docs/v4/rul-daemon.md) · [`docs/local-api.md`](docs/local-api.md)
+- [`docs/design-system.md`](docs/design-system.md) — UI design system (tokens, 4/8 grid, motion ≤150ms, inbox row, corner channel icon, 56px header, bubbles, composer); read before any `app/` UI change
 - [`rul-core/README.md`](rul-core/README.md) · [`packaging/linux/README.md`](packaging/linux/README.md) · [`packaging/container/README.md`](packaging/container/README.md)
 - [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) — Token-efficient agent CLI skill

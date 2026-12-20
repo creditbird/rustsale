@@ -53,6 +53,7 @@ import type { WorkerCore } from "./worker/core";
 import { WorkerError } from "./worker/errors";
 import type { DbRef } from "./worker/pool";
 import { TINY_PNG, TINY_PNG_BYTES, has, setText, RpcThrow, Area5Rig, createArea5Rig, handleWorkerOp, handleEngineOp, openMolArea5, type App } from "./test/area5Rig";
+import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 // ============================================================================
 // PART 1: STRICT `routeAll = false` WIRE CONTRACT & ERROR MAPPING
 // ============================================================================
@@ -1177,9 +1178,9 @@ test("Area 5 · ThreadPanels (Search & FB 24h), ForwardDialog, GroupMembersModal
   await app.waitFor("id:forward-dialog", { state: "gone", timeout: 4000 });
 
   // 3) LeadLinkDialogs: unknown contact -> Create Lead validation & submit -> Relink -> Unlink -> Link existing Lead
-  expect(app.shows("id:conv-link-btn")).toBe(true);
-  expect(app.shows("id:conv-create-lead-btn")).toBe(true);
-  await app.press("id:conv-create-lead-btn");
+  expect(await menuShows(app, "id:conv-link-btn")).toBe(true);
+  expect(await menuShows(app, "id:conv-create-lead-btn")).toBe(true);
+  await pressMenu(app, "id:conv-create-lead-btn");
   await app.waitFor("id:create-lead-name", { timeout: 4000 });
   await setText(app, "id:create-lead-name", "");
   await app.press("id:create-lead-submit");
@@ -1191,12 +1192,13 @@ test("Area 5 · ThreadPanels (Search & FB 24h), ForwardDialog, GroupMembersModal
   await setText(app, "id:create-lead-email", "lo55@company.test");
   await app.press("id:create-lead-submit");
 
-  await app.waitFor("id:linked-lead-summary", { timeout: 8000 });
-  expect(app.shows("id:conv-relink-btn")).toBe(true);
-  expect(app.shows("id:conv-unlink-btn")).toBe(true);
+  // RS #494: the linked state shows in the header menu (relink / unlink); the summary line lives in the info drawer.
+  await waitMenu(app, "id:conv-relink-btn", { timeout: 8000 });
+  expect(await menuShows(app, "id:conv-relink-btn")).toBe(true);
+  expect(await menuShows(app, "id:conv-unlink-btn")).toBe(true);
 
   // Relink to existing lead `10` (`Nguyễn Đa Kênh`)
-  await app.press("id:conv-relink-btn");
+  await pressMenu(app, "id:conv-relink-btn");
   await app.waitFor("id:link-lead-search", { timeout: 4000 });
   await setText(app, "id:link-lead-search", "zzz-không-có");
   await app.waitFor("id:link-lead-empty", { timeout: 4000 });
@@ -1210,32 +1212,32 @@ test("Area 5 · ThreadPanels (Search & FB 24h), ForwardDialog, GroupMembersModal
   );
 
   // Unlink (`conv-unlink-btn` -> cancel -> confirm -> back to `conv-link-btn`)
-  await app.press("id:conv-unlink-btn");
+  await pressMenu(app, "id:conv-unlink-btn");
   await app.waitFor("id:unlink-lead-cancel", { timeout: 4000 });
   await app.press("id:unlink-lead-cancel");
-  await app.press("id:conv-unlink-btn");
+  await pressMenu(app, "id:conv-unlink-btn");
   await app.waitFor("id:unlink-lead-confirm", { timeout: 4000 });
   await app.press("id:unlink-lead-confirm");
-  await app.waitFor("id:conv-link-btn", { timeout: 8000 });
+  await waitMenu(app, "id:conv-link-btn", { timeout: 8000 });
 
   // Link to existing lead via `conv-link-btn`
-  await app.press("id:conv-link-btn");
+  await pressMenu(app, "id:conv-link-btn");
   await app.waitFor("id:link-lead-option-10", { timeout: 4000 });
   await app.press("id:link-lead-option-10");
   await app.press("id:link-lead-confirm");
-  await app.waitFor("id:conv-relink-btn", { timeout: 8000 });
+  await waitMenu(app, "id:conv-relink-btn", { timeout: 8000 });
 
   // 4) Zalo Group (`group:801`): `conv-sync-group-btn` & `GroupMembersModal` (filters, search, deep scan, category import)
   await app.press("id:inbox-group:801");
-  await app.waitFor("id:conv-group-members-btn", { timeout: 8000 });
-  expect(app.shows("id:conv-sync-group-btn")).toBe(true);
-  await app.press("id:conv-sync-group-btn");
+  await waitMenu(app, "id:conv-group-members-btn", { timeout: 8000 });
+  expect(await menuShows(app, "id:conv-sync-group-btn")).toBe(true);
+  await pressMenu(app, "id:conv-sync-group-btn");
   await app.waitUntil(
     () => rig.engineCalls.some((c) => c.op === "conversationNetwork.syncZaloGroupHistory" && c.args.conversationId === 801),
     { timeout: 4000 },
   );
 
-  await app.press("id:conv-group-members-btn");
+  await pressMenu(app, "id:conv-group-members-btn");
   await app.waitFor("id:group-members-modal", { timeout: 4000 });
   await app.waitFor("id:group-member-row-0", { timeout: 4000 });
 
@@ -1291,12 +1293,12 @@ test("Area 5 · ThreadPanels (Search & FB 24h), ForwardDialog, GroupMembersModal
   );
 
   // DeleteConversationModal (`conv-delete-btn` -> cancel -> error -> confirm)
-  await app.press("id:conv-delete-btn");
+  await pressMenu(app, "id:conv-delete-btn");
   await app.waitFor("id:delete-conversation-modal", { timeout: 4000 });
   await app.press("id:delete-conv-cancel");
   await app.waitFor("id:delete-conversation-modal", { state: "gone", timeout: 4000 });
 
-  await app.press("id:conv-delete-btn");
+  await pressMenu(app, "id:conv-delete-btn");
   await app.waitFor("id:delete-conversation-modal", { timeout: 4000 });
   rig.workerFailures["conversationActions.deleteConversation"] = {
     workerCode: "APP_ERROR",
@@ -1437,13 +1439,13 @@ test("Area 5 · Edge molecules: FB inside-24h & >7d expired banners, sticker fal
   await app.press("id:send");
   expect(rig.engineCalls.filter((c) => c.op.startsWith("conversationActions.send")).length).toBe(sendsBefore);
 
-  await app.press("id:conv-create-lead-btn");
+  await pressMenu(app, "id:conv-create-lead-btn");
   await app.waitFor("id:create-lead-cancel", { timeout: 4000 });
   await app.press("id:create-lead-cancel");
   await app.waitFor("id:create-lead-cancel", { state: "gone", timeout: 4000 });
 
   rig.workerFailures["conversationActions.linkIdentity"] = { workerCode: "APP_ERROR", message: "link conflict" };
-  await app.press("id:conv-link-btn");
+  await pressMenu(app, "id:conv-link-btn");
   await app.waitFor("id:link-lead-option-10", { timeout: 4000 });
   await app.press("id:link-lead-option-10");
   await app.press("id:link-lead-confirm");
@@ -1602,7 +1604,7 @@ test("Area 5 · A5-7 Create Lead pre-fills the phone of an unknown conversation 
   await app.waitFor("id:inbox-identity:55", { timeout: 8000 });
   await app.press("id:inbox-identity:55");
   await app.waitFor("id:msg-bubble-6501", { timeout: 8000 });
-  await app.press("id:conv-create-lead-btn");
+  await pressMenu(app, "id:conv-create-lead-btn");
   await app.waitFor("id:create-lead-phone", { timeout: 4000 });
   await app.press("id:create-lead-submit");
   await app.waitUntil(() => rig.workerCalls.some((c) => c.op === "leads.add"), { timeout: 4000 });
@@ -1611,7 +1613,7 @@ test("Area 5 · A5-7 Create Lead pre-fills the phone of an unknown conversation 
   // A title that is a name gives no phone.
   await app.press("id:inbox-identity:56");
   await app.waitFor("id:msg-bubble-6601", { timeout: 8000 });
-  await app.press("id:conv-create-lead-btn");
+  await pressMenu(app, "id:conv-create-lead-btn");
   await app.waitFor("id:create-lead-phone", { timeout: 4000 });
   await app.press("id:create-lead-submit");
   await app.waitUntil(() => rig.workerCalls.filter((c) => c.op === "leads.add").length === 2, { timeout: 4000 });
@@ -1699,7 +1701,7 @@ test("Area 5 · B1 Create Lead pre-fills the phone from the core's `Unknown (...
   for (let i = 0; i < cases.length; i += 1) {
     await app.press(`id:inbox-identity:${70 + i}`);
     await app.waitFor(`id:msg-bubble-${7000 + i}`, { timeout: 8000 });
-    await app.press("id:conv-create-lead-btn");
+    await pressMenu(app, "id:conv-create-lead-btn");
     await app.waitFor("id:create-lead-phone", { timeout: 4000 });
     await app.press("id:create-lead-submit");
     await app.waitUntil(() => rig.workerCalls.filter((c) => c.op === "leads.add").length === i + 1, { timeout: 4000 });
@@ -1825,7 +1827,7 @@ test("Area 5 · B2b mention state never leaks to another group and members are r
   // The mention list is a popover that closes on a press outside: a user dismisses it (Escape) before pressing the sync button.
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:composer-mention-501"), { timeout: 4000 });
-  await app.press("id:conv-sync-group-btn");
+  await pressMenu(app, "id:conv-sync-group-btn");
   await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationNetwork.syncZaloGroupHistory"), { timeout: 4000 });
   // The list was dismissed: typing the mention again opens it on the members read after the sync.
   await setText(app, "id:composer", "@L");

@@ -10,6 +10,7 @@
  */
 import { expect, test } from "nsh/test";
 import { inboxChannelsChanged, inboxProfileChanged, type InboxItem } from "./stores/conversationAdv";
+import { closeMenu } from "./test/convMenu";
 import { createArea5Rig, openMolArea5, type App, type Area5Rig } from "./test/area5Rig";
 
 interface Case {
@@ -124,13 +125,18 @@ test("RS #437: pin and mute flipped by a reload reach the open header buttons", 
   seed(rig, CASES[0] as Case);
   const app = await openChat(rig);
   await app.type("id:composer", DRAFT);
+  // RS #494: pin and mute are items of the header's ⋯ menu.
+  await app.press("id:conv-more-btn");
+  await app.waitFor("id:conv-more-menu", { timeout: 4000 });
   expect(app.shows("label:Ghim hội thoại")).toBe(true);
   expect(app.shows("label:Tắt thông báo")).toBe(true);
+  await closeMenu(app);
 
   const r = rig.inboxRows[0];
   if (r) Object.assign(r, { isPinned: true, pinnedAt: "2026-12-18T09:30:00Z", isMuted: true, mutedUntil: null });
   rig.queuedEvents.push({ name: "conversation-invalidated", payload: { conversationId: CONV, leadId: null, channel: "zalo", reason: "metadata", messageId: null } });
   await app.press("id:mol5-emit-events");
+  await app.press("id:conv-more-btn");
 
   await app.waitUntil(() => app.shows("label:Bỏ ghim hội thoại") && app.shows("label:Bật lại thông báo"), { timeout: 6000 });
   expect(app.value("id:composer")).toBe(DRAFT);

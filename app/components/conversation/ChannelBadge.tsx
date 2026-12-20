@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Text, token, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { FOCUS, Icon, Tooltip } from "../../ui";
 import { channelSpec } from "../../stores/channelRegistry";
@@ -35,42 +35,82 @@ export function channelFilterPillClass(
 }
 
 export interface ChannelBadgeProps {
+  /** Raw channel key (`zalo`, `whatsapp`, `facebook`/`messenger`, `email`, `telegram`...). */
   channel: string;
+  /**
+   * `glyph`: the bare round brand glyph (16px disc). `corner`: the glyph with a 2px ring in the surface colour, for the
+   * corner of an avatar or the chat header. `chip`: glyph + name in a small pill, only for a conversation merged from
+   * several channels (bubble meta, member profile, forward list).
+   */
+  variant?: "glyph" | "corner" | "chip";
   size?: "xs" | "sm";
+  /** The ring class of `corner` (the surface the badge sits on: `bg-panel` in the inbox, `bg-app` in the chat). */
+  ringClass?: string;
   /** Natural-color high-contrast pill when placed inside an outbound user bubble (Daylight & Midnight WCAG AA). */
   onDarkBubble?: boolean;
   testID?: string;
 }
 
-/** Compact pill distinguishing Zalo, Messenger/Facebook, WhatsApp and Email across inbox, header and bubbles. */
-export function ChannelBadge(props: ChannelBadgeProps) {
-  const key = () => normalizeChannelKey(props.channel);
-  const spec = () => channelSpec(props.channel);
-  const visual = () => spec().badge;
-  const label = () => channelDisplayLabel(props.channel);
-  const compact = () => (props.size ?? "xs") === "xs";
-  const onOutbound = () => Boolean(props.onDarkBubble);
-  const pillClass = () => (onOutbound() ? "border border-bubble-user-edge bg-app/75" : visual().pill);
-  const iconTint = () => (onOutbound() && key() === "other" ? "tint-bubble-user-ink" : visual().tint);
-  const textTone = () => (onOutbound() && key() === "other" ? "text-bubble-user-ink" : visual().text);
+/** Disc diameter in points per variant: the glyph is 16px (14px inside a chip), `corner` adds a 2px ring. */
+export const CHANNEL_GLYPH_PX = 16;
+const CHIP_GLYPH_PX = 14;
 
+/** The round brand glyph of a channel: its own icon on its own colour (Zalo Z, WhatsApp phone, Messenger bolt, Telegram plane, Email envelope). */
+function ChannelGlyph(props: { channel: string; px: number }) {
+  const glyph = () => channelSpec(props.channel).glyph;
+  const gradient = () => {
+    const g = glyph().gradient;
+    return g === undefined ? undefined : `linear-gradient(135deg, ${token(g[0])}, ${token(g[1])})`;
+  };
   return (
     <View
-      testID={props.testID}
-      accessibilityLabel={`Kênh ${label()}`}
-      class={`select-none self-start flex-row items-center rounded-full ${compact() ? "gap-1 px-1.5 py-0.5" : "gap-1.5 px-2 py-0.5"} ${pillClass()}`}
+      testID={`channel-glyph-${normalizeChannelKey(props.channel)}`}
+      importantForAccessibility="no"
+      style={{ width: props.px, height: props.px, backgroundImage: gradient() }}
+      class={`shrink-0 items-center justify-center rounded-full ${glyph().bg}`}
     >
-      <Icon
-        name={spec().icon}
-        size={compact() ? 11 : 12}
-        class={iconTint()}
-      />
-      <Text
-        class={`select-none ${compact() ? "text-[11px]" : "text-xs"} font-medium leading-none ${textTone()}`}
-      >
-        {label()}
-      </Text>
+      <Icon name={channelSpec(props.channel).icon} size={Math.round(props.px * 0.62)} class={glyph().tint} />
     </View>
+  );
+}
+
+/** The one channel badge of the inbox row corner, the chat header and the chip of a merged conversation. */
+export function ChannelBadge(props: ChannelBadgeProps) {
+  const key = () => normalizeChannelKey(props.channel);
+  const label = () => channelDisplayLabel(props.channel);
+  const variant = () => props.variant ?? "chip";
+  const onOutbound = () => Boolean(props.onDarkBubble);
+  const compact = () => (props.size ?? "xs") === "xs";
+  const pillClass = () => (onOutbound() ? "border border-bubble-user-edge bg-app/75" : channelSpec(props.channel).badge.pill);
+  const textTone = () => (onOutbound() && key() === "other" ? "text-bubble-user-ink" : channelSpec(props.channel).badge.text);
+
+  return (
+    <>
+      <If when={variant() === "glyph"}>
+        <View testID={props.testID} accessibilityLabel={`Kênh ${label()}`} class="select-none self-start">
+          <ChannelGlyph channel={props.channel} px={CHANNEL_GLYPH_PX} />
+        </View>
+      </If>
+      <If when={variant() === "corner"}>
+        <View
+          testID={props.testID}
+          accessibilityLabel={`Kênh ${label()}`}
+          class={`select-none items-center justify-center rounded-full p-0.5 ${props.ringClass ?? "bg-panel"}`}
+        >
+          <ChannelGlyph channel={props.channel} px={CHANNEL_GLYPH_PX} />
+        </View>
+      </If>
+      <If when={variant() === "chip"}>
+        <View
+          testID={props.testID}
+          accessibilityLabel={`Kênh ${label()}`}
+          class={`select-none self-start flex-row items-center rounded-full ${compact() ? "gap-1 py-0.5 pl-1 pr-1.5" : "gap-1.5 py-0.5 pl-1 pr-2"} ${pillClass()}`}
+        >
+          <ChannelGlyph channel={props.channel} px={CHIP_GLYPH_PX} />
+          <Text class={`select-none ${compact() ? "text-[11px]" : "text-xs"} font-medium leading-none ${textTone()}`}>{label()}</Text>
+        </View>
+      </If>
+    </>
   );
 }
 
@@ -79,6 +119,8 @@ export interface ChannelBadgeRowProps {
   replyTargets?: InboxReplyTarget[];
   size?: "xs" | "sm";
   testIDPrefix?: string;
+  /** `glyph`: the bare round brand glyphs (chat header, RS #494); `chip`: glyph + name pills (default). */
+  variant?: "glyph" | "chip";
 }
 
 /** Renders a static row of unique channel pills for inbox rows, single-channel headers, or group headers. */
@@ -97,6 +139,7 @@ export function ChannelBadgeRow(props: ChannelBadgeRowProps) {
             <ChannelBadge
               channel={ch()}
               size={props.size ?? "xs"}
+              variant={props.variant ?? "chip"}
               testID={props.testIDPrefix ? `${props.testIDPrefix}-${normalizeChannelKey(ch())}` : undefined}
             />
           )}

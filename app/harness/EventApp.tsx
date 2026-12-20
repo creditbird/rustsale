@@ -112,15 +112,18 @@ function EventApp() {
   return (
     <View class="flex-1">
       <Shell />
-      <Each of={GROUPS} key={(g) => g.position}>
-        {(group) => (
-          <View class={`absolute ${group().position} left-0 flex-row gap-1`}>
-            <Each of={group().events} key={(e) => e.id}>
-              {(e) => <Button testID={`emit-${e().id}`} size="sm" label={e().label} onPress={e().run} />}
-            </Each>
-          </View>
-        )}
-      </Each>
+      {/* One column to the right of the sidebar (so it never covers a sidebar button); group 0 is the bottom row. */}
+      <View class="absolute bottom-0 left-60 right-24 flex-col-reverse gap-1">
+        <Each of={GROUPS} key={(g) => g.position}>
+          {(group) => (
+            <View class="flex-row flex-wrap gap-1">
+              <Each of={group().events} key={(e) => e.id}>
+                {(e) => <Button testID={`emit-${e().id}`} size="sm" label={e().label} onPress={e().run} />}
+              </Each>
+            </View>
+          )}
+        </Each>
+      </View>
       {/* The same events by name, for a test whose modal dialog covers the buttons: type the id, then submit. */}
       <View class="absolute bottom-0 right-0 w-24">
         <Input

@@ -107,7 +107,7 @@ function MolIssue370App() {
   return (
     <View class="flex-1">
       <Shell />
-      <View class="absolute bottom-0 left-0 flex-row items-center gap-1">
+      <View class="absolute bottom-0 left-60 flex-row items-center gap-1">
         <Text testID="mol370-wired">{wiredSummary()}</Text>
         <Button
           testID="mol370-emit-events"
