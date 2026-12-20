@@ -4,7 +4,7 @@ Name:           rsale
 Provides:       rustsale-v4
 Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:39}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:40}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-40
+- RS #480: WhatsApp stranger pushname + communities in the group list; RS #506: Conversations.inboxCounts counts directly with COUNT (P99 98->24ms) and -104 only after 30s (0 Rust)
+
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-39
 - RS #500: PKGBUILD depends on openssl-3; RS #501: Conversations.inboxCounts; RS #481: WhatsApp rx hardening + client revision via /sw.js; RS #502: .rpm Requires OpenSSL 3 sonames, ldd smoke scans /opt/rsale subdirs (0 Rust)
 
