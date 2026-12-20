@@ -1,10 +1,12 @@
 import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
+import { ConversationActions, ConversationNetwork, Conversations, Facebook, Templates, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
-import { Badge, Button, Chip, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip, type IconName } from "../ui";
+import { Badge, Button, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
-import { inboxQuery, isFiltered, TABS, visibleChannels, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
+import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, visibleChannels, type DirectChatAccount, type InboxChannel, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
+import { sessionChannel, sessionTab } from "../stores/inboxFilterSession";
+import { ChannelCorner, InboxChannelFilter, InboxStatusTabs } from "../components/conversation/InboxFilterBar";
 import { rememberConversationMute } from "../stores/shellSettings";
 import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClient";
 import { coreDataDir, startCore, type Page } from "../stores/core";
@@ -45,6 +47,8 @@ import {
   mergePinnedMessages,
   normalizeChannelKey,
   reconcileActiveChannels,
+  lastMessageChannel,
+  resolveItemChannels,
   replaceSlashToken,
   resolveChannelFilterOptions,
   safeMediaUrl,
@@ -148,8 +152,18 @@ export function ConversationScreen() {
   const inboxFailed = signal(false);
   const draft = signal("");
   const sending = signal(false);
-  const tab = signal<InboxTab>("all");
-  const channel = signal<InboxChannel>("all");
+  // RS #488: the filters are remembered for the session (module-level signals), so leaving and re-entering keeps them.
+  const tab = sessionTab;
+  const channel = sessionChannel;
+  const tabMoreOpen = signal(false);
+  const channelMenuOpen = signal(false);
+  /** RS #488: exact totals for the tab badges and the channel menu (the loaded page only holds 50 rows). */
+  const counts = signal<InboxCounts>(EMPTY_COUNTS);
+  const unreadTotal = () => counts().unread;
+  const waitingTotal = () => counts().waiting;
+  const channelUnread = () => counts().byChannel;
+  /** Channels with an account set up (direct-chat account, Facebook page, SMTP account), connected or not. */
+  const configured = signal<ReadonlySet<string>>(new Set());
   const search = signal("");
   const newChat = signal(false);
 
@@ -314,6 +328,8 @@ export function ConversationScreen() {
     activeReactionActorsKey.set(null);
     emojiPickerOpen.set(false);
     closeQuickPicker();
+    tabMoreOpen.set(false);
+    channelMenuOpen.set(false);
   };
 
   const setReactionPickerOpen = (messageId: number, open: boolean) => {
@@ -1096,18 +1112,60 @@ export function ConversationScreen() {
   };
 
   const pinnedRows = computed(() => inbox.items().filter((r) => r.isPinned === true));
-  /** The strip shows the pinned ones above the list (except on the "Đã ghim" tab, where the list is all of them). */
-  const stripShown = computed(() => tab() !== "pinned" && pinnedRows().length > 0);
+  /** The strip shows the pinned ones above the list (RS #488: the "Đã ghim" chip is gone, this section covers it). */
+  const stripShown = computed(() => pinnedRows().length > 0);
   const listRows = computed(() => (stripShown() ? inbox.items().filter((r) => r.isPinned !== true) : inbox.items()));
-  /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
-  const channelChips = computed(() => {
-    const present: string[] = [channel()];
+  /**
+   * RS #488 N4: ONE pass over the loaded rows per list change, shared by the channel menu (its options) and the dimming
+   * of the channels that have nothing yet. `seen` holds the raw channel keys of every row and reply target.
+   */
+  const rowChannels = computed(() => {
+    const seen: string[] = [];
     for (const r of inbox.items()) {
-      for (const b of r.channels ?? []) present.push(b.channel);
-      for (const t of r.replyTargets) present.push(t.channel);
+      for (const b of r.channels ?? []) seen.push(b.channel);
+      for (const t of r.replyTargets) seen.push(t.channel);
     }
-    return visibleChannels(present);
+    return seen;
   });
+  /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
+  const channelChips = computed(() => visibleChannels([channel(), ...rowChannels(), ...counts().present]));
+  /** A channel with no account set up and no conversation stays listed but dimmed (capability, RS #488). */
+  const channelEnabled = (id: InboxChannel): boolean => {
+    if (id === "all" || channel() === id || configured().has(id) || counts().present.includes(id)) return true;
+    return rowChannels().some((k) => normalizeChannelKey(k) === id);
+  };
+
+  /**
+   * RS #488 N3: exact tab/channel counts from ONE worker read of the whole inbox (`Conversations.inboxCounts`: unread,
+   * waiting and unread per channel, not the first 200 rows), plus the accounts that decide which channels are dimmed.
+   * Debounced after every inbox change, so a burst of events costs one read. Decoration only: a failure keeps old numbers.
+   */
+  let countsTimer: ReturnType<typeof setTimeout> | null = null;
+  let countsSeq = 0;
+  const refreshCounts = async () => {
+    const seq = ++countsSeq;
+    try {
+      await startCore();
+      const [next, direct, facebook, smtp] = await Promise.all([
+        Conversations.inboxCounts() as Promise<InboxCounts>,
+        (Conversations.directChatAccounts() as Promise<DirectChatAccount[]>).catch(() => [] as DirectChatAccount[]),
+        (Facebook.accounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
+        (Templates.smtpAccounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
+      ]);
+      if (seq !== countsSeq) return;
+      counts.set(next);
+      configured.set(configuredChannels({ direct, facebook, smtp }));
+    } catch {
+      /* the badges are decoration: the list itself reports its own failures */
+    }
+  };
+  effect(() => {
+    inbox.items();
+    inbox.ready();
+    if (countsTimer !== null) clearTimeout(countsTimer);
+    countsTimer = setTimeout(() => { countsTimer = null; void refreshCounts(); }, 400);
+  });
+  cleanup(() => { if (countsTimer !== null) clearTimeout(countsTimer); countsSeq += 1; });
 
   /** A failed outbound message: send its text again (a message with a file asks the user to attach it again). */
   const retryFailedMessage = async (m: Message) => {
@@ -1947,15 +2005,18 @@ export function ConversationScreen() {
           selected={selectMode() ? picked() : current()?.key === c().key}
           accessibilityLabel={c().title}
           onPress={() => onInboxRowPress(c())}
-          class={`flex-row items-center gap-3 px-3 py-2 ${ROW}`}
+          class={`h-16 flex-row items-center gap-3 px-3 ${ROW}`}
         >
           <If when={selectMode()}>
             <View testID={`inbox-select-${zone === "pinned" ? "pinned-" : ""}${c().key}`} accessibilityLabel={picked() ? "Đã chọn" : "Chưa chọn"}>
               <Icon name={picked() ? "square-check" : "square"} size={18} class={picked() ? "tint-ink" : "tint-ink-secondary"} />
             </View>
           </If>
-          <ConversationAvatar item={c} size={40} testID={zone === "pinned" ? `inbox-pinned-avatar-${c().key}` : `inbox-avatar-${c().key}`} />
-          <View class="min-w-0 flex-1 gap-1">
+          <View class="relative shrink-0">
+            <ConversationAvatar item={c} size={40} testID={zone === "pinned" ? `inbox-pinned-avatar-${c().key}` : `inbox-avatar-${c().key}`} />
+            <ChannelCorner channel={() => lastMessageChannel(c())} testID={`inbox-channel-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} />
+          </View>
+          <View class="min-w-0 flex-1 gap-0.5">
             <View class="flex-row items-center justify-between gap-2">
               <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
               <Text testID={`inbox-time-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="shrink-0 text-[11px] tabular-nums text-ink-tertiary">{inboxTimeLabel(c().lastMessageAt, fbNow())}</Text>
@@ -1963,12 +2024,6 @@ export function ConversationScreen() {
               <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-secondary" /></If>
               <If when={c().unreadCount > 0}><Badge testID={`inbox-unread-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} label={String(c().unreadCount)} tone={muted() ? "neutral" : "success"} /></If>
             </View>
-            <ChannelBadgeRow
-              channels={c().channels}
-              replyTargets={c().replyTargets}
-              size="xs"
-              testIDPrefix={`inbox-channel-badge-${c().key}`}
-            />
             <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt))}</Text>
           </View>
         </Base>
@@ -2011,17 +2066,29 @@ export function ConversationScreen() {
               <Button testID="new-chat" size="sm" label="Tin mới" icon="plus" onPress={() => newChat.set(true)} />
             </View>
           </View>
-          <Input testID="inbox-search" variant="search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
-          <View class="flex-row flex-wrap gap-1.5">
-            <Each of={TABS} key={(t) => t.id}>
-              {(t) => <Chip testID={`inbox-tab-${t().id}`} label={t().label} selected={tab() === t().id} onPress={() => setTab(t().id)} />}
-            </Each>
+          <View class="flex-row items-center gap-1">
+            <View class="min-w-0 flex-1">
+              <Input testID="inbox-search" variant="search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
+            </View>
+            <InboxChannelFilter
+              channel={channel}
+              options={channelChips}
+              unread={channelUnread}
+              unreadAll={unreadTotal}
+              enabled={channelEnabled}
+              onChannel={setChannel}
+              open={channelMenuOpen}
+              onOpen={(o) => { if (o) tabMoreOpen.set(false); channelMenuOpen.set(o); }}
+            />
           </View>
-          <View class="flex-row flex-wrap gap-1.5">
-            <Each of={channelChips()} key={(c) => c.id}>
-              {(c) => <Chip testID={`inbox-channel-${c().id}`} label={c().label} selected={channel() === c().id} onPress={() => setChannel(c().id)} />}
-            </Each>
-          </View>
+          <InboxStatusTabs
+            tab={tab}
+            unread={unreadTotal}
+            waiting={waitingTotal}
+            onTab={setTab}
+            moreOpen={tabMoreOpen}
+            onMoreOpen={(o) => { if (o) channelMenuOpen.set(false); tabMoreOpen.set(o); }}
+          />
           <If when={selectMode()}>
             <View testID="inbox-batch-bar" class="gap-2 rounded-[8px] bg-ink/4 px-3 py-2">
               <View class="flex-row items-center justify-between gap-2">
@@ -2073,7 +2140,7 @@ export function ConversationScreen() {
             </If>
           </View>
         </If>
-        <List testID="inbox-list" each={listRows()} keyExtractor={(c) => c.key} estimatedItemSize={68}
+        <List testID="inbox-list" each={listRows()} keyExtractor={(c) => c.key} estimatedItemSize={64}
           onLoadMore={() => { void inbox.more(); }} class="min-h-0 flex-1 px-2 pb-2">
           {(c) => renderInboxRow(c, "list")}
         </List>

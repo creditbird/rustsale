@@ -16,7 +16,8 @@
  *   `invalid_request` for a query v3 would not deserialize.
  */
 
-import { FILTERABLE_CHANNEL_IDS, type FilterableChannelId } from "./channelRegistry";
+import { FILTERABLE_CHANNEL_IDS, normalizeChannel, type FilterableChannelId } from "./channelRegistry";
+import type { InboxCounts } from "./inboxFilter";
 import { parseTimestampMs } from "./format";
 
 export type InboxKind = "customer" | "unknown" | "group";
@@ -308,4 +309,30 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
     total,
     nextCursor: hasMore && last !== undefined ? encodeCursor(tag, last[0], last[1].key) : null,
   };
+}
+
+/**
+ * RS #488 N3: the tab and channel counts over EVERY inbox row, one pass (the SQL equivalent is
+ * `COUNT(*) … GROUP BY channel` over `list_inbox`). A conversation counts once for each channel that holds unread
+ * messages (falls back to its reply targets when a row lists no channel summary); `present` lists every channel with a
+ * conversation, read or not.
+ */
+export function inboxCounts(rows: readonly InboxRow[]): InboxCounts {
+  const out: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
+  const present = new Set<string>();
+  for (const r of rows) {
+    if (r.unreadCount > 0) out.unread += 1;
+    if (isWaitingReply(r)) out.waiting += 1;
+    const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as { channel?: unknown }[]) : [];
+    const unreadKeys = new Set<string>();
+    for (const b of r.channels ?? []) {
+      present.add(normalizeChannel(b.channel));
+      if (typeof b.unreadCount === "number" && b.unreadCount > 0) unreadKeys.add(normalizeChannel(b.channel));
+    }
+    for (const t of targets) if (typeof t.channel === "string") present.add(normalizeChannel(t.channel));
+    if (unreadKeys.size === 0 && r.unreadCount > 0) for (const t of targets) if (typeof t.channel === "string") unreadKeys.add(normalizeChannel(t.channel));
+    for (const k of unreadKeys) out.byChannel[k] = (out.byChannel[k] ?? 0) + 1;
+  }
+  out.present = [...present].sort();
+  return out;
 }

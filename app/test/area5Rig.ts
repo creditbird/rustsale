@@ -99,6 +99,9 @@ export interface Area5Rig {
     connectionState: string;
   }>;
   inboxRows: Array<Record<string, unknown>>;
+  /** RS #488: `templates.smtpAccounts` / `facebook.accounts` answers (configured-but-not-connected channels). */
+  smtpAccounts: Array<Record<string, unknown>>;
+  facebookAccounts: Array<Record<string, unknown>>;
   timelinesByConv: Record<number, Array<Record<string, unknown>>>;
   timelinesByLead: Record<number, Array<Record<string, unknown>>>;
   timelinesByIdentity: Record<number, Array<Record<string, unknown>>>;
@@ -178,6 +181,8 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
       },
     ],
     inboxRows: [],
+    smtpAccounts: [],
+    facebookAccounts: [],
     timelinesByConv: {},
     timelinesByLead: {},
     timelinesByIdentity: {},
@@ -285,10 +290,13 @@ export async function handleWorkerOp(rig: Area5Rig, op: string, args: Record<str
     case "templates.folders":
     case "campaigns.unifiedCampaigns":
     case "ai.proposals":
-    case "facebook.accounts":
     case "googleMaps.listJobs":
     case "conversationNetwork.whatsappAccounts":
       return [];
+    case "facebook.accounts":
+      return rig.facebookAccounts;
+    case "templates.smtpAccounts":
+      return rig.smtpAccounts;
     case "settings.currency":
       return "VND";
     case "settings.tray":
@@ -909,7 +917,7 @@ export async function openMolArea5(rig: Area5Rig, opts: { platform?: "linux" | "
     ...(opts.platform ? { platform: opts.platform } : {}),
   });
   await app.setViewport(1360, 860);
-  await app.waitUntil(() => has(app, "wired:187:notes:0"), { timeout: 8000 });
+  await app.waitUntil(() => has(app, "wired:188:notes:0"), { timeout: 8000 });
   return app;
 }
 

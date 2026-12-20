@@ -89,10 +89,12 @@ test("a tab with no match says so, and the filter hint is not the empty-inbox te
   await app.waitUntil(() => app.shows("id:inbox-lead:1"), { timeout: 8000 });
 });
 
-test("the channel chips filter by channel", async () => {
+test("the channel menu filters by channel", async () => {
   const app = await openInbox();
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-whatsapp");
   await app.waitUntil(() => has(app, "Không có hội thoại khớp"), { timeout: 8000 });
+  await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-zalo");
   await app.waitUntil(() => app.shows("id:inbox-lead:1"), { timeout: 8000 });
 });

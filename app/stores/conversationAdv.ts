@@ -360,6 +360,20 @@ export function resolveItemChannels(item: Pick<InboxItem, "channels" | "replyTar
   return out;
 }
 
+/**
+ * RS #488 N5: the channel of a row's corner icon. A conversation on several channels shows the channel of its LAST
+ * message (the reply target with the newest `lastMessageAt`); without timestamps it is the first channel.
+ */
+export function lastMessageChannel(item: Pick<InboxItem, "channels" | "replyTargets">): string | null {
+  let best: { channel: string; at: number } | null = null;
+  for (const t of item.replyTargets ?? []) {
+    const at = t.lastMessageAt === undefined || t.lastMessageAt === null ? Number.NaN : parseTimestampMs(t.lastMessageAt);
+    if (Number.isNaN(at)) continue;
+    if (best === null || at > best.at) best = { channel: t.channel, at };
+  }
+  return best?.channel ?? resolveItemChannels(item)[0] ?? null;
+}
+
 export function isGroupConversation(item: InboxItem | null): boolean {
   if (!item) return false;
   if (item.kind === "group") return true;

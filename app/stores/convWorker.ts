@@ -28,7 +28,7 @@ import {
   rememberInboxChannels,
   rememberTimelineMessages,
 } from "./engineBridge";
-import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
+import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxCounts, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 import { rememberInboxRows, setActiveConversationId } from "./shellSettings";
 
 /** What the host does with an event; `emitCoreEvent` in the app, a recorder in tests. */
@@ -118,7 +118,7 @@ export const CONV_TIMELINE_KEYS: readonly string[] = [
 export const CONV_WRITE_KEYS: readonly string[] = ["Conversations.markRead", "ConversationActions.deleteConversation"];
 
 /** The inbox list. */
-export const CONV_INBOX_KEYS: readonly string[] = ["Conversations.inboxPage"];
+export const CONV_INBOX_KEYS: readonly string[] = ["Conversations.inboxPage", "Conversations.inboxCounts"];
 
 /** Rows per worker read of the inbox; a slice over the 1 MB reply cap (`-102`) is halved and read again. */
 export const INBOX_SLICE = 250;
@@ -322,6 +322,15 @@ export function convHandlers(
       const rows = await call("conversations.directChatAccounts");
       if (Array.isArray(rows)) rememberDirectChatAccounts(rows);
       return rows;
+    },
+
+    // RS #488 N3: exact tab / channel counts over the whole inbox (at most 1,500 rows), ONE read for the three numbers
+    // the screen shows (unread, waiting, unread per channel), instead of one filtered `inboxPage` per number.
+    "Conversations.inboxCounts": async () => {
+      const rows = await readInbox();
+      rememberInboxRows(rows);
+      rememberInboxChannels(rows);
+      return inboxCounts(rows);
     },
 
     // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).
