@@ -297,49 +297,62 @@ describe("RS #481 N2: the memory of a big frame goes back to the OS", () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // RS #481: the client revision is read from the web client page (cached, bounded, never fatal)
 // ---------------------------------------------------------------------------------------------------------------------------------
-type PageMode = "ok" | "old" | "http500" | "nokey" | "huge" | "split" | "noise";
-async function withPage<T>(mode: PageMode, rev: string, fn: (url: string, hits: () => number) => Promise<T>): Promise<T> {
+type PageMode = "ok" | "plain" | "old" | "http500" | "redirect" | "nokey" | "huge" | "noise" | "split" | "splitkey";
+// A raw socket server that looks like the real https://web.whatsapp.com/sw.js: the revision sits in JS text as client_revision\":N
+// (backslash + quote), the worker asks HTTP/1.0 for /sw.js (so the answer is never chunked); `/` itself answers 302 -> /login/ like the
+// real site (QA of PR #504, B1: the first version asked `/` and looked for data-btmanifest, which the real page never had).
+async function withPage<T>(
+  mode: PageMode,
+  rev: string,
+  fn: (url: string, hits: () => number, reqs: string[]) => Promise<T>,
+): Promise<T> {
   let hits = 0;
-  if (mode === "split") {
-    // raw socket, no chunk framing: the revision is cut exactly by the end of a socket read, and the key sits past the first 16 KiB buffer
-    const head = "<!doctype html>" + "z".repeat(40000) + '<div data-btmanifest="' + rev.slice(0, 5);
-    const rest = rev.slice(5) + '_main" data-x="1"></div><p>tail</p>';
+  const reqs: string[] = [];
+  const pad = "self.addEventListener('install',function(){});" + "x".repeat(7700);
+  const js = (v: string, esc = true) => `{\\"a\\":1,${esc ? '\\"client_revision\\":' : '"client_revision":'}${v},\\"push_phase\\":\\"C3\\"}`.replace(/\\\\/g, "\\");
+  const sockets = new Set<net.Socket>();
+  const raw = net.createServer((sock) => {
+    sockets.add(sock);
+    sock.on("close", () => sockets.delete(sock));
+    sock.on("error", () => {});
+    let buf = "";
     let answered = false;
-    const raw = net.createServer((sock) => {
-      sock.on("error", () => {});
-      sock.on("data", () => {
-        // the request may arrive in more than one read: answer once per connection
-        if (answered) return;
-        answered = true;
-        hits++;
-        sock.write(`HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n` + head);
-        setTimeout(() => sock.end(rest), 400);
-      });
-    });
-    await new Promise<void>((r) => raw.listen(0, "127.0.0.1", () => r()));
-    try {
-      return await fn(`http://127.0.0.1:${(raw.address() as net.AddressInfo).port}`, () => hits);
-    } finally {
-      raw.close();
-    }
-  }
-  const pad = "<!doctype html><html><head><meta charset=utf-8>" + "x".repeat(7700);
-  const srv = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch() {
+    sock.on("data", (d) => {
+      buf += d.toString("latin1");
+      if (answered || !buf.includes("\r\n\r\n")) return; // the request may arrive in more than one read: answer once per connection
+      answered = true;
       hits++;
-      if (mode === "http500") return new Response("boom", { status: 500 });
-      if (mode === "nokey") return new Response(pad + '<div data-other="1060065557_main">' + "y".repeat(2000), { headers: { "content-type": "text/html" } });
-      if (mode === "noise") return new Response(pad + '<div data-btmanifest="abc_main">', { headers: { "content-type": "text/html" } });
-      const v = mode === "old" ? "1000000001" : mode === "huge" ? "5999999999" : rev;
-      return new Response(pad + `<div id=app data-btmanifest="${v}_main" data-x="1"></div>` + "<p>tail</p>".repeat(100), { headers: { "content-type": "text/html" } });
-    },
+      reqs.push(buf.split("\r\n")[0]!);
+      const path = reqs[reqs.length - 1]!.split(" ")[1];
+      const hdr = (st: string, extra = "") => `HTTP/1.0 ${st}\r\ncontent-type: application/x-javascript; charset=utf-8\r\n${extra}\r\n`;
+      if (mode === "redirect" || path !== "/sw.js") {
+        sock.end(`HTTP/1.0 302 Found\r\nLocation: /login/\r\ncontent-length: 0\r\n\r\n`);
+      } else if (mode === "http500") {
+        sock.end(hdr("500 Internal Server Error") + "boom");
+      } else if (mode === "nokey") {
+        sock.end(hdr("200 OK") + pad + ' data-btmanifest="1060065557_main" ' + "y".repeat(2000));
+      } else if (mode === "noise") {
+        sock.end(hdr("200 OK") + pad + js("abc"));
+      } else if (mode === "split" || mode === "splitkey") {
+        // the key sits past the first 16 KiB buffer; the answer is cut by the end of a socket read, in the middle of the number
+        // (split) or right after the key and its backslash (splitkey)
+        const body = pad + "z".repeat(40000) + "{\\\"a\\\":1,\\\"";
+        const head = mode === "split" ? body + "client_revision\\\":" + rev.slice(0, 5) : body + "client_revision\\";
+        const rest = mode === "split" ? rev.slice(5) + ',\\"push_phase\\":\\"C3\\"}' : '":' + rev + ',\\"push_phase\\":\\"C3\\"}';
+        sock.write(hdr("200 OK") + head);
+        setTimeout(() => sock.end(rest), 400);
+      } else {
+        const v = mode === "old" ? "1000000001" : mode === "huge" ? "5999999999" : rev;
+        sock.end(hdr("200 OK") + pad + js(v, mode !== "plain") + "tail;".repeat(100));
+      }
+    });
   });
+  await new Promise<void>((r) => raw.listen(0, "127.0.0.1", () => r()));
   try {
-    return await fn(`http://127.0.0.1:${srv.port}`, () => hits);
+    return await fn(`http://127.0.0.1:${(raw.address() as net.AddressInfo).port}`, () => hits, reqs);
   } finally {
-    srv.stop(true);
+    for (const k of sockets) k.destroy();
+    raw.close();
   }
 }
 
@@ -369,7 +382,7 @@ describe("RS #481 client revision lookup (loopback page, never the internet)", (
       expect(await announcedRev({ RUSTSALE_WA_REV_URL: url })).toBe(4000000123n);
       expect(hits()).toBe(1);
     });
-    for (const mode of ["old", "http500", "nokey", "noise", "huge"] as const) {
+    for (const mode of ["old", "http500", "redirect", "nokey", "noise", "huge"] as const) {
       await withPage(mode, "4000000123", async (url, hits) => {
         expect(await announcedRev({ RUSTSALE_WA_REV_URL: url })).toBe(def);
         expect(hits()).toBe(1);
@@ -377,12 +390,25 @@ describe("RS #481 client revision lookup (loopback page, never the internet)", (
     }
   }, 120_000);
 
-  test("a revision number cut by the end of a read (key past the first 16 KiB) is still found", async () => {
+  test("the worker asks HTTP/1.0 for /sw.js (not `/`, which answers 302 -> /login/ on the real site) and reads client_revision with or without the JS backslash", async () => {
     if (skip()) return;
-    await withPage("split", "4000000321", async (url, hits) => {
-      expect(await announcedRev({ RUSTSALE_WA_REV_URL: url })).toBe(4000000321n);
-      expect(hits()).toBe(1);
+    await withPage("ok", "4000000123", async (url, hits, reqs) => {
+      expect(await announcedRev({ RUSTSALE_WA_REV_URL: url })).toBe(4000000123n);
+      expect(reqs).toEqual(["GET /sw.js HTTP/1.0"]);
     });
+    await withPage("plain", "4000000124", async (url) => {
+      expect(await announcedRev({ RUSTSALE_WA_REV_URL: url })).toBe(4000000124n);
+    });
+  }, 60_000);
+
+  test("a revision cut by the end of a read (key past the first 16 KiB; mid-number or right after the key) is still found", async () => {
+    if (skip()) return;
+    for (const mode of ["split", "splitkey"] as const) {
+      await withPage(mode, "4000000321", async (url, hits) => {
+        expect(await announcedRev({ RUSTSALE_WA_REV_URL: url })).toBe(4000000321n);
+        expect(hits()).toBe(1);
+      });
+    }
   }, 60_000);
 
   test("RUSTSALE_WA_CLIENT_REV wins and the page is not even asked; RUSTSALE_WA_REV_FETCH=0 turns the lookup off", async () => {

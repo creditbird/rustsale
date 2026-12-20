@@ -1,6 +1,8 @@
 // RS #481: WhatsApp client revision. The ClientPayload carries the web client's version (primary 2, secondary 3000, tertiary = revision); a
-// stale revision is what makes the edge answer a new login with a "client too old" style failure sooner or later. whatsapp-rust
-// (wacore-binary/src/... / whatsapp-rust/src/version.rs) reads the same number from https://web.whatsapp.com/ (`data-btmanifest="<rev>_main"`).
+// stale revision is what makes the edge answer a new login with a "client too old" style failure sooner or later. whatsapp-rust 0.7.0
+// (src/version.rs) reads the same number from https://web.whatsapp.com/sw.js (`client_revision` inside the service worker script, as
+// `client_revision\":N` or `"client_revision":N`). NOT from `/` : a plain HTTP/1.1 GET of `/` answers 302 -> /login/ and the login page has
+// no revision (QA of PR #504, B1). The request is HTTP/1.0 so the answer is never chunked (the number cannot be cut by chunk framing).
 // Here: one small HTTPS GET (no cookies, no JS, 5 s budget, reads at most 256 KiB), result cached 6 h in memory (failure: retried after
 // 10 min), used only when it is a uint32 tertiary in 1000000000..4294967295 AND newer than the built-in WA_REV. Any failure keeps the
 // built-in revision and is logged (ev=wa_rev ok=0 n=<-code>). RUSTSALE_WA_CLIENT_REV (#467) wins and skips the lookup; RUSTSALE_WA_REV_FETCH=0
@@ -9,10 +11,9 @@
 data RV_HOST str "web.whatsapp.com";
 data RV_E_URL str "RUSTSALE_WA_REV_URL";
 data RV_E_OFF str "RUSTSALE_WA_REV_FETCH";
-data RV_GET hex "474554202f20485454502f312e310d0a486f73743a20";
-data RV_TAIL hex "0d0a557365722d4167656e743a207273616c652d77612d776f726b65720d0a4163636570743a20746578742f68746d6c0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a";
-data RV_KEY hex "646174612d62746d616e69666573743d22";
-data RV_MAIN hex "5f6d61696e";
+data RV_GET hex "474554202f73772e6a7320485454502f312e300d0a486f73743a20";
+data RV_TAIL hex "0d0a557365722d4167656e743a207273616c652d77612d776f726b65720d0a4163636570743a202a2f2a0d0a0d0a";
+data RV_KEY hex "636c69656e745f7265766973696f6e";
 
 // 0 - 1 mem, -2 bad target, -4 connect/TLS, -5 send, -6 no data in time, -7 HTTP status, -8 unusable value. >0 = revision
 func rv_page() {
@@ -45,7 +46,7 @@ func rv_page() {
       if (mem[HS_RSP + 9] != 50 || mem[HS_RSP + 10] != 48 || mem[HS_RSP + 11] != 48) { res = 0 - 7; break; }
       seen = 1;
     }
-    // first data-btmanifest="<digits>_main"
+    // first client_revision, then optionally \" or ", then ':' and the digits (the JS text holds it as client_revision\":N)
     let kl = RV_KEY.len;
     let k = 0 - 1;
     let i = 0;
@@ -55,20 +56,30 @@ func rv_page() {
     }
     if (k >= 0) {
       let j = k + kl;
-      let v = 0;
-      let dg = 0;
-      while (j < rn && mem[HS_RSP + j] >= 48 && mem[HS_RSP + j] <= 57 && dg < 12) {
-        v = v * 10 + (mem[HS_RSP + j] - 48);
-        dg += 1;
-        j += 1;
-      }
-      if (j + 5 <= rn || dg >= 12) {
-        if (dg == 10 && eq_mem_cd(HS_RSP + j, 5, RV_MAIN.off, 5) && v >= 1000000000 && v <= 4294967295) { res = v; }
-        else { res = 0 - 8; }
+      while (j < rn && (mem[HS_RSP + j] == 92 || mem[HS_RSP + j] == 34) && j < k + kl + 2) { j += 1; }
+      if (j >= rn) {
+        // cut right after the key: keep it from its start and read on
+        if (k > 0) { ap_mem(HS_RSP, HS_RSP + k, rn - k); rn -= k; }
+      } else if (mem[HS_RSP + j] != 58) {
+        res = 0 - 8;
         break;
+      } else {
+        j += 1;
+        let v = 0;
+        let dg = 0;
+        while (j < rn && mem[HS_RSP + j] >= 48 && mem[HS_RSP + j] <= 57 && dg < 12) {
+          v = v * 10 + (mem[HS_RSP + j] - 48);
+          dg += 1;
+          j += 1;
+        }
+        if (j < rn || dg >= 12) {
+          if (dg == 10 && v >= 1000000000 && v <= 4294967295) { res = v; }
+          else { res = 0 - 8; }
+          break;
+        }
+        // the number is cut by the end of the buffer: keep it from its start and read on
+        if (k > 0) { ap_mem(HS_RSP, HS_RSP + k, rn - k); rn -= k; }
       }
-      // the number is cut by the end of the buffer: keep it from its start and read on
-      if (k > 0) { ap_mem(HS_RSP, HS_RSP + k, rn - k); rn -= k; }
     } else if (rn > kl) {
       ap_mem(HS_RSP, HS_RSP + rn - kl, kl);
       rn = kl;
