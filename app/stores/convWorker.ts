@@ -28,7 +28,7 @@ import {
   rememberInboxChannels,
   rememberTimelineMessages,
 } from "./engineBridge";
-import type { InboxCounts } from "./inboxFilter";
+import { parseChannelSelection, type InboxCounts } from "./inboxFilter";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxCounts, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 import { rememberInboxRows, setActiveConversationId } from "./shellSettings";
 
@@ -366,14 +366,20 @@ export function convHandlers(
     // 1,500-row ceiling in the host). An older binary answers `-104` (remembered for `UNSUPPORTED_OP_RETRY_MS`, then asked again) and a reply over the cap
     // `-102`; both fall back to the slices and the host-side count, which gives the same numbers.
     // The optional argument is the key of the open conversation the screen holds read (`guardUnread`, QA note N-a): it counts as read.
-    "Conversations.inboxCounts": async ([held]) => {
+    // RS #510: an optional second argument, the platforms the inbox is narrowed to (`channels`), counts only the rows
+    // that hold a badge for one of them, so the tab badges equal the size of the filtered list. The worker's SQL count
+    // knows no such filter, so a platform-filtered count reads the slices (the same read the filtered `inboxPage` does).
+    "Conversations.inboxCounts": async ([held, channels]) => {
       const readKey = typeof held === "string" && held !== "" ? held : null;
-      const fast = await readCounts(readKey);
-      if (fast !== null) return fast;
+      const only = parseChannelSelection(channels);
+      if (only.length === 0) {
+        const fast = await readCounts(readKey);
+        if (fast !== null) return fast;
+      }
       const rows = await readInbox();
       rememberInboxRows(rows);
       rememberInboxChannels(rows);
-      return inboxCounts(rows, readKey);
+      return inboxCounts(rows, readKey, only);
     },
 
     // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).

@@ -319,6 +319,24 @@ test("RS #488 inboxCounts is ONE full read of the inbox and counts every row (60
   expect(calls.map((x) => x.op)).toEqual(["conversations.inboxCounts", "conversations.inboxPage", "conversations.inboxPage", "conversations.inboxPage"]);
 });
 
+test("RS #510 inboxCounts with platforms selected counts the slices on the host, even when the worker has the fast op", async () => {
+  const fast = { unread: 999, waiting: 999, byChannel: {}, present: [] };
+  const { worker, calls } = inboxWorker(600, Infinity, false, () => fast);
+  const h = convHandlers(worker, recorder().linked);
+  const zalo = (await h["Conversations.inboxCounts"]?.([null, ["zalo"]])) as { unread: number; waiting: number };
+  expect(zalo.unread).toBe(400); // the 600 fixture rows are all Zalo
+  expect(zalo.unread).not.toBe(999);
+  expect(calls.some((x) => x.op === "conversations.inboxCounts")).toBe(false);
+  expect(calls.filter((x) => x.op === "conversations.inboxPage").length).toBeGreaterThan(0);
+  const wa = (await h["Conversations.inboxCounts"]?.([null, ["whatsapp"]])) as { unread: number; waiting: number };
+  expect(wa).toMatchObject({ unread: 0, waiting: 0 });
+  // no platforms (or only junk) still takes the fast op
+  calls.length = 0;
+  expect(await h["Conversations.inboxCounts"]?.([null, []])).toEqual(fast);
+  expect(await h["Conversations.inboxCounts"]?.([null, ["viber"]])).toEqual(fast);
+  expect(calls.map((x) => x.op)).toEqual(["conversations.inboxCounts", "conversations.inboxCounts"]);
+});
+
 test("RS #492 inboxCounts is ONE worker call when the binary has the op (no row read, no 1,500-row ceiling)", async () => {
   const answer = { unread: 1700, waiting: 1800, byChannel: { zalo: 1200, email: 500 }, present: ["email", "zalo"] };
   const { worker, calls } = inboxWorker(3, Infinity, false, () => answer);

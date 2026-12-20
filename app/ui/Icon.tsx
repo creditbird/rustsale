@@ -76,6 +76,7 @@ import channelZalo from "./icons/channel-zalo.svg";
 import channelWhatsapp from "./icons/channel-whatsapp.svg";
 import mailOpen from "./icons/mail-open.svg";
 import listChecks from "./icons/list-checks.svg";
+import listFilter from "./icons/list-filter.svg";
 import checkCheck from "./icons/check-check.svg";
 
 const ICONS = {
@@ -156,6 +157,7 @@ const ICONS = {
   "channel-whatsapp": channelWhatsapp,
   "mail-open": mailOpen,
   "list-checks": listChecks,
+  "list-filter": listFilter,
   "check-check": checkCheck,
 } as const;
 

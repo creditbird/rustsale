@@ -69,7 +69,7 @@ test("filters apply before paging and total counts them", () => {
   const page = pageInbox(items, unread, null, 5);
   expect(page.total > 5 && page.total < 25).toBe(true);
   expect(walk(items, unread, 5)).toHaveLength(page.total);
-  expect(pageInbox(items, q({ channel: "zalo" }), null, 200).total).toBe(13);
+  expect(pageInbox(items, q({ channels: ["zalo"] }), null, 200).total).toBe(13);
   const found = pageInbox(items, q({ search: "CONTACT 3" }), null, 200);
   expect(found.items.every((it) => it.title === "Contact 3")).toBe(true);
   expect(found.total).toBe(4);
@@ -162,8 +162,8 @@ test("RS #492 inboxCounts: byChannel[X] is the size of the filter 'unread + chan
   const c = inboxCounts(rows);
   // The Zalo badge of `multi` holds no unread message, but the row has unread and a Zalo badge: the filter lists it.
   expect(c.byChannel).toEqual({ zalo: 2, email: 1 });
-  expect(c.byChannel.zalo).toBe(pageInbox(rows, q({ unreadOnly: true, channel: "zalo" }), null, 50).total);
-  expect(c.byChannel.email).toBe(pageInbox(rows, q({ unreadOnly: true, channel: "email" }), null, 50).total);
+  expect(c.byChannel.zalo).toBe(pageInbox(rows, q({ unreadOnly: true, channels: ["zalo"] }), null, 50).total);
+  expect(c.byChannel.email).toBe(pageInbox(rows, q({ unreadOnly: true, channels: ["email"] }), null, 50).total);
   expect(c).toMatchObject({ unread: 2, present: ["email", "zalo"] });
   const held = inboxCounts(rows, "lead:1");
   expect(held).toMatchObject({ unread: 1, byChannel: { zalo: 1 } });

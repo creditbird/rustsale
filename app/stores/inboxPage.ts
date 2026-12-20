@@ -44,7 +44,8 @@ export interface InboxRow {
 export interface InboxPageQuery {
   search?: string;
   kind?: InboxKind;
-  channel?: InboxChannelId;
+  /** RS #510: `channel IN (...)`: a row matches when any of its badges is one of these (absent or empty = every channel). */
+  channels?: InboxChannelId[];
   unreadOnly: boolean;
   /** RS #426: only pinned conversations. */
   pinnedOnly?: boolean;
@@ -101,6 +102,24 @@ function optEnum<T extends string>(o: Record<string, unknown>, field: string, al
   return v as T;
 }
 
+/** `channels: [..]` (RS #510) plus the older single `channel`, as one list without repeats; undefined when neither is given. */
+function optEnumList<T extends string>(o: Record<string, unknown>, list: string, single: string, allowed: readonly string[]): T[] | undefined {
+  const out: T[] = [];
+  const one = optEnum<T>(o, single, allowed);
+  if (one !== undefined) out.push(one);
+  const many = o[list];
+  if (many !== undefined && many !== null) {
+    if (!Array.isArray(many)) throw pageError("invalid_request", `${list}: expected an array`);
+    for (const v of many) {
+      if (typeof v !== "string" || !allowed.includes(v)) {
+        throw pageError("invalid_request", `${list}: unknown variant \`${String(v)}\`, expected one of ${allowed.map((a) => `\`${a}\``).join(", ")}`);
+      }
+      if (!out.includes(v as T)) out.push(v as T);
+    }
+  }
+  return out.length === 0 ? undefined : out;
+}
+
 function bool(o: Record<string, unknown>, field: string): boolean {
   const v = o[field];
   if (v === undefined) return false;
@@ -118,7 +137,7 @@ export function parseInboxQuery(raw: unknown): InboxPageQuery {
   return {
     search: typeof search === "string" ? search : undefined,
     kind: optEnum<InboxKind>(o, "kind", KINDS),
-    channel: optEnum<InboxChannelId>(o, "channel", CHANNELS),
+    channels: optEnumList<InboxChannelId>(o, "channels", "channel", CHANNELS),
     unreadOnly: bool(o, "unreadOnly"),
     pinnedOnly: bool(o, "pinnedOnly"),
     waitingOnly: bool(o, "waitingOnly"),
@@ -166,12 +185,22 @@ export function isWaitingReply(item: InboxRow): boolean {
   return a >= b;
 }
 
-function matches(q: InboxPageQuery, item: InboxRow): boolean {
+/** The channels a query narrows to as a set, or null for "every channel". */
+function channelSet(q: InboxPageQuery): ReadonlySet<string> | null {
+  return q.channels === undefined || q.channels.length === 0 ? null : new Set<string>(q.channels);
+}
+
+/** Whether a row holds a badge for one of `set` (keys normalized: `fb` is `messenger`). */
+function inChannels(item: InboxRow, set: ReadonlySet<string> | null): boolean {
+  return set === null || (item.channels ?? []).some((b) => set.has(normalizeChannel(b.channel)));
+}
+
+function matches(q: InboxPageQuery, item: InboxRow, chans: ReadonlySet<string> | null): boolean {
   if (q.kind !== undefined && q.kind !== item.kind) return false;
   if (q.unreadOnly && item.unreadCount === 0) return false;
   if (q.pinnedOnly === true && item.isPinned !== true) return false;
   if (q.waitingOnly === true && !isWaitingReply(item)) return false;
-  if (q.channel !== undefined && !item.channels.some((b) => b.channel === q.channel)) return false;
+  if (!inChannels(item, chans)) return false;
   const text = q.search === undefined ? "" : rustTrim(q.search);
   if (text === "") return true;
   const needle = text.toLowerCase();
@@ -270,7 +299,7 @@ function encodeCursor(tag: string, key: KeyValue, id: string): string {
 export function isDefaultInboxQuery(q: InboxPageQuery): boolean {
   const text = q.search === undefined ? "" : rustTrim(q.search);
   return (
-    text === "" && q.kind === undefined && q.channel === undefined && !q.unreadOnly && q.pinnedOnly !== true && q.waitingOnly !== true && q.sort === "recent" && !q.reverse
+    text === "" && q.kind === undefined && channelSet(q) === null && !q.unreadOnly && q.pinnedOnly !== true && q.waitingOnly !== true && q.sort === "recent" && !q.reverse
   );
 }
 
@@ -297,7 +326,8 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
   const tag = tagOf(query);
   const desc = descending(query);
   const after = cursor === undefined || cursor === null ? null : decodeCursor(cursor, tag);
-  const rows = items.filter((item) => matches(query, item)).map((item) => [sortKey(item, query.sort, desc), item] as const);
+  const chans = channelSet(query);
+  const rows = items.filter((item) => matches(query, item, chans)).map((item) => [sortKey(item, query.sort, desc), item] as const);
   const total = rows.length;
   rows.sort((a, b) => compare([a[0], a[1].key], [b[0], b[1].key], desc));
   const rest = after === null ? rows : rows.filter(([k, item]) => compare([k, item.key], [after.key, after.id], desc) > 0);
@@ -321,10 +351,12 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
  * `readKey` is the open conversation the user holds read (the screen's `guardUnread`): that row counts as having no
  * unread message, so the badge does not come back for the 400 ms before its `markRead` lands (RS #492, QA note N-a).
  */
-export function inboxCounts(rows: readonly InboxRow[], readKey?: string | null): InboxCounts {
+export function inboxCounts(rows: readonly InboxRow[], readKey?: string | null, channels?: readonly InboxChannelId[]): InboxCounts {
   const out: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
   const present = new Set<string>();
+  const chans = channels === undefined || channels.length === 0 ? null : new Set<string>(channels);
   for (const row of rows) {
+    if (!inChannels(row, chans)) continue;
     const r = row.key === readKey && row.unreadCount !== 0 ? { ...row, unreadCount: 0 } : row;
     if (r.unreadCount > 0) out.unread += 1;
     if (isWaitingReply(r)) out.waiting += 1;

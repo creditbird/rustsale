@@ -25,17 +25,19 @@ const account: DirectChatAccount = { id: 7, channel: "zalo", displayName: "Tài 
 // ---- pure helpers: no core needed ----
 
 test("the inbox query carries the tab, the channel and the trimmed search", () => {
-  expect(inboxQuery("all", "all", "")).toEqual({ sort: "recent" });
-  expect(inboxQuery("unread", "all", "")).toEqual({ sort: "recent", unreadOnly: true });
-  expect(inboxQuery("group", "zalo", "  lô 29 ")).toEqual({ sort: "recent", kind: "group", channel: "zalo", search: "lô 29" });
-  expect(inboxQuery("unknown", "whatsapp", "").kind).toBe("unknown");
+  expect(inboxQuery("all", [], "")).toEqual({ sort: "recent" });
+  expect(inboxQuery("unread", [], "")).toEqual({ sort: "recent", unreadOnly: true });
+  expect(inboxQuery("group", ["zalo"], "  lô 29 ")).toEqual({ sort: "recent", kind: "group", channels: ["zalo"], search: "lô 29" });
+  expect(inboxQuery("unread", ["zalo", "whatsapp"], "")).toEqual({ sort: "recent", unreadOnly: true, channels: ["zalo", "whatsapp"] });
+  expect(inboxQuery("unknown", ["whatsapp"], "").kind).toBe("unknown");
 });
 
 test("a filter is on when the tab, the channel or the search narrows the list", () => {
-  expect(isFiltered("all", "all", "   ")).toBe(false);
-  expect(isFiltered("unread", "all", "")).toBe(true);
-  expect(isFiltered("all", "email", "")).toBe(true);
-  expect(isFiltered("all", "all", "abc")).toBe(true);
+  expect(isFiltered("all", [], "   ")).toBe(false);
+  expect(isFiltered("unread", [], "")).toBe(true);
+  expect(isFiltered("all", ["email"], "")).toBe(true);
+  expect(isFiltered("all", ["zalo", "email"], "")).toBe(true);
+  expect(isFiltered("all", [], "abc")).toBe(true);
 });
 
 test("the new-chat form says what is missing, one thing at a time", () => {
@@ -94,8 +96,10 @@ test("the channel menu filters by channel", async () => {
   await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-whatsapp");
   await app.waitUntil(() => has(app, "Không có hội thoại khớp"), { timeout: 8000 });
-  await app.press("id:inbox-channel-filter");
+  // the popover stays open while ticking (several platforms at once): tick Zalo too, the Zalo lead is back
   await app.press("id:inbox-channel-zalo");
+  await app.waitUntil(() => app.shows("id:inbox-lead:1"), { timeout: 8000 });
+  await app.press("id:inbox-channel-clear");
   await app.waitUntil(() => app.shows("id:inbox-lead:1"), { timeout: 8000 });
 });
 

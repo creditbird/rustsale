@@ -40,6 +40,14 @@ One shared component serves the inbox, the chat header and merged-conversation c
 
 Adding a channel = add a `glyph` style in `channelRegistry.ts` plus an assertion in `MolIssue494ConversationWave2.test.tsx` (each channel must render its own `channel-glyph-<key>`).
 
+## 4b. Inbox platform filter (RS #510)
+
+- One **Nền tảng** button (`inbox-channel-filter`, 32px) sits in the search row, right of the search box. It does not go in the tab row: that row is 288px and a 24px button there clips "Nhóm" once a count reads 99+ (#488 N1).
+- It opens a native `Popover` (`inbox-channel-popup`): one `Checkbox` row per platform (`inbox-channel-<id>`) with the channel icon, its name and its unread count (never narrowed by the filter), plus **Chọn tất cả** and **Bỏ chọn**. Ticking keeps the popover open; Esc or a press outside closes it.
+- 1 platform: the button shows that channel's icon and a dot. 2+ platforms: the filter icon and a number badge. A chip with an "x" (`inbox-channel-chip`) under the tabs clears it. Nothing ticked means every platform.
+- The selection is ANDed with the tab (`channel IN (...)` in `pageInbox`), the tab counts follow it, and it is saved as a JSON array in Storage key `rs.ui.inboxChannels` (never the message DB). With platforms selected, counts are computed on the host from the slices (`inboxCounts(rows, readKey, channels)`); the Rul op has no channel argument yet.
+- Telegram is listed only when a Telegram channel or conversation exists. Tests: `MolIssue510PlatformFilter.test.tsx` (1–4 platforms × 4 tabs, persistence, P99 < 50 ms).
+
 ## 5. Chat header (56px)
 
 Avatar · name · small channel icon · sub-line (status or phone, `chatSubline`). No "N tin đã tải". Only 3 buttons: **Tìm**, **Thông tin khách** (right panel), **⋯**. Pin, mute, link, add customer and delete live in the ⋯ menu (`conv-more-btn` / `conv-more-menu`); delete is red only inside the menu and asks for confirmation.

@@ -375,22 +375,23 @@ test("Area 5 · Inbox tabs, single & multi-channel filters, search, cursor pagin
   await app.press("id:inbox-tab-all");
   await app.waitUntil(() => has(app, "42 hội thoại"), { timeout: 4000 });
 
-  // Test all 5 single-channel sidebar chips (`all`, `zalo`, `whatsapp`, `messenger`, `email`)
+  // RS #510: the platforms are checkboxes in ONE popover that stays open while ticking; untick the last one for the next.
   await app.press("id:inbox-channel-filter");
   await app.press("id:inbox-channel-zalo");
   await app.waitUntil(() => has(app, "2 hội thoại"), { timeout: 4000 });
-  await app.press("id:inbox-channel-filter");
+  await app.press("id:inbox-channel-zalo");
   await app.press("id:inbox-channel-whatsapp");
   await app.waitUntil(() => has(app, "2 hội thoại"), { timeout: 4000 });
-  await app.press("id:inbox-channel-filter");
+  await app.press("id:inbox-channel-whatsapp");
   await app.press("id:inbox-channel-messenger");
   await app.waitUntil(() => has(app, "1 hội thoại"), { timeout: 4000 });
-  await app.press("id:inbox-channel-filter");
+  await app.press("id:inbox-channel-messenger");
   await app.press("id:inbox-channel-email");
   await app.waitUntil(() => has(app, "39 hội thoại"), { timeout: 4000 });
-  await app.press("id:inbox-channel-filter");
-  await app.press("id:inbox-channel-all");
+  await app.press("id:inbox-channel-clear");
   await app.waitUntil(() => has(app, "42 hội thoại"), { timeout: 4000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:inbox-channel-zalo"), { timeout: 3000 });
 
   // Search box (`inbox-search`) + filtered empty state
   await setText(app, "id:inbox-search", "không-tồn-tại-xyz");
