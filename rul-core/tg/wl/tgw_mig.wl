@@ -7,7 +7,10 @@ cap STDIO|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // (https://www.sqlite.org/lang_altertable.html#otheralter): it only WIDENS the CHECK text, the on-disk format and every row stay as they are.
 // Safety (owner decision 2026-12-20): (1) VACUUM INTO <db>.pre-telegram-<unix>.bak first (0600 through umask 077; a failed backup stops
 // everything), (2) one BEGIN IMMEDIATE transaction: edit sqlite_schema, bump schema_version, writable_schema OFF, COMMIT,
-// (3) integrity_check + quick_check afterwards, failure => restore the backup and report, (4) idempotent: nothing to do when every
+// (3) integrity_check + quick_check afterwards, failure => undo the schema edit IN PLACE through SQLite (the exact inverse REPLACE in
+// one BEGIN IMMEDIATE transaction on the same connection; the DB file is never unlinked or renamed because other processes (the RSale app) keep it
+// open and would write to a stale inode), and report; the .bak is kept, (4) integrity_check + quick_check also run BEFORE the backup:
+// a DB that is already damaged is refused untouched, (5) idempotent: nothing to do when every
 // table already lists 'telegram', and the table sums of the schema text must grow by exactly 12 bytes per changed table.
 // This module never creates tables.
 region mem "tgm.mem" 0 u8 67108864 import;
@@ -31,7 +34,7 @@ import sqlitx::column_int64(2) @sql_h;
 import sqlitx::busy_timeout(1) @sql_h;
 
 ffi c_unlink "libc.so.6" "unlink" (nul) -> i32;
-ffi c_rename "libc.so.6" "rename" (ro, ro) -> i64;
+ffi c_access "libc.so.6" "access" (nul, i) -> i32;
 
 data Q_BEGIN str "BEGIN IMMEDIATE;";
 data Q_COMMIT str "COMMIT;";
@@ -39,20 +42,21 @@ data Q_ROLLBACK str "ROLLBACK;";
 data Q_REQ str "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('channel_accounts', 'channel_identities', 'conversation_deltas');";
 data Q_NEED str "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('channel_accounts', 'channel_identities', 'conversation_deltas', 'contact_suppression_list') AND sql NOT LIKE '%''telegram''%';";
 data Q_SUM str "SELECT COALESCE(SUM(length(sql)), 0) FROM sqlite_schema WHERE type = 'table' AND name IN ('channel_accounts', 'channel_identities', 'conversation_deltas', 'contact_suppression_list');";
+data Q_HAVE str "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('channel_accounts', 'channel_identities', 'conversation_deltas', 'contact_suppression_list') AND sql LIKE '%''telegram''%';";
 data Q_ROWS str "SELECT (SELECT COUNT(*) FROM channel_accounts) + (SELECT COUNT(*) FROM channel_identities) + (SELECT COUNT(*) FROM conversation_deltas);";
 data Q_SV str "PRAGMA schema_version;";
 data Q_WS_ON str "PRAGMA writable_schema = ON;";
 data Q_WS_OFF str "PRAGMA writable_schema = OFF;";
 data Q_UPD str "UPDATE sqlite_schema SET sql = CASE name WHEN 'contact_suppression_list' THEN REPLACE(sql, '''email'', ''messenger'')', '''email'', ''messenger'', ''telegram'')') ELSE REPLACE(sql, '''messenger'', ''email'')', '''messenger'', ''email'', ''telegram'')') END WHERE type = 'table' AND name IN ('channel_accounts', 'channel_identities', 'conversation_deltas', 'contact_suppression_list') AND sql NOT LIKE '%''telegram''%';";
 data Q_MARK str "INSERT INTO app_metadata (key, value) VALUES ('telegram_channel_check_v1', '1') ON CONFLICT(key) DO UPDATE SET value = '1';";
+data Q_REV str "UPDATE sqlite_schema SET sql = REPLACE(sql, ', ''telegram''', '') WHERE type = 'table' AND name IN ('channel_accounts', 'channel_identities', 'conversation_deltas', 'contact_suppression_list') AND sql LIKE '%''telegram''%';";
+data Q_UNMARK str "DELETE FROM app_metadata WHERE key = 'telegram_channel_check_v1';";
 data Q_IC str "PRAGMA integrity_check;";
 data Q_QC str "PRAGMA quick_check;";
 data S_VAC1 str "VACUUM INTO '";
 data S_VAC2 str "';";
 data S_BAK str ".pre-telegram-";
 data S_BAKX str ".bak";
-data S_WAL str "-wal";
-data S_SHM str "-shm";
 data S_SVSET str "PRAGMA schema_version = ";
 
 include "tgw_prelude.wl";
@@ -66,6 +70,7 @@ const MG_ERR_BACKUP = -92;
 const MG_ERR_SCHEMA = -93;
 const MG_ERR_CHECK = -94;
 const MG_ERR_RESTORE = -95;
+const MG_ERR_PRECHECK = -96;
 const SQLITE_OK = 0;
 const SQLITE_ROW = 100;
 const SQLITE_DONE = 101;
@@ -125,7 +130,6 @@ func db_open_rw(n) {
   while (i < n) { sql_s[i] = mem[L_DB_PATH + i]; i += 1; }
   if (sqlitx::open(n) != SQLITE_OK) { return MG_ERR_SQL; }
   sqlitx::busy_timeout(5000);
-  if (sqlitx::wal_enable() != SQLITE_OK) { sqlitx::close(); return MG_ERR_SQL; }
   return 0;
 }
 
@@ -145,16 +149,36 @@ func bak_path(n, now) {
   return p - L_TMP1;
 }
 
-// rename <bak> over <db> after dropping -wal/-shm (connection closed by the caller). 0 ok / MG_ERR_RESTORE
-func restore_backup(n, bl) {
-  cpy(L_TMP2, L_DB_PATH, n);
-  let p = cd2mem_at(L_TMP2 + n, S_WAL.off, S_WAL.len); mem[p] = 0;
-  c_unlink(@mem(L_TMP2, p - L_TMP2 + 1));
-  p = cd2mem_at(L_TMP2 + n, S_SHM.off, S_SHM.len); mem[p] = 0;
-  c_unlink(@mem(L_TMP2, p - L_TMP2 + 1));
-  path_z(L_TMP2, L_DB_PATH, n);
-  mem[L_TMP1 + bl] = 0;
-  if ((c_rename(@mem(L_TMP1, bl + 1), @mem(L_TMP2, n + 1)) & 0xFFFFFFFF) != 0) { return MG_ERR_RESTORE; }
+// remove the backup this run created (called only for failures before COMMIT, when the DB is unchanged and the .bak is just a PII copy)
+func drop_bak(bl) {
+  if (bl > 0) { mem[L_TMP1 + bl] = 0; c_unlink(@mem(L_TMP1, bl + 1)); }
+  st64le(ST_BAKLEN, 0);
+  return 0;
+}
+
+// Undo the schema edit on the open connection: exactly the inverse REPLACE, in one transaction. Only runs when the DB held no 'telegram'
+// in any of the four tables before the migration (checked up front), so removing every ", 'telegram'" restores the original text.
+// Rows and files are not touched. 0 ok / MG_ERR_RESTORE (the .bak stays next to the DB).
+func revert_in_place() {
+  let sv = scalar(Q_SV.off, Q_SV.len); if (sv < 0) { return MG_ERR_RESTORE; }
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return MG_ERR_RESTORE; }
+  let r = exec_cd(Q_WS_ON.off, Q_WS_ON.len);
+  if (r >= 0) { r = exec_cd(Q_REV.off, Q_REV.len); }
+  if (r >= 0) {
+    let p = cd2sql_at(0, S_SVSET.off, S_SVSET.len);
+    p = dec_sql(p, sv + 1);
+    sql_s[p] = 59;
+    r = sqlitx::exec(p + 1) == SQLITE_OK ? 0 : MG_ERR_SQL;
+  }
+  if (r >= 0) { r = exec_cd(Q_WS_OFF.off, Q_WS_OFF.len); }
+  if (r >= 0) { r = exec_cd(Q_UNMARK.off, Q_UNMARK.len); }
+  if (r >= 0 && scalar(Q_HAVE.off, Q_HAVE.len) != 0) { r = MG_ERR_SCHEMA; }
+  if (r < 0) {
+    exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len);
+    exec_cd(Q_WS_OFF.off, Q_WS_OFF.len);
+    return MG_ERR_RESTORE;
+  }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return MG_ERR_RESTORE; }
   return 0;
 }
 
@@ -170,22 +194,30 @@ export func migrate(db_len, now) {
   let need = scalar(Q_NEED.off, Q_NEED.len);
   if (need < 0) { sqlitx::close(); return MG_ERR_SQL; }
   if (need == 0) { sqlitx::close(); return MG_ALREADY; }
+  // a table that already lists 'telegram' next to one that does not cannot come from this tool (the edit is one transaction): refuse, the undo relies on it
+  if (scalar(Q_HAVE.off, Q_HAVE.len) != 0) { sqlitx::close(); return MG_ERR_SCHEMA; }
 
-  // 1. backup first; no backup => no migration
+  // 0. a DB that is already damaged is not touched at all (no WAL switch, no backup, no edit)
+  if (pragma_ok(Q_IC.off, Q_IC.len) != 1 || pragma_ok(Q_QC.off, Q_QC.len) != 1) { sqlitx::close(); return MG_ERR_PRECHECK; }
+
+  // 1. backup first; no backup => no migration. An existing file of that name is never overwritten or removed.
   let bl = bak_path(db_len, now);
   if (bl <= 0) { sqlitx::close(); return MG_ERR_PATH; }
+  mem[L_TMP1 + bl] = 0;
+  if (c_access(@mem(L_TMP1, bl + 1), 0) == 0) { sqlitx::close(); return MG_ERR_BACKUP; }
   let q = cd2sql_at(0, S_VAC1.off, S_VAC1.len);
   q = mem2sql(q, L_TMP1, bl);
   q = cd2sql_at(q, S_VAC2.off, S_VAC2.len);
-  if (sqlitx::exec(q) != SQLITE_OK) { sqlitx::close(); return MG_ERR_BACKUP; }
+  if (sqlitx::exec(q) != SQLITE_OK) { drop_bak(bl); sqlitx::close(); return MG_ERR_BACKUP; }
   st64le(ST_BAKLEN, bl);
+  if (sqlitx::wal_enable() != SQLITE_OK) { drop_bak(bl); sqlitx::close(); return MG_ERR_SQL; }
 
   // 2. one transaction
   let sum0 = scalar(Q_SUM.off, Q_SUM.len);
   let rows0 = scalar(Q_ROWS.off, Q_ROWS.len);
   let sv = scalar(Q_SV.off, Q_SV.len);
-  if (sum0 < 0 || rows0 < 0 || sv < 0) { sqlitx::close(); return MG_ERR_SQL; }
-  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { sqlitx::close(); return MG_ERR_SQL; }
+  if (sum0 < 0 || rows0 < 0 || sv < 0) { drop_bak(bl); sqlitx::close(); return MG_ERR_SQL; }
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { drop_bak(bl); sqlitx::close(); return MG_ERR_SQL; }
   let r = exec_cd(Q_WS_ON.off, Q_WS_ON.len);
   if (r >= 0) { r = exec_cd(Q_UPD.off, Q_UPD.len); }
   if (r >= 0) {
@@ -205,11 +237,13 @@ export func migrate(db_len, now) {
   if (r < 0) {
     exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len);
     exec_cd(Q_WS_OFF.off, Q_WS_OFF.len);
+    drop_bak(bl);
     sqlitx::close();
     return r;
   }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) {
     exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len);
+    drop_bak(bl);
     sqlitx::close();
     return MG_ERR_SQL;
   }
@@ -218,10 +252,12 @@ export func migrate(db_len, now) {
   let good = pragma_ok(Q_IC.off, Q_IC.len);
   if (good == 1) { good = pragma_ok(Q_QC.off, Q_QC.len); }
   if (good == 1) { if (scalar(Q_NEED.off, Q_NEED.len) != 0) { good = 0; } }
-  sqlitx::close();
   if (good == 0) {
-    if (restore_backup(db_len, bl) < 0) { return MG_ERR_RESTORE; }
+    let rv = revert_in_place();
+    sqlitx::close();
+    if (rv < 0) { return MG_ERR_RESTORE; }
     return MG_ERR_CHECK;
   }
+  sqlitx::close();
   return MG_OK;
 }

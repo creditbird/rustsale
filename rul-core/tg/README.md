@@ -38,14 +38,19 @@ session files are AES-IGE+HMAC, `0600` (+ `.key` `0600`), under `<data>/telegram
 conversation_deltas, contact_suppression_list) and SQLite cannot ALTER a CHECK. The op widens only that list, using the documented
 `PRAGMA writable_schema` procedure, and refuses to run unless all of this holds (owner decision 2026-12-20):
 
-1. `VACUUM INTO <db>.pre-telegram-<unix>.bak` first (mode 0600 through umask 077); no backup => no migration.
+0. `PRAGMA integrity_check` + `quick_check` must be `ok` BEFORE anything is changed: an already damaged DB is refused untouched (no WAL switch, no backup).
+1. `VACUUM INTO <db>.pre-telegram-<unix>.bak` first (mode 0600 through umask 077); no backup => no migration. An existing file of that
+   name is never overwritten. A failure before `COMMIT` removes the `.bak` this run created (it is a full copy with personal data).
 2. One `BEGIN IMMEDIATE` transaction: `UPDATE sqlite_schema` (exactly +12 bytes per changed table, other tables and row counts
    unchanged), `schema_version` + 1, `writable_schema` off, `app_metadata.telegram_channel_check_v1 = 1`, `COMMIT`.
-3. Afterwards `PRAGMA integrity_check` and `quick_check` must both be `ok`, else the backup is renamed back over the DB and a
-   Vietnamese error is returned.
+3. Afterwards `PRAGMA integrity_check` and `quick_check` must both be `ok`, else the schema edit is undone IN PLACE on the same
+   connection (the exact inverse `REPLACE` in one `BEGIN IMMEDIATE` transaction) and a Vietnamese error is returned; the `.bak` is kept.
+   The DB file is never unlinked or renamed: the RSale app keeps `rustsale.db` open, and swapping the inode would silently lose its later writes.
 4. Idempotent: when all four tables already list `'telegram'` nothing is touched and no backup is made.
 5. Never creates a DB or a table; a missing `rustsale.db` answers `no-db`.
 
 The worker links `libsqlite3` through the `sqlite_stmt` stdlib module, which also needs zlib: .deb/.pkg/.rpm packages must declare
 `zlib1g` / `zlib` as a dependency. Tests: `tests/tg_worker_migrate.test.ts` (legacy schema, no-DB / missing-tables, backup failure,
-read-only `.backup` copy of the real DB). The restore-on-failed-integrity branch cannot be provoked from outside and is reviewed only.
+read-only `.backup` copy of the real DB). The undo branch cannot be provoked from outside now that a damaged DB is refused up front (a one-off build with the post-check forced to fail
+was run by hand: schema text restored, same inode, an open connection keeps working, `.bak` kept). Tests also cover the damaged-index DB with an app
+connection kept open (A4) and a busy `BEGIN IMMEDIATE` leaving no `.bak` (N1).

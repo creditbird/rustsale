@@ -134,6 +134,47 @@ describe("telegram.migrateDb", () => {
     db.close();
   });
 
+  test("B1: a DB that is already damaged is refused untouched; a connection the app keeps open stays valid (same inode, later writes survive)", async () => {
+    const dir = newDir(); const db = legacyDb(dir);
+    db.exec("CREATE TABLE zz(a,b); CREATE INDEX zzi ON zz(a); INSERT INTO zz VALUES (1,10),(2,20),(3,30)");
+    db.close();
+    // bun:sqlite runs defensive (sqlite_schema is read-only): python's sqlite3 module does the writable_schema edit that corrupts the index
+    const py = spawnSync("python3", ["-I", "-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA writable_schema=ON'); c.execute(\"UPDATE sqlite_schema SET sql='CREATE INDEX zzi ON zz(b)' WHERE name='zzi'\"); c.commit(); c.close()", path.join(dir, "rustsale.db")], { encoding: "utf8" });
+    expect(py.status, py.stderr).toBe(0);
+    const app = new Database(path.join(dir, "rustsale.db"));      // the RSale app: keeps its connection open the whole time
+    app.exec("PRAGMA journal_mode=WAL"); app.exec("INSERT INTO zz VALUES (4,40)");
+    expect((app.query("PRAGMA integrity_check").get() as any).integrity_check).not.toBe("ok");
+    const ino = fs.statSync(path.join(dir, "rustsale.db")).ino; const before = schemaSql(app);
+    await worker(dir, async (call) => {
+      const r = await call("telegram.migrateDb");
+      expect(r.err).toBeDefined(); expect(JSON.stringify(r.err)).toMatch(/toàn vẹn/);
+    });
+    expect(bakFiles(dir).length).toBe(0);
+    expect(fs.statSync(path.join(dir, "rustsale.db")).ino).toBe(ino);
+    app.exec("INSERT INTO zz VALUES (5,50)");                         // after the failed migration
+    const fresh = new Database(path.join(dir, "rustsale.db"), { readonly: true });
+    expect((fresh.query("SELECT COUNT(*) c FROM zz").get() as any).c).toBe(5);   // a new connection sees every write
+    expect(schemaSql(fresh)).toEqual(before);
+    fresh.close(); app.close();
+  });
+
+  test("N1: BEGIN IMMEDIATE busy (another writer holds the lock): error, DB unchanged, no .bak left behind; a retry then succeeds", async () => {
+    const dir = newDir(); const db = legacyDb(dir);
+    const before = schemaSql(db);
+    const holder = new Database(path.join(dir, "rustsale.db"));
+    holder.exec("BEGIN IMMEDIATE");
+    await worker(dir, async (call) => {
+      const r = await call("telegram.migrateDb");
+      expect(r.err).toBeDefined();
+      expect(bakFiles(dir).length).toBe(0);
+      holder.exec("ROLLBACK"); holder.close();
+      expect((await call("telegram.migrateDb")).ok).toEqual({ status: "migrated" });
+      expect(bakFiles(dir).length).toBe(1);
+    });
+    expect(schemaSql(db)).not.toEqual(before);
+    db.close();
+  }, 30000);
+
   const realDb = process.env.RSALE_REAL_DB || path.join(os.homedir(), ".local/share/rsale/rustsale.db");
   test.skipIf(!fs.existsSync(realDb))("read-only copy of the real DB: integrity ok, row counts equal, telegram row insertable", async () => {
     const dir = newDir();

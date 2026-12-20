@@ -90,7 +90,8 @@ data R_OK_NODB str ",\"ok\":{\"status\":\"no-db\"}}";
 data T_MG_PATH str "Không xác định được đường dẫn cơ sở dữ liệu RSale; chưa thay đổi gì.";
 data T_MG_SCHEMA str "Cơ sở dữ liệu RSale chưa đúng lược đồ mong đợi; chưa thay đổi gì. Hãy cập nhật RSale rồi thử lại.";
 data T_MG_BACKUP str "Không tạo được bản sao lưu trước khi nâng cấp cơ sở dữ liệu; đã dừng và chưa thay đổi gì.";
-data T_MG_CHECK str "Kiểm tra toàn vẹn sau khi nâng cấp không đạt; đã khôi phục cơ sở dữ liệu từ bản sao lưu.";
+data T_MG_CHECK str "Kiểm tra toàn vẹn sau khi nâng cấp không đạt; đã hoàn tác thay đổi lược đồ ngay trong cơ sở dữ liệu. Bản sao lưu *.pre-telegram-*.bak vẫn nằm cạnh rustsale.db.";
+data T_MG_PRE str "Cơ sở dữ liệu RSale không qua được kiểm tra toàn vẹn trước khi nâng cấp; chưa thay đổi gì. Hãy sửa hoặc khôi phục cơ sở dữ liệu rồi thử lại.";
 data T_MG_RESTORE str "Nâng cấp lỗi và không khôi phục tự động được. Bản sao lưu *.pre-telegram-*.bak nằm cạnh rustsale.db; hãy liên hệ quản trị viên, đừng chạy tiếp.";
 data T_MG_SQL str "Không nâng cấp được cơ sở dữ liệu RSale (cơ sở dữ liệu bận hoặc bị khóa). Thử lại sau.";
 data K_ID str "id";
@@ -995,6 +996,7 @@ func op_migrate_db(id_o, id_l, ops, asp) {
   if (rc == -92) { return reply_domain(id_o, id_l, T_MG_BACKUP.off, T_MG_BACKUP.len); }
   if (rc == -93) { return reply_domain(id_o, id_l, T_MG_SCHEMA.off, T_MG_SCHEMA.len); }
   if (rc == -94) { return reply_domain(id_o, id_l, T_MG_CHECK.off, T_MG_CHECK.len); }
+  if (rc == -96) { return reply_domain(id_o, id_l, T_MG_PRE.off, T_MG_PRE.len); }
   if (rc == -95) { return reply_domain(id_o, id_l, T_MG_RESTORE.off, T_MG_RESTORE.len); }
   return reply_domain(id_o, id_l, T_MG_SQL.off, T_MG_SQL.len);
 }
