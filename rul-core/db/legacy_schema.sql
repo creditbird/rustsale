@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS channel_conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     channel_account_id INTEGER NOT NULL,
     external_thread_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('direct', 'group', 'email_thread')),
+    kind TEXT NOT NULL CHECK (kind IN ('direct', 'group', 'email_thread', 'newsletter')),
     title TEXT,
     avatar_url TEXT,
     status TEXT NOT NULL DEFAULT 'active',

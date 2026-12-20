@@ -169,6 +169,7 @@ jobs:
             exit 1
           fi
           test -f rul-core/worker/tests/inbox_counts_rs492.test.ts
+          test -f rul-core/worker/tests/channel_conversations_newsletter_rs478.test.ts
           passed="$(grep -Eo '[0-9]+ pass' "$RUNNER_TEMP/worker-tests.log" | tail -n 1 | awk '{print $1}')"
           failed="$(grep -Eo '[0-9]+ fail' "$RUNNER_TEMP/worker-tests.log" | tail -n 1 | awk '{print $1}')"
           echo "Verified worker gate: pass=${passed:-0}, fail=${failed:-unknown}"

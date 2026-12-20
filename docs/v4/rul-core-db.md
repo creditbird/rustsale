@@ -47,6 +47,25 @@ page is the legacy camelCase `Page` with the opaque cursor tag `leads:<sort>:<as
   `idx_rs4_send_batches_reply_to` and `idx_rs4_wa_campaign_recipients_message` (partial `IS NOT NULL` on
   the nullable columns), created `IF NOT EXISTS` on every read-write open like the sort indexes. Rul-only:
   the parity schema cases drop every `idx_rs4_` index; the v3 schema is unchanged. Measured in section 10.
+* **`channel_conversations.kind` accepts `'newsletter'` (issue #478, Tech Lead ruling)**: the CHECK used to allow only
+  `direct|group|email_thread`, so a WhatsApp channel could not be stored without lying as `group`. The migration lives
+  in `op_db_open` of `rsale_worker.rul` (the worker that owns the schema and always opens the file), not in the WA worker,
+  because users without WhatsApp never start that worker. It runs on every read-write open but is a no-op once the table
+  text contains `'newsletter'` (`SELECT count(*) FROM sqlite_master ... sql NOT LIKE '%''newsletter''%'` = 0; the 2nd open
+  runs no DDL, `PRAGMA schema_version` does not move). When it applies: read the table's index statements
+  (`sqlite_master`, so even indexes the repo schema does not know, such as `idx_cc_acc_thread_kind` on live files, survive),
+  `PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;`, create `channel_conversations_rs478` with the new CHECK, copy every row with
+  its id, copy the `sqlite_sequence` value (AUTOINCREMENT ids are never reused), `DROP` + `RENAME`, re-run the index
+  statements, then compare row count, `pragma_foreign_key_check` count (before = after, so damage that already existed is not
+  blamed on the migration) and `pragma_integrity_check` (0 non-ok). Any failure runs `ROLLBACK; PRAGMA foreign_keys=ON;` and
+  `db.open` returns the error; the old table stays. Success: `COMMIT; PRAGMA foreign_keys=ON;`. The 7 child tables
+  (`conversation_participants`, `messages`, `message_send_batches`, `conversation_staged_attachments`,
+  `message_forward_targets`, `conversation_pinned_messages`, `conversation_deltas`) keep pointing at the name
+  `channel_conversations` and keep `ON DELETE CASCADE`. The SQL is appended at the END of the data segment (offsets of the
+  existing constants are unchanged, so the `inboxCounts` offset lock of #508 holds). A fresh file is created with the old
+  embedded schema and migrated in the same open. Writers of the new kind (the WA worker) must tolerate a worker/schema that
+  has not migrated yet: an INSERT blocked by the CHECK is skipped and logged, never a crash. Locked by
+  `rul-core/worker/tests/channel_conversations_newsletter_rs478.test.ts`.
 * **Lowercase** (`util.lower`): the run tables are generated from Rust's Unicode tables at
   generation time, so it equals `str::to_lowercase` per scalar for the BMP; `U+0130` is special-cased.
   Verified in `tests/db_leads.rs` over the whole BMP, and against the legacy goldens.
