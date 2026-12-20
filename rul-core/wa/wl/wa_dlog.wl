@@ -95,6 +95,7 @@ data DL_E_HSDONE str "hs_done";
 data DL_E_HB str "hb";
 data DL_E_START str "log_start";
 data DL_E_GSL str "gs_list";
+data DL_E_REV str "wa_rev";
 data DL_E_GSE str "gs_err";
 data DL_K_GSC str " code=GS-E";
 data DL_K_FULL str " full=";
@@ -389,6 +390,13 @@ func dl_gs_list(n, full) {
   p = dl_n(p, DL_K_OK.off, DL_K_OK.len, 1);
   p = dl_n(p, DL_K_N.off, DL_K_N.len, n);
   p = dl_n(p, DL_K_FULL.off, DL_K_FULL.len, full);
+  return dl_emit(p);
+}
+// RS #481: client revision lookup. ok=1 n=<revision> | ok=0 n=<-error code>
+func dl_rev(ok, v) {
+  let p = dl_beg(DL_E_REV.off, DL_E_REV.len);
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, ok);
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, v);
   return dl_emit(p);
 }
 // code = HTTP-like error code of the IQ (406, 429, 500 ...), 503 = link lost / no answer, 0 = unusable answer
