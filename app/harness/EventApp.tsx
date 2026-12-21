@@ -39,6 +39,15 @@ async function emitFromTest(name: string, variant: string) {
   if (parsed.ok) emitCoreEvent(name, parsed.value);
 }
 
+// RS #499: delivers one queued Telegram worker event `{ name, payload }` from the test runtime into this app engine.
+async function emitTelegramFromTest() {
+  const reply = await process.run(TEST_RPC_PROGRAM, [JSON.stringify({ key: "Test.telegramEvent", args: [] })]);
+  const parsed = JSON.parse(reply.stdout) as { ok: boolean; value: { name?: unknown; payload?: unknown } | null };
+  if (parsed.ok && parsed.value && typeof parsed.value.name === "string") {
+    emitCoreEvent(parsed.value.name, parsed.value.payload ?? null);
+  }
+}
+
 // A 1x1 PNG: the Zalo QR dialog only needs a decodable data URL.
 const ZALO_QR_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHhIqPgAAAABJRU5ErkJggg==";
 
@@ -61,6 +70,7 @@ const GROUPS: { position: string; events: { id: string; label: string; run: () =
       { id: "wa-qr-other", label: "wa-qr-other", run: () => { void emitFromTest("whatsapp-qr-code", "other"); } },
       { id: "wa-success", label: "wa-success", run: () => { void emitFromTest("whatsapp-login-success", "own"); } },
       { id: "wa-error", label: "wa-error", run: () => { void emitFromTest("whatsapp-login-error", "own"); } },
+      { id: "tg-event", label: "tg-event", run: () => { void emitTelegramFromTest(); } },
       { id: "scrape", label: "scrape", run: () => emitCoreEvent("google-maps-scrape-job-event", {}) },
     ],
   },

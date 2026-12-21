@@ -84,7 +84,7 @@ export function NewChatDialog(props: NewChatDialogProps) {
         </If>
         <If when={loaded() && !failed() && accounts().length === 0}>
           <Text testID="newchat-no-account" class="text-[13px] text-ink-secondary">
-            Chưa có tài khoản Zalo hoặc WhatsApp nào. Thêm tài khoản ở Cài đặt rồi quay lại.
+            Chưa có tài khoản Zalo, WhatsApp hoặc Telegram nào. Thêm tài khoản ở Cài đặt rồi quay lại.
           </Text>
         </If>
         <If when={accounts().length > 0}>

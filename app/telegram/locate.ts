@@ -1,0 +1,91 @@
+/**
+ * RS #499 (M4): where the app finds the pure-Rul Telegram worker sidecar (`rsale-tg-worker`).
+ * Mirrors `app/zalo/locate.ts` and `app/sidecars/rulSidecar.ts`: shipped in the package and started
+ * by its exact absolute path, never looked up in PATH.
+ */
+import { isAbsolutePath } from "../worker/locate";
+
+/** The file name of the Telegram worker binary, as installed in `/opt/rsale/`. */
+export const TELEGRAM_WORKER_FILE = "rsale-tg-worker";
+
+/**
+ * Packaged Linux path for `rsale-tg-worker`.
+ * `capabilities.process.execute` in `app/nsh.json` lists this exact string (NSH requires exact match).
+ */
+export const TELEGRAM_WORKER_PROGRAM = "/opt/rsale/rsale-tg-worker";
+
+/** Optional env-map override key for test/dev harnesses (non-test app code never reads `process.env`). */
+export const TELEGRAM_WORKER_ENV = "RUSTSALE_TG_WORKER_BIN";
+
+/** Exact spec literal so `check-capabilities.ts` statically verifies `/opt/rsale/rsale-tg-worker`. */
+export const TELEGRAM_WORKER_SPEC = {
+  fileName: TELEGRAM_WORKER_FILE,
+  program: "/opt/rsale/rsale-tg-worker",
+  envVar: TELEGRAM_WORKER_ENV,
+} as const;
+
+/** Clear Vietnamese message shown when `rsale-tg-worker` is not yet installed on this machine. */
+export const TELEGRAM_WORKER_MISSING_VI =
+  "Chưa cài thành phần Telegram (rsale-tg-worker) trên máy này. Hãy cập nhật hoặc cài lại gói RSale rồi thử lại.";
+
+/** Clear Vietnamese message shown when `rsale-tg-worker` exited or is temporarily unavailable. */
+export const TELEGRAM_WORKER_UNAVAILABLE_VI =
+  "Tiến trình Telegram (rsale-tg-worker) tạm thời không sẵn sàng. Vui lòng thử lại sau ít giây.";
+
+/** Why the Telegram worker cannot start or accept writes. `retry: false` means retrying cannot help. */
+export class TelegramWorkerError extends Error {
+  constructor(
+    readonly code: "SPAWN_FAILED" | "TG_WORKER_DEAD" | "TG_WORKER_STOPPED" | "TG_WORKER_NOT_RUNNING",
+    message: string,
+    readonly retry: boolean,
+  ) {
+    super(message);
+    this.name = "TelegramWorkerError";
+  }
+}
+
+/**
+ * Resolves the absolute binary path for `rsale-tg-worker`.
+ * Priority: explicit `command` -> `env?.RUSTSALE_TG_WORKER_BIN` -> packaged `/opt/rsale/rsale-tg-worker` on Linux.
+ */
+export function resolveTelegramWorkerCommand(
+  command?: string,
+  platform = "linux",
+  env?: Readonly<Record<string, string | undefined>>,
+): string {
+  const envVal = env?.[TELEGRAM_WORKER_ENV]?.trim();
+  const chosen = command ?? (envVal !== undefined && envVal !== "" ? envVal : undefined);
+  if (chosen !== undefined) {
+    if (!isAbsolutePath(chosen)) {
+      throw new TelegramWorkerError(
+        "SPAWN_FAILED",
+        `the telegram worker command "${chosen}" is not an absolute path; the app does not look workers up in PATH`,
+        false,
+      );
+    }
+    return chosen;
+  }
+  if (platform !== "linux") {
+    throw new TelegramWorkerError(
+      "SPAWN_FAILED",
+      `no packaged ${TELEGRAM_WORKER_FILE} for ${platform}: pass the absolute path of one`,
+      false,
+    );
+  }
+  return TELEGRAM_WORKER_SPEC.program;
+}
+
+/** True when a spawn/supervisor failure text indicates the `rsale-tg-worker` binary is missing or unexecutable. */
+export function isMissingTelegramWorkerText(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes("enoent") ||
+    lower.includes("is missing") ||
+    lower.includes("no such file") ||
+    lower.includes("eacces") ||
+    lower.includes("err_access_denied") ||
+    lower.includes("cannot be run") ||
+    lower.includes("no packaged rsale-tg-worker") ||
+    lower.includes("chưa cài thành phần telegram")
+  );
+}
