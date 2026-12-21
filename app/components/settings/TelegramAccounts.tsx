@@ -1,7 +1,7 @@
 import { computed, Image, cleanup, signal, Text, View } from "nsh";
 import { ConversationNetwork, Conversations } from "../../stores/coreBridge";
 import { subscribeCoreEvents } from "../../stores/coreEventSource";
-import { coreDataDir, startCore } from "../../stores/core";
+import { startCore } from "../../stores/core";
 import { normalizeChannel } from "../../stores/channelRegistry";
 import {
   formatTelegramCountdown,
@@ -13,8 +13,6 @@ import {
   parseTelegramPasswordNeededEvent,
   parseTelegramQrEvent,
   safeTelegramErrorMessage,
-  telegramApiConfigPath,
-  validateTelegramApiConfig,
   validateTelegramCode,
   validateTelegramPassword,
   validateTelegramPhone,
@@ -69,12 +67,12 @@ function statusBadge(status: string | null | undefined): { label: string; tone: 
 
 /**
  * RS #499 (M4): Telegram personal-account management & login UI (QR, Phone + OTP, mandatory 2FA,
- * FloodWait countdown, api_id/api_hash guidance & validation, cancel).
+ * FloodWait countdown, cancel).
  *
  * Security invariants:
- * - 2FA password and `api_hash` inputs use `masked`.
+ * - 2FA password input uses `masked`.
  * - Password state is cleared immediately when submitted and whenever the modal closes/cancels/unmounts.
- * - Neither 2FA password nor `api_hash` is ever logged, toasted, or echoed in UI text.
+ * - 2FA password is never logged, toasted, or echoed in UI text.
  */
 export function TelegramAccounts() {
   let disposed = false;
@@ -83,7 +81,6 @@ export function TelegramAccounts() {
   const localAuthorized = signal<LocalAuthorizedEntry[]>([]);
   const ready = signal(false);
   const failed = signal(false);
-  const dataDirHint = signal<string | null>(null);
 
   // ---- Login modal state ----
   const modalOpen = signal(false);
@@ -93,7 +90,6 @@ export function TelegramAccounts() {
   const submitting = signal(false);
   const statusText = signal("Đang kết nối Telegram…");
   const errorText = signal<string | null>(null);
-  const errorReason = signal<string | null>(null);
   const errorFatal = signal(false);
 
   // QR state
@@ -118,13 +114,6 @@ export function TelegramAccounts() {
   const floodRemainingSec = signal(0);
   const floodScope = signal("");
   const floodFatal = signal(false);
-
-  // API config guidance & format check modal
-  const apiModalOpen = signal(false);
-  const apiIdInput = signal("");
-  const apiHashInput = signal("");
-  const apiFormError = signal<string | null>(null);
-  const apiValidSummary = signal<string | null>(null);
 
   let qrTimer: ReturnType<typeof setInterval> | null = null;
   let qrRefreshGraceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -185,7 +174,6 @@ export function TelegramAccounts() {
         }, 3000);
       } else {
         errorText.set("Mã QR đã hết hạn nhiều lần. Bấm “Tạo mã mới” để thử lại.");
-        errorReason.set("expired");
         errorFatal.set(true);
         phase.set("error");
         statusText.set("");
@@ -230,7 +218,6 @@ export function TelegramAccounts() {
     floodScope.set("");
     floodFatal.set(false);
     errorText.set(null);
-    errorReason.set(null);
     errorFatal.set(false);
     submitting.set(false);
   };
@@ -254,10 +241,7 @@ export function TelegramAccounts() {
   const load = async () => {
     try {
       await startCore();
-      const [direct, dir] = await Promise.all([
-        Conversations.directChatAccounts().catch(() => []) as Promise<TelegramAccountRow[]>,
-        coreDataDir().catch(() => null),
-      ]);
+      const direct = (await Conversations.directChatAccounts().catch(() => [])) as TelegramAccountRow[];
       if (disposed) return;
       const list: TelegramAccountRow[] = Array.isArray(direct)
         ? direct
@@ -278,7 +262,6 @@ export function TelegramAccounts() {
         );
         if (remaining.length !== prevLocal.length) localAuthorized.set(remaining);
       }
-      if (typeof dir === "string" && dir.trim() !== "") dataDirHint.set(dir);
       ready.set(true);
       failed.set(false);
     } catch {
@@ -304,8 +287,8 @@ export function TelegramAccounts() {
     } catch (e) {
       if (disposed || attemptId() !== nextAttempt) return;
       attemptId.set(null);
+      submitting.set(false);
       errorText.set(safeTelegramErrorMessage(e, "Không khởi tạo được đăng nhập QR Telegram. Vui lòng thử lại."));
-      errorReason.set("start_failed");
       errorFatal.set(true);
       phase.set("error");
       statusText.set("");
@@ -348,7 +331,6 @@ export function TelegramAccounts() {
     const parsed = validateTelegramPhone(phoneInput());
     if (!parsed.ok) {
       errorText.set(parsed.error);
-      errorReason.set("phone_invalid");
       errorFatal.set(false);
       return;
     }
@@ -368,7 +350,6 @@ export function TelegramAccounts() {
       if (disposed || attemptId() !== nextAttempt) return;
       attemptId.set(null);
       errorText.set(safeTelegramErrorMessage(e, "Không gửi được mã xác nhận Telegram. Vui lòng thử lại."));
-      errorReason.set("start_failed");
       errorFatal.set(false);
       phase.set("phone-input");
       statusText.set("");
@@ -383,14 +364,12 @@ export function TelegramAccounts() {
     const parsed = validateTelegramCode(codeInput());
     if (!parsed.ok) {
       errorText.set(parsed.error);
-      errorReason.set("code_invalid");
       errorFatal.set(false);
       return;
     }
     const code = parsed.normalized;
     codeInput.set("");
     errorText.set(null);
-    errorReason.set(null);
     errorFatal.set(false);
     phase.set("verifying");
     statusText.set("Đang xác minh mã OTP…");
@@ -400,7 +379,6 @@ export function TelegramAccounts() {
     } catch (e) {
       if (disposed || attemptId() !== active) return;
       errorText.set(safeTelegramErrorMessage(e, "Không xác minh được mã xác nhận. Vui lòng thử lại."));
-      errorReason.set("code_invalid");
       errorFatal.set(false);
       phase.set("code");
       statusText.set("");
@@ -416,14 +394,12 @@ export function TelegramAccounts() {
     const check = validateTelegramPassword(rawPw);
     if (!check.ok) {
       errorText.set(check.error);
-      errorReason.set("password_invalid");
       errorFatal.set(false);
       return;
     }
     // Security: clear the 2FA password signal immediately before awaiting any async RPC.
     passwordInput.set("");
     errorText.set(null);
-    errorReason.set(null);
     errorFatal.set(false);
     phase.set("verifying");
     statusText.set("Đang xác thực mật khẩu 2 lớp…");
@@ -433,7 +409,6 @@ export function TelegramAccounts() {
     } catch (e) {
       if (disposed || attemptId() !== active) return;
       errorText.set(safeTelegramErrorMessage(e, "Không xác thực được mật khẩu 2 lớp. Vui lòng thử lại."));
-      errorReason.set("password_invalid");
       errorFatal.set(false);
       phase.set("password");
       statusText.set("");
@@ -463,38 +438,6 @@ export function TelegramAccounts() {
     }
   };
 
-  const openApiModal = () => {
-    apiFormError.set(null);
-    apiValidSummary.set(null);
-    apiHashInput.set("");
-    apiModalOpen.set(true);
-  };
-
-  const closeApiModal = () => {
-    apiIdInput.set("");
-    apiHashInput.set("");
-    apiFormError.set(null);
-    apiValidSummary.set(null);
-    apiModalOpen.set(false);
-  };
-
-  const validateApiForm = () => {
-    const idVal = apiIdInput();
-    const hashVal = apiHashInput();
-    // Always wipe api_hash from signal state right after reading it.
-    apiHashInput.set("");
-    const check = validateTelegramApiConfig(idVal, hashVal);
-    if (!check.ok) {
-      apiValidSummary.set(null);
-      apiFormError.set(check.error);
-      return;
-    }
-    apiFormError.set(null);
-    apiValidSummary.set(
-      `Định dạng hợp lệ (api_id: ${check.apiId}, api_hash: đã kiểm tra 32 ký tự hex). Lưu tệp ${telegramApiConfigPath(dataDirHint())} với quyền 0600 hoặc đặt biến môi trường RUSTSALE_TG_API_ID và RUSTSALE_TG_API_HASH rồi thử kết nối lại.`,
-    );
-  };
-
   const stopEvents = subscribeCoreEvents((name, payload) => {
     if (disposed) return;
     if (name === "conversation-invalidated") {
@@ -511,7 +454,6 @@ export function TelegramAccounts() {
       const ev = parseTelegramQrEvent(payload);
       if (ev === null || ev.attemptId !== active) return;
       errorText.set(null);
-      errorReason.set(null);
       errorFatal.set(false);
       activeStep = "qr";
       phase.set("qr");
@@ -537,7 +479,6 @@ export function TelegramAccounts() {
       if (ev === null || ev.attemptId !== active) return;
       stopQrTimer();
       errorText.set(null);
-      errorReason.set(null);
       errorFatal.set(false);
       if (ev.phone !== "") sentPhone.set(ev.phone);
       activeStep = "code";
@@ -552,7 +493,6 @@ export function TelegramAccounts() {
       stopQrTimer();
       wipeSecrets();
       errorText.set(null);
-      errorReason.set(null);
       errorFatal.set(false);
       passwordHint.set(ev.hint);
       passwordHasRecovery.set(ev.hasRecovery);
@@ -594,8 +534,8 @@ export function TelegramAccounts() {
       const ev = parseTelegramLoginErrorEvent(payload);
       if (ev === null || ev.attemptId !== active) return;
       wipeSecrets();
+      submitting.set(false);
       errorText.set(ev.error);
-      errorReason.set(ev.reason);
       errorFatal.set(ev.fatal);
       statusText.set("");
       if (ev.fatal) {
@@ -658,7 +598,6 @@ export function TelegramAccounts() {
     stopQrTimer();
     stopFloodTimer();
     wipeSecrets();
-    apiHashInput.set("");
   });
 
   void load();
@@ -681,7 +620,6 @@ export function TelegramAccounts() {
         </View>
         <View class="flex-row items-center gap-2">
           <IconButton testID="settings-tg-refresh" icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
-          <Button testID="settings-tg-api-btn" label="Cấu hình API" onPress={openApiModal} />
           <Button testID="settings-tg-add" variant="primary" label="Thêm tài khoản Telegram" onPress={() => openLoginModal("qr")} />
         </View>
       </View>
@@ -732,7 +670,7 @@ export function TelegramAccounts() {
         </View>
       </If>
 
-      {/* ---- Login modal: QR + Phone/OTP + mandatory 2FA + FloodWait + API guide ---- */}
+      {/* ---- Login modal: QR + Phone/OTP + mandatory 2FA + FloodWait ---- */}
       <Modal
         testID="settings-tg-login-modal"
         open={modalOpen()}
@@ -774,19 +712,6 @@ export function TelegramAccounts() {
           {/* Error banner */}
           <If when={errorText() !== null}>
             <Text testID="settings-tg-error" class="text-[13px] text-danger">{errorText() ?? ""}</Text>
-          </If>
-
-          {/* Missing/invalid api_id + api_hash guide */}
-          <If when={errorReason() === "api_config"}>
-            <View testID="settings-tg-api-guide" class="gap-2 rounded-[8px] border border-edge bg-inset p-3">
-              <Text class="text-[13px] font-medium text-ink">Hướng dẫn cấu hình Telegram API (api_id / api_hash)</Text>
-              <Text class="text-xs text-ink-secondary">
-                {`1. Đăng nhập my.telegram.org → API development tools để lấy api_id và api_hash.\n2. Tạo tệp ${telegramApiConfigPath(dataDirHint())} (quyền 0600) hoặc đặt biến môi trường RUSTSALE_TG_API_ID và RUSTSALE_TG_API_HASH.`}
-              </Text>
-              <View class="flex-row justify-end">
-                <Button testID="settings-tg-open-api-guide" size="sm" label="Kiểm tra & nhập api_id / api_hash" onPress={openApiModal} />
-              </View>
-            </View>
           </If>
 
           {/* Connecting / Verifying status */}
@@ -946,56 +871,6 @@ export function TelegramAccounts() {
                 onPress={retryLogin}
               />
             </If>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ---- API configuration guidance & validation modal ---- */}
-      <Modal
-        testID="settings-tg-api-modal"
-        open={apiModalOpen()}
-        title="Cấu hình Telegram API (api_id & api_hash)"
-        onClose={closeApiModal}
-        class="m-auto max-h-full w-[520px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
-      >
-        <View class="gap-3">
-          <Text class="text-[13px] text-ink-secondary">
-            RSale kết nối trực tiếp MTProto nên cần api_id và api_hash từ my.telegram.org (mục API development tools). RSale không bao giờ ghi log hay lưu khóa bí mật dạng rõ trên giao diện.
-          </Text>
-          <View class="gap-1 rounded-[8px] border border-edge bg-inset p-3">
-            <Text class="text-xs font-medium text-ink">Đường dẫn tệp cấu hình (quyền 0600)</Text>
-            <Text testID="settings-tg-api-path" class="font-mono text-xs text-ink-secondary">
-              {telegramApiConfigPath(dataDirHint())}
-            </Text>
-            <Text class="text-xs text-ink-tertiary">
-              Hoặc đặt biến môi trường RUSTSALE_TG_API_ID và RUSTSALE_TG_API_HASH trước khi mở RSale.
-            </Text>
-          </View>
-          <View class="gap-2">
-            <Input
-              testID="settings-tg-api-id"
-              value={apiIdInput()}
-              placeholder="api_id (số nguyên dương, vd: 123456)"
-              onValue={(v) => apiIdInput.set(v)}
-            />
-            <Input
-              testID="settings-tg-api-hash"
-              masked
-              value={apiHashInput()}
-              placeholder="api_hash (32 ký tự hex — che ký tự)"
-              onValue={(v) => apiHashInput.set(v)}
-              onSubmit={validateApiForm}
-            />
-          </View>
-          <If when={apiFormError() !== null}>
-            <Text testID="settings-tg-api-error" class="text-[13px] text-danger">{apiFormError() ?? ""}</Text>
-          </If>
-          <If when={apiValidSummary() !== null}>
-            <Text testID="settings-tg-api-valid" class="text-[13px] text-success">{apiValidSummary() ?? ""}</Text>
-          </If>
-          <View class="flex-row justify-end gap-2">
-            <Button testID="settings-tg-api-close" label="Đóng" onPress={closeApiModal} />
-            <Button testID="settings-tg-api-validate" variant="primary" label="Kiểm tra định dạng" onPress={validateApiForm} />
           </View>
         </View>
       </Modal>
