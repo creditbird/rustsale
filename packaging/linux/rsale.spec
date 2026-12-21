@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Mon Dec 21 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-45
+- RS #528 (closes RS #526): video message bubble + in-app video viewer (Zalo/Messenger/WhatsApp); RS #524 (refs RS #479 A2): WhatsApp app-state snapshot sync + owner purge; RS #527 (closes RS #525): Zalo media/file & group message forwarding via stageFromAttachment (0 Rust)
+
 * Sun Dec 20 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-44
 - RS #521 (RS #478/#479 PR B): inbox hides archived chats and shows WhatsApp newsletter channels; RS #523 (closes RS #522): newsletter UI and Archived tab, archived/LIMIT/select-all fixes (0 Rust)
 
