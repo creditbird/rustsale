@@ -311,6 +311,21 @@ describe("check()", () => {
     expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rsale-rul-worker"))).toEqual(["/opt/rsale/rsale-rul-worker"]);
   });
 
+  test("RS #536: rsale-daemon must use its absolute install path and never resolve through PATH", () => {
+    const bare = [u("process", { file: "daemon/locate.ts", line: 17, program: "rsale-daemon" })];
+    const problems = check({ capabilities: { process: { execute: ["rsale-daemon"] } } }, bare);
+    expect(problems.map((x) => x.rule)).toEqual([
+      "the worker is named `rsale-daemon`, which resolves through PATH; use its absolute install path (#241)",
+    ]);
+    const rel = [u("process", { file: "daemon/locate.ts", line: 17, program: "./rsale-daemon" })];
+    expect(check({ capabilities: { process: { execute: ["./rsale-daemon"] } } }, rel).some((r) => r.rule.includes("resolves through PATH"))).toBe(true);
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const daemons = usages(REAL_APP).filter((x) => x.need === "process" && x.program?.endsWith("rsale-daemon"));
+    expect(daemons.length).toBeGreaterThan(0);
+    expect(daemons.every((x) => x.program === "/opt/rsale/rsale-daemon")).toBe(true);
+    expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rsale-daemon"))).toEqual(["/opt/rsale/rsale-daemon"]);
+  });
+
   test("a program the code runs must be listed in process.execute, and each entry must be run", () => {
     const used = [u("process"), u("fs"), u("process", { program: "xdg-open" })];
     const caps = (execute: string[]) => ({ fs: { read: ["/x"] }, process: { execute } });
