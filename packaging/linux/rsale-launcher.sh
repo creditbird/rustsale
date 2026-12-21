@@ -97,7 +97,7 @@ rsale_sync_local_api_clients() {
     if (
       umask 077
       set -C
-      cat < "$src" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$dst"
+      cat < "$src" > "$tmp" && chmod 0600 "$tmp" && ln "$tmp" "$dst" && rm -f "$tmp"
     ) 2>/dev/null; then
       say "synced local-api-clients.json from $cand_dir -> $dst"
       return 0

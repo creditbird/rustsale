@@ -1,6 +1,6 @@
 # `rsale-daemon` — Headless Pure-Rul Local API & MCP Daemon
 
-`rsale-daemon` is a standalone, **100% pure-Rul `v1.3.1` Compact `.rul`** headless Linux daemon (`37/64` regions, `0` Rust, `0` GTK4/X11) that supervises RSale's pure-Rul worker/channel processes over NDJSON pipes and exposes:
+`rsale-daemon` is a standalone, **100% pure-Rul `v1.3.1` Compact `.rul`** headless Linux daemon (`38/64` regions, `0` Rust, `0` GTK4/X11) that supervises RSale's pure-Rul worker/channel processes over NDJSON pipes and exposes:
 
 - **`GET /healthz`** — unauthenticated liveness check (`200 OK` when supervised worker and channel sidecar are healthy, `503 Service Unavailable` otherwise).
 - **`POST /v1/rpc`** — authenticated JSON RPC surface implementing composite `daemon.*` operations plus scope-checked allowlisted forwarding to supervised workers (`worker`, `engine`/`wa`, `zalo`, `license`, `util`, `scraper`, `media`).
@@ -19,7 +19,8 @@ All source files are hand-maintained **Compact `.rul`** (`0` `.rls`), linked wit
 | `rul-core/daemon/daemon_sha256.rul` | Pure-Rul SHA-256, lowercase hex encoding, constant-time 64-hex compare (`dsha::*`) |
 | `rul-core/daemon/daemon_media.rul` | Pure-Rul Base64 encoder, JPEG/PNG/WebP magic + 24 MP check, `RSALE_ALLOWED_IMAGE_DIRS` + `realpath` + `O_NOFOLLOW` containment, `0600` spool copy (`<= 10 MiB`), and `O_NOFOLLOW` attachment reader (`<= 8 MiB`) (`dmed::*`) |
 | `rul-core/daemon/daemon_auth.rul` | Bearer SHA-256 auth (`local-api-clients.json` `SysStat` hot-reload + `RSALE_LOCAL_API_TOKEN` `legacy-env` fallback), 5-scope bitmask (`inbox`, `timeline`, `read`, `crm_write`, `send`), sliding-window text/image rate limiter (`429 Retry-After`), and `O_NOFOLLOW` `0600` `audit.jsonl` writer (`dauth::*`) |
-| `rul-core/daemon/daemon_children.rul` | POSIX pipe/fork/exec/waitpid/poll supervisor for `rsale-rul-worker` (`rustsale.db` + lazy `administrative-catalog/catalog.db`), `rsale-wa-worker`, `rsale-zalo-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, plus 256-slot async event ring buffer with monotonic `seq` (`dch::*`) |
+| `rul-core/daemon/daemon_children.rul` | POSIX pipe/fork/exec/waitpid/poll supervisor for `rsale-rul-worker` (`rustsale.db` + lazy `administrative-catalog/catalog.db`), `rsale-wa-worker`, `rsale-zalo-worker`, `rsale-tg-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, plus 256-slot async event ring buffer with monotonic `seq` and instant desktop push (`dch::*`) |
+| `rul-core/daemon/daemon_desktop.rul` | Unified `--desktop` dual-plane NDJSON dispatcher, `daemon.lock` + `daemon.sock` (`0600`, `SO_PEERCRED`), proxy bridge mode, boot channel auto-start, and safe `local-api-clients.json` inheritance (`ddesk::*`, compiled from `rul-core/daemon/wl/daemon_desktop.wl`) |
 | `rul-core/daemon/daemon_ops.rul` | `POST /v1/rpc` dispatcher (composite `daemon.*` ops + allowlisted direct ops including 13 Wave 2 ops) and in-process `POST /mcp` (`dops::*`) |
 | `rul-core/daemon/daemon_main.rul` | CLI/env parsing (`load_env_to_scr`: checks `RSALE_*` first, falls back to `RUSTSALE_*`), `--data-dir` guard + `chmod 0700`, `/proc/self/exe` sibling discovery (fallback `/opt/rsale/...`), and loopback HTTP server `127.0.0.1:<port>` (`daemon::main`) |
 
@@ -70,10 +71,15 @@ rsale-daemon \
 | — | `RSALE_RATE_LIMIT_IMAGE_PER_MIN` | `RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN` | `30` |
 | — | `RSALE_CAMPAIGN_TICK_MS` | `RUSTSALE_CAMPAIGN_TICK_MS` | `5000` |
 
-### Data Directory Safety
+### Data Directory Safety & Single-Owner Concurrency (`RS #536`)
 
 - Rejects missing, relative, `..`-containing, or legacy `com.rustsale.crm` paths (`com.rsale.crm` is allowed).
 - Creates `<data_dir>` if absent and enforces mode `0700`.
+- **Single-owner `daemon.lock` + `daemon.sock`:**
+  - Acquires an exclusive non-blocking `flock` on `<data_dir>/daemon.lock` (`O_NOFOLLOW`, `0600`). A second standalone `rsale-daemon` exits with code `75` before spawning any workers or binding HTTP.
+  - Primary daemon listens on both `127.0.0.1:<port>` (HTTP `/healthz`, `/v1/rpc`, `/mcp`) and `<data_dir>/daemon.sock` (`AF_UNIX`, `0600`, `SO_PEERCRED` peer UID == `geteuid()`).
+  - **Desktop mode (`--desktop`):** spawned by the NSH Desktop GUI (`RSale`). When primary, serves Desktop NDJSON + `<1ms` unsolicited worker event push over stdio alongside HTTP `:8787` (if the HTTP port is taken externally in `--desktop` mode, logs a warning and continues serving desktop stdio; default campaign tick is `0` unless `RSALE_CAMPAIGN_TICK_MS` is set). If a standalone `rsale-daemon` already holds `daemon.lock`, `--desktop` automatically enters **proxy bridge mode** over `daemon.sock` so GUI and `rsale-mcp`/`rsale-cli` share the exact same channel workers (`rsale-wa-worker` with `engine.lock`, `rsale-zalo-worker` with `zalo-worker.lock`, `rsale-tg-worker` with `tg-worker.lock`) without session or lock conflicts.
+- **Safe `local-api-clients.json` inheritance:** When `RSALE_LOCAL_API_CLIENTS_FILE` / `RUSTSALE_LOCAL_API_CLIENTS_FILE` is unset, `basename(<data_dir>) == "rsale"`, and `<data_dir>/local-api-clients.json` does not exist yet, `rsale-daemon` (and `/usr/bin/rsale`) atomically copies a valid regular non-symlink JSON array (`<= 256 KiB`, mode `0600`) from sibling `rustsale-v4/` (if real dir) or `com.rustsale.crm/` without modifying the source or ever overwriting an existing target.
 
 ---
 

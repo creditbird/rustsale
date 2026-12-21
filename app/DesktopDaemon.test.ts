@@ -57,7 +57,7 @@ import {
   zaloWorkerState,
   useZaloWorkerFactory,
 } from "./stores/zaloWorker";
-import { TELEGRAM_WORKER_MISSING_VI } from "./telegram/locate";
+import { TELEGRAM_WORKER_MISSING_VI, TELEGRAM_WORKER_UNAVAILABLE_VI } from "./telegram/locate";
 import type { ChildExit, ChildLike } from "./worker/client";
 import { WorkerError } from "./worker/errors";
 import { ZaloWorkerClient } from "./zalo";
@@ -433,20 +433,27 @@ test("daemon-channel-state and fatal exit sync engineState, zaloWorkerState, tel
   }
 });
 
-test("error -105 from rsale-daemon target 'tg' maps to TELEGRAM_WORKER_MISSING_VI via mapTelegramError and engineHandlers", async () => {
+test("error -105 from rsale-daemon target 'tg' distinguishes missing binary (ENOENT) vs transient unavailable via mapTelegramError and engineHandlers", async () => {
   const seenTargets: Array<{ target: string; op: string }> = [];
   useDesktopDaemonCaller(async (target, op) => {
     seenTargets.push({ target, op });
-    throw new WorkerError(-105, "tg worker binary not installed", true);
+    throw new WorkerError(-105, "rsale-tg-worker is missing (ENOENT)", true);
   });
 
   try {
-    // Direct mapTelegramError check
-    const mapped = mapTelegramError(new WorkerError(-105, "target tg unavailable", true));
-    expect(mapped instanceof CoreError).toBe(true);
-    expect((mapped as CoreError).code).toBe("unavailable");
-    expect((mapped as CoreError).message).toBe(TELEGRAM_WORKER_MISSING_VI);
-    expect((mapped as { userMessage?: unknown }).userMessage).toBe(true);
+    // Direct mapTelegramError check: missing binary text -> TELEGRAM_WORKER_MISSING_VI
+    const mappedMissing = mapTelegramError(new WorkerError(-105, "rsale-tg-worker is missing (ENOENT)", true));
+    expect(mappedMissing instanceof CoreError).toBe(true);
+    expect((mappedMissing as CoreError).code).toBe("unavailable");
+    expect((mappedMissing as CoreError).message).toBe(TELEGRAM_WORKER_MISSING_VI);
+    expect((mappedMissing as { userMessage?: unknown }).userMessage).toBe(true);
+
+    // Direct mapTelegramError check: transient channel unavailability -> TELEGRAM_WORKER_UNAVAILABLE_VI
+    const mappedUnavail = mapTelegramError(new WorkerError(-105, "channel worker unavailable", true));
+    expect(mappedUnavail instanceof CoreError).toBe(true);
+    expect((mappedUnavail as CoreError).code).toBe("unavailable");
+    expect((mappedUnavail as CoreError).message).toBe(TELEGRAM_WORKER_UNAVAILABLE_VI);
+    expect((mappedUnavail as { userMessage?: unknown }).userMessage).toBe(true);
 
     // Full path through engineHandlers -> callTelegramWorker -> callDesktopDaemon("tg", ...) -> mapTelegramError
     const handlers = engineHandlers();

@@ -16,6 +16,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import { DesktopDaemonClient, type DaemonChannelStatePayload } from "../../../app/daemon/client";
+import type { ChildExit, ChildLike } from "../../../app/worker/client";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
@@ -1062,6 +1064,170 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(r403Origin.status).toBe(403);
     } finally {
       await d.stop();
+    }
+  });
+
+  test("8. Integrated FE+BE: real app/daemon/client.ts DesktopDaemonClient <-> real rsale-daemon --desktop + concurrent HTTP", async () => {
+    const dir = join(rootTmp, "t8-fe-be");
+    mkdirSync(dir, { recursive: true });
+    const tok = "tok-fe-be-536";
+    writeFileSync(
+      join(dir, "local-api-clients.json"),
+      JSON.stringify([{ name: "fe-be-bot", sha256: sha256Hex(tok), scopes: ["inbox", "timeline", "read", "crm_write", "send"] }]),
+      { mode: 0o600 },
+    );
+
+    const bunChildSpawn = (command: string, args: string[]): ChildLike => {
+      const proc = Bun.spawn([command, ...args], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          RUSTSALE_WORKER_BIN: workerBin,
+          RUSTSALE_WA_WORKER_BIN: waBin,
+          RUSTSALE_ZALO_WORKER_BIN: zaloBin,
+        },
+      });
+      const listeners: Record<string, Array<(p: any) => void>> = { stdout: [], stderr: [], exit: [] };
+      const emit = (ev: string, p: any) => {
+        for (const fn of listeners[ev] ?? []) fn(p);
+      };
+      const pump = async (stream: ReadableStream<Uint8Array>, ev: "stdout" | "stderr") => {
+        const reader = stream.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let nl = buf.indexOf("\n");
+            while (nl >= 0) {
+              const line = buf.slice(0, nl).replace(/\r$/, "");
+              buf = buf.slice(nl + 1);
+              if (line.length > 0) emit(ev, line);
+              nl = buf.indexOf("\n");
+            }
+          }
+        } catch {
+          // ignore
+        }
+      };
+      void pump(proc.stdout as ReadableStream<Uint8Array>, "stdout");
+      void pump(proc.stderr as ReadableStream<Uint8Array>, "stderr");
+      void proc.exited.then((code) => emit("exit", { code, signal: null } satisfies ChildExit));
+      return {
+        pid: proc.pid,
+        write: (text: string) => {
+          (proc.stdin as any).write(text);
+          (proc.stdin as any).flush();
+        },
+        end: () => {
+          try {
+            (proc.stdin as any).end();
+          } catch {
+            // ignore
+          }
+        },
+        kill: () => {
+          try {
+            proc.kill("SIGTERM");
+          } catch {
+            // ignore
+          }
+        },
+        on: (ev: string, fn: any) => {
+          (listeners[ev] ??= []).push(fn);
+        },
+      } as unknown as ChildLike;
+    };
+
+    const coreEvents: Array<{ name: string; payload: unknown }> = [];
+    const channelStates: DaemonChannelStatePayload[] = [];
+    let readyResolve!: () => void;
+    const readyPromise = new Promise<void>((r) => { readyResolve = r; });
+
+    const client = new DesktopDaemonClient({
+      dataDir: dir,
+      port: 0,
+      command: daemonBin,
+      spawn: bunChildSpawn,
+      onCoreEvent: (name, payload) => coreEvents.push({ name, payload }),
+      onChannelState: (st) => channelStates.push(st),
+      onEvent: (e) => {
+        if (e.type === "ready") readyResolve();
+      },
+    });
+
+    try {
+      client.start();
+      await Promise.race([
+        readyPromise,
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("DesktopDaemonClient ready timeout")), 10_000)),
+      ]);
+      expect(client.state).toBe("running");
+
+      const info = (await client.callTarget("daemon", "daemon.info")) as any;
+      expect(info.mode).toBe("primary");
+      expect(info.httpListening).toBe(true);
+      expect(info.httpPort).toBeGreaterThan(0);
+      expect(info.channels.wa).toBe("running");
+      expect(info.channels.zalo).toBe("running");
+
+      // Wait for initial daemon-channel-state event to have been observed
+      expect(channelStates.some((s) => s.wa === "running" && s.zalo === "running" && s.httpListening === true)).toBe(true);
+
+      // Verify direct targeted channel RPCs through real DesktopDaemonClient
+      const waInfo = (await client.callTarget("wa", "engine.info")) as any;
+      expect(waInfo).toBeTruthy();
+      const zaloInfo = (await client.callTarget("zalo", "zalo.info")) as any;
+      expect(zaloInfo.name).toBe("rsale-zalo-worker");
+
+      // Seed DB & prove concurrent HTTP /healthz + /v1/rpc daemon.markRead pushes conversation-invalidated into onCoreEvent
+      const { zaloConvId } = seedConversationsDb(join(dir, "rustsale.db"));
+      const baseUrl = `http://127.0.0.1:${info.httpPort}`;
+      const hz = await fetch(`${baseUrl}/healthz`);
+      expect(hz.status).toBe(200);
+
+      const mr = await fetch(`${baseUrl}/v1/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ target: "daemon", op: "daemon.markRead", args: { id: zaloConvId } }),
+      });
+      expect(mr.status).toBe(200);
+
+      // Wait briefly for live event delivery via stdout into DesktopDaemonClient.onCoreEvent
+      const evDeadline = Date.now() + 3000;
+      while (
+        Date.now() < evDeadline &&
+        !coreEvents.some((e) => e.name === "conversation-invalidated" && (e.payload as any)?.conversationId === zaloConvId)
+      ) {
+        await Bun.sleep(25);
+      }
+      expect(
+        coreEvents.some((e) => e.name === "conversation-invalidated" && (e.payload as any)?.conversationId === zaloConvId),
+      ).toBe(true);
+
+      // Stop WA channel only via DesktopDaemonClient: Zalo + HTTP keep running, then start WA back
+      const stopRes = (await client.callTarget("daemon", "daemon.stopChannel", { channel: "wa" })) as any;
+      expect(stopRes).toEqual({ channel: "wa", state: "stopped" });
+      const zaloStill = (await client.callTarget("zalo", "zalo.info")) as any;
+      expect(zaloStill.name).toBe("rsale-zalo-worker");
+
+      const startRes = (await client.callTarget("daemon", "daemon.startChannel", { channel: "wa" })) as any;
+      expect(startRes).toEqual({ channel: "wa", state: "running" });
+      const hz2 = await fetch(`${baseUrl}/healthz`);
+      expect(hz2.status).toBe(200);
+
+      const dpid = client.pid!;
+      await client.stop();
+      expect(client.state).toBe("stopped");
+      await Bun.sleep(150);
+      expect(isPidAlive(dpid)).toBe(false);
+      expect(existsSync(join(dir, "daemon.sock"))).toBe(false);
+    } finally {
+      await client.stop().catch(() => undefined);
     }
   });
 });

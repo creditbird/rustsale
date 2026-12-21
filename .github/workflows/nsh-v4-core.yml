@@ -172,6 +172,27 @@ jobs:
             test -x "$mcp_bin"
             echo "RUSTSALE_MCP_BIN=$mcp_bin" >> "$GITHUB_ENV"
           fi
+          if [ -x scripts/v4/build-rul-zalo-worker.sh ]; then
+            zalo_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
+            test -x "$zalo_bin"
+            echo "RUSTSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
+          fi
+      - name: Run RS #536 unified desktop daemon, locks & launcher migration E2E (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test rul-core/daemon/tests/daemon_desktop_536.e2e.test.ts 2>&1 | tee "$RUNNER_TEMP/daemon-536-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/daemon-536-tests.log"; then
+            echo "::error::One or more RS #536 daemon E2E cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          bash packaging/linux/test-launcher-migration.sh 2>&1 | tee "$RUNNER_TEMP/launcher-migration.log"
+          {
+            echo "### RS #536 desktop daemon & launcher E2E"
+            echo '```'
+            tail -n 25 "$RUNNER_TEMP/daemon-536-tests.log"
+            tail -n 15 "$RUNNER_TEMP/launcher-migration.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Run rul-core/wa/tests/ (contract, protocol & daemon integration; fail on silent skip)
         run: |
           set -euo pipefail

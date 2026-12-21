@@ -47,7 +47,7 @@ ffi c_fchmod     "libc.so.6" "fchmod"     (i, i)               -> i32;
 ffi c_chmod      "libc.so.6" "chmod"      (nul, i)             -> i32;
 ffi c_umask      "libc.so.6" "umask"      (i)                  -> i32;
 ffi c_unlink     "libc.so.6" "unlink"     (nul)                -> i32;
-ffi c_rename     "libc.so.6" "rename"     (nul, nul)           -> i32;
+ffi c_link       "libc.so.6" "link"       (nul, nul)           -> i32;
 ffi c_socket     "libc.so.6" "socket"     (i, i, i)            -> i32;
 ffi c_bind       "libc.so.6" "bind"       (i, ro, i)           -> i32;
 ffi c_listen     "libc.so.6" "listen"     (i, i)               -> i32;
@@ -663,12 +663,10 @@ func try_sync_source(parent_len, is_v4, dd_len, dst_len) {
   else { p = put_cd(p, S_OLD_CRM.off, S_OLD_CRM.len); }
   buf[p] = 0;
   let dlen = p - D_PATH1;
-  if (is_v4 == 1) {
-    let rc0 = c_statx(AT_FDCWD, @buf(D_PATH1, dlen + 1), AT_NOFOLLOW, STATX_MASK, @jout(0, 256));
-    if (rc0 != 0) { return 0; }
-    let dm = jout_ld16le(28) & S_IFMT;
-    if (dm != S_IFDIR) { return 0; }
-  }
+  let rc0 = c_statx(AT_FDCWD, @buf(D_PATH1, dlen + 1), AT_NOFOLLOW, STATX_MASK, @jout(0, 256));
+  if (rc0 != 0) { return 0; }
+  let dm = jout_ld16le(28) & S_IFMT;
+  if (dm != S_IFDIR) { return 0; }
   p = put_cd(p, S_CLIENTS_SFX.off, S_CLIENTS_SFX.len);
   buf[p] = 0;
   let slen = p - D_PATH1;
@@ -734,8 +732,9 @@ func try_sync_source(parent_len, is_v4, dd_len, dst_len) {
     return 0;
   }
   c_close(tfd);
-  if (c_rename(@buf(D_PATH1, tlen + 1), @buf(D_PATH2, dst_len + 1)) != 0) {
-    c_unlink(@buf(D_PATH1, tlen + 1));
+  let lrc = c_link(@buf(D_PATH1, tlen + 1), @buf(D_PATH2, dst_len + 1));
+  c_unlink(@buf(D_PATH1, tlen + 1));
+  if (lrc != 0) {
     return 0;
   }
   return 1;
@@ -1011,7 +1010,7 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
       }
       if (dch::ensure_engine() != 1) {
         emit_channel_state_all();
-        return reply_err(reply_fd, id_len, -105, sp(M_WA_MISS.off, M_WA_MISS.len));
+        return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
       }
       emit_channel_state_all();
       return reply_channel_ok(reply_fd, id_len, 1, 1);
@@ -1025,7 +1024,7 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
       }
       if (dch::ensure_zalo_worker() != 1) {
         emit_channel_state_all();
-        return reply_err(reply_fd, id_len, -105, sp(M_ZALO_MISS.off, M_ZALO_MISS.len));
+        return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
       }
       emit_channel_state_all();
       return reply_channel_ok(reply_fd, id_len, 2, 1);
@@ -1038,7 +1037,7 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
     }
     if (dch::ensure_sidecar(7) != 1) {
       emit_channel_state_all();
-      return reply_err(reply_fd, id_len, -105, sp(M_TG_MISS.off, M_TG_MISS.len));
+      return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
     emit_channel_state_all();
     return reply_channel_ok(reply_fd, id_len, 3, 1);
@@ -1169,7 +1168,7 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     let rlen = dch::wa_call(op_len, args_len);
     if (rlen <= 0) {
       check_channel_state_changes();
-      return reply_err(reply_fd, id_len, -105, sp(M_WA_MISS.off, M_WA_MISS.len));
+      return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
     return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
   }
@@ -1179,7 +1178,7 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     let rlen = dch::zalo_call(op_len, args_len);
     if (rlen <= 0) {
       check_channel_state_changes();
-      return reply_err(reply_fd, id_len, -105, sp(M_ZALO_MISS.off, M_ZALO_MISS.len));
+      return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
     return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
   }
@@ -1189,7 +1188,7 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     let rlen = dch::sidecar_call(7, op_len, args_len);
     if (rlen <= 0) {
       check_channel_state_changes();
-      return reply_err(reply_fd, id_len, -105, sp(M_TG_MISS.off, M_TG_MISS.len));
+      return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
     return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
   }

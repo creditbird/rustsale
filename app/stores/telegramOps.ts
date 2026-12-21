@@ -76,8 +76,11 @@ export function mapTelegramError(e: unknown): unknown {
   if (!(e instanceof WorkerError)) return e;
   if (isTransientLock(e.message)) return new CoreError("unavailable", e.message);
   const prob = telegramWorkerProblem() ?? "";
-  if (e.code === -105 || isMissingTelegramWorkerText(e.message) || isMissingTelegramWorkerText(prob)) {
+  if (isMissingTelegramWorkerText(e.message) || isMissingTelegramWorkerText(prob)) {
     return userCoreError("unavailable", TELEGRAM_WORKER_MISSING_VI);
+  }
+  if (e.code === -105) {
+    return userCoreError("unavailable", TELEGRAM_WORKER_UNAVAILABLE_VI);
   }
   if (e.code === "APP_ERROR") {
     const text = e.message.trim();
