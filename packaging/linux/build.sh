@@ -6,6 +6,8 @@
 #   RUSTSALE_WORKER     path to a pre-built rsale-rul-worker binary to stage next to the runner (#188)
 #   RUSTSALE_WA_WORKER  path to a pre-built rsale-wa-worker binary to stage next to the runner (#385);
 #                       if unset and scripts/v4/build-rul-wa-worker.sh exists, stage_p3_rul_binaries builds it with rul.
+#   RUSTSALE_TG_WORKER  path to a pre-built rsale-tg-worker binary to stage next to the runner (#499);
+#                       if unset and scripts/v4/build-rul-tg-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 # Build settings (not committed, see README.md): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY from the
 # environment or an uncommitted .env at the repo root; without them the build stops (issue #88) unless
 # RUSTSALE_DEV_BUILD=1 (a demo package that cannot log in). Never set RUSTSALE_DEMO here: a release has no Demo.seed.
@@ -22,6 +24,10 @@ if [[ -n "${RUSTSALE_WORKER:-}" && ! ( -f "$RUSTSALE_WORKER" && -x "$RUSTSALE_WO
 fi
 if [[ -n "${RUSTSALE_WA_WORKER:-}" && ! ( -f "$RUSTSALE_WA_WORKER" && -x "$RUSTSALE_WA_WORKER" ) ]]; then
   echo "RUSTSALE_WA_WORKER=$RUSTSALE_WA_WORKER is not an executable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_TG_WORKER:-}" && ! ( -f "$RUSTSALE_TG_WORKER" && -x "$RUSTSALE_TG_WORKER" ) ]]; then
+  echo "RUSTSALE_TG_WORKER=$RUSTSALE_TG_WORKER is not an executable file" >&2
   exit 1
 fi
 assert_supabase_settings

@@ -115,6 +115,33 @@ jobs:
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
           echo "RUSTSALE_WA_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build & verify rsale-tg-worker (0 GUI libs, --version, ping, engine.info, exit codes)
+        run: |
+          set -euo pipefail
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-tg-worker.sh "$RUNNER_TEMP/tg-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rsale-tg-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-tg-worker links GUI libs" >&2; exit 1; fi
+          "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"tg-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "tg-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected tg-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc TG { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${TG[1]}"
+          IFS= read -r -t 10 info_reply <&"${TG[0]}"
+          echo "tg-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-tg-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          tg_in="${TG[1]}"; exec {tg_in}>&-
+          wait "$TG_PID"
+          rc_missing=0; env -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 64 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 78 ]
+          echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
         run: |
           set -euo pipefail
@@ -135,6 +162,16 @@ jobs:
             test -x "$media_bin"
             echo "RUSTSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
           fi
+          if [ -x scripts/v4/build-rul-cli.sh ]; then
+            cli_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-cli.sh "$RUNNER_TEMP/cli" | tail -n 1)"
+            test -x "$cli_bin"
+            echo "RUSTSALE_CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-mcp.sh ]; then
+            mcp_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-mcp.sh "$RUNNER_TEMP/mcp" | tail -n 1)"
+            test -x "$mcp_bin"
+            echo "RUSTSALE_MCP_BIN=$mcp_bin" >> "$GITHUB_ENV"
+          fi
       - name: Run rul-core/wa/tests/ (contract, protocol & daemon integration; fail on silent skip)
         run: |
           set -euo pipefail
@@ -150,6 +187,22 @@ jobs:
             echo "### rul-core/wa/tests"
             echo '```'
             tail -n 30 "$RUNNER_TEMP/wa-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run rul-core/tg/tests/ (login, migrate, sync/send/RSS, daemon/CLI/MCP E2E; fail on silent skip)
+        run: |
+          set -euo pipefail
+          echo "RUSTSALE_TG_WORKER_BIN=${RUSTSALE_TG_WORKER_BIN}"
+          NO_COLOR=1 bun test rul-core/tg/tests/ 2>&1 | tee "$RUNNER_TEMP/tg-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/tg-tests.log"; then
+            echo "::error::One or more rul-core/tg/tests cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          {
+            echo "### rul-core/tg/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/tg-tests.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -221,6 +274,33 @@ jobs:
           set -euo pipefail
           scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
           scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+      - name: Build & verify rsale-tg-worker (0 GUI libs, --version, ping, engine.info, exit codes)
+        run: |
+          set -euo pipefail
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-tg-worker.sh "$RUNNER_TEMP/tg-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rsale-tg-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-tg-worker links GUI libs" >&2; exit 1; fi
+          "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"tg-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "tg-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected tg-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc TG { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${TG[1]}"
+          IFS= read -r -t 10 info_reply <&"${TG[0]}"
+          echo "tg-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-tg-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          tg_in="${TG[1]}"; exec {tg_in}>&-
+          wait "$TG_PID"
+          rc_missing=0; env -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 64 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 78 ]
+          echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
         run: |
           set -euo pipefail
