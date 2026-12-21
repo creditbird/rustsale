@@ -193,6 +193,7 @@ test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent toke
   expect(formatEmoticons("/-strong/-ok/-heart")).toBe("👍👌❤️");
   expect(formatEmoticons("T_TT_T ^_^^_^ xDxD")).toBe("😭😭 😊😊 😆😆");
   expect(formatEmoticons("Ok :-): xong")).toBe("Ok 🙂: xong");
+  expect(formatEmoticons(":b:)")).toBe("😛🙂");
 
   // Extended Zalo emoticons, REACT_TBL tokens & shortcodes
   const extended: ReadonlyArray<readonly [string, string]> = [
@@ -209,13 +210,11 @@ test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent toke
     ["x-)", "😆"],
     ["X-)", "😆"],
     ["8-)", "😎"],
-    ["8)", "😎"],
     [";-d", "😁"],
     [";-D", "😁"],
     [";d", "😁"],
     [";D", "😁"],
     ["b-)", "😎"],
-    ["b)", "😎"],
     [":-x", "🤐"],
     [":x", "🤐"],
     [":-X", "🤐"],
@@ -254,7 +253,7 @@ test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent toke
     ["xD", "😆"],
     ["XD", "😆"],
     ["/-flag", "🚩"],
-    ["/-li", "⚡"],
+    ["/-li", "🧧"],
     ["/-bome", "💣"],
     ["/-showlove", "😍"],
     ["/-share", "🤝"],
@@ -301,13 +300,16 @@ test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent toke
     expect(formatEmoticons(`Tin ${token} ok`)).toBe(`Tin ${emoji} ok`);
   }
 
-  // Strict negative boundaries & protected spans must never be rewritten
+  // Strict negative boundaries, CRM Vietnamese list/clause tokens (B3), colon-follow edge cases (N1) & protected spans
   const untouched = [
     "foo:)bar",
     "a:b",
     "a:bb",
     ":bar",
     ":b:bar",
+    ":b:)x",
+    ":b::vector",
+    ":b:;foo",
     ":bb",
     "foo:):)",
     "/-stronger",
@@ -315,6 +317,12 @@ test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent toke
     "key:value",
     "std::vector",
     "18)",
+    "b)",
+    "8)",
+    "a) hàng loại 1\nb) hàng loại 2\nc) hàng loại 3",
+    "(a) kiểm tra, (b) giao hàng, (c) nghiệm thu",
+    "1) A\n7) G\n8) H\n9) I",
+    "Khoản (8) Điều 5 và mục (b)",
     "xData",
     "T_TTest",
     "https://example.com/:b:b",
@@ -326,6 +334,23 @@ test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent toke
   for (const sample of untouched) {
     expect(formatEmoticons(sample)).toBe(sample);
   }
+});
+
+test("RS #533 B1 formatEmoticons: linear O(N) on 1000-repeat valid & failing chains in QuickJS", () => {
+  const repeatedB = ":b".repeat(1000);
+  const repeatedKiss = ":-*".repeat(1000);
+  const failingSadChain = ":(".repeat(1000) + "x";
+  const failingBChain = ":b".repeat(1000) + "bar";
+
+  const t0 = Date.now();
+  expect(formatEmoticons(repeatedB)).toBe("😛".repeat(1000));
+  expect(formatEmoticons(repeatedKiss)).toBe("😘".repeat(1000));
+  expect(formatEmoticons(failingSadChain)).toBe(failingSadChain);
+  expect(formatEmoticons(failingBChain)).toBe(failingBChain);
+  const elapsedMs = Date.now() - t0;
+
+  // Previously O(N^2) exceeded QuickJS's 2000ms budget on `:b`.repeat(1000) alone.
+  expect(elapsedMs).toBeLessThan(800);
 });
 
 // =============================================================================
@@ -1080,4 +1105,134 @@ test("RS #533 EmojiStickerPopover (headless NSH): never sends empty query, categ
 
   // Never sent an empty query across the entire session
   expect(searchQueries.every((q) => q.trim().length > 0)).toBe(true);
+});
+
+test("RS #533 B2 & N2 EmojiStickerPopover (headless NSH): exact 1 RPC per chip, 250ms debounce, MAX_HYDRATE_BATCH <= 12, cancel on close/tab, and all-detail-fail error+retry", async () => {
+  clearStickerDetailCacheForTests();
+  const searchQueries: string[] = [];
+  const detailCalls: number[] = [];
+  let failAllDetails = false;
+
+  const zaloInbox: InboxItem = {
+    key: "lead:534",
+    kind: "customer",
+    leadId: 534,
+    conversationId: 7534,
+    identityId: 534,
+    title: "Khách Zalo B2/N2 534",
+    avatarUrl: null,
+    lastMessagePreview: "Test sticker RPC count",
+    lastMessageAt: "2026-12-21T11:00:00Z",
+    unreadCount: 0,
+    channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+    replyTargets: [{ conversationId: 7534, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+  };
+
+  const { app } = await openConversation({
+    "Conversations.inboxPage": () => ({ items: [zaloInbox], total: 1, nextCursor: null }),
+    "ConversationActions.contactTimeline": () => ({ items: [], total: 0, nextCursor: null }),
+    "ConversationActions.pinnedMessages": () => [],
+    "ConversationNetwork.searchStickers": (_convId: unknown, query: unknown) => {
+      const q = String(query ?? "");
+      searchQueries.push(q);
+      if (q === "batch24") {
+        return Array.from({ length: 24 }, (_, i) => ({
+          stickerId: 9100 + i,
+          cateId: 90,
+          stickerType: 1,
+          url: "",
+        }));
+      }
+      if (q === "ok") {
+        return [
+          { stickerId: 9201, cateId: 91, stickerType: 1, url: "" },
+          { stickerId: 9202, cateId: 91, stickerType: 1, url: "" },
+        ];
+      }
+      if (q === "haha") {
+        return [{ stickerId: 9301, cateId: 92, stickerType: 1, url: TINY_PNG }];
+      }
+      if (q === "cảm ơn") {
+        return [{ stickerId: 9401, cateId: 93, stickerType: 1, url: TINY_PNG_2 }];
+      }
+      return [{ stickerId: 9001, cateId: 89, stickerType: 1, url: TINY_PNG }];
+    },
+    "ConversationNetwork.stickerDetail": (_convId: unknown, stickerId: unknown) => {
+      const sid = Number(stickerId);
+      detailCalls.push(sid);
+      if (failAllDetails) {
+        throw new CoreError("unavailable", "ERR_ACCOUNT_DISCONNECTED");
+      }
+      return { stickerId: sid, cateId: 90, stickerType: 1, stickerWebpUrl: TINY_PNG, url: "" };
+    },
+  });
+
+  await app.waitFor("id:inbox-lead:534", { timeout: 8000 });
+  await app.press("id:inbox-lead:534");
+  await app.waitFor("id:composer-emoji-btn", { timeout: 8000 });
+
+  // 1. Open popover -> switch to Sticker tab -> EXACTLY 1 searchStickers ("hello")
+  await app.press("id:composer-emoji-btn");
+  await app.waitFor("id:emoji-sticker-popover", { timeout: 4000 });
+  await app.press("id:picker-tab-sticker");
+  await app.waitFor("id:sticker-item-9001", { timeout: 4000 });
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD]);
+
+  // 2. Click chip "Cảm ơn" -> EXACTLY 1 RPC (no duplicate from effect())
+  await app.press("id:sticker-cat-thanks");
+  await app.waitFor("id:sticker-item-9401", { timeout: 4000 });
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn"]);
+
+  // 3. Type "hello" rapidly (within 250ms debounce) then click chip "Vui" ->
+  //    debounce timer cancelled, batch() prevents stale query, EXACTLY 1 RPC ("haha")
+  await app.type("id:sticker-search-input", "hello");
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn"]);
+  await app.press("id:sticker-cat-happy");
+  await app.waitFor("id:sticker-item-9301", { timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 320));
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha"]);
+
+  // 4. Type "batch24" -> 0 RPCs before debounce, EXACTLY 1 RPC after 250ms,
+  //    and stickerDetail capped at MAX_HYDRATE_BATCH = 12 (never 24!)
+  const detailBeforeBatch = detailCalls.length;
+  await app.type("id:sticker-search-input", "batch24");
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha"]);
+  await app.waitFor("id:sticker-item-9100", { timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 100));
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha", "batch24"]);
+  expect(detailCalls.length - detailBeforeBatch).toBe(12);
+
+  // 5. N2: When all stickerDetail calls fail (candidates > 0, resolved === 0),
+  //    show friendly error + Retry button instead of empty state, and recover on Retry.
+  failAllDetails = true;
+  await app.press("id:sticker-cat-ok");
+  await app.waitFor("id:sticker-error", { timeout: 4000 });
+  await app.waitFor("id:sticker-retry-btn", { timeout: 4000 });
+  expect(app.shows("id:sticker-empty")).toBe(false);
+  expect(has(app, "ERR_ACCOUNT_DISCONNECTED")).toBe(false);
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha", "batch24", "ok"]);
+
+  failAllDetails = false;
+  await app.press("id:sticker-retry-btn");
+  await app.waitFor("id:sticker-item-9201", { timeout: 4000 });
+  await app.waitFor("id:sticker-item-9202", { timeout: 4000 });
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha", "batch24", "ok", "ok"]);
+
+  // 6. Type "cancelme" then switch to Emoji tab before 250ms debounce -> timer cancelled, 0 RPC
+  const countBeforeTabSwitch = searchQueries.length;
+  await app.type("id:sticker-search-input", "cancelme");
+  await app.press("id:picker-tab-emoji");
+  await new Promise((r) => setTimeout(r, 320));
+  expect(searchQueries.length).toBe(countBeforeTabSwitch);
+
+  // 7. Re-open Sticker tab (re-runs for "cancelme" once), then type "closeme" and close popover -> timer cancelled
+  await app.press("id:picker-tab-sticker");
+  await app.waitFor("id:sticker-item-9001", { timeout: 4000 });
+  expect(searchQueries.at(-1)).toBe("cancelme");
+  const countBeforeClose = searchQueries.length;
+  await app.type("id:sticker-search-input", "closeme");
+  await app.press("id:emoji-picker-close");
+  await app.waitFor("id:emoji-sticker-popover", { state: "gone", timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 320));
+  expect(searchQueries.length).toBe(countBeforeClose);
 });

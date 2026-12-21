@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { batch, cleanup, effect, Image, reduceMotion, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { failure } from "../../stores/core";
 import { ConversationNetwork } from "../../stores/coreBridge";
@@ -144,7 +144,7 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
 
   const resolveEffectiveQuery = (rawQuery: string): string => {
     const trimmed = rawQuery.trim();
-    return trimmed.length > 0 ? trimmed : activeCategoryKeyword();
+    return trimmed.length > 0 ? trimmed : untracked(activeCategoryKeyword);
   };
 
   const hydrateMissingUrls = async (
@@ -182,6 +182,7 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
 
     const hydrated: Array<ZaloStickerRef | null> = new Array(pending.length).fill(null);
     let nextIdx = 0;
+    let firstErr: unknown = null;
 
     const worker = async () => {
       while (nextIdx < pending.length) {
@@ -199,7 +200,8 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
           const stickerType = positiveInt(d.stickerType ?? d.type) || item.stickerType || 1;
           setCachedStickerDetail(item.stickerId, { url, cateId, stickerType });
           hydrated[idx] = { stickerId: item.stickerId, cateId, stickerType, url };
-        } catch {
+        } catch (err) {
+          if (firstErr === null) firstErr = err;
           // Individual sticker detail failure shouldn't break the rest of the batch.
         }
       }
@@ -212,12 +214,15 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
     for (const item of hydrated) {
       if (item !== null) resolved.push(item);
     }
+    if (candidates.length > 0 && resolved.length === 0 && firstErr !== null) {
+      throw firstErr;
+    }
     return resolved;
   };
 
   const runStickerSearch = async (rawQuery: string) => {
-    const convId = props.conversationId();
-    if (!convId || !isZalo()) {
+    const convId = untracked(props.conversationId);
+    if (!convId || !untracked(isZalo)) {
       stickers.set([]);
       return;
     }
@@ -255,9 +260,26 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
     const open = props.open();
     const tab = activeTab();
     const convId = props.conversationId();
-    if (open && tab === "sticker" && convId && isZalo()) {
-      void runStickerSearch(stickerQuery());
+    const zalo = isZalo();
+    if (!open || tab !== "sticker" || !convId || !zalo) {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      searchSeq += 1;
+      stickerLoading.set(false);
+      if (!convId || !zalo) {
+        stickers.set([]);
+        stickerError.set(null);
+      }
+      return;
     }
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const q = untracked(stickerQuery);
+    void untracked(() => runStickerSearch(q));
   });
 
   const handleStickerQuery = (val: string) => {
@@ -265,6 +287,7 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
+      if (!untracked(props.open) || untracked(activeTab) !== "sticker") return;
       void runStickerSearch(val);
     }, 250);
   };
@@ -274,13 +297,19 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
       clearTimeout(timer);
       timer = null;
     }
-    stickerCategoryId.set(cat.id);
-    stickerQuery.set("");
+    batch(() => {
+      stickerCategoryId.set(cat.id);
+      stickerQuery.set("");
+    });
     void runStickerSearch(cat.keyword);
   };
 
   cleanup(() => {
-    if (timer !== null) clearTimeout(timer);
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    searchSeq += 1;
   });
 
   const renderPanel = (anchored: boolean) => (
@@ -402,7 +431,11 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
                   icon="refresh-cw"
                   label="Thử lại"
                   onPress={() => {
-                    void runStickerSearch(stickerQuery());
+                    if (timer !== null) {
+                      clearTimeout(timer);
+                      timer = null;
+                    }
+                    void runStickerSearch(untracked(stickerQuery));
                   }}
                 />
               </View>

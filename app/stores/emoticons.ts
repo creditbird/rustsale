@@ -20,7 +20,7 @@ const RAW_TOKEN_TABLE: ReadonlyArray<readonly [string, string]> = [
   ["/-ok", "👌"],
   ["/-v", "✌️"],
   ["/-flag", "🚩"],
-  ["/-li", "⚡"],
+  ["/-li", "🧧"],
   ["/-bome", "💣"],
   ["/-showlove", "😍"],
   ["/-share", "🤝"],
@@ -154,9 +154,7 @@ const RAW_TOKEN_TABLE: ReadonlyArray<readonly [string, string]> = [
   [":o", "😮"],
   [":*", "😘"],
   [";*", "😘"],
-  ["8)", "😎"],
   ["B)", "😎"],
-  ["b)", "😎"],
   [":x", "🤐"],
   [":X", "🤐"],
   [":$", "😳"],
@@ -224,7 +222,7 @@ const PROTECTED_SPAN_REGEX = new RegExp(
 
 const LEFT_BOUNDARY_RE = /[\s([{"']/;
 const RIGHT_PUNCT_BOUNDARY_RE = /[\s.,!?;)\]}"']/;
-const COLON_FOLLOW_BOUNDARY_RE = /[\s.,!?;:)\]}"']/;
+const COLON_FOLLOW_BOUNDARY_RE = /[\s.,!?\]}"']/;
 
 function isLeftBoundary(ch: string | undefined): boolean {
   return ch === undefined || LEFT_BOUNDARY_RE.test(ch);
@@ -234,7 +232,7 @@ function isStrictRightBoundary(segment: string, pos: number, nextChar: string | 
   const ch = pos < segment.length ? segment[pos] : nextChar;
   if (ch === undefined || RIGHT_PUNCT_BOUNDARY_RE.test(ch)) return true;
   // A trailing `:` is a punctuation right boundary when followed by whitespace/punctuation/end (e.g. `Ok :): done`),
-  // while `:b:bar` falls through to adjacent-token lookahead so non-emoticon suffixes stay intact.
+  // while `:b:bar`, `:b:)x`, `:b::vector`, `:b:;foo` fall through to adjacent-token lookahead so non-emoticon suffixes stay intact.
   if (ch === ":") {
     const afterColon =
       pos + 1 < segment.length ? segment[pos + 1] : pos + 1 === segment.length ? nextChar : undefined;
@@ -244,19 +242,67 @@ function isStrictRightBoundary(segment: string, pos: number, nextChar: string | 
 }
 
 /**
- * Allows either a genuine right boundary immediately at `endPos`, OR a contiguous chain of valid emoticons
- * starting right at `endPos` and ending at a genuine right boundary (e.g. `:b:b`, `:-*:-*`, `/-strong/-ok`).
+ * Finds the end offset of a valid contiguous emoticon chain starting at `endPos` that ends at a genuine
+ * right boundary (e.g. `:b:b`, `:-*:-*`, `/-strong/-ok`), or returns `-1` if no such chain exists.
+ *
+ * Lazily memoizes per-offset reachability (`1` = valid, `2` = dead-end) so both valid and failing
+ * long chains (e.g. `":b".repeat(1000)` and `":(".repeat(1000) + "x"`) remain strictly O(N).
  */
-function canEndAt(segment: string, endPos: number, nextChar: string | undefined): boolean {
+function findChainEnd(
+  segment: string,
+  endPos: number,
+  nextChar: string | undefined,
+  chainMemo: Uint8Array | null,
+): { chainEnd: number; chainMemo: Uint8Array | null } {
+  if (isStrictRightBoundary(segment, endPos, nextChar)) {
+    return { chainEnd: endPos, chainMemo };
+  }
+
+  let memo = chainMemo;
   let pos = endPos;
-  while (pos < segment.length) {
-    if (isStrictRightBoundary(segment, pos, nextChar)) return true;
+  let resolvedEnd = -1;
+  const trail: number[] = [];
+
+  while (true) {
+    if (isStrictRightBoundary(segment, pos, nextChar)) {
+      resolvedEnd = pos;
+      break;
+    }
+    if (memo !== null) {
+      const state = memo[pos];
+      if (state === 1) {
+        resolvedEnd = pos;
+        break;
+      }
+      if (state === 2) {
+        resolvedEnd = -1;
+        break;
+      }
+    }
+    if (pos >= segment.length) {
+      resolvedEnd = -1;
+      break;
+    }
     STICKY_TOKEN_REGEX.lastIndex = pos;
     const next = STICKY_TOKEN_REGEX.exec(segment);
-    if (next === null) return false;
+    if (next === null) {
+      resolvedEnd = -1;
+      break;
+    }
+    if (memo === null) memo = new Uint8Array(segment.length + 1);
+    trail.push(pos);
     pos += next[0].length;
   }
-  return isStrictRightBoundary(segment, pos, nextChar);
+
+  if (memo !== null) {
+    const mark = resolvedEnd >= 0 ? 1 : 2;
+    for (let i = 0; i < trail.length; i++) {
+      memo[trail[i]!] = mark;
+    }
+    if (pos <= segment.length) memo[pos] = mark;
+  }
+
+  return { chainEnd: resolvedEnd, chainMemo: memo };
 }
 
 function replaceEmoticonsInSegment(segment: string, prevChar: string | undefined, nextChar: string | undefined): string {
@@ -265,6 +311,8 @@ function replaceEmoticonsInSegment(segment: string, prevChar: string | undefined
   let out = "";
   let cursor = 0;
   let lastMatchEnd = -1;
+  let validChainEnd = -1;
+  let chainMemo: Uint8Array | null = null;
   let match: RegExpExecArray | null;
 
   while ((match = TOKEN_REGEX.exec(segment)) !== null) {
@@ -272,9 +320,24 @@ function replaceEmoticonsInSegment(segment: string, prevChar: string | undefined
     const start = match.index;
     const end = start + token.length;
     const before = start > 0 ? segment[start - 1] : prevChar;
-    const leftOk = (start === lastMatchEnd && lastMatchEnd > 0) || isLeftBoundary(before);
+    const contiguous = start === lastMatchEnd && lastMatchEnd > 0;
+    const leftOk = contiguous || isLeftBoundary(before);
 
-    if (leftOk && canEndAt(segment, end, nextChar)) {
+    let rightOk = false;
+    if (leftOk) {
+      if (contiguous && end <= validChainEnd) {
+        rightOk = true;
+      } else {
+        const res = findChainEnd(segment, end, nextChar, chainMemo);
+        chainMemo = res.chainMemo;
+        if (res.chainEnd >= 0) {
+          rightOk = true;
+          validChainEnd = res.chainEnd;
+        }
+      }
+    }
+
+    if (rightOk) {
       const emoji = TOKEN_MAP.get(token);
       if (emoji !== undefined) {
         out += segment.slice(cursor, start) + emoji;
