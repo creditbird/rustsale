@@ -1306,7 +1306,7 @@ export function ConversationScreen() {
     galleryMediaCache.ensure(attId, att?.localPath ?? null, att?.mimeType ?? null);
   };
 
-  /** RS #526: closes the video viewer and drops any in-flight fetch (its late answer is ignored). */
+  /** RS #526: closes the video viewer and drops any in-flight download; a late answer is ignored. */
   function closeVideoViewer() {
     videoViewToken += 1;
     videoViewOpen.set(false);
