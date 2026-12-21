@@ -52,7 +52,7 @@ rsale_migrate_data_dir() {
 
 # True when something still uses the old data directory (a running pre-rename RSale, its daemon or a worker).
 rsale_old_in_use() {
-  for lock in "$1/engine.lock" "$1/rustsale.instance.lock"; do
+  for lock in "$1/engine.lock" "$1/zalo-worker.lock" "$1/tg-worker.lock" "$1/daemon.lock" "$1/rustsale.instance.lock"; do
     [ -e "$lock" ] || continue
     if command -v flock >/dev/null 2>&1; then
       flock -n "$lock" true 2>/dev/null || return 0
@@ -66,5 +66,48 @@ rsale_old_in_use() {
   return 1
 }
 
+# RS #536: safely sync local-api-clients.json into ~/.local/share/rsale if missing.
+# Sources checked in order: rustsale-v4 (only if non-symlink dir), then com.rustsale.crm.
+# Never overwrites an existing target (even []), rejects symlinks / >256 KiB / non-array JSON, writes atomically 0600.
+rsale_sync_local_api_clients() {
+  base="${HOME:-}/.local/share"
+  [ -n "${HOME:-}" ] && [ -d "$base" ] || return 0
+  new="$base/rsale"
+  dst="$new/local-api-clients.json"
+  log="$base/rsale-migration.log"
+  say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" "$*" >>"$log" 2>/dev/null || :; }
+
+  [ ! -e "$dst" ] && [ ! -L "$dst" ] || return 0
+
+  for dir_name in rustsale-v4 com.rustsale.crm; do
+    cand_dir="$base/$dir_name"
+    [ -d "$cand_dir" ] && [ ! -L "$cand_dir" ] || continue
+    src="$cand_dir/local-api-clients.json"
+    [ -f "$src" ] && [ ! -L "$src" ] || continue
+    sz="$(wc -c < "$src" 2>/dev/null | tr -d '[:space:]')"
+    case "$sz" in ''|*[!0-9]*) continue ;; esac
+    [ "$sz" -ge 1 ] && [ "$sz" -le 262144 ] || continue
+    first="$(tr -d ' \t\r\n' < "$src" 2>/dev/null | dd bs=1 count=1 2>/dev/null)"
+    [ "$first" = "[" ] || continue
+
+    if [ ! -d "$new" ]; then
+      (umask 077; mkdir -p "$new") 2>/dev/null || return 0
+    fi
+    tmp="$new/.local-api-clients.tmp.$$"
+    if (
+      umask 077
+      set -C
+      cat < "$src" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$dst"
+    ) 2>/dev/null; then
+      say "synced local-api-clients.json from $cand_dir -> $dst"
+      return 0
+    else
+      rm -f "$tmp" 2>/dev/null || :
+    fi
+  done
+  return 0
+}
+
 rsale_migrate_data_dir 2>/dev/null || :
+rsale_sync_local_api_clients 2>/dev/null || :
 exec @RUNNER@ "$@"
