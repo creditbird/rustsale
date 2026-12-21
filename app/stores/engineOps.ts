@@ -11,7 +11,8 @@
  */
 import { WorkerError } from "../worker/errors";
 import { onLocalEvent } from "./coreEvents";
-import { engineClient, engineState, startEngine } from "./engine";
+import { callDesktopDaemon } from "./daemon";
+import { engineClient, engineState, hasEngineFactoryOverride, startEngine } from "./engine";
 
 /** One op call; `timeoutMs` overrides the client's 30 s (a country download takes minutes). */
 export type EngineCall = (op: string, args?: Record<string, unknown>, o?: { timeoutMs?: number }) => Promise<unknown>;
@@ -53,11 +54,14 @@ async function readyClient(): Promise<ReturnType<typeof engineClient>> {
   }
 }
 
-/** Runs one engine op. Rejects with `WorkerError` (`code` is the engine's number or a client failure name). */
+/** Runs one engine op (`wa` target on `rsale-daemon --desktop`, or test override when installed). Rejects with `WorkerError`. */
 export async function callEngine(op: string, args?: Record<string, unknown>, o: { timeoutMs?: number } = {}): Promise<unknown> {
   if (caller !== null) return caller(op, args, o);
-  const c = await readyClient();
-  return c.call(op, args, o);
+  if (hasEngineFactoryOverride()) {
+    const c = await readyClient();
+    return c.call(op, args, o);
+  }
+  return callDesktopDaemon("wa", op, args, o);
 }
 
 /** Listens to the engine's unsolicited events (`license-changed`, `catalog-progress`, ...). Returns the unsubscribe. */
