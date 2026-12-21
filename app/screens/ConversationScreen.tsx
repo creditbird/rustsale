@@ -17,7 +17,9 @@ import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, z
 import { openAttachmentFile, openAttachmentFolder, realDeps, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import {
   createMediaLoadController,
+  attachmentVideoFile,
   createThumbnailController,
+  realMediaDeps,
   type ThumbnailImage,
   dataUrlToBlobUrl,
   MAX_GALLERY_RESOLVED_MEDIA,
@@ -97,6 +99,8 @@ import { ConversationInfoDrawer } from "../components/conversation/ConversationI
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
+import { VideoViewerModal, type VideoViewerItem, type VideoViewerStatus } from "../components/conversation/VideoViewerModal";
+import { isEncryptedRemoteVideo, videoMetaOf, WHATSAPP_VIDEO_BLOCKED_MESSAGE } from "../stores/videoAttachment";
 import { ChatWallpaper } from "../components/conversation/ChatWallpaper";
 import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
 import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
@@ -266,6 +270,17 @@ export function ConversationScreen() {
   const galleryOpen = signal(false);
   const galleryFallback = signal<GalleryImageItem | null>(null);
   const galleryIndex = signal(0);
+
+  // RS #526: the in-app video viewer (all channels). The screen fetches the file (media worker, never through JS) and hands
+  // the viewer a validated `file://`; the viewer only plays it.
+  const videoViewOpen = signal(false);
+  const videoViewItem = signal<VideoViewerItem | null>(null);
+  const videoViewStatus = signal<VideoViewerStatus>("loading");
+  const videoViewSrc = signal("");
+  const videoViewError = signal("");
+  let videoViewAtt: ConversationAttachment | null = null;
+  let videoViewLocalPath: string | null = null;
+  let videoViewToken = 0;
 
   // Message & thread action modals
   const forwardTargetMsg = signal<Message | null>(null);
@@ -990,6 +1005,7 @@ export function ConversationScreen() {
       jumpEpoch += 1;
       galleryOpen.set(false);
       galleryFallback.set(null);
+      closeVideoViewer();
       memberProfile.set(null);
       fbSelectedTag.set(null);
       const initialTarget = resolveComposerTargetForActiveChannels(c.replyTargets, null, nextChannels);
@@ -1288,6 +1304,67 @@ export function ConversationScreen() {
     }
     const att = findAttachmentById(attId);
     galleryMediaCache.ensure(attId, att?.localPath ?? null, att?.mimeType ?? null);
+  };
+
+  /** RS #526: closes the video viewer and drops any in-flight download; a late answer is ignored. */
+  function closeVideoViewer() {
+    videoViewToken += 1;
+    videoViewOpen.set(false);
+    videoViewItem.set(null);
+    videoViewSrc.set("");
+    videoViewError.set("");
+    videoViewAtt = null;
+    videoViewLocalPath = null;
+  }
+
+  /** Fetches the video into the spool (media worker, SSRF-guarded) and hands the viewer its validated `file://`. */
+  const loadVideoFile = async (att: ConversationAttachment) => {
+    const token = (videoViewToken += 1);
+    videoViewStatus.set("loading");
+    videoViewSrc.set("");
+    videoViewError.set("");
+    try {
+      const file = await attachmentVideoFile(att.id, await coreDataDir(), realMediaDeps(), att.localPath ?? null);
+      if (token !== videoViewToken) return;
+      videoViewLocalPath = file.localPath;
+      videoViewSrc.set(file.fileUrl);
+      videoViewStatus.set("ready");
+    } catch (e) {
+      if (token !== videoViewToken) return;
+      const code = (e as { code?: unknown } | null)?.code;
+      videoViewError.set(
+        code === "not_found"
+          ? "Video này chưa có bản tải về để phát. Có thể tệp đã hết hạn trên máy chủ của kênh."
+          : "Không tải được video. Kiểm tra kết nối mạng rồi bấm Thử lại.",
+      );
+      videoViewStatus.set("error");
+    }
+  };
+
+  const openVideo = (messageId: number, att: ConversationAttachment) => {
+    closeAllPopovers();
+    const msg = messages().find((m) => m.id === messageId);
+    const meta = videoMetaOf(att, msg?.content ?? null);
+    const poster = safeMediaUrl(att.thumbnailUrl);
+    const blocked = isEncryptedRemoteVideo(att);
+    videoViewAtt = att;
+    videoViewLocalPath = att.localPath ?? null;
+    videoViewItem.set({
+      attachmentId: att.id,
+      fileName: att.fileName || "Video",
+      timestamp: msg?.occurredAt ?? null,
+      posterUrl: poster !== null && poster !== (att.remoteUrl ?? "").trim() ? poster : null,
+      durationSeconds: meta.durationSeconds,
+      sizeBytes: meta.sizeBytes,
+      blockedReason: blocked ? WHATSAPP_VIDEO_BLOCKED_MESSAGE : null,
+    });
+    videoViewOpen.set(true);
+    if (blocked) {
+      videoViewToken += 1;
+      videoViewStatus.set("error");
+      return;
+    }
+    void loadVideoFile(att);
   };
 
   const retryAttachmentMedia = (att: ConversationAttachment) => {
@@ -2514,6 +2591,7 @@ export function ConversationScreen() {
                           ensureAttachmentThumb={ensureAttachmentThumb}
                           onRetryAttachmentMedia={retryAttachmentMedia}
                           onOpenGallery={openGallery}
+                          onOpenVideo={openVideo}
                           onOpenAttachmentFile={(att) => {
                             closeAllPopovers();
                             void openAttachmentFileById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
@@ -2760,6 +2838,19 @@ export function ConversationScreen() {
         onOpenImageFile={(img) => { void openAttachmentFileById({ attachmentId: img.attachmentId, localPath: img.localPath, fileName: img.fileName }); }}
         onEnsureMedia={ensureGalleryMediaById}
         onEnsureThumb={ensureAttachmentThumb}
+      />
+      <VideoViewerModal
+        open={videoViewOpen}
+        item={videoViewItem}
+        status={videoViewStatus}
+        src={videoViewSrc}
+        errorMessage={videoViewError}
+        onClose={closeVideoViewer}
+        onRetry={() => {
+          if (videoViewAtt !== null) void loadVideoFile(videoViewAtt);
+        }}
+        onSave={(v) => saveAttachmentById({ attachmentId: v.attachmentId, localPath: videoViewLocalPath, fileName: v.fileName })}
+        onOpenExternal={(v) => openAttachmentFileById({ attachmentId: v.attachmentId, localPath: videoViewLocalPath, fileName: v.fileName, mimeType: videoViewAtt?.mimeType ?? "video/mp4" })}
       />
       <GroupMemberProfileModal
         open={() => memberProfile() !== null}

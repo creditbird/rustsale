@@ -66,6 +66,10 @@ import zoomOut from "./icons/zoom-out.svg";
 import bell from "./icons/bell.svg";
 import bellOff from "./icons/bell-off.svg";
 import video from "./icons/video.svg";
+import play from "./icons/play.svg";
+import pause from "./icons/pause.svg";
+import volume2 from "./icons/volume-2.svg";
+import volumeX from "./icons/volume-x.svg";
 import phoneMissed from "./icons/phone-missed.svg";
 import pinOff from "./icons/pin-off.svg";
 import squareCheck from "./icons/square-check.svg";
@@ -147,6 +151,10 @@ const ICONS = {
   "bell": bell,
   "bell-off": bellOff,
   "video": video,
+  "play": play,
+  "pause": pause,
+  "volume-2": volume2,
+  "volume-x": volumeX,
   "phone-missed": phoneMissed,
   "pin-off": pinOff,
   "square-check": squareCheck,

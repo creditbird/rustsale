@@ -46,7 +46,9 @@ import {
   type ExtractedLinkCard,
   type InlineMessageToken,
 } from "../../stores/linkParser";
+import { isVideoAttachment } from "../../stores/videoAttachment";
 import { ChannelBadge } from "./ChannelBadge";
+import { VideoBubble } from "./VideoBubble";
 import { AvatarCircle, SenderAvatar } from "./ConversationAvatar";
 import type { GroupMemberProfileTarget } from "./GroupMemberProfileModal";
 
@@ -69,6 +71,8 @@ export interface MessageBubbleProps {
   onRetryAttachmentMedia: (att: ConversationAttachment) => void;
   onOpenGallery: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
   onOpenAttachmentFile: (att: ConversationAttachment) => void;
+  /** RS #526: opens the in-app video viewer for a video attachment (all channels). Without it a video falls back to the file card. */
+  onOpenVideo?: (messageId: number, att: ConversationAttachment) => void;
   onSaveAttachment: (att: ConversationAttachment) => void;
   /** RS #438: "Mở thư mục chứa tệp" of a file card (saves to exports/ without a duplicate, then opens that folder). */
   onOpenAttachmentFolder?: (att: ConversationAttachment) => void;
@@ -669,14 +673,29 @@ export function MessageBubble(props: MessageBubbleProps) {
     if (props.collageImages) return props.collageImages();
     return messageImageAttachments(r()).map((att) => ({ messageId: r().id, att, occurredAt: r().occurredAt }));
   };
+  // RS #526: a video is a preview + play button + viewer (never a file card) as soon as the screen can open the viewer.
+  const videoAtts = () =>
+    recalled() || sticker() || props.onOpenVideo === undefined
+      ? []
+      : (r().attachments ?? []).filter((a) => isVideoAttachment(a) && !isTextOrLinkAttachment(a));
   const fileAtts = () =>
     recalled() || sticker()
       ? []
       : (r().attachments ?? []).filter(
-          (a) => !isImageAttachment(a) && !isStickerAttachment(a) && !isTextOrLinkAttachment(a) && !isLinkShadowAttachment(a, linkCard()),
+          (a) =>
+            !isImageAttachment(a) &&
+            !isStickerAttachment(a) &&
+            !isTextOrLinkAttachment(a) &&
+            !isLinkShadowAttachment(a, linkCard()) &&
+            !(props.onOpenVideo !== undefined && isVideoAttachment(a)),
         );
   const hasRenderedMedia = () =>
-    sticker() || imageEntries().length > 0 || fileAtts().length > 0 || callInfo() !== null || linkCard() !== null;
+    sticker() ||
+    imageEntries().length > 0 ||
+    videoAtts().length > 0 ||
+    fileAtts().length > 0 ||
+    callInfo() !== null ||
+    linkCard() !== null;
   const trimmedText = () => r().textContent?.trim() ?? "";
 
   const parsedBody = (): { tokens: InlineMessageToken[]; hasMention: boolean; hasLink: boolean } => {
@@ -926,6 +945,22 @@ export function MessageBubble(props: MessageBubbleProps) {
             onRetry={props.onRetryAttachmentMedia}
             onOpen={props.onOpenGallery}
           />
+        </If>
+
+        {/* RS #526: video previews (thumbnail, play button, duration, size) */}
+        <If when={videoAtts().length > 0}>
+          <View class="gap-1.5">
+            <Each of={videoAtts()} key={(a) => String(a.id)}>
+              {(att) => (
+                <VideoBubble
+                  att={att}
+                  content={() => r().content}
+                  out={out}
+                  onOpen={(a) => props.onOpenVideo?.(r().id, a)}
+                />
+              )}
+            </Each>
+          </View>
         </If>
 
         {/* File cards */}
