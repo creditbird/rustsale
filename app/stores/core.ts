@@ -1,11 +1,24 @@
 import process from "process";
 import { ConversationNetwork, Conversations } from "./coreBridge";
 import { CoreError } from "./coreError";
-import { startEngine, stopEngine } from "./engine";
+import {
+  hasDesktopDaemonCallerOverride,
+  hasDesktopDaemonFactoryOverride,
+  isDesktopDaemonManaged,
+  setDesktopDaemonDataDir,
+  startDesktopDaemon,
+  stopDesktopDaemon,
+} from "./daemon";
+import { hasEngineFactoryOverride, startEngine, stopEngine } from "./engine";
 import { setRulSidecarDataDir, stopAllRulSidecars } from "./rulSidecars";
-import { setTelegramWorkerDataDir, startTelegramWorker, stopTelegramWorker } from "./telegramWorker";
+import {
+  hasTelegramWorkerFactoryOverride,
+  setTelegramWorkerDataDir,
+  startTelegramWorker,
+  stopTelegramWorker,
+} from "./telegramWorker";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
-import { startZaloWorker, stopZaloWorker } from "./zaloWorker";
+import { hasZaloWorkerFactoryOverride, startZaloWorker, stopZaloWorker } from "./zaloWorker";
 
 /** A cursor page as the core returns it. */
 export interface Page<T, C = string> {
@@ -29,6 +42,8 @@ export interface CoreRuntimeDeps {
   readProcessDataDir?: () => string | undefined;
   connectWorker?: () => Promise<unknown>;
   disconnectWorker?: () => Promise<void>;
+  startDaemon?: (opts?: { dataDir?: string }) => void;
+  stopDaemon?: () => Promise<void>;
   startEngine?: (opts?: { dataDir?: string }) => void;
   stopEngine?: () => Promise<void>;
   startZaloWorker?: (opts?: { dataDir?: string }) => void;
@@ -51,6 +66,7 @@ export function configureCoreRuntime(deps: CoreRuntimeDeps | null): void {
   runtimeDeps = deps ?? {};
   started = null;
   customDataDir = null;
+  setDesktopDaemonDataDir(null);
   setRulSidecarDataDir(null);
   setTelegramWorkerDataDir(null);
 }
@@ -131,18 +147,34 @@ async function hasEnabledTelegramAccountFromWorker(): Promise<boolean> {
 }
 
 /**
- * Starts the v4 runtime once (`WorkerPool`, `rsale-zalo-worker`, conditional `EngineClient` when at least
- * one WhatsApp account is enabled, and conditional best-effort `rsale-tg-worker` when at least one Telegram
- * account is enabled) against the active data directory (`switchDataDir` override or `process.dataDir`),
- * without calling `Host.start`. Pure-Rul sidecars (`license`, `util`, `scraper`, `media`) stay lazy-started on
- * first op (#392). A failed start can be retried.
+ * Starts the v4 runtime once (`WorkerPool` + unified single-owner `rsale-daemon --desktop` in production, or
+ * legacy direct channel workers when explicit legacy test hooks/factories are injected) against the active data
+ * directory (`switchDataDir` override or `process.dataDir`), without calling `Host.start`. Pure-Rul sidecars
+ * (`license`, `util`, `scraper`, `media`) stay lazy-started on first op (#392). A failed start can be retried.
  */
 export function startCore(): Promise<void> {
   if (started === null) {
     const enabled = (runtimeDeps.isWorkerEnabled ?? isWorkerEnabled)();
     const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
+    const hasLegacyWorkerHooks =
+      runtimeDeps.startEngine !== undefined ||
+      runtimeDeps.startZaloWorker !== undefined ||
+      runtimeDeps.startTelegramWorker !== undefined ||
+      runtimeDeps.hasEnabledWhatsappAccount !== undefined ||
+      runtimeDeps.hasEnabledTelegramAccount !== undefined ||
+      hasEngineFactoryOverride() ||
+      hasZaloWorkerFactoryOverride() ||
+      hasTelegramWorkerFactoryOverride();
+    const useDaemonMode =
+      runtimeDeps.startDaemon !== undefined ||
+      hasDesktopDaemonFactoryOverride() ||
+      hasDesktopDaemonCallerOverride() ||
+      !hasLegacyWorkerHooks;
+    const runStartDaemon = runtimeDeps.startDaemon ?? ((opts?: { dataDir?: string }) => startDesktopDaemon(opts));
     const legacyEagerEngine =
-      runtimeDeps.startEngine !== undefined && runtimeDeps.hasEnabledWhatsappAccount === undefined;
+      !useDaemonMode &&
+      runtimeDeps.startEngine !== undefined &&
+      runtimeDeps.hasEnabledWhatsappAccount === undefined;
     const skipAutoTelegramInLegacyHarness =
       legacyEagerEngine &&
       runtimeDeps.startTelegramWorker === undefined &&
@@ -153,13 +185,16 @@ export function startCore(): Promise<void> {
       runtimeDeps.startTelegramWorker ??
       ((opts?: { dataDir?: string }) => startTelegramWorker({ ...opts, bestEffort: true }));
     const checkEnabledTelegram = runtimeDeps.hasEnabledTelegramAccount ?? hasEnabledTelegramAccountFromWorker;
-    // Start `rsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked.
-    // The 4 pure-Rul sidecars (`license`/`util`/`scraper`/`media`) are lazy-started on demand (#392).
+    // Start `rsale-zalo-worker` directly only in legacy test/harness overrides; production uses `rsale-daemon --desktop`.
+    // The 4 pure-Rul sidecars (`license`/`util`/`scraper`/`media`) stay lazy-started on demand (#392).
     const runStartZaloWorker =
       runtimeDeps.startZaloWorker ??
-      (Object.keys(runtimeDeps).length === 0 ? ((opts?: { dataDir?: string }) => startZaloWorker(opts)) : undefined);
+      (!useDaemonMode && Object.keys(runtimeDeps).length === 0
+        ? ((opts?: { dataDir?: string }) => startZaloWorker(opts))
+        : undefined);
     const runStartRulSidecars = runtimeDeps.startRulSidecars;
     const dataDir = activeDataDir();
+    setDesktopDaemonDataDir(dataDir ?? null);
     setRulSidecarDataDir(dataDir ?? null);
     setTelegramWorkerDataDir(dataDir ?? null);
     const boot = Promise.resolve()
@@ -171,8 +206,14 @@ export function startCore(): Promise<void> {
       .then(() => runConnectWorker())
       .then(async () => {
         if (!enabled || dataDir === undefined || started !== boot) return;
-        // Start `rsale-zalo-worker` (and any injected sidecars) strictly AFTER `connectWorker()` finishes
-        // initializing `rustsale.db` so a fresh `--data-dir` never races DB schema creation (#392 B1).
+        if (useDaemonMode) {
+          // RS #536: unified single-owner `rsale-daemon --desktop` owns WA, Zalo, TG workers + Local API :8787.
+          // Started strictly AFTER `connectWorker()` finishes initializing `rustsale.db` (#392 B1).
+          runStartDaemon({ dataDir });
+          runStartRulSidecars?.({ dataDir });
+          return;
+        }
+        // Legacy test/harness compatibility path (when explicit legacy worker hooks/factories are injected).
         runStartZaloWorker?.({ dataDir });
         runStartRulSidecars?.({ dataDir });
         if (!legacyEagerEngine) {
@@ -233,17 +274,25 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   const next = dir !== null && dir.trim() !== "" ? dir.trim() : null;
   customDataDir = next;
   started = null;
+  setDesktopDaemonDataDir(next);
   setRulSidecarDataDir(next);
   setTelegramWorkerDataDir(next);
+  const daemonManaged = isDesktopDaemonManaged();
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
-  const runStopEngine = runtimeDeps.stopEngine ?? (() => stopEngine());
-  const runStopZaloWorker = runtimeDeps.stopZaloWorker ?? (() => stopZaloWorker());
-  const runStopTelegramWorker = runtimeDeps.stopTelegramWorker ?? (() => stopTelegramWorker());
+  const runStopDaemon = runtimeDeps.stopDaemon ?? (() => stopDesktopDaemon());
+  const runStopEngine =
+    runtimeDeps.stopEngine ?? (!daemonManaged || hasEngineFactoryOverride() ? (() => stopEngine()) : undefined);
+  const runStopZaloWorker =
+    runtimeDeps.stopZaloWorker ?? (!daemonManaged || hasZaloWorkerFactoryOverride() ? (() => stopZaloWorker()) : undefined);
+  const runStopTelegramWorker =
+    runtimeDeps.stopTelegramWorker ??
+    (!daemonManaged || hasTelegramWorkerFactoryOverride() ? (() => stopTelegramWorker()) : undefined);
   const runStopRulSidecars = runtimeDeps.stopRulSidecars ?? (() => stopAllRulSidecars());
   await runDisconnect().catch(() => undefined);
-  await runStopEngine().catch(() => undefined);
-  await runStopZaloWorker().catch(() => undefined);
-  await runStopTelegramWorker().catch(() => undefined);
+  await runStopDaemon().catch(() => undefined);
+  await runStopEngine?.().catch(() => undefined);
+  await runStopZaloWorker?.().catch(() => undefined);
+  await runStopTelegramWorker?.().catch(() => undefined);
   await runStopRulSidecars().catch(() => undefined);
 }
 

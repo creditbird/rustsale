@@ -56,6 +56,7 @@ import func dch::health_probe 19
 import func csched::init 54
 import func csched::claim 55
 import func csched::complete 56
+import func dch::emit_conv_invalidated 59
 export func dops::init 40
 export func dops::handle_v1_rpc 41
 export func dops::check_origin 42
@@ -153,6 +154,7 @@ proof 89 rule=func_sig target=55 lo=3 hi=i64,i64,i64 witness=i64
 proof 90 rule=func_sig target=56 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 91 rule=func_sig target=57 lo=3 hi=i64,i64,i64 witness=i64
 proof 92 rule=func_sig target=58 lo=1 hi=i64 witness=i64
+proof 93 rule=func_sig target=59 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slots=0..=2 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -212,6 +214,7 @@ func_region_effect func=55 slots=22..=28 pre=owned post=owned
 func_region_effect func=56 slots=22..=24,28 pre=owned post=owned
 func_region_effect func=57 slot=19 pre=owned post=owned
 func_region_effect func=58 slots=0..=3,16..=28,30,31 pre=owned post=owned
+func_region_effect func=59 slots=16,19 pre=owned post=owned
 # func 20: find_key(i64, i64, i64) -> i64
 Func 20
 %3 = 0
@@ -5056,6 +5059,10 @@ $158 = Add %15 1
 $159 = Sub $158 256
 $160 = Call 15($157, $159, 1)
 $161 = Call 28($160)
+$inv_d200 = CmpEq $161 200
+If $inv_d200
+Call 59($154)
+End
 %16 = 38400
 %17 = 0
 Block
@@ -5290,6 +5297,7 @@ End
 End
 %28 = $259
 End
+%43 = -1
 $269 = CmpEq $58 2
 If $269
 $270 = ConstI64 0
@@ -5315,11 +5323,49 @@ Br 0
 End
 End
 $280 = Call 32($61)
+$inv_m1 = Call 22($61, 503, 22)
+$inv_m2 = Call 22($61, 11762, 24)
+$inv_e1 = CmpEq $inv_m1 1
+$inv_e2 = CmpEq $inv_m2 1
+$inv_is = MaskOr $inv_e1 $inv_e2
+$inv_go = MaskAnd $inv_is $257
+If $inv_go
+$inv_k1 = Call 20($31, 2590, 14)
+$inv_k1p = CmpLt $inv_k1 0
+$inv_k1ok = MaskNot $inv_k1p
+If $inv_k1ok
+$inv_t1 = Call 2($inv_k1)
+$inv_n1 = CmpEq $inv_t1 4
+If $inv_n1
+%43 = Call 9($inv_k1)
+End
+End
+$inv_miss = CmpLt %43 0
+If $inv_miss
+$inv_k2 = Call 20($31, 35, 2)
+$inv_k2p = CmpLt $inv_k2 0
+$inv_k2ok = MaskNot $inv_k2p
+If $inv_k2ok
+$inv_t2 = Call 2($inv_k2)
+$inv_n2 = CmpEq $inv_t2 4
+If $inv_n2
+%43 = Call 9($inv_k2)
+End
+End
+End
+End
 %33 = Call 15($61, %28, $280)
 Else
 %33 = Call 16($61, %28)
 End
 $281 = Call 28(%33)
+$inv_ok200 = CmpEq $281 200
+$inv_hasc = CmpLt %43 0
+$inv_nhasc = MaskNot $inv_hasc
+$inv_emit = MaskAnd $inv_ok200 $inv_nhasc
+If $inv_emit
+Call 59(%43)
+End
 %38 = 0
 $282 = CmpEq $243 8
 $283 = CmpEq $243 16
