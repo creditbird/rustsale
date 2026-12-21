@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-47
+- RS #536 (PR #537): unified single-owner rsale-daemon (--desktop) running GUI + Local API :8787 concurrently, zalo-worker.lock, auto-sync local-api-clients.json (0 Rust)
+
 * Mon Dec 21 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-46
 - RS #528 (closes RS #526): video message bubble + in-app video viewer (Zalo/Messenger/WhatsApp); RS #524 (refs RS #479 A2): WhatsApp app-state snapshot sync + owner purge; RS #527 (closes RS #525): Zalo media/file & group message forwarding via stageFromAttachment (0 Rust)
 
