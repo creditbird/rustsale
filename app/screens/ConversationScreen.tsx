@@ -19,12 +19,14 @@ import {
   createMediaLoadController,
   attachmentVideoFile,
   createThumbnailController,
+  downloadWhatsappMedia,
   realMediaDeps,
   type ThumbnailImage,
   dataUrlToBlobUrl,
   MAX_GALLERY_RESOLVED_MEDIA,
   MAX_RESOLVED_MEDIA,
   revokeMediaUrl,
+  whatsappMediaError,
   type DropEventLike,
 } from "../stores/mediaSpool";
 import { pager } from "../stores/paged";
@@ -1351,20 +1353,7 @@ export function ConversationScreen() {
         videoViewAtt = { ...videoViewAtt, localPath: file.localPath, mimeType: file.mimeType ?? videoViewAtt.mimeType };
       }
       if (file.localPath && att.localPath !== file.localPath) {
-        messages.set(
-          messages().map((m) =>
-            (m.attachments ?? []).some((a) => a.id === att.id)
-              ? {
-                  ...m,
-                  attachments: (m.attachments ?? []).map((a) =>
-                    a.id === att.id
-                      ? { ...a, localPath: file.localPath, mimeType: a.mimeType ?? file.mimeType ?? undefined }
-                      : a,
-                  ),
-                }
-              : m,
-          ),
-        );
+        cacheAttachmentLocalPath(att.id, file.localPath, file.mimeType);
       }
       videoViewSrc.set(file.fileUrl);
       videoViewStatus.set("ready");
@@ -1515,6 +1504,26 @@ export function ConversationScreen() {
     memberProfile.set(enrichMemberTarget(base, cachedRows));
   };
 
+  const cacheAttachmentLocalPath = (attId: number, localPath: string, mimeType?: string | null) => {
+    if (!localPath) return;
+    const cur = messages();
+    if (!cur.some((m) => (m.attachments ?? []).some((a) => a.id === attId && a.localPath !== localPath))) return;
+    messages.set(
+      cur.map((m) =>
+        (m.attachments ?? []).some((a) => a.id === attId)
+          ? {
+              ...m,
+              attachments: (m.attachments ?? []).map((a) =>
+                a.id === attId
+                  ? { ...a, localPath, mimeType: a.mimeType ?? mimeType ?? undefined }
+                  : a,
+              ),
+            }
+          : m,
+      ),
+    );
+  };
+
   /** What the screen already knows about an attachment (a bubble, the info drawer, the lightbox): the rest comes from the core. */
   interface KnownAttachment {
     attachmentId: number | null;
@@ -1531,8 +1540,10 @@ export function ConversationScreen() {
     return isWhatsappMediaAttachment(found?.att ?? null, found?.channel ?? singleChannelOf());
   };
 
-  /** Fills `localPath`, `fileName` and `mimeType` from the resolved media, the loaded timeline and, last, `downloadAttachment`. */
-  const completeAttachment = async (known: KnownAttachment): Promise<DownloadedAttachment & { downloaded: boolean }> => {
+  /** Fills `localPath`, `fileName` and `mimeType` from the resolved media, the loaded timeline and, last, the channel's downloader. */
+  const completeAttachment = async (
+    known: KnownAttachment,
+  ): Promise<DownloadedAttachment & { downloaded: boolean; error?: GapError }> => {
     const id = known.attachmentId;
     const found = id && id > 0 ? findAttachmentWithChannel(id) : null;
     const loaded = found?.att ?? null;
@@ -1542,9 +1553,24 @@ export function ConversationScreen() {
     let mimeType = known.mimeType ?? loaded?.mimeType ?? null;
     let downloaded = false;
     const whatsapp = isKnownWhatsapp(known);
-    // RS #529 (Alice B1): never call plain `downloadAttachment` for WhatsApp E2E attachments (it would download
-    // raw ciphertext and overwrite `message_attachments.local_path` in the DB).
-    if (!whatsapp && (!localPath || !fileName || !mimeType) && id && id > 0) {
+    if (whatsapp) {
+      // RS #529 (Alice B1/B2): never call plain `downloadAttachment` for WhatsApp E2E attachments (it would download
+      // raw ciphertext and overwrite `message_attachments.local_path` in the DB). Decrypt through the WhatsApp worker
+      // (`conversationNetwork.downloadWhatsappMedia`) whenever no local spool copy is known yet.
+      if (!localPath && id && id > 0) {
+        try {
+          const dl = await downloadWhatsappMedia(id, realMediaDeps());
+          downloaded = true;
+          localPath = dl.localPath;
+          mimeType = mimeType ?? dl.mimeType ?? null;
+          cacheAttachmentLocalPath(id, dl.localPath, dl.mimeType);
+        } catch (e) {
+          return { localPath: undefined, fileName, mimeType, downloaded: false, error: whatsappMediaError(e) };
+        }
+      }
+      return { localPath: localPath ?? undefined, fileName, mimeType, downloaded };
+    }
+    if ((!localPath || !fileName || !mimeType) && id && id > 0) {
       try {
         const dl = (await ConversationNetwork.downloadAttachment(id)) as DownloadedAttachment | null;
         downloaded = true;
@@ -1561,16 +1587,42 @@ export function ConversationScreen() {
   const openAttachmentFileById = async (known: KnownAttachment) => {
     const info = await completeAttachment(known);
     if (!info.localPath) {
-      notify("Tệp này chưa có bản cục bộ trên máy để mở trực tiếp.", "warning");
+      const msg = info.error?.userMessage ? info.error.message : "Tệp này chưa có bản cục bộ trên máy để mở trực tiếp.";
+      notify(msg, "warning");
       return;
     }
+    const dataDir = await coreDataDir();
+    const deps = realDeps();
     try {
-      await openAttachmentFile(info.localPath, await coreDataDir(), realDeps(), {
+      await openAttachmentFile(info.localPath, dataDir, deps, {
         attachmentId: known.attachmentId,
         fileName: info.fileName,
         mimeType: info.mimeType,
       });
     } catch (e) {
+      // RS #529 (Alice B2): a stale/evicted WhatsApp spool path re-decrypts once via `downloadWhatsappMedia`, never `downloadAttachment`.
+      if (
+        isKnownWhatsapp(known) &&
+        !info.downloaded &&
+        known.attachmentId &&
+        known.attachmentId > 0 &&
+        e instanceof GapError &&
+        e.code === "not_found"
+      ) {
+        try {
+          const dl = await downloadWhatsappMedia(known.attachmentId, realMediaDeps());
+          cacheAttachmentLocalPath(known.attachmentId, dl.localPath, dl.mimeType);
+          await openAttachmentFile(dl.localPath, dataDir, deps, {
+            attachmentId: known.attachmentId,
+            fileName: info.fileName,
+            mimeType: info.mimeType ?? dl.mimeType,
+          });
+          return;
+        } catch (re) {
+          report(re);
+          return;
+        }
+      }
       report(e);
     }
   };
@@ -1590,13 +1642,25 @@ export function ConversationScreen() {
     try {
       const dataDir = await coreDataDir();
       if (whatsapp) {
-        // RS #529 (Alice B1): never call plain `downloadAttachment` on WhatsApp E2E media; save only from an
-        // already-decrypted spool file validated inside `attachments-spool` by `saveAttachmentAs`.
-        if (!knownPath) {
-          notify("Tệp này chưa có bản đã giải mã trên máy để lưu về máy.", "warning");
-          return;
+        // RS #529 (Alice B1/B2): never call plain `downloadAttachment` on WhatsApp E2E media; save from an
+        // already-decrypted spool file when present, or decrypt through `downloadWhatsappMedia` when missing/stale.
+        if (knownPath) {
+          try {
+            const res = await saveAttachmentAs(attachmentId, { localPath: knownPath, fileName, mimeType }, dataDir);
+            notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
+            return;
+          } catch (err) {
+            if (err instanceof GapError && err.message.includes("8 MiB")) throw err;
+            if (!(err instanceof GapError && err.code === "not_found")) throw err;
+          }
         }
-        const res = await saveAttachmentAs(attachmentId, { localPath: knownPath, fileName, mimeType }, dataDir);
+        const dl = await downloadWhatsappMedia(attachmentId, realMediaDeps());
+        cacheAttachmentLocalPath(attachmentId, dl.localPath, dl.mimeType);
+        const res = await saveAttachmentAs(
+          attachmentId,
+          { localPath: dl.localPath, fileName, mimeType: mimeType ?? dl.mimeType },
+          dataDir,
+        );
         notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
         return;
       }
@@ -1636,18 +1700,43 @@ export function ConversationScreen() {
     }
     const info = await completeAttachment(known);
     if (!info.localPath) {
-      notify("Tệp này chưa có bản cục bộ trên máy để mở thư mục.", "warning");
+      const msg = info.error?.userMessage ? info.error.message : "Tệp này chưa có bản cục bộ trên máy để mở thư mục.";
+      notify(msg, "warning");
       return;
     }
+    const dataDir = await coreDataDir();
+    const deps = realDeps();
     try {
       const res = await openAttachmentFolder(
         attachmentId,
         { localPath: info.localPath, fileName: info.fileName, mimeType: info.mimeType },
-        await coreDataDir(),
-        realDeps(),
+        dataDir,
+        deps,
       );
       notify(`Đã mở thư mục chứa tệp: ${res.folderPath}`, "success");
     } catch (e) {
+      if (
+        isKnownWhatsapp(known) &&
+        !info.downloaded &&
+        e instanceof GapError &&
+        e.code === "not_found"
+      ) {
+        try {
+          const dl = await downloadWhatsappMedia(attachmentId, realMediaDeps());
+          cacheAttachmentLocalPath(attachmentId, dl.localPath, dl.mimeType);
+          const res = await openAttachmentFolder(
+            attachmentId,
+            { localPath: dl.localPath, fileName: info.fileName, mimeType: info.mimeType ?? dl.mimeType },
+            dataDir,
+            deps,
+          );
+          notify(`Đã mở thư mục chứa tệp: ${res.folderPath}`, "success");
+          return;
+        } catch (re) {
+          report(re, { say: { not_found: "Tệp này chưa có bản cục bộ để mở thư mục." } });
+          return;
+        }
+      }
       report(e, { say: { not_found: "Tệp này chưa có bản cục bộ để mở thư mục." } });
     }
   };
