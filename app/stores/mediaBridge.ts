@@ -59,13 +59,14 @@ export function mediaHandlers(
       discardStagedAttachment(stagedAttachmentId as string, deps),
     "ConversationNetwork.readStagedImageDataUrl": async ([idOrPath]) =>
       readStagedImageDataUrl(idOrPath as string, await dataDir(), deps),
-    "ConversationNetwork.attachmentMediaDataUrl": async ([attachmentId, knownLocalPath, knownMimeType]) =>
+    "ConversationNetwork.attachmentMediaDataUrl": async ([attachmentId, knownLocalPath, knownMimeType, channel]) =>
       attachmentMediaDataUrl(
         attachmentId as number,
         await dataDir(),
         deps,
         typeof knownLocalPath === "string" ? knownLocalPath : null,
         typeof knownMimeType === "string" ? knownMimeType : null,
+        typeof channel === "string" ? channel : null,
       ),
     // RS #454: `[attachmentId, localPath?, { maxEdge?, url? }?]` -> `{ dataUrl: file://<dataDir>/thumbs/…, width, … }` or `null`.
     "ConversationNetwork.attachmentThumbnail": async ([attachmentId, localPath, options]) => {
@@ -76,8 +77,8 @@ export function mediaHandlers(
         maxEdge: typeof o.maxEdge === "number" ? o.maxEdge : undefined,
       });
     },
-    "ConversationNetwork.downloadAttachment": async ([attachmentId]) =>
-      downloadAttachment(attachmentId as number, deps),
+    "ConversationNetwork.downloadAttachment": async ([attachmentId, channel]) =>
+      downloadAttachment(attachmentId as number, deps, typeof channel === "string" ? channel : null),
     // RS #525: `[conversationId, attachmentId]` -> the staged attachment of that file for that conversation (forward).
     "ConversationNetwork.stageFromAttachment": async ([conversationId, attachmentId]) =>
       stageFromAttachment(conversationId as number, attachmentId as number, deps),

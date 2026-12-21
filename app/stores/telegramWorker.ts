@@ -2,11 +2,13 @@
  * RS #499 (M4): reactive store for the pure-Rul `rsale-tg-worker` sidecar.
  *
  * Mirrors `app/stores/zaloWorker.ts` while reusing `ZaloWorkerClient`'s tested supervisor, NDJSON framing,
- * and `emitCoreEvent` push forwarding so `telegram-qr-code`, `telegram-code-sent`, `telegram-password-needed`,
- * `telegram-login-success`, `telegram-login-error`, and `telegram-flood-wait` reach SettingsScreen automatically.
+ * and `emitCoreEvent` push forwarding so both login events (`telegram-qr-code`, `telegram-code-sent`,
+ * `telegram-password-needed`, `telegram-login-success`, `telegram-login-error`, `telegram-flood-wait`) and
+ * realtime sync events (`conversation-message-delta`, `conversation-invalidated`) reach all screens automatically.
  *
- * Lazy-started on first Telegram op (never spawned eagerly at app boot), and fails closed immediately with a
- * clear Vietnamese diagnostic when `/opt/rsale/rsale-tg-worker` is not installed yet.
+ * Auto-started best-effort on desktop boot (`startCore()`) when at least one enabled Telegram account exists in DB;
+ * otherwise lazy-started on first Telegram op, failing closed immediately with a clear Vietnamese diagnostic when
+ * `/opt/rsale/rsale-tg-worker` is not installed yet.
  */
 import process from "process";
 import { signal } from "nsh";
@@ -31,6 +33,15 @@ export interface TelegramWorkerClientOptions extends ZaloWorkerClientOptions {
   env?: Readonly<Record<string, string | undefined>>;
 }
 
+export interface StartTelegramWorkerOptions extends Partial<TelegramWorkerClientOptions> {
+  /**
+   * Best-effort background boot (`startCore()`): when `/opt/rsale/rsale-tg-worker` is not installed yet (`ENOENT`),
+   * stay quietly `"stopped"` with no boot error banner or throw. Explicit user actions (login / media download) still
+   * surface `TELEGRAM_WORKER_MISSING_VI` immediately.
+   */
+  bestEffort?: boolean;
+}
+
 export const telegramWorkerState = signal<TelegramWorkerState>("stopped");
 export const telegramWorkerRestarts = signal(0);
 /** Last non-sensitive problem (missing binary, dead process). `null` while healthy. */
@@ -41,6 +52,7 @@ export const telegramWorkerPermanent = signal(false);
 let client: ZaloWorkerClient | null = null;
 let defaultDataDir: string | null = null;
 let customFactory: ((opts: TelegramWorkerClientOptions) => ZaloWorkerClient) | null = null;
+let bestEffortBoot = false;
 
 /** Sets the fallback data directory used when `rsale-tg-worker` lazily starts on first op. */
 export function setTelegramWorkerDataDir(dir: string | null): void {
@@ -53,6 +65,7 @@ export function useTelegramWorkerFactory(
 ): void {
   customFactory = f;
   client = null;
+  bestEffortBoot = false;
   telegramWorkerState.set("stopped");
   telegramWorkerRestarts.set(0);
   telegramWorkerProblem.set(null);
@@ -64,7 +77,21 @@ export function hasTelegramWorkerFactoryOverride(): boolean {
   return customFactory !== null;
 }
 
+function resetQuietly(c: ZaloWorkerClient | null): void {
+  if (c === null || client === c) client = null;
+  bestEffortBoot = false;
+  telegramWorkerState.set("stopped");
+  telegramWorkerRestarts.set(0);
+  telegramWorkerProblem.set(null);
+  telegramWorkerPermanent.set(false);
+}
+
 function sync(c: ZaloWorkerClient, e: TelegramWorkerEvent | null): void {
+  if (bestEffortBoot && e?.type === "dead" && isMissingTelegramWorkerText(e.reason)) {
+    resetQuietly(c);
+    return;
+  }
+  if (e?.type === "ready") bestEffortBoot = false;
   telegramWorkerState.set(c.state);
   telegramWorkerRestarts.set(c.restarts);
   telegramWorkerPermanent.set(c.deadIsPermanent);
@@ -98,20 +125,40 @@ export function telegramWorkerClient(opts: Partial<TelegramWorkerClientOptions> 
 }
 
 /** Starts `rsale-tg-worker`; missing binary or bad path is captured in `telegramWorkerProblem`, never thrown. */
-export function startTelegramWorker(opts: Partial<TelegramWorkerClientOptions> = {}): void {
+export function startTelegramWorker(opts: StartTelegramWorkerOptions = {}): void {
+  const { bestEffort = false, ...clientOpts } = opts;
+  if (bestEffort) {
+    if (client !== null && (client.state === "running" || client.state === "starting")) return;
+    if (client === null) bestEffortBoot = true;
+  } else {
+    bestEffortBoot = false;
+  }
   try {
-    const c = telegramWorkerClient(opts);
+    const c = telegramWorkerClient(clientOpts);
     c.start();
+    if (bestEffort && c.state === "dead") {
+      const prob = telegramWorkerProblem();
+      if (prob === null || isMissingTelegramWorkerText(prob)) {
+        resetQuietly(c);
+        return;
+      }
+    }
     sync(c, null);
   } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (bestEffort) {
+      resetQuietly(null);
+      return;
+    }
     telegramWorkerState.set("dead");
     telegramWorkerPermanent.set(true);
-    telegramWorkerProblem.set(e instanceof Error ? e.message : String(e));
+    telegramWorkerProblem.set(msg);
   }
 }
 
 /** Stops `rsale-tg-worker` cleanly and resets the handle so a later start creates a fresh client. */
 export async function stopTelegramWorker(): Promise<void> {
+  bestEffortBoot = false;
   if (client === null) return;
   const c = client;
   client = null;

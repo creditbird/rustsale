@@ -1,9 +1,9 @@
 import process from "process";
-import { ConversationNetwork } from "./coreBridge";
+import { ConversationNetwork, Conversations } from "./coreBridge";
 import { CoreError } from "./coreError";
 import { startEngine, stopEngine } from "./engine";
 import { setRulSidecarDataDir, stopAllRulSidecars } from "./rulSidecars";
-import { setTelegramWorkerDataDir, stopTelegramWorker } from "./telegramWorker";
+import { setTelegramWorkerDataDir, startTelegramWorker, stopTelegramWorker } from "./telegramWorker";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
 import { startZaloWorker, stopZaloWorker } from "./zaloWorker";
 
@@ -33,9 +33,12 @@ export interface CoreRuntimeDeps {
   stopEngine?: () => Promise<void>;
   startZaloWorker?: (opts?: { dataDir?: string }) => void;
   stopZaloWorker?: () => Promise<void>;
+  startTelegramWorker?: (opts?: { dataDir?: string }) => void;
+  stopTelegramWorker?: () => Promise<void>;
   startRulSidecars?: (opts?: { dataDir?: string }) => void;
   stopRulSidecars?: () => Promise<void>;
   hasEnabledWhatsappAccount?: () => Promise<boolean>;
+  hasEnabledTelegramAccount?: () => Promise<boolean>;
   isWorkerEnabled?: () => boolean;
 }
 
@@ -92,9 +95,45 @@ async function hasEnabledWhatsappAccountFromWorker(): Promise<boolean> {
   }
 }
 
+export function isTelegramAccountEnabled(raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object") return false;
+  const r = raw as Record<string, unknown>;
+  const ch = typeof r.channel === "string" ? r.channel.trim().toLowerCase() : "";
+  if (ch !== "telegram" && ch !== "tg") return false;
+  if (r.enabled !== undefined && r.enabled !== null) {
+    return r.enabled === true || r.enabled === 1;
+  }
+  if (r.is_enabled !== undefined && r.is_enabled !== null) {
+    return r.is_enabled === true || r.is_enabled === 1;
+  }
+  const rawStatus =
+    typeof r.status === "string"
+      ? r.status
+      : typeof r.connectionStatus === "string"
+        ? r.connectionStatus
+        : typeof r.connection_status === "string"
+          ? r.connection_status
+          : null;
+  if (rawStatus !== null) {
+    const s = rawStatus.trim().toLowerCase();
+    if (s === "disabled" || s === "disconnected" || s === "deleted" || s === "revoked") return false;
+  }
+  return typeof r.id === "number" ? r.id > 0 : true;
+}
+
+async function hasEnabledTelegramAccountFromWorker(): Promise<boolean> {
+  try {
+    const rows = await Conversations.directChatAccounts();
+    return Array.isArray(rows) && rows.some(isTelegramAccountEnabled);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Starts the v4 runtime once (`WorkerPool`, `rsale-zalo-worker`, and conditional `EngineClient` when at least
- * one WhatsApp account is enabled) against the active data directory (`switchDataDir` override or `process.dataDir`),
+ * Starts the v4 runtime once (`WorkerPool`, `rsale-zalo-worker`, conditional `EngineClient` when at least
+ * one WhatsApp account is enabled, and conditional best-effort `rsale-tg-worker` when at least one Telegram
+ * account is enabled) against the active data directory (`switchDataDir` override or `process.dataDir`),
  * without calling `Host.start`. Pure-Rul sidecars (`license`, `util`, `scraper`, `media`) stay lazy-started on
  * first op (#392). A failed start can be retried.
  */
@@ -104,8 +143,16 @@ export function startCore(): Promise<void> {
     const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
     const legacyEagerEngine =
       runtimeDeps.startEngine !== undefined && runtimeDeps.hasEnabledWhatsappAccount === undefined;
+    const skipAutoTelegramInLegacyHarness =
+      legacyEagerEngine &&
+      runtimeDeps.startTelegramWorker === undefined &&
+      runtimeDeps.hasEnabledTelegramAccount === undefined;
     const runStartEngine = runtimeDeps.startEngine ?? ((opts?: { dataDir?: string }) => startEngine(opts));
     const checkEnabledWhatsapp = runtimeDeps.hasEnabledWhatsappAccount ?? hasEnabledWhatsappAccountFromWorker;
+    const runStartTelegramWorker =
+      runtimeDeps.startTelegramWorker ??
+      ((opts?: { dataDir?: string }) => startTelegramWorker({ ...opts, bestEffort: true }));
+    const checkEnabledTelegram = runtimeDeps.hasEnabledTelegramAccount ?? hasEnabledTelegramAccountFromWorker;
     // Start `rsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked.
     // The 4 pure-Rul sidecars (`license`/`util`/`scraper`/`media`) are lazy-started on demand (#392).
     const runStartZaloWorker =
@@ -132,6 +179,18 @@ export function startCore(): Promise<void> {
           const hasWa = await checkEnabledWhatsapp().catch(() => false);
           if (hasWa && started === boot) {
             runStartEngine({ dataDir });
+          }
+        }
+        // RS #499 (M4): auto-start `rsale-tg-worker` best-effort when at least one enabled Telegram account exists
+        // so realtime `conversation-message-delta` / `conversation-invalidated` sync runs without blocking boot.
+        if (!skipAutoTelegramInLegacyHarness) {
+          const hasTg = await checkEnabledTelegram().catch(() => false);
+          if (hasTg && started === boot) {
+            try {
+              runStartTelegramWorker({ dataDir });
+            } catch {
+              // Best-effort: missing binary or spawn failure never blocks or fails desktop boot.
+            }
           }
         }
       })
@@ -179,12 +238,13 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
   const runStopEngine = runtimeDeps.stopEngine ?? (() => stopEngine());
   const runStopZaloWorker = runtimeDeps.stopZaloWorker ?? (() => stopZaloWorker());
+  const runStopTelegramWorker = runtimeDeps.stopTelegramWorker ?? (() => stopTelegramWorker());
   const runStopRulSidecars = runtimeDeps.stopRulSidecars ?? (() => stopAllRulSidecars());
   await runDisconnect().catch(() => undefined);
   await runStopEngine().catch(() => undefined);
   await runStopZaloWorker().catch(() => undefined);
+  await runStopTelegramWorker().catch(() => undefined);
   await runStopRulSidecars().catch(() => undefined);
-  await stopTelegramWorker().catch(() => undefined);
 }
 
 /** The code of anything thrown: `e.code` for core errors, `internal` for the rest. */

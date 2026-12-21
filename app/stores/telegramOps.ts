@@ -30,6 +30,8 @@ export type TelegramWorkerCall = (
 
 /** Max wait for a starting `rsale-tg-worker` before failing cleanly (`WORKER_EXITED`, `maybeRan: false`). */
 export const TELEGRAM_WORKER_READY_WAIT_MS = 10_000;
+/** RS #499 (M4): client timeout for `telegram.downloadMedia` / `conversationNetwork.downloadAttachment` via MTProto. */
+export const TELEGRAM_MEDIA_CALL_TIMEOUT_MS = 60_000;
 const READY_STEP_MS = 50;
 
 const VIETNAMESE_TEXT = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/iu;
@@ -130,6 +132,22 @@ export async function callTelegramWorker(
   if (caller !== null) return caller(op, args, o);
   const c = await readyClient();
   return c.call(op, args, o);
+}
+
+/**
+ * RS #499 (M4): runs a Telegram media op (`telegram.downloadMedia` / `conversationNetwork.downloadAttachment`)
+ * on `rsale-tg-worker` with a generous MTProto download timeout and normalized `CoreError` mapping.
+ */
+export async function callTelegramMediaWorker(
+  op: string,
+  args?: Record<string, unknown>,
+  o: { timeoutMs?: number } = {},
+): Promise<unknown> {
+  try {
+    return await callTelegramWorker(op, args, { timeoutMs: o.timeoutMs ?? TELEGRAM_MEDIA_CALL_TIMEOUT_MS });
+  } catch (e) {
+    throw mapTelegramError(e);
+  }
 }
 
 /** Subscribes to unsolicited events emitted by `rsale-tg-worker` (routed via `emitCoreEvent`). */

@@ -17,6 +17,7 @@ import { Shell } from "../Shell";
 import { configureCoreRuntime } from "../stores/core";
 import { emitCoreEvent } from "../stores/coreEvents";
 import { useEngineCaller } from "../stores/engineOps";
+import { useTelegramWorkerCaller } from "../stores/telegramOps";
 import { route } from "../stores/nav";
 import { connectWorker, disconnectWorker, enableWorker } from "../stores/workerWire";
 import { Button } from "../ui";
@@ -74,12 +75,15 @@ const rpcCore: WorkerCore = {
 const wiredSummary = signal("unwired");
 
 useEngineCaller((op, args) => callMolRpc("engine", op, args ?? {}));
+useTelegramWorkerCaller((op, args) => callMolRpc("engine", op, args ?? {}));
 
 configureCoreRuntime({
   readProcessDataDir: readDataDir,
   isWorkerEnabled: () => true,
   startEngine: () => undefined,
   stopEngine: async () => undefined,
+  startTelegramWorker: () => undefined,
+  stopTelegramWorker: async () => undefined,
   disconnectWorker: () => disconnectWorker({ stop: async () => undefined }),
   connectWorker: async () => {
     const dir = readDataDir();
