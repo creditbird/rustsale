@@ -23,6 +23,7 @@ export func db_media_get(aid) {
   zero(MW_KB, 128); zero(MW_SB, 128); zero(MW_EB, 128);
   zero(MW_MIME, 256); zero(MW_TYPE, 64); zero(MW_LP, 2048);
   st64le(MW_LPL, 0); st64le(MW_MIL, 0); st64le(MW_TYL, 0); st64le(MW_SZ, 0);
+  st64le(MW_KBL, 0); st64le(MW_SBL, 0); st64le(MW_EBL, 0);
   st64le(HS_DPL, 0);
   if (prep_cd(Q_MW_GET.off, Q_MW_GET.len, 1) < 0) { return WADB_ERR_SQL; }
   let r = sqlitx::bind_int64(1, 1, aid) == SQLITE_OK ? 0 : WADB_ERR_SQL;
@@ -32,14 +33,17 @@ export func db_media_get(aid) {
   if (sr != SQLITE_ROW) { sqlitx::finalize(1); return WADB_ERR_SQL; }
   let bad = 0;
   let kl = mw_col(1, 0, MW_KB, 120);
-  if (kl < 0) { bad = 1; }
+  if (kl < 0) { bad = 1; kl = 0; }
+  st64le(MW_KBL, kl);
   let dl = mw_col(1, 1, HS_ADP, 2001);
   if (dl < 0) { bad = 1; dl = 0; }
   st64le(HS_DPL, dl);
   let sl = mw_col(1, 2, MW_SB, 120);
-  if (sl < 0) { bad = 1; }
+  if (sl < 0) { bad = 1; sl = 0; }
+  st64le(MW_SBL, sl);
   let el = mw_col(1, 3, MW_EB, 120);
-  if (el < 0) { bad = 1; }
+  if (el < 0) { bad = 1; el = 0; }
+  st64le(MW_EBL, el);
   let tl = mw_col(1, 4, MW_TYPE, 60);
   if (tl < 0) { bad = 1; tl = 0; }
   st64le(MW_TYL, tl);

@@ -7,11 +7,12 @@
  */
 import { expect, open, test, type OpenOptions } from "nsh/test";
 import { fakeSystem, gapModules, type FakeSystem } from "./gapFakes";
-import { spoolDir } from "./stores/gapShims";
-import { isEncryptedRemoteVideo } from "./stores/videoAttachment";
+import { exportsDir, spoolDir } from "./stores/gapShims";
+import { isEncryptedRemoteVideo, isWhatsappMediaAttachment } from "./stores/videoAttachment";
 import { attachmentVideoFile, downloadWhatsappMedia, whatsappMediaError, type MediaDeps } from "./stores/mediaSpool";
 import srcMediaSpool from "./stores/mediaSpool.ts?url";
 import srcConversationScreen from "./screens/ConversationScreen.tsx?url";
+import srcVideoViewer from "./components/conversation/VideoViewerModal.tsx?url";
 
 const MOL_AREA5_RPC = "__rs_mol_area5_rpc__";
 const MP4_BYTES = Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0, 0, 0, 0, 0x6d, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6f, 0x6d]);
@@ -98,6 +99,9 @@ async function openApp(rig: Rig, colorScheme: "light" | "dark" = "light"): Promi
         return [];
       case "conversations.markRead":
         return { changed: 1, conversationIds: [] };
+      case "system.openDetached":
+        rig.openedExternal.push({ program: "system.openDetached", args: [String(args.target ?? "")] });
+        return { opened: true };
       default:
         return null;
     }
@@ -118,7 +122,7 @@ async function openApp(rig: Rig, colorScheme: "light" | "dark" = "light"): Promi
         };
       case "conversationNetwork.downloadWhatsappMedia": {
         rig.waCalls.push(args);
-        const r = rig.waReply(args);
+        const r = await rig.waReply(args);
         if (r instanceof Error) throw { workerCode: "APP_ERROR", message: r.message };
         return r;
       }
@@ -129,6 +133,9 @@ async function openApp(rig: Rig, colorScheme: "light" | "dark" = "light"): Promi
         if (!rec) throw { workerCode: -312, message: `attachment ${id} not found` };
         return rec;
       }
+      case "system.openDetached":
+        rig.openedExternal.push({ program: "system.openDetached", args: [String(args.target ?? "")] });
+        return { opened: true };
       default:
         return null;
     }
@@ -425,6 +432,18 @@ test("RS #529 (unit): isEncryptedRemoteVideo is the router: WhatsApp CDN without
   expect(isEncryptedRemoteVideo({ remoteUrl: "https://cdn.example/clip.mp4", localPath: null })).toBe(false);
 });
 
+test("RS #529 (Alice B2 unit): isWhatsappMediaAttachment routes by channel/host independent of localPath and remoteUrl", () => {
+  expect(isWhatsappMediaAttachment({ remoteUrl: null }, "whatsapp")).toBe(true);
+  expect(isWhatsappMediaAttachment({ remoteUrl: WA_REMOTE }, "whatsapp")).toBe(true);
+  expect(isWhatsappMediaAttachment({ remoteUrl: WA_REMOTE }, null)).toBe(true);
+  expect(isWhatsappMediaAttachment({ remoteUrl: "https://cdn.example/clip.mp4" }, "whatsapp")).toBe(true);
+  expect(isWhatsappMediaAttachment({ remoteUrl: "https://cdn.example/clip.mp4" }, "zalo")).toBe(false);
+  expect(isWhatsappMediaAttachment({ remoteUrl: "https://mmg.whatsapp.net.evil.test/x" }, "zalo")).toBe(false);
+  expect(isWhatsappMediaAttachment({ remoteUrl: null }, "zalo")).toBe(false);
+  expect(isWhatsappMediaAttachment(null, "whatsapp")).toBe(true);
+  expect(isWhatsappMediaAttachment(null, null)).toBe(false);
+});
+
 // =============================================================================
 // UI: opening a WhatsApp video in the in-app viewer
 // =============================================================================
@@ -531,6 +550,164 @@ test("RS #529: a non-WhatsApp video still downloads through downloadAttachment, 
   app.dispose();
 });
 
+test("RS #529 (Alice B1): on download failure (bad_mac / no_key), fallback open button is hidden and toolbar open/save are disabled and never call downloadAttachment", async () => {
+  const rig = createRig();
+  const { convId, attId } = seedWhatsapp(rig, 9001);
+  rig.waReply = () => new Error("wa_media:bad_mac: Chữ ký (MAC) của tệp không hợp lệ, tệp đã bị loại bỏ.");
+  const app = await openApp(rig);
+  await openVideoConversation(app, convId, attId);
+  await app.press(`id:msg-video-${attId}`);
+  await app.waitFor("id:video-viewer-error", { timeout: 4000 });
+  expect(app.shows("id:video-viewer-open-fallback")).toBe(false);
+  expect(app.accessibility("id:video-viewer-open")?.disabled).toBe(true);
+  expect(app.accessibility("id:video-viewer-save")?.disabled).toBe(true);
+  await expect(app.press("id:video-viewer-open")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await expect(app.press("id:video-viewer-save")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await settle(150);
+  expect(rig.downloadCalls).toEqual([]);
+  expect(rig.openedExternal).toEqual([]);
+  expect(rig.waCalls).toEqual([{ attachmentId: attId }]);
+  app.dispose();
+});
+
+test("RS #529 (Alice B1): while loading (videoViewLocalPath === null), toolbar open/save are disabled and never call downloadAttachment", async () => {
+  const rig = createRig();
+  const { convId, attId } = seedWhatsapp(rig, 9004);
+  const app = await openApp(rig);
+  let checkedWhileLoading = false;
+  rig.waReply = async () => {
+    await app.waitFor("id:video-viewer-loading", { timeout: 4000 });
+    expect(app.shows("id:video-viewer-open-fallback")).toBe(false);
+    expect(app.accessibility("id:video-viewer-open")?.disabled).toBe(true);
+    expect(app.accessibility("id:video-viewer-save")?.disabled).toBe(true);
+    await expect(app.press("id:video-viewer-open")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    await expect(app.press("id:video-viewer-save")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    expect(rig.downloadCalls).toEqual([]);
+    expect(rig.openedExternal).toEqual([]);
+    checkedWhileLoading = true;
+    return new Error("wa_media:network: cancelled");
+  };
+  await openVideoConversation(app, convId, attId);
+  await app.press(`id:msg-video-${attId}`);
+  await app.waitFor("id:video-viewer-error", { timeout: 4000 });
+  expect(checkedWhileLoading).toBe(true);
+  expect(rig.downloadCalls).toEqual([]);
+  expect(rig.openedExternal).toEqual([]);
+  app.dispose();
+});
+
+test("RS #529 (Alice B1 + N3): once decrypted into spool, open/save/fallback use the spool path directly (0 downloadAttachment) and reopening reuses cached localPath (0 second WA download)", async () => {
+  const rig = createRig();
+  const { convId, attId } = seedWhatsapp(rig, 9005);
+  const spool = spoolDir(rig.sys.dataDir);
+  const p = `${spool}/wa-media-${attId}.mp4`;
+  rig.sys.files.set(p, { kind: "file", data: MP4_BYTES });
+  rig.waReply = () => ({ localPath: p, mimeType: "video/mp4", sizeBytes: MP4_BYTES.length });
+  const app = await openApp(rig);
+  await openVideoConversation(app, convId, attId);
+  await app.press(`id:msg-video-${attId}`);
+  // In headless runs <Video> emits ERR_ACCESS_DENIED after status === "ready", showing video-viewer-open-fallback;
+  // either player or open-fallback proves the decrypted spool file reached status === "ready".
+  await app.waitUntil(() => app.shows("id:video-viewer-player") || app.shows("id:video-viewer-open-fallback"), { timeout: 4000 });
+  expect(rig.waCalls).toEqual([{ attachmentId: attId }]);
+  expect(rig.downloadCalls).toEqual([]);
+
+  // Save directly from the validated decrypted spool file -> exports/, 0 downloadAttachment
+  await app.press("id:video-viewer-save");
+  await app.waitUntil(() => [...rig.sys.files.keys()].some((k) => k.startsWith(`${exportsDir(rig.sys.dataDir)}/`)), { timeout: 4000 });
+  const exported = [...rig.sys.files.entries()].find(([k]) => k.startsWith(`${exportsDir(rig.sys.dataDir)}/`));
+  expect(exported).toBeDefined();
+  expect(exported?.[1].kind === "file" && exported[1].data ? Array.from(exported[1].data) : []).toEqual(Array.from(MP4_BYTES));
+  expect(rig.downloadCalls).toEqual([]);
+
+  // Open externally directly from the validated decrypted spool file -> xdg-open, 0 downloadAttachment
+  await app.press("id:video-viewer-open");
+  await app.waitUntil(() => rig.openedExternal.length >= 1, { timeout: 4000 });
+  expect(rig.downloadCalls).toEqual([]);
+
+  // If headless playback error showed the fallback button, clicking it also uses the spool path directly (0 downloadAttachment)
+  if (app.shows("id:video-viewer-open-fallback")) {
+    const prevOpens = rig.openedExternal.length;
+    await app.press("id:video-viewer-open-fallback");
+    await app.waitUntil(() => rig.openedExternal.length > prevOpens, { timeout: 4000 });
+    expect(rig.downloadCalls).toEqual([]);
+  }
+
+  // Close and reopen the same WhatsApp video in the same session -> att.localPath was cached, so 0 extra WA worker call
+  await app.press("id:video-viewer-close");
+  await app.waitFor("id:video-viewer-modal", { state: "gone", timeout: 4000 });
+  await app.press(`id:msg-video-${attId}`);
+  await app.waitUntil(() => app.shows("id:video-viewer-player") || app.shows("id:video-viewer-open-fallback"), { timeout: 4000 });
+  await settle(200);
+  expect(rig.waCalls).toEqual([{ attachmentId: attId }]);
+  expect(rig.downloadCalls).toEqual([]);
+  app.dispose();
+});
+
+test("RS #529 (Alice B2): a stale/deleted localPath on a WhatsApp video still routes through downloadWhatsappMedia, never downloadAttachment", async () => {
+  const rig = createRig();
+  const spool = spoolDir(rig.sys.dataDir);
+  const attId = 9002;
+  const freshPath = `${spool}/wa-media-${attId}.mp4`;
+  rig.sys.files.set(freshPath, { kind: "file", data: MP4_BYTES });
+  const { convId } = seedVideo(rig, {
+    channel: "whatsapp",
+    convId: 7702,
+    attId,
+    withDownload: false,
+    attachment: {
+      id: attId,
+      mediaType: "video",
+      mimeType: "video/mp4",
+      thumbnailUrl: TINY_PNG,
+      remoteUrl: WA_REMOTE,
+      localPath: `${spool}/deleted-stale-${attId}.mp4`, // missing on disk
+      sizeBytes: 3145728,
+    },
+    content: null,
+  });
+  rig.waReply = () => ({ localPath: freshPath, mimeType: "video/mp4", sizeBytes: MP4_BYTES.length });
+  const app = await openApp(rig);
+  await openVideoConversation(app, convId, attId);
+  await app.press(`id:msg-video-${attId}`);
+  await app.waitUntil(() => app.shows("id:video-viewer-player") || app.shows("id:video-viewer-open-fallback"), { timeout: 4000 });
+  expect(rig.waCalls).toEqual([{ attachmentId: attId }]);
+  expect(rig.downloadCalls).toEqual([]);
+  app.dispose();
+});
+
+test("RS #529 (Alice B2): a WhatsApp video with remoteUrl = null (direct_path + media_key only in DB) still routes through downloadWhatsappMedia, never downloadAttachment", async () => {
+  const rig = createRig();
+  const spool = spoolDir(rig.sys.dataDir);
+  const attId = 9003;
+  const freshPath = `${spool}/wa-media-${attId}.mp4`;
+  rig.sys.files.set(freshPath, { kind: "file", data: MP4_BYTES });
+  const { convId } = seedVideo(rig, {
+    channel: "whatsapp",
+    convId: 7703,
+    attId,
+    withDownload: false,
+    attachment: {
+      id: attId,
+      mediaType: "video",
+      mimeType: "video/mp4",
+      thumbnailUrl: TINY_PNG,
+      remoteUrl: null,
+      localPath: null,
+      sizeBytes: 3145728,
+    },
+    content: null,
+  });
+  rig.waReply = () => ({ localPath: freshPath, mimeType: "video/mp4", sizeBytes: MP4_BYTES.length });
+  const app = await openApp(rig);
+  await openVideoConversation(app, convId, attId);
+  await app.press(`id:msg-video-${attId}`);
+  await app.waitUntil(() => app.shows("id:video-viewer-player") || app.shows("id:video-viewer-open-fallback"), { timeout: 4000 });
+  expect(rig.waCalls).toEqual([{ attachmentId: attId }]);
+  expect(rig.downloadCalls).toEqual([]);
+  app.dispose();
+});
+
 // =============================================================================
 // Static guards
 // =============================================================================
@@ -539,12 +716,14 @@ test("RS #529 (static): the op name is wired, the viewer no longer blocks WhatsA
   const read = async (url: string) => await (await fetch(url)).text();
   const spool = await read(srcMediaSpool);
   const screen = await read(srcConversationScreen);
+  const viewer = await read(srcVideoViewer);
   expect(spool).toContain('"conversationNetwork.downloadWhatsappMedia"');
   expect(spool).toContain("waEngine");
   const fn = spool.slice(spool.indexOf("export async function downloadWhatsappMedia"), spool.indexOf("/** What an image read answers"));
   expect(fn.length).toBeGreaterThan(100);
   expect(/readFile|arrayBuffer|media_?key|directPath/i.test(fn)).toBe(false);
   expect(screen).not.toContain("WHATSAPP_VIDEO_BLOCKED_MESSAGE");
-  expect(screen).toContain("isEncryptedRemoteVideo(att)");
+  expect(screen).toContain("isWhatsappMediaAttachment");
+  expect(viewer).toContain('playbackError() !== null && props.status() === "ready"');
   expect(/media_?key/i.test(screen)).toBe(false);
 });

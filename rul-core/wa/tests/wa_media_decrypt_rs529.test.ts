@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { initLegacyDb, resolveWaWorkerBin, spawnWaWorker } from "./mock_wa_edge";
+import { encodeWaTextMessage, initLegacyDb, MockSignalSession, MockWaEdgeServer, resolveWaWorkerBin, spawnWaWorker } from "./mock_wa_edge";
 
 const OP = "conversationNetwork.downloadWhatsappMedia";
 const INFO: Record<string, string> = {
@@ -433,16 +433,38 @@ describe("RS #529 downloadWhatsappMedia: metadata, SSRF and error handling", () 
     expect(cdn.hits.length).toBe(h0);
   }, T);
 
-  test("a blob larger than the limit (Content-Length 16 MiB) is refused without being buffered", async () => {
+  test("exact 15 MiB plaintext (enc+padding+MAC = 0x00F0001A) succeeds; a 16 MiB blob returns too_large without being buffered", async () => {
     if (skip()) return;
+    // Exact 15 MiB plaintext: PKCS#7 adds 16 B + 10 B MAC = 15,728,666 B (MW_ENC_CAP = 0x00F0001A)
+    const exact15 = crypto.randomBytes(15 * 1024 * 1024);
+    const vExact = valid(exact15, "video");
+    const rExact = await call({ attachmentId: vExact.id }, OP, 90000);
+    expect(rExact.err).toBeUndefined();
+    expect(rExact.ok.sizeBytes).toBe(exact15.length);
+    expect(crypto.createHash("sha256").update(fs.readFileSync(rExact.ok.localPath)).digest("hex")).toBe(
+      crypto.createHash("sha256").update(exact15).digest("hex"),
+    );
+
+    // 16 MiB body with size_bytes = NULL -> CDN Content-Length exceeds MW_ENC_CAP -> wa_media:too_large
     const dp = "/v/t62.7161-24/toobig.enc?oe=1";
     cdn.routes.set(dp, { status: 200, body: new Uint8Array(16 * 1024 * 1024 + 32) });
     const id = seed({ meta: { media_key: crypto.randomBytes(32).toString("base64"), direct_path: dp } });
     const r = await call({ attachmentId: id }, OP, 60000);
-    expect(String(r.err)).toContain("wa_media:network");
+    expect(String(r.err)).toContain("wa_media:too_large");
     expect(localPathOf(id)).toBeNull();
     expect((await call({}, "ping")).ok).toBe("pong");
-  }, 90000);
+  }, 120000);
+
+  test("NUL-prefixed file_sha256 / file_enc_sha256 in metadata_json is rejected as bad_metadata (never silently skipped)", async () => {
+    if (skip()) return;
+    const h0 = cdn.hits.length;
+    const key = crypto.randomBytes(32).toString("base64");
+    const badSha = seed({ meta: { media_key: key, direct_path: "/v/t62/nul1.enc", file_sha256: "\u0000AAAA" } });
+    const badEnc = seed({ meta: { media_key: key, direct_path: "/v/t62/nul2.enc", file_enc_sha256: "\u0000BBBB" } });
+    expect(String((await call({ attachmentId: badSha })).err)).toContain("wa_media:bad_metadata");
+    expect(String((await call({ attachmentId: badEnc })).err)).toContain("wa_media:bad_metadata");
+    expect(cdn.hits.length).toBe(h0);
+  }, T);
 
   test("only WhatsApp attachments: Zalo attachment and unknown id -> not_found", async () => {
     if (skip()) return;
@@ -488,4 +510,163 @@ describe("RS #529 downloadWhatsappMedia: secrecy", () => {
     expect((await call({}, "ping")).ok).toBe("pong");
     expect(spoolFiles().some((f) => f.endsWith(".part"))).toBe(false);
   }, T);
+
+  test("Toro B1: returns wa_media:busy while wa_ws is accumulating an oversize Noise frame in big_ct() (WS_ACC/WS_BIGN) and keeps the live link intact", async () => {
+    if (skip()) return;
+    const subDir = path.join(tmp, "b1-live");
+    const subData = path.join(subDir, "data");
+    const subDbPath = initLegacyDb(subData);
+    const subDb = new Database(subDbPath);
+    const c = makeCert(subDir);
+    const subCdn = startCdn(c.cert, c.key);
+    const edge = await MockWaEdgeServer.start({
+      autoRespondPing: true,
+      autoRespondMediaConn: true,
+      autoRespondPreKey: true,
+      profilePicture: () => ({ error: 404 }),
+    });
+    const subWorker = spawnWaWorker(
+      bin!,
+      subData,
+      edge.workerEnv({
+        RUSTSALE_WA_CDN_BASE_URL: `https://localhost:${subCdn.server.port}`,
+        RUSTSALE_WA_CA_CERT: c.cert,
+        SSL_CERT_FILE: c.cert,
+        RUSTSALE_WA_AVATAR_FETCH: "0",
+        RUSTSALE_WA_GROUPS_SYNC: "0",
+        RUSTSALE_WA_APPSTATE_SYNC: "0",
+      }),
+    );
+    let subRid = 0;
+    const subCall = async (args: unknown, op = OP, timeout = 30000): Promise<any> => {
+      const id = `b1-${++subRid}`;
+      subWorker.send({ id, op, args });
+      return subWorker.waitFor((m: any) => m.id === id, timeout);
+    };
+    try {
+      // Pair and establish the live Noise connection (conn1)
+      const idAcctPriv = crypto.randomBytes(32);
+      const attemptId = "att-b1-live";
+      expect((await subCall({ attempt_id: attemptId }, "conversationNetwork.startWhatsappQr")).ok).toBeNull();
+      const conn0 = await edge.waitForConnection(0, 10000);
+      const iq = conn0.sendPairDevice(["REF-B1-1", "REF-B1-2", "REF-B1-3"], "pd-b1");
+      await conn0.waitPairDeviceAck(iq, 8000);
+      const qr1 = await subWorker.waitFor((m: any) => m.event === "whatsapp-qr-code" && m.data?.attemptId === attemptId, 10000);
+      const qp = String(qr1.data.qrRaw).split(",");
+      const idPub = Buffer.from(qp[2]!, "base64");
+      const advSecret = Buffer.from(qp[3]!, "base64");
+      const ps = conn0.sendPairSuccess({
+        jid: "84901234588:12@s.whatsapp.net",
+        lid: "9988776655:12@lid",
+        idPub,
+        advSecret,
+        acctPriv: idAcctPriv,
+        keyIndex: 5,
+        bizName: "RustSale B1",
+        platform: "android",
+      });
+      await conn0.waitPairDeviceSign(
+        { verifyIdPub: idPub, verifyInnerDetails: ps.innerDetails, verifyAcctPub: ps.acctPub, isHosted: false },
+        10000,
+      );
+      conn0.sendStreamError(515);
+      const conn1 = await edge.waitForConnection(1, 10000);
+      const loginOk = await subWorker.waitFor(
+        (m: any) => m.event === "whatsapp-login-success" && m.data?.attemptId === attemptId,
+        10000,
+      );
+      const accountId = Number(loginOk.data.accountId);
+
+      // Seed a > 4 MiB WhatsApp video (5 MiB plaintext -> MB_PLAIN overlaps RX_BIG/big_ct() at 0xC00000..0xDFFFFF)
+      const plain = crypto.randomBytes(5 * 1024 * 1024 + 13);
+      const key = crypto.randomBytes(32);
+      const enc = waEncrypt(plain, key, "video");
+      const dp = "/v/t62.7161-24/b1big5m.enc?ccb=11-4&oh=01_B1&oe=6FFFFFFF";
+      subCdn.routes.set(dp, { status: 200, body: enc.blob });
+      const now = new Date().toISOString();
+      const cid = Number(
+        subDb
+          .query(`INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, created_at, updated_at) VALUES (?, '84908887766@s.whatsapp.net', 'direct', ?, ?)`)
+          .run(accountId, now, now).lastInsertRowid,
+      );
+      const mid = Number(
+        subDb
+          .query(`INSERT INTO messages (conversation_id, direction, content_type, text_content, ingested_at, status) VALUES (?, 'inbound', 'video', '', ?, 'received')`)
+          .run(cid, now).lastInsertRowid,
+      );
+      const attId = Number(
+        subDb
+          .query(`INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, metadata_json, created_at) VALUES (?, 'video', 'big5m.mp4', 'video/mp4', ?, NULL, ?, ?)`)
+          .run(
+            mid,
+            plain.length,
+            JSON.stringify({
+              media_type: "video",
+              mime_type: "video/mp4",
+              direct_path: dp,
+              media_key: key.toString("base64"),
+              file_sha256: enc.sha256.toString("base64"),
+              file_enc_sha256: enc.encSha256.toString("base64"),
+            }),
+            now,
+          ).lastInsertRowid,
+      );
+
+      // Stream an oversize (> 256 KiB arena A_NF_CAP) Noise frame across 2 WS messages: chunk 0 (270 KiB > A_NF_CAP)
+      // immediately switches wa_ws into W_ACC == 1 (accumulating into big_ct() at 0xC00000) while waiting for chunk 1.
+      const oversizeNode = { tag: "ib", attrs: {}, content: [{ tag: "junk", attrs: {}, content: crypto.randomBytes(400 * 1024) }] };
+      const splitDone = conn1.sendNodeSplit(oversizeNode, { mode: "msg", chunk: 270_000, gapMs: 800 });
+      await new Promise((r) => setTimeout(r, 200));
+
+      const hitsBefore = subCdn.hits.length;
+      const busyReply = await subCall({ attachmentId: attId });
+      expect(busyReply.ok).toBeUndefined();
+      expect(String(busyReply.err)).toContain("wa_media:busy");
+      expect(subCdn.hits.length).toBe(hitsBefore);
+
+      // Finish the oversize frame and verify the live Noise connection survived intact (no WA_ERR_AUTH drop/reconnect)
+      await splitDone;
+      await new Promise((r) => setTimeout(r, 250));
+      expect(edge.connections.length).toBe(2);
+
+      // Verify the live Noise cipher counter is still synchronized by delivering a real encrypted 1:1 message on conn1
+      const b = edge.latestClientPreKeyBundle()!;
+      const peerSess = MockSignalSession.initAlice(edge.getOrCreatePeerKeys("84908887766@s.whatsapp.net"), {
+        ...b,
+        oneTimePreKeyId: undefined,
+        oneTimePreKeyPub: undefined,
+      });
+      conn1.sendInboundSignal1to1({
+        id: "MSG-B1-AFTER-OVERSIZE",
+        from: "84908887766@s.whatsapp.net",
+        notify: "B1 Peer",
+        t: Math.floor(Date.now() / 1000),
+        session: peerSess,
+        protoBytes: encodeWaTextMessage("live-link-alive-after-b1"),
+      });
+      const deadline = Date.now() + 8000;
+      let sawMsg = false;
+      while (Date.now() < deadline) {
+        const row = subDb.query("SELECT id FROM messages WHERE text_content = 'live-link-alive-after-b1'").get();
+        if (row) { sawMsg = true; break; }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(sawMsg).toBe(true);
+      expect(edge.connections.length).toBe(2);
+
+      // Once WS_ACC / WS_BIGN are clear, the > 4 MiB video downloads and decrypts cleanly
+      const okReply = await subCall({ attachmentId: attId }, OP, 60000);
+      expect(okReply.err).toBeUndefined();
+      expect(okReply.ok.sizeBytes).toBe(plain.length);
+      expect(crypto.createHash("sha256").update(fs.readFileSync(okReply.ok.localPath)).digest("hex")).toBe(
+        crypto.createHash("sha256").update(plain).digest("hex"),
+      );
+      expect(edge.connections.length).toBe(2);
+    } finally {
+      await subWorker.close().catch(() => {});
+      await edge.close();
+      subCdn.server.stop(true);
+      subDb.close();
+    }
+  }, 120000);
 });

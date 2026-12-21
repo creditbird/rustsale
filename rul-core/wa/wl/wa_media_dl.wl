@@ -105,14 +105,12 @@ func mw_b64d(src, n, dst, cap) {
   return o;
 }
 
-// text of a column that is a plain NUL-free string of length n at o: its decoded 32 B hash at dst. 1 ok, 0 absent, -1 malformed.
+// text of a column of exact byte length n at o: its decoded 32 B hash at dst. 1 ok, 0 absent, -1 malformed.
 func mw_hash(o, n, dst) {
   if (n <= 0) { return 0; }
   if (mw_b64d(o, n, dst, 32) != 32) { zero(dst, 32); return 0 - 1; }
   return 1;
 }
-
-func mw_len(o, cap) { let n = 0; while (n < cap && mem[o + n] != 0) { n += 1; } return n; }
 
 // 1 image / sticker, 2 video, 3 audio, 4 document / file, 0 unsupported (WhatsApp media HKDF info table, same as ob_encrypt)
 func mw_kind() {
@@ -174,10 +172,10 @@ func mw_paths(aid, kind) {
 }
 
 // verify + decrypt the blob of `tot` bytes at MB_ENC + 16 into MB_PLAIN. Plaintext length, or a negative code:
-// -8 sha256(enc), -9 shape, -10 crypto, -11 MAC, -12 decrypt, -13 sha256(plain). The media key at HS_AKEY and the derived keys are zeroed.
+// -8 sha256(enc), -9 shape, -10 crypto, -11 MAC, -12 decrypt, -13 sha256(plain), -14 plaintext > MB_CAP. The media key at HS_AKEY and the derived keys are zeroed.
 func mw_open(kind, tot, fl) {
   let cl = tot - 10;
-  if (tot < 26 || (cl & 15) != 0 || cl > MB_CAP) { return 0 - 9; }
+  if (tot < 26 || (cl & 15) != 0 || cl > MB_CAP + 16) { return 0 - 9; }
   let body = MB_ENC + 16;
   if ((fl & 4) != 0) {
     if (wa_crypto::sha256(body, tot, HS_HASH, 0) < 0) { return 0 - 10; }
@@ -197,6 +195,7 @@ func mw_open(kind, tot, fl) {
   zero(HS_DER, 128);
   zero(HS_MAC, 32);
   if (pl <= 0) { return 0 - 12; }
+  if (pl > MB_CAP) { zero(MB_PLAIN, pl); return 0 - 14; }
   if ((fl & 2) != 0) {
     if (wa_crypto::sha256(MB_PLAIN, pl, HS_HASH, 0) < 0) { zero(MB_PLAIN, pl); return 0 - 10; }
     if (!ceq(HS_HASH, HS_ASHA, 32)) { zero(MB_PLAIN, pl); return 0 - 13; }
@@ -247,8 +246,11 @@ func op_wa_media(id_o, id_l, asp, osp) {
   let aid = v < 0 ? 0 - 1 : id_value(v);
   if (aid < 0) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   if (ld64le(ST_DD_LEN) <= 0) { return reply_domain(id_o, id_l, M_NOT_READY.off, M_NOT_READY.len); }
-  // the download / decrypt buffers (HS_ADP, HS_AKEY, MB_ENC, MB_PLAIN, the CDN socket) belong to history sync, app-state sync and the outbox while those run
-  if (ld64le(HS_ST) != 0 || ld64le(HS_NEW) != 0 || ld64le(OB_ST) != 0 || ld64le(AX_SNP) != 0) { return reply_domain(id_o, id_l, MW_E_BUSY.off, MW_E_BUSY.len); }
+  // the download / decrypt buffers (HS_ADP, HS_AKEY, MB_ENC, MB_PLAIN, the CDN socket) belong to history sync, app-state sync and the outbox
+  // while those run; MB_PLAIN also overlays wa_ws's big_ct() buffer (0xC00000..0xDFFFFF) while an oversize Noise frame is being accumulated.
+  if (ld64le(HS_ST) != 0 || ld64le(HS_NEW) != 0 || ld64le(OB_ST) != 0 || ld64le(AX_SNP) != 0 || (ld64le(WS_ACC) & 15) == 1 || ld64le(WS_BIGN) != 0) {
+    return reply_domain(id_o, id_l, MW_E_BUSY.off, MW_E_BUSY.len);
+  }
   if (wa_crypto::ensure(MB_END) < 0) { return reply_domain(id_o, id_l, MW_E_MEM.off, MW_E_MEM.len); }
   st64le(MW_AID, aid);
   let g = wa_db_bridge::db_media_get(aid);
@@ -257,14 +259,14 @@ func op_wa_media(id_o, id_l, asp, osp) {
   if (g == 0 - 2) { return mw_fail(id_o, id_l, MW_E_BADMETA.off, MW_E_BADMETA.len); }   // a column larger than its buffer
   if (g < 0) { return mw_fail(id_o, id_l, MW_E_DB.off, MW_E_DB.len); }
   // descriptor -> binary key / hashes (HS_AKEY, HS_ASHA, HS_AESHA)
-  let kl = mw_len(MW_KB, 120);
+  let kl = ld64le(MW_KBL);
   if (kl <= 0) { return mw_fail(id_o, id_l, MW_E_NOKEY.off, MW_E_NOKEY.len); }
   if (mw_b64d(MW_KB, kl, HS_AKEY, 32) != 32) { return mw_fail(id_o, id_l, MW_E_NOKEY.off, MW_E_NOKEY.len); }
   zero(MW_KB, 128);
   if (ld64le(HS_DPL) <= 0) { return mw_fail(id_o, id_l, MW_E_NOPATH.off, MW_E_NOPATH.len); }
   let fl = 1;
-  let hs = mw_hash(MW_SB, mw_len(MW_SB, 120), HS_ASHA);
-  let he = mw_hash(MW_EB, mw_len(MW_EB, 120), HS_AESHA);
+  let hs = mw_hash(MW_SB, ld64le(MW_SBL), HS_ASHA);
+  let he = mw_hash(MW_EB, ld64le(MW_EBL), HS_AESHA);
   if (hs < 0 || he < 0) { return mw_fail(id_o, id_l, MW_E_BADMETA.off, MW_E_BADMETA.len); }
   if (hs > 0) { fl |= 2; }
   if (he > 0) { fl |= 4; }
@@ -279,6 +281,7 @@ func op_wa_media(id_o, id_l, asp, osp) {
   zero(HS_ADP, 2048);
   st64le(HS_DPL, 0);
   if (tot < 0) {
+    if (tot == 0 - 9) { return mw_fail(id_o, id_l, MW_E_BIG.off, MW_E_BIG.len); }
     if (tot == 0 - 8) { return mw_fail(id_o, id_l, MW_E_EXP.off, MW_E_EXP.len); }
     if (tot == 0 - 3) { return mw_fail(id_o, id_l, MW_E_PATH.off, MW_E_PATH.len); }
     if (tot == 0 - 2) { return mw_fail(id_o, id_l, MW_E_CDN.off, MW_E_CDN.len); }
@@ -289,6 +292,7 @@ func op_wa_media(id_o, id_l, asp, osp) {
   zero(MB_ENC, 16 + tot);
   if (n < 0) {
     hs_wipe_keys();
+    if (n == 0 - 14) { return mw_fail(id_o, id_l, MW_E_BIG.off, MW_E_BIG.len); }
     if (n == 0 - 8) { return mw_fail(id_o, id_l, MW_E_ENC.off, MW_E_ENC.len); }
     if (n == 0 - 9) { return mw_fail(id_o, id_l, MW_E_SHAPE.off, MW_E_SHAPE.len); }
     if (n == 0 - 11) { return mw_fail(id_o, id_l, MW_E_MAC.off, MW_E_MAC.len); }

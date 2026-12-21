@@ -100,7 +100,7 @@ import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
 import { VideoViewerModal, type VideoViewerItem, type VideoViewerStatus } from "../components/conversation/VideoViewerModal";
-import { isEncryptedRemoteVideo, videoMetaOf } from "../stores/videoAttachment";
+import { isWhatsappMediaAttachment, videoMetaOf } from "../stores/videoAttachment";
 import { ChatWallpaper } from "../components/conversation/ChatWallpaper";
 import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
 import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
@@ -279,6 +279,7 @@ export function ConversationScreen() {
   const videoViewSrc = signal("");
   const videoViewError = signal("");
   let videoViewAtt: ConversationAttachment | null = null;
+  let videoViewChannel: string | null = null;
   let videoViewLocalPath: string | null = null;
   let videoViewToken = 0;
 
@@ -1283,12 +1284,23 @@ export function ConversationScreen() {
 
   // ---- Inline Media & Lightbox handlers ----
 
-  const findAttachmentById = (attId: number): ConversationAttachment | null => {
+  const findAttachmentWithChannel = (attId: number): { att: ConversationAttachment; channel: string | null } | null => {
     for (const m of messages()) {
       for (const a of m.attachments ?? []) {
-        if (a.id === attId) return a;
+        if (a.id === attId) return { att: a, channel: m.channel ?? null };
       }
     }
+    return null;
+  };
+
+  const findAttachmentById = (attId: number): ConversationAttachment | null =>
+    findAttachmentWithChannel(attId)?.att ?? null;
+
+  const singleChannelOf = (): string | null => {
+    const c = current();
+    const chs = c?.channels ?? [];
+    if (chs.length === 1) return chs[0]?.channel ?? null;
+    if (chs.length === 0) return activeTarget()?.channel ?? null;
     return null;
   };
 
@@ -1314,23 +1326,46 @@ export function ConversationScreen() {
     videoViewSrc.set("");
     videoViewError.set("");
     videoViewAtt = null;
+    videoViewChannel = null;
     videoViewLocalPath = null;
   }
 
   /**
    * Fetches the video into the spool and hands the viewer its validated `file://`. RS #529: an incoming WhatsApp video
    * (end-to-end encrypted) goes through the WhatsApp worker, which downloads AND decrypts it; any other channel goes
-   * through the media worker (SSRF-guarded download).
+   * through the media worker (SSRF-guarded download). Routing is keyed on channel/host independent of `att.localPath`
+   * and `att.remoteUrl` so a stale/evicted spool path or missing `remoteUrl` never falls back to `downloadAttachment`.
    */
-  const loadVideoFile = async (att: ConversationAttachment) => {
+  const loadVideoFile = async (att: ConversationAttachment, channel: string | null) => {
     const token = (videoViewToken += 1);
     videoViewStatus.set("loading");
     videoViewSrc.set("");
     videoViewError.set("");
+    videoViewLocalPath = null;
+    const whatsapp = isWhatsappMediaAttachment(att, channel ?? singleChannelOf());
     try {
-      const file = await attachmentVideoFile(att.id, await coreDataDir(), realMediaDeps(), att.localPath ?? null, isEncryptedRemoteVideo(att));
+      const file = await attachmentVideoFile(att.id, await coreDataDir(), realMediaDeps(), att.localPath ?? null, whatsapp);
       if (token !== videoViewToken) return;
       videoViewLocalPath = file.localPath;
+      if (videoViewAtt && videoViewAtt.id === att.id) {
+        videoViewAtt = { ...videoViewAtt, localPath: file.localPath, mimeType: file.mimeType ?? videoViewAtt.mimeType };
+      }
+      if (file.localPath && att.localPath !== file.localPath) {
+        messages.set(
+          messages().map((m) =>
+            (m.attachments ?? []).some((a) => a.id === att.id)
+              ? {
+                  ...m,
+                  attachments: (m.attachments ?? []).map((a) =>
+                    a.id === att.id
+                      ? { ...a, localPath: file.localPath, mimeType: a.mimeType ?? file.mimeType ?? undefined }
+                      : a,
+                  ),
+                }
+              : m,
+          ),
+        );
+      }
       videoViewSrc.set(file.fileUrl);
       videoViewStatus.set("ready");
     } catch (e) {
@@ -1352,10 +1387,12 @@ export function ConversationScreen() {
   const openVideo = (messageId: number, att: ConversationAttachment) => {
     closeAllPopovers();
     const msg = messages().find((m) => m.id === messageId);
+    const channel = msg?.channel ?? singleChannelOf();
     const meta = videoMetaOf(att, msg?.content ?? null);
     const poster = safeMediaUrl(att.thumbnailUrl);
     videoViewAtt = att;
-    videoViewLocalPath = att.localPath ?? null;
+    videoViewChannel = channel;
+    videoViewLocalPath = null;
     videoViewItem.set({
       attachmentId: att.id,
       fileName: att.fileName || "Video",
@@ -1366,7 +1403,7 @@ export function ConversationScreen() {
       blockedReason: null,
     });
     videoViewOpen.set(true);
-    void loadVideoFile(att);
+    void loadVideoFile(att, channel);
   };
 
   const retryAttachmentMedia = (att: ConversationAttachment) => {
@@ -1484,18 +1521,30 @@ export function ConversationScreen() {
     localPath?: string | null;
     fileName?: string | null;
     mimeType?: string | null;
+    /** RS #529: true for WhatsApp E2E attachments; forbids ever falling back to unencrypted `downloadAttachment`. */
+    whatsapp?: boolean;
   }
+
+  const isKnownWhatsapp = (known: KnownAttachment): boolean => {
+    if (known.whatsapp === true) return true;
+    const found = known.attachmentId && known.attachmentId > 0 ? findAttachmentWithChannel(known.attachmentId) : null;
+    return isWhatsappMediaAttachment(found?.att ?? null, found?.channel ?? singleChannelOf());
+  };
 
   /** Fills `localPath`, `fileName` and `mimeType` from the resolved media, the loaded timeline and, last, `downloadAttachment`. */
   const completeAttachment = async (known: KnownAttachment): Promise<DownloadedAttachment & { downloaded: boolean }> => {
     const id = known.attachmentId;
-    const loaded = id && id > 0 ? findAttachmentById(id) : null;
+    const found = id && id > 0 ? findAttachmentWithChannel(id) : null;
+    const loaded = found?.att ?? null;
     const resolvedPath = id ? (resolvedMedia()[id]?.localPath ?? null) : null;
     let localPath = known.localPath ?? resolvedPath ?? loaded?.localPath ?? null;
     let fileName = known.fileName ?? loaded?.fileName ?? null;
     let mimeType = known.mimeType ?? loaded?.mimeType ?? null;
     let downloaded = false;
-    if ((!localPath || !fileName || !mimeType) && id && id > 0) {
+    const whatsapp = isKnownWhatsapp(known);
+    // RS #529 (Alice B1): never call plain `downloadAttachment` for WhatsApp E2E attachments (it would download
+    // raw ciphertext and overwrite `message_attachments.local_path` in the DB).
+    if (!whatsapp && (!localPath || !fileName || !mimeType) && id && id > 0) {
       try {
         const dl = (await ConversationNetwork.downloadAttachment(id)) as DownloadedAttachment | null;
         downloaded = true;
@@ -1532,18 +1581,43 @@ export function ConversationScreen() {
       notify("Tệp này chưa có mã đính kèm để lưu về máy.", "warning");
       return;
     }
+    const found = findAttachmentWithChannel(attachmentId);
+    const loaded = found?.att ?? null;
+    const whatsapp = isKnownWhatsapp(known);
+    const knownPath = known.localPath ?? resolvedMedia()[attachmentId]?.localPath ?? loaded?.localPath ?? null;
+    const fileName = known.fileName ?? loaded?.fileName ?? null;
+    const mimeType = known.mimeType ?? loaded?.mimeType ?? null;
     try {
+      const dataDir = await coreDataDir();
+      if (whatsapp) {
+        // RS #529 (Alice B1): never call plain `downloadAttachment` on WhatsApp E2E media; save only from an
+        // already-decrypted spool file validated inside `attachments-spool` by `saveAttachmentAs`.
+        if (!knownPath) {
+          notify("Tệp này chưa có bản đã giải mã trên máy để lưu về máy.", "warning");
+          return;
+        }
+        const res = await saveAttachmentAs(attachmentId, { localPath: knownPath, fileName, mimeType }, dataDir);
+        notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
+        return;
+      }
+      if (knownPath) {
+        try {
+          const res = await saveAttachmentAs(attachmentId, { localPath: knownPath, fileName, mimeType }, dataDir);
+          notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
+          return;
+        } catch (err) {
+          if (err instanceof GapError && err.message.includes("8 MiB")) throw err;
+          // Stale or non-spool path on a non-WhatsApp attachment: fall through to downloadAttachment.
+        }
+      }
       const downloaded = (await ConversationNetwork.downloadAttachment(attachmentId)) as DownloadedAttachment | null;
-      // `downloadAttachment` không trả `localPath` (native giấu đi); lấy từ tệp đang hiển thị hoặc ảnh đã resolve.
-      const loaded = findAttachmentById(attachmentId);
-      const knownPath = known.localPath ?? resolvedMedia()[attachmentId]?.localPath ?? loaded?.localPath ?? null;
       const source: DownloadedAttachment = {
         ...(downloaded ?? {}),
         localPath: downloaded?.localPath ?? knownPath ?? undefined,
-        fileName: downloaded?.fileName ?? known.fileName ?? loaded?.fileName ?? null,
-        mimeType: downloaded?.mimeType ?? known.mimeType ?? loaded?.mimeType ?? null,
+        fileName: downloaded?.fileName ?? fileName,
+        mimeType: downloaded?.mimeType ?? mimeType,
       };
-      const res = await saveAttachmentAs(attachmentId, source, await coreDataDir());
+      const res = await saveAttachmentAs(attachmentId, source, dataDir);
       notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
     } catch (e) {
       const f = report(e, {
@@ -2849,10 +2923,26 @@ export function ConversationScreen() {
         errorMessage={videoViewError}
         onClose={closeVideoViewer}
         onRetry={() => {
-          if (videoViewAtt !== null) void loadVideoFile(videoViewAtt);
+          if (videoViewAtt !== null) void loadVideoFile(videoViewAtt, videoViewChannel);
         }}
-        onSave={(v) => saveAttachmentById({ attachmentId: v.attachmentId, localPath: videoViewLocalPath, fileName: v.fileName })}
-        onOpenExternal={(v) => openAttachmentFileById({ attachmentId: v.attachmentId, localPath: videoViewLocalPath, fileName: v.fileName, mimeType: videoViewAtt?.mimeType ?? "video/mp4" })}
+        onSave={(v) =>
+          saveAttachmentById({
+            attachmentId: v.attachmentId,
+            localPath: videoViewLocalPath,
+            fileName: v.fileName,
+            mimeType: videoViewAtt?.mimeType ?? "video/mp4",
+            whatsapp: isWhatsappMediaAttachment(videoViewAtt, videoViewChannel ?? singleChannelOf()),
+          })
+        }
+        onOpenExternal={(v) =>
+          openAttachmentFileById({
+            attachmentId: v.attachmentId,
+            localPath: videoViewLocalPath,
+            fileName: v.fileName,
+            mimeType: videoViewAtt?.mimeType ?? "video/mp4",
+            whatsapp: isWhatsappMediaAttachment(videoViewAtt, videoViewChannel ?? singleChannelOf()),
+          })
+        }
       />
       <GroupMemberProfileModal
         open={() => memberProfile() !== null}
