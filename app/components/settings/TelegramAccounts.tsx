@@ -31,10 +31,34 @@ interface TelegramAccountRow {
   channel: string;
   displayName?: string | null;
   phoneNumber?: string | null;
+  phone_number?: string | null;
   connectionStatus?: string | null;
 }
 
+interface LocalAuthorizedEntry {
+  row: TelegramAccountRow;
+  /** DB account IDs already known before this login succeeded (used to prune temp cards once DB upsert lands). */
+  knownDbIds: ReadonlySet<number>;
+}
+
 const QR_MAX_AUTO_REFRESH = 3;
+
+function normPhoneDigits(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  const digits = raw.replace(/[^0-9]/gu, "");
+  return digits.length >= 5 ? digits : "";
+}
+
+function sameTelegramAccount(local: TelegramAccountRow, db: TelegramAccountRow): boolean {
+  if (local.id === db.id) return true;
+  const localPhone = normPhoneDigits(local.phoneNumber) || normPhoneDigits(local.displayName);
+  const dbPhone = normPhoneDigits(db.phoneNumber) || normPhoneDigits(db.displayName);
+  if (localPhone !== "" && dbPhone !== "" && localPhone === dbPhone) return true;
+  const localName = (local.displayName ?? "").trim().toLowerCase();
+  const dbName = (db.displayName ?? "").trim().toLowerCase();
+  if (localName !== "" && dbName !== "" && localName === dbName) return true;
+  return false;
+}
 
 function statusBadge(status: string | null | undefined): { label: string; tone: "success" | "warning" | "neutral" } {
   const s = (status ?? "").toLowerCase();
@@ -56,7 +80,7 @@ export function TelegramAccounts() {
   let disposed = false;
 
   const accounts = signal<TelegramAccountRow[]>([]);
-  const localAuthorized = signal<TelegramAccountRow[]>([]);
+  const localAuthorized = signal<LocalAuthorizedEntry[]>([]);
   const ready = signal(false);
   const failed = signal(false);
   const dataDirHint = signal<string | null>(null);
@@ -105,7 +129,7 @@ export function TelegramAccounts() {
   let qrTimer: ReturnType<typeof setInterval> | null = null;
   let qrRefreshGraceTimer: ReturnType<typeof setTimeout> | null = null;
   let floodTimer: ReturnType<typeof setInterval> | null = null;
-  let activeStep: "code" | "password" = "code";
+  let activeStep: "qr" | "phone-input" | "code" | "password" = "qr";
 
   const stopQrTimer = () => {
     if (qrTimer !== null) {
@@ -221,8 +245,9 @@ export function TelegramAccounts() {
 
   const visibleAccounts = computed<TelegramAccountRow[]>(() => {
     const rows = accounts();
-    const seen = new Set(rows.map((r) => r.id));
-    const extras = localAuthorized().filter((r) => !seen.has(r.id));
+    const extras = localAuthorized()
+      .map((entry) => entry.row)
+      .filter((local) => !rows.some((db) => sameTelegramAccount(local, db)));
     return [...rows, ...extras];
   });
 
@@ -234,10 +259,25 @@ export function TelegramAccounts() {
         coreDataDir().catch(() => null),
       ]);
       if (disposed) return;
-      const list = Array.isArray(direct)
-        ? direct.filter((a) => normalizeChannel(a.channel) === "telegram")
+      const list: TelegramAccountRow[] = Array.isArray(direct)
+        ? direct
+            .filter((a) => normalizeChannel(a.channel) === "telegram")
+            .map((a) => ({
+              ...a,
+              phoneNumber: a.phoneNumber ?? a.phone_number ?? null,
+            }))
         : [];
       accounts.set(list);
+      // PR #532 N1: prune temporary `localAuthorized` cards once DB `channel_accounts` reflects the account
+      // (either by matching id/phoneNumber/displayName or when a brand-new DB row appears after login).
+      const prevLocal = localAuthorized();
+      if (prevLocal.length > 0 && list.length > 0) {
+        const remaining = prevLocal.filter(
+          (entry) =>
+            !list.some((db) => sameTelegramAccount(entry.row, db) || !entry.knownDbIds.has(db.id)),
+        );
+        if (remaining.length !== prevLocal.length) localAuthorized.set(remaining);
+      }
       if (typeof dir === "string" && dir.trim() !== "") dataDirHint.set(dir);
       ready.set(true);
       failed.set(false);
@@ -252,6 +292,7 @@ export function TelegramAccounts() {
     if (!auto) qrAutoRefreshes = 0;
     cancelActiveAttempt();
     clearAttemptUi();
+    activeStep = "qr";
     mode.set("qr");
     phase.set("connecting");
     statusText.set(auto ? "Mã QR cũ đã hết hạn, đang tạo mã mới…" : "Đang kết nối Telegram…");
@@ -281,6 +322,7 @@ export function TelegramAccounts() {
     } else {
       cancelActiveAttempt();
       clearAttemptUi();
+      activeStep = "phone-input";
       mode.set("phone");
       phase.set("phone-input");
       statusText.set("");
@@ -294,6 +336,7 @@ export function TelegramAccounts() {
     } else {
       cancelActiveAttempt();
       clearAttemptUi();
+      activeStep = "phone-input";
       mode.set("phone");
       phase.set("phone-input");
       statusText.set("");
@@ -311,6 +354,7 @@ export function TelegramAccounts() {
     }
     cancelActiveAttempt();
     clearAttemptUi();
+    activeStep = "phone-input";
     mode.set("phone");
     phase.set("connecting");
     sentPhone.set(parsed.normalized);
@@ -413,6 +457,7 @@ export function TelegramAccounts() {
     } else {
       cancelActiveAttempt();
       clearAttemptUi();
+      activeStep = "phone-input";
       phase.set("phone-input");
       statusText.set("");
     }
@@ -468,6 +513,7 @@ export function TelegramAccounts() {
       errorText.set(null);
       errorReason.set(null);
       errorFatal.set(false);
+      activeStep = "qr";
       phase.set("qr");
       qrUrl.set(ev.url);
       qrSequence.set(ev.sequence);
@@ -525,15 +571,20 @@ export function TelegramAccounts() {
       phase.set("idle");
       statusText.set("");
       modalOpen.set(false);
+      const effectiveId = ev.accountId > 0 ? ev.accountId : ev.userId > 0 ? ev.userId : Date.now();
       const label = ev.phoneNumber || (ev.userId > 0 ? `Telegram #${ev.userId}` : "Tài khoản Telegram");
       const nextRow: TelegramAccountRow = {
-        id: ev.userId > 0 ? ev.userId : Date.now(),
+        id: effectiveId,
         channel: "telegram",
         displayName: label,
         phoneNumber: ev.phoneNumber || null,
         connectionStatus: "connected",
       };
-      localAuthorized.set([...localAuthorized().filter((r) => r.id !== nextRow.id), nextRow]);
+      const knownDbIds = new Set(accounts().map((r) => r.id));
+      localAuthorized.set([
+        ...localAuthorized().filter((entry) => !sameTelegramAccount(entry.row, nextRow)),
+        { row: nextRow, knownDbIds },
+      ]);
       notify("Đã kết nối tài khoản Telegram", "success");
       void load();
       return;
@@ -553,9 +604,18 @@ export function TelegramAccounts() {
         phase.set("error");
       } else {
         // Non-fatal failure: keep the active step so the person can retry immediately without restarting.
-        if (ev.reason === "code_invalid") phase.set("code");
-        else if (ev.reason === "password_invalid") phase.set("password");
-        else phase.set(activeStep);
+        if (ev.reason === "code_invalid") {
+          activeStep = "code";
+          phase.set("code");
+        } else if (ev.reason === "password_invalid") {
+          activeStep = "password";
+          phase.set("password");
+        } else if (ev.reason === "phone_invalid") {
+          activeStep = "phone-input";
+          phase.set("phone-input");
+        } else {
+          phase.set(activeStep);
+        }
       }
       return;
     }
@@ -571,9 +631,17 @@ export function TelegramAccounts() {
         attemptId.set(null);
         phase.set("error");
       } else if (ev.scope === "password") {
+        activeStep = "password";
         phase.set("password");
       } else if (ev.scope === "code") {
+        activeStep = "code";
         phase.set("code");
+      } else if (ev.scope === "phone") {
+        activeStep = "phone-input";
+        phase.set("phone-input");
+      } else if (ev.scope === "qr") {
+        activeStep = "qr";
+        phase.set("qr");
       } else {
         phase.set(activeStep);
       }
@@ -582,6 +650,10 @@ export function TelegramAccounts() {
 
   cleanup(() => {
     disposed = true;
+    // PR #532 N2: cancel any in-flight Telegram login attempt if the component unmounts while modal is still open.
+    if (modalOpen() || attemptId() !== null) {
+      cancelActiveAttempt();
+    }
     stopEvents();
     stopQrTimer();
     stopFloodTimer();

@@ -19,7 +19,10 @@
  *  5. Light & Dark theme verification + static motion/token guard on `TelegramAccounts.tsx`.
  */
 import { expect, test } from "nsh/test";
+import { configureCoreRuntime, isTelegramAccountEnabled, startCore, switchDataDir } from "./stores/core";
 import { onLocalEvent } from "./stores/coreEvents";
+import { subscribeCoreEvents } from "./stores/coreEventSource";
+import { registerRulPort, resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import {
   ENGINE_BRIDGE_KEYS,
   TELEGRAM_WORKER_KEYS,
@@ -27,6 +30,15 @@ import {
   engineHandlers,
 } from "./stores/engineBridge";
 import { useEngineCaller } from "./stores/engineOps";
+import { mediaHandlers } from "./stores/mediaBridge";
+import {
+  attachmentMediaDataUrl,
+  attachmentVideoFile,
+  downloadAttachment,
+  downloadTelegramMedia,
+  type ImageDataUrl,
+  type MediaDeps,
+} from "./stores/mediaSpool";
 import {
   formatTelegramCountdown,
   makeTelegramAttemptId,
@@ -39,6 +51,7 @@ import { callTelegramWorker, mapTelegramError, useTelegramWorkerCaller } from ".
 import {
   setTelegramWorkerDataDir,
   stopTelegramWorker,
+  telegramWorkerProblem,
   telegramWorkerState,
   useTelegramWorkerFactory,
 } from "./stores/telegramWorker";
@@ -843,4 +856,498 @@ test("RS #499 Light & Dark themes: Telegram login modal (QR & 2FA) renders clean
     await app.press("id:settings-tg-cancel");
     await app.waitFor("id:settings-tg-login-modal", { state: "gone", timeout: 4000 });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 9. Desktop auto-start `rsale-tg-worker` & realtime event forwarding
+// ---------------------------------------------------------------------------
+
+test("RS #499 auto-start: startCore() spawns rsale-tg-worker iff enabled Telegram account exists, forwards realtime delta/invalidated, and ignores missing binary", async () => {
+  expect(isTelegramAccountEnabled({ id: 1, channel: "telegram", enabled: 1 })).toBe(true);
+  expect(isTelegramAccountEnabled({ id: 1, channel: "telegram", enabled: 0 })).toBe(false);
+  expect(isTelegramAccountEnabled({ id: 1, channel: "telegram", connectionStatus: "connected" })).toBe(true);
+  expect(isTelegramAccountEnabled({ id: 1, channel: "telegram", connectionStatus: "disconnected" })).toBe(false);
+  expect(isTelegramAccountEnabled({ id: 1, channel: "zalo", enabled: 1 })).toBe(false);
+
+  let spawns = 0;
+  let lastChild: ReturnType<typeof makeFakeTgChild> | null = null;
+  let directRows: unknown[] = [];
+
+  useTelegramWorkerFactory((opts) => {
+    return new ZaloWorkerClient({
+      ...opts,
+      spawn: () => {
+        spawns += 1;
+        lastChild = makeFakeTgChild();
+        return lastChild;
+      },
+    });
+  });
+
+  resetRoute();
+  registerRulPort({
+    call: async (mod, cmd) => {
+      if (mod === "Conversations" && cmd === "directChatAccounts") return directRows;
+      return [];
+    },
+  });
+  setRouteAllForTests(true);
+
+  const realtimeEvents: Array<[string, unknown]> = [];
+  const stopSub = subscribeCoreEvents((name, payload) => {
+    if (name === "conversation-message-delta" || name === "conversation-invalidated") {
+      realtimeEvents.push([name, payload]);
+    }
+  });
+
+  try {
+    // Case A: 0 Telegram accounts (only Zalo) -> 0 spawns
+    directRows = [{ id: 1, channel: "zalo", displayName: "Zalo Main", connectionStatus: "connected" }];
+    configureCoreRuntime({
+      readProcessDataDir: () => "/tmp/rs-499-autostart-none",
+      isWorkerEnabled: () => true,
+      connectWorker: async () => ({ keys: [], notes: [] }),
+      disconnectWorker: async () => undefined,
+      hasEnabledWhatsappAccount: async () => false,
+    });
+    await startCore();
+    expect(spawns).toBe(0);
+    expect(telegramWorkerState()).toBe("stopped");
+
+    // Case B: disabled Telegram account (`enabled: 0`) -> still 0 spawns
+    await switchDataDir("/tmp/rs-499-autostart-disabled");
+    directRows = [{ id: 9, channel: "telegram", enabled: 0, displayName: "TG Off" }];
+    await startCore();
+    expect(spawns).toBe(0);
+    expect(telegramWorkerState()).toBe("stopped");
+
+    // Case C: enabled Telegram account (`enabled: 1`) -> auto-starts rsale-tg-worker and forwards realtime events
+    await switchDataDir("/tmp/rs-499-autostart-enabled");
+    directRows = [{ id: 9, channel: "telegram", enabled: 1, displayName: "TG Sales", connectionStatus: "connected" }];
+    await startCore();
+    expect(spawns).toBe(1);
+    expect(lastChild).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 25));
+    expect(telegramWorkerState()).toBe("running");
+
+    lastChild!.emitStdout(
+      JSON.stringify({
+        event: "conversation-message-delta",
+        data: { conversationId: 703, channel: "telegram", messageId: 9001, direction: "inbound" },
+      }),
+    );
+    lastChild!.emitStdout(
+      JSON.stringify({
+        event: "conversation-invalidated",
+        data: { conversationId: 703, channel: "telegram", reason: "message" },
+      }),
+    );
+    expect(realtimeEvents).toEqual([
+      ["conversation-message-delta", { conversationId: 703, channel: "telegram", messageId: 9001, direction: "inbound" }],
+      ["conversation-invalidated", { conversationId: 703, channel: "telegram", reason: "message" }],
+    ]);
+
+    // Case D: missing binary (`ENOENT`) during desktop boot -> best-effort: never throws, never blocks, stays quietly stopped
+    await switchDataDir("/tmp/rs-499-autostart-missing-bin");
+    useTelegramWorkerFactory(
+      (opts) =>
+        new ZaloWorkerClient({
+          ...opts,
+          spawn: () => {
+            throw Object.assign(new Error("spawn ENOENT /opt/rsale/rsale-tg-worker"), { code: "ENOENT" });
+          },
+        }),
+    );
+    await startCore();
+    expect(telegramWorkerState()).toBe("stopped");
+    expect(telegramWorkerProblem()).toBeNull();
+  } finally {
+    stopSub();
+    await stopTelegramWorker();
+    useTelegramWorkerFactory(null);
+    configureCoreRuntime(null);
+    registerRulPort(null);
+    resetRoute();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 10. Telegram media download routing to `rsale-tg-worker` (0 bytes via JS)
+// ---------------------------------------------------------------------------
+
+test("RS #499 media routing: Telegram image/video/file downloads route exclusively to rsale-tg-worker with 0 bytes via JS and strict attachments-spool containment", async () => {
+  const DATA = "/tmp/rs-499-tg-media-spool";
+  const tgPhoto = `${DATA}/attachments-spool/tg_att_101.jpg`;
+  const tgVideo = `${DATA}/attachments-spool/tg_att_102.mp4`;
+  const waVideo = `${DATA}/attachments-spool/wa_att_201.mp4`;
+  const zaloPhoto = `${DATA}/attachments-spool/zalo_att_301.png`;
+  const escapedPath = `${DATA}/telegram-media/tg_att_999.jpg`;
+
+  const tgCalls: Array<{ op: string; args?: Record<string, unknown> }> = [];
+  const waCalls: Array<{ op: string; args?: Record<string, unknown> }> = [];
+  const mediaCalls: Array<{ op: string; args?: Record<string, unknown> }> = [];
+  const readFileCalls: string[] = [];
+
+  const sizes = new Map<string, number>([
+    [tgPhoto, 48_000],
+    [tgVideo, 1_250_000],
+    [waVideo, 980_000],
+    [zaloPhoto, 32_000],
+    [escapedPath, 12_000],
+  ]);
+  const enoent = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+
+  const deps: MediaDeps = {
+    pickFiles: async () => [],
+    readClipboardImage: async () => null,
+    fs: {
+      lstat: async (p) => {
+        const size = sizes.get(p);
+        if (size === undefined) throw enoent();
+        return { isFile: () => true, isSymbolicLink: () => false, size };
+      },
+      readFile: async (p) => {
+        readFileCalls.push(p);
+        throw new Error("0 bytes through JS: fs.readFile must not run for Telegram/WA/Zalo file:// media");
+      },
+      writeFile: async () => undefined,
+      mkdir: async () => undefined,
+      exists: async (p) => sizes.has(p),
+      unlink: async () => undefined,
+    },
+    uuid: () => "0b9a5f3c-1d2e-4f60-8a7b-9c0d1e2f3a4b",
+    engine: {
+      call: async (op, args) => {
+        mediaCalls.push({ op, args });
+        return { attachmentId: args?.attachmentId, localPath: zaloPhoto, mimeType: "image/png" };
+      },
+    },
+    waEngine: {
+      call: async (op, args) => {
+        waCalls.push({ op, args });
+        return { localPath: waVideo, mimeType: "video/mp4", sizeBytes: 980_000 };
+      },
+    },
+    tgEngine: {
+      call: async (op, args) => {
+        tgCalls.push({ op, args });
+        const id = Number(args?.attachmentId);
+        if (id === 101) return { attachmentId: 101, localPath: tgPhoto, mimeType: "image/jpeg" };
+        if (id === 102) return { attachmentId: 102, localPath: tgVideo, mimeType: "video/mp4" };
+        if (id === 999) return { attachmentId: 999, localPath: escapedPath, mimeType: "image/jpeg" };
+        return { attachmentId: id, localPath: null };
+      },
+    },
+    preferFileUrl: true,
+  };
+
+  // 1. Telegram image (no localPath) -> rsale-tg-worker, 0 bytes via JS, validated file:// in attachments-spool
+  const img = await attachmentMediaDataUrl(101, DATA, deps, null, "image/jpeg", "telegram");
+  expect(img.dataUrl).toBe(`file://${tgPhoto}`);
+  expect(img.localPath).toBe(tgPhoto);
+  expect(img.mimeType).toBe("image/jpeg");
+  expect(tgCalls).toEqual([{ op: "telegram.downloadMedia", args: { attachmentId: 101 } }]);
+  expect(mediaCalls).toEqual([]);
+  expect(waCalls).toEqual([]);
+  expect(readFileCalls).toEqual([]);
+
+  // 2. Telegram video (no localPath) -> rsale-tg-worker, 0 bytes via JS, validated file://
+  const vid = await attachmentVideoFile(102, DATA, deps, null, false, true);
+  expect(vid.fileUrl).toBe(`file://${tgVideo}`);
+  expect(vid.localPath).toBe(tgVideo);
+  expect(tgCalls).toEqual([
+    { op: "telegram.downloadMedia", args: { attachmentId: 101 } },
+    { op: "telegram.downloadMedia", args: { attachmentId: 102 } },
+  ]);
+  expect(mediaCalls).toEqual([]);
+  expect(waCalls).toEqual([]);
+
+  // 3. Containment guard: path outside attachments-spool (e.g. telegram-media/) MUST be rejected
+  let rejectedOutside = false;
+  try {
+    await attachmentMediaDataUrl(999, DATA, deps, null, "image/jpeg", "telegram");
+  } catch (e) {
+    rejectedOutside = (e as { code?: string })?.code === "invalid_request";
+  }
+  expect(rejectedOutside).toBe(true);
+
+  // 4. Direct downloadTelegramMedia & downloadAttachment(..., "telegram") & mediaBridge routing
+  const rec = await downloadTelegramMedia(101, deps);
+  expect(rec.localPath).toBe(tgPhoto);
+  const dlViaChannel = (await downloadAttachment(102, deps, "telegram")) as { localPath: string };
+  expect(dlViaChannel.localPath).toBe(tgVideo);
+
+  const handlers = mediaHandlers(async () => DATA, deps);
+  const bridgedTg = (await handlers["ConversationNetwork.attachmentMediaDataUrl"]([
+    101,
+    null,
+    "image/jpeg",
+    "telegram",
+  ])) as ImageDataUrl;
+  expect(bridgedTg.dataUrl).toBe(`file://${tgPhoto}`);
+  expect(mediaCalls).toEqual([]);
+
+  // 5. Non-regression: WhatsApp E2E still routes to waEngine and Zalo/Messenger still route to media worker
+  const waVid = await attachmentVideoFile(201, DATA, deps, null, true, false);
+  expect(waVid.fileUrl).toBe(`file://${waVideo}`);
+  expect(waCalls).toEqual([{ op: "conversationNetwork.downloadWhatsappMedia", args: { attachmentId: 201 } }]);
+
+  const zaloImg = await attachmentMediaDataUrl(301, DATA, deps, null, "image/png", "zalo");
+  expect(zaloImg.dataUrl).toBe(`file://${zaloPhoto}`);
+  expect(mediaCalls).toEqual([{ op: "conversationNetwork.downloadAttachment", args: { attachmentId: 301 } }]);
+  expect(readFileCalls).toEqual([]);
+});
+
+test("RS #499 ConversationScreen E2E: Telegram image and video with null localPath route to rsale-tg-worker (telegram.downloadMedia), never rsale-media-worker", async () => {
+  resetInboxChannelsForTests();
+  const dataDir = `/tmp/rs-499-conv-media-${Date.now()}`;
+  const rig = createArea5Rig(dataDir);
+  const photoPath = `${dataDir}/attachments-spool/tg_att_4991.png`;
+  const videoPath = `${dataDir}/attachments-spool/tg_att_4992.mp4`;
+  // 1x1 PNG & minimal ftyp MP4 in the sandboxed attachments-spool (no real disk I/O)
+  rig.sys.files.set(photoPath, {
+    kind: "file",
+    data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]),
+  });
+  rig.sys.files.set(videoPath, {
+    kind: "file",
+    data: new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]),
+  });
+  rig.attachmentDownloads[4991] = { id: 4991, localPath: photoPath, mimeType: "image/png", fileName: "tg_photo.png" };
+  rig.attachmentDownloads[4992] = { id: 4992, localPath: videoPath, mimeType: "video/mp4", fileName: "tg_clip.mp4" };
+
+  rig.directAccounts = [
+    { id: 9, channel: "telegram", accountKey: "tg-9", displayName: "TG Sales", connectionStatus: "connected" },
+  ];
+  rig.inboxRows = [
+    {
+      key: "lead:499",
+      kind: "customer",
+      leadId: 499,
+      title: "Khách Media Telegram",
+      lastMessagePreview: "Video Telegram",
+      lastMessageAt: "2026-12-21T11:00:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "telegram", messageCount: 2, unreadCount: 0 }],
+      replyTargets: [{ conversationId: 799, channelAccountId: 9, channel: "telegram", conversationKind: "direct" }],
+    },
+  ];
+  rig.timelinesByLead[499] = [
+    {
+      id: 49901,
+      conversationId: 799,
+      channel: "telegram",
+      direction: "inbound",
+      contentType: "image",
+      textContent: null,
+      occurredAt: "2026-12-21T10:59:00Z",
+      status: "received",
+      attachments: [
+        {
+          id: 4991,
+          mediaType: "image",
+          mimeType: "image/png",
+          fileName: "tg_photo.png",
+          localPath: null,
+          remoteUrl: null,
+          thumbnailUrl: null,
+        },
+      ],
+    },
+    {
+      id: 49902,
+      conversationId: 799,
+      channel: "telegram",
+      direction: "inbound",
+      contentType: "video",
+      textContent: null,
+      occurredAt: "2026-12-21T11:00:00Z",
+      status: "received",
+      attachments: [
+        {
+          id: 4992,
+          mediaType: "video",
+          mimeType: "video/mp4",
+          fileName: "tg_clip.mp4",
+          localPath: null,
+          remoteUrl: null,
+          thumbnailUrl: null,
+          durationSeconds: 12,
+          sizeBytes: 12,
+        },
+      ],
+    },
+  ];
+
+  const app = await openMolArea5(rig);
+  await app.setViewport(1280, 800);
+  await app.waitFor("id:inbox-lead:499", { timeout: 8000 });
+  await app.press("id:inbox-lead:499");
+  await app.waitFor("id:msg-video-4992", { timeout: 6000 });
+
+  // Wait for Telegram inline photo 4991 to resolve through telegram.downloadMedia
+  await app.waitUntil(
+    () => rig.engineCalls.some((c) => c.op === "telegram.downloadMedia" && Number(c.args.attachmentId) === 4991),
+    { timeout: 6000 },
+  );
+
+  // Press Telegram video 4992 -> video viewer downloads via telegram.downloadMedia
+  await app.press("id:msg-video-4992");
+  await app.waitFor("id:video-viewer-modal", { timeout: 4000 });
+  await app.waitUntil(
+    () => rig.engineCalls.some((c) => c.op === "telegram.downloadMedia" && Number(c.args.attachmentId) === 4992),
+    { timeout: 6000 },
+  );
+
+  // rsale-media-worker's downloadAttachment and WhatsApp's downloadWhatsappMedia MUST NOT be called for Telegram media
+  expect(rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadAttachment")).toEqual([]);
+  expect(rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadWhatsappMedia")).toEqual([]);
+  resetInboxChannelsForTests();
+});
+
+// ---------------------------------------------------------------------------
+// 11. Alice PR #532 QA notes: N1 (dedup), N2 (cleanup cancel), N3 (activeStep)
+// ---------------------------------------------------------------------------
+
+test("RS #499 Alice PR #532 N1: localAuthorized deduplicates against DB channel_accounts by phoneNumber and new DB row (no duplicate card)", async () => {
+  let activeAttempt = "";
+  let dbRows: Array<Record<string, unknown>> = [];
+
+  const { app, emit } = await openTelegramTab({
+    "Conversations.directChatAccounts": () => dbRows,
+    "ConversationNetwork.startTelegramQr": (aid) => {
+      activeAttempt = String(aid);
+      return { attemptId: aid, phase: "connecting" };
+    },
+    "ConversationNetwork.cancelTelegramLogin": () => null,
+  });
+
+  await app.press("id:settings-tg-add");
+  await app.waitUntil(() => activeAttempt !== "", { timeout: 4000 });
+
+  // Backend persists SQLite row with accountId=42 (different from Telegram userId=777001)
+  dbRows = [
+    {
+      id: 42,
+      channel: "telegram",
+      displayName: "Minh Telegram",
+      phoneNumber: "+84901234567",
+      connectionStatus: "connected",
+    },
+  ];
+  await emit("telegram-login-success", {
+    attemptId: activeAttempt,
+    userId: 777001,
+    phoneNumber: "+84901234567",
+    sessionFile: "tg_42.tgs",
+  });
+  await app.waitFor("id:settings-tg-login-modal", { state: "gone", timeout: 4000 });
+  await app.waitFor("id:settings-tg-account-42", { timeout: 4000 });
+  // Temporary card with userId 777001 MUST NOT appear alongside DB card 42
+  expect(app.shows("id:settings-tg-account-777001")).toBe(false);
+
+  // Also verify dedup when DB row omits phoneNumber (only id + displayName, as in directChatAccounts SQL)
+  activeAttempt = "";
+  await app.press("id:settings-tg-add");
+  await app.waitUntil(() => activeAttempt !== "", { timeout: 4000 });
+  dbRows = [
+    ...dbRows,
+    { id: 43, channel: "telegram", displayName: "Lan Sales", connectionStatus: "connected" },
+  ];
+  await emit("telegram-login-success", {
+    attemptId: activeAttempt,
+    userId: 888002,
+    phoneNumber: "+84909998888",
+    sessionFile: "tg_43.tgs",
+  });
+  await app.waitFor("id:settings-tg-account-43", { timeout: 4000 });
+  expect(app.shows("id:settings-tg-account-888002")).toBe(false);
+});
+
+test("RS #499 Alice PR #532 N2: unmounting TelegramAccounts while login modal is open cancels the active attempt", async () => {
+  const cancelled: string[] = [];
+  let activeAttempt = "";
+
+  const { app } = await openTelegramTab({
+    "Conversations.directChatAccounts": () => [],
+    "ConversationNetwork.startTelegramQr": (aid) => {
+      activeAttempt = String(aid);
+      return { attemptId: aid, phase: "connecting" };
+    },
+    "ConversationNetwork.cancelTelegramLogin": (aid) => {
+      cancelled.push(String(aid));
+      return null;
+    },
+  });
+
+  await app.press("id:settings-tg-add");
+  await app.waitFor("id:settings-tg-login-modal", { timeout: 4000 });
+  await app.waitUntil(() => activeAttempt !== "", { timeout: 4000 });
+
+  // Navigate away (notification / tray) while login modal is still open -> unmounts TelegramAccounts -> cleanup() cancels attempt
+  await emitEvent(app, "route-leads");
+  await app.waitUntil(() => cancelled.includes(activeAttempt), { timeout: 4000 });
+  expect(cancelled).toEqual([activeAttempt]);
+});
+
+test("RS #499 Alice PR #532 N3: activeStep stays synchronized across QR <-> Phone switches on non-fatal errors", async () => {
+  let activeAttempt = "";
+
+  const { app, emit } = await openTelegramTab({
+    "Conversations.directChatAccounts": () => [],
+    "ConversationNetwork.startTelegramQr": (aid) => {
+      activeAttempt = String(aid);
+      return { attemptId: aid, phase: "connecting" };
+    },
+    "ConversationNetwork.startTelegramPhone": (aid) => {
+      activeAttempt = String(aid);
+      return { attemptId: aid, phase: "connecting" };
+    },
+    "ConversationNetwork.whatsappQrImage": () => FAKE_QR_PNG,
+    "ConversationNetwork.cancelTelegramLogin": () => null,
+  });
+
+  await app.press("id:settings-tg-add");
+  await app.waitUntil(() => activeAttempt !== "", { timeout: 4000 });
+
+  // Switch to Phone mode -> submit phone -> non-fatal generic error must return to phone-input (NOT code panel!)
+  await app.press("id:settings-tg-mode-phone");
+  await app.waitFor("id:settings-tg-phone-panel", { timeout: 4000 });
+  const prevQrAttempt = activeAttempt;
+  await app.type("id:settings-tg-phone-input", "+84901234567");
+  await app.press("id:settings-tg-phone-submit");
+  await app.waitUntil(() => activeAttempt !== prevQrAttempt, { timeout: 4000 });
+
+  await emit("telegram-login-error", {
+    attemptId: activeAttempt,
+    error: "Không gửi được mã tạm thời. Vui lòng thử lại.",
+    reason: "transient",
+    fatal: false,
+  });
+  await app.waitFor("id:settings-tg-phone-panel", { timeout: 4000 });
+  expect(app.shows("id:settings-tg-code-panel")).toBe(false);
+
+  // Switch back to QR mode -> receive QR -> non-fatal generic error must keep QR panel (NOT code panel!)
+  const prevPhoneAttempt = activeAttempt;
+  await app.press("id:settings-tg-mode-qr");
+  await app.waitUntil(() => activeAttempt !== prevPhoneAttempt, { timeout: 4000 });
+  await emit("telegram-qr-code", {
+    attemptId: activeAttempt,
+    url: "tg://login?token=n3-test",
+    expiresInSec: 30,
+    sequence: 1,
+  });
+  await app.waitFor("id:settings-tg-qr-panel", { timeout: 4000 });
+
+  await emit("telegram-login-error", {
+    attemptId: activeAttempt,
+    error: "Đang thử kết nối lại máy chủ Telegram.",
+    reason: "transient",
+    fatal: false,
+  });
+  await app.waitFor("id:settings-tg-qr-panel", { timeout: 4000 });
+  expect(app.shows("id:settings-tg-code-panel")).toBe(false);
+
+  await app.press("id:settings-tg-cancel");
+  await app.waitFor("id:settings-tg-login-modal", { state: "gone", timeout: 4000 });
 });

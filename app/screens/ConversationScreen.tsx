@@ -19,7 +19,9 @@ import {
   createMediaLoadController,
   attachmentVideoFile,
   createThumbnailController,
+  downloadTelegramMedia,
   downloadWhatsappMedia,
+  isTelegramMediaChannel,
   realMediaDeps,
   type ThumbnailImage,
   dataUrlToBlobUrl,
@@ -225,16 +227,28 @@ export function ConversationScreen() {
   // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
   const activeReactionMessageId = signal<number | null>(null);
 
+  const fetchAttachmentMedia = (attId: number, localPath?: string | null, mimeType?: string | null) => {
+    const ch = findAttachmentWithChannel(attId)?.channel ?? singleChannelOf();
+    if (isTelegramMediaChannel(ch)) {
+      return ConversationNetwork.attachmentMediaDataUrl(
+        attId,
+        localPath ?? null,
+        mimeType ?? null,
+        "telegram",
+      ) as Promise<AttachmentMediaPayload | null>;
+    }
+    return ConversationNetwork.attachmentMediaDataUrl(
+      attId,
+      localPath ?? null,
+      mimeType ?? null,
+    ) as Promise<AttachmentMediaPayload | null>;
+  };
+
   // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 8, epoch-fenced & cleared on thread switch)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
   const mediaCache = createMediaLoadController<AttachmentMediaPayload>({
-    fetchMedia: (attId, localPath, mimeType) =>
-      ConversationNetwork.attachmentMediaDataUrl(
-        attId,
-        localPath ?? null,
-        mimeType ?? null,
-      ) as Promise<AttachmentMediaPayload | null>,
+    fetchMedia: fetchAttachmentMedia,
     onResolvedChange: (entries) => resolvedMedia.set(entries),
     onFailedChange: (failedIds) => mediaFailedIds.set(failedIds),
     maxEntries: MAX_RESOLVED_MEDIA,
@@ -243,12 +257,7 @@ export function ConversationScreen() {
   // photos here never evicts the bubbles' own images from `mediaCache` (RS #414 B1).
   const galleryResolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const galleryMediaCache = createMediaLoadController<AttachmentMediaPayload>({
-    fetchMedia: (attId, localPath, mimeType) =>
-      ConversationNetwork.attachmentMediaDataUrl(
-        attId,
-        localPath ?? null,
-        mimeType ?? null,
-      ) as Promise<AttachmentMediaPayload | null>,
+    fetchMedia: fetchAttachmentMedia,
     onResolvedChange: (entries) => galleryResolvedMedia.set(entries),
     onFailedChange: () => {},
     maxEntries: MAX_GALLERY_RESOLVED_MEDIA,
@@ -261,8 +270,13 @@ export function ConversationScreen() {
   const resolvedThumbs = signal<Record<number, ThumbnailImage>>({});
   const thumbFailedIds = signal<Set<number>>(new Set());
   const thumbCache = createThumbnailController({
-    fetchThumb: (attId, localPath) =>
-      ConversationNetwork.attachmentThumbnail(attId, localPath ?? null, { maxEdge: 320 }) as Promise<ThumbnailImage | null>,
+    fetchThumb: (attId, localPath) => {
+      const ch = findAttachmentWithChannel(attId)?.channel ?? singleChannelOf();
+      if (isTelegramMediaChannel(ch) && (!localPath || localPath.trim() === "")) {
+        return Promise.resolve(null);
+      }
+      return ConversationNetwork.attachmentThumbnail(attId, localPath ?? null, { maxEdge: 320 }) as Promise<ThumbnailImage | null>;
+    },
     onResolvedChange: (entries) => resolvedThumbs.set(entries),
     onFailedChange: (failedIds) => thumbFailedIds.set(failedIds),
   });
@@ -1344,9 +1358,18 @@ export function ConversationScreen() {
     videoViewSrc.set("");
     videoViewError.set("");
     videoViewLocalPath = null;
-    const whatsapp = isWhatsappMediaAttachment(att, channel ?? singleChannelOf());
+    const resolvedChannel = channel ?? singleChannelOf();
+    const whatsapp = isWhatsappMediaAttachment(att, resolvedChannel);
+    const telegram = !whatsapp && isTelegramMediaChannel(resolvedChannel);
     try {
-      const file = await attachmentVideoFile(att.id, await coreDataDir(), realMediaDeps(), att.localPath ?? null, whatsapp);
+      const file = await attachmentVideoFile(
+        att.id,
+        await coreDataDir(),
+        realMediaDeps(),
+        att.localPath ?? null,
+        whatsapp,
+        telegram,
+      );
       if (token !== videoViewToken) return;
       videoViewLocalPath = file.localPath;
       if (videoViewAtt && videoViewAtt.id === att.id) {
@@ -1532,12 +1555,20 @@ export function ConversationScreen() {
     mimeType?: string | null;
     /** RS #529: true for WhatsApp E2E attachments; forbids ever falling back to unencrypted `downloadAttachment`. */
     whatsapp?: boolean;
+    /** RS #499 (M4): true for Telegram attachments; routes downloads to `rsale-tg-worker`, never `rsale-media-worker`. */
+    telegram?: boolean;
   }
 
   const isKnownWhatsapp = (known: KnownAttachment): boolean => {
     if (known.whatsapp === true) return true;
     const found = known.attachmentId && known.attachmentId > 0 ? findAttachmentWithChannel(known.attachmentId) : null;
     return isWhatsappMediaAttachment(found?.att ?? null, found?.channel ?? singleChannelOf());
+  };
+
+  const isKnownTelegram = (known: KnownAttachment): boolean => {
+    if (known.telegram === true) return true;
+    const found = known.attachmentId && known.attachmentId > 0 ? findAttachmentWithChannel(known.attachmentId) : null;
+    return isTelegramMediaChannel(found?.channel ?? singleChannelOf());
   };
 
   /** Fills `localPath`, `fileName` and `mimeType` from the resolved media, the loaded timeline and, last, the channel's downloader. */
@@ -1566,6 +1597,34 @@ export function ConversationScreen() {
           cacheAttachmentLocalPath(id, dl.localPath, dl.mimeType);
         } catch (e) {
           return { localPath: undefined, fileName, mimeType, downloaded: false, error: whatsappMediaError(e) };
+        }
+      }
+      return { localPath: localPath ?? undefined, fileName, mimeType, downloaded };
+    }
+    const telegram = isKnownTelegram(known);
+    if (telegram) {
+      // RS #499 (M4): Telegram media downloads go exclusively through `rsale-tg-worker` into `attachments-spool`.
+      if (!localPath && id && id > 0) {
+        try {
+          const dl = await downloadTelegramMedia(id, realMediaDeps());
+          downloaded = true;
+          localPath = dl.localPath;
+          fileName = fileName ?? dl.fileName ?? null;
+          mimeType = mimeType ?? dl.mimeType ?? null;
+          cacheAttachmentLocalPath(id, dl.localPath, dl.mimeType);
+        } catch (e) {
+          const err =
+            e instanceof GapError
+              ? e
+              : new GapError(
+                  "unavailable",
+                  (e as { userMessage?: unknown; message?: unknown } | null)?.userMessage === true &&
+                    typeof (e as { message?: unknown }).message === "string"
+                    ? ((e as { message: string }).message)
+                    : "Không tải được tệp Telegram. Kiểm tra kết nối rồi thử lại.",
+                  true,
+                );
+          return { localPath: undefined, fileName, mimeType, downloaded: false, error: err };
         }
       }
       return { localPath: localPath ?? undefined, fileName, mimeType, downloaded };
@@ -1623,6 +1682,30 @@ export function ConversationScreen() {
           return;
         }
       }
+      // RS #499 (M4): a stale/evicted Telegram spool path re-downloads once via `rsale-tg-worker`, never `rsale-media-worker`.
+      if (
+        !isKnownWhatsapp(known) &&
+        isKnownTelegram(known) &&
+        !info.downloaded &&
+        known.attachmentId &&
+        known.attachmentId > 0 &&
+        e instanceof GapError &&
+        e.code === "not_found"
+      ) {
+        try {
+          const dl = await downloadTelegramMedia(known.attachmentId, realMediaDeps());
+          cacheAttachmentLocalPath(known.attachmentId, dl.localPath, dl.mimeType);
+          await openAttachmentFile(dl.localPath, dataDir, deps, {
+            attachmentId: known.attachmentId,
+            fileName: info.fileName ?? dl.fileName,
+            mimeType: info.mimeType ?? dl.mimeType,
+          });
+          return;
+        } catch (re) {
+          report(re);
+          return;
+        }
+      }
       report(e);
     }
   };
@@ -1636,6 +1719,7 @@ export function ConversationScreen() {
     const found = findAttachmentWithChannel(attachmentId);
     const loaded = found?.att ?? null;
     const whatsapp = isKnownWhatsapp(known);
+    const telegram = !whatsapp && isKnownTelegram(known);
     const knownPath = known.localPath ?? resolvedMedia()[attachmentId]?.localPath ?? loaded?.localPath ?? null;
     const fileName = known.fileName ?? loaded?.fileName ?? null;
     const mimeType = known.mimeType ?? loaded?.mimeType ?? null;
@@ -1659,6 +1743,28 @@ export function ConversationScreen() {
         const res = await saveAttachmentAs(
           attachmentId,
           { localPath: dl.localPath, fileName, mimeType: mimeType ?? dl.mimeType },
+          dataDir,
+        );
+        notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
+        return;
+      }
+      if (telegram) {
+        // RS #499 (M4): save from an already-downloaded spool file when present, else download via `rsale-tg-worker`.
+        if (knownPath) {
+          try {
+            const res = await saveAttachmentAs(attachmentId, { localPath: knownPath, fileName, mimeType }, dataDir);
+            notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
+            return;
+          } catch (err) {
+            if (err instanceof GapError && err.message.includes("8 MiB")) throw err;
+            if (!(err instanceof GapError && err.code === "not_found")) throw err;
+          }
+        }
+        const dl = await downloadTelegramMedia(attachmentId, realMediaDeps());
+        cacheAttachmentLocalPath(attachmentId, dl.localPath, dl.mimeType);
+        const res = await saveAttachmentAs(
+          attachmentId,
+          { localPath: dl.localPath, fileName: fileName ?? dl.fileName, mimeType: mimeType ?? dl.mimeType },
           dataDir,
         );
         notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
@@ -1727,6 +1833,29 @@ export function ConversationScreen() {
           const res = await openAttachmentFolder(
             attachmentId,
             { localPath: dl.localPath, fileName: info.fileName, mimeType: info.mimeType ?? dl.mimeType },
+            dataDir,
+            deps,
+          );
+          notify(`Đã mở thư mục chứa tệp: ${res.folderPath}`, "success");
+          return;
+        } catch (re) {
+          report(re, { say: { not_found: "Tệp này chưa có bản cục bộ để mở thư mục." } });
+          return;
+        }
+      }
+      if (
+        !isKnownWhatsapp(known) &&
+        isKnownTelegram(known) &&
+        !info.downloaded &&
+        e instanceof GapError &&
+        e.code === "not_found"
+      ) {
+        try {
+          const dl = await downloadTelegramMedia(attachmentId, realMediaDeps());
+          cacheAttachmentLocalPath(attachmentId, dl.localPath, dl.mimeType);
+          const res = await openAttachmentFolder(
+            attachmentId,
+            { localPath: dl.localPath, fileName: info.fileName ?? dl.fileName, mimeType: info.mimeType ?? dl.mimeType },
             dataDir,
             deps,
           );
@@ -3014,24 +3143,30 @@ export function ConversationScreen() {
         onRetry={() => {
           if (videoViewAtt !== null) void loadVideoFile(videoViewAtt, videoViewChannel);
         }}
-        onSave={(v) =>
-          saveAttachmentById({
+        onSave={(v) => {
+          const ch = videoViewChannel ?? singleChannelOf();
+          const whatsapp = isWhatsappMediaAttachment(videoViewAtt, ch);
+          return saveAttachmentById({
             attachmentId: v.attachmentId,
             localPath: videoViewLocalPath,
             fileName: v.fileName,
             mimeType: videoViewAtt?.mimeType ?? "video/mp4",
-            whatsapp: isWhatsappMediaAttachment(videoViewAtt, videoViewChannel ?? singleChannelOf()),
-          })
-        }
-        onOpenExternal={(v) =>
-          openAttachmentFileById({
+            whatsapp,
+            telegram: !whatsapp && isTelegramMediaChannel(ch),
+          });
+        }}
+        onOpenExternal={(v) => {
+          const ch = videoViewChannel ?? singleChannelOf();
+          const whatsapp = isWhatsappMediaAttachment(videoViewAtt, ch);
+          return openAttachmentFileById({
             attachmentId: v.attachmentId,
             localPath: videoViewLocalPath,
             fileName: v.fileName,
             mimeType: videoViewAtt?.mimeType ?? "video/mp4",
-            whatsapp: isWhatsappMediaAttachment(videoViewAtt, videoViewChannel ?? singleChannelOf()),
-          })
-        }
+            whatsapp,
+            telegram: !whatsapp && isTelegramMediaChannel(ch),
+          });
+        }}
       />
       <GroupMemberProfileModal
         open={() => memberProfile() !== null}

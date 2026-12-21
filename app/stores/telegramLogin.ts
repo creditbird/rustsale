@@ -42,6 +42,7 @@ export interface TelegramPasswordNeededEvent {
 
 export interface TelegramLoginSuccessEvent {
   attemptId: string;
+  accountId: number;
   userId: number;
   phoneNumber: string;
   sessionFile: string;
@@ -241,6 +242,7 @@ export function parseTelegramLoginSuccessEvent(payload: unknown): TelegramLoginS
   if (!attemptId) return null;
   return {
     attemptId,
+    accountId: numOf(o.accountId ?? o.account_id, 0),
     userId: numOf(o.userId ?? o.user_id, 0),
     phoneNumber: strOf(o.phoneNumber ?? o.phone_number).trim(),
     sessionFile: strOf(o.sessionFile ?? o.session_file).trim(),

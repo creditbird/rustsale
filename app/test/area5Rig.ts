@@ -799,6 +799,19 @@ export async function handleEngineOp(rig: Area5Rig, op: string, args: Record<str
       if (!rec) throw new RpcThrow(-312, `attachment ${id} not found`);
       return rec;
     }
+    case "telegram.downloadMedia": {
+      const id = Number(args.attachmentId);
+      const rec = rig.attachmentDownloads[id];
+      if (!rec || !rec.localPath) {
+        throw new RpcThrow("APP_ERROR", "Không tìm thấy tệp đính kèm Telegram này.");
+      }
+      return {
+        attachmentId: id,
+        localPath: rec.localPath,
+        mimeType: rec.mimeType ?? null,
+        fileName: rec.fileName ?? null,
+      };
+    }
     case "conversationNetwork.downloadWhatsappMedia": {
       const id = Number(args.attachmentId);
       const wa = rig.whatsappMediaDownloads[id];

@@ -32,6 +32,7 @@ import { pathToFileURL } from "url";
 import { mapEngineError } from "./engineBridge";
 import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
 import { callEngine } from "./engineOps";
+import { callTelegramMediaWorker } from "./telegramOps";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -134,6 +135,11 @@ export interface MediaDeps {
    * the worker's own error text (`wa_media:<code>: <message>`) unmapped.
    */
   waEngine?: EngineCaller;
+  /**
+   * RS #499 (M4): the pure-Rul Telegram worker (`rsale-tg-worker`), which downloads MTProto media directly into
+   * `<dataDir>/attachments-spool/tg_att_<id>.<ext>` (0 media bytes via JS). Optional: tests that omit it fall back to `engine`.
+   */
+  tgEngine?: EngineCaller;
   /** When true (default in `realMediaDeps()`), inline/staged images resolve to validated `file://` URLs with 0 bytes read into QuickJS (`RS-V4 #399`). */
   preferFileUrl?: boolean;
   /** When true (default in `realMediaDeps()`), inline/staged images use `blob:` URLs (when `preferFileUrl` is off) to avoid multi-MB Base64 strings on the JS heap. */
@@ -199,6 +205,8 @@ export function realMediaDeps(): MediaDeps {
     },
     // RS #529: downloading + decrypting WhatsApp media takes a CDN round trip (up to ~45 s in the worker).
     waEngine: { call: (op, args) => callEngine(op, args ?? {}, { timeoutMs: WA_MEDIA_CALL_TIMEOUT_MS }) },
+    // RS #499 (M4): Telegram MTProto media downloads run inside `rsale-tg-worker` (writes directly into attachments-spool).
+    tgEngine: { call: (op, args) => callTelegramMediaWorker(op, args) },
     preferFileUrl: true,
     preferBlobUrl: true,
     ensureWorkerReady: () => ensureMediaWorkerReady(),
@@ -571,8 +579,15 @@ export async function discardStagedAttachment(stagedAttachmentId: string, deps: 
 }
 
 /** Downloads an attachment into the spool and resolves its record (with `localPath`). */
-export async function downloadAttachment(attachmentId: number, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
+export async function downloadAttachment(
+  attachmentId: number,
+  deps: MediaDeps = realMediaDeps(),
+  channel?: string | null,
+): Promise<unknown> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
+  if (isTelegramMediaChannel(channel)) {
+    return downloadTelegramMedia(attachmentId, deps);
+  }
   return deps.engine.call("conversationNetwork.downloadAttachment", { attachmentId });
 }
 
@@ -585,6 +600,47 @@ export async function stageFromAttachment(conversationId: number, attachmentId: 
   const conversation = conversationIdOf(conversationId);
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
   return firstStaged(await deps.engine.call("conversationNetwork.stageFromAttachment", { conversationId: conversation, attachmentId }));
+}
+
+/** RS #499 (M4): true when `channel` identifies Telegram (`"telegram"` or `"tg"`). */
+export function isTelegramMediaChannel(channel: string | null | undefined): boolean {
+  const ch = (channel ?? "").trim().toLowerCase();
+  return ch === "telegram" || ch === "tg";
+}
+
+/** RS #499 (M4): reply from `rsale-tg-worker` `telegram.downloadMedia` (written into `<dataDir>/attachments-spool`). */
+export interface TelegramMediaRecord {
+  attachmentId: number;
+  localPath: string;
+  mimeType: string | null;
+  fileName: string | null;
+  sizeBytes: number;
+}
+
+/**
+ * RS #499 (M4): downloads a Telegram attachment via `rsale-tg-worker` (`telegram.downloadMedia`) directly into
+ * `<dataDir>/attachments-spool/tg_att_<id>.<ext>`. 0 media bytes enter QuickJS; only the path comes back and is
+ * validated with `resolveContainedFile` inside `<dataDir>/attachments-spool`.
+ */
+export async function downloadTelegramMedia(
+  attachmentId: number,
+  deps: MediaDeps = realMediaDeps(),
+): Promise<TelegramMediaRecord> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
+    throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  const raw = await (deps.tgEngine ?? deps.engine).call("telegram.downloadMedia", { attachmentId });
+  const r = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (typeof r.localPath !== "string" || r.localPath === "") {
+    throw new GapError("not_found", "Tệp Telegram chưa có bản tải về.", true);
+  }
+  return {
+    attachmentId: typeof r.attachmentId === "number" ? r.attachmentId : attachmentId,
+    localPath: r.localPath,
+    mimeType: typeof r.mimeType === "string" && r.mimeType.trim() !== "" ? r.mimeType : null,
+    fileName: typeof r.fileName === "string" && r.fileName.trim() !== "" ? r.fileName : null,
+    sizeBytes: typeof r.sizeBytes === "number" ? r.sizeBytes : 0,
+  };
 }
 
 /** RS #529: the op's answer: the decrypted file inside the spool. */
@@ -1007,6 +1063,7 @@ export async function attachmentMediaDataUrl(
   deps: MediaDeps = realMediaDeps(),
   knownLocalPath?: string | null,
   knownMimeType?: string | null,
+  channel?: string | null,
 ): Promise<ImageDataUrl> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
     throw new GapError("invalid_request", "attachment id must be a positive integer");
@@ -1019,7 +1076,9 @@ export async function attachmentMediaDataUrl(
       if (e instanceof GapError && e.code === DATA_FOLDER_DENIED) throw e;
     }
   }
-  const record = (await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
+  const record = (isTelegramMediaChannel(channel)
+    ? await downloadTelegramMedia(attachmentId, deps)
+    : await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
   const localPath = record?.localPath;
   if (typeof localPath !== "string" || localPath === "") throw new GapError("not_found", "attachment has no local media payload available");
   const effectiveMime =
@@ -1053,6 +1112,8 @@ export async function attachmentVideoFile(
   knownLocalPath?: string | null,
   /** RS #529: true for an incoming WhatsApp video (end-to-end encrypted): the WhatsApp worker downloads AND decrypts it. */
   whatsapp = false,
+  /** RS #499 (M4): true for a Telegram video: `rsale-tg-worker` downloads it directly into `attachments-spool`. */
+  telegram = false,
 ): Promise<VideoFile> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
     throw new GapError("invalid_request", "attachment id must be a positive integer");
@@ -1078,7 +1139,11 @@ export async function attachmentVideoFile(
       // A path outside the spool (or gone): fall through to the worker.
     }
   }
-  const record = (whatsapp ? await downloadWhatsappMedia(attachmentId, deps) : await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
+  const record = (whatsapp
+    ? await downloadWhatsappMedia(attachmentId, deps)
+    : telegram
+      ? await downloadTelegramMedia(attachmentId, deps)
+      : await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
   const localPath = record?.localPath;
   if (typeof localPath !== "string" || localPath === "") {
     throw new GapError("not_found", "Video chưa có bản tải về để phát.");
