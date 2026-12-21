@@ -116,19 +116,35 @@ export function videoSummary(meta: Pick<VideoMeta, "durationSeconds" | "sizeByte
   return parts.join(" · ");
 }
 
-/**
- * RS #526: a WhatsApp media URL (`*.whatsapp.net`) serves the END-TO-END ENCRYPTED blob: without the message's media key
- * the bytes are not a video. Until the media worker can decrypt inbound WhatsApp media, the viewer says so instead of
- * handing ciphertext to the player. A row that already has a local copy (our own outgoing video) is not blocked.
- */
-export function isEncryptedRemoteVideo(att: Pick<ConversationAttachment, "remoteUrl" | "localPath">): boolean {
-  if ((att.localPath ?? "").trim() !== "") return false;
-  const url = (att.remoteUrl ?? "").trim().toLowerCase();
+/** True when `remoteUrl` points at a WhatsApp CDN host (`whatsapp.net` or `*.whatsapp.net`). */
+export function isWhatsappMediaUrl(remoteUrl: string | null | undefined): boolean {
+  const url = (remoteUrl ?? "").trim().toLowerCase();
   const m = /^https?:\/\/([^/:?#]+)/.exec(url);
   if (m === null) return false;
   const host = m[1] ?? "";
   return host === "whatsapp.net" || host.endsWith(".whatsapp.net");
 }
 
-export const WHATSAPP_VIDEO_BLOCKED_MESSAGE =
-  "Video WhatsApp được mã hoá đầu-cuối. RSale đã nhận thumbnail và thông tin video, nhưng chưa giải mã được tệp video để phát. Hãy xem video trên điện thoại.";
+/**
+ * RS #529: true when an attachment belongs to WhatsApp — either its message/conversation channel is `"whatsapp"` or its
+ * `remoteUrl` points at `*.whatsapp.net` — INDEPENDENT of `att.localPath` and `att.remoteUrl`. Used so video downloads
+ * and viewer actions always route through `conversationNetwork.downloadWhatsappMedia` and never fall back to the
+ * unencrypted generic `downloadAttachment` worker when a stale `localPath` was evicted or `remoteUrl` is `null`.
+ */
+export function isWhatsappMediaAttachment(
+  att: Pick<ConversationAttachment, "remoteUrl"> | null | undefined,
+  channel?: string | null,
+): boolean {
+  if ((channel ?? "").trim().toLowerCase() === "whatsapp") return true;
+  return isWhatsappMediaUrl(att?.remoteUrl);
+}
+
+/**
+ * RS #526 / #529: a WhatsApp media URL (`*.whatsapp.net`) serves the END-TO-END ENCRYPTED blob: without the message's media
+ * key the bytes are not a video. True means "incoming WhatsApp media without a local copy". A row that already has a
+ * local copy is false.
+ */
+export function isEncryptedRemoteVideo(att: Pick<ConversationAttachment, "remoteUrl" | "localPath">): boolean {
+  if ((att.localPath ?? "").trim() !== "") return false;
+  return isWhatsappMediaUrl(att.remoteUrl);
+}
