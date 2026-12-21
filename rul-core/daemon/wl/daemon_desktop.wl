@@ -37,6 +37,7 @@ import dch::zalo_call(2)           @meta,paths,tx,rx,ev,evm;
 import dch::sidecar_call(3)        @meta,paths,tx,rx,ev,evm;
 import dch::has_enabled_zalo(0)    @meta,paths;
 import dch::has_enabled_tg(0)      @meta,paths;
+import dch::has_enabled_wa(0)      @meta,paths;
 
 ffi c_open       "libc.so.6" "open"       (nul, i, i)          -> i32;
 ffi c_close      "libc.so.6" "close"      (i)                  -> i32;
@@ -799,16 +800,25 @@ export func boot_channels() {
   // 1. Always start rsale-rul-worker
   dch::ensure_worker();
 
-  // 2. Start WA worker if binary exists (also starts TG if enabled in DB)
-  if (meta[13] == 1) {
-    dch::ensure_engine();
-  } else if (meta[103] == 1 && meta[114] == 0) {
+  // 2. Start WA worker:
+  //    - standalone (meta[104] == 0): eager if binary exists (keeps headless /healthz & CLI compat)
+  //    - desktop (meta[104] == 1): lazy on clean HOME (#392/#394); auto-start only if DB has an enabled WA account
+  if (meta[13] == 1 && meta[112] == 0) {
+    if (meta[104] == 0) {
+      dch::ensure_engine();
+    } else if (dch::has_enabled_wa() == 1) {
+      dch::ensure_engine();
+    }
+  }
+
+  // 3. Auto-start TG worker independently whenever binary exists and DB has an enabled TG account
+  if (meta[103] == 1 && meta[114] == 0) {
     if (dch::has_enabled_tg() == 1) {
       dch::ensure_sidecar(7);
     }
   }
 
-  // 3. Start Zalo worker in --desktop if binary exists, OR standalone if enabled Zalo account exists in DB
+  // 4. Start Zalo worker in --desktop if binary exists, OR standalone if enabled Zalo account exists in DB
   if (meta[55] == 1 && meta[113] == 0) {
     if (meta[104] == 1) {
       dch::ensure_zalo_worker();
@@ -1170,7 +1180,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
-    return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+    let wrc = rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+    check_channel_state_changes();
+    return wrc;
   }
   if (tgt == 2) {
     if (meta[55] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_ZALO_MISS.off, M_ZALO_MISS.len)); }
@@ -1180,7 +1192,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
-    return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+    let wrc = rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+    check_channel_state_changes();
+    return wrc;
   }
   if (tgt == 3) {
     if (meta[103] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_TG_MISS.off, M_TG_MISS.len)); }
@@ -1190,7 +1204,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
-    return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+    let wrc = rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+    check_channel_state_changes();
+    return wrc;
   }
 
   // tgt == 0 (no target): route via dch::engine_call
@@ -1199,7 +1215,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     check_channel_state_changes();
     return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
   }
-  return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+  let wrc = rewrite_and_send_child_reply(reply_fd, id_len, rlen);
+  check_channel_state_changes();
+  return wrc;
 }
 
 func is_blank(off, len) {
