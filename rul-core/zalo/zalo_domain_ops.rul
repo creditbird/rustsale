@@ -4366,6 +4366,11 @@ If $f100_nok
           $f100_ur_i3 = Call 72($f100_el, S_152.off, S_152.len)
           %ur_l = Call 75($f100_ur_i3, COL_C)
         End
+        $f100_ur_m3 = CmpLt %ur_l 1
+        If $f100_ur_m3
+          $f100_ur_i4 = Call 72($f100_el, S_150.off, S_150.len)
+          %ur_l = Call 75($f100_ur_i4, COL_C)
+        End
         _ = Call 34()
         _ = Call 33(123)
         _ = Call 36(S_59.off, S_59.len)
@@ -4405,6 +4410,7 @@ local %conv_id = 0
 local %acc_id = 1
 local %sid = 2
 local %rc = 3
+local %ur_l = 4
 $f101_ci = Call 74(S_11.off, S_11.len, S_35.off, S_35.len)
 %conv_id = Call 76($f101_ci, 0)
 $f101_si = Call 74(S_59.off, S_59.len, S_58.off, S_58.len)
@@ -4441,26 +4447,39 @@ $f101_cai = Call 72(0, S_60.off, S_60.len)
 $f101_cam = CmpLt $f101_cai 0
 If $f101_cam
   $f101_cai2 = Call 72(0, S_154.off, S_154.len)
-  $f101_cav2 = Call 76($f101_cai2, 0)
-  RegionStore i64x1 1 10 $f101_cav2
+  $f101_cam2 = CmpLt $f101_cai2 0
+  If $f101_cam2
+    $f101_cai3 = Call 72(0, S_148.off, S_148.len)
+    $f101_cav3 = Call 76($f101_cai3, 0)
+    RegionStore i64x1 1 10 $f101_cav3
+  Else
+    $f101_cav2 = Call 76($f101_cai2, 0)
+    RegionStore i64x1 1 10 $f101_cav2
+  End
 Else
   $f101_cav1 = Call 76($f101_cai, 0)
   RegionStore i64x1 1 10 $f101_cav1
 End
 $f101_tpi = Call 72(0, S_89.off, S_89.len)
 $f101_tpv = Call 76($f101_tpi, 1)
-$f101_uri = Call 72(0, S_152.off, S_152.len)
-$f101_urm = CmpLt $f101_uri 0
-If $f101_urm
-  $f101_uri2 = Call 72(0, S_150.off, S_150.len)
-  $f101_url2 = Call 75($f101_uri2, COL_C)
-  RegionStore i64x1 1 11 $f101_url2
-Else
-  $f101_url1 = Call 75($f101_uri, COL_C)
-  RegionStore i64x1 1 11 $f101_url1
+$f101_uri = Call 72(0, S_151.off, S_151.len)
+%ur_l = Call 75($f101_uri, COL_C)
+$f101_urm1 = CmpLt %ur_l 1
+If $f101_urm1
+  $f101_uri2 = Call 72(0, S_152.off, S_152.len)
+  %ur_l = Call 75($f101_uri2, COL_C)
+End
+$f101_urm2 = CmpLt %ur_l 1
+If $f101_urm2
+  $f101_uri3 = Call 72(0, S_149.off, S_149.len)
+  %ur_l = Call 75($f101_uri3, COL_C)
+End
+$f101_urm3 = CmpLt %ur_l 1
+If $f101_urm3
+  $f101_uri4 = Call 72(0, S_150.off, S_150.len)
+  %ur_l = Call 75($f101_uri4, COL_C)
 End
 $f101_cav = RegionLoad i64x1 1 10
-$f101_url_l = RegionLoad i64x1 1 11
 _ = Call 31()
 _ = Call 36(S_59.off, S_59.len)
 _ = Call 37(%sid)
@@ -4469,9 +4488,9 @@ _ = Call 37($f101_cav)
 _ = Call 36(S_61.off, S_61.len)
 _ = Call 37($f101_tpv)
 _ = Call 36(S_150.off, S_150.len)
-$f101_uok = CmpGt $f101_url_l 0
+$f101_uok = CmpGt %ur_l 0
 If $f101_uok
-  _ = Call 39(COL_C, $f101_url_l)
+  _ = Call 39(COL_C, %ur_l)
 Else
   _ = Call 33(34)
   _ = Call 33(34)

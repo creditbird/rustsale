@@ -16,6 +16,8 @@
  */
 import { expect, test } from "nsh/test";
 import { formatEmoticons } from "./stores/emoticons";
+import { clearStickerDetailCacheForTests, DEFAULT_STICKER_KEYWORD } from "./components/conversation/EmojiStickerPopover";
+import { CoreError } from "./stores/coreError";
 import { mentionSegments, type MessageMention } from "./stores/mentions";
 import { galleryPreloadTargets } from "./components/conversation/ImageGalleryModal";
 import {
@@ -177,6 +179,178 @@ test("formatEmoticons: preserves fenced/inline code, URLs, emails, file paths, a
   for (const sample of platformSamples) {
     expect(formatEmoticons(sample.input)).toBe(sample.expected);
   }
+});
+
+test("RS #533 formatEmoticons: full Zalo Web/PC + REACT_TBL table, adjacent tokens without spaces & strict boundaries", () => {
+  // Exact customer-reported string & adjacent emoticon sequences
+  expect(formatEmoticons(":-* :-* :-* :b :b :b:b")).toBe("😘 😘 😘 😛 😛 😛😛");
+  expect(formatEmoticons(":b:b")).toBe("😛😛");
+  expect(formatEmoticons(":b:b:b")).toBe("😛😛😛");
+  expect(formatEmoticons(":-*:-*")).toBe("😘😘");
+  expect(formatEmoticons(":):)")).toBe("🙂🙂");
+  expect(formatEmoticons("Chào :b:b, :-*:-*!")).toBe("Chào 😛😛, 😘😘!");
+  expect(formatEmoticons("(:b:b) (:-*:-*)")).toBe("(😛😛) (😘😘)");
+  expect(formatEmoticons("/-strong/-ok/-heart")).toBe("👍👌❤️");
+  expect(formatEmoticons("T_TT_T ^_^^_^ xDxD")).toBe("😭😭 😊😊 😆😆");
+  expect(formatEmoticons("Ok :-): xong")).toBe("Ok 🙂: xong");
+  expect(formatEmoticons(":b:)")).toBe("😛🙂");
+
+  // Extended Zalo emoticons, REACT_TBL tokens & shortcodes
+  const extended: ReadonlyArray<readonly [string, string]> = [
+    [":-*", "😘"],
+    [":*", "😘"],
+    [";-*", "😘"],
+    [";*", "😘"],
+    [":b", "😛"],
+    [":-b", "😛"],
+    [":B", "😛"],
+    [":-B", "😛"],
+    [":-h", "👋"],
+    ["--b", "👍"],
+    ["x-)", "😆"],
+    ["X-)", "😆"],
+    ["8-)", "😎"],
+    [";-d", "😁"],
+    [";-D", "😁"],
+    [";d", "😁"],
+    [";D", "😁"],
+    ["b-)", "😎"],
+    [":-x", "🤐"],
+    [":x", "🤐"],
+    [":-X", "🤐"],
+    [":X", "🤐"],
+    [":-$", "😳"],
+    [":$", "😳"],
+    [":-z", "😴"],
+    [":z", "😴"],
+    [":-@", "😡"],
+    [":@", "😡"],
+    [":-|", "😐"],
+    [":|", "😐"],
+    [":-s", "😖"],
+    [":s", "😖"],
+    [":-S", "😖"],
+    [":S", "😖"],
+    [":v", "😆"],
+    [":V", "😆"],
+    [":-d", "😃"],
+    [":d", "😃"],
+    [":-q", "👎"],
+    [":q", "👎"],
+    [":-t", "😤"],
+    [":t", "😤"],
+    [":-f", "😏"],
+    [":f", "😏"],
+    [":-w", "🙄"],
+    [":w", "🙄"],
+    ["o.O", "🤨"],
+    ["O.o", "🤨"],
+    ["^_^", "😊"],
+    ["^^", "😊"],
+    [">_<", "😣"],
+    ["T_T", "😭"],
+    ["ToT", "😭"],
+    ["xD", "😆"],
+    ["XD", "😆"],
+    ["/-flag", "🚩"],
+    ["/-li", "🧧"],
+    ["/-bome", "💣"],
+    ["/-showlove", "😍"],
+    ["/-share", "🤝"],
+    ["/-shit", "💩"],
+    ["/-sun", "☀️"],
+    ["/-moon", "🌙"],
+    ["/-cloud", "☁️"],
+    ["/-rain", "🌧️"],
+    ["/-lightning", "⚡"],
+    ["/-snow", "❄️"],
+    ["/-fire", "🔥"],
+    ["/-cake", "🎂"],
+    ["/-bd", "🎂"],
+    ["/-gift", "🎁"],
+    ["/-music", "🎵"],
+    ["/-flower", "🌸"],
+    ["/-punch", "👊"],
+    ["/-handclap", "👏"],
+    ["/-hi", "👋"],
+    ["/-no", "🙅"],
+    ["/-yes", "🙆"],
+    ["/-bye", "👋"],
+    ["/-hug", "🤗"],
+    ["/-kiss", "😘"],
+    ["/-cry", "😭"],
+    ["/-angry", "😡"],
+    ["/-laugh", "😂"],
+    ["/-smile", "😊"],
+    ["/-love", "😍"],
+    ["/-loveu", "🥰"],
+    ["/-cool", "😎"],
+    ["/-sleep", "😴"],
+    ["/-sick", "🤒"],
+    ["/-devil", "😈"],
+    ["/-angel", "😇"],
+    [":handclap", "👏"],
+    [":-bye", "👋"],
+    [":wipe", "😅"],
+    [":-dig", "🤔"],
+    ["_()_", "🙏"],
+  ];
+  for (const [token, emoji] of extended) {
+    expect(formatEmoticons(token)).toBe(emoji);
+    expect(formatEmoticons(`Tin ${token} ok`)).toBe(`Tin ${emoji} ok`);
+  }
+
+  // Strict negative boundaries, CRM Vietnamese list/clause tokens (B3), colon-follow edge cases (N1) & protected spans
+  const untouched = [
+    "foo:)bar",
+    "a:b",
+    "a:bb",
+    ":bar",
+    ":b:bar",
+    ":b:)x",
+    ":b::vector",
+    ":b:;foo",
+    ":bb",
+    "foo:):)",
+    "/-stronger",
+    "/-strong/-notarealcode",
+    "key:value",
+    "std::vector",
+    "18)",
+    "b)",
+    "8)",
+    "a) hàng loại 1\nb) hàng loại 2\nc) hàng loại 3",
+    "(a) kiểm tra, (b) giao hàng, (c) nghiệm thu",
+    "1) A\n7) G\n8) H\n9) I",
+    "Khoản (8) Điều 5 và mục (b)",
+    "xData",
+    "T_TTest",
+    "https://example.com/:b:b",
+    "`:-* :b:b /-flag`",
+    "10:30 và 1:3",
+    "sales@example.com",
+    "/usr/local/bin",
+  ];
+  for (const sample of untouched) {
+    expect(formatEmoticons(sample)).toBe(sample);
+  }
+});
+
+test("RS #533 B1 formatEmoticons: linear O(N) on 1000-repeat valid & failing chains in QuickJS", () => {
+  const repeatedB = ":b".repeat(1000);
+  const repeatedKiss = ":-*".repeat(1000);
+  const failingSadChain = ":(".repeat(1000) + "x";
+  const failingBChain = ":b".repeat(1000) + "bar";
+
+  const t0 = Date.now();
+  expect(formatEmoticons(repeatedB)).toBe("😛".repeat(1000));
+  expect(formatEmoticons(repeatedKiss)).toBe("😘".repeat(1000));
+  expect(formatEmoticons(failingSadChain)).toBe(failingSadChain);
+  expect(formatEmoticons(failingBChain)).toBe(failingBChain);
+  const elapsedMs = Date.now() - t0;
+
+  // Previously O(N^2) exceeded QuickJS's 2000ms budget on `:b`.repeat(1000) alone.
+  expect(elapsedMs).toBeLessThan(800);
 });
 
 // =============================================================================
@@ -785,4 +959,280 @@ test("GroupMemberProfileModal: helpers & coreBridge workflows across Zalo, Messe
   } finally {
     resetRoute();
   }
+});
+
+// =============================================================================
+// 6. RS #533 EmojiStickerPopover — Default category (no ""), chips, stickerDetail
+//    hydration + cache, friendly Vietnamese error + Retry, sendBatch sticker
+// =============================================================================
+
+test("RS #533 EmojiStickerPopover (headless NSH): never sends empty query, category chips, hydrates empty URL via stickerDetail, error retry & send", async () => {
+  clearStickerDetailCacheForTests();
+  const searchQueries: string[] = [];
+  const detailCalls: Array<{ convId: number; stickerId: number }> = [];
+  const sentBatches: Array<Record<string, unknown>> = [];
+  let failSearch = false;
+
+  const zaloInbox: InboxItem = {
+    key: "lead:533",
+    kind: "customer",
+    leadId: 533,
+    conversationId: 7533,
+    identityId: 533,
+    title: "Khách Zalo Sticker 533",
+    avatarUrl: null,
+    lastMessagePreview: ":-* :-* :b:b",
+    lastMessageAt: "2026-12-21T10:00:00Z",
+    unreadCount: 0,
+    channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+    replyTargets: [{ conversationId: 7533, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+  };
+
+  const { app } = await openConversation({
+    "Conversations.inboxPage": () => ({ items: [zaloInbox], total: 1, nextCursor: null }),
+    "ConversationActions.contactTimeline": () => ({
+      items: [
+        {
+          id: 53301,
+          conversationId: 7533,
+          channel: "zalo",
+          direction: "inbound",
+          contentType: "text",
+          textContent: ":-* :-* :-* :b :b :b:b",
+          occurredAt: "2026-12-21T10:00:00Z",
+          status: "received",
+        },
+      ],
+      total: 1,
+      nextCursor: null,
+    }),
+    "ConversationActions.pinnedMessages": () => [],
+    "ConversationNetwork.searchStickers": (_convId: unknown, query: unknown) => {
+      const q = String(query ?? "");
+      searchQueries.push(q);
+      if (q.trim() === "") throw new CoreError("invalid_request", "ERR_INVALID_REQUEST");
+      if (failSearch) throw new CoreError("unavailable", "ERR_PROVIDER_UNAVAILABLE -301");
+      if (q === "cảm ơn") {
+        // Simulates real Zalo `suggest/stickers` returning sticker_id/cate_id with empty url + unsafe url
+        return [
+          { stickerId: 8801, cateId: 70, stickerType: 1, url: "" },
+          { stickerId: 8802, cateId: 0, stickerType: 2, url: "" },
+          { stickerId: 8803, cateId: 70, stickerType: 1, url: "javascript:alert(1)" },
+        ];
+      }
+      return [
+        { stickerId: 8701, cateId: 60, stickerType: 1, url: "" },
+        { stickerId: 8702, cateId: 60, stickerType: 1, url: TINY_PNG },
+      ];
+    },
+    "ConversationNetwork.stickerDetail": (convId: unknown, stickerId: unknown) => {
+      const sid = Number(stickerId);
+      detailCalls.push({ convId: Number(convId), stickerId: sid });
+      if (sid === 8701) {
+        return { stickerId: 8701, cateId: 60, stickerType: 1, stickerWebpUrl: TINY_PNG_2, url: "" };
+      }
+      if (sid === 8801) {
+        return { stickerId: 8801, cateId: 70, stickerType: 1, stickerUrl: TINY_PNG, url: "" };
+      }
+      if (sid === 8802) {
+        return { stickerId: 8802, cateId: 71, stickerType: 2, url: TINY_PNG_2 };
+      }
+      return { stickerId: sid, cateId: 0, stickerType: 1, url: "javascript:alert(1)" };
+    },
+    "ConversationActions.sendBatch": (req: unknown) => {
+      sentBatches.push(req as Record<string, unknown>);
+      return { ok: true };
+    },
+  });
+
+  // Inbox preview + message bubble both render Zalo emoticons including adjacent `:b:b`
+  await app.waitFor("id:inbox-lead:533", { timeout: 8000 });
+  expect(has(app, "😘 😘 😛😛")).toBe(true);
+  await app.press("id:inbox-lead:533");
+  await app.waitFor("id:msg-body-53301", { timeout: 8000 });
+  expect(has(app, "😘 😘 😘 😛 😛 😛😛")).toBe(true);
+
+  // Open Emoji/Sticker popover -> switch to Sticker Zalo tab -> auto-loads default keyword ("hello"), NEVER ""
+  await app.press("id:composer-emoji-btn");
+  await app.waitFor("id:emoji-sticker-popover", { timeout: 4000 });
+  await app.press("id:picker-tab-sticker");
+  await app.waitFor("id:sticker-item-8701", { timeout: 4000 });
+  await app.waitFor("id:sticker-item-8702", { timeout: 4000 });
+
+  expect(searchQueries.every((q) => q.trim().length > 0)).toBe(true);
+  expect(searchQueries[0]).toBe(DEFAULT_STICKER_KEYWORD);
+  // Only 8701 (url: "") needed hydration via stickerDetail; 8702 already had TINY_PNG
+  expect(detailCalls).toEqual([{ convId: 7533, stickerId: 8701 }]);
+
+  // Click category chip "Cảm ơn" -> searches "cảm ơn", hydrates 8801 (stickerUrl) & 8802 (url + cateId 71), drops unsafe 8803
+  await app.press("id:sticker-cat-thanks");
+  await app.waitFor("id:sticker-item-8801", { timeout: 4000 });
+  await app.waitFor("id:sticker-item-8802", { timeout: 4000 });
+  expect(app.shows("id:sticker-item-8803")).toBe(false);
+  expect(searchQueries).toContain("cảm ơn");
+
+  // Switch back to "Phổ biến" -> 8701 is served from session cache (no duplicate stickerDetail call!)
+  const detailCountBefore = detailCalls.length;
+  await app.press("id:sticker-cat-popular");
+  await app.waitFor("id:sticker-item-8701", { timeout: 4000 });
+  expect(detailCalls.length).toBe(detailCountBefore);
+
+  // Error state: shows friendly Vietnamese message (no raw error code) + Retry button that recovers
+  failSearch = true;
+  await app.press("id:sticker-cat-ok");
+  await app.waitFor("id:sticker-error", { timeout: 4000 });
+  await app.waitFor("id:sticker-retry-btn", { timeout: 4000 });
+  expect(has(app, "ERR_")).toBe(false);
+  expect(has(app, "-301")).toBe(false);
+
+  failSearch = false;
+  await app.press("id:sticker-retry-btn");
+  await app.waitFor("id:sticker-item-8701", { timeout: 4000 });
+
+  // Press hydrated sticker -> sends via sendBatch with stickerId, cateId, stickerType, url
+  await app.press("id:sticker-cat-thanks");
+  await app.waitFor("id:sticker-item-8802", { timeout: 4000 });
+  await app.press("id:sticker-item-8802");
+  await app.waitUntil(() => sentBatches.length === 1, { timeout: 4000 });
+  const part = ((sentBatches[0].parts as Array<Record<string, unknown>>) ?? [])[0];
+  expect(part).toMatchObject({
+    type: "sticker",
+    stickerId: 8802,
+    cateId: 71,
+    stickerType: 2,
+    url: TINY_PNG_2,
+  });
+
+  // Never sent an empty query across the entire session
+  expect(searchQueries.every((q) => q.trim().length > 0)).toBe(true);
+});
+
+test("RS #533 B2 & N2 EmojiStickerPopover (headless NSH): exact 1 RPC per chip, 250ms debounce, MAX_HYDRATE_BATCH <= 12, cancel on close/tab, and all-detail-fail error+retry", async () => {
+  clearStickerDetailCacheForTests();
+  const searchQueries: string[] = [];
+  const detailCalls: number[] = [];
+  let failAllDetails = false;
+
+  const zaloInbox: InboxItem = {
+    key: "lead:534",
+    kind: "customer",
+    leadId: 534,
+    conversationId: 7534,
+    identityId: 534,
+    title: "Khách Zalo B2/N2 534",
+    avatarUrl: null,
+    lastMessagePreview: "Test sticker RPC count",
+    lastMessageAt: "2026-12-21T11:00:00Z",
+    unreadCount: 0,
+    channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+    replyTargets: [{ conversationId: 7534, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+  };
+
+  const { app } = await openConversation({
+    "Conversations.inboxPage": () => ({ items: [zaloInbox], total: 1, nextCursor: null }),
+    "ConversationActions.contactTimeline": () => ({ items: [], total: 0, nextCursor: null }),
+    "ConversationActions.pinnedMessages": () => [],
+    "ConversationNetwork.searchStickers": (_convId: unknown, query: unknown) => {
+      const q = String(query ?? "");
+      searchQueries.push(q);
+      if (q === "batch24") {
+        return Array.from({ length: 24 }, (_, i) => ({
+          stickerId: 9100 + i,
+          cateId: 90,
+          stickerType: 1,
+          url: "",
+        }));
+      }
+      if (q === "ok") {
+        return [
+          { stickerId: 9201, cateId: 91, stickerType: 1, url: "" },
+          { stickerId: 9202, cateId: 91, stickerType: 1, url: "" },
+        ];
+      }
+      if (q === "haha") {
+        return [{ stickerId: 9301, cateId: 92, stickerType: 1, url: TINY_PNG }];
+      }
+      if (q === "cảm ơn") {
+        return [{ stickerId: 9401, cateId: 93, stickerType: 1, url: TINY_PNG_2 }];
+      }
+      return [{ stickerId: 9001, cateId: 89, stickerType: 1, url: TINY_PNG }];
+    },
+    "ConversationNetwork.stickerDetail": (_convId: unknown, stickerId: unknown) => {
+      const sid = Number(stickerId);
+      detailCalls.push(sid);
+      if (failAllDetails) {
+        throw new CoreError("unavailable", "ERR_ACCOUNT_DISCONNECTED");
+      }
+      return { stickerId: sid, cateId: 90, stickerType: 1, stickerWebpUrl: TINY_PNG, url: "" };
+    },
+  });
+
+  await app.waitFor("id:inbox-lead:534", { timeout: 8000 });
+  await app.press("id:inbox-lead:534");
+  await app.waitFor("id:composer-emoji-btn", { timeout: 8000 });
+
+  // 1. Open popover -> switch to Sticker tab -> EXACTLY 1 searchStickers ("hello")
+  await app.press("id:composer-emoji-btn");
+  await app.waitFor("id:emoji-sticker-popover", { timeout: 4000 });
+  await app.press("id:picker-tab-sticker");
+  await app.waitFor("id:sticker-item-9001", { timeout: 4000 });
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD]);
+
+  // 2. Click chip "Cảm ơn" -> EXACTLY 1 RPC (no duplicate from effect())
+  await app.press("id:sticker-cat-thanks");
+  await app.waitFor("id:sticker-item-9401", { timeout: 4000 });
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn"]);
+
+  // 3. Type "hello" rapidly (within 250ms debounce) then click chip "Vui" ->
+  //    debounce timer cancelled, batch() prevents stale query, EXACTLY 1 RPC ("haha")
+  await app.type("id:sticker-search-input", "hello");
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn"]);
+  await app.press("id:sticker-cat-happy");
+  await app.waitFor("id:sticker-item-9301", { timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 320));
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha"]);
+
+  // 4. Type "batch24" -> 0 RPCs before debounce, EXACTLY 1 RPC after 250ms,
+  //    and stickerDetail capped at MAX_HYDRATE_BATCH = 12 (never 24!)
+  const detailBeforeBatch = detailCalls.length;
+  await app.type("id:sticker-search-input", "batch24");
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha"]);
+  await app.waitFor("id:sticker-item-9100", { timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 100));
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha", "batch24"]);
+  expect(detailCalls.length - detailBeforeBatch).toBe(12);
+
+  // 5. N2: When all stickerDetail calls fail (candidates > 0, resolved === 0),
+  //    show friendly error + Retry button instead of empty state, and recover on Retry.
+  failAllDetails = true;
+  await app.press("id:sticker-cat-ok");
+  await app.waitFor("id:sticker-error", { timeout: 4000 });
+  await app.waitFor("id:sticker-retry-btn", { timeout: 4000 });
+  expect(app.shows("id:sticker-empty")).toBe(false);
+  expect(has(app, "ERR_ACCOUNT_DISCONNECTED")).toBe(false);
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha", "batch24", "ok"]);
+
+  failAllDetails = false;
+  await app.press("id:sticker-retry-btn");
+  await app.waitFor("id:sticker-item-9201", { timeout: 4000 });
+  await app.waitFor("id:sticker-item-9202", { timeout: 4000 });
+  expect(searchQueries).toEqual([DEFAULT_STICKER_KEYWORD, "cảm ơn", "haha", "batch24", "ok", "ok"]);
+
+  // 6. Type "cancelme" then switch to Emoji tab before 250ms debounce -> timer cancelled, 0 RPC
+  const countBeforeTabSwitch = searchQueries.length;
+  await app.type("id:sticker-search-input", "cancelme");
+  await app.press("id:picker-tab-emoji");
+  await new Promise((r) => setTimeout(r, 320));
+  expect(searchQueries.length).toBe(countBeforeTabSwitch);
+
+  // 7. Re-open Sticker tab (re-runs for "cancelme" once), then type "closeme" and close popover -> timer cancelled
+  await app.press("id:picker-tab-sticker");
+  await app.waitFor("id:sticker-item-9001", { timeout: 4000 });
+  expect(searchQueries.at(-1)).toBe("cancelme");
+  const countBeforeClose = searchQueries.length;
+  await app.type("id:sticker-search-input", "closeme");
+  await app.press("id:emoji-picker-close");
+  await app.waitFor("id:emoji-sticker-popover", { state: "gone", timeout: 4000 });
+  await new Promise((r) => setTimeout(r, 320));
+  expect(searchQueries.length).toBe(countBeforeClose);
 });
