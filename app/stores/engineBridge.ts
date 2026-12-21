@@ -27,6 +27,13 @@ import {
 } from "./rulSidecars";
 import { type ZaloWorkerCall, callZaloWorker, hasZaloWorkerCallerOverride } from "./zaloOps";
 import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
+import {
+  type TelegramWorkerCall,
+  callTelegramWorker,
+  hasTelegramWorkerCallerOverride,
+  mapTelegramError,
+} from "./telegramOps";
+import { hasTelegramWorkerFactoryOverride } from "./telegramWorker";
 
 /** One bridged handler: legacy positional arguments in, worker/engine reply out. */
 export type EngineHandler = (args: unknown[]) => Promise<unknown>;
@@ -158,6 +165,8 @@ export type OutboxChannelResolver = (lookup: OutboxChannelLookup) => Promise<str
 export interface EngineBridgeOptions {
   /** Override the Zalo worker caller (defaults to `callZaloWorker`, with legacy `useEngineCaller` test fallback). */
   zaloCall?: ZaloWorkerCall;
+  /** Override the pure-Rul Telegram worker caller (`rsale-tg-worker`, RS #499). */
+  telegramCall?: TelegramWorkerCall;
   /** Override the pure-Rul util worker caller (`util.hardwareId`, `importLeads.*`, SMTP/email outreach). */
   utilCall?: RulSidecarCall;
   /** Override the pure-Rul scraper worker caller (`googleMaps.*`, `googleMapsMore.*`). */
@@ -224,6 +233,16 @@ export const ENGINE_WHATSAPP_KEYS: readonly string[] = [
   "ConversationNetwork.disconnectWhatsappAccount",
 ];
 
+/** Telegram login (QR, phone+OTP, mandatory 2FA, cancel) & DB migration routed to `rsale-tg-worker` (RS #499 M4). */
+export const TELEGRAM_WORKER_KEYS: readonly string[] = [
+  "ConversationNetwork.startTelegramQr",
+  "ConversationNetwork.startTelegramPhone",
+  "ConversationNetwork.submitTelegramCode",
+  "ConversationNetwork.submitTelegramPassword",
+  "ConversationNetwork.cancelTelegramLogin",
+  "ConversationNetwork.migrateTelegramDb",
+];
+
 /** Google Maps scraper lifecycle, grid planning, results page & Nominatim bounds (#182 C, `scraper_ops/`). */
 export const ENGINE_SCRAPER_KEYS: readonly string[] = [
   "GoogleMaps.runtimeStatus",
@@ -265,11 +284,12 @@ export const ENGINE_UTIL_KEYS: readonly string[] = [
   "Settings.stageBackupDiscard",
 ];
 
-/** All 40 engine + zalo-worker bridged `Module.command` keys (#322 + #370). */
+/** All 55 engine + zalo-worker + telegram-worker bridged `Module.command` keys (#322 + #370 + #499). */
 export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_OUTBOX_KEYS,
   ...ZALO_WORKER_KEYS,
   ...ENGINE_WHATSAPP_KEYS,
+  ...TELEGRAM_WORKER_KEYS,
   ...ENGINE_SCRAPER_KEYS,
   ...ENGINE_SMTP_KEYS,
   ...ENGINE_IMPORT_KEYS,
@@ -305,6 +325,13 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "ConversationNetwork.cancelWhatsappQr": "conversationNetwork.cancelWhatsappQr",
   "ConversationNetwork.whatsappQrImage": "conversationNetwork.whatsappQrImage",
   "ConversationNetwork.disconnectWhatsappAccount": "conversationNetwork.disconnectWhatsappAccount",
+  // Telegram Worker (6, RS #499 M4)
+  "ConversationNetwork.startTelegramQr": "conversationNetwork.startTelegramQr",
+  "ConversationNetwork.startTelegramPhone": "conversationNetwork.startTelegramPhone",
+  "ConversationNetwork.submitTelegramCode": "conversationNetwork.submitTelegramCode",
+  "ConversationNetwork.submitTelegramPassword": "conversationNetwork.submitTelegramPassword",
+  "ConversationNetwork.cancelTelegramLogin": "conversationNetwork.cancelTelegramLogin",
+  "ConversationNetwork.migrateTelegramDb": "telegram.migrateDb",
   // Scraper (12)
   "GoogleMaps.runtimeStatus": "googleMaps.runtimeStatus",
   "GoogleMaps.createJob": "googleMaps.createJob",
@@ -359,6 +386,16 @@ export const ZALO_WORKER_OPS: Readonly<Record<string, string>> = {
   "Zalo.syncGroupHistory": "zalo.sync_group_history",
 };
 
+/** Exact NDJSON op names handled by `rsale-tg-worker` (RS #499 M4). */
+export const TELEGRAM_WORKER_OPS: Readonly<Record<string, string>> = {
+  "ConversationNetwork.startTelegramQr": "conversationNetwork.startTelegramQr",
+  "ConversationNetwork.startTelegramPhone": "conversationNetwork.startTelegramPhone",
+  "ConversationNetwork.submitTelegramCode": "conversationNetwork.submitTelegramCode",
+  "ConversationNetwork.submitTelegramPassword": "conversationNetwork.submitTelegramPassword",
+  "ConversationNetwork.cancelTelegramLogin": "conversationNetwork.cancelTelegramLogin",
+  "ConversationNetwork.migrateTelegramDb": "telegram.migrateDb",
+};
+
 // ---- Bounded channel routing cache for outbox split (Zalo vs WA/Messenger/Email) ----
 
 const MAX_CHANNEL_CACHE = 4096;
@@ -374,6 +411,7 @@ function normalizeRouteChannel(raw: unknown): string | null {
   if (s === "whatsapp" || s === "wa") return "whatsapp";
   if (s === "messenger" || s === "facebook" || s === "fb") return "messenger";
   if (s === "email" || s === "mail") return "email";
+  if (s === "telegram" || s === "tg") return "telegram";
   return s;
 }
 
@@ -483,6 +521,7 @@ const SCAN_CHANNEL_NAME: Record<string, string> = {
   whatsapp: "WhatsApp",
   messenger: "Messenger",
   email: "Email",
+  telegram: "Telegram",
 };
 
 /**
@@ -794,6 +833,12 @@ function defaultZaloCaller(): ZaloWorkerCall {
   return callZaloWorker;
 }
 
+function defaultTelegramCaller(): TelegramWorkerCall {
+  if (hasTelegramWorkerCallerOverride() || hasTelegramWorkerFactoryOverride()) return callTelegramWorker;
+  if (hasEngineCallerOverride()) return callEngine;
+  return callTelegramWorker;
+}
+
 async function invoke(
   call: EngineCall,
   op: string,
@@ -833,6 +878,11 @@ export function engineHandlers(
     if (call !== callEngine) return call;
     return defaultZaloCaller();
   };
+  const resolveTelegram = (): TelegramWorkerCall => {
+    if (options.telegramCall !== undefined) return options.telegramCall;
+    if (call !== callEngine) return call;
+    return defaultTelegramCaller();
+  };
   const resolveUtil = (): RulSidecarCall => {
     if (options.utilCall !== undefined) return options.utilCall;
     if (call !== callEngine) return call;
@@ -850,6 +900,13 @@ export function engineHandlers(
   };
   const invokeZalo = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveZalo(), op, args, opts);
+  const invokeTelegram = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
+    try {
+      return await resolveTelegram()(op, args, opts);
+    } catch (e) {
+      throw mapTelegramError(e);
+    }
+  };
   const invokeUtil = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveUtil(), op, args, opts);
   const invokeBackup = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
@@ -1027,6 +1084,20 @@ export function engineHandlers(
     "ConversationNetwork.disconnectWhatsappAccount": ([channelAccountId]) =>
       invoke(call, "conversationNetwork.disconnectWhatsappAccount", { channel_account_id: channelAccountId }),
 
+    // ---- Telegram Worker (6 ops, RS #499 M4 -> pure-Rul rsale-tg-worker) ----
+    "ConversationNetwork.startTelegramQr": ([attemptId]) =>
+      invokeTelegram("conversationNetwork.startTelegramQr", { attemptId }, long),
+    "ConversationNetwork.startTelegramPhone": ([attemptId, phone]) =>
+      invokeTelegram("conversationNetwork.startTelegramPhone", { attemptId, phone }, long),
+    "ConversationNetwork.submitTelegramCode": ([attemptId, code]) =>
+      invokeTelegram("conversationNetwork.submitTelegramCode", { attemptId, code }, long),
+    "ConversationNetwork.submitTelegramPassword": ([attemptId, password]) =>
+      invokeTelegram("conversationNetwork.submitTelegramPassword", { attemptId, password }, long),
+    "ConversationNetwork.cancelTelegramLogin": ([attemptId]) =>
+      invokeTelegram("conversationNetwork.cancelTelegramLogin", { attemptId }),
+    "ConversationNetwork.migrateTelegramDb": () =>
+      invokeTelegram("telegram.migrateDb", {}, long),
+
     // ---- Scraper (12 ops, #182 C -> pure-Rul rsale-scraper-worker #380 M4) ----
     "GoogleMaps.runtimeStatus": () => invokeScraper("googleMaps.runtimeStatus", {}),
     "GoogleMaps.createJob": ([request]) => invokeScraper("googleMaps.createJob", normalizeCreateJob(request)),
@@ -1138,6 +1209,15 @@ export const EngineConversationNetwork = {
   whatsappQrImage: (qrRaw: string) => dispatch("ConversationNetwork.whatsappQrImage", [qrRaw]),
   disconnectWhatsappAccount: (channelAccountId: number) =>
     dispatch("ConversationNetwork.disconnectWhatsappAccount", [channelAccountId]),
+  startTelegramQr: (attemptId: string) => dispatch("ConversationNetwork.startTelegramQr", [attemptId]),
+  startTelegramPhone: (attemptId: string, phone: string) =>
+    dispatch("ConversationNetwork.startTelegramPhone", [attemptId, phone]),
+  submitTelegramCode: (attemptId: string, code: string) =>
+    dispatch("ConversationNetwork.submitTelegramCode", [attemptId, code]),
+  submitTelegramPassword: (attemptId: string, password: string) =>
+    dispatch("ConversationNetwork.submitTelegramPassword", [attemptId, password]),
+  cancelTelegramLogin: (attemptId: string) => dispatch("ConversationNetwork.cancelTelegramLogin", [attemptId]),
+  migrateTelegramDb: () => dispatch("ConversationNetwork.migrateTelegramDb", []),
 };
 
 export const EngineCampaigns = {

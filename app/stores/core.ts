@@ -3,6 +3,7 @@ import { ConversationNetwork } from "./coreBridge";
 import { CoreError } from "./coreError";
 import { startEngine, stopEngine } from "./engine";
 import { setRulSidecarDataDir, stopAllRulSidecars } from "./rulSidecars";
+import { setTelegramWorkerDataDir, stopTelegramWorker } from "./telegramWorker";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
 import { startZaloWorker, stopZaloWorker } from "./zaloWorker";
 
@@ -48,6 +49,7 @@ export function configureCoreRuntime(deps: CoreRuntimeDeps | null): void {
   started = null;
   customDataDir = null;
   setRulSidecarDataDir(null);
+  setTelegramWorkerDataDir(null);
 }
 
 /**
@@ -112,6 +114,7 @@ export function startCore(): Promise<void> {
     const runStartRulSidecars = runtimeDeps.startRulSidecars;
     const dataDir = activeDataDir();
     setRulSidecarDataDir(dataDir ?? null);
+    setTelegramWorkerDataDir(dataDir ?? null);
     const boot = Promise.resolve()
       .then(() => {
         if (enabled && dataDir !== undefined && legacyEagerEngine) {
@@ -172,6 +175,7 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   customDataDir = next;
   started = null;
   setRulSidecarDataDir(next);
+  setTelegramWorkerDataDir(next);
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
   const runStopEngine = runtimeDeps.stopEngine ?? (() => stopEngine());
   const runStopZaloWorker = runtimeDeps.stopZaloWorker ?? (() => stopZaloWorker());
@@ -180,6 +184,7 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   await runStopEngine().catch(() => undefined);
   await runStopZaloWorker().catch(() => undefined);
   await runStopRulSidecars().catch(() => undefined);
+  await stopTelegramWorker().catch(() => undefined);
 }
 
 /** The code of anything thrown: `e.code` for core errors, `internal` for the rest. */
