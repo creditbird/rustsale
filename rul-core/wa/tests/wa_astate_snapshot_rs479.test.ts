@@ -453,7 +453,7 @@ describe("RS #479 A2: app-state snapshots (wa-worker thật + mock edge + CDN TL
   const T = 120_000;
   const skip = () => !waWorkerBin;
 
-  test("full snapshot: downloaded through the CDN, every record verified, contact / mute / pin applied, archive counted but not written, state = LTHash of the phone, patches of the same answer ignored, the next patch applies on top", async () => {
+  test("full snapshot: downloaded through the CDN, every record verified, contact / mute / pin / archive applied, state = LTHash of the phone, patches of the same answer ignored, the next patch applies on top", async () => {
     if (skip()) return;
     const rig = await makeRig("full");
     try {
@@ -496,7 +496,7 @@ describe("RS #479 A2: app-state snapshots (wa-worker thật + mock edge + CDN TL
       expect(rig.ident("84911112222")).toBe("Chi Lan");
       expect(a.title).toBe("Chi Lan");
       expect(rig.ident("84933334444")).toBe("Anh Ba");
-      expect(rig.chat(G).status).toBe("active"); // archive: verified, never written (PR #518 B1)
+      expect(rig.chat(G).status).toBe("archived"); // archived by the snapshot; REMOVE in p8 leaves status untouched (only SET changes CRM)
       expect(rig.state("regular_high")!.hash).toBe(hi.hash.toString("hex"));
       expect(rig.macCount("regular_high")).toBe(hi.macs.size);
       expect(hi.macs.size).toBe(6); // 7 records, one REMOVE
@@ -510,7 +510,7 @@ describe("RS #479 A2: app-state snapshots (wa-worker thật + mock edge + CDN TL
       // log: counts only
       const snaps = snapLines(rig);
       expect(snaps.length).toBe(1);
-      expect(/coll=2 records=7 changed=\d+ archive_ignored=1$/.test(snaps[0]!)).toBe(true);
+      expect(/coll=2 records=7 changed=\d+$/.test(snaps[0]!)).toBe(true);
       expect(rig.asErr().length).toBe(0);
       const log = rig.dlog();
       for (const secret of ["84911112222", "Chi Lan", "120363111111111111", rig.keyId.toString("hex"), rig.keyData.toString("hex"), "appstate-", "t62.7118"]) expect(log.includes(secret)).toBe(false);
@@ -703,7 +703,8 @@ describe("RS #479 A2: app-state snapshots (wa-worker thật + mock edge + CDN TL
 
   test("large snapshot: 5000 records on CRM rows + 20000 records without a CRM row are verified and applied in one transaction each (timing printed)", async () => {
     if (skip()) return;
-    const rig = await makeRig("large");
+    // N1 (PR #524): default RUSTSALE_WA_APPSTATE_SNAP_MS is 4000 ms (< 5000 ms busy_timeout); raise explicitly for the 20k stress snapshot on slower CI runners
+    const rig = await makeRig("large", { env: { RUSTSALE_WA_APPSTATE_SNAP_MS: "40000" } });
     try {
       const N = 2500;
       const jids: string[] = [];

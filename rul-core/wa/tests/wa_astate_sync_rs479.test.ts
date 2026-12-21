@@ -17,13 +17,22 @@ import os from "node:os";
 import path from "node:path";
 import { initLegacyDb, MockSignalSession, MockWaEdgeServer, pbBytes, pbU, resolveWaWorkerBin, spawnWaWorker } from "./mock_wa_edge";
 
+const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 let suiteTmpDir = "";
 let waWorkerBin: string | null = null;
+let rulWorkerBin: string | null = null;
 
-beforeAll(() => {
+beforeAll(async () => {
   suiteTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs479-astate-sync-"));
   waWorkerBin = resolveWaWorkerBin(path.join(suiteTmpDir, "bin"));
   if (!waWorkerBin) console.log("[wa_astate_sync_rs479] no rsale-wa-worker binary (set RUSTSALE_WA_WORKER_BIN): skipping");
+  if (process.env.RUSTSALE_WORKER_BIN && fs.existsSync(process.env.RUSTSALE_WORKER_BIN)) {
+    rulWorkerBin = process.env.RUSTSALE_WORKER_BIN;
+  } else {
+    const out = path.join(suiteTmpDir, "rul-worker");
+    const built = (await Bun.$`${path.join(REPO_ROOT, "scripts", "v4", "build-rul-worker.sh")} ${out}`.text()).trim().split("\n").pop();
+    if (built && fs.existsSync(built)) rulWorkerBin = built;
+  }
 }, 600_000);
 afterAll(() => {
   if (suiteTmpDir && fs.existsSync(suiteTmpDir)) fs.rmSync(suiteTmpDir, { recursive: true, force: true });
@@ -374,7 +383,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       expect(a.title).toBe("Chi Lan");
       expect(rig.ident("84933334444")).toBe("Anh Ba");
       expect(rig.chat(B).title).toBe("Anh Ba");
-      expect(rig.chat(G).status).toBe("active"); // PR #518 B1: the archive action is verified (MAC / LTHash) but NEVER written to the CRM status
+      expect(rig.chat(G).status).toBe("archived"); // archived by p1; p2 REMOVE leaves CRM untouched (only SET changes CRM)
       // state: LTHash and MAC map of the phone
       expect(rig.state("regular_high")!.hash).toBe(hi.hash.toString("hex"));
       expect(rig.macCount("regular_high")).toBe(hi.macs.size);
@@ -386,8 +395,8 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       // log: counts only
       const syncs = rig.asSync();
       expect(syncs.length).toBe(2);
-      expect(/coll=2 patches=1 mutations=6 changed=\d+ archive_ignored=1$/.test(syncs[0]!)).toBe(true);
-      expect(/coll=2 patches=1 mutations=3 changed=\d+ archive_ignored=0$/.test(syncs[1]!)).toBe(true);
+      expect(/coll=2 patches=1 mutations=6 changed=\d+$/.test(syncs[0]!)).toBe(true);
+      expect(/coll=2 patches=1 mutations=3 changed=\d+$/.test(syncs[1]!)).toBe(true);
       const log = rig.dlog();
       for (const secret of ["84911112222", "Chi Lan", "120363111111111111", rig.keyId.toString("hex"), rig.keyData.toString("hex")]) expect(log.includes(secret)).toBe(false);
       expect(rig.asErr().filter((l) => errColl(l) === 2).length).toBe(0);
@@ -396,44 +405,153 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
     }
   }, T);
 
-  test("PR #518 B1: an archive / unarchive action changes neither channel_conversations.status nor updated_at, but the patch is verified, the version and LTHash advance and a count-only line is logged", async () => {
+  test("RS #479 archive / unarchive: writes lowercase 'archived' / 'active' (direct, group, LID, mixed-case), no-ops when unchanged, and rolls back on bad MAC", async () => {
     if (skip()) return;
-    const rig = await makeRig("archive-off");
+    const rig = await makeRig("archive-on");
     try {
       const G = "120363222222222222@g.us";
       const D = "84944445555@s.whatsapp.net";
       const H = "84966667777@s.whatsapp.net";
+      const L = "84966668888@s.whatsapp.net";
+      const K = "84966669999@s.whatsapp.net";
       rig.seedChat(G, "group", "Nhom A", null);
       rig.seedChat(D, "direct", "Anh D", "Anh D");
       rig.seedChat(H, "direct", "Chi H", "Chi H");
-      new Database(rig.dbPath).exec(`UPDATE channel_conversations SET status = 'archived' WHERE external_thread_id = '${H}'`);
-      const before = { G: rig.chat(G), D: rig.chat(D), H: rig.chat(H) };
+      rig.seedChat(L, "direct", "Anh L", "Anh L");
+      rig.seedChat(K, "direct", "Chi K", "Chi K");
+      const prep = new Database(rig.dbPath);
+      try {
+        prep.exec("PRAGMA busy_timeout = 5000");
+        prep.exec(`UPDATE channel_conversations SET status = 'Archived' WHERE external_thread_id = '${H}'`);
+        prep.exec(`UPDATE channel_conversations SET status = 'archived' WHERE external_thread_id = '${K}'`);
+        prep.exec(`INSERT INTO whatsapp_lid_pn_mappings (lid, phone_e164, created_at, updated_at) VALUES ('7778889990001', '+84966668888', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`);
+      } finally {
+        prep.close();
+      }
+      const beforeK = rig.chat(K);
       const hi = rig.colls[2]!;
       const p1 = buildPatch(hi, [
         { op: 0, index: J("archive", G), value: valArchive(true) },
         { op: 0, index: J("archive", D), value: valArchive(true) },
-        { op: 0, index: J("archive", H), value: valArchive(false) }, // unarchive of an already archived chat: also ignored
-        { op: 0, index: J("pin_v1", D), value: valPin(true) }, // the other actions of the same patch are still applied
+        { op: 0, index: J("archive", H), value: valArchive(false) }, // unarchive of mixed-case 'Archived' -> 'active'
+        { op: 0, index: J("archive", "7778889990001@lid"), value: valArchive(true) }, // LID resolved to L -> 'archived'
+        { op: 0, index: J("archive", K), value: valArchive(true) }, // already 'archived': no-op (updated_at untouched)
+        { op: 0, index: J("pin_v1", D), value: valPin(true) },
       ]);
-      rig.edge.appStateHandler = (req) => (req.collection === "regular_high" && req.version === 0 ? { patches: [p1.bytes], version: 1 } : undefined);
-      await pollUntil(() => rig.state("regular_high")?.version === 1, 30000, 100, "regular_high at version 1");
-      expect(rig.chat(G)).toEqual(before.G);
-      expect(rig.chat(H)).toEqual(before.H);
-      expect(rig.chat(H).status).toBe("archived"); // not reactivated
-      const d = rig.chat(D);
-      expect(d.status).toBe("active");
-      expect(d.is_pinned).toBe(1);
-      // version, MAC map and LTHash follow the archive mutations (they are in the phone's state)
+      // bad patch on regular_low: archive(true) on H must be rolled back
+      const lo = rig.colls[3]!;
+      const badLo = buildPatch(lo, [{ op: 0, index: J("archive", H), value: valArchive(true) }], { badPatchMac: true });
+      rig.edge.appStateHandler = (req) => {
+        if (req.collection === "regular_high" && req.version === 0) return { patches: [p1.bytes], version: 1 };
+        if (req.collection === "regular_low" && req.version === 0) return { patches: [badLo.bytes], version: 1 };
+        return undefined;
+      };
+      await pollUntil(() => rig.state("regular_high")?.version === 1 && rig.asErr().some((l) => errColl(l) === 3), 30000, 100, "regular_high v1 + regular_low err");
+      expect(rig.chat(G).status).toBe("archived");
+      expect(rig.chat(D).status).toBe("archived");
+      expect(rig.chat(D).is_pinned).toBe(1);
+      expect(rig.chat(H).status).toBe("active"); // unarchived by p1, badLo rolled back
+      expect(rig.chat(L).status).toBe("archived");
+      expect(rig.chat(K)).toEqual(beforeK); // unchanged row did not touch updated_at
+      // version, MAC map and LTHash follow the archive mutations
       expect(rig.state("regular_high")!.hash).toBe(hi.hash.toString("hex"));
       expect(rig.macCount("regular_high")).toBe(hi.macs.size);
-      expect(hi.macs.size).toBe(4);
+      expect(hi.macs.size).toBe(6);
       const syncs = rig.asSync();
       expect(syncs.length).toBe(1);
-      expect(/coll=2 patches=1 mutations=4 changed=1 archive_ignored=3$/.test(syncs[0]!)).toBe(true);
+      expect(/coll=2 patches=1 mutations=6 changed=5$/.test(syncs[0]!)).toBe(true); // G, D(arc), H, L, D(pin) = 5; K no-op
       expect(rig.asErr().filter((l) => errColl(l) === 2).length).toBe(0);
+      expect(errCode(rig.asErr().find((l) => errColl(l) === 3)!)).toBe(3);
       const log = rig.dlog();
-      for (const secret of ["120363222222222222", "84944445555", "84966667777"]) expect(log.includes(secret)).toBe(false);
+      for (const secret of ["120363222222222222", "84944445555", "84966667777", "84966668888", "7778889990001"]) expect(log.includes(secret)).toBe(false);
     } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("RS #479 end-to-end archive flow: WA app-state archive -> DB status='archived' -> rsale_worker hides from inbox and lists in Lưu trữ tab (archived: 1) -> unarchive restores to inbox", async () => {
+    if (skip()) return;
+    expect(rulWorkerBin).toBeTruthy();
+    const rig = await makeRig("archive-e2e-inbox");
+    // Minimal stdio client for rsale-rul-worker (same JSON-lines protocol as inbox_archived_tab_rs522.test.ts)
+    const rwProc = Bun.spawn([rulWorkerBin!], { cwd: rig.dataDir, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    const reader = (rwProc.stdout as ReadableStream<Uint8Array>).getReader();
+    let rbuf = "";
+    let nextId = 1;
+    const rwCall = async (op: string, args: Record<string, any> = {}) => {
+      const id = nextId++;
+      (rwProc.stdin as any).write(`${JSON.stringify({ id, op, args })}\n`);
+      (rwProc.stdin as any).flush?.();
+      const dec = new TextDecoder();
+      for (;;) {
+        const i = rbuf.indexOf("\n");
+        if (i >= 0) {
+          const l = rbuf.slice(0, i);
+          rbuf = rbuf.slice(i + 1);
+          const r = JSON.parse(l);
+          expect(r.id).toBe(id);
+          if (r.err !== undefined) throw new Error(`${op}: ${JSON.stringify(r.err)}`);
+          return r.ok;
+        }
+        const { value, done } = await reader.read();
+        if (done) throw new Error("rsale-rul-worker closed stdout");
+        rbuf += dec.decode(value);
+      }
+    };
+    try {
+      const G = "120363333333333333@g.us";
+      const D = "84944446666@s.whatsapp.net";
+      rig.seedChat(G, "group", "Nhom Archive E2E", null);
+      rig.seedChat(D, "direct", "Khach Archive E2E", "Khach Archive E2E");
+      const prep = new Database(rig.dbPath);
+      let gCid = 0;
+      let dCid = 0;
+      try {
+        prep.exec("PRAGMA busy_timeout = 5000");
+        gCid = (prep.query("SELECT id FROM channel_conversations WHERE external_thread_id = ?").get(G) as any).id;
+        dCid = (prep.query("SELECT id FROM channel_conversations WHERE external_thread_id = ?").get(D) as any).id;
+        const dId = (prep.query("SELECT id FROM channel_identities WHERE external_id = '84944446666'").get() as any).id;
+        prep.query("INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) VALUES (?, ?, 'member', '2026-01-01T00:00:00.000Z')").run(dCid, dId);
+        prep.query("UPDATE channel_conversations SET last_message_at = '2026-01-01T00:01:00.000Z' WHERE id IN (?, ?)").run(gCid, dCid);
+        prep.query("INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, NULL, 'inbound', 'm-g1', 'text', 'hi g', '2026-01-01T00:01:00.000Z', '2026-01-01T00:01:00.000Z', 'received')").run(gCid);
+        prep.query("INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, ?, 'inbound', 'm-d1', 'text', 'hi d', '2026-01-01T00:01:00.000Z', '2026-01-01T00:01:00.000Z', 'received')").run(dCid, dId);
+      } finally {
+        prep.close();
+      }
+      const { h } = await rwCall("db.open", { path: "rustsale.db", mode: "ro" });
+      const titles = async (archived: 0 | 1) =>
+        ((await rwCall("conversations.inboxPage", { h, offset: 0, limit: 50, archived })) as any[]).map((r) => r.title as string).sort();
+
+      // Initially both conversations are active in the inbox and absent from Lưu trữ
+      expect(await titles(0)).toEqual(["Khach Archive E2E", "Nhom Archive E2E"]);
+      expect(await titles(1)).toEqual([]);
+
+      const hi = rig.colls[2]!;
+      const p1 = buildPatch(hi, [
+        { op: 0, index: J("archive", G), value: valArchive(true) },
+        { op: 0, index: J("archive", D), value: valArchive(true) },
+      ]);
+      const p2 = buildPatch(hi, [{ op: 0, index: J("archive", D), value: valArchive(false) }]);
+      let phase = 1;
+      rig.edge.appStateHandler = (req) => {
+        if (req.collection !== "regular_high") return undefined;
+        if (phase === 1 && req.version === 0) return { patches: [p1.bytes], version: 1 };
+        if (phase === 2 && req.version === 1) return { patches: [p2.bytes], version: 2 };
+        return undefined;
+      };
+      await pollUntil(() => rig.state("regular_high")?.version === 1, 30000, 100, "archived v1");
+      expect(await titles(0)).toEqual([]);
+      expect(await titles(1)).toEqual(["Khach Archive E2E", "Nhom Archive E2E"]);
+
+      // Unarchive D via server_sync: D returns to inbox, G stays in Lưu trữ
+      phase = 2;
+      rig.conn.sendNode({ tag: "notification", attrs: { type: "server_sync", id: "ns-arc-2", from: "s.whatsapp.net", t: "1700000001" }, content: [{ tag: "collection", attrs: { name: "regular_high", version: "2" } }] });
+      await pollUntil(() => rig.state("regular_high")?.version === 2, 30000, 100, "unarchived v2");
+      expect(await titles(0)).toEqual(["Khach Archive E2E"]);
+      expect(await titles(1)).toEqual(["Nhom Archive E2E"]);
+    } finally {
+      try { (rwProc.stdin as any).end(); } catch { /* ignore */ }
+      rwProc.kill();
       await rig.stop();
     }
   }, T);
