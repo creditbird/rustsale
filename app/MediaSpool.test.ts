@@ -9,6 +9,7 @@ import {
   discardIncoming,
   discardStagedAttachment,
   downloadAttachment,
+  stageFromAttachment,
   incomingDir,
   incomingExtensionOf,
   inferSpoolImageMime,
@@ -865,4 +866,23 @@ test("RS #451: a worker that cannot be woken never blocks staging (best effort);
 
 test("RS #451: realMediaDeps wires ensureWorkerReady to the media sidecar pre-warm", () => {
   expect(typeof realMediaDeps().ensureWorkerReady).toBe("function");
+});
+
+// ---- RS #525: forward media without bytes in JS ----
+
+test("stageFromAttachment sends only ids to the engine and answers the first staged object", async () => {
+  const staged = { stagedAttachmentId: STAGE_ID, localPath: `${SPOOL}/stage-y.dat` };
+  const f = fake({ engine: () => [staged] });
+  expect(await stageFromAttachment(7, 9, f.deps)).toEqual(staged);
+  expect(f.engineCalls).toEqual([
+    { op: "conversationNetwork.stageFromAttachment", args: { conversationId: 7, attachmentId: 9 } },
+  ]);
+});
+
+test("stageFromAttachment refuses a bad conversation or attachment id before calling the engine", async () => {
+  const f = fake();
+  expect((await failureOf(stageFromAttachment(0, 9, f.deps))).code).toBe("invalid_request");
+  expect((await failureOf(stageFromAttachment(7, 0, f.deps))).code).toBe("invalid_request");
+  expect((await failureOf(stageFromAttachment(7, 1.5, f.deps))).code).toBe("invalid_request");
+  expect(f.engineCalls).toEqual([]);
 });

@@ -698,6 +698,82 @@ describe("rsale-media-worker pure-Rul E2E", () => {
     }
   });
 
+  test("media_spool: stageFromAttachment (RS #525) downloads remote media, hardlinks into the spool, stages it, keeps the original", async () => {
+    const base = `http://127.0.0.1:${mediaServer.port}`;
+    const ins = (id: number, type: string, mime: string, name: string, size: number, local: string | null, url: string | null) =>
+      db.run(
+        "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (?, 100, ?, ?, ?, ?, ?, ?)",
+        [id, type, mime, name, size, local, url],
+      );
+    ins(520, "image", "image/png", "forward-me.png", 12, null, `${base}/sample.png`);
+    // 8 MiB + 1 byte already cached on disk (inside the 25 MiB download cap, over the 8 MiB forward limit)
+    mkdirSync(join(dataDir, "attachments-spool"), { recursive: true, mode: 0o700 });
+    const bigPath = join(dataDir, "attachments-spool", "forward-big.bin");
+    writeFileSync(bigPath, "x", { mode: 0o600 });
+    truncateSync(bigPath, 8 * 1024 * 1024 + 1);
+    ins(521, "file", "application/octet-stream", "big.bin", 8 * 1024 * 1024 + 1, bigPath, null);
+    ins(522, "image", "image/png", "gone.png", 12, null, `${base}/does-not-exist.png`);
+    ins(523, "image", "image/png", "nolink.png", 12, null, null);
+
+    const st = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10, attachmentId: 520 });
+    expect(st.err).toBeUndefined();
+    const items = st.ok as Array<{
+      stagedAttachmentId: string;
+      mediaType: string;
+      mimeType: string;
+      fileName: string;
+      fileSizeBytes: number;
+    }>;
+    expect(items.length).toBe(1);
+    expect(items[0].mediaType).toBe("image");
+    expect(items[0].mimeType).toBe("image/png");
+    expect(items[0].fileName).toBe("forward-me.png");
+    expect(items[0].fileSizeBytes).toBe(12);
+    const row = db
+      .query("SELECT local_path, conversation_id, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?")
+      .get(items[0].stagedAttachmentId) as { local_path: string; conversation_id: number; status: string } | null;
+    expect(row?.conversation_id).toBe(10);
+    expect(row?.status).toBe("staged");
+    expect(existsSync(row!.local_path)).toBe(true);
+    // The original download stays in attachments-spool and DB keeps pointing at it
+    const orig = db.query("SELECT local_path FROM message_attachments WHERE id = 520").get() as { local_path: string };
+    expect(orig.local_path.startsWith(join(dataDir, "attachments-spool"))).toBe(true);
+    expect(statSync(orig.local_path).size).toBe(12);
+    // The temporary hardlink is consumed by staging: nothing named fwd-* is left in the staging spool
+    expect(Bun.spawnSync(["bash", "-c", `ls "${join(dataDir, "attachment-spool")}" | grep -c '^fwd-' || true`]).stdout.toString().trim()).toBe("0");
+
+    // Same attachment to another conversation: cached file is reused and still survives
+    const again = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 20, attachmentId: 520 });
+    expect(again.err).toBeUndefined();
+    expect((again.ok as unknown[]).length).toBe(1);
+    expect(statSync(orig.local_path).size).toBe(12);
+    expect(readFileSync(orig.local_path)[0]).toBe(0x89);
+
+    // Over 8 MiB: -304, nothing staged
+    const stagedBefore = (db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n;
+    const big = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10, attachmentId: 521 });
+    expect(big.err?.code).toBe(-304);
+    expect(big.err?.message).toContain("file_too_large");
+    // Expired / missing link and attachment without any source: -329 with its own message
+    const gone = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10, attachmentId: 522 });
+    expect(gone.err?.code).toBe(-329);
+    expect(gone.err?.message).toContain("forward_media_unavailable");
+    const nolink = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10, attachmentId: 523 });
+    expect(nolink.err).toBeDefined();
+    // SSRF target is refused with the same forward error
+    const ssrf = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10, attachmentId: 501 });
+    expect(ssrf.err?.code).toBe(-329);
+    // Bad params
+    const missing = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10, attachmentId: 99999 });
+    expect(missing.err?.code).toBe(-312);
+    const bad = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 0, attachmentId: 520 });
+    expect(bad.err?.code).toBe(-100);
+    const bad2 = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 10 });
+    expect(bad2.err?.code).toBe(-100);
+    const stagedAfter = (db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n;
+    expect(stagedAfter).toBe(stagedBefore);
+  });
+
   test("outbox_ops: sendMessage WhatsApp queues cleanly on SQLite WAL & rejects disconnected account (-301)", async () => {
     const off = await worker.call("conversationActions.sendMessage", {
       conversationId: 40,

@@ -196,7 +196,7 @@ export const MESSAGE_FOR_CODE: Record<string, string> = {
   unavailable: "Dịch vụ tạm thời chưa sẵn sàng. Thử lại sau ít giây.",
   internal: "Có lỗi khi xử lý. Thử lại nhé.",
   data_folder_denied: "Thư mục dữ liệu nằm ngoài vùng RSale được phép đọc hoặc ghi. Khởi động lại ứng dụng; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
-  // Conversation engine codes (`-300..-327`, see `engineBridge.ts`): what happened and what to do about it.
+  // Conversation engine codes (`-300..-329`, see `engineBridge.ts`): what happened and what to do about it.
   capability_denied: "Kênh này không cho phép thao tác đó. Kiểm tra quyền của tài khoản trên kênh rồi thử lại.",
   account_disconnected: "Tài khoản kênh chưa kết nối. Vào Cài đặt để kết nối lại rồi thử lại.",
   stage_expired: "Tệp đính kèm đã hết hạn lưu tạm. Chọn lại tệp rồi gửi lại.",
@@ -214,7 +214,9 @@ export const MESSAGE_FOR_CODE: Record<string, string> = {
   reaction_removal_not_verified: "Chưa xác nhận được việc gỡ cảm xúc trên kênh. Xem lại tin nhắn rồi thử lại.",
   reaction_delivery_unknown: "Chưa rõ cảm xúc đã được gửi tới kênh hay chưa. Xem lại tin nhắn trước khi thử lại.",
   forward_not_supported: "Kênh này không hỗ trợ chuyển tiếp tin nhắn.",
-  forward_source_missing_provider_ids: "Tin gốc chưa có mã trên kênh nên chưa chuyển tiếp được. Đồng bộ hội thoại rồi thử lại.",
+  forward_source_missing_provider_ids: "Tin gốc không có nội dung và chưa có mã trên kênh nên chưa chuyển tiếp được. Đồng bộ hội thoại rồi thử lại.",
+  forward_source_unsupported: "Loại tin này chưa chuyển tiếp được. Hiện chuyển được tin chữ, ảnh và tệp.",
+  forward_media_unavailable: "Không lấy được ảnh hoặc tệp gốc (liên kết đã hết hạn hoặc tệp không còn). Mở lại hội thoại gốc để tải lại rồi chuyển tiếp.",
   forward_target_account_mismatch: "Nơi nhận phải dùng cùng tài khoản kênh với tin gốc. Chọn lại nơi nhận.",
   forward_target_limit_exceeded: "Chọn quá số nơi nhận cho phép trong một lần chuyển tiếp. Bớt người nhận rồi thử lại.",
   forward_delivery_unknown: "Chưa rõ tin chuyển tiếp đã tới nơi nhận hay chưa. Xem lại các cuộc trò chuyện trước khi chuyển lại.",
@@ -240,6 +242,8 @@ const FIX_CODES: ReadonlySet<string> = new Set([
   "reaction_delivery_unknown",
   "forward_not_supported",
   "forward_source_missing_provider_ids",
+  "forward_source_unsupported",
+  "forward_media_unavailable",
   "forward_target_account_mismatch",
   "forward_target_limit_exceeded",
   "forward_delivery_unknown", // a retry would forward twice

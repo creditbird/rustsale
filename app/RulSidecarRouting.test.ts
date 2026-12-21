@@ -150,11 +150,12 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
       "catalog.loadCountry",
     ]);
 
-    // 3. MediaSpool (5 ops) -> rsale-media-worker
+    // 3. MediaSpool (6 ops) -> rsale-media-worker
     const mediaDeps = realMediaDeps();
     await mediaDeps.engine.call("conversationNetwork.stageAttachmentPaths", { conversationId: 1, paths: [] });
     await mediaDeps.engine.call("conversationNetwork.discardStagedAttachment", { stagedAttachmentId: "stage-1" });
     await mediaDeps.engine.call("conversationNetwork.downloadAttachment", { attachmentId: 1 });
+    await mediaDeps.engine.call("conversationNetwork.stageFromAttachment", { conversationId: 2, attachmentId: 1 });
     await mediaDeps.engine.call("conversationNetwork.stagedAttachmentInfo", { stagedAttachmentId: "stage-1" });
     await mediaDeps.engine.call("conversationNetwork.whatsappQrPngPath", { qrRaw: "2@qr" });
 
@@ -202,6 +203,7 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
       "conversationNetwork.stageAttachmentPaths",
       "conversationNetwork.discardStagedAttachment",
       "conversationNetwork.downloadAttachment",
+      "conversationNetwork.stageFromAttachment",
       "conversationNetwork.stagedAttachmentInfo",
       "conversationNetwork.whatsappQrPngPath",
       "conversationActions.sendMessage",

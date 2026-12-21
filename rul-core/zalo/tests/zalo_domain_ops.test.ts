@@ -726,7 +726,11 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
         (100, 10, 'outbound', 'pmsg_100', 'cmsg_100', 'text', 'Tin nhan goc 100', '{}', '${now}', '${now}', 'sent'),
         (101, 10, 'inbound',  'pmsg_101', 'cmsg_101', 'text', 'Tin nhan den 101', '{}', '${now}', '${now}', 'received'),
         (102, 10, 'outbound', NULL,       'cmsg_102', 'text', 'Tin dang gui',     '{}', '${now}', '${now}', 'pending'),
-        (103, 20, 'outbound', 'pmsg_103', 'cmsg_103', 'text', 'Tin nhom 103',     '{}', '${now}', '${now}', 'sent');
+        (103, 20, 'outbound', 'pmsg_103', 'cmsg_103', 'text', 'Tin nhom 103',     '{}', '${now}', '${now}', 'sent'),
+        (104, 10, 'inbound',  'pmsg_104', 'cmsg_104', 'image', NULL,               '{}', '${now}', '${now}', 'received'),
+        (105, 20, 'inbound',  'pmsg_105', 'cmsg_105', 'image', '',                 '{}', '${now}', '${now}', 'received'),
+        (106, 10, 'inbound',  NULL,       NULL,       'image', NULL,               '{}', '${now}', '${now}', 'received'),
+        (107, 20, 'inbound',  'pmsg_107', 'cmsg_107', 'text', 'Tin nhom nguoi khac', '{}', '${now}', '${now}', 'received');
 
       INSERT INTO templates (id, name, channel, content)
       VALUES (1, 'Chao khach', 'zalo', 'Xin chao anh chi tu RustSale v4!');
@@ -954,7 +958,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     expect(convRow.title).toBe("Khach Moi");
   });
 
-  test("5. conversationNetwork.forwardMessage (-320 account mismatch, -319 missing id, happy path)", async () => {
+  test("5. conversationNetwork.forwardMessage (-320 account mismatch, -319 only when no text and no id, -328 media source, text direct + group)", async () => {
     const mismatch = await worker.rpc("conversationNetwork.forwardMessage", {
       clientOperationId: "fwd-mismatch-01",
       sourceMessageId: 100,
@@ -962,12 +966,55 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     });
     expect(mismatch.reply.err?.code).toBe(-320);
 
+    // -319 only when the source has neither text nor provider id.
+    const noText = await worker.rpc("conversationNetwork.forwardMessage", {
+      clientOperationId: "fwd-notext-01",
+      sourceMessageId: 106,
+      targetConversationIds: [20],
+    });
+    expect(noText.reply.err?.code).toBe(-319);
+    expect(noText.reply.err?.message).toContain("forward_source_missing_provider_ids");
+
+    // Media/no-text source that has ids is a different, explicit error (-328), not -319.
+    for (const [id, target] of [[104, 20], [105, 10]] as const) {
+      const media = await worker.rpc("conversationNetwork.forwardMessage", {
+        clientOperationId: `fwd-media-${id}`,
+        sourceMessageId: id,
+        targetConversationIds: [target],
+      });
+      expect(media.reply.err?.code).toBe(-328);
+      expect(media.reply.err?.message).toContain("forward_source_unsupported");
+    }
+
+    // Text without provider id (pending outbound) no longer needs a provider id.
+    calls.length = 0;
     const noPid = await worker.rpc("conversationNetwork.forwardMessage", {
       clientOperationId: "fwd-nopid-01",
       sourceMessageId: 102,
       targetConversationIds: [20],
     });
-    expect(noPid.reply.err?.code).toBe(-319);
+    expect(noPid.reply.ok.status).toBe("sent");
+    expect(calls[0].path).toBe("/api/group/mforward");
+
+    // Text to a direct conversation.
+    calls.length = 0;
+    const direct = await worker.rpc("conversationNetwork.forwardMessage", {
+      sourceMessageId: 103,
+      clientOperationId: "fwd-direct-01",
+      targetConversationIds: [10],
+    });
+    expect(direct.reply.ok.status).toBe("sent");
+    expect(calls[0].path).toBe("/api/message/mforward");
+
+    // Text of an inbound group message (group source) to a group target.
+    calls.length = 0;
+    const grp = await worker.rpc("conversationNetwork.forwardMessage", {
+      sourceMessageId: 107,
+      clientOperationId: "fwd-group-src-01",
+      targetConversationIds: [20],
+    });
+    expect(grp.reply.ok.status).toBe("sent");
+    expect(calls[0].path).toBe("/api/group/mforward");
 
     calls.length = 0;
     const ok = await worker.rpc("conversationNetwork.forwardMessage", {

@@ -565,6 +565,17 @@ export async function downloadAttachment(attachmentId: number, deps: MediaDeps =
   return deps.engine.call("conversationNetwork.downloadAttachment", { attachmentId });
 }
 
+/**
+ * RS #525: stages the file of an existing attachment (a message already in the inbox) for `conversationId`, so it can be
+ * forwarded. The media worker downloads it first when it is only a link, hardlinks it into its own staging spool and
+ * keeps the original; no bytes pass through this process. Resolves the staged attachment (`stagedAttachmentId`...).
+ */
+export async function stageFromAttachment(conversationId: number, attachmentId: number, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
+  const conversation = conversationIdOf(conversationId);
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
+  return firstStaged(await deps.engine.call("conversationNetwork.stageFromAttachment", { conversationId: conversation, attachmentId }));
+}
+
 /** What an image read answers: the `{ dataUrl, mimeType }` the composer thumbnail takes. */
 export interface ImageDataUrl {
   dataUrl: string;

@@ -637,11 +637,19 @@ suite("Area 5 (Hội thoại) · Real rsale-rul-worker + rsale-engine (routeAll 
                 (?, ?, 'member', datetime('now'))`,
         [gId, id1, gId, id2],
       );
-      const mId = (db.query("SELECT id FROM messages LIMIT 1").get() as { id: number }).id;
+      // RS #525: a text message is forwarded without a provider id now; -319 stays for a message with neither text nor id.
+      const anyConv = (db.query("SELECT conversation_id AS c FROM messages LIMIT 1").get() as { c: number }).c;
+      const mId = Number(
+        db.run(
+          `INSERT INTO messages (conversation_id, direction, content_type, text_content, ingested_at, status)
+           VALUES (?, 'inbound', 'image', NULL, datetime('now'), 'received')`,
+          [anyConv],
+        ).lastInsertRowid,
+      );
       return { groupConvId: gId, sourceMsgId: mId };
     });
 
-    // Forward message lacking remote provider IDs returns `-319` (`forward_source_missing_provider_ids`)
+    // Forward message with neither text nor remote provider IDs returns `-319` (`forward_source_missing_provider_ids`)
     const fwdErr = await expectError(
       s.callFacade("ConversationNetwork", "forwardMessage", {
         clientOperationId: `fwd-${Date.now()}`,
