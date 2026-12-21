@@ -12,6 +12,7 @@ import {
   isMissingTelegramWorkerText,
 } from "../telegram/locate";
 import { WorkerError } from "../worker/errors";
+import { TELEGRAM_NOT_CONFIGURED_VI, localizeChannelError } from "./channelAccountStatus";
 import { CoreError, asCoreError, isTransientLock } from "./coreError";
 import { onLocalEvent } from "./coreEvents";
 import { callDesktopDaemon } from "./daemon";
@@ -84,6 +85,9 @@ export function mapTelegramError(e: unknown): unknown {
   }
   if (e.code === "APP_ERROR") {
     const text = e.message.trim();
+    if (text !== "" && localizeChannelError(text) === TELEGRAM_NOT_CONFIGURED_VI) {
+      return userCoreError("unavailable", TELEGRAM_NOT_CONFIGURED_VI);
+    }
     if (text !== "" && VIETNAMESE_TEXT.test(text)) {
       return userCoreError("invalid_request", text);
     }
