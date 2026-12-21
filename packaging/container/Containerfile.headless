@@ -1,8 +1,8 @@
-# RSale v4 — Headless Server Container Image (RS-V4 #348 / #380 / #385)
+# RSale v4 — Headless Server Container Image (RS-V4 #348 / #380 / #385 / #499)
 # Minimal Debian 13 slim runtime with ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor.
-# Bundles the 13 headless binaries in /opt/rsale/ (12 pure-Rul + cloak-runtime, 0 Rust) and runs rootless (UID/GID 1000, --userns=keep-id).
+# Bundles the 14 headless binaries in /opt/rsale/ (13 pure-Rul + cloak-runtime, 0 Rust) and runs rootless (UID/GID 1000, --userns=keep-id).
 #
-# Build (pass a staging directory containing the 13 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
+# Build (pass a staging directory containing the 14 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
 #   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rsale-headless:0.1.0-45 <staged-bin-dir>
 # Or from repo root with a subdirectory:
 #   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rsale-headless:0.1.0-45 .
@@ -22,9 +22,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Install minimal headless runtime dependencies only:
 # - chromium: native Debian Chromium for cloak-runtime headless Google Maps scraping (no snap)
-# - libsqlite3-0: required by Rul binaries (rsale-rul-worker, rsale-daemon, rsale-zalo-worker, etc.)
-# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rsale-wa-worker, rsale-fb-poller, rsale-zalo-worker, rsale-license-worker
-# - zlib1g: zlib runtime (libz.so.1) explicitly required by rsale-zalo-worker (zca-rl gzip/deflate)
+# - libsqlite3-0: required by Rul binaries (rsale-rul-worker, rsale-daemon, rsale-zalo-worker, rsale-tg-worker, etc.)
+# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rsale-wa-worker, rsale-tg-worker, rsale-fb-poller, rsale-zalo-worker, rsale-license-worker
+# - zlib1g: zlib runtime (libz.so.1) explicitly required by rsale-zalo-worker (zca-rl) and rsale-tg-worker (tg-rl gzip/deflate)
 # - libgdk-pixbuf-2.0-0: headless image scaling library (libgdk_pixbuf-2.0.so.0, 0 GTK4/X11) required by rsale-media-worker thumbnails (#454)
 # - ca-certificates: TLS root certificates
 # - curl: lightweight HTTP probe for HEALTHCHECK (/healthz)
@@ -68,9 +68,9 @@ RUN set -eu; \
     fi; \
     chmod 0750 /home/rustsale; \
     install -d -m 0755 /opt/rsale; \
-    install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool /data/thumbs
+    install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool /data/thumbs /data/telegram-sessions /data/telegram-media
 
-# Copy the 13 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
+# Copy the 14 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
 COPY --chmod=0755 \
   ${BIN_DIR}/rsale-daemon \
   ${BIN_DIR}/rsale-mcp \
@@ -84,6 +84,7 @@ COPY --chmod=0755 \
   ${BIN_DIR}/rsale-media-worker \
   ${BIN_DIR}/rsale-rul-worker \
   ${BIN_DIR}/rsale-wa-worker \
+  ${BIN_DIR}/rsale-tg-worker \
   ${BIN_DIR}/cloak-runtime \
   /opt/rsale/
 
@@ -107,8 +108,9 @@ RUN set -eu; \
     ln -sf /opt/rsale/rsale-media-worker       /usr/bin/rsale-media-worker; \
     ln -sf /opt/rsale/rsale-rul-worker         /usr/bin/rsale-rul-worker; \
     ln -sf /opt/rsale/rsale-wa-worker          /usr/bin/rsale-wa-worker; \
+    ln -sf /opt/rsale/rsale-tg-worker          /usr/bin/rsale-tg-worker; \
     # Build-time gate: verify every binary is a valid ELF with zero missing shared libraries and zero GTK4/WebKit/X11 links.
-    for bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-rul-worker rsale-wa-worker cloak-runtime; do \
+    for bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-rul-worker rsale-wa-worker rsale-tg-worker cloak-runtime; do \
       path="/opt/rsale/$bin"; \
       test -x "$path"; \
       magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"; \
@@ -143,6 +145,7 @@ SECRETS_DIR="${RUSTSALE_SECRETS_DIR:-}"
 PORT="${RUSTSALE_LOCAL_API_PORT:-8787}"
 WORKER_BIN="${RUSTSALE_WORKER_BIN:-/opt/rsale/rsale-rul-worker}"
 WA_WORKER_BIN="${RUSTSALE_WA_WORKER_BIN:-${RUSTSALE_ENGINE_BIN:-/opt/rsale/rsale-wa-worker}}"
+TG_WORKER_BIN="${RUSTSALE_TG_WORKER_BIN:-/opt/rsale/rsale-tg-worker}"
 ZALO_WORKER_BIN="${RUSTSALE_ZALO_WORKER_BIN:-/opt/rsale/rsale-zalo-worker}"
 FB_POLLER_BIN="${RUSTSALE_FB_POLLER_BIN:-/opt/rsale/rsale-fb-poller}"
 
@@ -158,6 +161,7 @@ has_secrets_dir=0
 has_port=0
 has_worker_bin=0
 has_wa_worker_bin=0
+has_tg_worker_bin=0
 has_zalo_worker_bin=0
 prev=""
 for arg in "$@"; do
@@ -192,14 +196,15 @@ for arg in "$@"; do
     --port=*)                        has_port=1; PORT="${arg#--port=}" ;;
     --worker-bin|--worker-bin=*)           has_worker_bin=1 ;;
     --wa-worker-bin|--wa-worker-bin=*|--engine-bin|--engine-bin=*) has_wa_worker_bin=1 ;;
+    --tg-worker-bin|--tg-worker-bin=*)     has_tg_worker_bin=1 ;;
     --zalo-worker-bin|--zalo-worker-bin=*) has_zalo_worker_bin=1 ;;
     *)                               prev="" ;;
   esac
 done
 
 # Enforce strict 0700 permissions on DATA_DIR and 0600 on sensitive state files when writable.
-mkdir -p "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/thumbs"
-chmod 0700 "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/thumbs" 2>/dev/null || true
+mkdir -p "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions" "$DATA_DIR/telegram-media"
+chmod 0700 "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions" "$DATA_DIR/telegram-media" 2>/dev/null || true
 for f in "$DATA_DIR/rustsale.db" "$DATA_DIR/local-api-clients.json" "$DATA_DIR/audit.jsonl"; do
   if [[ -f "$f" ]]; then
     chmod 0600 "$f" 2>/dev/null || true
@@ -218,6 +223,9 @@ fi
 if [[ "$has_port" -eq 0 ]]; then daemon_args+=(--port "$PORT"); fi
 if [[ "$has_worker_bin" -eq 0 ]]; then daemon_args+=(--worker-bin "$WORKER_BIN"); fi
 if [[ "$has_wa_worker_bin" -eq 0 ]]; then daemon_args+=(--wa-worker-bin "$WA_WORKER_BIN"); fi
+if [[ "$has_tg_worker_bin" -eq 0 && -x "$TG_WORKER_BIN" ]]; then
+  daemon_args+=(--tg-worker-bin "$TG_WORKER_BIN")
+fi
 if [[ "$has_zalo_worker_bin" -eq 0 && -x "$ZALO_WORKER_BIN" ]]; then
   daemon_args+=(--zalo-worker-bin "$ZALO_WORKER_BIN")
 fi
@@ -253,6 +261,7 @@ ENV CHROME_BIN=/usr/bin/chromium \
     RUSTSALE_LOCAL_API_PORT=8787 \
     RUSTSALE_WORKER_BIN=/opt/rsale/rsale-rul-worker \
     RUSTSALE_WA_WORKER_BIN=/opt/rsale/rsale-wa-worker \
+    RUSTSALE_TG_WORKER_BIN=/opt/rsale/rsale-tg-worker \
     RUSTSALE_ZALO_WORKER_BIN=/opt/rsale/rsale-zalo-worker \
     RUSTSALE_LICENSE_WORKER_BIN=/opt/rsale/rsale-license-worker \
     RUSTSALE_UTIL_WORKER_BIN=/opt/rsale/rsale-util-worker \
