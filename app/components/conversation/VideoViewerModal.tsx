@@ -126,7 +126,8 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
   cleanup(leaveOsFullscreen);
 
   const item = () => props.item();
-  const isReady = () => props.status() === "ready" && props.src() !== "" && playbackError() === null && (item()?.blockedReason ?? "") === "";
+  const hasPlayableFile = () => props.status() === "ready" && props.src() !== "" && (item()?.blockedReason ?? "") === "";
+  const isReady = () => hasPlayableFile() && playbackError() === null;
   const isError = () => props.status() === "error" || playbackError() !== null || (item()?.blockedReason ?? "") !== "";
   const isLoading = () => props.status() === "loading";
   const total = () => (durationS() > 0 ? durationS() : (item()?.durationSeconds ?? 0));
@@ -210,7 +211,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
 
   const run = async (kind: "save" | "open") => {
     const cur = item();
-    if (!cur || busyAction() !== null) return;
+    if (!cur || busyAction() !== null || !hasPlayableFile()) return;
     busyAction.set(kind);
     try {
       if (kind === "save") await props.onSave(cur);
@@ -277,7 +278,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
                 icon="external-link"
                 label="Mở bằng trình phát hệ thống"
                 tooltip="Mở bằng trình phát hệ thống"
-                disabled={!item() || busyAction() !== null}
+                disabled={!item() || !hasPlayableFile() || busyAction() !== null}
                 onPress={() => {
                   void run("open");
                 }}
@@ -287,7 +288,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
                 icon="download"
                 label="Lưu về máy"
                 tooltip="Lưu về máy"
-                disabled={!item() || busyAction() !== null}
+                disabled={!item() || !hasPlayableFile() || busyAction() !== null}
                 onPress={() => {
                   void run("save");
                 }}
@@ -390,17 +391,19 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
                     <Icon name="refresh-cw" size={14} class="tint-lightbox-ink" />
                     <Text class="select-none text-xs font-medium text-lightbox-ink">Thử lại</Text>
                   </Base>
-                  <Base
-                    testID="video-viewer-open-fallback"
-                    accessibilityLabel="Mở bằng trình phát hệ thống"
-                    onPress={() => {
-                      void run("open");
-                    }}
-                    class={`h-8 flex-row items-center gap-1.5 rounded-full border border-lightbox-edge px-3 cursor-pointer transition duration-150 ease-out hover:bg-lightbox-glass-hover ${FOCUS}`}
-                  >
-                    <Icon name="external-link" size={14} class="tint-lightbox-ink" />
-                    <Text class="select-none text-xs font-medium text-lightbox-ink">Mở bằng trình phát khác</Text>
-                  </Base>
+                  <If when={playbackError() !== null && props.status() === "ready" && props.src() !== ""}>
+                    <Base
+                      testID="video-viewer-open-fallback"
+                      accessibilityLabel="Mở bằng trình phát hệ thống"
+                      onPress={() => {
+                        void run("open");
+                      }}
+                      class={`h-8 flex-row items-center gap-1.5 rounded-full border border-lightbox-edge px-3 cursor-pointer transition duration-150 ease-out hover:bg-lightbox-glass-hover ${FOCUS}`}
+                    >
+                      <Icon name="external-link" size={14} class="tint-lightbox-ink" />
+                      <Text class="select-none text-xs font-medium text-lightbox-ink">Mở bằng trình phát khác</Text>
+                    </Base>
+                  </If>
                 </View>
                 </If>
               </View>

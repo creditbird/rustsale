@@ -17,8 +17,8 @@
 // downloaded by ax_tick through the history-sync download (hs_download + hs_open2 kind 1: sha256(enc), HKDF "WhatsApp App State Keys", MAC, AES, sha256(plain),
 // no zlib) when the history sync is idle. ax_snap_apply verifies SyncdSnapshot {1 version, 2 records*, 3 mac, 4 keyId} in ONE transaction: every record's value MAC
 // + index MAC + LTHash, then HMAC-SHA256(snapshotMAC key, LTHash || version || name) == snapshot.mac; only then the old MAC map is replaced and the
-// CRM changes (mute / pin / contact, never archive) commit together with the version. Any failure ROLLBACKs. NOT handled (AS-E5): externalMutations, a record
-// whose key id differs from the snapshot's, more than AX_SNAP_MAX records or more than AX_SNAP_MS ms of work.
+// CRM changes (mute / pin / archive / contact) commit together with the version. Any failure ROLLBACKs. NOT handled (AS-E5): externalMutations, a record
+// whose key id differs from the snapshot's, more than AX_SNAP_MAX records (~33k practical cap from HS_DEC_CAP = 6 MiB) or more than AX_SNAP_MS ms of work.
 // Same machinery as wa_grp.wl: only when the outbox is idle and the link is online, one IQ in flight, rate-limited, every failure swallowed here.
 // Memory: state words + small buffers at AX_* (wa_layout.wl); the big buffers (head of the patch MAC, MAC scratch, decrypted action) overlay L_WC,
 // the login / connect scratch, which is never used while a patch is processed (processing is synchronous inside the IQ handler).
@@ -34,8 +34,8 @@ data AX_S_NAME str "name";
 data AX_S_RSNAP str "return_snapshot";
 data AX_S_FALSE str "false";
 data AX_S_TRUE str "true";
-const AX_SNAP_MAX = 60000;      // records of one snapshot
-const AX_SNAP_MS = 40000;       // wall-clock budget of the verification of one snapshot
+const AX_SNAP_MAX = 60000;      // records of one snapshot (practical cap ~33k from HS_DEC_CAP = 6 MiB plaintext)
+const AX_SNAP_MS = 4000;        // wall-clock budget of the verification of one snapshot (< 5000 ms busy_timeout of other rustsale.db writers)
 const AX_SNAP_RETRY = 3;        // transient download failures per boot
 data AX_S_HAS str "has_more_patches";
 data AX_S_SRVSYNC str "server_sync";
@@ -249,14 +249,12 @@ func ax_decode(kind, v) {
   return 1;
 }
 
-// ix = plaintext index span, v = SyncActionValue span or 0: applies the action inside the open patch transaction (never fails the patch)
+// ix = plaintext index span, v = SyncActionValue span or 0: applies the action inside the open patch transaction (returns -4 on prepare error)
 func ax_apply(ix, v) {
   if (v == 0) { return 0; }
   let kind = ax_parse_index(ix);
   if (kind == 0) { return 0; }
   if (ax_decode(kind, v) == 0) { return 0; }
-  // archive (kind 3) is decoded and MAC-checked like the rest, but its status is NOT written (PR #518 B1): only counted
-  if (kind == 3) { st64le(AX_NARC, ld64le(AX_NARC) + 1); return 0; }
   let ch = wa_db_bridge::db_ax_apply(ld64le(AX_ACC));
   // N2: a statement the database cannot prepare (old schema) rolls the whole patch back, so the action is not lost after the migration
   if (ch < 0) { return 0 - 4; }
@@ -369,7 +367,6 @@ func ax_patch(pc) {
   if (pv != sv + 1) { zero(AS_KEYS, 160); wa_db_bridge::db_ax_finish(acc, name, 0, 0); return 0 - 1; }
   as_use(0, sp_mk(AX_SC, AX_SC_CAP));
   let chg0 = ld64le(AX_CHG);
-  let arc0 = ld64le(AX_NARC);
   let rc = 0; let k = 0;
   pb_init(AX_CUR3, sp_off(pc), sp_len(pc), 0);
   while (rc == 0) {
@@ -399,7 +396,7 @@ func ax_patch(pc) {
   } else {
     wa_db_bridge::db_ax_finish(acc, name, 0, 0);
   }
-  if (rc != 0) { st64le(AX_CHG, chg0); st64le(AX_NARC, arc0); return rc; }
+  if (rc != 0) { st64le(AX_CHG, chg0); return rc; }
   st64le(AX_NAPP, ld64le(AX_NAPP) + (ld64le(AX_CHG) - chg0));
   st64le(AX_NPAT, ld64le(AX_NPAT) + 1);
   return 0;
@@ -479,7 +476,6 @@ func ax_snap_apply(sp) {
   if (wa_db_bridge::db_ax_snap_clear(acc, name) < 0) { zero(AS_KEYS, 160); wa_db_bridge::db_ax_finish(acc, name, 0, 0); return 0 - 4; }
   as_use(0, sp_mk(AX_SC, AX_SC_CAP));
   let chg0 = ld64le(AX_CHG);
-  let arc0 = ld64le(AX_NARC);
   let t0 = now_ms();
   let rc = 0; let k = 0;
   pb_init(AX_CUR3, sp_off(sp), sp_len(sp), 0);
@@ -505,7 +501,7 @@ func ax_snap_apply(sp) {
   } else {
     wa_db_bridge::db_ax_finish(acc, name, 0, 0);
   }
-  if (rc != 0) { st64le(AX_CHG, chg0); st64le(AX_NARC, arc0); return rc; }
+  if (rc != 0) { st64le(AX_CHG, chg0); return rc; }
   st64le(AX_SREC, k);
   st64le(AX_NAPP, ld64le(AX_NAPP) + (ld64le(AX_CHG) - chg0));
   return 0;
@@ -557,14 +553,12 @@ func ax_snap_run(now, acc) {
     return 1;
   }
   let chg0 = ld64le(AX_CHG);
-  let arc0 = ld64le(AX_NARC);
   let ar = ax_snap_apply(sp_mk(HS_DEC, pl));
   zero(HS_DEC, pl);
   wa_db_bridge::db_close();
   let ch = ld64le(AX_CHG) - chg0;
   if (ar == 0) {
     if (ch > 0) { wa_db_bridge::db_hist_invalidate(); }
-    st64le(AX_ARCD, ld64le(AX_NARC) - arc0);
     st64le(AX_NSNAP, ld64le(AX_NSNAP) + 1);
     dl_as_snap(ci, ld64le(AX_SREC), ch);
     // patches newer than the snapshot are fetched from its version
@@ -654,7 +648,6 @@ func ax_on_iq(n) {
   let pats = tp_child(co, AX_S_PATS.off, AX_S_PATS.len);
   let ok = 0; let skipped = 0; let rc = 0;
   let chg0 = ld64le(AX_CHG);
-  let arc0 = ld64le(AX_NARC);
   let mut0 = ld64le(AX_NMUT);
   if (pats >= 0) {
     let c = tp_nchild(pats);
@@ -677,7 +670,7 @@ func ax_on_iq(n) {
   wa_db_bridge::db_close();
   let ch = ld64le(AX_CHG) - chg0;
   if (ch > 0) { wa_db_bridge::db_hist_invalidate(); }
-  if (ok > 0 || skipped > 0) { st64le(AX_ARCD, ld64le(AX_NARC) - arc0); dl_as_sync(ci, ok, ld64le(AX_NMUT) - mut0, ch); }
+  if (ok > 0 || skipped > 0) { dl_as_sync(ci, ok, ld64le(AX_NMUT) - mut0, ch); }
   if (rc < 0) {
     // a key that is not known yet is fetched again once the phone shares it; a database error is retried later; the rest is final for this boot
     if (rc != 0 - 2 && rc != 0 - 4) { st64le(AX_FAIL, ld64le(AX_FAIL) | bit); }

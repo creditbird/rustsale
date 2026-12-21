@@ -112,6 +112,36 @@ test("RS #438: clicking the file name opens <open-cache>/<id>/<name> with its ow
     expect(s.rig.sys.writes.filter((w) => w.path === target).length).toBe(1);
   }
   expect(s.rig.sys.runs.length).toBe(0);
+  // RS #529 (Alice B1/B2): WhatsApp E2E document routes through downloadWhatsappMedia once (cached) and NEVER downloadAttachment.
+  const waFileId = s.fileId(1);
+  expect(
+    s.rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadAttachment" && Number(c.args.attachmentId) === waFileId),
+  ).toEqual([]);
+  expect(
+    s.rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadWhatsappMedia" && Number(c.args.attachmentId) === waFileId),
+  ).toEqual([{ op: "conversationNetwork.downloadWhatsappMedia", args: { attachmentId: waFileId } }]);
+});
+
+test("RS #438/#529 (Alice B1): failed WhatsApp document decrypt (bad_mac) never falls back to downloadAttachment and writes nothing", async () => {
+  const s = seed();
+  const waFileId = s.fileId(1);
+  s.rig.engineFailures["conversationNetwork.downloadWhatsappMedia"] = {
+    workerCode: "APP_ERROR",
+    message: "wa_media:bad_mac: Chữ ký (MAC) của tệp không hợp lệ, tệp đã bị loại bỏ.",
+  };
+  const app = await openMolArea5(s.rig);
+  await openChannel(app, 1, `id:msg-file-body-${waFileId}`);
+  await app.press(`id:msg-file-body-${waFileId}`);
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Chữ ký (MAC)")), { timeout: 4000 });
+  await app.press(`id:msg-file-folder-${waFileId}`);
+  await app.press(`id:msg-file-save-${waFileId}`);
+  await pause(200);
+  expect(
+    s.rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadAttachment" && Number(c.args.attachmentId) === waFileId),
+  ).toEqual([]);
+  expect(detachedFiles(s)).toEqual([]);
+  expect(detachedFolders(s)).toEqual([]);
+  expect(s.rig.sys.writes.some((w) => w.path.includes("/open-cache/") || w.path.includes("/exports/"))).toBe(false);
 });
 
 test("RS #438: 'Mở thư mục' saves once into exports/, never makes a (2) copy, and opens exports/ detached, on 4 channels", async () => {

@@ -143,6 +143,8 @@ export interface Area5Rig {
   stickerDetails: Record<number, { stickerId: number; cateId: number; stickerType: number; url: string }>;
   stagedPathsById: Record<string, string>;
   attachmentDownloads: Record<number, { id: number; fileName: string; mimeType: string; localPath?: string }>;
+  /** RS #529: optional overrides for `conversationNetwork.downloadWhatsappMedia` (falls back to `attachmentDownloads`). */
+  whatsappMediaDownloads: Record<number, { localPath?: string; mimeType?: string | null; sizeBytes?: number }>;
   workerFailures: Record<string, MolRpcFailure>;
   engineFailures: Record<string, MolRpcFailure>;
   forwardOverride: ((args: Record<string, unknown>) => unknown) | null;
@@ -260,6 +262,7 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
     },
     stagedPathsById: {},
     attachmentDownloads: {},
+    whatsappMediaDownloads: {},
     workerFailures: {},
     engineFailures: {},
     forwardOverride: null,
@@ -796,6 +799,19 @@ export async function handleEngineOp(rig: Area5Rig, op: string, args: Record<str
       if (!rec) throw new RpcThrow(-312, `attachment ${id} not found`);
       return rec;
     }
+    case "conversationNetwork.downloadWhatsappMedia": {
+      const id = Number(args.attachmentId);
+      const wa = rig.whatsappMediaDownloads[id];
+      const rec = wa ?? rig.attachmentDownloads[id];
+      if (!rec || !rec.localPath) {
+        throw new RpcThrow("APP_ERROR", "wa_media:not_found: Không tìm thấy tệp đính kèm WhatsApp này.");
+      }
+      return {
+        localPath: rec.localPath,
+        mimeType: rec.mimeType ?? null,
+        sizeBytes: wa?.sizeBytes ?? 0,
+      };
+    }
     case "conversationNetwork.setReaction": {
       const active = Boolean(args.active);
       const code = String(args.reaction ?? "heart");
@@ -940,7 +956,7 @@ export async function openMolArea5(rig: Area5Rig, opts: { platform?: "linux" | "
     ...(opts.platform ? { platform: opts.platform } : {}),
   });
   await app.setViewport(1360, 860);
-  await app.waitUntil(() => has(app, "wired:189:notes:0"), { timeout: 8000 });
+  await app.waitUntil(() => has(app, "wired:195:notes:0"), { timeout: 8000 });
   return app;
 }
 
