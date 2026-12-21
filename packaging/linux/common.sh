@@ -98,6 +98,11 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rsale-wa-worker"
     ln -s "$INSTALL_DIR/rsale-wa-worker" "$root/usr/bin/rsale-wa-worker"
   fi
+  # RS-V4 #499: pure-Rul Telegram worker (tg-rl, 0 Rust, 0 GTK4/X11, links libsqlite3 + libcrypto + libz) sits next to the runner and links into /usr/bin.
+  if [[ -f "$src/rsale-tg-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-tg-worker"
+    ln -s "$INSTALL_DIR/rsale-tg-worker" "$root/usr/bin/rsale-tg-worker"
+  fi
   # RS-V4 #348 / RS #457: the pure-Rul CLI (`rsale-cli`), daemon and MCP (`rsale-mcp`) binaries sit next to the GUI runner
   # in /opt/rsale/ and never collide with /opt/rsale/RSale or /usr/bin/rsale (find_runner()).
   # Desktop packages: /usr/bin/rsale is the GUI launcher created above (checked by verify-os-shell-e2e.sh) and is
@@ -314,7 +319,8 @@ stage_p3_rul_binaries() {
     "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rsale-util-worker" \
     "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rsale-scraper-worker" \
     "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rsale-media-worker" \
-    "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker"; do
+    "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker" \
+    "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then
