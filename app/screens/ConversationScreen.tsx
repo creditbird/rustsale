@@ -1176,9 +1176,9 @@ export function ConversationScreen() {
     }
     return seen;
   });
-  /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
+  /** The channel chips: Telegram only shows when a real Telegram account or conversation exists. */
   const channelChips = computed(() =>
-    visibleChannels([...channels(), ...rowChannels(), ...counts().present])
+    visibleChannels([...channels(), ...rowChannels(), ...counts().present, ...configured()])
       .filter((c): c is { id: FilterableChannelId; label: string } => c.id !== "all"),
   );
   /**

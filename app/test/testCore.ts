@@ -1247,6 +1247,7 @@ class TestCoreState {
       case "ConversationNetwork.startWhatsappQr":
       case "ConversationNetwork.cancelWhatsappQr":
       case "ConversationNetwork.disconnectWhatsappAccount":
+      case "ConversationNetwork.cancelTelegramLogin":
       case "ConversationNetwork.setReaction":
       case "ConversationNetwork.recallMessage":
       case "ConversationNetwork.forwardMessage":
@@ -1255,6 +1256,14 @@ class TestCoreState {
       case "ConversationNetwork.importGroupMembers":
       case "ConversationNetwork.discardStagedAttachment":
         return null;
+      case "ConversationNetwork.startTelegramQr":
+      case "ConversationNetwork.startTelegramPhone":
+        return { attemptId: normStr(args[0]), phase: "connecting" };
+      case "ConversationNetwork.submitTelegramCode":
+      case "ConversationNetwork.submitTelegramPassword":
+        return { attemptId: normStr(args[0]), phase: "verifying" };
+      case "ConversationNetwork.migrateTelegramDb":
+        return { status: "already" };
       case "Zalo.syncGroupHistory":
         // RS #422: the worker had nothing older to add (tests that care override it).
         return { added: 0, nextCursor: null, hasMore: false };

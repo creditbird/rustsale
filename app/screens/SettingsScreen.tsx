@@ -17,6 +17,7 @@ import { BACKUP_CHANNELS, BACKUP_SAY, asCount, formatBackupDate, formatBytes, no
 import { chatPattern, setChatPattern } from "../stores/uiPrefs";
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
+import { TelegramAccounts } from "../components/settings/TelegramAccounts";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -1917,12 +1918,13 @@ function WhatsAppAccounts() {
 
 /** Settings, part B: the channel accounts, one tab per channel. */
 function AccountsSettings() {
-  const channel = signal<"zalo" | "email" | "facebook" | "whatsapp">("zalo");
+  const channel = signal<"zalo" | "email" | "facebook" | "whatsapp" | "telegram">("zalo");
   const TABS = [
     { id: "zalo", label: "Zalo" },
     { id: "email", label: "Email" },
     { id: "facebook", label: "Facebook" },
     { id: "whatsapp", label: "WhatsApp" },
+    { id: "telegram", label: "Telegram" },
   ] as const;
 
   return (
@@ -1938,6 +1940,7 @@ function AccountsSettings() {
       <If when={channel() === "email"}><SmtpAccounts /></If>
       <If when={channel() === "facebook"}><FacebookAccounts /></If>
       <If when={channel() === "whatsapp"}><WhatsAppAccounts /></If>
+      <If when={channel() === "telegram"}><TelegramAccounts /></If>
     </View>
   );
 }

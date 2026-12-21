@@ -55,6 +55,12 @@ const ERROR_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ["text too long", "Tin nhắn quá dài."],
   ["empty message", "Tin nhắn trống."],
   ["conversation has no recipient", "Hội thoại không có người nhận."],
+  // RS #499: Telegram worker / MTProto diagnostics.
+  ["rsale-tg-worker is missing", "Chưa cài thành phần Telegram (rsale-tg-worker) trên máy này. Hãy cập nhật hoặc cài lại gói RSale rồi thử lại."],
+  ["session_revoked", "Phiên Telegram đã bị thu hồi. Hãy đăng nhập lại."],
+  ["auth_key_duplicated", "Phiên Telegram này đang được dùng ở nơi khác. RSale đã dừng kết nối và không xóa phiên."],
+  ["phone_number_banned", "Số điện thoại này bị Telegram chặn."],
+  ["api_id_invalid", "Cấu hình api_id/api_hash của Telegram không hợp lệ. Liên hệ quản trị viên RSale."],
 ];
 
 const GENERIC = "Kênh báo lỗi. Thử lại sau ít phút; nếu vẫn lỗi, hãy kết nối lại tài khoản.";
