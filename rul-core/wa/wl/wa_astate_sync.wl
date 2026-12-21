@@ -2,6 +2,7 @@
 // Phase 1 (wa_astate.wl) has the keys and the MAC / LTHash primitives; this file runs the protocol (whatsmeow appstate/decode.go + hash.go,
 // whatsapp-rust wacore appstate):
 //   <iq id="as-N" type="set" xmlns="w:sync:app:state" to="s.whatsapp.net"><sync><collection name="<c>" version="<V>" return_snapshot="false"/></sync></iq>
+//   (return_snapshot="true" when nothing is stored for the collection yet, like whatsmeow / Baileys)
 //   answer <iq type="result"><sync><collection name version [type="error"] [has_more_patches="true"]><patches><patch>SyncdPatch</patch>...</patches>
 //   [<snapshot>ExternalBlobReference</snapshot>]</collection></sync></iq>
 // SyncdPatch = {1 version{1}, 2 mutations*, 3 externalMutations, 4 snapshotMac, 5 patchMac, 6 keyId{1}}; SyncdMutation = {1 operation, 2 record{1 index{1 blob},
@@ -12,7 +13,12 @@
 //   3. snapshotMAC (over the new LTHash) and patchMAC (over snapshotMAC + every value MAC + version + name) == the patch fields
 //   4. only then COMMIT: version, LTHash, index->valueMAC map AND the CRM changes (mute / pin / archive / contact) become visible together.
 // Any failed check ROLLBACKs the whole patch (nothing applied), logs a counted line (never a key, a jid or a name) and gives the collection up.
-// NOT in A1 (planned A2): a <snapshot> answer (ExternalBlobReference, downloaded from the CDN) and externalMutations; those collections are logged and skipped.
+// A2 (snapshots): a <snapshot> answer (ExternalBlobReference {1 mediaKey, 2 directPath, 5 fileSha256, 6 fileEncSha256}) is STAGED at AX_RF by ax_on_iq and
+// downloaded by ax_tick through the history-sync download (hs_download + hs_open2 kind 1: sha256(enc), HKDF "WhatsApp App State Keys", MAC, AES, sha256(plain),
+// no zlib) when the history sync is idle. ax_snap_apply verifies SyncdSnapshot {1 version, 2 records*, 3 mac, 4 keyId} in ONE transaction: every record's value MAC
+// + index MAC + LTHash, then HMAC-SHA256(snapshotMAC key, LTHash || version || name) == snapshot.mac; only then the old MAC map is replaced and the
+// CRM changes (mute / pin / contact, never archive) commit together with the version. Any failure ROLLBACKs. NOT handled (AS-E5): externalMutations, a record
+// whose key id differs from the snapshot's, more than AX_SNAP_MAX records or more than AX_SNAP_MS ms of work.
 // Same machinery as wa_grp.wl: only when the outbox is idle and the link is online, one IQ in flight, rate-limited, every failure swallowed here.
 // Memory: state words + small buffers at AX_* (wa_layout.wl); the big buffers (head of the patch MAC, MAC scratch, decrypted action) overlay L_WC,
 // the login / connect scratch, which is never used while a patch is processed (processing is synchronous inside the IQ handler).
@@ -27,6 +33,10 @@ data AX_S_SNAP str "snapshot";
 data AX_S_NAME str "name";
 data AX_S_RSNAP str "return_snapshot";
 data AX_S_FALSE str "false";
+data AX_S_TRUE str "true";
+const AX_SNAP_MAX = 60000;      // records of one snapshot
+const AX_SNAP_MS = 40000;       // wall-clock budget of the verification of one snapshot
+const AX_SNAP_RETRY = 3;        // transient download failures per boot
 data AX_S_HAS str "has_more_patches";
 data AX_S_SRVSYNC str "server_sync";
 data AX_N0 str "critical_block";
@@ -41,6 +51,8 @@ data AX_J_CON str "contact";
 data AX_E_OFF str "RUSTSALE_WA_APPSTATE_SYNC";
 data AX_E_WARM str "RUSTSALE_WA_APPSTATE_WARMUP_MS";
 data AX_E_GAP str "RUSTSALE_WA_APPSTATE_GAP_MS";
+data AX_E_RTRY str "RUSTSALE_WA_APPSTATE_RETRY_MS";
+data AX_E_SNAPMS str "RUSTSALE_WA_APPSTATE_SNAP_MS";
 
 func ax_env_int(d, dn, def, lh) {
   let lo = sp_off(lh); let hi = sp_len(lh);
@@ -60,6 +72,8 @@ func ax_cfg() {
   if (off == 1 && mem[AX_VSTR] == 48) { st64le(AX_C_OFF, 1); }
   st64le(AX_C_WARM, ax_env_int(AX_E_WARM.off, AX_E_WARM.len, 25000, sp_mk(0, 3600000)));
   st64le(AX_C_GAP, ax_env_int(AX_E_GAP.off, AX_E_GAP.len, 2000, sp_mk(0, 86400000)));
+  st64le(AX_C_RTRY, ax_env_int(AX_E_RTRY.off, AX_E_RTRY.len, 120000, sp_mk(0, 3600000)));
+  st64le(AX_C_SNAPMS, ax_env_int(AX_E_SNAPMS.off, AX_E_SNAPMS.len, AX_SNAP_MS, sp_mk(1, 600000)));
   return 0;
 }
 
@@ -89,6 +103,8 @@ func ax_reset() {
   if (ld64le(AX_ST) == 1) { dl_as_err(503, ld64le(AX_CI)); }
   st64le(AX_ST, 0);
   st64le(AX_WARM, 0);
+  st64le(AX_SOWN, 0);
+  if (ld64le(AX_SNP) != 0) { zero(AX_RF, 2048); st64le(AX_SNP, 0); }
   return 0;
 }
 
@@ -120,7 +136,8 @@ func ax_send(now, ci, ver) {
   q = tp_node(q, AX_S_COLL.off, AX_S_COLL.len, 3 << 8);
   q = tp_a_cm(q, sp_mk(AX_S_NAME.off, AX_S_NAME.len), sp_mk(AX_NAME, ld64le(AX_NML)));
   q = tp_a_cm(q, sp_mk(U_VERSION.off, U_VERSION.len), sp_mk(AX_VSTR, vp - AX_VSTR));
-  q = tp_a_cc(q, sp_mk(AX_S_RSNAP.off, AX_S_RSNAP.len), sp_mk(AX_S_FALSE.off, AX_S_FALSE.len));
+  if (ver == 0) { q = tp_a_cc(q, sp_mk(AX_S_RSNAP.off, AX_S_RSNAP.len), sp_mk(AX_S_TRUE.off, AX_S_TRUE.len)); }
+  else { q = tp_a_cc(q, sp_mk(AX_S_RSNAP.off, AX_S_RSNAP.len), sp_mk(AX_S_FALSE.off, AX_S_FALSE.len)); }
   if (wa_ws::ws_send_node(sp_mk(L_WB, q - L_WB)) < 0) { return 0 - 1; }
   st64le(AX_CI, ci);
   st64le(AX_ST, 1);
@@ -141,6 +158,17 @@ func ax_tick(now) {
     st64le(AX_NEXT, now + ld64le(AX_C_WARM));
     return 0;
   }
+  if (ld64le(AX_SOWN) == 0) {
+    // N1 (PR #518): the state of this account id belongs to ONE phone number; another number (or no owner on record) = state + MAC map deleted
+    let uo = ld64le(SUP_USER);
+    if (uo <= 0) { return 0; }
+    let orr = wa_db_bridge::db_ax_owner(acc, uo);
+    wa_db_bridge::db_close();
+    if (orr < 0) { st64le(AX_NEXT, now + 60000); return 0; }
+    st64le(AX_SOWN, 1);
+    if (orr == 1) { dl_as_owner(); }
+  }
+  if (ld64le(AX_SNP) != 0) { return ax_snap_run(now, acc); }
   let want = ld64le(AX_WANT) & (31 ^ ld64le(AX_FAIL));
   if (want == 0 || now < ld64le(AX_NEXT)) { return 0; }
   let ci = 0;
@@ -240,13 +268,19 @@ func ax_apply(ix, v) {
 // mt = SyncdMutation span, kid = the patch key id span, k = position in the patch (its value-MAC tail goes to AX_HB + 32 + 32 k).
 // 0 ok / -3 malformed or MAC mismatch / -4 database error. Never logs anything but the caller's counted line.
 func ax_mut(mt, kid, k, z) {
-  let acc = ld64le(AX_ACC);
-  let name = sp_mk(AX_NAME, ld64le(AX_NML));
   let op = pb_getv(mt, 1, AX_CUR4);
   if (op < 0) { op = 0; }
   if (op > 1) { return 0 - 3; }
   let rec = as_pbf(mt, 2, AX_CUR4);
   if (rec == 0) { return 0 - 3; }
+  return ax_rec(rec, op, kid, k);
+}
+
+// one SyncdRecord (rec span) with operation `op` (0 SET, 1 REMOVE). k >= 0: record of a patch (its value-MAC tail goes to AX_HB + 32 + 32 k).
+// k < 0 (A2): record of a snapshot = always a SET, no tail, and an index that is already in the (just cleared) MAC map is a duplicate (-3).
+func ax_rec(rec, op, kid, k) {
+  let acc = ld64le(AX_ACC);
+  let name = sp_mk(AX_NAME, ld64le(AX_NML));
   let ib = as_pbf(rec, 1, AX_CUR4);
   let vb = as_pbf(rec, 2, AX_CUR4);
   if (ib == 0 || vb == 0) { return 0 - 3; }
@@ -275,6 +309,7 @@ func ax_mut(mt, kid, k, z) {
   let pr = wa_db_bridge::db_ax_prev(acc, name, AX_IDX);
   if (pr < 0) { zero(AX_PT, pl); return 0 - 4; }
   if (pr == 1) {
+    if (k < 0) { zero(AX_PT, pl); zero(AX_PREV, 32); return 0 - 3; }
     if (as_lth_op(AX_H, AX_PREV, 32, 1) < 0) { zero(AX_PT, pl); return 0 - 3; }
     zero(AX_PREV, 32);
   }
@@ -284,7 +319,7 @@ func ax_mut(mt, kid, k, z) {
   } else {
     if (wa_db_bridge::db_ax_del(acc, name, AX_IDX) < 0) { zero(AX_PT, pl); return 0 - 4; }
   }
-  cpy(AX_HB + 32 + 32 * k, AX_VAL, 32);
+  if (k >= 0) { cpy(AX_HB + 32 + 32 * k, AX_VAL, 32); }
   if (op == 0) {
     if (ax_apply(ix, as_pbf(pt, 2, AX_CUR4)) < 0) { zero(AX_PT, pl); return 0 - 4; }
   }
@@ -370,6 +405,180 @@ func ax_patch(pc) {
   return 0;
 }
 
+// ---------- A2: snapshot ----------
+// snp = the <snapshot> node: its content is an ExternalBlobReference {1 mediaKey, 2 directPath, 3 handle, 4 fileSizeBytes, 5 fileSha256, 6 fileEncSha256}.
+// Stages mediaKey / sha256s / directPath at AX_RF (nothing is downloaded here). 0 staged / -1 unusable reference.
+func ax_snap_stage(snp) {
+  let ct = tp_content(snp);
+  if (ct < 0) { return 0 - 1; }
+  let mk = 0; let dp = 0; let fs = 0; let es = 0;
+  pb_init(AX_CUR3, sp_off(ct), sp_len(ct), 0);
+  while (1) {
+    let r = pb_next(AX_CUR3, 0, 0, 0);
+    if (r < 0) { return 0 - 1; }
+    if (r == 0) { break; }
+    if (ld64le(AX_CUR3 + 32) == 2) {
+      let fno = ld64le(AX_CUR3 + 24);
+      let sp = sp_mk(ld64le(AX_CUR3 + 40), ld64le(AX_CUR3 + 48));
+      if (fno == 1) { mk = sp; }
+      else if (fno == 2) { dp = sp; }
+      else if (fno == 5) { fs = sp; }
+      else if (fno == 6) { es = sp; }
+    }
+  }
+  if (mk == 0 || fs == 0 || es == 0 || dp == 0) { return 0 - 1; }
+  if (sp_len(mk) != 32 || sp_len(fs) != 32 || sp_len(es) != 32) { return 0 - 1; }
+  let dl = sp_len(dp);
+  if (dl < 2 || dl > 1900) { return 0 - 1; }
+  zero(AX_RF, 2048);
+  cpy(AX_RF, sp_off(mk), 32);
+  cpy(AX_RF + 32, sp_off(fs), 32);
+  cpy(AX_RF + 64, sp_off(es), 32);
+  st64le(AX_RF + 96, dl);
+  cpy(AX_RF_DP, sp_off(dp), dl);
+  return 0;
+}
+
+// A snapshot record (plaintext SyncdSnapshot at `sp`): verified and applied inside ONE transaction. 0 committed / 1 replay (not newer than the stored
+// version) / -2 key not known (yet) / -3 malformed, a MAC or the LTHash failed, a duplicate index / -4 database error / -5 too big or too slow.
+// Nothing of a failed snapshot stays (ROLLBACK, CRM change counters restored).
+func ax_snap_apply(sp) {
+  let acc = ld64le(AX_ACC);
+  let name = sp_mk(AX_NAME, ld64le(AX_NML));
+  let pv = 0 - 1; let smac = 0; let kid = 0; let nr = 0;
+  pb_init(AX_CUR3, sp_off(sp), sp_len(sp), 0);
+  while (1) {
+    let r = pb_next(AX_CUR3, 0, 0, 0);
+    if (r < 0) { return 0 - 3; }
+    if (r == 0) { break; }
+    if (ld64le(AX_CUR3 + 32) == 2) {
+      let fno = ld64le(AX_CUR3 + 24);
+      let q = sp_mk(ld64le(AX_CUR3 + 40), ld64le(AX_CUR3 + 48));
+      if (fno == 1) { pv = pb_getv(q, 1, AX_CUR4); }
+      else if (fno == 2) { nr += 1; }
+      else if (fno == 3) { smac = q; }
+      else if (fno == 4) { kid = as_pbf(q, 1, AX_CUR4); }
+    }
+  }
+  if (nr > AX_SNAP_MAX) { return 0 - 5; }
+  if (pv < 1 || smac == 0 || sp_len(smac) != 32) { return 0 - 3; }
+  if (kid == 0 || sp_len(kid) < 1 || sp_len(kid) > 255) { return 0 - 3; }
+  // sqlitx has ONE connection: the key (session db) is read before the transaction on rustsale.db opens
+  if (sess_open() < 0) { return 0 - 4; }
+  let g = wa_store::store_app_state_key_get(kid, AX_KD, 32);
+  wa_store::store_close();
+  if (g != 32) { zero(AX_KD, 32); return 0 - 2; }
+  let kr = as_expand_keys(sp_mk(AX_KD, 32), AS_KEYS);
+  zero(AX_KD, 32);
+  if (kr < 0) { zero(AS_KEYS, 160); return 0 - 3; }
+  let sv = wa_db_bridge::db_ax_begin(acc, name);
+  if (sv < 0) { zero(AS_KEYS, 160); return 0 - 4; }
+  if (pv <= sv) { zero(AS_KEYS, 160); wa_db_bridge::db_ax_finish(acc, name, 0, 0); return 1; }
+  // a snapshot is the whole state: the stored LTHash and MAC map of the collection are replaced
+  zero(AX_H, 128);
+  if (wa_db_bridge::db_ax_snap_clear(acc, name) < 0) { zero(AS_KEYS, 160); wa_db_bridge::db_ax_finish(acc, name, 0, 0); return 0 - 4; }
+  as_use(0, sp_mk(AX_SC, AX_SC_CAP));
+  let chg0 = ld64le(AX_CHG);
+  let arc0 = ld64le(AX_NARC);
+  let t0 = now_ms();
+  let rc = 0; let k = 0;
+  pb_init(AX_CUR3, sp_off(sp), sp_len(sp), 0);
+  while (rc == 0) {
+    let r = pb_next(AX_CUR3, 0, 0, 0);
+    if (r < 0) { rc = 0 - 3; break; }
+    if (r == 0) { break; }
+    if (ld64le(AX_CUR3 + 24) == 2 && ld64le(AX_CUR3 + 32) == 2) {
+      rc = ax_rec(sp_mk(ld64le(AX_CUR3 + 40), ld64le(AX_CUR3 + 48)), 0, kid, 0 - 1);
+      k += 1;
+      if (rc == 0 && (k & 63) == 0 && now_ms() - t0 > ld64le(AX_C_SNAPMS)) { rc = 0 - 5; }
+    }
+  }
+  if (rc == 0) {
+    let r = as_snapshot_mac(AX_H, pv, name, 0);
+    if (r != 32 || ceq(AX_SC, sp_off(smac), 32) == 0) { rc = 0 - 3; }
+  }
+  zero(AX_SC, 64);
+  zero(AS_KEYS, 160);
+  as_use(0, 0);
+  if (rc == 0) {
+    if (wa_db_bridge::db_ax_finish(acc, name, pv, 1) < 0) { rc = 0 - 4; }
+  } else {
+    wa_db_bridge::db_ax_finish(acc, name, 0, 0);
+  }
+  if (rc != 0) { st64le(AX_CHG, chg0); st64le(AX_NARC, arc0); return rc; }
+  st64le(AX_SREC, k);
+  st64le(AX_NAPP, ld64le(AX_NAPP) + (ld64le(AX_CHG) - chg0));
+  return 0;
+}
+
+// the staged snapshot: download (history-sync CDN code), verify + decrypt, apply. Called from ax_tick; 1 = work was done this tick.
+func ax_snap_run(now, acc) {
+  if (ld64le(HS_ST) != 0 || ld64le(HS_NEW) != 0) { return 0; }
+  if (now < ld64le(AX_NEXT)) { return 0; }
+  let ci = ld64le(AX_CI);
+  let bit = 1 << ci;
+  st64le(AX_ACC, acc);
+  ax_name(ci);
+  cpy(HS_AKEY, AX_RF, 32);
+  cpy(HS_ASHA, AX_RF + 32, 32);
+  cpy(HS_AESHA, AX_RF + 64, 32);
+  let dl = ld64le(AX_RF + 96);
+  st64le(HS_DPL, dl);
+  cpy(HS_ADP, AX_RF_DP, dl);
+  zero(AX_RF, 2048);
+  st64le(AX_SNP, 0);
+  let rc = 0;
+  let pl = 0;
+  if (wa_crypto::ensure(HS_END_MEM) < 0) { rc = 0 - 1; }
+  let tot = 0;
+  if (rc == 0) {
+    tot = hs_download();
+    if (tot < 0) { rc = tot; }
+  }
+  if (rc == 0) {
+    pl = hs_open2(tot, 1);
+    if (pl < 0) { zero(HS_ENC, tot); rc = pl; }
+  }
+  hs_wipe_keys();
+  zero(HS_ADP, dl);
+  st64le(HS_DPL, 0);
+  if (rc < 0) {
+    // 4..7 = connect / send / HTTP / body: transient, asked again (bounded); the rest is final for this boot
+    let hc = 0 - rc;
+    let tr = ld64le(AX_SRETRY);
+    if (hc >= 4 && hc <= 7 && tr < AX_SNAP_RETRY) {
+      st64le(AX_SRETRY, tr + 1);
+      st64le(AX_WANT, ld64le(AX_WANT) | bit);
+      st64le(AX_NEXT, now + ld64le(AX_C_RTRY));
+    } else {
+      st64le(AX_FAIL, ld64le(AX_FAIL) | bit);
+    }
+    dl_as_err(100 + hc, ci);
+    return 1;
+  }
+  let chg0 = ld64le(AX_CHG);
+  let arc0 = ld64le(AX_NARC);
+  let ar = ax_snap_apply(sp_mk(HS_DEC, pl));
+  zero(HS_DEC, pl);
+  wa_db_bridge::db_close();
+  let ch = ld64le(AX_CHG) - chg0;
+  if (ar == 0) {
+    if (ch > 0) { wa_db_bridge::db_hist_invalidate(); }
+    st64le(AX_ARCD, ld64le(AX_NARC) - arc0);
+    st64le(AX_NSNAP, ld64le(AX_NSNAP) + 1);
+    dl_as_snap(ci, ld64le(AX_SREC), ch);
+    // patches newer than the snapshot are fetched from its version
+    st64le(AX_WANT, ld64le(AX_WANT) | bit);
+    st64le(AX_NEXT, now + ld64le(AX_C_GAP));
+    return 1;
+  }
+  if (ar == 1) { return 1; }
+  // a key that is not known yet is fetched again once the phone shares it; a database error is retried later; the rest is final for this boot
+  if (ar != 0 - 2 && ar != 0 - 4) { st64le(AX_FAIL, ld64le(AX_FAIL) | bit); }
+  dl_as_err(0 - ar, ci);
+  return 1;
+}
+
 // first <collection> child of <sync> whose name is the one we asked for, or -1
 func ax_find_coll(sy) {
   let c = tp_nchild(sy);
@@ -429,10 +638,17 @@ func ax_on_iq(n) {
     dl_as_err(code, ci);
     return 1;
   }
-  // a snapshot answer (a fresh account, or too far behind): downloaded in A2, nothing is applied here
-  if (tp_child(co, AX_S_SNAP.off, AX_S_SNAP.len) >= 0) {
-    st64le(AX_FAIL, ld64le(AX_FAIL) | bit);
-    dl_as_err(100, ci);
+  // a snapshot answer (a fresh account, or too far behind): only the reference is staged here; ax_tick downloads and applies it (A2). Patches that
+  // travel in the same answer are ignored: the collection is fetched again from the snapshot's version once the snapshot is applied.
+  let snp = tp_child(co, AX_S_SNAP.off, AX_S_SNAP.len);
+  if (snp >= 0) {
+    if (ax_snap_stage(snp) < 0) {
+      st64le(AX_FAIL, ld64le(AX_FAIL) | bit);
+      dl_as_err(115, ci);
+      return 1;
+    }
+    st64le(AX_SNP, 1);
+    st64le(AX_NEXT, now);
     return 1;
   }
   let pats = tp_child(co, AX_S_PATS.off, AX_S_PATS.len);

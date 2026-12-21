@@ -371,6 +371,7 @@ export func db_disconnect_account(acct_id) {
   if (r >= 0) { r = sqlitx::step(2) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
   sqlitx::finalize(2);
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  ax_purge_rows(acct_id);
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { return WADB_ERR_SQL; }
   if (fl > 0 && fname_ok(L_TMP2 + 2048, fl)) {
     let pl = session_path(L_TMP2 + 2048, fl);
@@ -442,6 +443,7 @@ export func db_logged_out(acct_id) {
   if (r >= 0) { r = sqlitx::step(2) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
   sqlitx::finalize(2);
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  ax_purge_rows(acct_id);
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { return WADB_ERR_SQL; }
   let el = E_INV_HEAD.len;
   cd2mem(L_EVT, E_INV_HEAD.off, el);

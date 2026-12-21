@@ -1,7 +1,10 @@
 // RS #479 phase 2 (A1): rustsale.db side of the WhatsApp app-state sync (textually included at the end of wa_db_bridge).
-// Two small tables are created lazily (CREATE TABLE IF NOT EXISTS, the same precedent as whatsapp_pushnames in wa_ingest.wl):
+// Three small tables are created lazily (CREATE TABLE IF NOT EXISTS, the same precedent as whatsapp_pushnames in wa_ingest.wl):
 //   whatsapp_appstate_state(channel_account_id, collection, version, hash)         version + LTHash (128 B as hex text) of a collection
 //   whatsapp_appstate_macs(channel_account_id, collection, index_mac, value_mac)   index MAC -> value MAC of the last SET (hex text)
+//   whatsapp_appstate_owner(channel_account_id, owner)                             A2 (N1 of PR #518): the phone number the state belongs to
+// The state is purged when the account is logged out / disconnected (db_logged_out, db_disconnect_account) and when the account id is linked to
+// another number (db_ax_owner): a LTHash / MAC map of the old phone must never be matched against the new phone's patches.
 // They live in rustsale.db (not in the session DB) so that the version, the hash, the MAC map and the CRM changes of one patch commit in ONE
 // transaction: a patch that fails any check is rolled back as a whole and nothing of it is applied. The vendored session store has no such map.
 // There is no blob bind in sqlitx, so every binary value is stored as lowercase hex text. Every value is bound; no JID / name byte is ever
@@ -9,6 +12,14 @@
 
 data Q_AX_T1 str "CREATE TABLE IF NOT EXISTS whatsapp_appstate_state (channel_account_id INTEGER NOT NULL, collection TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (channel_account_id, collection)) WITHOUT ROWID;";
 data Q_AX_T2 str "CREATE TABLE IF NOT EXISTS whatsapp_appstate_macs (channel_account_id INTEGER NOT NULL, collection TEXT NOT NULL, index_mac TEXT NOT NULL, value_mac TEXT NOT NULL, PRIMARY KEY (channel_account_id, collection, index_mac)) WITHOUT ROWID;";
+data Q_AX_T3 str "CREATE TABLE IF NOT EXISTS whatsapp_appstate_owner (channel_account_id INTEGER NOT NULL PRIMARY KEY, owner INTEGER NOT NULL);";
+data Q_AX_OSEL str "SELECT owner FROM whatsapp_appstate_owner WHERE channel_account_id = ?1;";
+data Q_AX_OUPS str "INSERT INTO whatsapp_appstate_owner (channel_account_id, owner) VALUES (?1, ?2) ON CONFLICT (channel_account_id) DO UPDATE SET owner = excluded.owner;";
+data Q_AX_NST str "SELECT count(*) FROM whatsapp_appstate_state WHERE channel_account_id = ?1;";
+data Q_AX_PGS str "DELETE FROM whatsapp_appstate_state WHERE channel_account_id = ?1;";
+data Q_AX_PGM str "DELETE FROM whatsapp_appstate_macs WHERE channel_account_id = ?1;";
+data Q_AX_PGO str "DELETE FROM whatsapp_appstate_owner WHERE channel_account_id = ?1;";
+data Q_AX_SCLR str "DELETE FROM whatsapp_appstate_macs WHERE channel_account_id = ?1 AND collection = ?2;";
 data Q_AX_SEL str "SELECT version, hash FROM whatsapp_appstate_state WHERE channel_account_id = ?1 AND collection = ?2;";
 data Q_AX_UPS str "INSERT INTO whatsapp_appstate_state (channel_account_id, collection, version, hash) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (channel_account_id, collection) DO UPDATE SET version = excluded.version, hash = excluded.hash;";
 data Q_AX_PRV str "SELECT value_mac FROM whatsapp_appstate_macs WHERE channel_account_id = ?1 AND collection = ?2 AND index_mac = ?3;";
@@ -62,6 +73,7 @@ func ax_hex_dec(dst, src, n) {
 func ax_tables() {
   if (exec_cd(Q_AX_T1.off, Q_AX_T1.len) < 0) { return WADB_ERR_SQL; }
   if (exec_cd(Q_AX_T2.off, Q_AX_T2.len) < 0) { return WADB_ERR_SQL; }
+  if (exec_cd(Q_AX_T3.off, Q_AX_T3.len) < 0) { return WADB_ERR_SQL; }
   return 0;
 }
 
@@ -234,4 +246,68 @@ export func db_ax_apply(acc) {
     if (bad != 0) { return 0 - 1; }
   }
   return ch;
+}
+
+// ---------- A2: snapshot + owner ----------
+// inside the open transaction of db_ax_begin: forgets every index -> value MAC of the collection (a snapshot is the WHOLE state, not a delta).
+// Run before the records are applied; a later failure rolls it back together with everything else.
+export func db_ax_snap_clear(acc, name_sp) {
+  let r = prep_cd(Q_AX_SCLR.off, Q_AX_SCLR.len, 1);
+  if (r >= 0) { r = ax_bind2(1, acc, name_sp); }
+  if (r >= 0) { r = sqlitx::step(1) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(1);
+  return r;
+}
+
+// deletes the appstate rows of one account (state, MAC map, owner) with the statements of slot 3. Never fails the caller: a missing table /
+// statement only means there is nothing to delete. Used inside the transaction of db_logged_out / db_disconnect_account and by db_ax_owner.
+func ax_purge_rows(acc) {
+  if (exec_cd(Q_AX_T1.off, Q_AX_T1.len) < 0) { return 0; }
+  if (exec_cd(Q_AX_T2.off, Q_AX_T2.len) < 0) { return 0; }
+  if (exec_cd(Q_AX_T3.off, Q_AX_T3.len) < 0) { return 0; }
+  let n = 0;
+  while (n < 3) {
+    let d = Q_AX_PGS.off; let dl = Q_AX_PGS.len;
+    if (n == 1) { d = Q_AX_PGM.off; dl = Q_AX_PGM.len; }
+    else if (n == 2) { d = Q_AX_PGO.off; dl = Q_AX_PGO.len; }
+    if (prep_cd(d, dl, 3) >= 0) {
+      if (sqlitx::bind_int64(3, 1, acc) == SQLITE_OK) { sqlitx::step(3); }
+      sqlitx::finalize(3);
+    }
+    n += 1;
+  }
+  return 0;
+}
+
+// Owner check, once per connection (before the first collection query): the appstate of `acc` belongs to the phone number `owner`. Same number
+// as stored = nothing to do (0). No owner row (state of an A1 build, or never synced) or another number = the state + MAC map of the account are
+// deleted (a fresh snapshot rebuilds them) and the owner stored (1; 2 = nothing was stored yet, only the owner recorded). < 0 = database error (nothing changed, the caller retries later).
+export func db_ax_owner(acc, owner) {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  let r = ax_tables();
+  let have = 0 - 1;
+  if (r >= 0) { r = prep_cd(Q_AX_OSEL.off, Q_AX_OSEL.len, 1); }
+  if (r >= 0) { r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) {
+    let sr = sqlitx::step(1);
+    if (sr == SQLITE_ROW) { have = sqlitx::column_int64(1, 0); }
+    else if (sr != SQLITE_DONE) { r = WADB_ERR_SQL; }
+  }
+  sqlitx::finalize(1);
+  if (r >= 0 && have == owner) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return 0; }
+  // anything stored for this account (state of another number, or of an A1 build with no owner row)? only then is it a "purge" worth a log line
+  let had = 0;
+  if (r >= 0) { r = prep_cd(Q_AX_NST.off, Q_AX_NST.len, 1); }
+  if (r >= 0) { r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0 && sqlitx::step(1) == SQLITE_ROW) { had = sqlitx::column_int64(1, 0); }
+  sqlitx::finalize(1);
+  if (r >= 0) { ax_purge_rows(acc); r = prep_cd(Q_AX_OUPS.off, Q_AX_OUPS.len, 1); }
+  if (r >= 0) { r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) { r = sqlitx::bind_int64(1, 2, owner) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) { r = sqlitx::step(1) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(1);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  return had > 0 ? 1 : 2;
 }
