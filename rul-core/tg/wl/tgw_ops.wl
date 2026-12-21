@@ -83,6 +83,9 @@ import tgw_db_bridge::db_ob_fail(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_att_get(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_att_set_local(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_mig::migrate(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tg_baked::api_id(0) @none;
+import tg_baked::hash_len(0) @none;
+import tg_baked::hash_byte(1) @none;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
@@ -243,8 +246,10 @@ data SC_CODE str "code";
 data SC_PWD str "password";
 data SC_QR str "qr";
 
-data ENV_AID str "RUSTSALE_TG_API_ID";
-data ENV_AHASH str "RUSTSALE_TG_API_HASH";
+data ENV_AID str "RSALE_TG_API_ID";
+data ENV_AHASH str "RSALE_TG_API_HASH";
+data ENV_AID_LEGACY str "RUSTSALE_TG_API_ID";
+data ENV_AHASH_LEGACY str "RUSTSALE_TG_API_HASH";
 data ENV_DEV str "RUSTSALE_TG_DEVICE_MODEL";
 data ENV_EHOST str "RUSTSALE_TG_EDGE_HOST";
 data ENV_EPORT str "RUSTSALE_TG_EDGE_PORT";
@@ -410,7 +415,7 @@ func env_get(d, dn, dst, cap) {
   let ptr = c_getenv(@mem(L_ENV, dn + 1));
   if (ptr == 0) { return -1; }
   let n = c_strlen(ptr);
-  if (n < 0 || n > cap) { return -1; }
+  if (n < 0 || n > cap) { return -2; }
   if (n > 0) { c_memcpy(@mem(dst, n), ptr, n); }
   return n;
 }
@@ -426,8 +431,29 @@ func is_hex_str(o, n) {
   return 1;
 }
 
-// api_id / api_hash: env RUSTSALE_TG_API_ID + RUSTSALE_TG_API_HASH, else <data>/telegram-api.json {"api_id":N,"api_hash":".."}.
+// api_id / api_hash precedence:
+//   1. env RSALE_TG_API_ID + RSALE_TG_API_HASH (silent compat fallback: RUSTSALE_TG_API_ID + RUSTSALE_TG_API_HASH)
+//   2. <data>/telegram-api.json {"api_id":N,"api_hash":".."}
+//   3. compile-time baked tg_baked::api_id() + tg_baked::hash_len()/hash_byte()
 // Never logged. 0 ok / -1 missing / -2 malformed.
+func cfg_from_env_pair(id_d, id_n, hash_d, hash_n) {
+  let n = env_get(id_d, id_n, C_TXT, 64);
+  let h = env_get(hash_d, hash_n, C_TXT + 64, 64);
+  if (n == -2 || h == -2) { zero(C_TXT, 128); return -2; }
+  if (n <= 0 && h <= 0) { return -1; }
+  if (n > 0 && h == 32) {
+    let aid = js_int(C_TXT, n);
+    let ok = aid >= 1 && aid <= 2147483647 && is_hex_str(C_TXT + 64, 32);
+    if (ok) {
+      cpy(C_HASH, C_TXT + 64, 32);
+      st64le(ST_AID, aid); st64le(ST_HLEN, 32);
+      zero(C_TXT, 128);
+      return 0;
+    }
+  }
+  zero(C_TXT, 128);
+  return -2;
+}
 func cfg_from_file() {
   let dl = cstr_len(L_DATA_DIR);
   if (dl <= 0 || dl + N_APIJSON.len + 1 > 4000) { return -1; }
@@ -462,19 +488,28 @@ func cfg_from_file() {
   st64le(ST_AID, aid); st64le(ST_HLEN, 32);
   return 0;
 }
-func cfg_load() {
-  let n = env_get(ENV_AID.off, ENV_AID.len, C_TXT, 16);
-  let h = env_get(ENV_AHASH.off, ENV_AHASH.len, C_TXT + 64, 40);
-  if (n > 0 && h == 32) {
-    let aid = js_int(C_TXT, n);
-    let ok = aid >= 1 && aid <= 2147483647 && is_hex_str(C_TXT + 64, 32);
-    if (!ok) { zero(C_TXT, 128); return -2; }
-    cpy(C_HASH, C_TXT + 64, 32);
-    st64le(ST_AID, aid); st64le(ST_HLEN, 32);
-    zero(C_TXT, 128);
-    return 0;
+func cfg_from_baked() {
+  let aid = tg_baked::api_id();
+  let hl = tg_baked::hash_len();
+  if (aid == 0 && hl == 0) { return -1; }
+  if (aid < 1 || aid > 2147483647 || hl != 32) { return -2; }
+  let i = 0;
+  while (i < 32) {
+    mem[C_HASH + i] = tg_baked::hash_byte(i) & 255;
+    i += 1;
   }
-  return cfg_from_file();
+  if (!is_hex_str(C_HASH, 32)) { zero(C_HASH, 32); return -2; }
+  st64le(ST_AID, aid); st64le(ST_HLEN, 32);
+  return 0;
+}
+func cfg_load() {
+  let r = cfg_from_env_pair(ENV_AID.off, ENV_AID.len, ENV_AHASH.off, ENV_AHASH.len);
+  if (r != -1) { return r; }
+  r = cfg_from_env_pair(ENV_AID_LEGACY.off, ENV_AID_LEGACY.len, ENV_AHASH_LEGACY.off, ENV_AHASH_LEGACY.len);
+  if (r != -1) { return r; }
+  r = cfg_from_file();
+  if (r != -1) { return r; }
+  return cfg_from_baked();
 }
 // mock edge (tests only): RUSTSALE_TG_EDGE_HOST / _PORT / _KEY (544 hex chars = key272 installed for DC 1..5).
 func edge_load() {

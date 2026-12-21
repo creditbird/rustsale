@@ -40,8 +40,8 @@ Events (bare lines): `telegram-qr-code {attemptId,url,expiresInSec,sequence}`, `
 `telegram-login-error {attemptId,error,reason,fatal}` (Vietnamese `error`; `fatal:false` = same step, retry), `telegram-flood-wait {attemptId,seconds,until,scope,fatal}`.
 
 Security: the 2FA password lives only in worker memory (zeroised after use, the request line is overwritten), is never logged or written;
-session files are AES-IGE+HMAC, `0600` (+ `.key` `0600`), under `<data>/telegram-sessions/`. api_id/api_hash come from
-`RUSTSALE_TG_API_ID` / `RUSTSALE_TG_API_HASH` or `<data>/telegram-api.json`, never hard-coded. `device_model` = `RSale` (`RUSTSALE_TG_DEVICE_MODEL`).
+session files are AES-IGE+HMAC, `0600` (+ `.key` `0600`), under `<data>/telegram-sessions/`. api_id/api_hash precedence:
+`RSALE_TG_API_ID` / `RSALE_TG_API_HASH` (env, silent compat fallback `RUSTSALE_TG_API_*`) > `<data>/telegram-api.json` > compile-time baked (`scripts/v4/build-rul-tg-worker.sh`). `device_model` = `RSale` (`RUSTSALE_TG_DEVICE_MODEL`).
 
 ## Schema migration (`telegram.migrateDb`, `wl/tgw_mig.wl`)
 
