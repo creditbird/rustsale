@@ -74,7 +74,6 @@ const MG_ERR_PRECHECK = -96;
 const SQLITE_OK = 0;
 const SQLITE_ROW = 100;
 const SQLITE_DONE = 101;
-const ST_SQLINIT = 0x00108110;   // 1 once sqlitx::init ran (allocates the sqlitx.* regions)
 const ST_BAKLEN = 0x00108100;    // length of the backup path written to L_TMP1 by migrate()
 
 func cd2sql(o, n) { let i = 0; while (i < n) { sql_s[i] = cd[o + i]; i += 1; } return n; }

@@ -14,6 +14,7 @@ region sql_s "sqlitx.sql" 4 u8 1048576 import;
 region sql_b "sqlitx.buf" 5 u8 67108864 import;
 region sql_n "sqlitx.null" 6 u8 16 import;
 
+import tg_crypto::rand(4);
 import tg_net::unix_now(0);
 import tg_net::net_close(0);
 import tg_net::net_fd(0);
@@ -33,6 +34,20 @@ import tg_client::cl_pump(4);
 import tg_client::cl_ping(4);
 import tg_client::cl_reconnect(4);
 import tg_client::cl_rpc_info(4);
+import tg_api::ap_init(4);
+import tg_api::ap_ob(4);
+import tg_api::ap_peer_put(4);
+import tg_api::ap_peer_get(4);
+import tg_api::ap_catch_up(4);
+import tg_api::ap_poll(4);
+import tg_api::ap_ev_count(4);
+import tg_api::ap_ev_pop(4);
+import tg_api::ap_get_dialogs(4);
+import tg_api::ap_send_text(4);
+import tg_api::ap_up_part(4);
+import tg_api::ap_send_media(4);
+import tg_api::ap_file_chunk(4);
+import tg_api::ap_resolve(4);
 import tg_login::lg_qr_step(4);
 import tg_login::lg_qr_url(4);
 import tg_login::lg_expires(4);
@@ -41,9 +56,32 @@ import tg_login::lg_send_code(4);
 import tg_login::lg_sign_in(4);
 import tg_login::lg_probe(4);
 import tg_login::lg_password(4);
-import tgw_db_bridge::emit_line(2) @mem,io,aux;
-import tgw_db_bridge::fs_unlink(2) @mem,io,aux;
-import tgw_db_bridge::fs_exists(2) @mem,io,aux;
+import tgw_db_bridge::emit_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::fs_unlink(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::fs_exists(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_login_upsert(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_pick_account(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_set_acct_status(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_disconnect_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_list_accounts(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_peer_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_peer_get(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ingest_peer(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ingest_dialog(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ingest_msg(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ingest_del(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ingest_read_out(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_emit_hist_inv(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_emit_acct_inv(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ob_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ob_peek(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ob_claim(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ob_complete(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ob_retry(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_ob_fail(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_att_get(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_att_set_local(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_mig::migrate(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
@@ -52,6 +90,10 @@ ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
 ffi c_open "libc.so.6" "open" (ro, i, i) -> i32;
 ffi c_close "libc.so.6" "close" (i) -> i32;
 ffi c_read "libc.so.6" "read" (i, mut, i) -> i64;
+ffi c_lseek "libc.so.6" "lseek" (i, i, i) -> i64;
+ffi c_write_f "libc.so.6" "write" (i, ro, i) -> i64;
+ffi c_rename "libc.so.6" "rename" (ro, ro) -> i32;
+ffi c_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
 
 data R_ID0 str "{\"id\":";
 data R_OK_NULL str ",\"ok\":null}";
@@ -84,6 +126,29 @@ data S_OP_CODE str "conversationNetwork.submitTelegramCode";
 data S_OP_PWD str "conversationNetwork.submitTelegramPassword";
 data S_OP_MIG str "telegram.migrateDb";
 data S_OP_CANCEL str "conversationNetwork.cancelTelegramLogin";
+data S_OP_DISC str "conversationNetwork.disconnectTelegramAccount";
+data S_OP_ACCTS1 str "conversationNetwork.telegramAccounts";
+data S_OP_ACCTS2 str "telegram.accounts";
+data S_OP_SYNC str "telegram.syncNow";
+data S_OP_DL str "telegram.downloadMedia";
+data S_OP_DL_CN str "conversationNetwork.downloadAttachment";
+data S_OP_STATUS str "telegram.status";
+data K_ACC1 str "channelAccountId";
+data K_ACC2 str "channel_account_id";
+data K_ATTID1 str "attachmentId";
+data K_ATTID2 str "attachment_id";
+data R_OK_OBJ str ",\"ok\":";
+data R_OK_DISC str ",\"ok\":{\"disconnected\":true}}";
+data R_OK_SYNC1 str ",\"ok\":{\"synced\":";
+data R_OK_DL1 str ",\"ok\":{\"attachmentId\":";
+data R_OK_DL2 str ",\"localPath\":";
+data R_OK_ST1 str ",\"ok\":{\"connected\":";
+data R_OK_ST2 str ",\"accountId\":";
+data R_OK_ST3 str ",\"userId\":";
+data R_OK_ST4 str ",\"floodWaitSec\":";
+data T_DISC_FAIL str "Không ngắt được kết nối tài khoản Telegram.";
+data T_NOT_CONN str "Tài khoản Telegram chưa kết nối.";
+data T_DL_FAIL str "Không tải được tệp đính kèm từ Telegram.";
 data R_OK_MIG str ",\"ok\":{\"status\":\"migrated\"}}";
 data R_OK_ALREADY str ",\"ok\":{\"status\":\"already\"}}";
 data R_OK_NODB str ",\"ok\":{\"status\":\"no-db\"}}";
@@ -116,6 +181,7 @@ data E_OK_HEAD str "{\"event\":\"telegram-login-success\",\"data\":{\"attemptId\
 data E_OK_UID str ",\"userId\":";
 data E_OK_PHONE str ",\"phoneNumber\":\"";
 data E_OK_SESS str "\",\"sessionFile\":\"tg_";
+data E_OK_ACC str ",\"accountId\":";
 data E_OK_EXT str ".tgs\"";
 data E_ERR_HEAD str "{\"event\":\"telegram-login-error\",\"data\":{\"attemptId\":";
 data E_ERR_MSG str ",\"error\":\"";
@@ -588,19 +654,52 @@ func handle_err(r, stage) {
 func on_authorized() {
   cl_save(0, 0, 0, 0);
   let uid = lg_uid(0, 0, 0, 0);
+  // Build session basename "tg_<attempt>.tgs" at L_WC+12288
+  let sb = L_WC + 12288;
+  let sp = sb;
+  mem[sp] = 116; mem[sp + 1] = 103; mem[sp + 2] = 95; sp += 3;
+  let al = ld64le(ST_ATTLEN);
+  let i = 0;
+  while (i < al) { mem[sp + i] = sess_name_char(mem[LG_ATT + i]); i += 1; }
+  sp += al;
+  sp = ap_cd(sp, S_TGS.off, S_TGS.len);
+  let sblen = sp - sb;
+  mem[sp] = 0;
+
+  // Persist account into rustsale.db when present (never creates a DB if absent)
+  let acc_id = 0;
+  let dn = ld64le(ST_DBLEN);
+  if (dn > 0 && tgw_db_bridge::fs_exists(L_DB_PATH, dn) == 1) {
+    tgw_db_bridge::db_close();
+    let mr = tgw_mig::migrate(dn, unix_now());
+    if (mr == 0 || mr == 1) {
+      let phl = ld64le(ST_PHLEN);
+      let ph_sp = phl > 0 ? sp_mk(LG_PHONE, phl) : 0;
+      let aid = tgw_db_bridge::db_login_upsert(uid, ph_sp, ph_sp, sp_mk(sb, sblen));
+      if (aid > 0) { acc_id = aid; }
+    }
+  }
+
   let p = ev_open(E_OK_HEAD.off, E_OK_HEAD.len);
   p = ap_cd(p, E_OK_UID.off, E_OK_UID.len);
   p = ap_i(p, uid);
   p = ap_cd(p, E_OK_PHONE.off, E_OK_PHONE.len);
   p = ap_mem(p, LG_PHONE, ld64le(ST_PHLEN));
   p = ap_cd(p, E_OK_SESS.off, E_OK_SESS.len);
-  let al = ld64le(ST_ATTLEN);
-  let i = 0;
+  i = 0;
   while (i < al) { mem[p + i] = sess_name_char(mem[LG_ATT + i]); i += 1; }
   p += al;
   p = ap_cd(p, E_OK_EXT.off, E_OK_EXT.len);
+  if (acc_id > 0) {
+    p = ap_cd(p, E_OK_ACC.off, E_OK_ACC.len);
+    p = ap_i(p, acc_id);
+  }
   ev_send(p);
   lg_cleanup(1);
+  if (acc_id > 0) {
+    tgw_db_bridge::db_emit_acct_inv();
+    st64le(SUP_WANT, 1);
+  }
   return 0;
 }
 
@@ -749,9 +848,11 @@ func qr_tick(now) {
   if (r == 1 || unix_now() >= ld64le(ST_QR_EXP) - 1) { return qr_step(); }
   return 0;
 }
+include "tgw_sup.wl";
+
 export func tick(now) {
   let ph = ld64le(ST_PHASE);
-  if (ph == PH_IDLE) { return 0; }
+  if (ph == PH_IDLE) { return sup_tick(now); }
   if (now > ld64le(ST_DEADLINE)) { emit_err(T_TTL.off, T_TTL.len, sp_mk(RS_TTL.off, RS_TTL.len), 1); return 0; }
   let act = ld64le(ST_ACT);
   if (act != A_NONE) {
@@ -767,16 +868,20 @@ export func tick(now) {
 }
 // fd of the Telegram TCP connection (to poll), or -1
 export func tg_fd() {
-  if (ld64le(ST_PHASE) == PH_IDLE || ld64le(ST_CONN) != 1) { return -1; }
+  if (ld64le(ST_CONN) != 1) { return -1; }
+  if (ld64le(ST_PHASE) == PH_IDLE && ld64le(SUP_PH) != 1) { return -1; }
   return net_fd();
 }
 export func shutdown() {
   if (ld64le(ST_PHASE) != PH_IDLE) { lg_cleanup(0); }
+  if (ld64le(SUP_PH) != 0) { sup_stop(); }
+  tgw_db_bridge::db_close();
   zero(L_PW, 0x400);
   return 0;
 }
 export func init() {
   zero(L_ST, 0x800);
+  zero(L_SUP, 0x400);
   return 0;
 }
 
@@ -905,6 +1010,7 @@ func code_norm() {
 
 // ======================= ops =======================
 func begin_attempt(kind) {
+  if (ld64le(SUP_PH) != 0) { sup_stop(); }
   if (ld64le(ST_PHASE) != PH_IDLE) { lg_cleanup(0); }
   att_set();
   st64le(ST_KIND, kind);
@@ -979,8 +1085,120 @@ func op_cancel(id_o, id_l, ops, asp) {
   return reply_lit(id_o, id_l, R_OK_NULL.off, R_OK_NULL.len);
 }
 
-const ST_DBLEN = 0x00108108;     // length of the path at L_DB_PATH (0 = none)
-export func set_db_len(n) { st64le(ST_DBLEN, n); return 0; }
+export func set_paths(sd_len, md_len, db_len) {
+  st64le(ST_SDLEN, sd_len);
+  st64le(ST_MDLEN, md_len);
+  st64le(ST_DBLEN, db_len);
+  if (db_len > 0 && tgw_db_bridge::fs_exists(L_DB_PATH, db_len) == 1) {
+    st64le(SUP_WANT, 1);
+  }
+  return 0;
+}
+
+// Reads a single positive integer argument matching key k1 or k2. Returns value (>0) or -1.
+func arg_pos_int(ao, al, k1, k2) {
+  if (ao == 0 || al < 2 || mem[ao] != 123) { return -1; }
+  let e = ao + al;
+  let out = L_ENV + 3072;
+  let p = js_ws(ao + 1, e);
+  let val = -1; let seen = 0;
+  while (1) {
+    let r = js_next(p, e, out);
+    if (r < 0) { return -1; }
+    if (r == 0) { p = ld64le(out + 32); break; }
+    let ko = ld64le(out); let kl = ld64le(out + 8);
+    let vo = ld64le(out + 16); let vl = ld64le(out + 24);
+    let m1 = eq_cd(ko, kl, sp_off(k1), sp_len(k1));
+    let m2 = eq_cd(ko, kl, sp_off(k2), sp_len(k2));
+    if (!m1 && !m2) { return -1; }
+    if (seen != 0) { return -1; }
+    val = js_int(vo, vl);
+    if (val < 1) { return -1; }
+    seen = 1;
+    p = ld64le(out + 32);
+  }
+  if (js_ws(p, e) != e || seen == 0) { return -1; }
+  return val;
+}
+
+func op_disconnect(id_o, id_l, ops, asp) {
+  let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
+  let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
+  let acc = arg_pos_int(ao, al, sp_mk(K_ACC1.off, K_ACC1.len), sp_mk(K_ACC2.off, K_ACC2.len));
+  if (acc < 1) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  if (ld64le(SUP_ACC) == acc) { sup_stop(); }
+  let fnlen = tgw_db_bridge::db_disconnect_account(acc);
+  if (fnlen < 0) { return reply_domain(id_o, id_l, T_DISC_FAIL.off, T_DISC_FAIL.len); }
+  if (fnlen > 0) {
+    let sd = ld64le(ST_SDLEN);
+    if (sd > 0 && sd + 1 + fnlen < 3900) {
+      cpy(L_SPATH, L_SESS_DIR, sd);
+      mem[L_SPATH + sd] = 47;
+      cpy(L_SPATH + sd + 1, L_TMP1, fnlen);
+      st64le(ST_SPLEN, sd + 1 + fnlen);
+      tgw_db_bridge::fs_unlink(L_SPATH, ld64le(ST_SPLEN));
+      unlink_suffix(S_KEY.off, S_KEY.len);
+      unlink_suffix(S_LOCK.off, S_LOCK.len);
+      st64le(ST_SPLEN, 0);
+    }
+  }
+  st64le(SUP_WANT, 1);
+  return reply_lit(id_o, id_l, R_OK_DISC.off, R_OK_DISC.len);
+}
+
+func op_accounts(id_o, id_l) {
+  let p = ap_cd(rp_begin(id_o, id_l), R_OK_OBJ.off, R_OK_OBJ.len);
+  let n = tgw_db_bridge::db_list_accounts(p, RPL_CAP - (p - L_RPL) - 16);
+  if (n < 0) { mem[p] = 91; mem[p + 1] = 93; n = 2; }
+  p += n;
+  mem[p] = 125; p += 1;
+  return rp_send(p);
+}
+
+func op_sync_now(id_o, id_l) {
+  let now = now_ms();
+  if (ld64le(SUP_PH) == 0) { sup_boot(now); }
+  if (ld64le(SUP_PH) != 1) { return reply_domain(id_o, id_l, T_NOT_CONN.off, T_NOT_CONN.len); }
+  let n1 = sup_sync_dialogs(1);
+  if (n1 < 0) { sup_check_rpc_fatal(n1, now); }
+  let n2 = ld64le(SUP_PH) == 1 ? sup_catch_up(1) : 0;
+  if (n2 < 0) { sup_check_rpc_fatal(n2, now); }
+  let tot = (n1 > 0 ? n1 : 0) + (n2 > 0 ? n2 : 0);
+  let p = ap_cd(rp_begin(id_o, id_l), R_OK_SYNC1.off, R_OK_SYNC1.len);
+  p = ap_i(p, tot);
+  return rp_send(ap_cd(p, E_END2.off, E_END2.len));
+}
+
+func op_download_media(id_o, id_l, ops, asp) {
+  let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
+  let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
+  let att_id = arg_pos_int(ao, al, sp_mk(K_ATTID1.off, K_ATTID1.len), sp_mk(K_ATTID2.off, K_ATTID2.len));
+  if (att_id < 1) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  if (ld64le(SUP_PH) == 0) { sup_boot(now_ms()); }
+  if (ld64le(SUP_PH) != 1) { return reply_domain(id_o, id_l, T_NOT_CONN.off, T_NOT_CONN.len); }
+  let plen = sup_download_media(att_id);
+  if (plen <= 0) { return reply_domain(id_o, id_l, T_DL_FAIL.off, T_DL_FAIL.len); }
+  let p = ap_cd(rp_begin(id_o, id_l), R_OK_DL1.off, R_OK_DL1.len);
+  p = ap_i(p, att_id);
+  p = ap_cd(p, R_OK_DL2.off, R_OK_DL2.len);
+  p = ap_jstr(p, L_TMP1, plen);
+  return rp_send(ap_cd(p, E_END2.off, E_END2.len));
+}
+
+func op_status(id_o, id_l) {
+  let now = now_ms();
+  let fl = (ld64le(SUP_FLOOD) - now + 999) / 1000;
+  if (fl < 0) { fl = 0; }
+  let p = ap_cd(rp_begin(id_o, id_l), R_OK_ST1.off, R_OK_ST1.len);
+  if (ld64le(SUP_PH) == 1) { p = ap_cd(p, V_TRUE.off, V_TRUE.len); } else { p = ap_cd(p, V_FALSE.off, V_FALSE.len); }
+  p = ap_cd(p, R_OK_ST2.off, R_OK_ST2.len);
+  p = ap_i(p, ld64le(SUP_ACC));
+  p = ap_cd(p, R_OK_ST3.off, R_OK_ST3.len);
+  p = ap_i(p, ld64le(SUP_UID));
+  p = ap_cd(p, R_OK_ST4.off, R_OK_ST4.len);
+  p = ap_i(p, fl);
+  return rp_send(ap_cd(p, E_END2.off, E_END2.len));
+}
 
 // telegram.migrateDb: widen the channel CHECK of 4 tables to accept 'telegram' (once; backup first; see tgw_mig.wl)
 func op_migrate_db(id_o, id_l, ops, asp) {
@@ -989,6 +1207,7 @@ func op_migrate_db(id_o, id_l, ops, asp) {
   if (al > 2) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   let dn = ld64le(ST_DBLEN);
   if (dn <= 0 || tgw_db_bridge::fs_exists(L_DB_PATH, dn) != 1) { return reply_lit(id_o, id_l, R_OK_NODB.off, R_OK_NODB.len); }
+  tgw_db_bridge::db_close();
   let rc = tgw_mig::migrate(dn, unix_now());
   if (rc == 0) { return reply_lit(id_o, id_l, R_OK_MIG.off, R_OK_MIG.len); }
   if (rc == 1) { return reply_lit(id_o, id_l, R_OK_ALREADY.off, R_OK_ALREADY.len); }
@@ -1037,5 +1256,10 @@ export func handle_line(off, len) {
   if (eq_cd(op_o, op_l, S_OP_PWD.off, S_OP_PWD.len)) { return op_submit_password(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
   if (eq_cd(op_o, op_l, S_OP_CANCEL.off, S_OP_CANCEL.len)) { return op_cancel(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
   if (eq_cd(op_o, op_l, S_OP_MIG.off, S_OP_MIG.len)) { return op_migrate_db(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
+  if (eq_cd(op_o, op_l, S_OP_DISC.off, S_OP_DISC.len)) { return op_disconnect(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
+  if (eq_cd(op_o, op_l, S_OP_ACCTS1.off, S_OP_ACCTS1.len) || eq_cd(op_o, op_l, S_OP_ACCTS2.off, S_OP_ACCTS2.len)) { return op_accounts(id_o, id_l); }
+  if (eq_cd(op_o, op_l, S_OP_SYNC.off, S_OP_SYNC.len)) { return op_sync_now(id_o, id_l); }
+  if (eq_cd(op_o, op_l, S_OP_DL.off, S_OP_DL.len) || eq_cd(op_o, op_l, S_OP_DL_CN.off, S_OP_DL_CN.len)) { return op_download_media(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
+  if (eq_cd(op_o, op_l, S_OP_STATUS.off, S_OP_STATUS.len)) { return op_status(id_o, id_l); }
   return reply_code(id_o, id_l, ERR_UNSUPPORTED, sp_mk(M_UNSUPPORTED.off, M_UNSUPPORTED.len));
 }

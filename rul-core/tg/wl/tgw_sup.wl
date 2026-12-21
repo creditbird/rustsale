@@ -1,0 +1,825 @@
+// RS #499 M4: Telegram background supervisor, DB sync (dialogs/catch-up/realtime updates),
+// outbox dispatcher (text, photo, video, audio, file via tg_api upload), media download,
+// exponential reconnect backoff, keepalive, and FLOOD_WAIT handling (textually included into tgw_ops.wl).
+
+data OB_E_EMPTY str "empty message";
+data OB_E_PEER str "recipient not found";
+data OB_E_FPATH str "attachment path missing or invalid";
+data OB_E_FOPEN str "cannot read attachment file";
+data OB_E_FBIG str "attachment too large";
+data OB_E_FEMPTY str "attachment is empty";
+data OB_E_UP str "media upload failed";
+data OB_E_SEND str "telegram send failed";
+data OB_E_FLOOD str "FLOOD_WAIT";
+data OB_E_AUTH str "telegram session invalid or revoked";
+data OB_C_PROV str "provider_failure";
+data OB_C_AUTH str "provider_auth";
+data OB_C_INV str "invalid_request";
+
+data CT_TEXT str "text";
+data CT_IMAGE str "image";
+data CT_VIDEO str "video";
+data CT_AUDIO str "audio";
+data CT_STICKER str "sticker";
+data CT_FILE str "file";
+data MT_IMG str "image/jpeg";
+data MT_VID str "video/mp4";
+data MT_AUD str "audio/ogg";
+data MT_STK str "image/webp";
+data MT_BIN str "application/octet-stream";
+
+data MJ_1 str "{\"tg_locator\":\"";
+data MJ_2 str "\",\"width\":";
+data MJ_3 str ",\"height\":";
+data MJ_4 str ",\"duration\":";
+data MJ_5 str ",\"media_kind\":";
+data MJ_6 str "}";
+data HEX_L str "0123456789abcdef";
+data S_ME str "me";
+data S_SELF str "self";
+data S_DL_PFX str "/tg_att_";
+data S_DL_TMP str ".tmp";
+data S_EXT_JPG str ".jpg";
+data S_EXT_PNG str ".png";
+data S_EXT_WEBP str ".webp";
+data S_EXT_MP4 str ".mp4";
+data S_EXT_OGG str ".ogg";
+data S_EXT_PDF str ".pdf";
+data S_EXT_BIN str ".bin";
+data S_M_PNG str "image/png";
+data S_M_WEBP str "image/webp";
+data S_M_PDF str "application/pdf";
+data S_INV_ERR str "session_invalid";
+
+const SUP_BO_MIN = 1000;
+const SUP_BO_MAX = 60000;
+const SUP_CHUNK  = 65536;       // 64 KiB: divides 524288 & 1048576, multiple of 4096 & 1024
+const SUP_MAX_SZ = 104857600;   // 100 MiB
+
+// ---- helpers ----
+func sup_in_reset() {
+  zero(L_IN_REC, 0x130);
+  st64le(IN_SP, L_IN_STR);
+  st64le(IN_ACC, ld64le(SUP_ACC));
+  return 0;
+}
+func sup_in_alloc(n) {
+  let p = ld64le(IN_SP);
+  if (n <= 0 || p + n > L_IN_STR_END) { return 0; }
+  st64le(IN_SP, p + n);
+  return p;
+}
+func sup_in_copy(src, len) {
+  if (src == 0 || len <= 0) { return 0; }
+  let d = sup_in_alloc(len + 1);
+  if (d == 0) { return 0; }
+  cpy(d, src, len);
+  mem[d + len] = 0;
+  return sp_mk(d, len);
+}
+func sup_in_cd(o, n) {
+  let d = sup_in_alloc(n + 1);
+  if (d == 0) { return 0; }
+  ap_cd(d, o, n);
+  mem[d + n] = 0;
+  return sp_mk(d, n);
+}
+func sup_in_i64(v) {
+  let d = sup_in_alloc(32);
+  if (d == 0) { return 0; }
+  let e = ap_i(d, v);
+  mem[e] = 0;
+  return sp_mk(d, e - d);
+}
+
+func sup_did_ckind(did) {
+  if (did > 0) { return 0; }
+  if (did > -1000000000000) { return 1; }
+  if (ap_peer_get(did, L_WC + 4096, 0, 0) == 1) {
+    if (ld64le(L_WC + 4096 + 16) == 5) { return 2; }
+  }
+  return 1;
+}
+
+func ap_hex(dst, src, len) {
+  let i = 0;
+  while (i < len) {
+    let b = mem[src + i];
+    mem[dst + i * 2] = cd[HEX_L.off + ((b >> 4) & 15)];
+    mem[dst + i * 2 + 1] = cd[HEX_L.off + (b & 15)];
+    i += 1;
+  }
+  return dst + len * 2;
+}
+
+func sup_parse_i64(o, n) {
+  if (n <= 0 || n > 20) { return 0; }
+  let neg = 0; let i = 0;
+  if (mem[o] == 45) { neg = 1; i = 1; }
+  if (i >= n) { return 0; }
+  let v = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    if (c < 48 || c > 57) { return 0; }
+    v = v * 10 + (c - 48);
+    i += 1;
+  }
+  return neg ? (0 - v) : v;
+}
+
+func sup_is_signed_int(o, n) {
+  if (n <= 0 || n > 20) { return 0; }
+  let i = 0;
+  if (mem[o] == 45) { i = 1; }
+  if (i >= n) { return 0; }
+  while (i < n) {
+    let c = mem[o + i];
+    if (c < 48 || c > 57) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func sup_path_has_dotdot(o, n) {
+  let i = 0;
+  while (i + 1 < n) {
+    if (mem[o + i] == 46 && mem[o + i + 1] == 46) {
+      let bef = i == 0 || mem[o + i - 1] == 47;
+      let aft = i + 2 >= n || mem[o + i + 2] == 47;
+      if (bef && aft) { return 1; }
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+// ---- record processing (tg_api wire records -> rustsale.db) ----
+func sup_rec_peer(r) {
+  let did = ld64le(r + 16);
+  let hash = ld64le(r + 24);
+  let pkind = ld64le(r + 32);
+  if (did == 0) { return 0; }
+  if (hash != 0 || pkind != 0) {
+    tgw_db_bridge::db_peer_put(ld64le(SUP_ACC), did, hash, pkind);
+  }
+  sup_in_reset();
+  st64le(IN_DID, did);
+  st64le(IN_HASH, hash);
+  st64le(IN_PKIND, pkind);
+  let ckind = 0;
+  if (pkind == 5) { ckind = 2; }
+  else if (pkind == 3 || pkind == 4 || did < 0) { ckind = 1; }
+  st64le(IN_KIND, ckind);
+  let did_s = sup_in_i64(did);
+  st64le(IN_CHAT, did_s);
+  if (ckind == 0) { st64le(IN_SENDER, did_s); }
+  let toff = ld64le(r + 48); let tlen = ld64le(r + 56);
+  if (toff > 0 && tlen > 0) {
+    let ts = sup_in_copy(r + toff, tlen > 256 ? 256 : tlen);
+    st64le(IN_NAME, ts);
+    st64le(IN_TITLE, ts);
+  }
+  let uoff = ld64le(r + 64); let ulen = ld64le(r + 72);
+  if (uoff > 0 && ulen > 0) { st64le(IN_USER, sup_in_copy(r + uoff, ulen > 128 ? 128 : ulen)); }
+  let poff = ld64le(r + 80); let plen = ld64le(r + 88);
+  if (poff > 0 && plen > 0) { st64le(IN_PHONE, sup_in_copy(r + poff, plen > 32 ? 32 : plen)); }
+  tgw_db_bridge::db_ingest_peer();
+  return 1;
+}
+
+func sup_rec_dialog(r) {
+  let did = ld64le(r + 16);
+  if (did == 0) { return 0; }
+  let dfl = ld64le(r + 64);
+  let mu = ld64le(r + 72);
+  sup_in_reset();
+  st64le(IN_DID, did);
+  st64le(IN_KIND, sup_did_ckind(did));
+  st64le(IN_CHAT, sup_in_i64(did));
+  let fl = 0;
+  if ((dfl & 1) != 0) { fl = fl | 4; }
+  if ((dfl & 4) != 0) { fl = fl | 8; }
+  st64le(IN_FLAGS, fl);
+  st64le(IN_MUTE, mu);
+  tgw_db_bridge::db_ingest_dialog();
+  return 1;
+}
+
+func sup_rec_msg(r, emit_ev) {
+  let did = ld64le(r + 16);
+  let mid = ld64le(r + 24);
+  let from_id = ld64le(r + 32);
+  let date = ld64le(r + 40);
+  let mfl = ld64le(r + 48);
+  let rto = ld64le(r + 56);
+  let edate = ld64le(r + 72);
+  let mkind = ld64le(r + 88);
+  if (did == 0 || mid <= 0) { return 0; }
+  if ((mfl & 256) != 0) { return 0; }   // skip service action notifications
+  let is_out = (mfl & 1) != 0 ? 1 : 0;
+  if (from_id == 0 && is_out == 0 && did > 0) { from_id = did; }
+
+  sup_in_reset();
+  st64le(IN_DID, did);
+  st64le(IN_KIND, sup_did_ckind(did));
+  st64le(IN_MID, mid);
+  st64le(IN_FROM, from_id);
+  st64le(IN_DATE, date);
+  st64le(IN_FLAGS, is_out | ((mfl & 4) != 0 ? 2 : 0));
+  st64le(IN_RTO, rto);
+  st64le(IN_EDATE, edate);
+  st64le(IN_MKIND, mkind);
+  st64le(IN_CHAT, sup_in_i64(did));
+  st64le(IN_PMID, sup_in_i64(mid));
+  if (from_id != 0) { st64le(IN_SENDER, sup_in_i64(from_id)); }
+  if (rto > 0) { st64le(IN_QID, sup_in_i64(rto)); }
+
+  let txo = ld64le(r + 96); let txl = ld64le(r + 104);
+  if (txo > 0 && txl > 0) { st64le(IN_TEXT, sup_in_copy(r + txo, txl > 32000 ? 32000 : txl)); }
+
+  // content_type / attachment_type / default mime
+  let ctype = sup_in_cd(CT_TEXT.off, CT_TEXT.len);
+  let atype = 0;
+  let dmime = 0;
+  if (mkind == 1) { ctype = sup_in_cd(CT_IMAGE.off, CT_IMAGE.len); atype = ctype; dmime = sup_in_cd(MT_IMG.off, MT_IMG.len); }
+  else if (mkind == 2 || mkind == 6 || mkind == 8) { ctype = sup_in_cd(CT_VIDEO.off, CT_VIDEO.len); atype = ctype; dmime = sup_in_cd(MT_VID.off, MT_VID.len); }
+  else if (mkind == 3 || mkind == 4) { ctype = sup_in_cd(CT_AUDIO.off, CT_AUDIO.len); atype = ctype; dmime = sup_in_cd(MT_AUD.off, MT_AUD.len); }
+  else if (mkind == 5) { ctype = sup_in_cd(CT_STICKER.off, CT_STICKER.len); atype = ctype; dmime = sup_in_cd(MT_STK.off, MT_STK.len); }
+  else if (mkind == 7) { ctype = sup_in_cd(CT_FILE.off, CT_FILE.len); atype = ctype; dmime = sup_in_cd(MT_BIN.off, MT_BIN.len); }
+  st64le(IN_CTYPE, ctype);
+  st64le(IN_ATYPE, atype);
+
+  if (atype != 0) {
+    let fsize = ld64le(r + 128);
+    let mw = ld64le(r + 136);
+    let mh = ld64le(r + 144);
+    let dur = ld64le(r + 152);
+    st64le(IN_SIZE, fsize); st64le(IN_W, mw); st64le(IN_H, mh); st64le(IN_DUR, dur);
+    let mo = ld64le(r + 160); let ml = ld64le(r + 168);
+    if (mo > 0 && ml > 0) { st64le(IN_MIME, sup_in_copy(r + mo, ml > 128 ? 128 : ml)); }
+    else { st64le(IN_MIME, dmime); }
+    let fo = ld64le(r + 176); let fl = ld64le(r + 184);
+    if (fo > 0 && fl > 0) { st64le(IN_FNAME, sup_in_copy(r + fo, fl > 255 ? 255 : fl)); }
+    // Build metadata_json with tg_locator hex for on-demand media download
+    let lo = ld64le(r + 112); let ll = ld64le(r + 120);
+    if (lo > 0 && ll >= 24 && ll <= 280) {
+      let mp = L_WC + 16384;
+      let p = ap_cd(mp, MJ_1.off, MJ_1.len);
+      p = ap_hex(p, r + lo, ll);
+      p = ap_cd(p, MJ_2.off, MJ_2.len); p = ap_i(p, mw);
+      p = ap_cd(p, MJ_3.off, MJ_3.len); p = ap_i(p, mh);
+      p = ap_cd(p, MJ_4.off, MJ_4.len); p = ap_i(p, dur);
+      p = ap_cd(p, MJ_5.off, MJ_5.len); p = ap_i(p, mkind);
+      p = ap_cd(p, MJ_6.off, MJ_6.len);
+      st64le(IN_META, sup_in_copy(mp, p - mp));
+    }
+  }
+  tgw_db_bridge::db_ingest_msg(emit_ev);
+  return 1;
+}
+
+func sup_rec_del(r) {
+  let did = ld64le(r + 16);
+  let cnt = ld64le(r + 32);
+  if (cnt <= 0) { return 0; }
+  if (cnt > 200) { cnt = 200; }
+  let i = 0;
+  while (i < cnt) {
+    let mid = ld64le(r + 40 + i * 8);
+    if (mid > 0) {
+      sup_in_reset();
+      if (did != 0) { st64le(IN_CHAT, sup_in_i64(did)); }
+      st64le(IN_PMID, sup_in_i64(mid));
+      tgw_db_bridge::db_ingest_del();
+    }
+    i += 1;
+  }
+  return cnt;
+}
+
+func sup_rec_read_out(r) {
+  let did = ld64le(r + 16);
+  let max_id = ld64le(r + 24);
+  if (did == 0 || max_id <= 0) { return 0; }
+  sup_in_reset();
+  st64le(IN_CHAT, sup_in_i64(did));
+  st64le(IN_PMID, sup_in_i64(max_id));
+  tgw_db_bridge::db_ingest_read_out();
+  return 1;
+}
+
+func sup_proc_rec(r, emit_ev) {
+  let kind = ld64le(r + 8);
+  if (kind == 20) { return sup_rec_peer(r); }
+  if (kind == 21) { return sup_rec_dialog(r); }
+  if (kind == 1 || kind == 2) { return sup_rec_msg(r, emit_ev); }
+  if (kind == 3) { return sup_rec_del(r); }
+  if (kind == 5) { return sup_rec_read_out(r); }
+  if (kind == 30) { st64le(SUP_RESYNC, 1); return 0; }
+  return 0;
+}
+
+func sup_proc_ob_list(emit_ev) {
+  let ob = ap_ob(0, 0, 0, 0);
+  let nrec = ld64le(ob);
+  let p = ob + 16;
+  let i = 0; let done = 0;
+  while (i < nrec) {
+    let rlen = ld64le(p);
+    if (rlen < 16 || rlen > 1048576) { break; }
+    done += sup_proc_rec(p, emit_ev);
+    p += rlen;
+    i += 1;
+  }
+  return done;
+}
+
+func sup_drain_events(emit_ev) {
+  let done = 0; let guard = 0;
+  while (guard < 512) {
+    let n = ap_ev_pop(L_REC, 65536, 0, 0);
+    if (n <= 0) { break; }
+    done += sup_proc_rec(L_REC, emit_ev);
+    guard += 1;
+  }
+  return done;
+}
+
+// ---- connection / reconnect / sync ----
+func sup_sess_path() {
+  let sd = ld64le(ST_SDLEN);
+  let fl = ld64le(SUP_FNLEN);
+  if (sd <= 0 || fl <= 0 || sd + 1 + fl > 4000) { return 0; }
+  cpy(L_SPATH, L_SESS_DIR, sd);
+  mem[L_SPATH + sd] = 47;
+  cpy(L_SPATH + sd + 1, SUP_FN, fl);
+  mem[L_SPATH + sd + 1 + fl] = 0;
+  st64le(ST_SPLEN, sd + 1 + fl);
+  return sd + 1 + fl;
+}
+
+func sup_close_conn() {
+  if (ld64le(ST_SOPEN) == 1) { cl_session_close(0, 0, 0, 0); st64le(ST_SOPEN, 0); }
+  net_close();
+  st64le(ST_CONN, 0);
+  st64le(SUP_APINIT, 0);
+  return 0;
+}
+
+func sup_stop() {
+  sup_close_conn();
+  st64le(SUP_PH, 0);
+  st64le(SUP_ACC, 0);
+  st64le(SUP_UID, 0);
+  st64le(SUP_FNLEN, 0);
+  st64le(SUP_FLOOD, 0);
+  st64le(SUP_RESYNC, 0);
+  return 0;
+}
+
+func sup_sched_reconnect(now) {
+  sup_close_conn();
+  let bo = ld64le(SUP_BO);
+  if (bo < SUP_BO_MIN) { bo = SUP_BO_MIN; }
+  st64le(SUP_PH, 2);
+  st64le(SUP_NEXT, now + bo);
+  let next_bo = bo * 2;
+  if (next_bo > SUP_BO_MAX) { next_bo = SUP_BO_MAX; }
+  st64le(SUP_BO, next_bo);
+  return 0;
+}
+
+func sup_check_rpc_fatal(r, now) {
+  if (r == -24 || r == -25) {
+    let acc = ld64le(SUP_ACC);
+    let eo = L_WC + 2048;
+    let el = ap_cd(eo, S_INV_ERR.off, S_INV_ERR.len) - eo;
+    // Never delete the session file on AUTH_KEY_DUPLICATED / fatal auth error
+    sup_stop();
+    if (acc > 0) { tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el)); }
+    return -1;
+  }
+  if (r != E_RPC) { return 0; }
+  cl_rpc_info(L_WC, 0, 0, 0);
+  let code = ld64le(L_WC); let arg = ld64le(L_WC + 8);
+  if (code == 420 || msg_pfx(X_FLOOD.off, X_FLOOD.len)) {
+    let secs = arg < 1 ? 1 : (arg > 86400 ? 86400 : arg);
+    st64le(SUP_FLOOD, now + secs * 1000);
+    return secs;
+  }
+  if (msg_is(X_DUP.off, X_DUP.len) || msg_is(X_UNREG.off, X_UNREG.len) || msg_is(X_REVOKED.off, X_REVOKED.len)) {
+    let acc = ld64le(SUP_ACC);
+    let eo = L_WC + 2048;
+    let el = ap_cd(eo, S_INV_ERR.off, S_INV_ERR.len) - eo;
+    // Never delete the session file on AUTH_KEY_DUPLICATED / revocation
+    sup_stop();
+    if (acc > 0) { tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el)); }
+    return -1;
+  }
+  return 0;
+}
+
+func sup_sync_dialogs(emit_ev) {
+  let r = ap_get_dialogs(100, 0, 0, 0);
+  if (r < 0) { return r; }
+  let n = sup_proc_ob_list(emit_ev);
+  if (emit_ev == 0 && n > 0) { tgw_db_bridge::db_emit_hist_inv(); }
+  return n;
+}
+
+func sup_catch_up(emit_ev) {
+  let r = ap_catch_up(0, 0, 0, 0);
+  if (r < 0) { return r; }
+  return sup_drain_events(emit_ev);
+}
+
+// Release unused zeroed/transient scratch pages back to the kernel (MADV_DONTNEED = 4)
+// so active RSS stays comfortably under 20 MiB while all virtual mappings remain valid.
+func sup_trim_mem() {
+  let ml = region_len(mem);
+  if (ml >= 0x00100000) { c_madvise(@mem(0x00010000, 0x000F0000), 0x000F0000, 4); }
+  if (ml >= WS + 0x008B0000) {
+    // rx tail (after first 64 KiB) + tx + req + wrap + gz + tape + ssw + lgw (idle login scratch)
+    c_madvise(@mem(WS + 0x00010000, 0x008A0000), 0x008A0000, 4);
+  }
+  if (ld64le(SUP_APINIT) == 1 && ml >= WS_API + 0x00500000) {
+    // tg_api OB_SZ (3 MiB transient output buffer)
+    c_madvise(@mem(WS_API, 0x00300000), 0x00300000, 4);
+    // tg_api EQ_SZ (2 MiB event queue) only when empty
+    if (ap_ev_count(0, 0, 0, 0) == 0) {
+      c_madvise(@mem(WS_API + 0x00300000, 0x00200000), 0x00200000, 4);
+    }
+  }
+  return 0;
+}
+
+func sup_connect_and_sync(now) {
+  if (cfg_load() < 0) { return -1; }
+  if (edge_load() < 0) { return -1; }
+  let sp_len_n = sup_sess_path();
+  if (sp_len_n <= 0 || tgw_db_bridge::fs_exists(L_SPATH, sp_len_n) != 1) { return -2; }
+  let r = cl_init(WS, 0, 0, 0);
+  if (r < 0) { return r; }
+  cfg_apply();
+  cl_opt(0, 0, 0, 0);
+  r = cl_session_open(sp_mk(L_SPATH, sp_len_n), 0, 0, 0);
+  if (r < 0) { return r; }
+  st64le(ST_SOPEN, 1);
+  if (ld64le(ST_EDGE) == 1) {
+    let q = 1;
+    while (q <= 5) { cl_key_set(q, C_EKEY, 0, 0); q += 1; }
+    cl_host_override(sp_mk(C_EHOST, ld64le(ST_EHLEN)), ld64le(ST_EPORT), 0, 0);
+  }
+  let dc = cl_home(-1, 0, 0, 0);
+  if (dc < 1 || dc > 5) { dc = 2; cl_home(2, 0, 0, 0); }
+  r = cl_connect(dc, 0, 0, 0);
+  if (r < 0) { sup_close_conn(); return r; }
+  st64le(ST_CONN, 1);
+  r = ap_init(WS_API, 0, 0, 0);
+  if (r < 0) { sup_close_conn(); return r; }
+  st64le(SUP_APINIT, 1);
+  st64le(SUP_PH, 1);
+  st64le(SUP_BO, SUP_BO_MIN);
+  st64le(SUP_PING, now + 30000);
+  st64le(SUP_OBNEXT, now + 100);
+  tgw_db_bridge::db_ob_recover();
+  let sr = sup_sync_dialogs(0);
+  if (sr < 0) {
+    let fc = sup_check_rpc_fatal(sr, now);
+    if (fc < 0) { return -3; }
+    if (sr == -10 || sr == E_TIMEOUT) { return sr; }
+  }
+  let cr = sup_catch_up(1);
+  if (cr < 0) {
+    let fc2 = sup_check_rpc_fatal(cr, now);
+    if (fc2 < 0) { return -3; }
+    if (cr == -10 || cr == E_TIMEOUT) { return cr; }
+  }
+  sup_trim_mem();
+  return 0;
+}
+
+func sup_boot(now) {
+  st64le(SUP_WANT, 0);
+  let dn = ld64le(ST_DBLEN);
+  if (dn <= 0 || tgw_db_bridge::fs_exists(L_DB_PATH, dn) != 1) { return 0; }
+  if (tgw_db_bridge::db_pick_account() != 1) { return 0; }
+  let r = sup_connect_and_sync(now);
+  if (r < 0 && ld64le(SUP_ACC) > 0 && ld64le(SUP_PH) != 0) {
+    sup_sched_reconnect(now);
+  } else if (r == -10 || r == E_TIMEOUT) {
+    sup_sched_reconnect(now);
+  }
+  return 0;
+}
+
+// ---- outbox send (text, photo, video, audio, file) ----
+func sup_resolve_dialog(thr_sp) {
+  let o = sp_off(thr_sp); let n = sp_len(thr_sp);
+  if (n <= 0) { return 0; }
+  if (eq_cd(o, n, S_ME.off, S_ME.len) || eq_cd(o, n, S_SELF.off, S_SELF.len)) {
+    return ld64le(SUP_UID);
+  }
+  if (sup_is_signed_int(o, n)) {
+    let did = sup_parse_i64(o, n);
+    if (did != 0 && did != ld64le(SUP_UID) && ap_peer_get(did, L_WC + 4096, 0, 0) == 0) {
+      if (tgw_db_bridge::db_peer_get(ld64le(SUP_ACC), did, L_WC + 4096) == 1) {
+        ap_peer_put(did, ld64le(L_WC + 4096), ld64le(L_WC + 4096 + 8), 0);
+      }
+    }
+    return did;
+  }
+  // @username resolution via contacts.resolveUsername
+  let uo = o; let ul = n;
+  if (mem[uo] == 64) { uo += 1; ul -= 1; }
+  if (ul < 1 || ul > 64) { return 0; }
+  let r = ap_resolve(sp_mk(uo, ul), 0, 0, 0);
+  if (r < 0) { return 0; }
+  let ob = ap_ob(0, 0, 0, 0);
+  let nrec = ld64le(ob);
+  if (nrec > 0) {
+    let p = ob + 16;
+    if (ld64le(p + 8) == 20) {
+      let did2 = ld64le(p + 16);
+      sup_rec_peer(p);
+      return did2;
+    }
+  }
+  return 0;
+}
+
+func sup_media_kind(atype_sp) {
+  let o = sp_off(atype_sp); let n = sp_len(atype_sp);
+  if (eq_cd(o, n, CT_IMAGE.off, CT_IMAGE.len)) { return 1; }
+  if (eq_cd(o, n, CT_VIDEO.off, CT_VIDEO.len)) { return 5; }
+  if (eq_cd(o, n, CT_AUDIO.off, CT_AUDIO.len)) { return 4; }
+  if (eq_cd(o, n, CT_STICKER.off, CT_STICKER.len)) { return 7; }
+  return 2;   // file / document
+}
+
+func sup_send_media_job(did, rto) {
+  let path_sp = ld64le(OB_APATH);
+  let po = sp_off(path_sp); let pl = sp_len(path_sp);
+  if (po == 0 || pl <= 1 || pl > 3800 || mem[po] != 47 || sup_path_has_dotdot(po, pl)) {
+    return -1001;
+  }
+  cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+  let fd = c_open(@mem(L_TMP1, pl + 1), 0x80000, 0);   // O_RDONLY | O_CLOEXEC
+  if (fd < 0) { return -1002; }
+  let fsize = c_lseek(fd, 0, 2);
+  c_lseek(fd, 0, 0);
+  if (fsize <= 0) { c_close(fd); return -1003; }
+  if (fsize > SUP_MAX_SZ) { c_close(fd); return -1004; }
+
+  // Random 64-bit file_id
+  rand(L_WC + 512, 8, 0, 0);
+  let fid = ld64le(L_WC + 512) & 0x7FFFFFFFFFFFFFFF;
+  if (fid == 0) { fid = 1; }
+  let parts = (fsize + SUP_CHUNK - 1) / SUP_CHUNK;
+  let big = fsize > 10485760 ? 1 : 0;
+  let total_big = (parts << 1) | big;
+
+  // Stream file directly from disk to MTProto in 64 KiB chunks (0 bytes through JS)
+  let part_no = 0;
+  let rem = fsize;
+  let ur = 0;
+  while (rem > 0) {
+    let want = rem > SUP_CHUNK ? SUP_CHUNK : rem;
+    let got = 0;
+    while (got < want) {
+      let nr = c_read(fd, @mem(L_FBUF + got, want - got), want - got);
+      if (nr <= 0) { break; }
+      got += nr;
+    }
+    if (got <= 0) { ur = -1002; break; }
+    ur = ap_up_part(fid, part_no, total_big, sp_mk(L_FBUF, got));
+    if (ur < 0) { break; }
+    part_no += 1;
+    rem -= got;
+  }
+  c_close(fd);
+  if (ur < 0) { return ur; }
+
+  // Descriptor (14 i64 words at L_REC)
+  let d = L_REC;
+  zero(d, 112);
+  st64le(d + 0, fid);
+  st64le(d + 8, part_no);
+  st64le(d + 16, big);
+  st64le(d + 24, sup_media_kind(ld64le(OB_ATYPE)));
+  // filename: OB_AFNAME or basename(local_path)
+  let fn_sp = ld64le(OB_AFNAME);
+  let fno = sp_off(fn_sp); let fnl = sp_len(fn_sp);
+  if (fno == 0 || fnl <= 0) {
+    let k = pl;
+    while (k > 0 && mem[po + k - 1] != 47) { k -= 1; }
+    fno = po + k; fnl = pl - k;
+  }
+  st64le(d + 64, fno); st64le(d + 72, fnl);
+  let mi_sp = ld64le(OB_AMIME);
+  st64le(d + 80, sp_off(mi_sp)); st64le(d + 88, sp_len(mi_sp));
+  let tx_sp = ld64le(OB_TEXT);
+  st64le(d + 96, sp_off(tx_sp)); st64le(d + 104, sp_len(tx_sp));
+  return ap_send_media(did, d, rto, 0);
+}
+
+func sup_cd_sp(dst, o, n) { ap_cd(dst, o, n); return sp_mk(dst, n); }
+
+func sup_ob_step(now) {
+  let acc = ld64le(SUP_ACC);
+  if (acc <= 0 || now < ld64le(SUP_FLOOD)) { return 0; }
+  if (tgw_db_bridge::db_ob_peek(acc) != 1) { return 0; }
+  if (tgw_db_bridge::db_ob_claim(acc) != 1) { return 0; }
+
+  let did = sup_resolve_dialog(ld64le(OB_THREAD));
+  if (did == 0) {
+    let cs = sup_cd_sp(L_WC + 1024, OB_C_INV.off, OB_C_INV.len);
+    let es = sup_cd_sp(L_WC + 1280, OB_E_PEER.off, OB_E_PEER.len);
+    tgw_db_bridge::db_ob_fail(cs, es);
+    return 1;
+  }
+  let rto = ld64le(OB_RTO_ID);
+  let res = 0;
+  if (ld64le(OB_HASATT) == 1) {
+    res = sup_send_media_job(did, rto);
+  } else {
+    let tx_sp = ld64le(OB_TEXT);
+    if (sp_len(tx_sp) <= 0) {
+      let cs = sup_cd_sp(L_WC + 1024, OB_C_INV.off, OB_C_INV.len);
+      let es = sup_cd_sp(L_WC + 1280, OB_E_EMPTY.off, OB_E_EMPTY.len);
+      tgw_db_bridge::db_ob_fail(cs, es);
+      return 1;
+    }
+    res = ap_send_text(did, tx_sp, rto, 0);
+  }
+
+  if (res >= 0) {
+    let p = ap_i(L_WC + 1024, res);
+    tgw_db_bridge::db_ob_complete(sp_mk(L_WC + 1024, p - (L_WC + 1024)));
+    // Drain any update events produced during send
+    sup_drain_events(1);
+    sup_trim_mem();
+    return 1;
+  }
+
+  // Handle send errors
+  if (res == E_RPC) {
+    let fc = sup_check_rpc_fatal(res, now);
+    if (fc > 0) {
+      let es = sup_cd_sp(L_WC + 1280, OB_E_FLOOD.off, OB_E_FLOOD.len);
+      tgw_db_bridge::db_ob_retry(es, fc);
+      return 1;
+    }
+    if (fc < 0) {
+      let cs = sup_cd_sp(L_WC + 1024, OB_C_AUTH.off, OB_C_AUTH.len);
+      let es = sup_cd_sp(L_WC + 1280, OB_E_AUTH.off, OB_E_AUTH.len);
+      tgw_db_bridge::db_ob_fail(cs, es);
+      return 1;
+    }
+  }
+  if (res == -10 || res == E_TIMEOUT) {
+    let att = ld64le(OB_ATTEMPT);
+    if (att < 5) {
+      let es = sup_cd_sp(L_WC + 1280, OB_E_SEND.off, OB_E_SEND.len);
+      tgw_db_bridge::db_ob_retry(es, att * 3);
+    } else {
+      let cs = sup_cd_sp(L_WC + 1024, OB_C_PROV.off, OB_C_PROV.len);
+      let es = sup_cd_sp(L_WC + 1280, OB_E_SEND.off, OB_E_SEND.len);
+      tgw_db_bridge::db_ob_fail(cs, es);
+    }
+    sup_sched_reconnect(now);
+    return 1;
+  }
+  // Permanent / local file / RPC rejection failure
+  let cs = sup_cd_sp(L_WC + 1024, OB_C_PROV.off, OB_C_PROV.len);
+  let es = sup_cd_sp(L_WC + 1280, OB_E_SEND.off, OB_E_SEND.len);
+  if (res == -1001) { es = sup_cd_sp(L_WC + 1280, OB_E_FPATH.off, OB_E_FPATH.len); }
+  else if (res == -1002) { es = sup_cd_sp(L_WC + 1280, OB_E_FOPEN.off, OB_E_FOPEN.len); }
+  else if (res == -1003) { es = sup_cd_sp(L_WC + 1280, OB_E_FEMPTY.off, OB_E_FEMPTY.len); }
+  else if (res == -1004) { es = sup_cd_sp(L_WC + 1280, OB_E_FBIG.off, OB_E_FBIG.len); }
+  tgw_db_bridge::db_ob_fail(cs, es);
+  return 1;
+}
+
+// ---- media download (telegram.downloadMedia) ----
+func sup_ext_for_mime(mo, ml, dst) {
+  if (eq_cd(mo, ml, MT_IMG.off, MT_IMG.len)) { return ap_cd(dst, S_EXT_JPG.off, S_EXT_JPG.len); }
+  if (eq_cd(mo, ml, S_M_PNG.off, S_M_PNG.len)) { return ap_cd(dst, S_EXT_PNG.off, S_EXT_PNG.len); }
+  if (eq_cd(mo, ml, S_M_WEBP.off, S_M_WEBP.len)) { return ap_cd(dst, S_EXT_WEBP.off, S_EXT_WEBP.len); }
+  if (eq_cd(mo, ml, MT_VID.off, MT_VID.len)) { return ap_cd(dst, S_EXT_MP4.off, S_EXT_MP4.len); }
+  if (eq_cd(mo, ml, MT_AUD.off, MT_AUD.len)) { return ap_cd(dst, S_EXT_OGG.off, S_EXT_OGG.len); }
+  if (eq_cd(mo, ml, S_M_PDF.off, S_M_PDF.len)) { return ap_cd(dst, S_EXT_PDF.off, S_EXT_PDF.len); }
+  return ap_cd(dst, S_EXT_BIN.off, S_EXT_BIN.len);
+}
+
+// Downloads attachment `att_id` -> writes final path at L_TMP1 (returns path len > 0 or < 0 on error).
+func sup_download_media(att_id) {
+  if (ld64le(SUP_PH) != 1 || ld64le(SUP_APINIT) != 1) { return -1; }
+  if (tgw_db_bridge::db_att_get(att_id) != 1) { return -2; }
+  // Already downloaded?
+  let cur_p = ld64le(OB_APATH);
+  if (cur_p != 0 && sp_len(cur_p) > 0 && tgw_db_bridge::fs_exists(sp_off(cur_p), sp_len(cur_p)) == 1) {
+    cpy(L_TMP1, sp_off(cur_p), sp_len(cur_p));
+    mem[L_TMP1 + sp_len(cur_p)] = 0;
+    return sp_len(cur_p);
+  }
+  let loc_sp = ld64le(OB_ATT_LOC);
+  let lh = sp_off(loc_sp); let lhl = sp_len(loc_sp);
+  if (lh == 0 || lhl < 48 || lhl > 560 || (lhl & 1) != 0) { return -3; }
+  let loc_len = lhl / 2;
+  let loc_buf = L_WC + 2048;
+  let i = 0;
+  while (i < loc_len) {
+    let a = hexv(mem[lh + i * 2]); let b = hexv(mem[lh + i * 2 + 1]);
+    if (a < 0 || b < 0) { return -3; }
+    mem[loc_buf + i] = (a << 4) | b;
+    i += 1;
+  }
+  // Build destination path <media_dir>/tg_att_<id><ext> at L_TMP1, temp path at L_TMP2
+  let mdl = ld64le(ST_MDLEN);
+  if (mdl <= 0 || mdl > 3600) { return -4; }
+  cpy(L_TMP1, L_MEDIA_DIR, mdl);
+  let p = ap_cd(L_TMP1 + mdl, S_DL_PFX.off, S_DL_PFX.len);
+  p = ap_i(p, att_id);
+  let mi = ld64le(OB_AMIME);
+  p = sup_ext_for_mime(sp_off(mi), sp_len(mi), p);
+  let dst_len = p - L_TMP1;
+  mem[L_TMP1 + dst_len] = 0;
+  cpy(L_TMP2, L_TMP1, dst_len);
+  let tp = ap_cd(L_TMP2 + dst_len, S_DL_TMP.off, S_DL_TMP.len);
+  let tmp_len = tp - L_TMP2;
+  mem[L_TMP2 + tmp_len] = 0;
+
+  let fd = c_open(@mem(L_TMP2, tmp_len + 1), 0x80241, 0x180);   // O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600
+  if (fd < 0) { return -5; }
+  let offset = 0;
+  let err = 0;
+  while (offset < SUP_MAX_SZ) {
+    let cr = ap_file_chunk(loc_buf, loc_len, offset, SUP_CHUNK);
+    if (cr < 0) { err = cr; break; }
+    let ob = ap_ob(0, 0, 0, 0);
+    let n = ld64le(ob);
+    if (n <= 0) { break; }
+    let done = 0;
+    while (done < n) {
+      let w = c_write_f(fd, @mem(ob + 16 + done, n - done), n - done);
+      if (w <= 0) { err = -6; break; }
+      done += w;
+    }
+    if (err < 0) { break; }
+    offset += n;
+    if (n < SUP_CHUNK) { break; }
+  }
+  c_close(fd);
+  if (err < 0 || offset <= 0) {
+    tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+    return err < 0 ? err : -6;
+  }
+  if (c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1)) != 0) {
+    tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+    return -7;
+  }
+  tgw_db_bridge::db_att_set_local(att_id, sp_mk(L_TMP1, dst_len));
+  sup_trim_mem();
+  return dst_len;
+}
+
+// ---- supervisor tick ----
+func sup_tick(now) {
+  let ph = ld64le(SUP_PH);
+  if (ph == 0) {
+    if (ld64le(SUP_WANT) == 1) { sup_boot(now); }
+    return ld64le(SUP_PH) == 1 ? 1 : 0;
+  }
+  if (ph == 2) {
+    if (now >= ld64le(SUP_NEXT)) {
+      let r = sup_connect_and_sync(now);
+      if (r < 0 && ld64le(SUP_PH) != 0) { sup_sched_reconnect(now); }
+    }
+    return 0;
+  }
+  // ph == 1: online
+  if (ld64le(SUP_RESYNC) == 1) {
+    st64le(SUP_RESYNC, 0);
+    sup_sync_dialogs(1);
+  }
+  let pr = ap_poll(1, 0, 0, 0);
+  if (pr > 0) { sup_drain_events(1); }
+  else if (pr < 0 && pr != E_TIMEOUT) {
+    let fc = sup_check_rpc_fatal(pr, now);
+    if (fc == 0) { sup_sched_reconnect(now); return 0; }
+    if (fc < 0) { return 0; }
+  }
+  if (now >= ld64le(SUP_PING)) {
+    st64le(SUP_PING, now + 30000);
+    if (cl_ping(5000, 0, 0, 0) < 0) {
+      sup_sched_reconnect(now);
+      return 0;
+    }
+  }
+  if (now >= ld64le(SUP_OBNEXT)) {
+    st64le(SUP_OBNEXT, now + 200);
+    sup_ob_step(now);
+  }
+  return 1;
+}

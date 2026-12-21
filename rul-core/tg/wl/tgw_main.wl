@@ -16,7 +16,7 @@ region sql_n "sqlitx.null" 6 u8 16 import;
 import tg_crypto::init(0);
 import tg_net::net_init(0);
 import tgw_ops::init(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::set_db_len(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::set_paths(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::handle_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::line_too_long(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::tick(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -42,22 +42,27 @@ ffi c_prctl "libc.so.6" "prctl" (i, i, i, i, i) -> i64;
 data F_DD str "--data-dir";
 data F_SS str "--secret-store";
 data F_SD str "--secrets-dir";
+data F_STDIO str "--stdio";
+data F_VER1 str "--version";
+data F_VER2 str "-V";
 data F_EQ_DD str "--data-dir=";
 data F_EQ_SS str "--secret-store=";
 data F_EQ_SD str "--secrets-dir=";
 data ENV_DD str "RUSTSALE_DATA_DIR";
-data N_LOCK str "/engine.lock";
+data N_LOCK str "/tg-worker.lock";
 data N_SESS str "/telegram-sessions";
+data N_MEDIA str "/telegram-media";
 data N_DB str "/rustsale.db";
 data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
 data N_LEGACY str "com.rustsale.crm";
 data N_LEGACY_V4 str "com.rustsale.crm.v4";
 data N_DOTDOT str "..";
+data L_VER str "rsale-tg-worker 0.1.0\n";
 data L_USAGE str "rsale-tg-worker: usage: rsale-tg-worker --data-dir <absolute path> [--secret-store <v>] [--secrets-dir <dir>]\n";
 data L_BADDIR str "rsale-tg-worker: data directory is not usable\n";
-data L_BUSY str "rsale-tg-worker: another instance already holds engine.lock\n";
-data L_IO str "rsale-tg-worker: cannot open engine.lock\n";
+data L_BUSY str "rsale-tg-worker: another instance already holds tg-worker.lock\n";
+data L_IO str "rsale-tg-worker: cannot open tg-worker.lock\n";
 data L_INT str "rsale-tg-worker: internal error\n";
 
 include "tgw_prelude.wl";
@@ -134,6 +139,13 @@ func parse_args() {
   while (i < argc) {
     let n = arg_at(i);
     if (n < 0) { die(64, L_USAGE.off, L_USAGE.len); }
+    if ((n == F_VER1.len && pfx(A_BUF, n, F_VER1.off, F_VER1.len)) || (n == F_VER2.len && pfx(A_BUF, n, F_VER2.off, F_VER2.len))) {
+      let j = 0;
+      while (j < L_VER.len) { mem[L_TMP1 + j] = cd[L_VER.off + j]; j += 1; }
+      c_write(1, @mem(L_TMP1, L_VER.len), L_VER.len);
+      c_exit(0);
+    }
+    if (n == F_STDIO.len && pfx(A_BUF, n, F_STDIO.off, F_STDIO.len)) { i += 1; continue; }
     let kind = 0; let eq = 0;
     if (n == F_DD.len && pfx(A_BUF, n, F_DD.off, F_DD.len)) { kind = 1; }
     else if (n == F_SS.len && pfx(A_BUF, n, F_SS.off, F_SS.len)) { kind = 2; }
@@ -225,7 +237,7 @@ export func main() {
   c_prctl(41, 1, 0, 0, 0);
   tg_crypto::init();
   tg_net::net_init();
-  if (ensure_mem(0x200000) < 0) { die(70, L_INT.off, L_INT.len); }
+  if (ensure_mem(0x220000) < 0) { die(70, L_INT.off, L_INT.len); }
   let dd = parse_args();
   if (find_lit(L_DATA_DIR, dd, N_DOTDOT.off, N_DOTDOT.len) >= 0 && has_dotdot(L_DATA_DIR, dd)) { die(78, L_BADDIR.off, L_BADDIR.len); }
   let lg = find_lit(L_DATA_DIR, dd, N_LEGACY.off, N_LEGACY.len);
@@ -247,11 +259,13 @@ export func main() {
   c_chmod(@mem(L_DATA_DIR, dd + 1), 0x1C0);
   ensure_dir(dd, N_LOGS.off, N_LOGS.len);
   ensure_dir(dd, N_SESS.off, N_SESS.len);
+  ensure_dir(dd, N_MEDIA.off, N_MEDIA.len);
   ensure_dir(dd, N_SPOOL.off, N_SPOOL.len);
-  join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
+  let sd_len = join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
+  let md_len = join(L_MEDIA_DIR, dd, N_MEDIA.off, N_MEDIA.len);
   mem[L_DATA_DIR + dd] = 0;
   tgw_ops::init();
-  tgw_ops::set_db_len(join(L_DB_PATH, dd, N_DB.off, N_DB.len));
+  tgw_ops::set_paths(sd_len, md_len, join(L_DB_PATH, dd, N_DB.off, N_DB.len));
 
   let fill = 0; let over = 0; let active = 0;
   while (1) {
