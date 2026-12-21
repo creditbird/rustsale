@@ -175,30 +175,63 @@ describe("telegram.migrateDb", () => {
     db.close();
   }, 30000);
 
-  const realDb = process.env.RSALE_REAL_DB || path.join(os.homedir(), ".local/share/rsale/rustsale.db");
-  test.skipIf(!fs.existsSync(realDb))("read-only copy of the real DB: integrity ok, row counts equal, telegram row insertable", async () => {
-    const dir = newDir();
-    const cp = spawnSync("sqlite3", ["-readonly", realDb, `.backup '${path.join(dir, "rustsale.db")}'`], { encoding: "utf8", timeout: 120000 });
-    expect(cp.status, cp.stderr).toBe(0);
-    const db = new Database(path.join(dir, "rustsale.db"));
-    const before = schemaSql(db); const c0 = counts(db);
-    expect((db.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");
-    let status = "";
-    await worker(dir, async (call) => {
-      const r = await call("telegram.migrateDb");
-      expect(r.err, JSON.stringify(r)).toBeUndefined(); status = r.ok.status;
-      expect((await call("telegram.migrateDb")).ok).toEqual({ status: "already" });
-    });
-    const after = schemaSql(db);
-    if (status === "migrated") {
-      expect(bakFiles(dir).length).toBe(1); expect(mode(path.join(dir, bakFiles(dir)[0]))).toBe(0o600);
-      for (const t of TABLES) if (before[t]) { expect(after[t].replace(", 'telegram'", "")).toBe(before[t]); expect(after[t]).toContain("'telegram'"); }
+  test("N5: telegram.migrateDb accepts empty args object with whitespace and rejects non-empty args", async () => {
+    const dir = newDir(); const db = legacyDb(dir);
+    const proc = Bun.spawn([BIN, "--data-dir", dir], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", RUSTSALE_TG_API_ID: "4242", RUSTSALE_TG_API_HASH: "0123456789abcdef0123456789abcdef" } });
+    const rd = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+    let buf = "";
+    const sendRaw = async (line: string, id: number) => {
+      (proc.stdin as any).write(line + "\n"); (proc.stdin as any).flush();
+      for (;;) {
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); const m = JSON.parse(l); if (m.id === id) return m; }
+        const r = await Promise.race([rd.read(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error("worker timeout")), 15000))]);
+        if (r.done) throw new Error("worker exited");
+        buf += Buffer.from(r.value).toString("utf8");
+      }
+    };
+    try {
+      const rWs = await sendRaw('{"id":1,"op":"telegram.migrateDb","args":{  \t }}', 1);
+      expect(rWs.err, JSON.stringify(rWs)).toBeUndefined();
+      expect(rWs.ok).toEqual({ status: "migrated" });
+      const rWs2 = await sendRaw('{"id":2,"op":"telegram.migrateDb","args":{ }}', 2);
+      expect(rWs2.ok).toEqual({ status: "already" });
+      const rBad = await sendRaw('{"id":3,"op":"telegram.migrateDb","args":{"extra":1}}', 3);
+      expect(rBad.err?.code).toBe(-100);
+    } finally {
+      try { (proc.stdin as any).end(); } catch {}
+      await Promise.race([proc.exited, new Promise((r) => setTimeout(r, 3000))]);
+      proc.kill();
+      db.close();
     }
-    expect(counts(db)).toEqual(c0);
-    expect((db.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");
-    expect((db.query("PRAGMA quick_check").get() as any).quick_check).toBe("ok");
-    db.exec("INSERT INTO channel_accounts (channel, provider_account_key, created_at, updated_at) VALUES ('telegram','mig-test','x','x')");
-    expect((db.query("SELECT COUNT(*) c FROM channel_accounts WHERE channel='telegram'").get() as any).c).toBe(1);
-    db.close();
-  }, 120000);
+  }, 30000);
+
+  const realDb = process.env.RSALE_REAL_DB || path.join(os.homedir(), ".local/share/rsale/rustsale.db");
+  if (fs.existsSync(realDb)) {
+    test("read-only copy of the real DB: integrity ok, row counts equal, telegram row insertable", async () => {
+      const dir = newDir();
+      const cp = spawnSync("sqlite3", ["-readonly", realDb, `.backup '${path.join(dir, "rustsale.db")}'`], { encoding: "utf8", timeout: 120000 });
+      expect(cp.status, cp.stderr).toBe(0);
+      const db = new Database(path.join(dir, "rustsale.db"));
+      const before = schemaSql(db); const c0 = counts(db);
+      expect((db.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");
+      let status = "";
+      await worker(dir, async (call) => {
+        const r = await call("telegram.migrateDb");
+        expect(r.err, JSON.stringify(r)).toBeUndefined(); status = r.ok.status;
+        expect((await call("telegram.migrateDb")).ok).toEqual({ status: "already" });
+      });
+      const after = schemaSql(db);
+      if (status === "migrated") {
+        expect(bakFiles(dir).length).toBe(1); expect(mode(path.join(dir, bakFiles(dir)[0]))).toBe(0o600);
+        for (const t of TABLES) if (before[t]) { expect(after[t].replace(", 'telegram'", "")).toBe(before[t]); expect(after[t]).toContain("'telegram'"); }
+      }
+      expect(counts(db)).toEqual(c0);
+      expect((db.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");
+      expect((db.query("PRAGMA quick_check").get() as any).quick_check).toBe("ok");
+      db.exec("INSERT INTO channel_accounts (channel, provider_account_key, created_at, updated_at) VALUES ('telegram','mig-test','x','x')");
+      expect((db.query("SELECT COUNT(*) c FROM channel_accounts WHERE channel='telegram'").get() as any).c).toBe(1);
+      db.close();
+    }, 120000);
+  }
 });

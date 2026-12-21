@@ -68,7 +68,7 @@ RUN set -eu; \
     fi; \
     chmod 0750 /home/rustsale; \
     install -d -m 0755 /opt/rsale; \
-    install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool /data/thumbs /data/telegram-sessions /data/telegram-media
+    install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool /data/attachments-spool /data/thumbs /data/telegram-sessions
 
 # Copy the 14 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
 COPY --chmod=0755 \
@@ -203,8 +203,8 @@ for arg in "$@"; do
 done
 
 # Enforce strict 0700 permissions on DATA_DIR and 0600 on sensitive state files when writable.
-mkdir -p "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions" "$DATA_DIR/telegram-media"
-chmod 0700 "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions" "$DATA_DIR/telegram-media" 2>/dev/null || true
+mkdir -p "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/attachments-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions"
+chmod 0700 "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/attachments-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions" 2>/dev/null || true
 for f in "$DATA_DIR/rustsale.db" "$DATA_DIR/local-api-clients.json" "$DATA_DIR/audit.jsonl"; do
   if [[ -f "$f" ]]; then
     chmod 0600 "$f" 2>/dev/null || true

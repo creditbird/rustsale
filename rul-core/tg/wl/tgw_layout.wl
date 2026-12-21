@@ -8,7 +8,7 @@ const L_TMP1     = 0x00103000;   // 4096 B: path scratch
 const L_TMP2     = 0x00104000;   // 4096 B: path scratch
 const L_ENV      = 0x00105000;   // 8192 B: env var + json member scratch
 const L_POLL     = 0x00107000;   // 64 B pollfd array
-const L_MEDIA_DIR = 0x00107100;  // 3840 B: <data>/telegram-media
+const L_MEDIA_DIR = 0x00107100;  // 3840 B: <data>/attachments-spool (shared with Zalo/WA/Messenger & media-worker)
 const L_ST       = 0x00108000;   // 2 KiB: worker state words
 const L_LG       = 0x00108800;   // 2 KiB: login attempt state
 const L_CFG      = 0x00109000;   // 4 KiB: api_id / api_hash / device / edge override
@@ -40,7 +40,7 @@ const WS_API     = 0x00B10000;   // tg_api workspace (size 0x540000 -> 0x0105000
 const ST_DBLEN   = 0x00108108;   // length of the path at L_DB_PATH (0 = none)
 const ST_SQLINIT = 0x00108110;   // 1 once sqlitx::init ran
 const ST_DBOPEN  = 0x00108118;   // 1 while rustsale.db is open in tgw_db_bridge
-const ST_MDLEN   = 0x00108120;   // length of <data>/telegram-media
+const ST_MDLEN   = 0x00108120;   // length of <data>/attachments-spool
 const ST_SDLEN   = 0x00108128;   // length of <data>/telegram-sessions
 
 // ---- supervisor slots (L_SUP) ----

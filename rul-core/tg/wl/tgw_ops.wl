@@ -93,6 +93,8 @@ ffi c_read "libc.so.6" "read" (i, mut, i) -> i64;
 ffi c_lseek "libc.so.6" "lseek" (i, i, i) -> i64;
 ffi c_write_f "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_rename "libc.so.6" "rename" (ro, ro) -> i32;
+ffi c_realpath "libc.so.6" "realpath" (nul, mut) -> i64;
+ffi c_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi c_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
 
 data R_ID0 str "{\"id\":";
@@ -315,6 +317,26 @@ const E_RPC = -20;
 const E_TIMEOUT = -11;
 
 func now_ms() { return sys_clock(1) / 1000000; }
+func i32s(v) {
+  let x = v & 0xFFFFFFFF;
+  if (x >= 0x80000000) { return x - 0x100000000; }
+  return x;
+}
+// Strict basename check for session filenames from DB: [A-Za-z0-9._-]+.tgs, no leading '.', no '..', no '/', '\', NUL.
+func sess_fname_ok(o, n) {
+  if (n < 5 || n > 200) { return 0; }
+  if (mem[o] == 46) { return 0; }
+  if (mem[o + n - 4] != 46 || mem[o + n - 3] != 116 || mem[o + n - 2] != 103 || mem[o + n - 1] != 115) { return 0; }
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45;
+    if (!ok) { return 0; }
+    if (c == 46 && i + 1 < n && mem[o + i + 1] == 46) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
 
 // ======================= replies / events =======================
 func rp_begin(io_, il) {
@@ -1130,6 +1152,7 @@ func op_disconnect(id_o, id_l, ops, asp) {
   let fnlen = tgw_db_bridge::db_disconnect_account(acc);
   if (fnlen < 0) { return reply_domain(id_o, id_l, T_DISC_FAIL.off, T_DISC_FAIL.len); }
   if (fnlen > 0) {
+    if (!sess_fname_ok(L_TMP1, fnlen)) { return reply_domain(id_o, id_l, T_DISC_FAIL.off, T_DISC_FAIL.len); }
     let sd = ld64le(ST_SDLEN);
     if (sd > 0 && sd + 1 + fnlen < 3900) {
       cpy(L_SPATH, L_SESS_DIR, sd);
@@ -1177,7 +1200,14 @@ func op_download_media(id_o, id_l, ops, asp) {
   if (ld64le(SUP_PH) == 0) { sup_boot(now_ms()); }
   if (ld64le(SUP_PH) != 1) { return reply_domain(id_o, id_l, T_NOT_CONN.off, T_NOT_CONN.len); }
   let plen = sup_download_media(att_id);
-  if (plen <= 0) { return reply_domain(id_o, id_l, T_DL_FAIL.off, T_DL_FAIL.len); }
+  if (plen <= 0) {
+    if (plen < 0) {
+      let now = now_ms();
+      let fc = sup_check_rpc_fatal(plen, now);
+      if (fc == 0 && (plen == -10 || plen == E_TIMEOUT)) { sup_sched_reconnect(now); }
+    }
+    return reply_domain(id_o, id_l, T_DL_FAIL.off, T_DL_FAIL.len);
+  }
   let p = ap_cd(rp_begin(id_o, id_l), R_OK_DL1.off, R_OK_DL1.len);
   p = ap_i(p, att_id);
   p = ap_cd(p, R_OK_DL2.off, R_OK_DL2.len);
@@ -1204,7 +1234,10 @@ func op_status(id_o, id_l) {
 func op_migrate_db(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  if (al > 2) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  if (al > 0) {
+    if (al < 2 || mem[ao] != 123 || mem[ao + al - 1] != 125) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+    if (js_ws(ao + 1, ao + al - 1) != ao + al - 1) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  }
   let dn = ld64le(ST_DBLEN);
   if (dn <= 0 || tgw_db_bridge::fs_exists(L_DB_PATH, dn) != 1) { return reply_lit(id_o, id_l, R_OK_NODB.off, R_OK_NODB.len); }
   tgw_db_bridge::db_close();

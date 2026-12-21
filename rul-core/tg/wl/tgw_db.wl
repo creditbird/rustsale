@@ -196,6 +196,21 @@ export func db_login_upsert(uid, phone_sp, name_sp, sess_sp) {
   return aid;
 }
 
+func sess_fname_ok_mem(o, n) {
+  if (n < 5 || n > 200) { return 0; }
+  if (mem[o] == 46) { return 0; }
+  if (mem[o + n - 4] != 46 || mem[o + n - 3] != 116 || mem[o + n - 2] != 103 || mem[o + n - 1] != 115) { return 0; }
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45;
+    if (!ok) { return 0; }
+    if (c == 46 && i + 1 < n && mem[o + i + 1] == 46) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
 // Picks the newest enabled connected/synced Telegram account -> fills SUP_ACC, SUP_UID, SUP_FN, SUP_FNLEN. 1 found / 0 none / <0 err.
 export func db_pick_account() {
   if (db_open() < 0) { return 0; }
@@ -205,13 +220,18 @@ export func db_pick_account() {
     let aid = sqlitx::column_int64(1, 0);
     let uid = sqlitx::column_int64(1, 1);
     let fl = sqlitx::column_text(1, 2);
-    if (aid > 0 && fl > 0 && fl <= 240) {
-      st64le(SUP_ACC, aid);
-      st64le(SUP_UID, uid);
+    if (aid > 0 && fl > 0 && fl <= 200) {
       cpy_sqlb(SUP_FN, fl);
       mem[SUP_FN + fl] = 0;
-      st64le(SUP_FNLEN, fl);
-      found = 1;
+      if (sess_fname_ok_mem(SUP_FN, fl)) {
+        st64le(SUP_ACC, aid);
+        st64le(SUP_UID, uid);
+        st64le(SUP_FNLEN, fl);
+        found = 1;
+      } else {
+        zero(SUP_FN, fl);
+        st64le(SUP_FNLEN, 0);
+      }
     } else if (fl > 0) { sqlb_wipe(fl); }
   }
   sqlitx::finalize(1);
@@ -244,21 +264,30 @@ export func db_set_acct_status(acc, status_kind, err_sp) {
 }
 
 // Disconnects `acc`: reads telegram_session filename into L_TMP1 (returns len >= 0, or <0 on error), clears checkpoint, sets disconnected.
+// Rejects any unsafe cursor (path traversal, slashes, NUL, non-.tgs) before modifying the DB or returning a filename.
 export func db_disconnect_account(acc) {
   if (db_open() < 0) { return TGDB_ERR_SQL; }
   let sc = L_SQL_TMP + 256;
   let scl = ap_cd(sc, S_CP_SESS.off, S_CP_SESS.len) - sc;
   let fnlen = 0;
+  let bad_cursor = 0;
   if (prep_cd(Q_SEL_CP.off, Q_SEL_CP.len, 1) >= 0) {
     sqlitx::bind_int64(1, 1, acc);
     bind_span(1, 2, sc, scl);
     if (sqlitx::step(1) == SQLITE_ROW) {
       let n = sqlitx::column_text(1, 0);
-      if (n > 0 && n <= 240) { cpy_sqlb(L_TMP1, n); mem[L_TMP1 + n] = 0; fnlen = n; }
-      else if (n > 0) { sqlb_wipe(n); }
+      if (n > 0 && n <= 200) {
+        cpy_sqlb(L_TMP1, n); mem[L_TMP1 + n] = 0;
+        if (sess_fname_ok_mem(L_TMP1, n)) { fnlen = n; }
+        else { zero(L_TMP1, n); bad_cursor = 1; }
+      } else if (n > 0) {
+        sqlb_wipe(n);
+        bad_cursor = 1;
+      }
     }
     sqlitx::finalize(1);
   }
+  if (bad_cursor != 0) { return -2; }
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return TGDB_ERR_SQL; }
   let r = prep_cd(Q_SET_DISC.off, Q_SET_DISC.len, 1);
   if (r >= 0) { r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : TGDB_ERR_SQL; }

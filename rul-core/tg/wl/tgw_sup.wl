@@ -55,6 +55,9 @@ const SUP_BO_MIN = 1000;
 const SUP_BO_MAX = 60000;
 const SUP_CHUNK  = 65536;       // 64 KiB: divides 524288 & 1048576, multiple of 4096 & 1024
 const SUP_MAX_SZ = 104857600;   // 100 MiB
+const SUP_ERR_CFG   = -2001;
+const SUP_ERR_SESS  = -2002;
+const SUP_ERR_FATAL = -2003;
 
 // ---- helpers ----
 func sup_in_reset() {
@@ -350,6 +353,7 @@ func sup_sess_path() {
   let sd = ld64le(ST_SDLEN);
   let fl = ld64le(SUP_FNLEN);
   if (sd <= 0 || fl <= 0 || sd + 1 + fl > 4000) { return 0; }
+  if (!sess_fname_ok(SUP_FN, fl)) { return 0; }
   cpy(L_SPATH, L_SESS_DIR, sd);
   mem[L_SPATH + sd] = 47;
   cpy(L_SPATH + sd + 1, SUP_FN, fl);
@@ -454,10 +458,10 @@ func sup_trim_mem() {
 }
 
 func sup_connect_and_sync(now) {
-  if (cfg_load() < 0) { return -1; }
-  if (edge_load() < 0) { return -1; }
+  if (cfg_load() < 0) { return SUP_ERR_CFG; }
+  if (edge_load() < 0) { return SUP_ERR_CFG; }
   let sp_len_n = sup_sess_path();
-  if (sp_len_n <= 0 || tgw_db_bridge::fs_exists(L_SPATH, sp_len_n) != 1) { return -2; }
+  if (sp_len_n <= 0 || tgw_db_bridge::fs_exists(L_SPATH, sp_len_n) != 1) { return SUP_ERR_SESS; }
   let r = cl_init(WS, 0, 0, 0);
   if (r < 0) { return r; }
   cfg_apply();
@@ -478,23 +482,25 @@ func sup_connect_and_sync(now) {
   r = ap_init(WS_API, 0, 0, 0);
   if (r < 0) { sup_close_conn(); return r; }
   st64le(SUP_APINIT, 1);
-  st64le(SUP_PH, 1);
-  st64le(SUP_BO, SUP_BO_MIN);
-  st64le(SUP_PING, now + 30000);
-  st64le(SUP_OBNEXT, now + 100);
   tgw_db_bridge::db_ob_recover();
   let sr = sup_sync_dialogs(0);
   if (sr < 0) {
-    let fc = sup_check_rpc_fatal(sr, now);
-    if (fc < 0) { return -3; }
-    if (sr == -10 || sr == E_TIMEOUT) { return sr; }
+    let fc = sup_check_rpc_fatal(sr, now_ms());
+    if (fc < 0) { return SUP_ERR_FATAL; }
+    if (fc == 0 && sr != E_RPC) { sup_close_conn(); return sr; }
   }
   let cr = sup_catch_up(1);
   if (cr < 0) {
-    let fc2 = sup_check_rpc_fatal(cr, now);
-    if (fc2 < 0) { return -3; }
-    if (cr == -10 || cr == E_TIMEOUT) { return cr; }
+    let fc2 = sup_check_rpc_fatal(cr, now_ms());
+    if (fc2 < 0) { return SUP_ERR_FATAL; }
+    if (fc2 == 0 && cr != E_RPC) { sup_close_conn(); return cr; }
   }
+  // Reset backoff and enter online phase ONLY after initial sync/catch-up succeeds.
+  let ok_now = now_ms();
+  st64le(SUP_PH, 1);
+  st64le(SUP_BO, SUP_BO_MIN);
+  st64le(SUP_PING, ok_now + 30000);
+  st64le(SUP_OBNEXT, ok_now + 100);
   sup_trim_mem();
   return 0;
 }
@@ -504,11 +510,10 @@ func sup_boot(now) {
   let dn = ld64le(ST_DBLEN);
   if (dn <= 0 || tgw_db_bridge::fs_exists(L_DB_PATH, dn) != 1) { return 0; }
   if (tgw_db_bridge::db_pick_account() != 1) { return 0; }
+  st64le(SUP_BO, SUP_BO_MIN);
   let r = sup_connect_and_sync(now);
-  if (r < 0 && ld64le(SUP_ACC) > 0 && ld64le(SUP_PH) != 0) {
-    sup_sched_reconnect(now);
-  } else if (r == -10 || r == E_TIMEOUT) {
-    sup_sched_reconnect(now);
+  if (r < 0 && r != SUP_ERR_CFG && r != SUP_ERR_SESS && r != SUP_ERR_FATAL && ld64le(SUP_ACC) > 0) {
+    sup_sched_reconnect(now_ms());
   }
   return 0;
 }
@@ -557,17 +562,62 @@ func sup_media_kind(atype_sp) {
   return 2;   // file / document
 }
 
+// realpath(mem[src..src+n)) -> mem[dst..). Resolved length, or -1. (glibc realpath writes <= 4096 B into aux.)
+func sup_realpath(src, n, dst) {
+  if (n <= 0 || n > 3900) { return -1; }
+  mem[src + n] = 0;
+  zaux(0, 4096);
+  let rp = c_realpath(@mem(src, n + 1), @aux(0, 4096));
+  if (rp == 0) { zaux(0, 4096); return -1; }
+  let k = 0;
+  while (k < 4095 && aux[k] != 0) { k += 1; }
+  if (k <= 0 || k >= 4095) { zaux(0, 4096); return -1; }
+  aux2mem(dst, 0, k);
+  mem[dst + k] = 0;
+  zaux(0, 4096);
+  return k;
+}
+
+// Containment check (mirrors wa_outbox.wl ob_spool_check): absolute, no NUL / ".." segment, and realpath strictly inside
+// realpath(<dataDir>/attachments-spool). Writes canonical path to rpt_dst; returns resolved length or -1.
+func sup_spool_check(po, pl, rpt_dst) {
+  if (po == 0 || pl <= 1 || pl > 3800 || mem[po] != 47) { return -1; }
+  let i = 0;
+  while (i < pl) {
+    if (mem[po + i] == 0) { return -1; }
+    i += 1;
+  }
+  if (sup_path_has_dotdot(po, pl)) { return -1; }
+  let mdl = ld64le(ST_MDLEN);
+  if (mdl <= 1 || mdl > 3800) { return -1; }
+  let rps = L_WC + 32768;
+  let sl = sup_realpath(L_MEDIA_DIR, mdl, rps);
+  if (sl <= 1) { return -1; }
+  cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+  let tl = sup_realpath(L_TMP1, pl, rpt_dst);
+  if (tl <= sl + 1) { return -1; }
+  if (mem[rpt_dst + sl] != 47) { return -1; }
+  if (!ceq(rpt_dst, rps, sl)) { return -1; }
+  return tl;
+}
+
 func sup_send_media_job(did, rto) {
   let path_sp = ld64le(OB_APATH);
   let po = sp_off(path_sp); let pl = sp_len(path_sp);
-  if (po == 0 || pl <= 1 || pl > 3800 || mem[po] != 47 || sup_path_has_dotdot(po, pl)) {
-    return -1001;
-  }
-  cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
-  let fd = c_open(@mem(L_TMP1, pl + 1), 0x80000, 0);   // O_RDONLY | O_CLOEXEC
+  let rpt = L_WC + 36864;
+  let tl = sup_spool_check(po, pl, rpt);
+  if (tl < 0) { return -1001; }
+  // O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK (rejects symlink race & avoids blocking on FIFO)
+  let fd = i32s(c_open(@mem(rpt, tl + 1), 0xA0800, 0));
   if (fd < 0) { return -1002; }
-  let fsize = c_lseek(fd, 0, 2);
-  c_lseek(fd, 0, 0);
+  zaux(0, 160);
+  if (i32s(c_fstat(fd, @aux(0, 160))) != 0) { zaux(0, 160); c_close(fd); return -1002; }
+  let stbuf = L_WC + 40960;
+  aux2mem(stbuf, 0, 160);
+  zaux(0, 160);
+  let mode = ld32le(stbuf + 24);
+  if ((mode & 0xF000) != 0x8000) { c_close(fd); return -1001; }
+  let fsize = ld64le(stbuf + 48);
   if (fsize <= 0) { c_close(fd); return -1003; }
   if (fsize > SUP_MAX_SZ) { c_close(fd); return -1004; }
 
@@ -591,7 +641,7 @@ func sup_send_media_job(did, rto) {
       if (nr <= 0) { break; }
       got += nr;
     }
-    if (got <= 0) { ur = -1002; break; }
+    if (got != want) { ur = -1002; break; }
     ur = ap_up_part(fid, part_no, total_big, sp_mk(L_FBUF, got));
     if (ur < 0) { break; }
     part_no += 1;
@@ -714,8 +764,8 @@ func sup_ext_for_mime(mo, ml, dst) {
 
 // Downloads attachment `att_id` -> writes final path at L_TMP1 (returns path len > 0 or < 0 on error).
 func sup_download_media(att_id) {
-  if (ld64le(SUP_PH) != 1 || ld64le(SUP_APINIT) != 1) { return -1; }
-  if (tgw_db_bridge::db_att_get(att_id) != 1) { return -2; }
+  if (ld64le(SUP_PH) != 1 || ld64le(SUP_APINIT) != 1) { return -1011; }
+  if (tgw_db_bridge::db_att_get(att_id) != 1) { return -1012; }
   // Already downloaded?
   let cur_p = ld64le(OB_APATH);
   if (cur_p != 0 && sp_len(cur_p) > 0 && tgw_db_bridge::fs_exists(sp_off(cur_p), sp_len(cur_p)) == 1) {
@@ -725,19 +775,19 @@ func sup_download_media(att_id) {
   }
   let loc_sp = ld64le(OB_ATT_LOC);
   let lh = sp_off(loc_sp); let lhl = sp_len(loc_sp);
-  if (lh == 0 || lhl < 48 || lhl > 560 || (lhl & 1) != 0) { return -3; }
+  if (lh == 0 || lhl < 48 || lhl > 560 || (lhl & 1) != 0) { return -1013; }
   let loc_len = lhl / 2;
   let loc_buf = L_WC + 2048;
   let i = 0;
   while (i < loc_len) {
     let a = hexv(mem[lh + i * 2]); let b = hexv(mem[lh + i * 2 + 1]);
-    if (a < 0 || b < 0) { return -3; }
+    if (a < 0 || b < 0) { return -1013; }
     mem[loc_buf + i] = (a << 4) | b;
     i += 1;
   }
-  // Build destination path <media_dir>/tg_att_<id><ext> at L_TMP1, temp path at L_TMP2
+  // Build destination path <dataDir>/attachments-spool/tg_att_<id><ext> at L_TMP1, temp path at L_TMP2
   let mdl = ld64le(ST_MDLEN);
-  if (mdl <= 0 || mdl > 3600) { return -4; }
+  if (mdl <= 0 || mdl > 3600) { return -1014; }
   cpy(L_TMP1, L_MEDIA_DIR, mdl);
   let p = ap_cd(L_TMP1 + mdl, S_DL_PFX.off, S_DL_PFX.len);
   p = ap_i(p, att_id);
@@ -750,34 +800,42 @@ func sup_download_media(att_id) {
   let tmp_len = tp - L_TMP2;
   mem[L_TMP2 + tmp_len] = 0;
 
-  let fd = c_open(@mem(L_TMP2, tmp_len + 1), 0x80241, 0x180);   // O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600
-  if (fd < 0) { return -5; }
+  let fd = i32s(c_open(@mem(L_TMP2, tmp_len + 1), 0x80241, 0x180));   // O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600
+  if (fd < 0) { return -1015; }
   let offset = 0;
   let err = 0;
+  let hit_eof = 0;
   while (offset < SUP_MAX_SZ) {
     let cr = ap_file_chunk(loc_buf, loc_len, offset, SUP_CHUNK);
     if (cr < 0) { err = cr; break; }
     let ob = ap_ob(0, 0, 0, 0);
     let n = ld64le(ob);
-    if (n <= 0) { break; }
+    if (n <= 0) { hit_eof = 1; break; }
+    if (n > SUP_MAX_SZ - offset) { err = -1004; break; }
     let done = 0;
     while (done < n) {
       let w = c_write_f(fd, @mem(ob + 16 + done, n - done), n - done);
-      if (w <= 0) { err = -6; break; }
+      if (w <= 0) { err = -1016; break; }
       done += w;
     }
     if (err < 0) { break; }
     offset += n;
-    if (n < SUP_CHUNK) { break; }
+    if (n < SUP_CHUNK) { hit_eof = 1; break; }
+  }
+  if (err == 0 && hit_eof == 0) {
+    // Reached exact 100 MiB boundary without short chunk: probe 4 KiB more to fail closed if oversized.
+    let cr2 = ap_file_chunk(loc_buf, loc_len, offset, 4096);
+    if (cr2 < 0) { err = cr2; }
+    else if (ld64le(ap_ob(0, 0, 0, 0)) > 0) { err = -1004; }
   }
   c_close(fd);
   if (err < 0 || offset <= 0) {
     tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
-    return err < 0 ? err : -6;
+    return err < 0 ? err : -1016;
   }
-  if (c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1)) != 0) {
+  if (i32s(c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1))) != 0) {
     tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
-    return -7;
+    return -1017;
   }
   tgw_db_bridge::db_att_set_local(att_id, sp_mk(L_TMP1, dst_len));
   sup_trim_mem();
@@ -794,7 +852,9 @@ func sup_tick(now) {
   if (ph == 2) {
     if (now >= ld64le(SUP_NEXT)) {
       let r = sup_connect_and_sync(now);
-      if (r < 0 && ld64le(SUP_PH) != 0) { sup_sched_reconnect(now); }
+      if (r < 0 && r != SUP_ERR_CFG && r != SUP_ERR_SESS && r != SUP_ERR_FATAL && ld64le(SUP_ACC) > 0 && ld64le(SUP_PH) != 0) {
+        sup_sched_reconnect(now_ms());
+      }
     }
     return 0;
   }
