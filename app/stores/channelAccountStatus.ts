@@ -13,6 +13,10 @@ export function shouldShowRuntimeBadge(authOrTokenStatus: string): boolean {
 
 const VIETNAMESE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/iu;
 
+/** End-user Vietnamese message when a dev/unbaked build lacks baked Telegram API credentials. */
+export const TELEGRAM_NOT_CONFIGURED_VI =
+  "Ứng dụng chưa có cấu hình kết nối Telegram. Vui lòng cập nhật bản RSale chính thức mới nhất hoặc liên hệ hỗ trợ.";
+
 /** Known English strings (the engine, the Zalo worker, Meta and WhatsApp) and the sentence for each. The first match wins, so specific ones come first. */
 const ERROR_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ["page disconnected by user; remote schedule retained on meta", "Trang đã được ngắt kết nối (lịch đăng trên Meta vẫn được giữ nguyên)."],
@@ -60,7 +64,13 @@ const ERROR_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ["session_revoked", "Phiên Telegram đã bị thu hồi. Hãy đăng nhập lại."],
   ["auth_key_duplicated", "Phiên Telegram này đang được dùng ở nơi khác. RSale đã dừng kết nối và không xóa phiên."],
   ["phone_number_banned", "Số điện thoại này bị Telegram chặn."],
-  ["api_id_invalid", "Cấu hình api_id/api_hash của Telegram không hợp lệ. Liên hệ quản trị viên RSale."],
+  ["telegram_not_configured", TELEGRAM_NOT_CONFIGURED_VI],
+  ["telegram_api_invalid", TELEGRAM_NOT_CONFIGURED_VI],
+  ["api_id_invalid", TELEGRAM_NOT_CONFIGURED_VI],
+  ["api_id/api_hash", TELEGRAM_NOT_CONFIGURED_VI],
+  ["telegram-api.json", TELEGRAM_NOT_CONFIGURED_VI],
+  ["my.telegram.org", TELEGRAM_NOT_CONFIGURED_VI],
+  ["rustsale_tg_api_", TELEGRAM_NOT_CONFIGURED_VI],
 ];
 
 const GENERIC = "Kênh báo lỗi. Thử lại sau ít phút; nếu vẫn lỗi, hãy kết nối lại tài khoản.";

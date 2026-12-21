@@ -10,7 +10,8 @@
  *     - Phone -> OTP -> wrong OTP (retry) -> 2FA -> wrong password (fatal:false) -> retry -> success
  *     - FloodWait countdown disables submit and re-enables when countdown reaches 0
  *     - Cancel (`Huỷ`) calls `cancelTelegramLogin` and clears unsent 2FA password
- *     - Missing `api_id`/`api_hash` (`reason: "api_config"`) shows guide + API format validation (0 secret leak)
+ *     - Missing/invalid baked Telegram config (`telegram_not_configured` / `telegram_api_invalid` / `api_config`)
+ *       shows a friendly Vietnamese end-user notice with zero API config button/modal/`my.telegram.org` guide
  *     - Missing `rsale-tg-worker` binary shows clear Vietnamese error immediately
  *  4. Inbox & Conversation Telegram integration:
  *     - Hidden cleanly when 0 Telegram accounts & 0 Telegram conversations
@@ -40,9 +41,11 @@ import {
   type MediaDeps,
 } from "./stores/mediaSpool";
 import {
+  TELEGRAM_NOT_CONFIGURED_VI,
   formatTelegramCountdown,
   makeTelegramAttemptId,
-  validateTelegramApiConfig,
+  parseTelegramLoginErrorEvent,
+  safeTelegramErrorMessage,
   validateTelegramCode,
   validateTelegramPassword,
   validateTelegramPhone,
@@ -167,7 +170,7 @@ async function openTelegramTab(
 // 1. Pure validators & locator
 // ---------------------------------------------------------------------------
 
-test("RS #499 pure validators: phone, code, 2FA password, api_id/api_hash (zero secret echo), countdown", () => {
+test("RS #499 pure validators: phone, code, 2FA password (zero secret echo), countdown & baked-config error localization", () => {
   expect(validateTelegramPhone("+84 901-234 (567)")).toEqual({ ok: true, normalized: "+84901234567" });
   expect(validateTelegramPhone("84901234567")).toEqual({ ok: true, normalized: "+84901234567" });
   expect(validateTelegramPhone("abc").ok).toBe(false);
@@ -185,15 +188,33 @@ test("RS #499 pure validators: phone, code, 2FA password, api_id/api_hash (zero 
   expect(longRes.ok).toBe(false);
   if (!longRes.ok) expect(longRes.error.includes("xxx")).toBe(false);
 
-  const secretHash = "0123456789abcdef0123456789abcdef";
-  const goodApi = validateTelegramApiConfig("4242", secretHash);
-  expect(goodApi).toEqual({ ok: true, apiId: 4242 });
-  expect(JSON.stringify(goodApi).includes(secretHash)).toBe(false);
-
-  const badHash = "zzzz-not-hex-secret-token";
-  const badApi = validateTelegramApiConfig("4242", badHash);
-  expect(badApi.ok).toBe(false);
-  if (!badApi.ok) expect(badApi.error.includes(badHash)).toBe(false);
+  // Baked-config errors must always normalize to friendly Vietnamese end-user copy (never my.telegram.org / api_id / JSON guide).
+  for (const reason of ["telegram_not_configured", "telegram_api_invalid", "api_config", "api_id_invalid"]) {
+    const ev = parseTelegramLoginErrorEvent({
+      attemptId: "att-1",
+      reason,
+      error: "Chưa cấu hình Telegram (api_id/api_hash). Xem my.telegram.org / telegram-api.json",
+      fatal: false,
+    });
+    expect(ev).toEqual({
+      attemptId: "att-1",
+      reason,
+      error: TELEGRAM_NOT_CONFIGURED_VI,
+      fatal: true,
+    });
+  }
+  expect(safeTelegramErrorMessage("telegram_not_configured", "fallback")).toBe(TELEGRAM_NOT_CONFIGURED_VI);
+  expect(safeTelegramErrorMessage("telegram_api_invalid", "fallback")).toBe(TELEGRAM_NOT_CONFIGURED_VI);
+  expect(
+    safeTelegramErrorMessage(
+      Object.assign(new Error("missing baked creds"), { code: "telegram_not_configured" }),
+      "fallback",
+    ),
+  ).toBe(TELEGRAM_NOT_CONFIGURED_VI);
+  expect(TELEGRAM_NOT_CONFIGURED_VI.includes("my.telegram.org")).toBe(false);
+  expect(TELEGRAM_NOT_CONFIGURED_VI.includes("telegram-api.json")).toBe(false);
+  expect(TELEGRAM_NOT_CONFIGURED_VI.includes("api_id")).toBe(false);
+  expect(TELEGRAM_NOT_CONFIGURED_VI.includes("api_hash")).toBe(false);
 
   expect(formatTelegramCountdown(45)).toBe("45 giây");
   expect(formatTelegramCountdown(60)).toBe("1 phút");
@@ -231,6 +252,21 @@ test("RS #499 locator & error mapping: absolute path enforced, missing binary ma
   ) as { code: string; message: string; userMessage?: boolean };
   expect(mappedVi.message).toBe("Mật khẩu không đúng. Vui lòng thử lại.");
   expect(mappedVi.userMessage).toBe(true);
+
+  for (const cfgErr of [
+    "telegram_not_configured",
+    "telegram_api_invalid",
+    "Chưa cấu hình Telegram (api_id/api_hash). Liên hệ quản trị viên RSale.",
+  ]) {
+    const mappedCfg = mapTelegramError(new WorkerError("APP_ERROR", cfgErr, true)) as {
+      code: string;
+      message: string;
+      userMessage?: boolean;
+    };
+    expect(mappedCfg.code).toBe("unavailable");
+    expect(mappedCfg.message).toBe(TELEGRAM_NOT_CONFIGURED_VI);
+    expect(mappedCfg.userMessage).toBe(true);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -609,19 +645,21 @@ test("RS #499 UI Flow 3+4: FloodWait countdown disables/re-enables submit; Cance
 });
 
 // ---------------------------------------------------------------------------
-// 6. UI Flow 5 & 6: api_config guidance + missing binary error
+// 6. UI Flow 5 & 6: no API config button/modal/guide + friendly unconfigured error + missing binary error
 // ---------------------------------------------------------------------------
 
-test("RS #499 UI Flow 5+6: api_config guide & validation (0 secret leak) + missing worker binary error", async () => {
+test("RS #499 UI Flow 5+6: zero API config button/modal/my.telegram.org guide; telegram_not_configured & telegram_api_invalid show friendly Vietnamese notice + missing worker binary error", async () => {
   let activeAttempt = "";
-  let failMissing = false;
-  const SECRET_API_HASH = "fedcba9876543210fedcba9876543210";
+  let startBehavior: "ok" | "not_configured" | "missing_bin" = "ok";
 
   const { app, emit } = await openTelegramTab({
     "Conversations.directChatAccounts": () => [],
     "ConversationNetwork.startTelegramQr": (aid) => {
-      if (failMissing) {
+      if (startBehavior === "missing_bin") {
         throw Object.assign(new Error(TELEGRAM_WORKER_MISSING_VI), { code: "unavailable", userMessage: true });
+      }
+      if (startBehavior === "not_configured") {
+        throw Object.assign(new Error("telegram_not_configured"), { code: "telegram_not_configured" });
       }
       activeAttempt = String(aid);
       return { attemptId: aid, phase: "connecting" };
@@ -629,44 +667,60 @@ test("RS #499 UI Flow 5+6: api_config guide & validation (0 secret leak) + missi
     "ConversationNetwork.cancelTelegramLogin": () => null,
   });
 
+  // Header only has Refresh + primary "Thêm tài khoản Telegram": NO "Cấu hình API" button or modal.
+  expect(app.shows("id:settings-tg-refresh")).toBe(true);
+  expect(app.shows("id:settings-tg-add")).toBe(true);
+  expect(app.shows("id:settings-tg-api-btn")).toBe(false);
+  expect(app.shows("id:settings-tg-api-modal")).toBe(false);
+  expect(has(app, "Cấu hình API")).toBe(false);
+  expect(has(app, "my.telegram.org")).toBe(false);
+  expect(has(app, "telegram-api.json")).toBe(false);
+
+  // Worker emits `telegram_not_configured` -> friendly Vietnamese notice, NO my.telegram.org / JSON / api_id guide.
   await app.press("id:settings-tg-add");
   await app.waitUntil(() => activeAttempt !== "", { timeout: 4000 });
 
   await emit("telegram-login-error", {
     attemptId: activeAttempt,
-    error: "Chưa cấu hình Telegram (api_id/api_hash). Liên hệ quản trị viên RSale.",
-    reason: "api_config",
+    error: "telegram_not_configured",
+    reason: "telegram_not_configured",
     fatal: true,
   });
-  await app.waitFor("id:settings-tg-api-guide", { timeout: 4000 });
-  expect(has(app, "telegram-api.json")).toBe(true);
+  await app.waitFor("id:settings-tg-error", { timeout: 4000 });
+  expect(has(app, TELEGRAM_NOT_CONFIGURED_VI)).toBe(true);
+  expect(app.shows("id:settings-tg-api-guide")).toBe(false);
+  expect(app.shows("id:settings-tg-open-api-guide")).toBe(false);
+  expect(app.shows("id:settings-tg-api-modal")).toBe(false);
+  expect(has(app, "my.telegram.org")).toBe(false);
+  expect(has(app, "telegram-api.json")).toBe(false);
+  expect(has(app, "RUSTSALE_TG_API")).toBe(false);
+  expect(has(app, "api_id")).toBe(false);
+  expect(has(app, "api_hash")).toBe(false);
 
-  await app.press("id:settings-tg-open-api-guide");
-  await app.waitFor("id:settings-tg-api-modal", { timeout: 4000 });
+  // Retry -> worker emits `telegram_api_invalid` (even with legacy api_id/api_hash text) -> still friendly Vietnamese notice.
+  const prevAttempt = activeAttempt;
+  await app.press("id:settings-tg-retry");
+  await app.waitUntil(() => activeAttempt !== prevAttempt, { timeout: 4000 });
+  await emit("telegram-login-error", {
+    attemptId: activeAttempt,
+    error: "Cấu hình api_id/api_hash của Telegram không hợp lệ. Liên hệ quản trị viên RSale.",
+    reason: "telegram_api_invalid",
+    fatal: true,
+  });
+  await app.waitFor("id:settings-tg-error", { timeout: 4000 });
+  expect(has(app, TELEGRAM_NOT_CONFIGURED_VI)).toBe(true);
+  expect(has(app, "api_id")).toBe(false);
+  expect(has(app, "api_hash")).toBe(false);
 
-  // Invalid api_id rejected
-  await app.type("id:settings-tg-api-id", "not-a-number");
-  await app.type("id:settings-tg-api-hash", "short");
-  await app.press("id:settings-tg-api-validate");
-  await app.waitFor("id:settings-tg-api-error", { timeout: 4000 });
+  // Direct RPC rejection with `telegram_not_configured` also surfaces the friendly Vietnamese notice.
+  startBehavior = "not_configured";
+  await app.press("id:settings-tg-retry");
+  await app.waitFor("id:settings-tg-error", { timeout: 4000 });
+  expect(has(app, TELEGRAM_NOT_CONFIGURED_VI)).toBe(true);
+  expect(has(app, "my.telegram.org")).toBe(false);
 
-  // Close & reopen API modal, then enter valid api_id + 32-hex api_hash -> secret NEVER echoed in UI
-  await app.press("id:settings-tg-api-close");
-  await app.waitFor("id:settings-tg-api-modal", { state: "gone", timeout: 4000 });
-  await app.press("id:settings-tg-open-api-guide");
-  await app.waitFor("id:settings-tg-api-modal", { timeout: 4000 });
-  await app.type("id:settings-tg-api-id", "123456");
-  await app.type("id:settings-tg-api-hash", SECRET_API_HASH);
-  await app.press("id:settings-tg-api-validate");
-  await app.waitFor("id:settings-tg-api-valid", { timeout: 4000 });
-  expect(has(app, "Định dạng hợp lệ (api_id: 123456")).toBe(true);
-  expect(has(app, SECRET_API_HASH)).toBe(false);
-
-  await app.press("id:settings-tg-api-close");
-  await app.waitFor("id:settings-tg-api-modal", { state: "gone", timeout: 4000 });
-
-  // Missing rsale-tg-worker binary surfaces clear Vietnamese message immediately
-  failMissing = true;
+  // Missing rsale-tg-worker binary surfaces clear Vietnamese message immediately.
+  startBehavior = "missing_bin";
   await app.press("id:settings-tg-retry");
   await app.waitUntil(() => has(app, "Chưa cài thành phần Telegram (rsale-tg-worker)"), { timeout: 4000 });
 });
@@ -809,6 +863,12 @@ test("RS #499 Light & Dark themes: Telegram login modal (QR & 2FA) renders clean
   expect(/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/.test(src)).toBe(false);
   const durations = [...src.matchAll(/duration-(\d+)/g)].map((m) => Number(m[1]));
   expect(durations.every((d) => d <= 200)).toBe(true);
+  // Baked Telegram credentials: Settings UI must never expose API config button, modal, or my.telegram.org guide.
+  expect(src.includes("my.telegram.org")).toBe(false);
+  expect(src.includes("telegram-api.json")).toBe(false);
+  expect(src.includes("RUSTSALE_TG_API")).toBe(false);
+  expect(src.includes("Cấu hình API")).toBe(false);
+  expect(src.includes("settings-tg-api-modal")).toBe(false);
 
   for (const colorScheme of ["light", "dark"] as const) {
     let aid = "";

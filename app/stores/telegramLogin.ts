@@ -1,13 +1,15 @@
 /**
  * RS #499 (M4): pure validation, payload parsing, countdown formatting and security helpers for the
- * Telegram login modal (QR, Phone + OTP, mandatory 2FA password, FloodWait, api_id/api_hash guidance).
+ * Telegram login modal (QR, Phone + OTP, mandatory 2FA password, FloodWait).
  *
  * Pure module (zero UI / worker / fs imports): unit-tested directly and shared by `TelegramAccounts.tsx`.
- * Security invariant: no function here ever echoes, logs, or embeds a 2FA password or `api_hash` in any
+ * Security invariant: no function here ever echoes, logs, or embeds a 2FA password in any
  * returned message or diagnostic string.
  */
 import { TELEGRAM_WORKER_MISSING_VI, isMissingTelegramWorkerText } from "../telegram/locate";
-import { localizeChannelError } from "./channelAccountStatus";
+import { TELEGRAM_NOT_CONFIGURED_VI, localizeChannelError } from "./channelAccountStatus";
+
+export { TELEGRAM_NOT_CONFIGURED_VI };
 
 export type TelegramLoginMode = "qr" | "phone";
 
@@ -147,31 +149,6 @@ export function validateTelegramPassword(raw: string): { ok: true } | { ok: fals
   return { ok: true };
 }
 
-const HEX_32 = /^[0-9a-fA-F]{32}$/u;
-
-/**
- * Validates `api_id` (positive 32-bit int) and `api_hash` (32 hex chars) matching `tgw_ops.wl`'s `cfg_load`.
- * Security: never returns or mentions `api_hash` in the output or error message.
- */
-export function validateTelegramApiConfig(
-  apiIdRaw: string,
-  apiHashRaw: string,
-): { ok: true; apiId: number } | { ok: false; error: string } {
-  const idText = apiIdRaw.trim();
-  if (idText === "" || !/^\d+$/u.test(idText)) {
-    return { ok: false, error: "api_id phải là số nguyên dương (1–2147483647)." };
-  }
-  const apiId = Number(idText);
-  if (!Number.isSafeInteger(apiId) || apiId < 1 || apiId > 2147483647) {
-    return { ok: false, error: "api_id phải là số nguyên dương (1–2147483647)." };
-  }
-  const hashText = apiHashRaw.trim();
-  if (!HEX_32.test(hashText)) {
-    return { ok: false, error: "api_hash phải gồm đúng 32 ký tự thập lục phân (0-9, a-f)." };
-  }
-  return { ok: true, apiId };
-}
-
 /** Formats a positive number of seconds into natural Vietnamese countdown text. */
 export function formatTelegramCountdown(seconds: number): string {
   const s = Math.max(0, Math.ceil(Number.isFinite(seconds) ? seconds : 0));
@@ -181,10 +158,17 @@ export function formatTelegramCountdown(seconds: number): string {
   return rem === 0 ? `${m} phút` : `${m} phút ${rem} giây`;
 }
 
-/** Path where `rsale-tg-worker` looks for `telegram-api.json`. */
-export function telegramApiConfigPath(dataDir: string | null): string {
-  const base = dataDir !== null && dataDir.trim() !== "" ? dataDir.trim().replace(/\/+$/u, "") : "~/.local/share/rsale";
-  return `${base}/telegram-api.json`;
+const TELEGRAM_CONFIG_ERROR_CODES: ReadonlySet<string> = new Set([
+  "api_config",
+  "telegram_not_configured",
+  "telegram_api_invalid",
+  "api_id_invalid",
+]);
+
+/** True when a worker reason/code indicates missing or invalid baked Telegram API credentials. */
+export function isTelegramConfigErrorCode(code: string | null | undefined): boolean {
+  if (typeof code !== "string") return false;
+  return TELEGRAM_CONFIG_ERROR_CODES.has(code.trim().toLowerCase());
 }
 
 function asObj(v: unknown): Record<string, unknown> | null {
@@ -256,10 +240,13 @@ export function parseTelegramLoginErrorEvent(payload: unknown): TelegramLoginErr
   if (!attemptId) return null;
   const rawError = strOf(o.error).trim();
   const reason = strOf(o.reason).trim() || "rejected";
-  const fatal = o.fatal !== false;
+  const isConfigErr = isTelegramConfigErrorCode(reason);
+  const fatal = isConfigErr ? true : o.fatal !== false;
   return {
     attemptId,
-    error: safeTelegramErrorMessage(rawError, "Đăng nhập Telegram thất bại. Vui lòng thử lại."),
+    error: isConfigErr
+      ? TELEGRAM_NOT_CONFIGURED_VI
+      : safeTelegramErrorMessage(rawError, "Đăng nhập Telegram thất bại. Vui lòng thử lại."),
     reason,
     fatal,
   };
@@ -282,6 +269,10 @@ export function parseTelegramFloodWaitEvent(payload: unknown): TelegramFloodWait
 
 /** Converts an error message or thrown error into a safe Vietnamese sentence (never raw English stack/secret). */
 export function safeTelegramErrorMessage(raw: unknown, fallback: string): string {
+  const code = typeof (raw as { code?: unknown } | null)?.code === "string"
+    ? (raw as { code: string }).code
+    : null;
+  if (isTelegramConfigErrorCode(code)) return TELEGRAM_NOT_CONFIGURED_VI;
   const text =
     typeof raw === "string"
       ? raw
@@ -292,6 +283,7 @@ export function safeTelegramErrorMessage(raw: unknown, fallback: string): string
           : "";
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean === "") return fallback;
+  if (isTelegramConfigErrorCode(clean)) return TELEGRAM_NOT_CONFIGURED_VI;
   if (isMissingTelegramWorkerText(clean)) return TELEGRAM_WORKER_MISSING_VI;
   return localizeChannelError(clean) ?? fallback;
 }
