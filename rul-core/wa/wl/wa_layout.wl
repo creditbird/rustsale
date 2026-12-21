@@ -396,10 +396,10 @@ const AX_NPAT    = 0x007EDC78;   // patches committed over the lifetime of the p
 const AX_NSKIP   = 0x007EDC80;   // apply statements the database refused (old schema ...), skipped
 const AX_NAPP    = 0x007EDC88;   // mutations applied to the CRM over the lifetime of the process
 const AX_C_RTRY  = 0x007EDC90;   // A2: ms before a transient snapshot download failure is retried (RUSTSALE_WA_APPSTATE_RETRY_MS, default 120000)
-const AX_NARC    = 0x007EDCA0;   // archive actions verified but NOT written to the CRM (PR #518 B1: PR B owns the status), over the lifetime of the process
+const AX_NARC    = 0x007EDCA0;   // reserved (unused since archive writes directly to channel_conversations.status)
 const AX_ACC     = 0x007EDC98;   // account id of the answer being processed
 const AX_NML     = 0x007EDCA8;   // length of the collection name at AX_NAME
-const AX_ARCD    = 0x007EDCB0;   // archive actions ignored by the answer being logged (read by dl_as_sync)
+const AX_ARCD    = 0x007EDCB0;   // reserved (unused)
 const AX_SNP     = 0x007EDCB8;   // A2: 1 = a snapshot reference is staged at AX_RF (downloaded by ax_tick), 0 none
 const AX_VSTR    = 0x007EDCC0;   // 32 B decimal version of the request
 const AX_NSNAP   = 0x007EDCE0;   // A2: snapshots applied over the lifetime of the process (diagnostic)

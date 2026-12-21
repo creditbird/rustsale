@@ -137,13 +137,20 @@ async function makeRig(name: string): Promise<Rig> {
     },
     sessionKeys: () => {
       const dir = path.join(dataDir, "whatsapp-sessions");
+      if (!fs.existsSync(dir)) return [];
       const f = fs.readdirSync(dir).find((n) => /^session_wa_.*\.db$/.test(n));
       if (!f) return [];
-      const sdb = new Database(path.join(dir, f), { readonly: true });
+      let sdb: Database | null = null;
       try {
+        sdb = new Database(path.join(dir, f), { readonly: true });
         return (sdb.query("SELECT hex(key_id) id, hex(key_data) data FROM wa_app_state_keys ORDER BY key_id").all() as any[]).map((r) => ({ id: String(r.id).toLowerCase(), data: String(r.data).toLowerCase() }));
+      } catch (err: any) {
+        // N4 (PR #524): readonly open while the worker recovers WAL throws SQLITE_BUSY_RECOVERY; return [] so pollUntil retries
+        const msg = `${err?.code ?? ""} ${err?.message ?? err ?? ""}`;
+        if (/SQLITE_BUSY|database is locked/i.test(msg)) return [];
+        throw err;
       } finally {
-        sdb.close();
+        sdb?.close();
       }
     },
     dlog: () => {

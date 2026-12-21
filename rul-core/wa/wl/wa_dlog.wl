@@ -428,7 +428,6 @@ data DL_K_COLL str " coll=";
 data DL_K_PATS str " patches=";
 data DL_K_MUTS str " mutations=";
 data DL_K_CHGD str " changed=";
-data DL_K_ARCI str " archive_ignored=";
 data DL_K_ACODE str " code=AS-E";
 data DL_V_ASX str "Đồng bộ app-state WhatsApp (RS #479) dừng ở collection này, các thay đổi của patch lỗi KHÔNG được áp dụng";
 data DL_V_ASX100 str "Snapshot app-state (RS #479 A2): tải / giải mã / xác thực lỗi, collection này dừng, KHÔNG có thay đổi nào được áp dụng (mã - 100 = mã lỗi tải của history sync)";
@@ -443,7 +442,6 @@ func dl_as_sync(ci, np, nm, ch) {
   p = dl_n(p, DL_K_PATS.off, DL_K_PATS.len, np);
   p = dl_n(p, DL_K_MUTS.off, DL_K_MUTS.len, nm);
   p = dl_n(p, DL_K_CHGD.off, DL_K_CHGD.len, ch);
-  p = dl_n(p, DL_K_ARCI.off, DL_K_ARCI.len, ld64le(AX_ARCD));
   return dl_emit(p);
 }
 // code = 1 version gap, 2 key not known, 3 malformed / MAC mismatch / duplicate index, 4 database, 5 not handled (externalMutations, too many records, too slow),
@@ -466,7 +464,6 @@ func dl_as_snap(ci, nr, ch) {
   p = dl_n(p, DL_K_COLL.off, DL_K_COLL.len, ci);
   p = dl_n(p, DL_K_RECS.off, DL_K_RECS.len, nr);
   p = dl_n(p, DL_K_CHGD.off, DL_K_CHGD.len, ch);
-  p = dl_n(p, DL_K_ARCI.off, DL_K_ARCI.len, ld64le(AX_ARCD));
   return dl_emit(p);
 }
 // RS #479 A2 (N1): the appstate of the account was deleted (owner changed / unknown)

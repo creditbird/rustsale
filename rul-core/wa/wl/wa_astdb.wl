@@ -30,8 +30,8 @@ data Q_AX_DEL str "DELETE FROM whatsapp_appstate_macs WHERE channel_account_id =
 // A chat that is not in the CRM yet is left alone: app state never creates a conversation.
 data Q_AX_MUTE str "UPDATE channel_conversations SET is_muted = ?3, muted_until = CASE WHEN ?3 != 0 AND ?4 > 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?4 / 1000.0, 'unixepoch') ELSE NULL END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel_account_id = ?1 AND (external_thread_id = ?2 OR external_thread_id = (SELECT ltrim(m.phone_e164, '+') || '@s.whatsapp.net' FROM whatsapp_lid_pn_mappings m WHERE ?2 LIKE '%@lid' AND (m.lid = ?2 OR m.lid = substr(?2, 1, instr(?2, '@') - 1)) LIMIT 1)) AND (COALESCE(is_muted, 0) != ?3 OR (?3 != 0 AND ?4 > 0));";
 data Q_AX_PIN str "UPDATE channel_conversations SET is_pinned = ?3, pinned_at = CASE WHEN ?3 != 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ', CASE WHEN ?4 > 0 THEN ?4 / 1000.0 ELSE CAST(strftime('%s', 'now') AS REAL) END, 'unixepoch') ELSE NULL END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel_account_id = ?1 AND (external_thread_id = ?2 OR external_thread_id = (SELECT ltrim(m.phone_e164, '+') || '@s.whatsapp.net' FROM whatsapp_lid_pn_mappings m WHERE ?2 LIKE '%@lid' AND (m.lid = ?2 OR m.lid = substr(?2, 1, instr(?2, '@') - 1)) LIMIT 1)) AND COALESCE(is_pinned, 0) != ?3;";
-// archive: NOT written to the CRM in A1 (RS #479, B1 of the QA of PR #518): the campaign scheduler only reads status = 'active' and a new message does not reactivate a chat.
-// The action is still decoded, MAC / LTHash checked and counted by the caller (AX_NARC); the status column is left alone until PR B (filters + unarchive on a new message).
+// archive: writes lowercase 'archived' / 'active' (RS #479; inbox filter + campaign routing in RS #521, "Lưu trữ" tab in RS #522).
+data Q_AX_ARC str "UPDATE channel_conversations SET status = CASE WHEN ?3 != 0 THEN 'archived' ELSE 'active' END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel_account_id = ?1 AND (external_thread_id = ?2 OR external_thread_id = (SELECT ltrim(m.phone_e164, '+') || '@s.whatsapp.net' FROM whatsapp_lid_pn_mappings m WHERE ?2 LIKE '%@lid' AND (m.lid = ?2 OR m.lid = substr(?2, 1, instr(?2, '@') - 1)) LIMIT 1)) AND COALESCE(status, 'active') != CASE WHEN ?3 != 0 THEN 'archived' ELSE 'active' END;";
 // contact: the address-book name only replaces a placeholder (empty, '+digits', 'Unknown (...)' or the bare id), never a real name
 data Q_AX_CID str "UPDATE channel_identities SET display_name = TRIM(?3), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel = 'whatsapp' AND channel_account_id = ?1 AND external_id = substr(?2, 1, instr(?2, '@') - 1) AND ?2 LIKE '%@s.whatsapp.net' AND TRIM(?3) != '' AND (display_name IS NULL OR TRIM(display_name) = '' OR display_name LIKE '+%' OR display_name LIKE 'Unknown (%' OR display_name = external_id);";
 data Q_AX_CCV str "UPDATE channel_conversations SET title = TRIM(?3), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel_account_id = ?1 AND kind = 'direct' AND external_thread_id = ?2 AND ?2 LIKE '%@s.whatsapp.net' AND TRIM(?3) != '' AND (title IS NULL OR TRIM(title) = '' OR title LIKE '+%' OR title LIKE 'Unknown (%' OR title = substr(?2, 1, instr(?2, '@') - 1));";
@@ -205,15 +205,15 @@ func ax_changes() {
   return n;
 }
 
-// runs the prepared UPDATE of slot 1 with ?1 account ?2 jid ?3 (flag AX_ACT+8, or name text when txt != 0) ?4 time (AX_ACT+16). Rows changed, 0 on any refusal
-// (a CHECK or a missing column of an old schema only skips that one action: the patch itself stays valid).
-func ax_run(acc, jid_sp, txt_sp, z) {
+// runs the prepared UPDATE of slot 1 with ?1 account ?2 jid ?3 (flag AX_ACT+8, or name text when txt != 0) and optional ?4 time (AX_ACT+16 when has_ts != 0).
+// Rows changed, 0 on any refusal (a CHECK or a missing column of an old schema only skips that one action: the patch itself stays valid).
+func ax_run(acc, jid_sp, txt_sp, has_ts) {
   let flag = ld64le(AX_ACT + 8); let ts = ld64le(AX_ACT + 16);
   let r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL;
   if (r >= 0) { r = bind_span(1, 2, sp_off(jid_sp), sp_len(jid_sp)); }
   if (r >= 0 && txt_sp != 0) { r = bind_span(1, 3, sp_off(txt_sp), sp_len(txt_sp)); }
   if (r >= 0 && txt_sp == 0) { r = sqlitx::bind_int64(1, 3, flag) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
-  if (r >= 0 && txt_sp == 0) { r = sqlitx::bind_int64(1, 4, ts) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0 && txt_sp == 0 && has_ts != 0) { r = sqlitx::bind_int64(1, 4, ts) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
   if (r >= 0) { r = sqlitx::step(1) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
   sqlitx::finalize(1);
   if (r < 0) { st64le(AX_NSKIP, ld64le(AX_NSKIP) + 1); return 0; }
@@ -223,7 +223,6 @@ func ax_run(acc, jid_sp, txt_sp, z) {
 // applies the action described at AX_ACT (+0 kind 1 mute 2 pin 3 archive 4 contact, +8 flag, +16 ts ms, +24 jid span, +32 name span) inside the
 // open patch transaction. Returns the rows changed (>= 0), or -1 when a statement cannot be PREPARED (old schema: a column / table is missing): the caller
 // then rolls the whole patch back (N2) so that the action is not lost once the schema is migrated. A refused STEP (CHECK ...) only skips that action.
-// kind 3 (archive) writes nothing.
 export func db_ax_apply(acc) {
   let kind = ld64le(AX_ACT);
   let jid = ld64le(AX_ACT + 24);
@@ -232,9 +231,12 @@ export func db_ax_apply(acc) {
   let ch = 0;
   if (kind == 1) {
     if (prep_cd(Q_AX_MUTE.off, Q_AX_MUTE.len, 1) < 0) { st64le(AX_NSKIP, ld64le(AX_NSKIP) + 1); return 0 - 1; }
-    ch = ax_run(acc, jid, 0, 0);
+    ch = ax_run(acc, jid, 0, 1);
   } else if (kind == 2) {
     if (prep_cd(Q_AX_PIN.off, Q_AX_PIN.len, 1) < 0) { st64le(AX_NSKIP, ld64le(AX_NSKIP) + 1); return 0 - 1; }
+    ch = ax_run(acc, jid, 0, 1);
+  } else if (kind == 3) {
+    if (prep_cd(Q_AX_ARC.off, Q_AX_ARC.len, 1) < 0) { st64le(AX_NSKIP, ld64le(AX_NSKIP) + 1); return 0 - 1; }
     ch = ax_run(acc, jid, 0, 0);
   } else if (kind == 4) {
     if (sp_len(nm) <= 0 || sp_len(nm) > 400) { return 0; }
