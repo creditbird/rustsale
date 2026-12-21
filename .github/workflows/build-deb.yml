@@ -5,7 +5,8 @@ name: Build .deb (manual)
 # or `gh workflow run build-deb.yml --ref master -f distro=ubuntu:24.04`.
 # It reuses packaging/linux/build-deb-container.sh unchanged (same Containerfile.deb, same assertions), so the package
 # is the one a local build would produce. RUSTSALE_DEMO is never set: a release has no Demo.seed.
-# Secrets used (already in the repo): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (the script refuses to package without them).
+# Secrets used (already in the repo): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (the script refuses to package without them),
+# and RSALE_TG_API_ID, RSALE_TG_API_HASH (baked into rsale-tg-worker at build time).
 on:
   workflow_dispatch:
     inputs:
@@ -112,6 +113,8 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RSALE_TG_API_ID: ${{ secrets.RSALE_TG_API_ID }}
+          RSALE_TG_API_HASH: ${{ secrets.RSALE_TG_API_HASH }}
         run: |
           set -euo pipefail
           p3_out="$RUNNER_TEMP/p3-bins"
@@ -473,6 +476,8 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RSALE_TG_API_ID: ${{ secrets.RSALE_TG_API_ID }}
+          RSALE_TG_API_HASH: ${{ secrets.RSALE_TG_API_HASH }}
         run: |
           set -euo pipefail
           p3_out="$RUNNER_TEMP/p3-bins"
