@@ -952,6 +952,61 @@ export async function attachmentMediaDataUrl(
   return readImageUnder(localPath, root, MAX_DATA_URL_BYTES, deps, true, effectiveMime);
 }
 
+/** RS #526: what `attachmentVideoFile` answers: a validated `file://` URL of the video in the spool. */
+export interface VideoFile {
+  /** `file://<dataDir>/attachments-spool/<name>`: only ever handed to `<Video src>` (0 video bytes enter QuickJS). */
+  fileUrl: string;
+  localPath: string;
+  mimeType: string | null;
+  sizeBytes: number;
+}
+
+/**
+ * RS #526: resolves attachment `attachmentId` to a playable `file://` URL. A known `localPath` already inside
+ * `attachments-spool` is used as is; otherwise the media worker downloads it (`conversationNetwork.downloadAttachment`:
+ * HTTP(S) only, SSRF-blocked, 0600 file in the spool) and the answer's `localPath` is validated the same way (no
+ * traversal, no symlink, a regular non-empty file). The video bytes never pass through JS: only `lstat` runs here.
+ * Throws a `GapError` whose message is Vietnamese and safe to show.
+ */
+export async function attachmentVideoFile(
+  attachmentId: number,
+  dataDir: string,
+  deps: MediaDeps = realMediaDeps(),
+  knownLocalPath?: string | null,
+): Promise<VideoFile> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
+    throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  const root = spoolDir(dataDir);
+  const inspect = async (candidate: string, mimeType: string | null): Promise<VideoFile> => {
+    const path = await resolveContainedFile(candidate, root, deps.fs);
+    let stat: MediaFsStat;
+    try {
+      stat = await deps.fs.lstat(path);
+    } catch (e) {
+      throw failure(e);
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new GapError("invalid_request", "attachment path must point to a regular file");
+    if (stat.size <= 0) throw new GapError("invalid_request", "Tệp video trống.");
+    return { fileUrl: pathToFileURL(path).href, localPath: path, mimeType, sizeBytes: stat.size };
+  };
+  if (typeof knownLocalPath === "string" && knownLocalPath.trim() !== "") {
+    try {
+      return await inspect(knownLocalPath.trim(), null);
+    } catch (e) {
+      if (e instanceof GapError && e.code === DATA_FOLDER_DENIED) throw e;
+      // A path outside the spool (or gone): fall through to the worker.
+    }
+  }
+  const record = (await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
+  const localPath = record?.localPath;
+  if (typeof localPath !== "string" || localPath === "") {
+    throw new GapError("not_found", "Video chưa có bản tải về để phát.");
+  }
+  const mime = typeof record?.mimeType === "string" && record.mimeType.trim() !== "" ? record.mimeType : null;
+  return inspect(localPath, mime);
+}
+
 /** RS #454: what `attachmentThumbnail` answers: the validated `file://` URL of a <=320px thumbnail and its size. */
 export interface ThumbnailImage {
   /** `file://<dataDir>/thumbs/<sha256>_<edge>.jpg|png`. Named `dataUrl` so the LRU controller can hold it. */
