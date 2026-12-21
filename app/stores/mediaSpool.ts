@@ -31,6 +31,7 @@ import { isAbsolute, join, normalize } from "path";
 import { pathToFileURL } from "url";
 import { mapEngineError } from "./engineBridge";
 import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
+import { callEngine } from "./engineOps";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -42,6 +43,8 @@ export const THUMBS_DIRNAME = "thumbs";
 
 /** `fs/promises.writeFile` takes up to 8 MiB in NSH 0.8 and cannot append. */
 export const MAX_STAGE_BYTES = 8 * 1024 * 1024;
+/** RS #529: client timeout of `conversationNetwork.downloadWhatsappMedia` (the worker gives the CDN 45 s). */
+export const WA_MEDIA_CALL_TIMEOUT_MS = 60_000;
 /** Same cap as `MAX_MEDIA_DATA_URL_BYTES` in `native/src/media.rs`. */
 export const MAX_DATA_URL_BYTES = 15 * 1024 * 1024;
 /** Same as `MAX_ATTACHMENTS_PER_BATCH` in the core stager. */
@@ -125,6 +128,12 @@ export interface MediaDeps {
   fs: MediaFs;
   uuid(): string;
   engine: EngineCaller;
+  /**
+   * RS #529: the WhatsApp worker (it holds the WhatsApp database and the CDN client), as opposed to `engine`, which is
+   * the media worker. Optional: a test that does not set it sends the WhatsApp media op through `engine`. It answers
+   * the worker's own error text (`wa_media:<code>: <message>`) unmapped.
+   */
+  waEngine?: EngineCaller;
   /** When true (default in `realMediaDeps()`), inline/staged images resolve to validated `file://` URLs with 0 bytes read into QuickJS (`RS-V4 #399`). */
   preferFileUrl?: boolean;
   /** When true (default in `realMediaDeps()`), inline/staged images use `blob:` URLs (when `preferFileUrl` is off) to avoid multi-MB Base64 strings on the JS heap. */
@@ -188,6 +197,8 @@ export function realMediaDeps(): MediaDeps {
         }
       },
     },
+    // RS #529: downloading + decrypting WhatsApp media takes a CDN round trip (up to ~45 s in the worker).
+    waEngine: { call: (op, args) => callEngine(op, args ?? {}, { timeoutMs: WA_MEDIA_CALL_TIMEOUT_MS }) },
     preferFileUrl: true,
     preferBlobUrl: true,
     ensureWorkerReady: () => ensureMediaWorkerReady(),
@@ -574,6 +585,61 @@ export async function stageFromAttachment(conversationId: number, attachmentId: 
   const conversation = conversationIdOf(conversationId);
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
   return firstStaged(await deps.engine.call("conversationNetwork.stageFromAttachment", { conversationId: conversation, attachmentId }));
+}
+
+/** RS #529: the op's answer: the decrypted file inside the spool. */
+export interface WhatsappMediaRecord {
+  localPath: string;
+  mimeType: string | null;
+  sizeBytes: number;
+}
+
+const WA_MEDIA_ERR = /^wa_media:([a-z_]+):\s*([\s\S]*)$/u;
+
+/** Vietnamese fallback per worker code, used when the worker's own message is empty. */
+const WA_MEDIA_FALLBACK: Readonly<Record<string, string>> = {
+  no_key: "Tệp này thiếu khoá giải mã (media_key) nên RSale không giải mã được. Hãy mở trên điện thoại.",
+  expired: "Liên kết tải của tệp đã hết hạn. Hãy mở video trên điện thoại hoặc nhờ người gửi gửi lại.",
+};
+
+/**
+ * RS #529: turns the WhatsApp worker's failure (`wa_media:<code>: <Vietnamese message>`) into a `GapError` whose `code` is
+ * the worker's code and whose message is safe to show. Anything else (worker down, timeout) becomes `wa_media_failed`.
+ */
+export function whatsappMediaError(e: unknown): GapError {
+  if (e instanceof GapError) return e;
+  const raw = (e as { message?: unknown } | null)?.message;
+  const text = typeof raw === "string" ? raw : "";
+  const m = WA_MEDIA_ERR.exec(text);
+  if (m !== null) {
+    const code = m[1] ?? "failed";
+    const msg = (m[2] ?? "").trim();
+    return new GapError(code, msg !== "" ? msg : (WA_MEDIA_FALLBACK[code] ?? "Không tải được video WhatsApp."), true);
+  }
+  return new GapError("wa_media_failed", "Không tải được video WhatsApp. Hãy thử lại sau.", true);
+}
+
+/**
+ * RS #529: downloads and decrypts an incoming WhatsApp media message (`conversationNetwork.downloadWhatsappMedia`).
+ * The WhatsApp worker reads `media_key` / `directPath` from its own database (the app never sees the key), downloads the
+ * encrypted blob from the WhatsApp CDN, checks sha256 + MAC, decrypts and writes the plain file (0600) into
+ * `<dataDir>/attachments-spool`. 0 media bytes enter QuickJS; only the path comes back.
+ */
+export async function downloadWhatsappMedia(attachmentId: number, deps: MediaDeps = realMediaDeps()): Promise<WhatsappMediaRecord> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
+  let raw: unknown;
+  try {
+    raw = await (deps.waEngine ?? deps.engine).call("conversationNetwork.downloadWhatsappMedia", { attachmentId });
+  } catch (e) {
+    throw whatsappMediaError(e);
+  }
+  const r = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (typeof r.localPath !== "string" || r.localPath === "") throw new GapError("not_found", "Video chưa có bản tải về để phát.", true);
+  return {
+    localPath: r.localPath,
+    mimeType: typeof r.mimeType === "string" && r.mimeType.trim() !== "" ? r.mimeType : null,
+    sizeBytes: typeof r.sizeBytes === "number" ? r.sizeBytes : 0,
+  };
 }
 
 /** What an image read answers: the `{ dataUrl, mimeType }` the composer thumbnail takes. */
@@ -973,7 +1039,8 @@ export interface VideoFile {
 }
 
 /**
- * RS #526: resolves attachment `attachmentId` to a playable `file://` URL. A known `localPath` already inside
+ * RS #526: resolves attachment `attachmentId` to a playable `file://` URL (RS #529: `whatsapp` routes an incoming E2E
+ * WhatsApp video through `downloadWhatsappMedia`). A known `localPath` already inside
  * `attachments-spool` is used as is; otherwise the media worker downloads it (`conversationNetwork.downloadAttachment`:
  * HTTP(S) only, SSRF-blocked, 0600 file in the spool) and the answer's `localPath` is validated the same way (no
  * traversal, no symlink, a regular non-empty file). The video bytes never pass through JS: only `lstat` runs here.
@@ -984,6 +1051,8 @@ export async function attachmentVideoFile(
   dataDir: string,
   deps: MediaDeps = realMediaDeps(),
   knownLocalPath?: string | null,
+  /** RS #529: true for an incoming WhatsApp video (end-to-end encrypted): the WhatsApp worker downloads AND decrypts it. */
+  whatsapp = false,
 ): Promise<VideoFile> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
     throw new GapError("invalid_request", "attachment id must be a positive integer");
@@ -1009,7 +1078,7 @@ export async function attachmentVideoFile(
       // A path outside the spool (or gone): fall through to the worker.
     }
   }
-  const record = (await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
+  const record = (whatsapp ? await downloadWhatsappMedia(attachmentId, deps) : await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
   const localPath = record?.localPath;
   if (typeof localPath !== "string" || localPath === "") {
     throw new GapError("not_found", "Video chưa có bản tải về để phát.");

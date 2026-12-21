@@ -165,6 +165,7 @@ func hs_path_ok() {
     let c = mem[HS_ADP + i];
     let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 47 || c == 45 || c == 95 || c == 46 || c == 126 || c == 61 || c == 43 || c == 37 || c == 38 || c == 63 || c == 58 || c == 44;
     if (!ok) { return 0; }
+    if (c == 46 && i + 1 < n && mem[HS_ADP + i + 1] == 46) { return 0; }   // RS #529: no ".." segment in the path
     i += 1;
   }
   return 1;
@@ -242,8 +243,9 @@ func hs_content_len(hl) {
   return cl;
 }
 
-// GET directPath into HS_ENC. Returns the body length or a negative error code (-2..-7, see hs_fetch).
-func hs_download() {
+// GET directPath (HS_ADP / HS_DPL) into dst (<= cap bytes) within `ms` ms. Returns the body length or a negative error code (-2..-7, see
+// hs_fetch; RS #529 adds -8 = the CDN answered 403 / 404 / 410, i.e. the media link expired).
+func hs_dl2(dst, cap, ms) {
   ap_cd(HS_FB, O_MMG.off, O_MMG.len);
   if (ob_cdn_target2(HS_FB, O_MMG.len) < 0) { return 0 - 2; }
   if (hs_path_ok() == 0) { return 0 - 3; }
@@ -254,7 +256,7 @@ func hs_download() {
   p = ap_cd(p, O_ORIGIN.off, O_ORIGIN.len);
   p = ap_cd(p, O_HDR3.off, O_HDR3.len);
   let rl = p - HS_REQ;
-  let dl = now_ms() + HS_FETCH_MS;
+  let dl = now_ms() + ms;
   ob_net_reset();
   let fd = ob_net_open(now_ms() + 15000);
   if (fd < 0) { return 0 - 4; }
@@ -274,20 +276,26 @@ func hs_download() {
     he = hs_hdr_end(rn);
   }
   let hl = he + 4;
-  if (rn < 12 || mem[HS_RSP + 9] != 50 || mem[HS_RSP + 10] != 48 || mem[HS_RSP + 11] != 48) { ob_net_close(); return 0 - 6; }
+  if (rn < 12) { ob_net_close(); return 0 - 6; }
+  if (mem[HS_RSP + 9] != 50 || mem[HS_RSP + 10] != 48 || mem[HS_RSP + 11] != 48) {
+    let sc = (mem[HS_RSP + 9] - 48) * 100 + (mem[HS_RSP + 10] - 48) * 10 + (mem[HS_RSP + 11] - 48);
+    ob_net_close();
+    if (sc == 403 || sc == 404 || sc == 410) { return 0 - 8; }
+    return 0 - 6;
+  }
   let cl = hs_content_len(he);
-  if (cl == 0 - 2 || cl > HS_ENC_CAP) { ob_net_close(); return 0 - 7; }
+  if (cl == 0 - 2 || cl > cap) { ob_net_close(); return 0 - 7; }
   let tot = rn - hl;
-  if (tot > HS_ENC_CAP) { ob_net_close(); return 0 - 7; }
-  if (tot > 0) { cpy(HS_ENC, HS_RSP + hl, tot); }
+  if (tot > cap) { ob_net_close(); return 0 - 7; }
+  if (tot > 0) { cpy(dst, HS_RSP + hl, tot); }
   zero(HS_RSP, rn);
   let eof = 0;
   while (eof == 0 && (cl < 0 || tot < cl)) {
     if (now_ms() > dl) { ob_net_close(); return 0 - 7; }
-    let room = HS_ENC_CAP - tot;
+    let room = cap - tot;
     if (cl >= 0) { room = cl - tot; }
     if (room <= 0) { ob_net_close(); return 0 - 7; }
-    let n2 = hs_recv(fd, HS_ENC + tot, room);
+    let n2 = hs_recv(fd, dst + tot, room);
     if (n2 < 0) { eof = 1; }
     else { tot += n2; }
   }
@@ -296,6 +304,13 @@ func hs_download() {
   if (cl >= 0 && tot > cl) { tot = cl; }
   if (tot <= 0) { return 0 - 7; }
   return tot;
+}
+
+// history / app-state download into HS_ENC: a "link expired" answer is just another HTTP failure there (code 6)
+func hs_download() {
+  let r = hs_dl2(HS_ENC, HS_ENC_CAP, HS_FETCH_MS);
+  if (r == 0 - 8) { return 0 - 6; }
+  return r;
 }
 
 // verify + decrypt (+ inflate) the blob of `tot` bytes at HS_ENC. Returns the plaintext length or a negative error code.

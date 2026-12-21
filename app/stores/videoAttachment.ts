@@ -117,9 +117,10 @@ export function videoSummary(meta: Pick<VideoMeta, "durationSeconds" | "sizeByte
 }
 
 /**
- * RS #526: a WhatsApp media URL (`*.whatsapp.net`) serves the END-TO-END ENCRYPTED blob: without the message's media key
- * the bytes are not a video. Until the media worker can decrypt inbound WhatsApp media, the viewer says so instead of
- * handing ciphertext to the player. A row that already has a local copy (our own outgoing video) is not blocked.
+ * RS #526 / #529: a WhatsApp media URL (`*.whatsapp.net`) serves the END-TO-END ENCRYPTED blob: without the message's media
+ * key the bytes are not a video. True means "incoming WhatsApp media without a local copy": the viewer then asks the
+ * WhatsApp worker to download AND decrypt it (`conversationNetwork.downloadWhatsappMedia`, RS #529) instead of handing
+ * the ciphertext to the player. A row that already has a local copy (our own outgoing video) is false.
  */
 export function isEncryptedRemoteVideo(att: Pick<ConversationAttachment, "remoteUrl" | "localPath">): boolean {
   if ((att.localPath ?? "").trim() !== "") return false;
@@ -129,6 +130,3 @@ export function isEncryptedRemoteVideo(att: Pick<ConversationAttachment, "remote
   const host = m[1] ?? "";
   return host === "whatsapp.net" || host.endsWith(".whatsapp.net");
 }
-
-export const WHATSAPP_VIDEO_BLOCKED_MESSAGE =
-  "Video WhatsApp được mã hoá đầu-cuối. RSale đã nhận thumbnail và thông tin video, nhưng chưa giải mã được tệp video để phát. Hãy xem video trên điện thoại.";

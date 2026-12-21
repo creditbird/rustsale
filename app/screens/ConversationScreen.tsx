@@ -14,7 +14,7 @@ import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClie
 import { coreDataDir, startCore, type Page } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, zaloWorkerState } from "../stores/zaloWorker";
-import { openAttachmentFile, openAttachmentFolder, realDeps, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
+import { GapError, openAttachmentFile, openAttachmentFolder, realDeps, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import {
   createMediaLoadController,
   attachmentVideoFile,
@@ -100,7 +100,7 @@ import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
 import { VideoViewerModal, type VideoViewerItem, type VideoViewerStatus } from "../components/conversation/VideoViewerModal";
-import { isEncryptedRemoteVideo, videoMetaOf, WHATSAPP_VIDEO_BLOCKED_MESSAGE } from "../stores/videoAttachment";
+import { isEncryptedRemoteVideo, videoMetaOf } from "../stores/videoAttachment";
 import { ChatWallpaper } from "../components/conversation/ChatWallpaper";
 import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
 import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
@@ -1317,14 +1317,18 @@ export function ConversationScreen() {
     videoViewLocalPath = null;
   }
 
-  /** Fetches the video into the spool (media worker, SSRF-guarded) and hands the viewer its validated `file://`. */
+  /**
+   * Fetches the video into the spool and hands the viewer its validated `file://`. RS #529: an incoming WhatsApp video
+   * (end-to-end encrypted) goes through the WhatsApp worker, which downloads AND decrypts it; any other channel goes
+   * through the media worker (SSRF-guarded download).
+   */
   const loadVideoFile = async (att: ConversationAttachment) => {
     const token = (videoViewToken += 1);
     videoViewStatus.set("loading");
     videoViewSrc.set("");
     videoViewError.set("");
     try {
-      const file = await attachmentVideoFile(att.id, await coreDataDir(), realMediaDeps(), att.localPath ?? null);
+      const file = await attachmentVideoFile(att.id, await coreDataDir(), realMediaDeps(), att.localPath ?? null, isEncryptedRemoteVideo(att));
       if (token !== videoViewToken) return;
       videoViewLocalPath = file.localPath;
       videoViewSrc.set(file.fileUrl);
@@ -1332,10 +1336,14 @@ export function ConversationScreen() {
     } catch (e) {
       if (token !== videoViewToken) return;
       const code = (e as { code?: unknown } | null)?.code;
+      // RS #529: the WhatsApp worker's reasons (missing key, expired link, corrupt file) already come as Vietnamese.
+      const shown = e instanceof GapError && e.userMessage ? e.message : "";
       videoViewError.set(
-        code === "not_found"
-          ? "Video này chưa có bản tải về để phát. Có thể tệp đã hết hạn trên máy chủ của kênh."
-          : "Không tải được video. Kiểm tra kết nối mạng rồi bấm Thử lại.",
+        shown !== ""
+          ? shown
+          : code === "not_found"
+            ? "Video này chưa có bản tải về để phát. Có thể tệp đã hết hạn trên máy chủ của kênh."
+            : "Không tải được video. Kiểm tra kết nối mạng rồi bấm Thử lại.",
       );
       videoViewStatus.set("error");
     }
@@ -1346,7 +1354,6 @@ export function ConversationScreen() {
     const msg = messages().find((m) => m.id === messageId);
     const meta = videoMetaOf(att, msg?.content ?? null);
     const poster = safeMediaUrl(att.thumbnailUrl);
-    const blocked = isEncryptedRemoteVideo(att);
     videoViewAtt = att;
     videoViewLocalPath = att.localPath ?? null;
     videoViewItem.set({
@@ -1356,14 +1363,9 @@ export function ConversationScreen() {
       posterUrl: poster !== null && poster !== (att.remoteUrl ?? "").trim() ? poster : null,
       durationSeconds: meta.durationSeconds,
       sizeBytes: meta.sizeBytes,
-      blockedReason: blocked ? WHATSAPP_VIDEO_BLOCKED_MESSAGE : null,
+      blockedReason: null,
     });
     videoViewOpen.set(true);
-    if (blocked) {
-      videoViewToken += 1;
-      videoViewStatus.set("error");
-      return;
-    }
     void loadVideoFile(att);
   };
 

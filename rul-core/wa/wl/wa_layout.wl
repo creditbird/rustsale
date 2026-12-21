@@ -425,3 +425,26 @@ const AX_SC_CAP  = 0x00006000;
 const AX_PT      = 0x0047A000;   // 24 KiB decrypted SyncActionData of the mutation
 const AX_BLOB_MAX = 20000;       // largest value blob handled
 const AX_MUT_MAX = 511;          // mutations of one patch ((AX_HB_CAP - 32) / 32)
+
+// ---- RS #529: conversationNetwork.downloadWhatsappMedia (wa_media_dl.wl / wa_meddb.wl). Free window 0x004B0000..0x004BFFFF (the worker owns 0x400000..0x4FFFFF). ----
+const MW_AID     = 0x004B0000;   // attachment id of the request in progress
+const MW_FL      = 0x004B0008;   // bit0 media key, bit1 file_sha256, bit2 file_enc_sha256 present (decoded)
+const MW_KIND    = 0x004B0010;   // 1 image 2 video 3 audio 4 document (HKDF info table)
+const MW_TOT     = 0x004B0018;   // downloaded enc||mac length
+const MW_PLEN    = 0x004B0020;   // plaintext length
+const MW_PL      = 0x004B0028;   // length of the final spool path at MW_P1
+const MW_TL      = 0x004B0030;   // length of the temporary spool path at MW_P2
+const MW_SZ      = 0x004B0038;   // size_bytes column (declared by the sender, informative)
+const MW_LPL     = 0x004B0040;   // length of local_path column at MW_LP (0 = none)
+const MW_MIL     = 0x004B0048;   // length of the mime type at MW_MIME
+const MW_TYL     = 0x004B0050;   // length of attachment_type at MW_TYPE
+const MW_KB      = 0x004B1000;   // 128 B media_key (base64 text from metadata_json)
+const MW_SB      = 0x004B1080;   // 128 B file_sha256 (base64 text)
+const MW_EB      = 0x004B1100;   // 128 B file_enc_sha256 (base64 text)
+const MW_MIME    = 0x004B1200;   // 256 B mime type
+const MW_TYPE    = 0x004B1300;   // 64 B attachment_type
+const MW_LP      = 0x004B1400;   // 2 KiB local_path column
+const MW_P1      = 0x004B2000;   // 4 KiB final spool path (NUL-terminated)
+const MW_P2      = 0x004B3000;   // 4 KiB temporary spool path (NUL-terminated)
+const MW_ENC_CAP = 0x00EFFFF0;   // largest enc||mac body accepted (15 MiB - 16): iv (16) + body fit inside MB_ENC
+const MW_MS      = 45000;        // download deadline (ms)
