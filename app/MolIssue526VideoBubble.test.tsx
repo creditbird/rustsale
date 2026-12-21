@@ -2,8 +2,8 @@
  * RS #526: a video message (Zalo `chat.video.msg`, WhatsApp `videoMessage`, Messenger `video_data`, Telegram once ingested)
  * renders as a video bubble (poster, play disc, duration, size) and never as the grey "Tệp đính kèm" file card; a click
  * opens the in-app viewer (play/pause, seek, volume, fullscreen, save, open externally) fed by a `file://` URL of the
- * media worker's spool copy. 0 video bytes enter QuickJS. WhatsApp inbound media is end-to-end encrypted: the viewer
- * says so instead of playing ciphertext. The real GStreamer playback, the real worker and the real channels are not
+ * media worker's spool copy. 0 video bytes enter QuickJS. WhatsApp inbound media is end-to-end encrypted: since RS #529
+ * the WhatsApp worker decrypts it (see MolIssue529WhatsAppVideo.test.tsx). The real GStreamer playback, the real worker and the real channels are not
  * covered here.
  */
 import { expect, open, test, type OpenOptions } from "nsh/test";
@@ -19,7 +19,6 @@ import {
   VIDEO_BUBBLE_MAX_H,
   VIDEO_BUBBLE_MAX_W,
   VIDEO_BUBBLE_MIN_EDGE,
-  WHATSAPP_VIDEO_BLOCKED_MESSAGE,
 } from "./stores/videoAttachment";
 import { attachmentVideoFile, type MediaDeps } from "./stores/mediaSpool";
 import { clampSeek, clampVolume, VIDEO_SEEK_STEP_S, VIDEO_VOLUME_STEP } from "./components/conversation/VideoViewerModal";
@@ -125,7 +124,6 @@ test("RS #526 (unit): isEncryptedRemoteVideo flags only a WhatsApp CDN URL with 
   expect(isEncryptedRemoteVideo({ remoteUrl: "https://evil-whatsapp.net/x", localPath: null })).toBe(false);
   expect(isEncryptedRemoteVideo({ remoteUrl: "https://whatsapp.net.evil.com/x", localPath: null })).toBe(false);
   expect(isEncryptedRemoteVideo({ remoteUrl: null, localPath: null })).toBe(false);
-  expect(WHATSAPP_VIDEO_BLOCKED_MESSAGE).toContain("mã hoá đầu-cuối");
 });
 
 test("RS #526 (unit): viewer seek and volume are clamped", () => {
@@ -573,7 +571,7 @@ test("RS #526: a video the worker cannot fetch shows a retryable error, never a 
   app.dispose();
 });
 
-test("RS #526: a WhatsApp video says it is end-to-end encrypted and downloads nothing (no ciphertext handed to the player)", async () => {
+test("RS #526/#529: a WhatsApp video no longer stops at an \"end-to-end encrypted\" notice and never goes through the plain downloadAttachment", async () => {
   const rig = createRig();
   const { convId, attId } = seedVideo(rig, {
     channel: "whatsapp",
@@ -584,11 +582,10 @@ test("RS #526: a WhatsApp video says it is end-to-end encrypted and downloads no
   const app = await openApp(rig);
   await openVideoConversation(app, convId, attId);
   await app.press(`id:msg-video-${attId}`);
-  await app.waitFor("id:video-viewer-error", { timeout: 4000 });
-  expect(has(app, "mã hoá đầu-cuối")).toBe(true);
-  expect(app.shows("id:video-viewer-retry")).toBe(false);
-  expect(app.shows("id:video-viewer-open-fallback")).toBe(false);
-  expect(rig.downloadCalls).toEqual([]);
+  await app.waitFor("id:video-viewer-modal", { timeout: 4000 });
+  await settle();
+  expect(has(app, "chưa giải mã được tệp video")).toBe(false);
+  expect(rig.downloadCalls).toEqual([]); // ciphertext is never fetched by the generic media worker (the WhatsApp worker decrypts it: RS #529)
   app.dispose();
 });
 

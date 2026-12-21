@@ -148,6 +148,8 @@ import wa_db_bridge::emit_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_login_upsert(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_pick_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_logged_out(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_media_get(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_media_set(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_disconnect_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::unlink_family(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -322,6 +324,7 @@ include "wa_off.wl";
 include "wa_astate.wl";
 include "wa_astate_ks.wl";
 include "wa_astate_sync.wl";
+include "wa_media_dl.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to
@@ -443,6 +446,7 @@ func args_one(ao, al, mode) {
         || eq_cd(ko, kl, K_QR3.off, K_QR3.len) || eq_cd(ko, kl, K_QR4.off, K_QR4.len);
     }
     if (mode == 4) { ok = eq_cd(ko, kl, K_ACC1.off, K_ACC1.len) || eq_cd(ko, kl, K_ACC2.off, K_ACC2.len); }
+    if (mode == 5) { ok = eq_cd(ko, kl, K_MW1.off, K_MW1.len) || eq_cd(ko, kl, K_MW2.off, K_MW2.len); }
     if (!ok || found >= 0) { return -1; }   // unknown field (deny_unknown_fields) or duplicate alias
     found = sp_mk(ld64le(out + 16), ld64le(out + 24));
     p = ld64le(out + 32);
@@ -1156,6 +1160,7 @@ export func handle_line(off, len) {
     if (c < 0) { return reply_bad_args(id_o, id_l, op_o, op_l); }
     return op_qr_image(id_o, id_l, sp_off(c), sp_len(c));
   }
+  if (eq_cd(op_o, op_l, S_OP_WMEDIA.off, S_OP_WMEDIA.len)) { return op_wa_media(id_o, id_l, sp_mk(ar_o, ar_l), sp_mk(op_o, op_l)); }
   if (eq_cd(op_o, op_l, S_OP_DISC.off, S_OP_DISC.len)) {
     let v = args_one(ar_o, ar_l, 4);
     let a = v < 0 ? -1 : id_value(v);
