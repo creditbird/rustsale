@@ -9,6 +9,16 @@
 import process from "process";
 import { signal } from "nsh";
 import { EngineClient, type EngineClientOptions, type EngineEvent, type EngineState } from "../engine";
+import {
+  callDesktopDaemon,
+  desktopDaemonState,
+  hasDesktopDaemonCallerOverride,
+  isDesktopDaemonManaged,
+  registerDaemonStateSync,
+  setDesktopDaemonChannelState,
+  setDesktopDaemonDataDir,
+  startDesktopDaemon,
+} from "./daemon";
 
 export const engineState = signal<EngineState>("stopped");
 export const engineRestarts = signal(0);
@@ -16,16 +26,58 @@ export const engineRestarts = signal(0);
 export const engineProblem = signal<string | null>(null);
 
 let client: EngineClient | null = null;
-let make: (opts: EngineClientOptions) => EngineClient = (opts) => new EngineClient(opts);
+let customFactory: ((opts: EngineClientOptions) => EngineClient) | null = null;
+let channelOpSeq = 0;
 
 /** Tests only: build the client with a fake child process. Forgets any client made before. */
 export function useEngineFactory(f: ((opts: EngineClientOptions) => EngineClient) | null): void {
-  make = f ?? ((opts) => new EngineClient(opts));
+  customFactory = f;
   client = null;
+  channelOpSeq += 1;
   engineState.set("stopped");
   engineRestarts.set(0);
   engineProblem.set(null);
 }
+
+/** True while a test has installed a custom `EngineClient` factory via `useEngineFactory`. */
+export function hasEngineFactoryOverride(): boolean {
+  return customFactory !== null;
+}
+
+registerDaemonStateSync((snap) => {
+  if (hasEngineFactoryOverride()) return;
+  engineRestarts.set(snap.restarts);
+  if (snap.state === "running" || snap.callerActive) {
+    engineState.set(snap.channels.wa);
+    if (snap.channels.wa === "running" || snap.channels.wa === "stopped") {
+      engineProblem.set(null);
+    } else if (snap.problem !== null) {
+      engineProblem.set(snap.problem);
+    }
+    return;
+  }
+  if (snap.state === "stopped") {
+    engineState.set("stopped");
+    engineProblem.set(null);
+    return;
+  }
+  if (snap.state === "dead") {
+    engineState.set("dead");
+    engineProblem.set(snap.problem);
+    return;
+  }
+  if (snap.state === "backoff") {
+    engineState.set("backoff");
+    return;
+  }
+  if (snap.state === "stopping") {
+    if (engineState() !== "stopped") engineState.set("stopping");
+    return;
+  }
+  if (engineState() === "dead" || engineState() === "backoff") {
+    engineState.set("starting");
+  }
+});
 
 function sync(c: EngineClient, e: EngineEvent | null): void {
   engineState.set(c.state);
@@ -39,6 +91,7 @@ export function engineClient(opts: Partial<EngineClientOptions> = {}): EngineCli
   if (client !== null) return client;
   const dataDir = opts.dataDir ?? process.dataDir;
   if (dataDir === null || dataDir === undefined) throw new Error("this host has no data directory, so the engine cannot start");
+  const make = customFactory ?? ((o: EngineClientOptions) => new EngineClient(o));
   const c: EngineClient = make({
     ...opts,
     dataDir,
@@ -51,26 +104,96 @@ export function engineClient(opts: Partial<EngineClientOptions> = {}): EngineCli
   return c;
 }
 
-/** Starts the engine; a start that cannot work (file missing) shows up as `engineProblem`, never as a throw. */
+/** Starts the engine (or the `wa` channel via `rsale-daemon --desktop`); failures show up in `engineProblem`, never throw. */
 export function startEngine(opts: Partial<EngineClientOptions> = {}): void {
+  if (hasEngineFactoryOverride()) {
+    try {
+      const c = engineClient(opts);
+      c.start();
+      sync(c, null);
+    } catch (e) {
+      engineState.set("dead");
+      engineProblem.set(e instanceof Error ? e.message : String(e));
+    }
+    return;
+  }
+  const seq = ++channelOpSeq;
   try {
-    const c = engineClient(opts);
-    c.start();
-    sync(c, null);
+    if (opts.dataDir !== undefined) setDesktopDaemonDataDir(opts.dataDir);
+    if (!hasDesktopDaemonCallerOverride()) {
+      const ds = desktopDaemonState();
+      if (ds === "stopped" || ds === "dead") {
+        startDesktopDaemon(opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {});
+      }
+    }
+    engineState.set("starting");
+    engineProblem.set(null);
+    void callDesktopDaemon("daemon", "daemon.startChannel", { channel: "wa" })
+      .then((res) => {
+        if (seq !== channelOpSeq || hasEngineFactoryOverride()) return;
+        const st = (res as { state?: unknown } | null)?.state;
+        const next = st === "stopped" || st === "dead" ? st : "running";
+        setDesktopDaemonChannelState("wa", next);
+        engineState.set(next);
+        if (next === "running") engineProblem.set(null);
+      })
+      .catch((e) => {
+        if (seq !== channelOpSeq || hasEngineFactoryOverride()) return;
+        engineState.set("dead");
+        engineProblem.set(e instanceof Error ? e.message : String(e));
+      });
   } catch (e) {
     engineState.set("dead");
     engineProblem.set(e instanceof Error ? e.message : String(e));
   }
 }
 
-/** Stops the engine and waits for the process to go. */
+/** Stops the engine (or only the `wa` channel when managed by `rsale-daemon --desktop`, keeping daemon/Zalo/:8787 alive). */
 export async function stopEngine(): Promise<void> {
-  if (client === null) return;
-  const c = client;
-  const stopped = c.stop();
-  sync(c, null); // `stop()` sets `stopping` at once: the card shows it while the process goes
-  await stopped;
-  sync(c, null);
+  if (hasEngineFactoryOverride()) {
+    if (client === null) return;
+    const c = client;
+    const stopped = c.stop();
+    sync(c, null); // `stop()` sets `stopping` at once: the card shows it while the process goes
+    await stopped;
+    sync(c, null);
+    return;
+  }
+  if (!isDesktopDaemonManaged()) {
+    if (client === null) return;
+    const c = client;
+    const stopped = c.stop();
+    sync(c, null);
+    await stopped;
+    sync(c, null);
+    return;
+  }
+  const seq = ++channelOpSeq;
+  if (!hasDesktopDaemonCallerOverride()) {
+    const ds = desktopDaemonState();
+    if (ds === "stopped" || ds === "dead" || ds === "stopping") {
+      setDesktopDaemonChannelState("wa", "stopped");
+      engineState.set("stopped");
+      return;
+    }
+  }
+  engineState.set("stopping");
+  try {
+    await callDesktopDaemon("daemon", "daemon.stopChannel", { channel: "wa" });
+    if (seq !== channelOpSeq || hasEngineFactoryOverride()) return;
+    setDesktopDaemonChannelState("wa", "stopped");
+    engineState.set("stopped");
+  } catch (e) {
+    if (seq !== channelOpSeq || hasEngineFactoryOverride()) return;
+    const ds = desktopDaemonState();
+    if (ds === "stopped" || ds === "dead") {
+      setDesktopDaemonChannelState("wa", "stopped");
+      engineState.set(ds);
+    } else {
+      engineState.set("dead");
+      engineProblem.set(e instanceof Error ? e.message : String(e));
+    }
+  }
 }
 
 /** Start is offered only when no process is up or coming up; `stopping` waits until the old process has gone. */

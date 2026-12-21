@@ -36,6 +36,7 @@ import region csched.stale 31
 import region csched.work 32
 export region dmain.hrx 33
 export region dmain.scr 34
+import region ddesk.buf 35
 import func io::write_all_out 0
 import func io::fmt_u64_out 1
 import func dmed::init 2
@@ -52,6 +53,14 @@ import func dops::handle_v1_rpc 12
 import func dops::check_origin 13
 import func dops::handle_mcp 14
 import func dops::run_campaign_tick 29
+import func ddesk::init 31
+import func ddesk::acquire_lock_or_proxy 32
+import func ddesk::sync_local_api_clients 33
+import func ddesk::setup_unix_socket 34
+import func ddesk::boot_channels 35
+import func ddesk::poll_and_step 36
+import func ddesk::bind_http_loopback 37
+import func ddesk::accept_http 38
 export func daemon::main 27
 ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
 ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64
@@ -62,7 +71,10 @@ ffi 5 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
 ffi 6 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 7 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
 ffi 8 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64
-data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_LOCAL_API_PORT\0RUSTSALE_WORKER_BIN\0RUSTSALE_ENGINE_BIN\0RUSTSALE_LOCAL_API_CLIENTS_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_ALLOWED_IMAGE_DIRS\0RUSTSALE_RATE_LIMIT_SEND_PER_MIN\0RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN\0RUSTSALE_CAMPAIGN_TICK_MS\0--data-dir--secret-store--secrets-dir--port--worker-bin--engine-bin--help-h--version-Vrustsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rustsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrustsale-daemon 0.1.0\nrustsale-daemon: invalid argument\nrustsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrustsale-daemon: failed to bind 127.0.0.1 listen socket\nrustsale-daemon listening on http://127.0.0.1:\ncom.rustsale.crmcom.rustsale.crm.v4/proc/self/exe\0/rustsale-rul-worker/rustsale-engine/opt/rustsale-v4/rustsale-rul-worker/opt/rustsale-v4/rustsale-engine--data-dir=--secret-store=--secrets-dir=/rustsale.db/local-api-clients.json/audit.jsonl/allowed-images:/tmp/rustsale-allowed-imagesGETPOST/healthz/v1/rpc/mcpcontent-length:origin:authorization:bearer http.authHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"worker\":true,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":true,\"engine\":false,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":false,\"version\":\"0.1.0\"}RUSTSALE_ZALO_WORKER_BIN\0--zalo-worker-bin/rustsale-zalo-worker/opt/rustsale-v4/rustsale-zalo-workerRUSTSALE_LICENSE_WORKER_BIN\0--license-worker-bin/rustsale-license-worker/opt/rustsale-v4/rustsale-license-workerRUSTSALE_UTIL_WORKER_BIN\0--util-worker-bin/rustsale-util-worker/opt/rustsale-v4/rustsale-util-workerRUSTSALE_SCRAPER_WORKER_BIN\0--scraper-worker-bin/rustsale-scraper-worker/opt/rustsale-v4/rustsale-scraper-workerRUSTSALE_MEDIA_WORKER_BIN\0--media-worker-bin/rustsale-media-worker/opt/rustsale-v4/rustsale-media-workerRUSTSALE_WA_WORKER_BIN\0--wa-worker-bin/rustsale-wa-worker/opt/rustsale-v4/rustsale-wa-workerRUSTSALE_PORT\0rsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrsale-daemon 0.1.0\nrsale-daemon: invalid argument\nrsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrsale-daemon: failed to bind 127.0.0.1 listen socket\nrsale-daemon listening on http://127.0.0.1:/rsale-rul-worker/opt/rsale/rsale-rul-worker/rsale-wa-worker/rsale-engine/opt/rsale/rsale-wa-worker/opt/rsale/rsale-engine/rsale-zalo-worker/opt/rsale/rsale-zalo-worker/rsale-license-worker/opt/rsale/rsale-license-worker/rsale-util-worker/opt/rsale/rsale-util-worker/rsale-scraper-worker/opt/rsale/rsale-scraper-worker/rsale-media-worker/opt/rsale/rsale-media-workerRUSTSALE_TG_WORKER_BIN\0--tg-worker-bin/rsale-tg-worker/opt/rsale/rsale-tg-worker"
+ffi 9 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
+ffi 10 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
+ffi 11 lib="libc.so.6" sym="close" params=i64 ret=i64
+data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_LOCAL_API_PORT\0RUSTSALE_WORKER_BIN\0RUSTSALE_ENGINE_BIN\0RUSTSALE_LOCAL_API_CLIENTS_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_ALLOWED_IMAGE_DIRS\0RUSTSALE_RATE_LIMIT_SEND_PER_MIN\0RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN\0RUSTSALE_CAMPAIGN_TICK_MS\0--data-dir--secret-store--secrets-dir--port--worker-bin--engine-bin--help-h--version-Vrustsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rustsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrustsale-daemon 0.1.0\nrustsale-daemon: invalid argument\nrustsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrustsale-daemon: failed to bind 127.0.0.1 listen socket\nrustsale-daemon listening on http://127.0.0.1:\ncom.rustsale.crmcom.rustsale.crm.v4/proc/self/exe\0/rustsale-rul-worker/rustsale-engine/opt/rustsale-v4/rustsale-rul-worker/opt/rustsale-v4/rustsale-engine--data-dir=--secret-store=--secrets-dir=/rustsale.db/local-api-clients.json/audit.jsonl/allowed-images:/tmp/rustsale-allowed-imagesGETPOST/healthz/v1/rpc/mcpcontent-length:origin:authorization:bearer http.authHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"worker\":true,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":true,\"engine\":false,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":false,\"version\":\"0.1.0\"}RUSTSALE_ZALO_WORKER_BIN\0--zalo-worker-bin/rustsale-zalo-worker/opt/rustsale-v4/rustsale-zalo-workerRUSTSALE_LICENSE_WORKER_BIN\0--license-worker-bin/rustsale-license-worker/opt/rustsale-v4/rustsale-license-workerRUSTSALE_UTIL_WORKER_BIN\0--util-worker-bin/rustsale-util-worker/opt/rustsale-v4/rustsale-util-workerRUSTSALE_SCRAPER_WORKER_BIN\0--scraper-worker-bin/rustsale-scraper-worker/opt/rustsale-v4/rustsale-scraper-workerRUSTSALE_MEDIA_WORKER_BIN\0--media-worker-bin/rustsale-media-worker/opt/rustsale-v4/rustsale-media-workerRUSTSALE_WA_WORKER_BIN\0--wa-worker-bin/rustsale-wa-worker/opt/rustsale-v4/rustsale-wa-workerRUSTSALE_PORT\0rsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrsale-daemon 0.1.0\nrsale-daemon: invalid argument\nrsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrsale-daemon: failed to bind 127.0.0.1 listen socket\nrsale-daemon listening on http://127.0.0.1:/rsale-rul-worker/opt/rsale/rsale-rul-worker/rsale-wa-worker/rsale-engine/opt/rsale/rsale-wa-worker/opt/rsale/rsale-engine/rsale-zalo-worker/opt/rsale/rsale-zalo-worker/rsale-license-worker/opt/rsale/rsale-license-worker/rsale-util-worker/opt/rsale/rsale-util-worker/rsale-scraper-worker/opt/rsale/rsale-scraper-worker/rsale-media-worker/opt/rsale/rsale-media-workerRUSTSALE_TG_WORKER_BIN\0--tg-worker-bin/rsale-tg-worker/opt/rsale/rsale-tg-worker--desktoprsale-daemon: warning: failed to bind 127.0.0.1 listen socket; continuing in desktop stdio mode\n"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=i64:plain
@@ -129,6 +141,16 @@ proof 64 rule=func_sig target=27 lo=0 hi=0 witness=i64
 proof 65 rule=func_sig target=28 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 66 rule=func_sig target=29 lo=1 hi=i64 witness=i64
 proof 67 rule=func_sig target=30 lo=2 hi=i64,i64 witness=i64
+proof 68 rule=region_decl target=35 lo=0 hi=3670016 witness=u8:plain
+proof 69 rule=func_sig target=31 lo=0 hi=0 witness=i64
+proof 70 rule=func_sig target=32 lo=2 hi=i64,i64 witness=i64
+proof 71 rule=func_sig target=33 lo=2 hi=i64,i64 witness=i64
+proof 72 rule=func_sig target=34 lo=1 hi=i64 witness=i64
+proof 73 rule=func_sig target=35 lo=0 hi=0 witness=i64
+proof 74 rule=func_sig target=36 lo=2 hi=i64,i64 witness=i64
+proof 75 rule=func_sig target=37 lo=1 hi=i64 witness=i64
+proof 76 rule=func_sig target=38 lo=1 hi=i64 witness=i64
+proof 77 rule=func_sig target=39 lo=3 hi=i64,i64,i64 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=10..=13 pre=owned post=owned
@@ -156,10 +178,19 @@ func_region_effect func=23 slot=33 pre=owned post=owned
 func_region_effect func=24 slot=33 pre=owned post=owned
 func_region_effect func=25 slots=0,24 pre=owned post=owned
 func_region_effect func=26 slots=0..=33 pre=owned post=owned
-func_region_effect func=27 slots=0..=34 pre=owned post=owned
+func_region_effect func=27 slots=0..=35 pre=owned post=owned
 func_region_effect func=28 slots=0,12..=15,17..=20,34 pre=owned post=owned
 func_region_effect func=29 slots=1..=4,17..=22,24..=32 pre=owned post=owned
-func_region_effect func=30 slots=0..=34 pre=owned post=owned
+func_region_effect func=30 slots=0..=35 pre=owned post=owned
+func_region_effect func=31 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=32 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=33 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=34 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=35 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=36 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=37 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=38 slots=1..=4,17..=22,35 pre=owned post=owned
+func_region_effect func=39 slot=0 pre=owned post=owned
 # func 15: write_seg_fd(i64, i64, i64) -> i64
 Func 15
 %3 = 0
@@ -178,7 +209,7 @@ RegionStore u8x1 0 $0 $6
 Br 0
 End
 End
-Call 0(%0, 0, %2)
+Call 39(%0, 0, %2)
 End 0
 # func 16: scr_eq_seg(i64, i64, i64, i64) -> i64
 Func 16
@@ -442,11 +473,10 @@ $2 = MaskNot $1
 BrIf $2 1
 $3 = LocalGet 0
 $4 = Sub %1 $0
-$5 = SysWrite $3 24 $0 $4
-$6 = CmpEq $5 -4
-If $6
-Br 1
-End
+RegionLease u8x1 24
+$w20_b = FfiBuf 24 ptr_ro $0 $4
+$5 = FfiCall 10 $3 $w20_b $4
+RegionEndLease u8x1 24
 $7 = CmpGt $5 0
 $8 = MaskNot $7
 BrIf $8 1
@@ -840,7 +870,7 @@ RegionStore u8x1 0 $98 $99
 Br 0
 End
 End
-Call 0($0, 0, %4)
+Call 39($0, 0, %4)
 $100 = CmpGt $2 0
 If $100
 Call 20($0, $2)
@@ -858,11 +888,8 @@ $2 = CmpLt $1 32768
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Sub 32768 $1
-$5 = SysRead $0 33 $1 $4
-$6 = CmpEq $5 -4
-If $6
-Br 1
-End
+$r26_b1 = FfiBuf 33 ptr_mut $1 $4
+$5 = FfiCall 9 $0 $r26_b1 $4
 $7 = CmpGt $5 0
 $8 = MaskNot $7
 BrIf $8 1
@@ -1248,11 +1275,8 @@ $180 = CmpLt $179 $178
 $181 = MaskNot $180
 BrIf $181 1
 $182 = Sub $178 $179
-$183 = SysRead $0 33 $179 $182
-$184 = CmpEq $183 -4
-If $184
-Br 1
-End
+$r26_b2 = FfiBuf 33 ptr_mut $179 $182
+$183 = FfiCall 9 $0 $r26_b2 $182
 $185 = CmpGt $183 0
 $186 = MaskNot $185
 BrIf $186 1
@@ -1303,6 +1327,7 @@ Call 2()
 Call 3()
 Call 7()
 Call 11()
+Call 31()
 RegionNew u8x1 33 557056
 RegionNew u8x1 34 16384
 %0 = 8787
@@ -1314,6 +1339,7 @@ RegionNew u8x1 34 16384
 %6 = 0
 %7 = 0
 %8 = 5000
+%63 = 0
 $0 = Call 17(0, 18, 0, 3900)
 $1 = CmpGt $0 0
 If $1
@@ -1470,6 +1496,7 @@ End
 $64 = Call 17(277, 26, 0, 32)
 $65 = CmpGt $64 0
 If $65
+RegionStore 17 105 1
 $66 = Call 18(0, $64)
 $67 = CmpEq $66 0
 If $67
@@ -2102,6 +2129,12 @@ RegionStore 17 102 $tg_a4
 RegionStore 17 103 1
 %46 = 1
 End
+$dk_a0 = Call 16(0, $198, 5172, 9)
+$dk_a1 = CmpEq $dk_a0 1
+If $dk_a1
+%63 = 1
+%46 = 1
+End
 $309 = CmpEq %46 0
 If $309
 Call 15(2, 4505, 31)
@@ -2139,68 +2172,41 @@ $322 = FfiBuf 18 ptr_nul $320 $321
 FfiCall 4 $322 448
 FfiCall 5 $322 448
 RegionEndLease u8x1 18
+$dk_isd = CmpEq %63 1
+$dk_ts = RegionLoad 17 105
+$dk_notick = CmpEq $dk_ts 0
+$dk_z = MaskAnd $dk_isd $dk_notick
+If $dk_z
+%8 = 0
+End
+RegionStore 17 105 0
+Call 32($316, %63)
+Call 33($316, %6)
+Call 34($316)
 RegionStore 17 22 %3
 RegionStore 17 23 %4
 RegionStore 17 24 %5
 Call 28($316, %6, %7, %2)
 $323 = LocalGet 0
-%60 = 0
-Block
-Loop
-$324 = LocalGet 60
-$325 = CmpLt $324 16
-$326 = MaskNot $325
-BrIf $326 1
-$327 = Cast u8x1 0
-RegionStore u8x1 34 $324 $327
-%60 = Add $324 1
-Br 0
-End
-End
-$328 = ConstI64 0
-$329 = Cast u8x1 2
-RegionStore u8x1 34 $328 $329
-$330 = ConstI64 2
-$331 = ShrU $323 8
-$332 = BitAnd $331 255
-$333 = Cast u8x1 $332
-RegionStore u8x1 34 $330 $333
-$334 = ConstI64 3
-$335 = BitAnd $323 255
-$336 = Cast u8x1 $335
-RegionStore u8x1 34 $334 $336
-$337 = ConstI64 4
-$338 = Cast u8x1 127
-RegionStore u8x1 34 $337 $338
-$339 = ConstI64 7
-$340 = Cast u8x1 1
-RegionStore u8x1 34 $339 $340
-$341 = SysSocket 2 1 0
-$342 = CmpLt $341 0
-If $342
+%45 = Call 37($323)
+$hb_fail = CmpLt %45 0
+If $hb_fail
+$hb_desk = CmpEq %63 1
+If $hb_desk
+Call 15(2, 5181, 96)
+Else
 Call 15(2, 4630, 53)
 SysExit 1
 End
-SysSetsockopt $341 1 1
-$343 = SysBind $341 34 0 16
-$344 = CmpLt $343 0
-If $344
-Call 15(2, 4630, 53)
-SysExit 1
+%47 = 0
+%46 = 0
+Else
+%47 = 1
+%46 = RegionLoad 17 106
 End
-$345 = SysListen $341 128
-$346 = CmpLt $345 0
-If $346
-Call 15(2, 4630, 53)
-SysExit 1
-End
-SysGetsockname $341 34 0 16
-$347 = RegionLoad u8x1 34 2
-$348 = Cast $347
-$349 = Shl $348 8
-$350 = RegionLoad u8x1 34 3
-$351 = Cast $350
-$352 = BitOr $349 $351
+Call 35()
+$hb_ok2 = CmpEq %47 1
+If $hb_ok2
 %59 = 0
 %61 = 0
 Block
@@ -2220,7 +2226,7 @@ RegionStore u8x1 0 $359 $360
 Br 0
 End
 End
-$361 = Call 1(%59, $352)
+$361 = Call 1(%59, %46)
 %59 = Add %59 $361
 %62 = 0
 Block
@@ -2241,7 +2247,8 @@ Br 0
 End
 End
 Call 0(2, 0, %59)
-Call 30($341, %8)
+End
+Call 30(%45, %8)
 End 0
 # func 28: setup_daemon_paths(i64, i64, i64, i64) -> i64
 Func 28
@@ -3368,8 +3375,6 @@ $tg_s44 = Add $tg_s42 $tg_s43
 $tg_s45 = Cast u8x1 0
 RegionStore u8x1 18 $tg_s44 $tg_s45
 RegionStore 17 102 $tg_s43
-Call 8()
-Call 9()
 End 0
 # func 30: serve_loop(i64, i64) -> i64
 Func 30
@@ -3381,6 +3386,7 @@ $2 = SysClockGettime 1
 %3 = Add %4 $1
 Block
 Loop
+%5 = 500
 $3 = CmpGt $1 0
 If $3
 $4 = SysClockGettime 1
@@ -3405,65 +3411,48 @@ $10 = CmpLt %5 1
 If $10
 %5 = 1
 End
-$11 = CmpGt %5 $1
+$11 = CmpGt %5 500
 If $11
-%5 = $1
-End
-$12 = ConstI64 16000
-$13 = BitAnd $0 255
-$14 = Cast u8x1 $13
-RegionStore u8x1 34 $12 $14
-$15 = ConstI64 16001
-$16 = ShrU $0 8
-$17 = BitAnd $16 255
-$18 = Cast u8x1 $17
-RegionStore u8x1 34 $15 $18
-$19 = ConstI64 16002
-$20 = ShrU $0 16
-$21 = BitAnd $20 255
-$22 = Cast u8x1 $21
-RegionStore u8x1 34 $19 $22
-$23 = ConstI64 16003
-$24 = ShrU $0 24
-$25 = BitAnd $24 255
-$26 = Cast u8x1 $25
-RegionStore u8x1 34 $23 $26
-$27 = ConstI64 16004
-$28 = Cast u8x1 1
-RegionStore u8x1 34 $27 $28
-$29 = ConstI64 16005
-$30 = Cast u8x1 0
-RegionStore u8x1 34 $29 $30
-$31 = ConstI64 16006
-$32 = Cast u8x1 0
-RegionStore u8x1 34 $31 $32
-$33 = ConstI64 16007
-$34 = Cast u8x1 0
-RegionStore u8x1 34 $33 $34
-$35 = FfiBuf 34 ptr_mut 16000 8
-$36 = FfiCall 8 $35 1 %5
-$37 = Shl $36 32
-$38 = ShrS $37 32
-$39 = CmpLt $38 0
-If $39
-Br 3
-End
-$40 = CmpEq $38 0
-If $40
-Br 2
+%5 = 500
 End
 End
-$41 = SysAccept $0 none none 0
-$42 = CmpEq $41 -4
-If $42
-Br 1
-End
+$ready = Call 36($0, %5)
+$is_rd = CmpEq $ready 1
+$has_h = CmpLt $0 0
+$nhas_h = MaskNot $has_h
+$do_ac = MaskAnd $is_rd $nhas_h
+If $do_ac
+$41 = Call 38($0)
 $43 = CmpLt $41 0
 $44 = MaskNot $43
 If $44
 Call 26($41)
-SysClose $41
+FfiCall 11 $41
 End
+End
+Br 0
+End
+End
+End 0
+# func 39: write_all_out_os(i64, i64, i64) -> i64
+Func 39
+%3 = 0
+Block
+Loop
+$0 = LocalGet 3
+$1 = CmpLt $0 %2
+$2 = MaskNot $1
+BrIf $2 1
+$3 = Add %1 $0
+$4 = Sub %2 $0
+RegionLease u8x1 0
+$wb = FfiBuf 0 ptr_ro $3 $4
+$5 = FfiCall 10 %0 $wb $4
+RegionEndLease u8x1 0
+$6 = CmpGt $5 0
+$7 = MaskNot $6
+BrIf $7 1
+%3 = Add $0 $5
 Br 0
 End
 End

@@ -65,4 +65,45 @@ run "$H" RSALE_DATA_DIR="$T/elsewhere" >/dev/null
 H="$T/fresh"; mkdir -p "$H/.local/share"; run "$H" >/dev/null
 [[ ! -e "$H/.local/share/rsale" && ! -e "$H/.local/share/rustsale-v4" ]] && ok "6 fresh install: no dirs created by the launcher" || bad "6 fresh"
 
+# 7. RS #536: zalo-worker.lock / tg-worker.lock / daemon.lock held -> skip move, symlink only.
+for lname in zalo-worker.lock tg-worker.lock daemon.lock; do
+  H="$(mkhome "busy-$lname")"; D="$H/.local/share"; : > "$D/rustsale-v4/$lname"
+  flock "$D/rustsale-v4/$lname" sleep 60 & HOLD_PID=$!; sleep 0.3
+  run "$H" >/dev/null
+  [[ -d "$D/rustsale-v4" && ! -L "$D/rustsale-v4" && -L "$D/rsale" ]] && ok "7 $lname held: not moved, link only" || bad "7 $lname moved while held"
+  stop_holder
+done
+
+# 8. RS #536: local-api-clients.json synced from com.rustsale.crm -> rsale (0600, source untouched, logged).
+H="$T/sync-crm"; D="$H/.local/share"
+mkdir -p "$D/rsale" "$D/com.rustsale.crm"
+printf '[{"name":"cli","sha256":"%064d","scopes":["admin"]}]\n' 0 > "$D/com.rustsale.crm/local-api-clients.json"
+run "$H" >/dev/null
+[[ -f "$D/rsale/local-api-clients.json" && "$(stat -c %a "$D/rsale/local-api-clients.json")" == "600" ]] && ok "8 synced from com.rustsale.crm with mode 0600" || bad "8 sync from com.rustsale.crm failed"
+cmp -s "$D/com.rustsale.crm/local-api-clients.json" "$D/rsale/local-api-clients.json" && ok "8 synced bytes identical and source untouched" || bad "8 synced bytes differ"
+grep -q 'synced local-api-clients.json' "$D/rsale-migration.log" && ok "8 sync logged" || bad "8 sync not logged"
+
+# 9. RS #536: existing target local-api-clients.json (even []) is NEVER overwritten.
+H="$T/sync-nooverwrite"; D="$H/.local/share"
+mkdir -p "$D/rsale" "$D/com.rustsale.crm"
+printf '[]\n' > "$D/rsale/local-api-clients.json"
+printf '[{"name":"old"}]\n' > "$D/com.rustsale.crm/local-api-clients.json"
+run "$H" >/dev/null
+[[ "$(cat "$D/rsale/local-api-clients.json")" == "[]" ]] && ok "9 existing [] target not overwritten" || bad "9 overwrote existing target"
+
+# 10. RS #536: symlink source or invalid non-array or >256 KiB source is rejected.
+H="$T/sync-reject"; D="$H/.local/share"
+mkdir -p "$D/rsale" "$D/com.rustsale.crm"
+printf '[{"name":"secret"}]\n' > "$T/outside.json"
+ln -s "$T/outside.json" "$D/com.rustsale.crm/local-api-clients.json"
+run "$H" >/dev/null
+[[ ! -e "$D/rsale/local-api-clients.json" ]] && ok "10 symlink source rejected" || bad "10 accepted symlink source"
+rm -f "$D/com.rustsale.crm/local-api-clients.json"
+printf '{"not":"array"}\n' > "$D/com.rustsale.crm/local-api-clients.json"
+run "$H" >/dev/null
+[[ ! -e "$D/rsale/local-api-clients.json" ]] && ok "10 non-array JSON rejected" || bad "10 accepted non-array"
+python3 -c 'import sys; sys.stdout.write("[" + " " * 262200 + "]")' > "$D/com.rustsale.crm/local-api-clients.json"
+run "$H" >/dev/null
+[[ ! -e "$D/rsale/local-api-clients.json" ]] && ok "10 >256 KiB source rejected" || bad "10 accepted oversized source"
+
 exit "$fail"

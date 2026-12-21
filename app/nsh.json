@@ -139,6 +139,7 @@
         "xdg-open",
         "open",
         "explorer.exe",
+        "/opt/rsale/rsale-daemon",
         "/opt/rsale/rsale-rul-worker",
         "/opt/rsale/rsale-wa-worker",
         "/opt/rsale/rsale-zalo-worker",

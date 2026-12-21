@@ -11,6 +11,16 @@ import {
   type ZaloWorkerEvent,
   type ZaloWorkerState,
 } from "../zalo";
+import {
+  callDesktopDaemon,
+  desktopDaemonChannels,
+  desktopDaemonState,
+  hasDesktopDaemonCallerOverride,
+  isDesktopDaemonManaged,
+  nudgeDesktopDaemon,
+  registerDaemonStateSync,
+  setDesktopDaemonChannelState,
+} from "./daemon";
 
 export const zaloWorkerState = signal<ZaloWorkerState>("stopped");
 export const zaloWorkerRestarts = signal(0);
@@ -43,6 +53,49 @@ export function useZaloWorkerFactory(f: ((opts: ZaloWorkerClientOptions) => Zalo
 export function hasZaloWorkerFactoryOverride(): boolean {
   return customFactory !== null;
 }
+
+registerDaemonStateSync((snap) => {
+  if (hasZaloWorkerFactoryOverride()) return;
+  zaloWorkerRestarts.set(snap.restarts);
+  if (snap.diagnostic !== null) {
+    zaloWorkerDiagnostic.set(snap.diagnostic);
+    zaloWorkerDiagnostics.set(snap.diagnostics);
+  }
+  if (snap.state === "running" || snap.callerActive) {
+    zaloWorkerState.set(snap.channels.zalo);
+    zaloWorkerPermanent.set(false);
+    if (snap.channels.zalo === "running" || snap.channels.zalo === "stopped") {
+      zaloWorkerProblem.set(null);
+    } else if (snap.problem !== null) {
+      zaloWorkerProblem.set(snap.problem);
+    }
+    return;
+  }
+  if (snap.state === "stopped") {
+    zaloWorkerState.set("stopped");
+    zaloWorkerPermanent.set(false);
+    zaloWorkerProblem.set(null);
+    return;
+  }
+  if (snap.state === "dead") {
+    zaloWorkerState.set("dead");
+    zaloWorkerPermanent.set(snap.permanent);
+    zaloWorkerProblem.set(snap.problem);
+    return;
+  }
+  if (snap.state === "backoff") {
+    zaloWorkerState.set("backoff");
+    zaloWorkerPermanent.set(false);
+    return;
+  }
+  if (snap.state === "stopping") {
+    if (zaloWorkerState() !== "stopped") zaloWorkerState.set("stopping");
+    return;
+  }
+  if (zaloWorkerState() === "dead" || zaloWorkerState() === "backoff") {
+    zaloWorkerState.set("starting");
+  }
+});
 
 function sync(c: ZaloWorkerClient, e: ZaloWorkerEvent | null): void {
   zaloWorkerState.set(c.state);
@@ -89,11 +142,39 @@ export function startZaloWorker(opts: Partial<ZaloWorkerClientOptions> = {}): vo
 }
 
 /**
- * RS #424: called when the user opens Hội thoại or Cài đặt. A worker that died of a transient failure is revived
- * (never after fatal exit 75/64/78 or an explicit stop); a running one gets a liveness ping. Cheap and never throws.
- * Returns `true` when it did something.
+ * RS #424 / #536: called when the user opens Hội thoại or Cài đặt. When managed by `rsale-daemon --desktop`,
+ * nudges the daemon and gently starts the `zalo` channel if stopped/dead; otherwise revives/pings the direct
+ * `ZaloWorkerClient`. Cheap and never throws. Returns `true` when it did something.
  */
 export function recoverZaloWorkerOnScreenOpen(): boolean {
+  if (hasZaloWorkerFactoryOverride()) {
+    if (client === null) return false;
+    try {
+      const did = client.nudge();
+      sync(client, null);
+      return did;
+    } catch {
+      return false;
+    }
+  }
+  if (isDesktopDaemonManaged()) {
+    const nudged = nudgeDesktopDaemon();
+    const ch = desktopDaemonChannels().zalo;
+    if (
+      (desktopDaemonState() === "running" || hasDesktopDaemonCallerOverride()) &&
+      (ch === "stopped" || ch === "dead")
+    ) {
+      void callDesktopDaemon("daemon", "daemon.startChannel", { channel: "zalo" })
+        .then((res) => {
+          if (hasZaloWorkerFactoryOverride()) return;
+          const st = (res as { state?: unknown } | null)?.state;
+          setDesktopDaemonChannelState("zalo", st === "stopped" || st === "dead" ? st : "running");
+        })
+        .catch(() => undefined);
+      return true;
+    }
+    return nudged;
+  }
   if (client === null) return false;
   try {
     const did = client.nudge();

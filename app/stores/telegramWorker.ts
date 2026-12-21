@@ -24,6 +24,7 @@ import {
   type ZaloWorkerEvent,
   type ZaloWorkerState,
 } from "../zalo";
+import { registerDaemonStateSync } from "./daemon";
 
 export type TelegramWorkerState = ZaloWorkerState;
 export type TelegramWorkerEvent = ZaloWorkerEvent;
@@ -76,6 +77,45 @@ export function useTelegramWorkerFactory(
 export function hasTelegramWorkerFactoryOverride(): boolean {
   return customFactory !== null;
 }
+
+registerDaemonStateSync((snap) => {
+  if (hasTelegramWorkerFactoryOverride()) return;
+  telegramWorkerRestarts.set(snap.restarts);
+  if (snap.state === "running" || snap.callerActive) {
+    telegramWorkerState.set(snap.channels.tg);
+    telegramWorkerPermanent.set(false);
+    if (snap.channels.tg === "running" || snap.channels.tg === "stopped") {
+      telegramWorkerProblem.set(null);
+    } else if (snap.problem !== null) {
+      telegramWorkerProblem.set(snap.problem);
+    }
+    return;
+  }
+  if (snap.state === "stopped") {
+    telegramWorkerState.set("stopped");
+    telegramWorkerPermanent.set(false);
+    telegramWorkerProblem.set(null);
+    return;
+  }
+  if (snap.state === "dead") {
+    telegramWorkerState.set("dead");
+    telegramWorkerPermanent.set(snap.permanent);
+    telegramWorkerProblem.set(snap.problem);
+    return;
+  }
+  if (snap.state === "backoff") {
+    telegramWorkerState.set("backoff");
+    telegramWorkerPermanent.set(false);
+    return;
+  }
+  if (snap.state === "stopping") {
+    if (telegramWorkerState() !== "stopped") telegramWorkerState.set("stopping");
+    return;
+  }
+  if (telegramWorkerState() === "dead" || telegramWorkerState() === "backoff") {
+    telegramWorkerState.set("starting");
+  }
+});
 
 function resetQuietly(c: ZaloWorkerClient | null): void {
   if (c === null || client === c) client = null;

@@ -18,7 +18,17 @@ export func dch::resolve_conv_account 13
 export func dch::health_probe 14
 export func dch::ensure_zalo_worker 15
 export func dch::zalo_call 16
-ffi 0 lib="libc.so.6" sym="pipe" params=ptr_mut ret=i64
+export func dch::stop_child 6
+export func dch::drain_zalo_events 22
+export func dch::ensure_sidecar 24
+export func dch::sidecar_call 25
+export func dch::drain_sidecar_events 27
+export func dch::drain_sidecars_all 28
+export func dch::wa_call 29
+export func dch::has_enabled_zalo 30
+export func dch::emit_conv_invalidated 31
+export func dch::has_enabled_tg 33
+ffi 0 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="fork" params=none ret=i64
 ffi 2 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
@@ -37,7 +47,7 @@ ffi 15 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
 ffi 16 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
 ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
 ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":"
+data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\n"
 proof 2 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
 proof 3 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=524288 witness=u8:plain
@@ -61,11 +71,11 @@ proof 21 rule=func_sig target=13 lo=1 hi=i64 witness=i64
 proof 22 rule=func_sig target=14 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=1 pre=owned post=owned
 func_region_effect func=1 slot=2 pre=owned post=owned
-func_region_effect func=2 slots=0,3 pre=owned post=owned
+func_region_effect func=2 slots=0,1,3 pre=owned post=owned
 func_region_effect func=3 slot=3 pre=owned post=owned
 func_region_effect func=4 slot=3 pre=owned post=owned
 func_region_effect func=5 slots=0,3..=5 pre=owned post=owned
-func_region_effect func=6 slot=0 pre=owned post=owned
+func_region_effect func=6 slots=0,1 pre=owned post=owned
 func_region_effect func=7 slots=0..=5 pre=owned post=owned
 func_region_effect func=8 slots=0..=3 pre=owned post=owned
 func_region_effect func=9 slots=0,1 pre=owned post=owned
@@ -102,6 +112,16 @@ proof 112 rule=func_sig target=27 lo=1 hi=i64 witness=i64
 proof 113 rule=func_sig target=28 lo=0 hi=0 witness=i64
 func_region_effect func=27 slots=0,1,3..=5 pre=owned post=owned
 func_region_effect func=28 slots=0,1,3..=5 pre=owned post=owned
+proof 114 rule=func_sig target=29 lo=2 hi=i64,i64 witness=i64
+proof 115 rule=func_sig target=30 lo=0 hi=0 witness=i64
+proof 116 rule=func_sig target=31 lo=1 hi=i64 witness=i64
+proof 117 rule=func_sig target=32 lo=3 hi=i64,i64,i64 witness=i64
+proof 118 rule=func_sig target=33 lo=0 hi=0 witness=i64
+func_region_effect func=29 slots=0..=5 pre=owned post=owned
+func_region_effect func=30 slots=0,1 pre=owned post=owned
+func_region_effect func=31 slots=0,3 pre=owned post=owned
+func_region_effect func=32 slot=3 pre=owned post=owned
+func_region_effect func=33 slots=0,1 pre=owned post=owned
 # func 0: read_i32_le(i64) -> i64
 Func 0
 $0 = LocalGet 0
@@ -181,6 +201,15 @@ End
 End
 $8 = LocalGet 2
 $9 = LocalGet 3
+%15 = RegionLoad 0 111
+$tmo_le0 = CmpGt %15 0
+$tmo_bad = MaskNot $tmo_le0
+If $tmo_bad
+%15 = 60000
+End
+$tmo_clk0 = SysClockGettime 1
+$tmo_ms0 = Div $tmo_clk0 1000000
+%16 = Add $tmo_ms0 %15
 Block
 Loop
 $10 = RegionLoad 0 $9
@@ -269,6 +298,44 @@ $44 = Sub 1048576 $10
 $45 = CmpGt $44 65536
 If $45
 %14 = 65536
+End
+$tmo_clk1 = SysClockGettime 1
+%17 = Div $tmo_clk1 1000000
+%18 = Sub %16 %17
+$tmo_pos = CmpGt %18 0
+$tmo_exp = MaskNot $tmo_pos
+If $tmo_exp
+Return -1
+End
+$pfd_b0 = BitAnd $0 255
+$pfd_c0 = Cast u8x1 $pfd_b0
+RegionStore u8x1 1 20040 $pfd_c0
+$pfd_s1 = ShrU $0 8
+$pfd_b1 = BitAnd $pfd_s1 255
+$pfd_c1 = Cast u8x1 $pfd_b1
+RegionStore u8x1 1 20041 $pfd_c1
+$pfd_s2 = ShrU $0 16
+$pfd_b2 = BitAnd $pfd_s2 255
+$pfd_c2 = Cast u8x1 $pfd_b2
+RegionStore u8x1 1 20042 $pfd_c2
+$pfd_s3 = ShrU $0 24
+$pfd_b3 = BitAnd $pfd_s3 255
+$pfd_c3 = Cast u8x1 $pfd_b3
+RegionStore u8x1 1 20043 $pfd_c3
+$pfd_e0 = Cast u8x1 1
+RegionStore u8x1 1 20044 $pfd_e0
+$pfd_z0 = Cast u8x1 0
+RegionStore u8x1 1 20045 $pfd_z0
+RegionStore u8x1 1 20046 $pfd_z0
+RegionStore u8x1 1 20047 $pfd_z0
+$pfd_ptr = FfiBuf 1 ptr_mut 20040 8
+$pfd_rcr = FfiCall 11 $pfd_ptr 1 %18
+$pfd_shl = Shl $pfd_rcr 32
+$pfd_rc = ShrS $pfd_shl 32
+$pfd_ok = CmpGt $pfd_rc 0
+$pfd_nok = MaskNot $pfd_ok
+If $pfd_nok
+Return -1
 End
 $46 = Add $8 $10
 $47 = FfiBuf 3 ptr_mut $46 %14
@@ -431,6 +498,32 @@ $19 = ConstI64 27
 $20 = Add $4 1
 $21 = Rem $20 256
 RegionStore 0 $19 $21
+$pe_dm = RegionLoad 0 104
+$pe_ufd = RegionLoad 0 124
+$pe_isdm = CmpEq $pe_dm 1
+$pe_hasu = CmpLt $pe_ufd 0
+$pe_hasu2 = MaskNot $pe_hasu
+$pe_any = MaskOr $pe_isdm $pe_hasu2
+$pe_lenok = CmpGt $0 0
+$pe_capok = CmpLt $0 1048575
+$pe_l2 = MaskAnd $pe_lenok $pe_capok
+$pe_go = MaskAnd $pe_any $pe_l2
+If $pe_go
+$pe_nlp = Add 3145728 $0
+$pe_nl = Cast u8x1 10
+RegionStore u8x1 3 $pe_nlp $pe_nl
+$pe_wl = Add $0 1
+If $pe_isdm
+Call 32(1, 3145728, $pe_wl)
+End
+If $pe_hasu2
+$pe_wrc = Call 32($pe_ufd, 3145728, $pe_wl)
+$pe_wbad = CmpLt $pe_wrc 0
+If $pe_wbad
+RegionStore 0 110 1
+End
+End
+End
 End $3
 # func 6: stop_child(i64) -> i64
 Func 6
@@ -472,7 +565,33 @@ End
 $16 = CmpGt $7 0
 If $16
 FfiCall 8 $7 15
-FfiCall 7 $7 0 1
+%2 = 0
+%3 = 0
+Block
+Loop
+$sc_wraw = FfiCall 7 $7 0 1
+$sc_wshl = Shl $sc_wraw 32
+$sc_wrc = ShrS $sc_wshl 32
+$sc_w0 = CmpEq $sc_wrc 0
+$sc_wdone = MaskNot $sc_w0
+If $sc_wdone
+%3 = 1
+Br 2
+End
+$sc_lt = CmpLt %2 100
+$sc_nlt = MaskNot $sc_lt
+BrIf $sc_nlt 1
+$sc_slp = FfiBuf 1 ptr_mut 20048 8
+FfiCall 11 $sc_slp 0 20
+%2 = Add %2 1
+Br 0
+End
+End
+$sc_still = CmpEq %3 0
+If $sc_still
+FfiCall 8 $7 9
+FfiCall 7 $7 0 0
+End
 End
 RegionStore 0 $6 0
 $17 = Add $6 1
@@ -540,6 +659,14 @@ RegionStore 0 91 10
 RegionStore 0 97 -1
 RegionStore 0 98 -1
 RegionStore 0 99 10
+RegionStore 0 13 1
+RegionStore 0 55 1
+RegionStore 0 107 -1
+RegionStore 0 108 -1
+RegionStore 0 109 -1
+RegionStore 0 111 60000
+RegionStore 0 115 -1
+RegionStore 0 124 -1
 End 0
 # func 8: dch::ensure_worker() -> i64
 Func 8
@@ -554,13 +681,13 @@ End
 Call 6(0)
 End
 $4 = FfiBuf 1 ptr_mut 20000 8
-$5 = FfiCall 0 $4
+$5 = FfiCall 0 $4 524288
 $6 = CmpLt $5 0
 If $6
 Return 0
 End
 $7 = FfiBuf 1 ptr_mut 20008 8
-$8 = FfiCall 0 $7
+$8 = FfiCall 0 $7 524288
 $9 = CmpLt $8 0
 If $9
 Return 0
@@ -663,6 +790,16 @@ RegionStore 0 6 1
 End 1
 # func 9: dch::ensure_engine() -> i64
 Func 9
+$wa_av = RegionLoad 0 13
+$wa_noav = CmpEq $wa_av 0
+If $wa_noav
+Return 0
+End
+$wa_us = RegionLoad 0 112
+$wa_ustop = CmpEq $wa_us 1
+If $wa_ustop
+Return 0
+End
 $0 = RegionLoad 0 8
 $1 = CmpGt $0 0
 If $1
@@ -674,13 +811,13 @@ End
 Call 6(1)
 End
 $4 = FfiBuf 1 ptr_mut 20000 8
-$5 = FfiCall 0 $4
+$5 = FfiCall 0 $4 524288
 $6 = CmpLt $5 0
 If $6
 Return 0
 End
 $7 = FfiBuf 1 ptr_mut 20008 8
-$8 = FfiCall 0 $7
+$8 = FfiCall 0 $7 524288
 $9 = CmpLt $8 0
 If $9
 Return 0
@@ -769,9 +906,13 @@ RegionStore 0 9 $11
 RegionStore 0 10 $12
 RegionStore 0 12 1
 RegionStore 0 31 0
+RegionStore 0 121 1
 $tg_avail = RegionLoad 0 103
+$tg_ust = RegionLoad 0 114
 $tg_is_av = CmpEq $tg_avail 1
-If $tg_is_av
+$tg_not_st = CmpEq $tg_ust 0
+$tg_can = MaskAnd $tg_is_av $tg_not_st
+If $tg_can
 $tg_has = Call 19(1, 2154, 81)
 $tg_is_h = CmpEq $tg_has 1
 If $tg_is_h
@@ -1720,6 +1861,8 @@ FfiCall 13 $11
 End %3
 # func 14: dch::health_probe() -> i64
 Func 14
+%4 = RegionLoad 0 111
+RegionStore 0 111 2000
 %0 = 0
 %1 = 0
 %2 = 0
@@ -1769,9 +1912,20 @@ $19 = CmpGt $18 0
 If $19
 %0 = BitOr %0 2
 End
+RegionStore 0 111 %4
 End %0
 # func 15: dch::ensure_zalo_worker() -> i64
 Func 15
+$za_av = RegionLoad 0 55
+$za_noav = CmpEq $za_av 0
+If $za_noav
+Return 0
+End
+$za_us = RegionLoad 0 113
+$za_ustop = CmpEq $za_us 1
+If $za_ustop
+Return 0
+End
 $0 = RegionLoad 0 54
 $1 = CmpGt $0 0
 $2 = MaskNot $1
@@ -1789,13 +1943,13 @@ End
 Call 6(2)
 End
 $7 = FfiBuf 1 ptr_mut 20000 8
-$8 = FfiCall 0 $7
+$8 = FfiCall 0 $7 524288
 $9 = CmpLt $8 0
 If $9
 Return 0
 End
 $10 = FfiBuf 1 ptr_mut 20008 8
-$11 = FfiCall 0 $10
+$11 = FfiCall 0 $10 524288
 $12 = CmpLt $11 0
 If $12
 Return 0
@@ -1884,6 +2038,7 @@ RegionStore 0 49 $14
 RegionStore 0 50 $15
 RegionStore 0 52 1
 RegionStore 0 53 0
+RegionStore 0 122 1
 End 1
 # func 16: dch::zalo_call(i64, i64) -> i64
 Func 16
@@ -2678,6 +2833,14 @@ End %3
 # func 24: ensure_sidecar(i64) -> i64
 Func 24
 $0 = LocalGet 0
+$tg_is7 = CmpEq $0 7
+If $tg_is7
+$tg_us = RegionLoad 0 114
+$tg_ustop = CmpEq $tg_us 1
+If $tg_ustop
+Return 0
+End
+End
 $1 = Sub $0 3
 $2 = Mul $1 8
 $3 = Add $2 64
@@ -2710,13 +2873,13 @@ End
 Call 6($0)
 End
 $23 = FfiBuf 1 ptr_mut 20000 8
-$24 = FfiCall 0 $23
+$24 = FfiCall 0 $23 524288
 $25 = CmpLt $24 0
 If $25
 Return 0
 End
 $26 = FfiBuf 1 ptr_mut 20008 8
-$27 = FfiCall 0 $26
+$27 = FfiCall 0 $26 524288
 $28 = CmpLt $27 0
 If $28
 Return 0
@@ -2803,6 +2966,10 @@ RegionStore 0 $9 $30
 RegionStore 0 $10 $31
 RegionStore 0 $11 1
 RegionStore 0 $12 0
+$sc_is7 = CmpEq $0 7
+If $sc_is7
+RegionStore 0 123 1
+End
 End 1
 # func 25: sidecar_call(i64, i64, i64) -> i64
 Func 25
@@ -3348,4 +3515,410 @@ $8 = Add $6 $7
 $9 = Call 27(7)
 $10 = Add $8 $9
 End $10
+# func 29: dch::wa_call(i64, i64) -> i64  (direct slot-1 call, no zalo/tg/sidecar re-routing)
+Func 29
+$0 = LocalGet 0
+$1 = LocalGet 1
+$13 = Call 9()
+$14 = CmpEq $13 0
+If $14
+Return -1
+End
+$15 = RegionLoad 0 9
+$16 = RegionLoad 0 10
+$17 = RegionLoad 0 11
+$18 = ConstI64 11
+$19 = Add $17 1
+RegionStore 0 $18 $19
+%2 = 262144
+%3 = 0
+Block
+Loop
+$20 = LocalGet 3
+$21 = CmpLt $20 6
+$22 = MaskNot $21
+BrIf $22 1
+$23 = Add 10 $20
+$24 = ConstDataLoad u8x1 0 $23
+$25 = Cast $24
+$26 = LocalGet 2
+$27 = Cast u8x1 $25
+RegionStore u8x1 2 $26 $27
+%2 = Add $26 1
+%3 = Add $20 1
+Br 0
+End
+End
+%4 = $17
+$28 = CmpLt %4 0
+If $28
+$29 = LocalGet 2
+$30 = Cast u8x1 45
+RegionStore u8x1 2 $29 $30
+%2 = Add %2 1
+%4 = Sub 0 %4
+End
+$31 = CmpEq %4 0
+If $31
+$32 = LocalGet 2
+$33 = Cast u8x1 48
+RegionStore u8x1 2 $32 $33
+%2 = Add %2 1
+Else
+%5 = %2
+Block
+Loop
+$34 = LocalGet 4
+$35 = CmpEq $34 0
+BrIf $35 1
+$36 = LocalGet 2
+$37 = ConstI64 48
+$38 = Rem $34 10
+$39 = Add $37 $38
+$40 = Cast u8x1 $39
+RegionStore u8x1 2 $36 $40
+%2 = Add %2 1
+%4 = Div $34 10
+Br 0
+End
+End
+%6 = %5
+%7 = Sub %2 1
+Block
+Loop
+$41 = LocalGet 6
+$42 = LocalGet 7
+$43 = CmpLt $41 $42
+$44 = MaskNot $43
+BrIf $44 1
+$45 = RegionLoad u8x1 2 $41
+$46 = Cast $45
+$47 = RegionLoad u8x1 2 $42
+$48 = Cast $47
+$49 = Cast u8x1 $48
+RegionStore u8x1 2 $41 $49
+$50 = Cast u8x1 $46
+RegionStore u8x1 2 $42 $50
+%6 = Add $41 1
+%7 = Sub $42 1
+Br 0
+End
+End
+End
+%8 = 0
+Block
+Loop
+$51 = LocalGet 8
+$52 = CmpLt $51 7
+$53 = MaskNot $52
+BrIf $53 1
+$54 = Add 16 $51
+$55 = ConstDataLoad u8x1 0 $54
+$56 = Cast $55
+$57 = LocalGet 2
+$58 = Cast u8x1 $56
+RegionStore u8x1 2 $57 $58
+%2 = Add $57 1
+%8 = Add $51 1
+Br 0
+End
+End
+$59 = ConstI64 0
+$60 = LocalGet 2
+%10 = $59
+%11 = $60
+%12 = $0
+%9 = 0
+Block
+Loop
+$61 = LocalGet 9
+$62 = CmpLt $61 %12
+$63 = MaskNot $62
+BrIf $63 1
+$64 = Add %11 $61
+$65 = Add %10 $61
+$66 = RegionLoad u8x1 2 $65
+$67 = Cast $66
+$68 = Cast u8x1 $67
+RegionStore u8x1 2 $64 $68
+%9 = Add $61 1
+Br 0
+End
+End
+%2 = Add %2 $0
+%13 = 0
+Block
+Loop
+$69 = LocalGet 13
+$70 = CmpLt $69 9
+$71 = MaskNot $70
+BrIf $71 1
+$72 = Add 23 $69
+$73 = ConstDataLoad u8x1 0 $72
+$74 = Cast $73
+$75 = LocalGet 2
+$76 = Cast u8x1 $74
+RegionStore u8x1 2 $75 $76
+%2 = Add $75 1
+%13 = Add $69 1
+Br 0
+End
+End
+$77 = CmpGt $1 0
+If $77
+$78 = ConstI64 256
+$79 = LocalGet 2
+%15 = $78
+%16 = $79
+%17 = $1
+%14 = 0
+Block
+Loop
+$80 = LocalGet 14
+$81 = CmpLt $80 %17
+$82 = MaskNot $81
+BrIf $82 1
+$83 = Add %16 $80
+$84 = Add %15 $80
+$85 = RegionLoad u8x1 2 $84
+$86 = Cast $85
+$87 = Cast u8x1 $86
+RegionStore u8x1 2 $83 $87
+%14 = Add $80 1
+Br 0
+End
+End
+%2 = Add %2 $1
+Else
+%18 = 0
+Block
+Loop
+$88 = LocalGet 18
+$89 = CmpLt $88 2
+$90 = MaskNot $89
+BrIf $90 1
+$91 = Add 206 $88
+$92 = ConstDataLoad u8x1 0 $91
+$93 = Cast $92
+$94 = LocalGet 2
+$95 = Cast u8x1 $93
+RegionStore u8x1 2 $94 $95
+%2 = Add $94 1
+%18 = Add $88 1
+Br 0
+End
+End
+End
+$96 = LocalGet 2
+$97 = Cast u8x1 125
+RegionStore u8x1 2 $96 $97
+$98 = Add %2 1
+$99 = Cast u8x1 10
+RegionStore u8x1 2 $98 $99
+$100 = Add %2 2
+$101 = Sub $100 262144
+$102 = Call 1($15, 1, 262144, $101)
+$103 = CmpLt $102 0
+If $103
+Call 6(1)
+Return -2
+End
+Block
+Loop
+$104 = Call 2($16, 1)
+$105 = CmpGt $104 0
+$106 = MaskNot $105
+If $106
+Call 6(1)
+Return -3
+End
+$107 = Call 3($104, 216, 5)
+$108 = CmpLt $107 0
+$109 = MaskNot $108
+If $109
+$110 = Call 4($107, $104)
+$111 = CmpEq $110 $17
+If $111
+$112 = ConstI64 3145728
+$113 = ConstI64 0
+%20 = $112
+%21 = $113
+%22 = $104
+%19 = 0
+Block
+Loop
+$114 = LocalGet 19
+$115 = CmpLt $114 %22
+$116 = MaskNot $115
+BrIf $116 1
+$117 = Add %21 $114
+$118 = Add %20 $114
+$119 = RegionLoad u8x1 3 $118
+$120 = Cast $119
+$121 = Cast u8x1 $120
+RegionStore u8x1 3 $117 $121
+%19 = Add $114 1
+Br 0
+End
+End
+RegionStore 0 25 $104
+Return $104
+End
+End
+$122 = Call 3($104, 208, 8)
+$123 = CmpLt $122 0
+$124 = MaskNot $123
+If $124
+Call 5($104)
+End
+Br 0
+End
+End
+End -3
+# func 30: dch::has_enabled_zalo() -> i64
+Func 30
+$0 = Call 19(1, 2505, 77)
+End $0
+# func 31: dch::emit_conv_invalidated(i64) -> i64
+Func 31
+$0 = LocalGet 0
+$dm = RegionLoad 0 104
+$ufd = RegionLoad 0 124
+$isdm = CmpEq $dm 1
+$nou = CmpLt $ufd 0
+$hasu = MaskNot $nou
+$any = MaskOr $isdm $hasu
+$nany = MaskNot $any
+If $nany
+Return 0
+End
+%1 = 3145728
+%2 = 0
+Block
+Loop
+$i1 = LocalGet 2
+$c1 = CmpLt $i1 61
+$nc1 = MaskNot $c1
+BrIf $nc1 1
+$s1 = Add 2582 $i1
+$b1 = ConstDataLoad u8x1 0 $s1
+$d1 = LocalGet 1
+RegionStore u8x1 3 $d1 $b1
+%1 = Add $d1 1
+%2 = Add $i1 1
+Br 0
+End
+End
+%3 = $0
+$neg = CmpLt %3 0
+If $neg
+$d2 = LocalGet 1
+$m1 = Cast u8x1 45
+RegionStore u8x1 3 $d2 $m1
+%1 = Add %1 1
+%3 = Sub 0 %3
+End
+$z0 = CmpEq %3 0
+If $z0
+$d3 = LocalGet 1
+$z1 = Cast u8x1 48
+RegionStore u8x1 3 $d3 $z1
+%1 = Add %1 1
+Else
+%4 = %1
+Block
+Loop
+$v0 = LocalGet 3
+$v1 = CmpEq $v0 0
+BrIf $v1 1
+$d4 = LocalGet 1
+$rem = Rem $v0 10
+$dig = Add 48 $rem
+$digb = Cast u8x1 $dig
+RegionStore u8x1 3 $d4 $digb
+%1 = Add %1 1
+%3 = Div $v0 10
+Br 0
+End
+End
+%5 = %4
+%6 = Sub %1 1
+Block
+Loop
+$l0 = LocalGet 5
+$r0 = LocalGet 6
+$cl = CmpLt $l0 $r0
+$ncl = MaskNot $cl
+BrIf $ncl 1
+$bl = RegionLoad u8x1 3 $l0
+$br = RegionLoad u8x1 3 $r0
+RegionStore u8x1 3 $l0 $br
+RegionStore u8x1 3 $r0 $bl
+%5 = Add $l0 1
+%6 = Sub $r0 1
+Br 0
+End
+End
+End
+%2 = 0
+Block
+Loop
+$i2 = LocalGet 2
+$c2 = CmpLt $i2 24
+$nc2 = MaskNot $c2
+BrIf $nc2 1
+$s2 = Add 2643 $i2
+$b2 = ConstDataLoad u8x1 0 $s2
+$d5 = LocalGet 1
+RegionStore u8x1 3 $d5 $b2
+%1 = Add $d5 1
+%2 = Add $i2 1
+Br 0
+End
+End
+$wlen = Sub %1 3145728
+If $isdm
+Call 32(1, 3145728, $wlen)
+End
+If $hasu
+$wrc = Call 32($ufd, 3145728, $wlen)
+$wbad = CmpLt $wrc 0
+If $wbad
+RegionStore 0 110 1
+End
+End
+End 0
+# func 32: write_all_rx_fd(i64, i64, i64) -> i64
+Func 32
+$0 = LocalGet 0
+$1 = LocalGet 1
+$2 = LocalGet 2
+%3 = 0
+Block
+Loop
+$3 = LocalGet 3
+$4 = CmpLt $3 $2
+$5 = MaskNot $4
+BrIf $5 1
+RegionLease u8x1 3
+$6 = Add $1 $3
+$7 = Sub $2 $3
+$8 = FfiBuf 3 ptr_ro $6 $7
+$9 = Sub $2 $3
+$10 = FfiCall 10 $0 $8 $9
+RegionEndLease u8x1 3
+$11 = CmpGt $10 0
+$12 = MaskNot $11
+If $12
+Return -1
+End
+%3 = Add $3 $10
+Br 0
+End
+End
+End 0
+# func 33: dch::has_enabled_tg() -> i64
+Func 33
+$0 = Call 19(1, 2154, 81)
+End $0
 output $f7

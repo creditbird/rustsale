@@ -7,7 +7,8 @@
  */
 import { WorkerError } from "../worker/errors";
 import { onLocalEvent } from "./coreEvents";
-import { startZaloWorker, zaloWorkerClient, zaloWorkerState } from "./zaloWorker";
+import { callDesktopDaemon } from "./daemon";
+import { hasZaloWorkerFactoryOverride, startZaloWorker, zaloWorkerClient, zaloWorkerState } from "./zaloWorker";
 
 /** One NDJSON op call to `rsale-zalo-worker`. */
 export type ZaloWorkerCall = (
@@ -55,15 +56,18 @@ async function readyClient(): Promise<ReturnType<typeof zaloWorkerClient>> {
   }
 }
 
-/** Runs one NDJSON op on `rsale-zalo-worker`. Rejects with `WorkerError`. */
+/** Runs one NDJSON op on `zalo` (`rsale-daemon --desktop`, or test override when installed). Rejects with `WorkerError`. */
 export async function callZaloWorker(
   op: string,
   args?: Record<string, unknown>,
   o: { timeoutMs?: number } = {},
 ): Promise<unknown> {
   if (caller !== null) return caller(op, args, o);
-  const c = await readyClient();
-  return c.call(op, args, o);
+  if (hasZaloWorkerFactoryOverride()) {
+    const c = await readyClient();
+    return c.call(op, args, o);
+  }
+  return callDesktopDaemon("zalo", op, args, o);
 }
 
 /** Subscribes to unsolicited events emitted by `rsale-zalo-worker` (routed via `emitCoreEvent`). */

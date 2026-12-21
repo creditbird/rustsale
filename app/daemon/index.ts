@@ -1,0 +1,30 @@
+/** RS #536: pure-TSX NDJSON client and supervisor for `rsale-daemon --desktop`. */
+export {
+  DAEMON_ENV,
+  DAEMON_FILE,
+  DAEMON_PROGRAM,
+  DAEMON_SPEC,
+  DaemonError,
+  daemonSpawnMessage,
+  resolveDaemonCommand,
+} from "./locate";
+export {
+  CANONICAL_EVENT_ALIASES,
+  DAEMON_CONFIG_EXIT_CODE,
+  DAEMON_LOCK_EXIT_CODE,
+  DAEMON_USAGE_EXIT_CODE,
+  DesktopDaemonClient,
+  normalizeEventPayload,
+  realTimers,
+  type DaemonChannelName,
+  type DaemonChannelStatePayload,
+  type DaemonChannelStatus,
+  type DaemonInfoResult,
+  type DaemonTarget,
+  type DesktopDaemonCallOptions,
+  type DesktopDaemonClientOptions,
+  type DesktopDaemonEvent,
+  type DesktopDaemonSpawn,
+  type DesktopDaemonState,
+  type Timers,
+} from "./client";

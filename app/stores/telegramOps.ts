@@ -14,7 +14,9 @@ import {
 import { WorkerError } from "../worker/errors";
 import { CoreError, asCoreError, isTransientLock } from "./coreError";
 import { onLocalEvent } from "./coreEvents";
+import { callDesktopDaemon } from "./daemon";
 import {
+  hasTelegramWorkerFactoryOverride,
   startTelegramWorker,
   telegramWorkerClient,
   telegramWorkerProblem,
@@ -77,6 +79,9 @@ export function mapTelegramError(e: unknown): unknown {
   if (isMissingTelegramWorkerText(e.message) || isMissingTelegramWorkerText(prob)) {
     return userCoreError("unavailable", TELEGRAM_WORKER_MISSING_VI);
   }
+  if (e.code === -105) {
+    return userCoreError("unavailable", TELEGRAM_WORKER_UNAVAILABLE_VI);
+  }
   if (e.code === "APP_ERROR") {
     const text = e.message.trim();
     if (text !== "" && VIETNAMESE_TEXT.test(text)) {
@@ -123,15 +128,18 @@ async function readyClient(): Promise<ReturnType<typeof telegramWorkerClient>> {
   }
 }
 
-/** Runs one NDJSON op on `rsale-tg-worker`. Rejects with `WorkerError` (mapped by `engineBridge` via `mapTelegramError`). */
+/** Runs one NDJSON op on `tg` (`rsale-daemon --desktop`, or test override when installed). Rejects with `WorkerError`. */
 export async function callTelegramWorker(
   op: string,
   args?: Record<string, unknown>,
   o: { timeoutMs?: number } = {},
 ): Promise<unknown> {
   if (caller !== null) return caller(op, args, o);
-  const c = await readyClient();
-  return c.call(op, args, o);
+  if (hasTelegramWorkerFactoryOverride()) {
+    const c = await readyClient();
+    return c.call(op, args, o);
+  }
+  return callDesktopDaemon("tg", op, args, o);
 }
 
 /**
