@@ -190,7 +190,7 @@ export function galleryPreloadTargets(images: GalleryImageItem[], activeIndex: n
   return [item.attachmentId];
 }
 
-interface GlassButtonProps {
+export interface GlassButtonProps {
   testID: string;
   icon: IconName;
   label: string;
@@ -202,7 +202,7 @@ interface GlassButtonProps {
 }
 
 /** A lightbox control on the dark glass: round or pill hit target, hover lift, Vietnamese tooltip. */
-function GlassButton(props: GlassButtonProps) {
+export function GlassButton(props: GlassButtonProps) {
   return (
     <Base
       testID={props.testID}
