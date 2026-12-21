@@ -209,6 +209,26 @@ export interface ZaloStickerRef {
   cateId: number;
   stickerType: number;
   url: string;
+  stickerWebpUrl?: string | null;
+  stickerUrl?: string | null;
+  sticker_url?: string | null;
+}
+
+/**
+ * Extracts the safest displayable image URL from a Zalo sticker payload (preferring `stickerWebpUrl`,
+ * then `stickerUrl`, `sticker_url`, `url`).
+ */
+export function resolveStickerUrl(raw: unknown): string | null {
+  if (raw === null || raw === undefined || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  for (const key of ["stickerWebpUrl", "stickerUrl", "sticker_url", "url"]) {
+    const v = obj[key];
+    if (typeof v === "string") {
+      const safe = safeMediaUrl(v);
+      if (safe) return safe;
+    }
+  }
+  return null;
 }
 
 export interface GroupCategoryInfo {
@@ -688,7 +708,7 @@ export function isStickerMessage(m: Pick<TimelineMessage, "contentType" | "attac
 
 function pickUrlFromObj(obj: Record<string, unknown> | null | undefined): string | null {
   if (!obj) return null;
-  for (const key of ["stickerUrl", "url", "href", "src", "thumbnailUrl", "thumb"]) {
+  for (const key of ["stickerWebpUrl", "stickerUrl", "sticker_url", "url", "href", "src", "thumbnailUrl", "thumb"]) {
     const v = obj[key];
     if (typeof v === "string") {
       const safe = safeMediaUrl(v);

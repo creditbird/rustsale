@@ -1,14 +1,85 @@
 import { cleanup, effect, Image, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
+import { failure } from "../../stores/core";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { BLUR_FLOAT, Chip, FOCUS, GLASS_SURFACE, IconButton, Input, POPUP_FROM, POPUP_MOTION, PRESS } from "../../ui";
-import { normalizeChannelKey, safeMediaUrl, type ZaloStickerRef } from "../../stores/conversationAdv";
+import { BLUR_FLOAT, Button, Chip, FOCUS, GLASS_SURFACE, IconButton, Input, POPUP_FROM, POPUP_MOTION, PRESS } from "../../ui";
+import { normalizeChannelKey, resolveStickerUrl, type ZaloStickerRef } from "../../stores/conversationAdv";
 
 interface EmojiGroup {
   id: string;
   label: string;
   items: string[];
 }
+
+export interface StickerCategory {
+  id: string;
+  label: string;
+  keyword: string;
+}
+
+export const DEFAULT_STICKER_KEYWORD = "hello";
+
+export const STICKER_CATEGORIES: readonly StickerCategory[] = [
+  { id: "popular", label: "Phổ biến", keyword: "hello" },
+  { id: "greet", label: "Chào", keyword: "chào" },
+  { id: "thanks", label: "Cảm ơn", keyword: "cảm ơn" },
+  { id: "ok", label: "OK", keyword: "ok" },
+  { id: "happy", label: "Vui", keyword: "haha" },
+  { id: "love", label: "Yêu", keyword: "yêu" },
+];
+
+const MAX_HYDRATE_BATCH = 12;
+const HYDRATE_CONCURRENCY = 4;
+const MAX_STICKER_DETAIL_CACHE = 200;
+
+interface CachedStickerDetail {
+  url: string;
+  cateId: number;
+  stickerType: number;
+}
+
+const stickerDetailCache = new Map<number, CachedStickerDetail>();
+
+/** Tests only: clears the in-session `stickerDetail` URL hydration cache. */
+export function clearStickerDetailCacheForTests(): void {
+  stickerDetailCache.clear();
+}
+
+function setCachedStickerDetail(stickerId: number, detail: CachedStickerDetail): void {
+  if (stickerDetailCache.has(stickerId)) stickerDetailCache.delete(stickerId);
+  stickerDetailCache.set(stickerId, detail);
+  if (stickerDetailCache.size > MAX_STICKER_DETAIL_CACHE) {
+    const oldest = stickerDetailCache.keys().next().value;
+    if (oldest !== undefined) stickerDetailCache.delete(oldest);
+  }
+}
+
+function positiveInt(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    const n = Number.parseInt(raw.trim(), 10);
+    return n > 0 ? n : 0;
+  }
+  return 0;
+}
+
+function normalizeStickerCandidate(raw: unknown): ZaloStickerRef | null {
+  if (raw === null || raw === undefined || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const stickerId = positiveInt(r.stickerId ?? r.sticker_id ?? r.id);
+  if (stickerId <= 0) return null;
+  const cateId = positiveInt(r.cateId ?? r.catId ?? r.cate_id);
+  const stickerType = positiveInt(r.stickerType ?? r.type) || 1;
+  const url = resolveStickerUrl(r) ?? "";
+  return { stickerId, cateId, stickerType, url };
+}
+
+const STICKER_ERROR_SAYS: Partial<Record<string, string>> = {
+  invalid_request: "Từ khoá tìm sticker chưa hợp lệ. Hãy chọn danh mục gợi ý hoặc nhập từ khoá khác.",
+  unavailable: "Chưa kết nối được dịch vụ sticker Zalo. Kiểm tra kết nối rồi thử lại.",
+  provider_failure: "Zalo tạm thời chưa phản hồi danh sách sticker. Thử lại sau ít giây.",
+  internal: "Chưa tải được sticker Zalo. Vui lòng thử lại.",
+};
 
 const EMOJI_GROUPS: EmojiGroup[] = [
   {
@@ -50,11 +121,13 @@ export interface EmojiStickerPopoverProps {
 /**
  * Two-tab popover above the composer:
  *  - Emoji: curated Vietnamese-friendly categories that append straight into draft.
- *  - Sticker Zalo: searches via ConversationNetwork.searchStickers and sends sticker batches.
+ *  - Sticker Zalo: quick category chips + keyword search via `ConversationNetwork.searchStickers`
+ *    (never sends empty `""`), hydrates missing URLs via `ConversationNetwork.stickerDetail`, and sends sticker batches.
  */
 export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
   const activeTab = signal<"emoji" | "sticker">("emoji");
   const emojiGroupId = signal("smileys");
+  const stickerCategoryId = signal(STICKER_CATEGORIES[0].id);
   const stickerQuery = signal("");
   const stickers = signal<ZaloStickerRef[]>([]);
   const stickerLoading = signal(false);
@@ -66,24 +139,113 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
   const isZalo = () => normalizeChannelKey(props.channel()) === "zalo";
   const activeEmojis = () =>
     EMOJI_GROUPS.find((g) => g.id === emojiGroupId())?.items ?? EMOJI_GROUPS[0].items;
+  const activeCategoryKeyword = () =>
+    STICKER_CATEGORIES.find((c) => c.id === stickerCategoryId())?.keyword ?? DEFAULT_STICKER_KEYWORD;
 
-  const runStickerSearch = async (query: string) => {
+  const resolveEffectiveQuery = (rawQuery: string): string => {
+    const trimmed = rawQuery.trim();
+    return trimmed.length > 0 ? trimmed : activeCategoryKeyword();
+  };
+
+  const hydrateMissingUrls = async (
+    convId: number,
+    candidates: ZaloStickerRef[],
+    mine: number,
+  ): Promise<ZaloStickerRef[]> => {
+    const resolved: ZaloStickerRef[] = [];
+    const pending: ZaloStickerRef[] = [];
+
+    for (const item of candidates) {
+      if (item.url !== "") {
+        setCachedStickerDetail(item.stickerId, {
+          url: item.url,
+          cateId: item.cateId,
+          stickerType: item.stickerType,
+        });
+        resolved.push(item);
+        continue;
+      }
+      const cached = stickerDetailCache.get(item.stickerId);
+      if (cached) {
+        resolved.push({
+          stickerId: item.stickerId,
+          cateId: item.cateId > 0 ? item.cateId : cached.cateId,
+          stickerType: item.stickerType > 0 ? item.stickerType : cached.stickerType,
+          url: cached.url,
+        });
+        continue;
+      }
+      if (pending.length < MAX_HYDRATE_BATCH) pending.push(item);
+    }
+
+    if (pending.length === 0) return resolved;
+
+    const hydrated: Array<ZaloStickerRef | null> = new Array(pending.length).fill(null);
+    let nextIdx = 0;
+
+    const worker = async () => {
+      while (nextIdx < pending.length) {
+        if (mine !== searchSeq) return;
+        const idx = nextIdx;
+        nextIdx += 1;
+        const item = pending[idx]!;
+        try {
+          const detail = await ConversationNetwork.stickerDetail(convId, item.stickerId);
+          if (mine !== searchSeq) return;
+          const url = resolveStickerUrl(detail);
+          if (!url) continue;
+          const d = (detail ?? {}) as Record<string, unknown>;
+          const cateId = item.cateId > 0 ? item.cateId : positiveInt(d.cateId ?? d.catId ?? d.cate_id);
+          const stickerType = positiveInt(d.stickerType ?? d.type) || item.stickerType || 1;
+          setCachedStickerDetail(item.stickerId, { url, cateId, stickerType });
+          hydrated[idx] = { stickerId: item.stickerId, cateId, stickerType, url };
+        } catch {
+          // Individual sticker detail failure shouldn't break the rest of the batch.
+        }
+      }
+    };
+
+    const workers = Math.min(HYDRATE_CONCURRENCY, pending.length);
+    await Promise.all(Array.from({ length: workers }, () => worker()));
+    if (mine !== searchSeq) return [];
+
+    for (const item of hydrated) {
+      if (item !== null) resolved.push(item);
+    }
+    return resolved;
+  };
+
+  const runStickerSearch = async (rawQuery: string) => {
     const convId = props.conversationId();
     if (!convId || !isZalo()) {
       stickers.set([]);
       return;
     }
+    const effectiveQuery = resolveEffectiveQuery(rawQuery);
     searchSeq += 1;
     const mine = searchSeq;
     stickerLoading.set(true);
     stickerError.set(null);
     try {
-      const res = (await ConversationNetwork.searchStickers(convId, query.trim(), 24)) as ZaloStickerRef[];
+      const res = await ConversationNetwork.searchStickers(convId, effectiveQuery, 24);
       if (mine !== searchSeq) return;
-      stickers.set(Array.isArray(res) ? res.filter((s) => safeMediaUrl(s.url) !== null) : []);
+      const seen = new Set<number>();
+      const candidates: ZaloStickerRef[] = [];
+      if (Array.isArray(res)) {
+        for (const raw of res) {
+          const norm = normalizeStickerCandidate(raw);
+          if (!norm || seen.has(norm.stickerId)) continue;
+          seen.add(norm.stickerId);
+          candidates.push(norm);
+        }
+      }
+      const hydrated = await hydrateMissingUrls(convId, candidates, mine);
+      if (mine !== searchSeq) return;
+      stickers.set(hydrated);
     } catch (e) {
       if (mine !== searchSeq) return;
-      stickerError.set(e instanceof Error ? e.message : "Chưa tải được sticker Zalo.");
+      stickers.set([]);
+      stickerError.set(failure(e, STICKER_ERROR_SAYS).message);
     } finally {
       if (mine === searchSeq) stickerLoading.set(false);
     }
@@ -105,6 +267,16 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
       timer = null;
       void runStickerSearch(val);
     }, 250);
+  };
+
+  const handleSelectStickerCategory = (cat: StickerCategory) => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    stickerCategoryId.set(cat.id);
+    stickerQuery.set("");
+    void runStickerSearch(cat.keyword);
   };
 
   cleanup(() => {
@@ -189,9 +361,28 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
               variant="search"
               value={stickerQuery()}
               onValue={handleStickerQuery}
-              onSubmit={() => { void runStickerSearch(stickerQuery()); }}
+              onSubmit={() => {
+                if (timer !== null) {
+                  clearTimeout(timer);
+                  timer = null;
+                }
+                void runStickerSearch(stickerQuery());
+              }}
               placeholder="Tìm sticker Zalo (vd: hello, cảm ơn, ok)…"
             />
+
+            <View class="flex-row flex-wrap gap-1">
+              <Each of={STICKER_CATEGORIES} key={(c) => c.id}>
+                {(cat) => (
+                  <Chip
+                    testID={`sticker-cat-${cat().id}`}
+                    label={cat().label}
+                    selected={stickerQuery().trim() === "" && stickerCategoryId() === cat().id}
+                    onPress={() => handleSelectStickerCategory(cat())}
+                  />
+                )}
+              </Each>
+            </View>
 
             <If when={stickerLoading()}>
               <Text testID="sticker-loading" class="py-4 text-center text-xs text-ink-secondary">
@@ -200,9 +391,21 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
             </If>
 
             <If when={!stickerLoading() && stickerError() !== null}>
-              <Text testID="sticker-error" class="py-3 text-center text-xs text-danger">
-                {stickerError() ?? ""}
-              </Text>
+              <View class="items-center gap-2 py-3">
+                <Text testID="sticker-error" class="text-center text-xs text-danger">
+                  {stickerError() ?? ""}
+                </Text>
+                <Button
+                  testID="sticker-retry-btn"
+                  variant="secondary"
+                  size="sm"
+                  icon="refresh-cw"
+                  label="Thử lại"
+                  onPress={() => {
+                    void runStickerSearch(stickerQuery());
+                  }}
+                />
+              </View>
             </If>
 
             <If when={!stickerLoading() && stickerError() === null && stickers().length === 0}>

@@ -445,11 +445,22 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
           });
         }
         if (path === "/api/message/sticker/sticker_detail") {
+          const sid = Number(decParams.sid ?? 1001);
+          if (sid === 1002) {
+            return encodeZaloResp({
+              id: sid,
+              catId: 52,
+              type: 2,
+              stickerWebpUrl: "",
+              stickerUrl: `https://stk.mock/${sid}.png`,
+              text: "detail-fallback",
+            });
+          }
           return encodeZaloResp({
-            id: Number(decParams.sid ?? 1001),
+            id: sid,
             cateId: 50,
             type: 1,
-            stickerWebpUrl: `https://stk.mock/${decParams.sid ?? 1001}.webp`,
+            stickerWebpUrl: `https://stk.mock/${sid}.webp`,
             text: "detail",
           });
         }
@@ -1125,12 +1136,25 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       conversationId: 10,
       stickerId: 1001,
     });
-    expect(detail.reply.ok).toMatchObject({
+    expect(detail.reply.ok).toEqual({
       stickerId: 1001,
       cateId: 50,
       stickerType: 1,
+      url: "https://stk.mock/1001.webp",
     });
     expect(calls[0].path).toBe("/api/message/sticker/sticker_detail");
+
+    // Empty stickerWebpUrl falls back to stickerUrl + catId alias
+    const detailFallback = await worker.rpc("conversationNetwork.stickerDetail", {
+      conversationId: 10,
+      stickerId: 1002,
+    });
+    expect(detailFallback.reply.ok).toEqual({
+      stickerId: 1002,
+      cateId: 52,
+      stickerType: 2,
+      url: "https://stk.mock/1002.png",
+    });
   });
 
   test("10. conversationNetwork.deepScanGroupMembers (hydrates profiles + upserts identities & participants with roles)", async () => {

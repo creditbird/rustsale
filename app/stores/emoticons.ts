@@ -5,22 +5,72 @@
  * and converts boundary-delimited ASCII emoticons and Zalo/Messenger shortcodes (longest token first).
  */
 
-/** Exact emoticon & shortcode mapping matching rs-361-362-contract.md §2A. */
+/** Exact emoticon & shortcode mapping covering Zalo Web/PC, REACT_TBL (zca_apis.rul), Messenger, and ASCII emoticons. */
 const RAW_TOKEN_TABLE: ReadonlyArray<readonly [string, string]> = [
-  // Zalo / Messenger shortcodes
+  // Zalo / Messenger `/-*` shortcodes
   ["/-thanks", "🙏"],
   ["/-strong", "👍"],
-  ["/-coffee", "☕"],
+  ["/-weak", "👎"],
   ["/-heart", "❤️"],
   ["/-break", "💔"],
-  ["/-weak", "👎"],
+  ["/-coffee", "☕"],
   ["/-rose", "🌹"],
   ["/-fade", "🥀"],
   ["/-beer", "🍺"],
   ["/-ok", "👌"],
   ["/-v", "✌️"],
+  ["/-flag", "🚩"],
+  ["/-li", "⚡"],
+  ["/-bome", "💣"],
+  ["/-showlove", "😍"],
+  ["/-share", "🤝"],
+  ["/-shit", "💩"],
+  ["/-sun", "☀️"],
+  ["/-moon", "🌙"],
+  ["/-cloud", "☁️"],
+  ["/-rain", "🌧️"],
+  ["/-lightning", "⚡"],
+  ["/-snow", "❄️"],
+  ["/-fire", "🔥"],
+  ["/-cake", "🎂"],
+  ["/-bd", "🎂"],
+  ["/-gift", "🎁"],
+  ["/-music", "🎵"],
+  ["/-flower", "🌸"],
+  ["/-punch", "👊"],
+  ["/-handclap", "👏"],
+  ["/-clap", "👏"],
+  ["/-hi", "👋"],
+  ["/-no", "🙅"],
+  ["/-yes", "🙆"],
+  ["/-bye", "👋"],
+  ["/-hug", "🤗"],
+  ["/-hugs", "🤗"],
+  ["/-kiss", "😘"],
+  ["/-cry", "😭"],
+  ["/-angry", "😡"],
+  ["/-laugh", "😂"],
+  ["/-smile", "😊"],
+  ["/-love", "😍"],
+  ["/-loveu", "🥰"],
+  ["/-cool", "😎"],
+  ["/-sleep", "😴"],
+  ["/-sick", "🤒"],
+  ["/-devil", "😈"],
+  ["/-angel", "😇"],
+  ["/-bad", "👎"],
+  ["/-sorry", "🙇"],
+  ["/-welcome", "🙌"],
 
-  // ASCII emoticons (all variants from contract)
+  // Zalo classic named emoticons (REACT_TBL / Zalo Web & PC)
+  [":handclap", "👏"],
+  [":-bye", "👋"],
+  [":wipe", "😅"],
+  [":-dig", "🤔"],
+  ["_()_", "🙏"],
+  [":--|", "😐"],
+
+  // ASCII emoticons (contract + Zalo Web/PC + kaomoji)
   [":-))", "😄"],
   [":-((", "😭"],
   [":'-)", "😂"],
@@ -32,31 +82,103 @@ const RAW_TOKEN_TABLE: ReadonlyArray<readonly [string, string]> = [
   [":'(", "😢"],
   [":-)", "🙂"],
   [":-D", "😃"],
+  [":-d", "😃"],
   [":-(", "🙁"],
   [";-)", "😉"],
+  [";-D", "😁"],
+  [";-d", "😁"],
   [":-P", "😛"],
   [":-p", "😛"],
+  [":-b", "😛"],
+  [":-B", "😛"],
   [":-O", "😮"],
   [":-o", "😮"],
+  [":-*", "😘"],
+  [";-*", "😘"],
+  [":-h", "👋"],
+  ["--b", "👍"],
+  ["x-)", "😆"],
+  ["X-)", "😆"],
+  ["8-)", "😎"],
   ["B-)", "😎"],
+  ["b-)", "😎"],
+  [":-x", "🤐"],
+  [":-X", "🤐"],
+  [";-x", "🤐"],
+  [":-$", "😳"],
+  [";-a", "😳"],
+  [":-z", "😴"],
+  [":-Z", "😴"],
+  ["|-)", "😴"],
+  [":-@", "😡"],
+  [":-|", "😐"],
+  [":-s", "😖"],
+  [":-S", "😖"],
+  [";-s", "😖"],
+  [":-q", "👎"],
+  [":-t", "😤"],
+  [":-f", "😏"],
+  [":-w", "🙄"],
+  [":-l", "😬"],
+  [":-r", "😤"],
+  [":-<", "😞"],
+  [";-/", "😕"],
+  [";xx", "😵"],
+  ["p-(", "😔"],
+  ["&-(", "😭"],
+  [">-|", "😤"],
+  ["$-)", "🤑"],
   ["</3", "💔"],
   [":-/", "😕"],
   [":->", "😆"],
   ["(y)", "👍"],
   ["(Y)", "👍"],
+  ["o.O", "🤨"],
+  ["O.o", "🤨"],
+  ["^_^", "😊"],
+  [">_<", "😣"],
+  ["T_T", "😭"],
+  ["ToT", "😭"],
   [":)", "🙂"],
   [":D", "😃"],
+  [":d", "😃"],
   [":(", "🙁"],
   [";)", "😉"],
+  [";D", "😁"],
+  [";d", "😁"],
   [":P", "😛"],
   [":p", "😛"],
+  [":b", "😛"],
+  [":B", "😛"],
   [":O", "😮"],
   [":o", "😮"],
+  [":*", "😘"],
+  [";*", "😘"],
+  ["8)", "😎"],
   ["B)", "😎"],
+  ["b)", "😎"],
+  [":x", "🤐"],
+  [":X", "🤐"],
+  [":$", "😳"],
+  [":z", "😴"],
+  [":Z", "😴"],
+  [":@", "😡"],
+  [":|", "😐"],
+  [":s", "😖"],
+  [":S", "😖"],
+  [":v", "😆"],
+  [":V", "😆"],
+  [":q", "👎"],
+  [":t", "😤"],
+  [":f", "😏"],
+  [":w", "🙄"],
   ["<3", "❤️"],
   [":/", "😕"],
   [":>", "😆"],
   [":3", "😺"],
+  ["^^", "😊"],
+  ["xD", "😆"],
+  ["XD", "😆"],
 ];
 
 const SORTED_TOKENS: ReadonlyArray<readonly [string, string]> = [...RAW_TOKEN_TABLE].sort(
@@ -69,8 +191,11 @@ function escapeRegex(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const TOKEN_PATTERN = SORTED_TOKENS.map(([token]) => escapeRegex(token)).join("|");
+
 /** Longest-token-first alternation of all emoticons & shortcodes. */
-const TOKEN_REGEX = new RegExp(SORTED_TOKENS.map(([token]) => escapeRegex(token)).join("|"), "g");
+const TOKEN_REGEX = new RegExp(TOKEN_PATTERN, "g");
+const STICKY_TOKEN_REGEX = new RegExp(TOKEN_PATTERN, "y");
 
 /**
  * Protected spans that must never be rewritten:
@@ -98,14 +223,40 @@ const PROTECTED_SPAN_REGEX = new RegExp(
 );
 
 const LEFT_BOUNDARY_RE = /[\s([{"']/;
-const RIGHT_BOUNDARY_RE = /[\s.,!?;:)\]}"']/;
+const RIGHT_PUNCT_BOUNDARY_RE = /[\s.,!?;)\]}"']/;
+const COLON_FOLLOW_BOUNDARY_RE = /[\s.,!?;:)\]}"']/;
 
 function isLeftBoundary(ch: string | undefined): boolean {
   return ch === undefined || LEFT_BOUNDARY_RE.test(ch);
 }
 
-function isRightBoundary(ch: string | undefined): boolean {
-  return ch === undefined || RIGHT_BOUNDARY_RE.test(ch);
+function isStrictRightBoundary(segment: string, pos: number, nextChar: string | undefined): boolean {
+  const ch = pos < segment.length ? segment[pos] : nextChar;
+  if (ch === undefined || RIGHT_PUNCT_BOUNDARY_RE.test(ch)) return true;
+  // A trailing `:` is a punctuation right boundary when followed by whitespace/punctuation/end (e.g. `Ok :): done`),
+  // while `:b:bar` falls through to adjacent-token lookahead so non-emoticon suffixes stay intact.
+  if (ch === ":") {
+    const afterColon =
+      pos + 1 < segment.length ? segment[pos + 1] : pos + 1 === segment.length ? nextChar : undefined;
+    return afterColon === undefined || COLON_FOLLOW_BOUNDARY_RE.test(afterColon);
+  }
+  return false;
+}
+
+/**
+ * Allows either a genuine right boundary immediately at `endPos`, OR a contiguous chain of valid emoticons
+ * starting right at `endPos` and ending at a genuine right boundary (e.g. `:b:b`, `:-*:-*`, `/-strong/-ok`).
+ */
+function canEndAt(segment: string, endPos: number, nextChar: string | undefined): boolean {
+  let pos = endPos;
+  while (pos < segment.length) {
+    if (isStrictRightBoundary(segment, pos, nextChar)) return true;
+    STICKY_TOKEN_REGEX.lastIndex = pos;
+    const next = STICKY_TOKEN_REGEX.exec(segment);
+    if (next === null) return false;
+    pos += next[0].length;
+  }
+  return isStrictRightBoundary(segment, pos, nextChar);
 }
 
 function replaceEmoticonsInSegment(segment: string, prevChar: string | undefined, nextChar: string | undefined): string {
@@ -113,6 +264,7 @@ function replaceEmoticonsInSegment(segment: string, prevChar: string | undefined
   TOKEN_REGEX.lastIndex = 0;
   let out = "";
   let cursor = 0;
+  let lastMatchEnd = -1;
   let match: RegExpExecArray | null;
 
   while ((match = TOKEN_REGEX.exec(segment)) !== null) {
@@ -120,13 +272,14 @@ function replaceEmoticonsInSegment(segment: string, prevChar: string | undefined
     const start = match.index;
     const end = start + token.length;
     const before = start > 0 ? segment[start - 1] : prevChar;
-    const after = end < segment.length ? segment[end] : nextChar;
+    const leftOk = (start === lastMatchEnd && lastMatchEnd > 0) || isLeftBoundary(before);
 
-    if (isLeftBoundary(before) && isRightBoundary(after)) {
+    if (leftOk && canEndAt(segment, end, nextChar)) {
       const emoji = TOKEN_MAP.get(token);
       if (emoji !== undefined) {
         out += segment.slice(cursor, start) + emoji;
         cursor = end;
+        lastMatchEnd = end;
         continue;
       }
     }

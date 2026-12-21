@@ -25,6 +25,7 @@ import {
   outboundStatusKind,
   QUICK_REACTIONS,
   reactionIconToCode,
+  resolveStickerUrl,
   safeMediaUrl,
   type AttachmentMediaPayload,
   type CollageImageEntry,
@@ -395,7 +396,7 @@ function StickerContent(props: {
       requested = true;
       void (ConversationNetwork.stickerDetail(convId, cur.stickerId) as Promise<ZaloStickerRef | null>)
         .then((res) => {
-          const safe = safeMediaUrl(res?.url);
+          const safe = resolveStickerUrl(res);
           if (safe) fetchedUrl.set(safe);
         })
         .catch(() => {});
