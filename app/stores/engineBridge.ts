@@ -12,7 +12,7 @@
  * - Legacy tests that only install `useEngineCaller(fake)` without `useZaloWorkerCaller` / `useZaloWorkerFactory`
  *   transparently fall back to `callEngine` so zero existing tests break.
  *
- * Engine/worker numeric error codes (`-300..-327` `ConversationErrorCode`, `-100..-109` protocol codes) and
+ * Engine/worker numeric error codes (`-300..-329` `ConversationErrorCode`, `-100..-109` protocol codes) and
  * `WorkerError` transport failures are normalized to `CoreError` with the exact string codes screens expect.
  */
 import { WorkerError } from "../worker/errors";
@@ -610,6 +610,9 @@ const CONVERSATION_ERROR_CODES: Readonly<Record<number, string>> = {
   [-325]: "invalid_mention_range",
   [-326]: "mention_participant_not_found",
   [-327]: "mention_direct_conversation_unsupported",
+  // RS #525: only text is forwarded by the channel op; media goes through `stageFromAttachment` + `sendBatch`.
+  [-328]: "forward_source_unsupported",
+  [-329]: "forward_media_unavailable",
 };
 
 /** The string codes `ConversationErrorCode::as_str()` can put before the message of an engine/worker domain error. */

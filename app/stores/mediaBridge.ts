@@ -15,6 +15,7 @@ import {
   readStagedImageDataUrl,
   stageClipboardImageFromSystem,
   stageDroppedFiles,
+  stageFromAttachment,
   stagePastedFiles,
   whatsappQrImage,
   type DropEventLike,
@@ -36,6 +37,7 @@ export const MEDIA_BRIDGE_KEYS: readonly string[] = [
   "ConversationNetwork.attachmentMediaDataUrl",
   "ConversationNetwork.attachmentThumbnail",
   "ConversationNetwork.downloadAttachment",
+  "ConversationNetwork.stageFromAttachment",
   "ConversationNetwork.whatsappQrImage",
 ];
 
@@ -76,6 +78,9 @@ export function mediaHandlers(
     },
     "ConversationNetwork.downloadAttachment": async ([attachmentId]) =>
       downloadAttachment(attachmentId as number, deps),
+    // RS #525: `[conversationId, attachmentId]` -> the staged attachment of that file for that conversation (forward).
+    "ConversationNetwork.stageFromAttachment": async ([conversationId, attachmentId]) =>
+      stageFromAttachment(conversationId as number, attachmentId as number, deps),
     "ConversationNetwork.whatsappQrImage": async ([qrRaw]) =>
       whatsappQrImage(qrRaw as string, await dataDir(), deps),
   };

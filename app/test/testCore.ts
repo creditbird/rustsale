@@ -1265,6 +1265,7 @@ class TestCoreState {
       case "ConversationNetwork.attachmentMediaDataUrl":
       case "ConversationNetwork.attachmentThumbnail": // RS #454: no worker in a headless test -> bubbles fall back to the old path
       case "ConversationNetwork.downloadAttachment":
+      case "ConversationNetwork.stageFromAttachment": // RS #525: staged by the media worker; headless tests have none
       case "ConversationNetwork.readStagedImageDataUrl":
       case "ConversationNetwork.stageClipboardImageFromSystem":
         return null;
