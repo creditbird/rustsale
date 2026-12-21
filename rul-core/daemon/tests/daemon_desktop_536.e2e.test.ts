@@ -25,6 +25,7 @@ const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
 const BUILD_ZALO = join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh");
 const BUILD_WORKER = join(REPO_ROOT, "scripts/v4/build-rul-worker.sh");
 const BUILD_WA = join(REPO_ROOT, "scripts/v4/build-rul-wa-worker.sh");
+const BUILD_TG = join(REPO_ROOT, "scripts/v4/build-rul-tg-worker.sh");
 const BUILD_MCP = join(REPO_ROOT, "scripts/v4/build-rul-mcp.sh");
 
 function sha256Hex(s: string): string {
@@ -276,6 +277,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
   let zaloBin = "";
   let workerBin = "";
   let waBin = "";
+  let tgBin = "";
   let mcpBin = "";
 
   beforeAll(() => {
@@ -297,6 +299,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
     zaloBin = ensureBin("RUSTSALE_ZALO_WORKER_BIN", "rsale-zalo-worker", BUILD_ZALO);
     workerBin = ensureBin("RUSTSALE_WORKER_BIN", "rsale-rul-worker", BUILD_WORKER);
     waBin = ensureBin("RUSTSALE_WA_WORKER_BIN", "rsale-wa-worker", BUILD_WA);
+    tgBin = ensureBin("RUSTSALE_TG_WORKER_BIN", "rsale-tg-worker", BUILD_TG);
     mcpBin = ensureBin("RUSTSALE_MCP_BIN", "rsale-mcp", BUILD_MCP);
   });
 
@@ -370,11 +373,11 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
     );
 
     try {
-      // Initial daemon-channel-state pushed immediately on boot
+      // Initial daemon-channel-state pushed immediately on boot (clean DB -> WA stays lazy/stopped per #392/#394)
       const initEv = await d.waitFor((m) => m.event === "daemon-channel-state");
       expect(initEv.data.httpListening).toBe(true);
       expect(initEv.data.httpPort).toBeGreaterThan(0);
-      expect(initEv.data.wa).toBe("running");
+      expect(initEv.data.wa).toBe("stopped");
       expect(initEv.data.zalo).toBe("running");
       expect(initEv.data.tg).toBe("stopped");
 
@@ -385,7 +388,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       const supPing = await d.rpc({ id: "sup-1", op: "ping" });
       expect(supPing).toEqual({ id: "sup-1", ok: "pong" });
 
-      // daemon.info reports primary mode, bound httpPort, pid, and all channels
+      // daemon.info reports primary mode, bound httpPort, pid, and all channels (WA lazy/stopped on clean DB)
       const info = await d.rpc({ id: 42, target: "daemon", op: "daemon.info" });
       expect(info.id).toBe(42);
       expect(info.ok.mode).toBe("primary");
@@ -394,15 +397,18 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(info.ok.pid).toBe(d.proc.pid);
       expect(info.ok.channels).toEqual({
         worker: "running",
-        wa: "running",
+        wa: "stopped",
         zalo: "running",
         tg: "stopped",
       });
+      expect(listChildPids(d.proc.pid).filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(0);
 
-      // Desktop RPC to wa & zalo preserves raw ids (string & numeric)
+      // Desktop RPC to wa lazy-spawns rsale-wa-worker & preserves raw ids (string & numeric)
       const waInfo = await d.rpc({ id: "wa-info-1", target: "wa", op: "engine.info", args: {} });
       expect(waInfo.id).toBe("wa-info-1");
       expect(waInfo.ok).toBeTruthy();
+      const waUpEv = await d.waitFor((m) => m.event === "daemon-channel-state" && m.data.wa === "running");
+      expect(waUpEv.data.wa).toBe("running");
 
       const zaloInfo = await d.rpc({ id: 77, target: "zalo", op: "zalo.info", args: {} });
       expect(zaloInfo.id).toBe(77);
@@ -769,6 +775,10 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
     await d.waitFor((m) => m.event === "daemon-channel-state");
     const sockPath = join(dir, "daemon.sock");
     expect(existsSync(sockPath)).toBe(true);
+
+    // Lazy-spawn WA so all 3 core children (worker + wa + zalo) are verified reaped on stdin EOF
+    const waWarm = await d.rpc({ id: "t5-wa", target: "wa", op: "engine.info", args: {} });
+    expect(waWarm.ok).toBeTruthy();
 
     const childrenBefore = listChildPids(d.proc.pid);
     expect(childrenBefore.length).toBeGreaterThanOrEqual(3); // worker + wa + zalo
@@ -1173,15 +1183,20 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(info.mode).toBe("primary");
       expect(info.httpListening).toBe(true);
       expect(info.httpPort).toBeGreaterThan(0);
-      expect(info.channels.wa).toBe("running");
+      expect(info.channels.wa).toBe("stopped");
       expect(info.channels.zalo).toBe("running");
 
-      // Wait for initial daemon-channel-state event to have been observed
-      expect(channelStates.some((s) => s.wa === "running" && s.zalo === "running" && s.httpListening === true)).toBe(true);
+      // Wait for initial daemon-channel-state event to have been observed (WA lazy/stopped on clean DB)
+      expect(channelStates.some((s) => s.wa === "stopped" && s.zalo === "running" && s.httpListening === true)).toBe(true);
 
-      // Verify direct targeted channel RPCs through real DesktopDaemonClient
+      // Verify direct targeted channel RPCs through real DesktopDaemonClient (WA lazy-spawns on first op)
       const waInfo = (await client.callTarget("wa", "engine.info")) as any;
       expect(waInfo).toBeTruthy();
+      const waEvDeadline = Date.now() + 3000;
+      while (Date.now() < waEvDeadline && !channelStates.some((s) => s.wa === "running")) {
+        await Bun.sleep(25);
+      }
+      expect(channelStates.some((s) => s.wa === "running" && s.zalo === "running")).toBe(true);
       const zaloInfo = (await client.callTarget("zalo", "zalo.info")) as any;
       expect(zaloInfo.name).toBe("rsale-zalo-worker");
 
@@ -1277,9 +1292,13 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       const pong = await proc.rpc({ id: "p9", op: "ping" });
       expect(pong.ok).toBe("pong");
       const info0 = await proc.rpc({ id: 1, target: "daemon", op: "daemon.info", args: {} });
-      expect(info0.ok.channels.wa).toBe("running");
+      expect(info0.ok.channels.wa).toBe("stopped");
       expect(info0.ok.channels.zalo).toBe("running");
       const baseUrl = `http://127.0.0.1:${info0.ok.httpPort}`;
+
+      // Start WA via explicit startChannel so both WA and Zalo are running for N1 + B1 checks
+      const initStartWa = await proc.rpc({ id: "1b", target: "daemon", op: "daemon.startChannel", args: { channel: "wa" } });
+      expect(initStartWa.ok).toEqual({ channel: "wa", state: "running" });
 
       // N1: sibling workers MUST NOT inherit each other's pipe FDs (each worker only has its own stdin+stdout pipes <= 2)
       const kids0 = listChildPids(proc.proc.pid);
@@ -1354,6 +1373,298 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(countPipeFds(zalo1!.pid)).toBeLessThanOrEqual(2);
     } finally {
       await proc.stop();
+    }
+  });
+
+  test("10. Lazy WA cold-boot (#392/#394) & independent TG auto-start regression (else-if fix)", async () => {
+    const seedAccount = (dir: string, channel: "whatsapp" | "telegram", enabled: 0 | 1, key: string) => {
+      // Ensure schema exists first by opening rustsale.db with a quick worker db.open if missing
+      const dbPath = join(dir, "rustsale.db");
+      if (!existsSync(dbPath)) {
+        const w = Bun.spawnSync([workerBin], {
+          cwd: dir,
+          stdin: new TextEncoder().encode(
+            JSON.stringify({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } }) + "\n",
+          ),
+        });
+        if (w.exitCode !== 0 && !existsSync(dbPath)) {
+          throw new Error(`failed to seed schema in ${dir}: ${w.stderr.toString()}`);
+        }
+      }
+      if (channel === "telegram") {
+        const m = Bun.spawnSync([tgBin, `--data-dir=${dir}`], {
+          cwd: dir,
+          stdin: new TextEncoder().encode(JSON.stringify({ id: 1, op: "telegram.migrateDb", args: {} }) + "\n"),
+        });
+        if (m.exitCode !== 0 && !m.stdout.toString().includes('"ok"')) {
+          throw new Error(`failed to migrate telegram schema in ${dir}: ${m.stdout.toString()} ${m.stderr.toString()}`);
+        }
+      }
+      const db = new Database(dbPath);
+      const nowIso = new Date().toISOString();
+      db.run(
+        `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'disconnected', ?, ?)`,
+        [channel, key, `${channel}-${key}`, enabled, nowIso, nowIso],
+      );
+      db.close();
+    };
+
+    // 10a. --desktop on clean DB (0 WA accounts): WA NOT spawned; /healthz & daemon.status stay read-only; first WA op lazy-spawns cleanly
+    {
+      const dir = join(rootTmp, "t10a-clean-desktop");
+      mkdirSync(dir, { recursive: true });
+      const tok = "tok-t10a-lazy-wa";
+      writeFileSync(
+        join(dir, "local-api-clients.json"),
+        JSON.stringify([{ name: "t10a", sha256: sha256Hex(tok), scopes: ["admin"] }]),
+        { mode: 0o600 },
+      );
+
+      const d = new NdjsonProc(
+        [
+          daemonBin,
+          "--desktop",
+          "--data-dir",
+          dir,
+          "--secret-store",
+          "env",
+          "--port",
+          "0",
+          "--worker-bin",
+          workerBin,
+          "--wa-worker-bin",
+          waBin,
+          "--zalo-worker-bin",
+          zaloBin,
+          "--tg-worker-bin",
+          tgBin,
+        ],
+        { stderrPath: join(rootTmp, "t10a.err") },
+      );
+
+      try {
+        const ev0 = await d.waitFor((m) => m.event === "daemon-channel-state");
+        expect(ev0.data.wa).toBe("stopped");
+        expect(ev0.data.zalo).toBe("running");
+        expect(ev0.data.tg).toBe("stopped");
+        expect(ev0.data.httpListening).toBe(true);
+        const baseUrl = `http://127.0.0.1:${ev0.data.httpPort}`;
+
+        // Settle briefly and assert 0 rsale-wa-worker & 0 rsale-tg-worker children
+        await Bun.sleep(250);
+        const kids0 = listChildPids(d.proc.pid);
+        expect(kids0.filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(0);
+        expect(kids0.filter((c) => c.cmdline.includes("rsale-tg-worker")).length).toBe(0);
+        expect(kids0.filter((c) => c.cmdline.includes("rsale-zalo-worker")).length).toBe(1);
+
+        // Passive /healthz returns 200 healthy (worker:true, engine:false) and MUST NOT spawn rsale-wa-worker
+        const hz0 = await fetch(`${baseUrl}/healthz`);
+        expect(hz0.status).toBe(200);
+        const hz0Json = (await hz0.json()) as any;
+        expect(hz0Json).toEqual({
+          ok: true,
+          status: "healthy",
+          worker: true,
+          engine: false,
+          version: "0.1.0",
+        });
+
+        // daemon.status returns 200 with worker_alive:true, engine_alive:false and MUST NOT spawn rsale-wa-worker
+        const st0 = await fetch(`${baseUrl}/v1/rpc`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+          body: JSON.stringify({ target: "daemon", op: "daemon.status", args: {} }),
+        });
+        expect(st0.status).toBe(200);
+        const st0Json = (await st0.json()) as any;
+        expect(st0Json.ok).toBe(true);
+        expect(st0Json.result.worker_alive).toBe(true);
+        expect(st0Json.result.engine_alive).toBe(false);
+        expect(listChildPids(d.proc.pid).filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(0);
+
+        // First WA command lazy-spawns rsale-wa-worker smoothly and pushes wa="running"
+        const waReply = await d.rpc({ id: "t10a-wa-lazy", target: "wa", op: "engine.info", args: {} });
+        expect(waReply.ok?.name).toBe("rsale-wa-worker");
+        const evUp = await d.waitFor((m) => m.event === "daemon-channel-state" && m.data.wa === "running");
+        expect(evUp.data.wa).toBe("running");
+        expect(listChildPids(d.proc.pid).filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(1);
+
+        const hz1 = await fetch(`${baseUrl}/healthz`);
+        expect(hz1.status).toBe(200);
+        const hz1Json = (await hz1.json()) as any;
+        expect(hz1Json.engine).toBe(true);
+      } finally {
+        await d.stop();
+      }
+    }
+
+    // 10b. --desktop with disabled WA account (enabled=0): MUST NOT auto-spawn rsale-wa-worker
+    {
+      const dir = join(rootTmp, "t10b-disabled-wa");
+      mkdirSync(dir, { recursive: true });
+      seedAccount(dir, "whatsapp", 0, "wa-disabled-1");
+
+      const d = new NdjsonProc(
+        [
+          daemonBin,
+          "--desktop",
+          "--data-dir",
+          dir,
+          "--secret-store",
+          "env",
+          "--port",
+          "0",
+          "--worker-bin",
+          workerBin,
+          "--wa-worker-bin",
+          waBin,
+          "--zalo-worker-bin",
+          zaloBin,
+          "--tg-worker-bin",
+          tgBin,
+        ],
+        { stderrPath: join(rootTmp, "t10b.err") },
+      );
+
+      try {
+        const ev0 = await d.waitFor((m) => m.event === "daemon-channel-state");
+        expect(ev0.data.wa).toBe("stopped");
+        expect(listChildPids(d.proc.pid).filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(0);
+      } finally {
+        await d.stop();
+      }
+    }
+
+    // 10c. --desktop with enabled WA account (enabled=1): MUST auto-spawn rsale-wa-worker on boot
+    {
+      const dir = join(rootTmp, "t10c-enabled-wa");
+      mkdirSync(dir, { recursive: true });
+      seedAccount(dir, "whatsapp", 1, "wa-enabled-1");
+
+      const d = new NdjsonProc(
+        [
+          daemonBin,
+          "--desktop",
+          "--data-dir",
+          dir,
+          "--secret-store",
+          "env",
+          "--port",
+          "0",
+          "--worker-bin",
+          workerBin,
+          "--wa-worker-bin",
+          waBin,
+          "--zalo-worker-bin",
+          zaloBin,
+          "--tg-worker-bin",
+          tgBin,
+        ],
+        { stderrPath: join(rootTmp, "t10c.err") },
+      );
+
+      try {
+        const ev0 = await d.waitFor((m) => m.event === "daemon-channel-state");
+        expect(ev0.data.wa).toBe("running");
+        expect(listChildPids(d.proc.pid).filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(1);
+      } finally {
+        await d.stop();
+      }
+    }
+
+    // 10d. --desktop with enabled TG account (enabled=1, 0 WA accounts) AND wa-worker binary present:
+    //      TG MUST auto-spawn while WA stays lazy/stopped (proves else-if bug fix!)
+    {
+      const dir = join(rootTmp, "t10d-tg-with-wa-bin");
+      mkdirSync(dir, { recursive: true });
+      seedAccount(dir, "telegram", 1, "tg-enabled-1");
+
+      const d = new NdjsonProc(
+        [
+          daemonBin,
+          "--desktop",
+          "--data-dir",
+          dir,
+          "--secret-store",
+          "env",
+          "--port",
+          "0",
+          "--worker-bin",
+          workerBin,
+          "--wa-worker-bin",
+          waBin,
+          "--zalo-worker-bin",
+          zaloBin,
+          "--tg-worker-bin",
+          tgBin,
+        ],
+        { stderrPath: join(rootTmp, "t10d.err") },
+      );
+
+      try {
+        const ev0 = await d.waitFor((m) => m.event === "daemon-channel-state");
+        expect(ev0.data.wa).toBe("stopped");
+        expect(ev0.data.zalo).toBe("running");
+        expect(ev0.data.tg).toBe("running");
+
+        const kids = listChildPids(d.proc.pid);
+        expect(kids.filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(0);
+        expect(kids.filter((c) => c.cmdline.includes("rsale-tg-worker")).length).toBe(1);
+      } finally {
+        await d.stop();
+      }
+    }
+
+    // 10e. Standalone mode with enabled TG account AND wa-worker binary present:
+    //      BOTH WA and TG auto-start cleanly (else-if fix + standalone backward compat)
+    {
+      const dir = join(rootTmp, "t10e-standalone-tg-and-wa");
+      mkdirSync(dir, { recursive: true });
+      seedAccount(dir, "telegram", 1, "tg-standalone-1");
+
+      const errPath = join(rootTmp, "t10e.err");
+      const standalone = Bun.spawn(
+        [
+          daemonBin,
+          "--data-dir",
+          dir,
+          "--secret-store",
+          "env",
+          "--port",
+          "0",
+          "--worker-bin",
+          workerBin,
+          "--wa-worker-bin",
+          waBin,
+          "--zalo-worker-bin",
+          zaloBin,
+          "--tg-worker-bin",
+          tgBin,
+        ],
+        { stdin: "ignore", stdout: "pipe", stderr: Bun.file(errPath) },
+      );
+
+      try {
+        const port = await waitForListeningPort(errPath);
+        const hz = await fetch(`http://127.0.0.1:${port}/healthz`);
+        expect(hz.status).toBe(200);
+        const hzJson = (await hz.json()) as any;
+        expect(hzJson.worker).toBe(true);
+        expect(hzJson.engine).toBe(true);
+
+        const kids = listChildPids(standalone.pid);
+        expect(kids.filter((c) => c.cmdline.includes("rsale-wa-worker")).length).toBe(1);
+        expect(kids.filter((c) => c.cmdline.includes("rsale-tg-worker")).length).toBe(1);
+      } finally {
+        try {
+          standalone.kill("SIGTERM");
+          await Promise.race([standalone.exited, Bun.sleep(2000)]);
+          if (standalone.exitCode === null) standalone.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }
     }
   });
 });

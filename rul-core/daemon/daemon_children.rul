@@ -28,6 +28,7 @@ export func dch::wa_call 29
 export func dch::has_enabled_zalo 30
 export func dch::emit_conv_invalidated 31
 export func dch::has_enabled_tg 33
+export func dch::has_enabled_wa 34
 ffi 0 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="fork" params=none ret=i64
 ffi 2 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64
@@ -47,7 +48,7 @@ ffi 15 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
 ffi 16 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
 ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
 ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\n"
+data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\nSELECT 1 FROM channel_accounts WHERE channel = 'whatsapp' AND enabled = ? LIMIT 1"
 proof 2 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
 proof 3 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=524288 witness=u8:plain
@@ -117,11 +118,13 @@ proof 115 rule=func_sig target=30 lo=0 hi=0 witness=i64
 proof 116 rule=func_sig target=31 lo=1 hi=i64 witness=i64
 proof 117 rule=func_sig target=32 lo=3 hi=i64,i64,i64 witness=i64
 proof 118 rule=func_sig target=33 lo=0 hi=0 witness=i64
+proof 119 rule=func_sig target=34 lo=0 hi=0 witness=i64
 func_region_effect func=29 slots=0..=5 pre=owned post=owned
 func_region_effect func=30 slots=0,1 pre=owned post=owned
 func_region_effect func=31 slots=0,3 pre=owned post=owned
 func_region_effect func=32 slot=3 pre=owned post=owned
 func_region_effect func=33 slots=0,1 pre=owned post=owned
+func_region_effect func=34 slots=0,1 pre=owned post=owned
 # func 0: read_i32_le(i64) -> i64
 Func 0
 $0 = LocalGet 0
@@ -1888,6 +1891,22 @@ $9 = CmpGt $8 0
 If $9
 %0 = BitOr %0 1
 End
+$hp_dm = RegionLoad 0 104
+$hp_isdm = CmpEq $hp_dm 1
+$hp_wpid = RegionLoad 0 8
+$hp_haswa = CmpGt $hp_wpid 0
+$hp_nowa = MaskNot $hp_haswa
+$hp_skip = MaskAnd $hp_isdm $hp_nowa
+If $hp_skip
+$hp_ust = RegionLoad 0 112
+$hp_was = RegionLoad 0 121
+$hp_notus = CmpEq $hp_ust 0
+$hp_never = CmpEq $hp_was 0
+$hp_lazy = MaskAnd $hp_notus $hp_never
+If $hp_lazy
+%0 = BitOr %0 4
+End
+Else
 %1 = 0
 %3 = 0
 Block
@@ -1911,6 +1930,7 @@ $18 = Call 12(11, 0)
 $19 = CmpGt $18 0
 If $19
 %0 = BitOr %0 2
+End
 End
 RegionStore 0 111 %4
 End %0
@@ -3920,5 +3940,9 @@ End 0
 # func 33: dch::has_enabled_tg() -> i64
 Func 33
 $0 = Call 19(1, 2154, 81)
+End $0
+# func 34: dch::has_enabled_wa() -> i64
+Func 34
+$0 = Call 19(1, 2667, 81)
 End $0
 output $f7
