@@ -4,7 +4,7 @@
  *
  * Every test here runs with `routeAll = false` through `connectWorker` (`workerWire.ts` -> `convWorker.ts`,
  * `networkWorker.ts`, `quickWorker.ts`, `crmWorker.ts`, `engineBridge.ts`, `mediaBridge.ts`, `mediaSpool.ts`):
- * - Part 1 verifies the 188-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
+ * - Part 1 verifies the 189-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
  *   commands, all `-300..-327` `rsale-wa-worker` error mappings, and `pickAndStageAttachments` file spooling.
  * - Part 2 mounts `./harness/MolArea5App.tsx` (`<Shell />` on `routeAll = false`) and exercises every UI molecule
  *   (`testID`) across Inbox tabs/channels, multi-channel `ChannelViewFilter`, cursor pagination, `markRead`,
@@ -58,7 +58,7 @@ import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 // PART 1: STRICT `routeAll = false` WIRE CONTRACT & ERROR MAPPING
 // ============================================================================
 
-test("Area 5 wire contract (routeAll = false): wires 188 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
+test("Area 5 wire contract (routeAll = false): wires 189 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-alice-wire-${Date.now()}`);
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -101,7 +101,7 @@ test("Area 5 wire contract (routeAll = false): wires 188 keys with 0 notes, reje
       dataDir: async () => rig.sys.dataDir,
     });
     expect(wired.notes).toEqual([]);
-    expect(wired.keys.length).toBe(188);
+    expect(wired.keys.length).toBe(189);
 
     const area5Keys = [
       ...CONV_ACCOUNT_KEYS,
@@ -167,6 +167,8 @@ test("Area 5 wire contract (routeAll = false): wires 188 keys with 0 notes, reje
       [-325, "invalid_mention_range"],
       [-326, "mention_participant_not_found"],
       [-327, "mention_direct_conversation_unsupported"],
+      [-328, "forward_source_unsupported"],
+      [-329, "forward_media_unavailable"],
     ];
     for (const [numCode, strCode] of expectedErrorTable) {
       const mapped = mapEngineError(new WorkerError(numCode, `engine error ${numCode}`, false));
@@ -188,6 +190,7 @@ test("Area 5 wire contract (routeAll = false): wires 188 keys with 0 notes, reje
       "delivery_unknown", "recall_not_allowed", "invalid_request", "reaction_not_supported",
       "reaction_delivery_unknown", "forward_not_supported", "forward_source_missing_provider_ids",
       "forward_target_account_mismatch", "forward_target_limit_exceeded", "forward_delivery_unknown",
+      "forward_source_unsupported", "forward_media_unavailable",
       "template_limit_exceeded", "template_shortcut_conflict", "invalid_mention_range",
       "mention_participant_not_found", "mention_direct_conversation_unsupported",
     ]);
@@ -202,7 +205,7 @@ test("Area 5 wire contract (routeAll = false): wires 188 keys with 0 notes, reje
       expect(f.action).toBe(noRetry.has(strCode) ? "fix" : refreshes.has(strCode) ? "refresh" : "retry");
       seen.add(f.message);
     }
-    // 28 codes, 28 distinct sentences.
+    // every code has its own distinct sentence.
     expect(seen.size).toBe(expectedErrorTable.length);
     expect(failure(new CoreError("account_disconnected", "disconnected")).code).toBe("account_disconnected");
     expect(failure(new CoreError("invalid_request", "bad input")).message).toContain("Dữ liệu chưa hợp lệ");

@@ -1,6 +1,7 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationNetwork } from "../../stores/coreBridge";
+import { ConversationActions, ConversationNetwork } from "../../stores/coreBridge";
+import { forwardMessageTo, type ForwardResult } from "../../stores/forwardMessage";
 import { Badge, Button, Checkbox, Input, Modal, ROW } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import {
@@ -10,19 +11,6 @@ import {
 import { notify, report } from "../../stores/toast";
 import { ChannelBadge } from "./ChannelBadge";
 
-interface ForwardTargetResult {
-  targetConversationId: number;
-  status: string;
-  errorMessage?: string | null;
-}
-
-interface ForwardResult {
-  clientOperationId: string;
-  sourceMessageId: number;
-  status: string;
-  targets: ForwardTargetResult[];
-}
-
 export interface ForwardConversationDialogProps {
   open: () => boolean;
   message: () => TimelineMessage | null;
@@ -31,7 +19,10 @@ export interface ForwardConversationDialogProps {
   onForwarded?: () => void;
 }
 
-/** Multi-target forward dialog: select 1 or more conversations and call ConversationNetwork.forwardMessage. */
+/**
+ * Multi-target forward dialog: select 1 or more conversations. Text goes through ConversationNetwork.forwardMessage;
+ * an image or file is staged from the original attachment and sent with ConversationActions.sendBatch (RS #525).
+ */
 export function ForwardConversationDialog(props: ForwardConversationDialogProps) {
   const query = signal("");
   const selectedIds = signal<number[]>([]);
@@ -75,11 +66,12 @@ export function ForwardConversationDialog(props: ForwardConversationDialogProps)
     error.set(null);
     try {
       const opId = `fwd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const res = (await ConversationNetwork.forwardMessage({
-        clientOperationId: opId,
-        sourceMessageId: msg.id,
-        targetConversationIds: ids,
-      })) as ForwardResult | null;
+      const res = await forwardMessageTo(msg, ids, opId, {
+        forwardText: (args) => ConversationNetwork.forwardMessage(args),
+        stageFromAttachment: (conversationId, attachmentId) =>
+          ConversationNetwork.stageFromAttachment(conversationId, attachmentId),
+        sendBatch: (args) => ConversationActions.sendBatch(args),
+      });
       if (res && Array.isArray(res.targets)) {
         lastResult.set(res);
         const failed = res.targets.filter((t) => t.status === "failed").length;
@@ -171,12 +163,19 @@ export function ForwardConversationDialog(props: ForwardConversationDialogProps)
           <View testID="forward-result-summary" class="gap-1 rounded-[8px] border border-edge bg-inset p-2.5">
             <Each of={lastResult()?.targets ?? []} key={(t) => String(t.targetConversationId)}>
               {(tr) => (
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text class="text-xs text-ink">{`Hội thoại #${tr().targetConversationId}`}</Text>
-                  <Badge
-                    label={tr().status}
-                    tone={tr().status === "failed" ? "danger" : "success"}
-                  />
+                <View class="gap-0.5">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="text-xs text-ink">{`Hội thoại #${tr().targetConversationId}`}</Text>
+                    <Badge
+                      label={tr().status}
+                      tone={tr().status === "failed" ? "danger" : "success"}
+                    />
+                  </View>
+                  <If when={tr().status === "failed" && !!tr().errorMessage}>
+                    <Text testID={`forward-target-error-${tr().targetConversationId}`} class="text-[11px] text-danger">
+                      {tr().errorMessage ?? ""}
+                    </Text>
+                  </If>
                 </View>
               )}
             </Each>

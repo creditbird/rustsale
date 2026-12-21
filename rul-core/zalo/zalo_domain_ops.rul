@@ -31,6 +31,7 @@ const ERR_REACTION_NOT_SUPPORTED = -315
 const ERR_FORWARD_MISSING_IDS = -319
 const ERR_FORWARD_ACCOUNT_MISMATCH = -320
 const ERR_FORWARD_LIMIT_EXCEEDED = -321
+const ERR_FORWARD_SOURCE_UNSUPPORTED = -328
 const ERR_INVALID_MENTION_RANGE = -325
 const ERR_MENTION_DIRECT_UNSUPPORTED = -327
 const KIND_NULL = 1
@@ -596,7 +597,7 @@ data seg 0 {
   S_119 = "forward_message"
   S_120 = "forward_target_limit_exceeded: targetConversationIds must have 1..20 items"
   S_121 = "forward_target_account_mismatch: target belongs to another account"
-  S_122 = "forward_source_missing_provider_ids: source message has no content"
+  S_122 = "forward_source_missing_provider_ids: source message has neither text nor provider ids"
   S_123 = "SELECT c.channel_account_id, COALESCE(m.text_content,''), COALESCE(m.provider_message_id,'') FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.id = ?1"
   S_124 = "INSERT OR REPLACE INTO message_forward_operations (client_operation_id, source_message_id, status, created_at, updated_at) VALUES (?1, ?2, 'sent', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'))"
   S_125 = "INSERT INTO message_forward_targets (client_operation_id, target_conversation_id, status, created_at, updated_at) VALUES (?1, ?2, 'sent', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'))"
@@ -845,6 +846,7 @@ data seg 0 {
   S_368 = "video"
   S_369 = "audio"
   S_370 = "file"
+  S_371 = "forward_source_unsupported: only text can be forwarded by this op; media goes through stageFromAttachment + sendMessage"
 }
 
 # func 15: pack_span
@@ -3829,10 +3831,14 @@ $f97_src_pml = Call 84(%stmt, 2, COL_B, 256)
 _ = Call 82(%stmt)
 $f97_notx = CmpLt %src_txl 1
 $f97_nopm = CmpLt $f97_src_pml 1
-$f97_bad_src = MaskOr $f97_notx $f97_nopm
+$f97_bad_src = MaskAnd $f97_notx $f97_nopm
 If $f97_bad_src
   $f97_ef = Call 16(ERR_FORWARD_MISSING_IDS, S_122.off, S_122.len)
   Return $f97_ef
+End
+If $f97_notx
+  $f97_eu = Call 16(ERR_FORWARD_SOURCE_UNSUPPORTED, S_371.off, S_371.len)
+  Return $f97_eu
 End
 $f97_la = Call 87(%src_acc)
 $f97_lab = CmpLt $f97_la 0
