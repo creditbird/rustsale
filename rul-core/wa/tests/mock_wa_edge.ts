@@ -1949,9 +1949,10 @@ export class MockWaEdgeServer {
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
   /** RS #479 A1: every `<iq xmlns="w:sync:app:state" type="set"><sync><collection name version return_snapshot/>` the worker sent (in order). */
   readonly appStateRequests: Array<{ iqId: string; collection: string; version: number; returnSnapshot: string; atMs: number }> = [];
-  /** RS #479 A1: how the edge answers a collection request. Default: no patches (empty `<collection/>`). `ignore` = no answer, `error` = type="error" iq. */
+  /** RS #479 A1: how the edge answers a collection request. Default: no patches (empty `<collection/>`). `ignore` = no answer, `error` = type="error" iq.
+   *  A2: `snapshot: true` adds a `<snapshot>` child whose content is `snapshotRef` (an ExternalBlobReference protobuf; default the unusable byte 0x00). */
   appStateHandler: (req: { iqId: string; collection: string; version: number; returnSnapshot: string }) =>
-    | { patches?: Buffer[]; hasMore?: boolean; version?: number; snapshot?: boolean; error?: number; ignore?: boolean }
+    | { patches?: Buffer[]; hasMore?: boolean; version?: number; snapshot?: boolean; snapshotRef?: Buffer; error?: number; ignore?: boolean }
     | undefined = () => undefined;
   /** RS #465: groups the account is in, answered to `<iq xmlns="w:g2" to="g.us"><participating/></iq>` (jid, subject, optional participants). */
   readonly participatingGroups: Array<{ jid: string; subject: string; participants?: string[] }> = [];
@@ -2417,7 +2418,7 @@ export class MockWaEdgeServer {
               const cattrs: Record<string, string> = { name: req.collection, version: String(rep?.version ?? req.version) };
               if (rep?.hasMore) cattrs.has_more_patches = "true";
               const kids: WaNode[] = [];
-              if (rep?.snapshot) kids.push({ tag: "snapshot", attrs: {}, content: Buffer.from("00", "hex") });
+              if (rep?.snapshot || rep?.snapshotRef) kids.push({ tag: "snapshot", attrs: {}, content: rep.snapshotRef ?? Buffer.from("00", "hex") });
               if (rep?.patches && rep.patches.length > 0) kids.push({ tag: "patches", attrs: {}, content: rep.patches.map((b) => ({ tag: "patch", attrs: {}, content: b })) });
               activeConn.sendNode({
                 tag: "iq",

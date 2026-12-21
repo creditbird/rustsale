@@ -116,6 +116,8 @@ import wa_db_bridge::db_ax_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ax_del(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ax_finish(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ax_apply(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ax_snap_clear(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ax_owner(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_del(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_del(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;

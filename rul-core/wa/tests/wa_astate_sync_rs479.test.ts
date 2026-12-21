@@ -381,7 +381,8 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       // the follow-up came without waiting for another notification
       const reqs = rig.edge.appStateRequests.filter((r) => r.collection === "regular_high");
       expect(reqs.map((r) => r.version).slice(0, 2)).toEqual([0, 1]); // no third request: the second answer has no has_more_patches
-      expect(reqs[0]!.returnSnapshot).toBe("false");
+      expect(reqs[0]!.returnSnapshot).toBe("true"); // A2: nothing stored yet = a snapshot may come back (like whatsmeow / Baileys)
+      expect(reqs[1]!.returnSnapshot).toBe("false");
       // log: counts only
       const syncs = rig.asSync();
       expect(syncs.length).toBe(2);
@@ -555,7 +556,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
     }
   }, T);
 
-  test("a key the phone has not shared yet: the collection waits (AS-E2) and is fetched again as soon as the key share arrives; a snapshot answer is skipped (AS-E100); a replayed patch changes nothing", async () => {
+  test("a key the phone has not shared yet: the collection waits (AS-E2) and is fetched again as soon as the key share arrives; an unusable snapshot reference is skipped (AS-E115, A2; real snapshots: wa_astate_snapshot_rs479.test.ts); a replayed patch changes nothing", async () => {
     if (skip()) return;
     const rig = await makeRig("nokey", { share: false });
     try {
@@ -573,7 +574,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
         return undefined;
       };
       await pollUntil(() => rig.asErr().some((l) => errCode(l) === 2 && errColl(l) === 0), 30000, 100, "AS-E2 for critical_block");
-      await pollUntil(() => rig.asErr().some((l) => errCode(l) === 100 && errColl(l) === 4), 30000, 100, "AS-E100 for regular");
+      await pollUntil(() => rig.asErr().some((l) => errCode(l) === 115 && errColl(l) === 4), 30000, 100, "AS-E115 for regular");
       expect(rig.chat(A).is_pinned).toBe(0);
       expect(rig.state("critical_block")).toBeNull();
       // the phone shares the key: critical_block is fetched again and applied
