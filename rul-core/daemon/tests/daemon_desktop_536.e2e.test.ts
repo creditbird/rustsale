@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1228,6 +1229,131 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(existsSync(join(dir, "daemon.sock"))).toBe(false);
     } finally {
       await client.stop().catch(() => undefined);
+    }
+  });
+
+  test("9. QA B1 + N1 regression: stopChannel blocks unauthenticated /healthz & HTTP RPC respawn (no split-brain) and pipe2 O_CLOEXEC prevents sibling pipe FD inheritance", async () => {
+    const dir = join(rootTmp, "t9-stop-channel-b1-n1");
+    mkdirSync(dir, { recursive: true });
+    const tok = "rs_live_536_b1_n1_regression_token_00000009";
+    writeFileSync(
+      join(dir, "local-api-clients.json"),
+      JSON.stringify([
+        {
+          id: "c-b1",
+          name: "b1-test",
+          token_hash: sha256Hex(tok),
+          scopes: ["read:inbox", "write:conversations", "write:messages"],
+          enabled: true,
+        },
+      ]),
+      { mode: 0o600 },
+    );
+
+    const proc = new NdjsonProc([daemonBin, "--desktop", "--data-dir", dir, "--port", "0"], {
+      env: {
+        RUSTSALE_WORKER_BIN: workerBin,
+        RUSTSALE_WA_WORKER_BIN: waBin,
+        RUSTSALE_ZALO_WORKER_BIN: zaloBin,
+        RUSTSALE_TG_WORKER_BIN: join(rootTmp, "missing-tg-bin"),
+        RUSTSALE_CAMPAIGN_TICK_MS: "0",
+      },
+      stderrPath: join(rootTmp, "t9-daemon.err"),
+    });
+
+    const countPipeFds = (pid: number): number => {
+      let n = 0;
+      for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+        try {
+          if (readlinkSync(`/proc/${pid}/fd/${fd}`).startsWith("pipe:")) n++;
+        } catch {
+          // ignore race
+        }
+      }
+      return n;
+    };
+
+    try {
+      const pong = await proc.rpc({ id: "p9", op: "ping" });
+      expect(pong.ok).toBe("pong");
+      const info0 = await proc.rpc({ id: 1, target: "daemon", op: "daemon.info", args: {} });
+      expect(info0.ok.channels.wa).toBe("running");
+      expect(info0.ok.channels.zalo).toBe("running");
+      const baseUrl = `http://127.0.0.1:${info0.ok.httpPort}`;
+
+      // N1: sibling workers MUST NOT inherit each other's pipe FDs (each worker only has its own stdin+stdout pipes <= 2)
+      const kids0 = listChildPids(proc.proc.pid);
+      const wa0 = kids0.find((c) => c.cmdline.includes("wa-worker"));
+      const zalo0 = kids0.find((c) => c.cmdline.includes("zalo-worker"));
+      expect(wa0).toBeDefined();
+      expect(zalo0).toBeDefined();
+      expect(countPipeFds(wa0!.pid)).toBeLessThanOrEqual(2);
+      expect(countPipeFds(zalo0!.pid)).toBeLessThanOrEqual(2);
+
+      // B1-a: stop WA channel -> unauthenticated GET /healthz AND HTTP /v1/rpc MUST NOT respawn rsale-wa-worker
+      const stopWa = await proc.rpc({ id: 2, target: "daemon", op: "daemon.stopChannel", args: { channel: "wa" } });
+      expect(stopWa.ok).toEqual({ channel: "wa", state: "stopped" });
+
+      const waStoppedDesktop = await proc.rpc({ id: 3, target: "wa", op: "engine.info", args: {} });
+      expect(waStoppedDesktop.err?.code).toBe(-105);
+
+      const hzStopped = await fetch(`${baseUrl}/healthz`);
+      expect(hzStopped.status).toBe(503);
+      const hzBody = (await hzStopped.json()) as any;
+      expect(hzBody.worker).toBe(true);
+      expect(hzBody.engine).toBe(false);
+
+      const httpWaRpc = await fetch(`${baseUrl}/v1/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ target: "engine", op: "engine.info", args: {} }),
+      });
+      expect(httpWaRpc.status).not.toBe(200);
+
+      await Bun.sleep(100);
+      const infoAfterWaStop = await proc.rpc({ id: 4, target: "daemon", op: "daemon.info", args: {} });
+      expect(infoAfterWaStop.ok.channels.wa).toBe("stopped");
+      expect(listChildPids(proc.proc.pid).some((c) => c.cmdline.includes("wa-worker"))).toBe(false);
+
+      // B1-b: stop Zalo channel -> authenticated HTTP /v1/rpc MUST NOT respawn rsale-zalo-worker
+      const stopZalo = await proc.rpc({ id: 5, target: "daemon", op: "daemon.stopChannel", args: { channel: "zalo" } });
+      expect(stopZalo.ok).toEqual({ channel: "zalo", state: "stopped" });
+
+      const httpZaloRpc = await fetch(`${baseUrl}/v1/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ target: "engine", op: "zalo.info", args: {} }),
+      });
+      expect(httpZaloRpc.status).not.toBe(200);
+
+      await Bun.sleep(100);
+      const infoAfterZaloStop = await proc.rpc({ id: 6, target: "daemon", op: "daemon.info", args: {} });
+      expect(infoAfterZaloStop.ok.channels.zalo).toBe("stopped");
+      expect(listChildPids(proc.proc.pid).some((c) => c.cmdline.includes("zalo-worker"))).toBe(false);
+
+      // Explicit startChannel restores both WA & Zalo cleanly with zero split-brain and zero leaked sibling pipes
+      const startWa = await proc.rpc({ id: 7, target: "daemon", op: "daemon.startChannel", args: { channel: "wa" } });
+      expect(startWa.ok).toEqual({ channel: "wa", state: "running" });
+      const startZalo = await proc.rpc({ id: 8, target: "daemon", op: "daemon.startChannel", args: { channel: "zalo" } });
+      expect(startZalo.ok).toEqual({ channel: "zalo", state: "running" });
+
+      const waBack = await proc.rpc({ id: 9, target: "wa", op: "engine.info", args: {} });
+      expect(waBack.ok?.name ?? waBack.ok).toBeTruthy();
+      const zaloBack = await proc.rpc({ id: 10, target: "zalo", op: "zalo.info", args: {} });
+      expect(zaloBack.ok?.name).toBe("rsale-zalo-worker");
+      const hzBack = await fetch(`${baseUrl}/healthz`);
+      expect(hzBack.status).toBe(200);
+
+      // N1 after stop/start churn: still <= 2 pipe FDs in both restarted workers
+      const kids1 = listChildPids(proc.proc.pid);
+      const wa1 = kids1.find((c) => c.cmdline.includes("wa-worker"));
+      const zalo1 = kids1.find((c) => c.cmdline.includes("zalo-worker"));
+      expect(wa1).toBeDefined();
+      expect(zalo1).toBeDefined();
+      expect(countPipeFds(wa1!.pid)).toBeLessThanOrEqual(2);
+      expect(countPipeFds(zalo1!.pid)).toBeLessThanOrEqual(2);
+    } finally {
+      await proc.stop();
     }
   });
 });

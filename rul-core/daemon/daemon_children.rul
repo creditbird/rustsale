@@ -28,7 +28,7 @@ export func dch::wa_call 29
 export func dch::has_enabled_zalo 30
 export func dch::emit_conv_invalidated 31
 export func dch::has_enabled_tg 33
-ffi 0 lib="libc.so.6" sym="pipe" params=ptr_mut ret=i64
+ffi 0 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="fork" params=none ret=i64
 ffi 2 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
@@ -681,13 +681,13 @@ End
 Call 6(0)
 End
 $4 = FfiBuf 1 ptr_mut 20000 8
-$5 = FfiCall 0 $4
+$5 = FfiCall 0 $4 524288
 $6 = CmpLt $5 0
 If $6
 Return 0
 End
 $7 = FfiBuf 1 ptr_mut 20008 8
-$8 = FfiCall 0 $7
+$8 = FfiCall 0 $7 524288
 $9 = CmpLt $8 0
 If $9
 Return 0
@@ -795,6 +795,11 @@ $wa_noav = CmpEq $wa_av 0
 If $wa_noav
 Return 0
 End
+$wa_us = RegionLoad 0 112
+$wa_ustop = CmpEq $wa_us 1
+If $wa_ustop
+Return 0
+End
 $0 = RegionLoad 0 8
 $1 = CmpGt $0 0
 If $1
@@ -806,13 +811,13 @@ End
 Call 6(1)
 End
 $4 = FfiBuf 1 ptr_mut 20000 8
-$5 = FfiCall 0 $4
+$5 = FfiCall 0 $4 524288
 $6 = CmpLt $5 0
 If $6
 Return 0
 End
 $7 = FfiBuf 1 ptr_mut 20008 8
-$8 = FfiCall 0 $7
+$8 = FfiCall 0 $7 524288
 $9 = CmpLt $8 0
 If $9
 Return 0
@@ -1916,6 +1921,11 @@ $za_noav = CmpEq $za_av 0
 If $za_noav
 Return 0
 End
+$za_us = RegionLoad 0 113
+$za_ustop = CmpEq $za_us 1
+If $za_ustop
+Return 0
+End
 $0 = RegionLoad 0 54
 $1 = CmpGt $0 0
 $2 = MaskNot $1
@@ -1933,13 +1943,13 @@ End
 Call 6(2)
 End
 $7 = FfiBuf 1 ptr_mut 20000 8
-$8 = FfiCall 0 $7
+$8 = FfiCall 0 $7 524288
 $9 = CmpLt $8 0
 If $9
 Return 0
 End
 $10 = FfiBuf 1 ptr_mut 20008 8
-$11 = FfiCall 0 $10
+$11 = FfiCall 0 $10 524288
 $12 = CmpLt $11 0
 If $12
 Return 0
@@ -2823,6 +2833,14 @@ End %3
 # func 24: ensure_sidecar(i64) -> i64
 Func 24
 $0 = LocalGet 0
+$tg_is7 = CmpEq $0 7
+If $tg_is7
+$tg_us = RegionLoad 0 114
+$tg_ustop = CmpEq $tg_us 1
+If $tg_ustop
+Return 0
+End
+End
 $1 = Sub $0 3
 $2 = Mul $1 8
 $3 = Add $2 64
@@ -2855,13 +2873,13 @@ End
 Call 6($0)
 End
 $23 = FfiBuf 1 ptr_mut 20000 8
-$24 = FfiCall 0 $23
+$24 = FfiCall 0 $23 524288
 $25 = CmpLt $24 0
 If $25
 Return 0
 End
 $26 = FfiBuf 1 ptr_mut 20008 8
-$27 = FfiCall 0 $26
+$27 = FfiCall 0 $26 524288
 $28 = CmpLt $27 0
 If $28
 Return 0
