@@ -4,7 +4,7 @@
  *
  * Every test here runs with `routeAll = false` through `connectWorker` (`workerWire.ts` -> `convWorker.ts`,
  * `networkWorker.ts`, `quickWorker.ts`, `crmWorker.ts`, `engineBridge.ts`, `mediaBridge.ts`, `mediaSpool.ts`):
- * - Part 1 verifies the 195-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
+ * - Part 1 verifies the 198-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
  *   commands, all `-300..-327` `rsale-wa-worker` error mappings, and `pickAndStageAttachments` file spooling.
  * - Part 2 mounts `./harness/MolArea5App.tsx` (`<Shell />` on `routeAll = false`) and exercises every UI molecule
  *   (`testID`) across Inbox tabs/channels, multi-channel `ChannelViewFilter`, cursor pagination, `markRead`,
@@ -58,7 +58,7 @@ import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 // PART 1: STRICT `routeAll = false` WIRE CONTRACT & ERROR MAPPING
 // ============================================================================
 
-test("Area 5 wire contract (routeAll = false): wires 195 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
+test("Area 5 wire contract (routeAll = false): wires 198 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-alice-wire-${Date.now()}`);
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -101,7 +101,7 @@ test("Area 5 wire contract (routeAll = false): wires 195 keys with 0 notes, reje
       dataDir: async () => rig.sys.dataDir,
     });
     expect(wired.notes).toEqual([]);
-    expect(wired.keys.length).toBe(195);
+    expect(wired.keys.length).toBe(198);
 
     const area5Keys = [
       ...CONV_ACCOUNT_KEYS,

@@ -27,6 +27,13 @@ import {
   demoZaloAccount,
 } from "../testkit/fixtures";
 import { memoryFs } from "../testkit/sandbox";
+import {
+  applyStorageClear,
+  applyStorageSetLimit,
+  cloneStorageSummary,
+  defaultStorageSummary,
+} from "../testkit/settingsOps";
+import { mapStorageError, type StorageClearCacheArgs, type StorageSetLimitArgs, type StorageSummary } from "../stores/storageOps";
 
 const TEST_RPC_PROGRAM = "__rs_test_rpc__";
 
@@ -335,6 +342,7 @@ class TestCoreState {
   notifications = { enabled: true, sound_enabled: true, privacy_mode: false, mute_groups: false };
   tray = { close_to_tray: false, dnd_enabled: false };
   autostart = { enabled: false };
+  storage: StorageSummary = defaultStorageSummary();
 
   private demoSeeded = false;
   private zaloSeeded = false;
@@ -1792,6 +1800,29 @@ class TestCoreState {
       case "Settings.setAutostart":
         this.autostart.enabled = args[0] === true;
         return { ...this.autostart };
+      case "Settings.storageSummary":
+        return cloneStorageSummary(this.storage);
+      case "Settings.storageClearCache": {
+        try {
+          const res = applyStorageClear(this.storage, args[0] as StorageClearCacheArgs | undefined);
+          this.storage = cloneStorageSummary(res.summary);
+          return res;
+        } catch (e) {
+          throw mapStorageError(e);
+        }
+      }
+      case "Settings.storageSetLimit": {
+        try {
+          const raw = args[0];
+          const parsed: StorageSetLimitArgs =
+            typeof raw === "number" ? { mediaCacheLimitBytes: raw } : (raw as StorageSetLimitArgs);
+          const res = applyStorageSetLimit(this.storage, parsed);
+          this.storage = cloneStorageSummary(res.summary);
+          return res;
+        } catch (e) {
+          throw mapStorageError(e);
+        }
+      }
 
       // ---- Zalo ----
       case "Zalo.accounts":
