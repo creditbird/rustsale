@@ -1,6 +1,7 @@
-import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
+import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type InputRef, type ListRef, type PasteEvent } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Facebook, Templates, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
+import { CoreError } from "../stores/coreError";
 import { route } from "../stores/nav";
 import { inboxUnreadTotal } from "../stores/uiPrefs";
 import { Badge, Button, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, BLUR_FLOAT, PRESS, PRESS_SCALE, ROW, Tooltip, type IconName } from "../ui";
@@ -272,14 +273,18 @@ export function ConversationScreen() {
   const thumbCache = createThumbnailController({
     fetchThumb: (attId, localPath) => {
       const ch = findAttachmentWithChannel(attId)?.channel ?? singleChannelOf();
-      if (isTelegramMediaChannel(ch) && (!localPath || localPath.trim() === "")) {
-        return Promise.resolve(null);
+      if (isTelegramMediaChannel(ch)) {
+        return ConversationNetwork.attachmentThumbnail(attId, localPath ?? null, {
+          maxEdge: 320,
+          channel: "telegram",
+        }) as Promise<ThumbnailImage | null>;
       }
       return ConversationNetwork.attachmentThumbnail(attId, localPath ?? null, { maxEdge: 320 }) as Promise<ThumbnailImage | null>;
     },
     onResolvedChange: (entries) => resolvedThumbs.set(entries),
     onFailedChange: (failedIds) => thumbFailedIds.set(failedIds),
   });
+  let composerInput: InputRef | null = null;
   const ensureAttachmentThumb = (attId: number, localPath?: string | null) => {
     thumbCache.ensure(attId, localPath ?? null);
   };
@@ -1383,8 +1388,11 @@ export function ConversationScreen() {
     } catch (e) {
       if (token !== videoViewToken) return;
       const code = (e as { code?: unknown } | null)?.code;
-      // RS #529: the WhatsApp worker's reasons (missing key, expired link, corrupt file) already come as Vietnamese.
-      const shown = e instanceof GapError && e.userMessage ? e.message : "";
+      // RS #529 / #543: WhatsApp (`GapError`) and Telegram (`CoreError` from `mapTelegramError`) carry Vietnamese `userMessage: true`.
+      const shown =
+        (e instanceof GapError && e.userMessage) || (e instanceof CoreError && e.userMessage === true)
+          ? e.message
+          : "";
       videoViewError.set(
         shown !== ""
           ? shown
@@ -1402,6 +1410,8 @@ export function ConversationScreen() {
     const channel = msg?.channel ?? singleChannelOf();
     const meta = videoMetaOf(att, msg?.content ?? null);
     const poster = safeMediaUrl(att.thumbnailUrl);
+    const directPoster = poster !== null && poster !== (att.remoteUrl ?? "").trim() ? poster : null;
+    const resolvedPoster = resolvedThumbs()[att.id]?.dataUrl ?? null;
     videoViewAtt = att;
     videoViewChannel = channel;
     videoViewLocalPath = null;
@@ -1409,7 +1419,7 @@ export function ConversationScreen() {
       attachmentId: att.id,
       fileName: att.fileName || "Video",
       timestamp: msg?.occurredAt ?? null,
-      posterUrl: poster !== null && poster !== (att.remoteUrl ?? "").trim() ? poster : null,
+      posterUrl: directPoster ?? resolvedPoster,
       durationSeconds: meta.durationSeconds,
       sizeBytes: meta.sizeBytes,
       blockedReason: null,
@@ -2488,7 +2498,7 @@ export function ConversationScreen() {
             </View>
             {/* Line 2: one-line preview, state icons and the unread badge on the right. */}
             <View class="flex-row items-center gap-2">
-              <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="min-w-0 flex-1 truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt))}</Text>
+              <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="min-w-0 flex-1 truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt, c().title))}</Text>
               <If when={c().isPinned === true}><Icon testID={`inbox-pin-icon-${c().key}`} name="pin" size={12} class="tint-ink-tertiary" /></If>
               <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-tertiary" /></If>
               <If when={c().unreadCount > 0}><Badge testID={`inbox-unread-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} label={String(c().unreadCount)} tone={muted() ? "neutral" : "success"} /></If>
@@ -2935,6 +2945,13 @@ export function ConversationScreen() {
                             closeAllPopovers();
                             void jumpToMessage(targetId);
                           }}
+                          fallbackAvatarUrl={() => c().avatarUrl ?? null}
+                          fallbackConversationTitle={() => c().title}
+                          onSendBirthdayWish={() => {
+                            closeAllPopovers();
+                            draft.set("Chúc mừng sinh nhật!");
+                            composerInput?.focus();
+                          }}
                         />
                         </If>
                         </>
@@ -3061,6 +3078,7 @@ export function ConversationScreen() {
                       }
                     />
                   }
+                  onInputRef={(ref) => { composerInput = ref; }}
                   onSelectTarget={(convId) => {
                     closeAllPopovers();
                     selectedTargetId.set(convId);

@@ -1,6 +1,7 @@
 import process from "process";
 import { isRecalledMessage, type TimelineMessage } from "./format";
-import { safeMediaUrl } from "./conversationAdv";
+import { safeMediaUrl, upgradeZaloMediaUrl } from "./conversationAdv";
+export { upgradeZaloMediaUrl };
 import { formatEmoticons } from "./emoticons";
 import { mentionSegments, type MentionSegment, type MessageMention } from "./mentions";
 import { openWith, utilOpenDetached, type OpenDetached, type RunResult } from "./gapShims";
@@ -39,6 +40,17 @@ export interface ExtractedCallInfo {
   title: string;
   subtitle: string;
   durationSeconds: number | null;
+}
+
+/** RS #543: structured Zalo birthday / greeting ecard (`chat.ecard`), never rendered as a bare web link card. */
+export interface ExtractedZaloEcard {
+  title: string;
+  description: string | null;
+  notifyText: string | null;
+  previewText: string | null;
+  bannerUrl: string | null;
+  avatarUrl: string | null;
+  hasStickerAction: boolean;
 }
 
 export type InlineMessageToken =
@@ -309,8 +321,84 @@ const NON_LINK_ZALO_ACTIONS = new Set([
   "chat.sticker",
   "chat.video.msg",
   "chat.voice",
+  "chat.ecard",
   "share.file",
 ]);
+
+function hasEcardStickerAction(rawActions: unknown): boolean {
+  if (!Array.isArray(rawActions) || rawActions.length === 0) return false;
+  for (const entry of rawActions) {
+    if (typeof entry === "string") {
+      if (/sticker|wish|ecard|chúc/iu.test(entry)) return true;
+      continue;
+    }
+    const rec = parseRecord(entry);
+    if (!rec) continue;
+    const kind = [rec.type, rec.action, rec.cmd, rec.title, rec.name]
+      .filter((v): v is string => typeof v === "string")
+      .join(" ")
+      .toLowerCase();
+    if (kind.includes("sticker") || kind.includes("ecard") || kind.includes("wish") || kind.includes("chúc")) {
+      return true;
+    }
+    if (rec.stickerId !== undefined || rec.cateId !== undefined || rec.sticker !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * RS #543: extracts a Zalo birthday/greeting ecard (`chat.ecard`) from a timeline message so the UI renders
+ * `ZaloEcardBubble` instead of turning `content.href` (`res-zalo.zadn.vn/.../2x_ecardsn_*.png`) into a raw web link card.
+ */
+export function extractZaloEcard(msg: TimelineMessage): ExtractedZaloEcard | null {
+  if (isRecalledMessage(msg)) return null;
+  const content = parseRecord(msg.content);
+  const rawType = (msg.rawMsgType ?? "").trim().toLowerCase();
+  const contentType = (msg.contentType ?? "").trim().toLowerCase();
+  const contentMsgType = (nonEmptyString(content?.msgType) ?? "").toLowerCase();
+  const action = (nonEmptyString(content?.action) ?? "").toLowerCase();
+  const params = parseRecord(content?.params);
+  const hrefRaw = nonEmptyString(content?.href) ?? nonEmptyString(params?.href) ?? "";
+
+  const isExplicitEcard =
+    rawType === "chat.ecard" ||
+    contentMsgType === "chat.ecard" ||
+    contentType === "ecard" ||
+    contentType === "chat.ecard";
+  const isShowProfileEcard =
+    action === "show.profile" &&
+    (isExplicitEcard ||
+      /ecard/i.test(hrefRaw) ||
+      nonEmptyString(params?.notifyTxt) !== null ||
+      nonEmptyString(params?.previewTxt) !== null ||
+      Array.isArray(params?.actions));
+
+  if (!isExplicitEcard && !isShowProfileEcard) return null;
+
+  const notifyText = nonEmptyString(params?.notifyTxt);
+  const previewText = nonEmptyString(params?.previewTxt);
+  const title =
+    nonEmptyString(content?.title) ??
+    previewText ??
+    nonEmptyString(params?.title) ??
+    "Thiệp sinh nhật";
+  const description = nonEmptyString(content?.description) ?? nonEmptyString(params?.description);
+  const bannerUrl = safeThumbnail(content?.href ?? params?.href);
+  const avatarUrl = safeThumbnail(content?.thumb ?? params?.thumb);
+  const hasStickerAction = hasEcardStickerAction(params?.actions);
+
+  return {
+    title,
+    description,
+    notifyText,
+    previewText,
+    bannerUrl,
+    avatarUrl,
+    hasStickerAction,
+  };
+}
 
 /** `contentType`s that are media bubbles, never a link preview (#446). */
 const NON_LINK_CONTENT_TYPES = new Set(["image", "video", "audio", "file", "sticker"]);
@@ -345,12 +433,14 @@ function dedupeDescription(
 function extractMessageLinkCardUnguarded(msg: TimelineMessage): ExtractedLinkCard | null {
   if (isRecalledMessage(msg)) return null;
   if (extractZaloCallInfo(msg) !== null) return null;
+  if (extractZaloEcard(msg) !== null) return null;
   const content = parseRecord(msg.content);
   if (!content) return null;
 
   const channel = (msg.channel ?? "").trim().toLowerCase();
   const contentType = (msg.contentType ?? "").trim().toLowerCase();
   const action = (nonEmptyString(content.action) ?? "").toLowerCase();
+  if (action === "show.profile") return null;
   // #446: a media message is never a link preview, on any channel. A photo / video / voice / file / sticker carries
   // its own CDN `href` / `thumb`, which the link branches below would turn into a bare "link card" instead of the
   // picture (the image must reach `ImageCollageGrid`, the file `FileAttachmentCard`).

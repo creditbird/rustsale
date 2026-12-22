@@ -149,6 +149,28 @@ export function isRecalledMessage(
   return st === "removed" || st === "recalled" || Boolean(m.removedAt) || Boolean(m.isRecalled) || Boolean(m.recalled);
 }
 
+const RECALLED_PLACEHOLDER_TEXTS = new Set([
+  "this message was deleted",
+  "you deleted this message",
+  "tin nhắn đã được thu hồi",
+  "tin nhắn đã bị thu hồi",
+  "message recalled",
+  "message deleted",
+]);
+
+/**
+ * RS #543: returns the preserved original text of a recalled message when it is genuine content
+ * (non-empty and not a legacy deleted placeholder such as `"This message was deleted"` or
+ * `"Tin nhắn đã được thu hồi"`), otherwise `""`.
+ */
+export function recalledOriginalText(m: Pick<TimelineMessage, "textContent">): string {
+  const raw = m.textContent ?? "";
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  if (RECALLED_PLACEHOLDER_TEXTS.has(trimmed.toLowerCase())) return "";
+  return raw;
+}
+
 const KIND: [string, string][] = [
   ["sticker", "[Sticker]"],
   ["image", "[Ảnh]"],
@@ -253,6 +275,8 @@ const INBOX_KIND: [string, string][] = [
 export interface InboxPreviewSource {
   textContent?: string | null;
   contentType?: string | null;
+  rawMsgType?: string | null;
+  content?: Record<string, unknown> | null;
   attachments?: Pick<ConversationAttachment, "mediaType" | "mimeType">[] | null;
   status?: string | null;
   removedAt?: string | null;
@@ -260,15 +284,51 @@ export interface InboxPreviewSource {
   recalled?: boolean;
 }
 
+const ZALO_ECARD_LEGACY_PREVIEW = "hãy gửi lời chúc tốt đẹp!";
+
+function extractEcardTitleFromSource(m: Pick<InboxPreviewSource, "rawMsgType" | "contentType" | "content">): string | null {
+  const rawType = (m.rawMsgType ?? "").trim().toLowerCase();
+  const contentType = (m.contentType ?? "").trim().toLowerCase();
+  const content = m.content && typeof m.content === "object" && !Array.isArray(m.content) ? m.content : null;
+  const contentMsgType = typeof content?.msgType === "string" ? content.msgType.trim().toLowerCase() : "";
+  const action = typeof content?.action === "string" ? content.action.trim().toLowerCase() : "";
+  const isEcard =
+    rawType === "chat.ecard" ||
+    contentMsgType === "chat.ecard" ||
+    contentType === "ecard" ||
+    contentType === "chat.ecard" ||
+    (action === "show.profile" && typeof content?.href === "string" && /ecard/i.test(content.href));
+  if (!isEcard) return null;
+  const title = typeof content?.title === "string" ? content.title.trim() : "";
+  if (title !== "") return title;
+  if (typeof content?.params === "string") {
+    try {
+      const p = JSON.parse(content.params) as Record<string, unknown>;
+      if (typeof p?.previewTxt === "string" && p.previewTxt.trim() !== "") return p.previewTxt.trim();
+      if (typeof p?.title === "string" && p.title.trim() !== "") return p.title.trim();
+    } catch {
+      /* ignore malformed params */
+    }
+  } else if (content?.params && typeof content.params === "object") {
+    const p = content.params as Record<string, unknown>;
+    if (typeof p.previewTxt === "string" && p.previewTxt.trim() !== "") return p.previewTxt.trim();
+    if (typeof p.title === "string" && p.title.trim() !== "") return p.title.trim();
+  }
+  return "Thiệp sinh nhật";
+}
+
 /**
  * One-line preview for an inbox row, never empty: the text, or "[Hình ảnh]" / "[Tệp tin]" / "[Sticker]" / "[Video]" /
- * "[Âm thanh]" / "[Cuộc gọi]" for a message without text, or "Tin nhắn đã được thu hồi" for a recalled one.
+ * "[Âm thanh]" / "[Cuộc gọi]" for a message without text, "🎂 <title>" for a Zalo birthday ecard (RS #543),
+ * or "Tin nhắn đã được thu hồi" for a recalled one.
  */
 export function formatInboxPreview(m: InboxPreviewSource | null | undefined): string {
   if (!m) return "";
   if (isRecalledMessage({ status: m.status ?? "", removedAt: m.removedAt, isRecalled: m.isRecalled, recalled: m.recalled })) {
     return "Tin nhắn đã được thu hồi";
   }
+  const ecardTitle = extractEcardTitleFromSource(m);
+  if (ecardTitle !== null) return `🎂 ${ecardTitle}`;
   const text = (m.textContent ?? "").replace(/\s+/g, " ").trim();
   if (text !== "") return text;
   const kinds = [m.contentType ?? "", ...(m.attachments ?? []).flatMap((a) => [a.mediaType ?? "", a.mimeType ?? ""])].map((k) => k.toLowerCase());
@@ -277,9 +337,23 @@ export function formatInboxPreview(m: InboxPreviewSource | null | undefined): st
   return "[Tin nhắn]";
 }
 
-/** What an inbox row shows under the title: the stored preview, or a label so the line is never blank. */
-export function inboxPreviewText(preview: string | null | undefined, lastMessageAt: string | null | undefined): string {
+/**
+ * What an inbox row shows under the title: the stored preview, or a label so the line is never blank.
+ * RS #543: falls back to `🎂 <title>` when a legacy row still carries Zalo's raw ecard subtitle
+ * (`"Hãy gửi lời chúc tốt đẹp!"`) before backend preview migration.
+ */
+export function inboxPreviewText(
+  preview: string | null | undefined,
+  lastMessageAt: string | null | undefined,
+  ecardFallbackTitle?: string | null,
+): string {
   const text = (preview ?? "").replace(/\s+/g, " ").trim();
-  if (text !== "") return text;
+  if (text !== "") {
+    if (text.toLowerCase() === ZALO_ECARD_LEGACY_PREVIEW) {
+      const title = (ecardFallbackTitle ?? "").trim();
+      return title !== "" ? `🎂 ${title}` : "🎂 Thiệp sinh nhật";
+    }
+    return text;
+  }
   return lastMessageAt ? "[Tin nhắn]" : "Chưa có tin nhắn";
 }

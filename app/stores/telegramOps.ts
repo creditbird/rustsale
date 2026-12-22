@@ -33,8 +33,8 @@ export type TelegramWorkerCall = (
 
 /** Max wait for a starting `rsale-tg-worker` before failing cleanly (`WORKER_EXITED`, `maybeRan: false`). */
 export const TELEGRAM_WORKER_READY_WAIT_MS = 10_000;
-/** RS #499 (M4): client timeout for `telegram.downloadMedia` / `conversationNetwork.downloadAttachment` via MTProto. */
-export const TELEGRAM_MEDIA_CALL_TIMEOUT_MS = 60_000;
+/** RS #499 / #543: client timeout for `telegram.downloadMedia` / `conversationNetwork.downloadAttachment` via MTProto (up to 100 MiB videos). */
+export const TELEGRAM_MEDIA_CALL_TIMEOUT_MS = 180_000;
 const READY_STEP_MS = 50;
 
 const VIETNAMESE_TEXT = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/iu;
