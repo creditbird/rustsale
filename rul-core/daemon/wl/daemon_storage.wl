@@ -25,8 +25,9 @@ ffi c_getenv    "libc.so.6" "getenv"    (nul)                -> i64;
 ffi c_strlen    "libc.so.6" "strlen"    (i)                  -> i64;
 ffi c_memcpy    "libc.so.6" "memcpy"    (mut, i, i)          -> i64;
 ffi c_time      "libc.so.6" "time"      (i)                  -> i64;
+ffi c_statvfs   "libc.so.6" "statvfs"   (nul, mut)           -> i32;
 
-// SQLite3 FFI (already linked into rsale-daemon via daemon_children.rul)
+// SQLite3 FFI (already linked into rsale-daemon via daemon_children.rul / campaign_sched.rul)
 ffi sq_open     "libsqlite3.so.0" "sqlite3_open_v2"      (nul, mut, i, i)       -> i32;
 ffi sq_close    "libsqlite3.so.0" "sqlite3_close_v2"     (i)                    -> i32;
 ffi sq_busy     "libsqlite3.so.0" "sqlite3_busy_timeout" (i, i)                 -> i32;
@@ -37,6 +38,8 @@ ffi sq_bi64     "libsqlite3.so.0" "sqlite3_bind_int64"   (i, i, i)              
 ffi sq_step     "libsqlite3.so.0" "sqlite3_step"         (i)                    -> i32;
 ffi sq_ctext    "libsqlite3.so.0" "sqlite3_column_text"  (i, i)                 -> i64;
 ffi sq_cbytes   "libsqlite3.so.0" "sqlite3_column_bytes" (i, i)                 -> i32;
+ffi sq_ci64     "libsqlite3.so.0" "sqlite3_column_int64" (i, i)                 -> i64;
+ffi sq_changes  "libsqlite3.so.0" "sqlite3_changes"      (i)                    -> i32;
 ffi sq_fin      "libsqlite3.so.0" "sqlite3_finalize"     (i)                    -> i32;
 
 // ---------------- Memory Layout of dstore.buf (4 MiB) ----------------
@@ -67,6 +70,14 @@ const ST_FL_POS      = 152;
 const ST_FL_BYTES    = 160;
 const ST_FL_TOTAL    = 168;
 const ST_NOW         = 176;
+const ST_LAST_MAINT  = 184;
+const ST_MAINT_INT   = 192;
+const ST_DLT_HOURS   = 200;
+const ST_DLT_ROWS    = 208;
+const ST_DLT_GUARD   = 216;
+const ST_RAW_DAYS    = 224;
+const ST_MAINT_DIS   = 232;
+const ST_DB_SIZE     = 240;
 
 // Scratch buffers in buf
 const P_DB           = 4096;    // 4 KiB: <dataDir>/rustsale.db
@@ -106,6 +117,7 @@ const FL_STR_CAP     = 983040;
 const A_STATX        = 0;        // 256 B struct statx
 const A_DBPTR        = 256;      // 8 B sqlite3*
 const A_STMT         = 264;      // 8 B sqlite3_stmt*
+const A_STATVFS      = 288;      // 128 B struct statvfs (sizeof=112 on Linux)
 const A_CPY          = 512;      // 8 KiB copy scratch for memcpy from C pointers
 
 // Linux x86_64/aarch64 constants (verified on host)
@@ -157,14 +169,44 @@ data E_RS_TH_MAX    str "RSALE_GC_THUMBS_MAX_FILES";
 data E_RU_TH_MAX    str "RUSTSALE_GC_THUMBS_MAX_FILES";
 data E_RS_DISABLED  str "RSALE_GC_DISABLED";
 data E_RU_DISABLED  str "RUSTSALE_GC_DISABLED";
+data E_RS_MAINT_INT str "RSALE_MAINT_INTERVAL_SEC";
+data E_RU_MAINT_INT str "RUSTSALE_MAINT_INTERVAL_SEC";
+data E_RS_MAINT_DIS str "RSALE_MAINT_DISABLED";
+data E_RU_MAINT_DIS str "RUSTSALE_MAINT_DISABLED";
+data E_RS_DLT_HOURS str "RSALE_DELTAS_KEEP_HOURS";
+data E_RU_DLT_HOURS str "RUSTSALE_DELTAS_KEEP_HOURS";
+data E_RS_DLT_ROWS  str "RSALE_DELTAS_KEEP_ROWS";
+data E_RU_DLT_ROWS  str "RUSTSALE_DELTAS_KEEP_ROWS";
+data E_RS_DLT_GUARD str "RSALE_DELTAS_GUARD_SEC";
+data E_RU_DLT_GUARD str "RUSTSALE_DELTAS_GUARD_SEC";
+data E_RS_RAW_DAYS  str "RSALE_RAW_PAYLOAD_TTL_DAYS";
+data E_RU_RAW_DAYS  str "RUSTSALE_RAW_PAYLOAD_TTL_DAYS";
 
 // Table names
 data T_GMAPS        str "google_maps_scrape_jobs";
 data T_MA           str "message_attachments";
 data T_CSA          str "conversation_staged_attachments";
 data T_META         str "app_metadata";
+data T_DELTAS       str "conversation_deltas";
+data T_MESSAGES     str "messages";
 
 // SQL queries
+data Q_PRAGMAS      str "PRAGMA busy_timeout=5000;PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;";
+data Q_GET_AV       str "PRAGMA auto_vacuum;";
+data Q_SET_AV_INC   str "PRAGMA auto_vacuum = INCREMENTAL;";
+data Q_VACUUM       str "VACUUM;";
+data Q_WAL_TRUNC    str "PRAGMA wal_checkpoint(TRUNCATE);";
+data Q_INC_VAC      str "PRAGMA incremental_vacuum(200);";
+data Q_OPTIMIZE     str "PRAGMA optimize;";
+data Q_META_AV      str "SELECT value FROM app_metadata WHERE key = 'storage.auto_vacuum_migrated' LIMIT 1;";
+data Q_SET_META_AV  str "INSERT INTO app_metadata (key, value) VALUES ('storage.auto_vacuum_migrated', '1') ON CONFLICT(key) DO UPDATE SET value = '1';";
+data Q_DLT_CUTOFF   str "SELECT sequence FROM conversation_deltas ORDER BY sequence DESC LIMIT 1 OFFSET ?1;";
+data Q_DLT_PRUNE    str "DELETE FROM conversation_deltas WHERE sequence IN (SELECT sequence FROM conversation_deltas WHERE created_at_ms < ?1 AND created_at_ms < ?2 AND sequence < ?3 ORDER BY sequence ASC LIMIT 5000);";
+data Q_RAW_EXPIRE   str "UPDATE messages SET raw_payload_json = NULL WHERE id IN (SELECT id FROM messages WHERE raw_payload_json IS NOT NULL AND COALESCE(NULLIF(TRIM(ingested_at), ''), NULLIF(TRIM(provider_timestamp), '')) IS NOT NULL AND julianday(COALESCE(NULLIF(TRIM(ingested_at), ''), provider_timestamp)) < julianday('now', '-' || ?1 || ' days') AND COALESCE(LOWER(TRIM(content_type)), '') != 'unsupported' AND NULLIF(TRIM(COALESCE(error_code, '')), '') IS NULL AND COALESCE(LOWER(TRIM(status)), '') != 'failed' ORDER BY id ASC LIMIT 1000);";
+data Q_NORM_MA_V4   str "UPDATE message_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) WHERE instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) != '.';";
+data Q_NORM_MA_RS   str "UPDATE message_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) WHERE instr(TRIM(local_path), '/rsale/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) != '.';";
+data Q_NORM_CSA_V4  str "UPDATE conversation_staged_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) WHERE instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) != '.';";
+data Q_NORM_CSA_RS  str "UPDATE conversation_staged_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) WHERE instr(TRIM(local_path), '/rsale/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) != '.';";
 data Q_TBL_EXISTS   str "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1;";
 data Q_GMAPS_ACT    str "SELECT id, COALESCE(profile_dir, '') FROM google_maps_scrape_jobs WHERE status IN ('running','paused','blocked','paused_requires_action','paused_limit_reached');";
 data Q_MA_PATHS     str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '';";
@@ -352,6 +394,24 @@ func load_env_config() {
 
   v = read_env_u64(E_RS_DISABLED.off, E_RS_DISABLED.len, E_RU_DISABLED.off, E_RU_DISABLED.len);
   b_st64(ST_DISABLED, v == 1 ? 1 : 0);
+
+  v = read_env_u64(E_RS_MAINT_INT.off, E_RS_MAINT_INT.len, E_RU_MAINT_INT.off, E_RU_MAINT_INT.len);
+  b_st64(ST_MAINT_INT, v > 0 ? v : 21600);
+
+  v = read_env_u64(E_RS_MAINT_DIS.off, E_RS_MAINT_DIS.len, E_RU_MAINT_DIS.off, E_RU_MAINT_DIS.len);
+  b_st64(ST_MAINT_DIS, v == 1 ? 1 : 0);
+
+  v = read_env_u64(E_RS_DLT_HOURS.off, E_RS_DLT_HOURS.len, E_RU_DLT_HOURS.off, E_RU_DLT_HOURS.len);
+  b_st64(ST_DLT_HOURS, v >= 0 ? v : 72);
+
+  v = read_env_u64(E_RS_DLT_ROWS.off, E_RS_DLT_ROWS.len, E_RU_DLT_ROWS.off, E_RU_DLT_ROWS.len);
+  b_st64(ST_DLT_ROWS, v >= 0 ? v : 3000);
+
+  v = read_env_u64(E_RS_DLT_GUARD.off, E_RS_DLT_GUARD.len, E_RU_DLT_GUARD.off, E_RU_DLT_GUARD.len);
+  b_st64(ST_DLT_GUARD, v >= 0 ? v : 300);
+
+  v = read_env_u64(E_RS_RAW_DAYS.off, E_RS_RAW_DAYS.len, E_RU_RAW_DAYS.off, E_RU_RAW_DAYS.len);
+  b_st64(ST_RAW_DAYS, v >= 0 ? v : 14);
   return 0;
 }
 
@@ -498,6 +558,7 @@ func db_open_rw(dd_len) {
   if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) {
     return 0;
   }
+  b_st64(ST_DB_SIZE, a_ld64(A_STATX + 40));
   aux[A_DBPTR] = 0; aux[A_DBPTR + 1] = 0; aux[A_DBPTR + 2] = 0; aux[A_DBPTR + 3] = 0;
   aux[A_DBPTR + 4] = 0; aux[A_DBPTR + 5] = 0; aux[A_DBPTR + 6] = 0; aux[A_DBPTR + 7] = 0;
   let rc = sq_open(@buf(P_DB, dblen + 1), @aux(A_DBPTR, 8), SQLITE_OPEN_RW, 0);
@@ -507,6 +568,7 @@ func db_open_rw(dd_len) {
     return -1;
   }
   sq_busy(db, 5000);
+  db_exec_cd(db, Q_PRAGMAS.off, Q_PRAGMAS.len);
   b_st64(ST_DB, db);
   return 1;
 }
@@ -1223,6 +1285,194 @@ func gc_logs_ttl(dd_fd) {
   return 0;
 }
 
+// ---------------- P1 (#563) DB Migrations & Maintenance ----------------
+
+func db_query_i64_cd(db, soff, slen) {
+  let stmt = db_prep_cd(db, soff, slen);
+  if (stmt == 0) { return -1; }
+  let res = -1;
+  if (sq_step(stmt) == SQLITE_ROW) {
+    res = sq_ci64(stmt, 0);
+  }
+  sq_fin(stmt);
+  return res;
+}
+
+// 5. Idempotent normalization of legacy absolute /rustsale-v4/attachments-spool/<f> and
+//    /rsale/attachments-spool/<f> local_path values -> attachments-spool/<f>.
+func normalize_local_paths(db) {
+  if (db_table_exists(db, T_MA.off, T_MA.len) == 1) {
+    if (db_exec_cd(db, Q_BEGIN_IMM.off, Q_BEGIN_IMM.len) == SQLITE_OK) {
+      let r1 = db_exec_cd(db, Q_NORM_MA_V4.off, Q_NORM_MA_V4.len);
+      let r2 = db_exec_cd(db, Q_NORM_MA_RS.off, Q_NORM_MA_RS.len);
+      if (r1 == SQLITE_OK && r2 == SQLITE_OK) {
+        db_exec_cd(db, Q_COMMIT.off, Q_COMMIT.len);
+      } else {
+        db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      }
+    }
+  }
+  if (db_table_exists(db, T_CSA.off, T_CSA.len) == 1) {
+    if (db_exec_cd(db, Q_BEGIN_IMM.off, Q_BEGIN_IMM.len) == SQLITE_OK) {
+      let r1 = db_exec_cd(db, Q_NORM_CSA_V4.off, Q_NORM_CSA_V4.len);
+      let r2 = db_exec_cd(db, Q_NORM_CSA_RS.off, Q_NORM_CSA_RS.len);
+      if (r1 == SQLITE_OK && r2 == SQLITE_OK) {
+        db_exec_cd(db, Q_COMMIT.off, Q_COMMIT.len);
+      } else {
+        db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      }
+    }
+  }
+  return 0;
+}
+
+// 4a. One-time safe migration to PRAGMA auto_vacuum = INCREMENTAL (2), guarded by
+//     app_metadata['storage.auto_vacuum_migrated'] = '1' and statvfs free > 3x DB size.
+//     Must run at daemon startup BEFORE spawning any child workers (zero lock contention).
+func migrate_auto_vacuum(dd_len, db) {
+  let has_meta = db_table_exists(db, T_META.off, T_META.len);
+  if (has_meta == 1) {
+    let stmt = db_prep_cd(db, Q_META_AV.off, Q_META_AV.len);
+    if (stmt != 0) {
+      let done = 0;
+      if (sq_step(stmt) == SQLITE_ROW) {
+        let n = db_col_to_buf(stmt, 0, P_TMP, 16);
+        if (n == 1 && buf[P_TMP] == 49) { done = 1; }
+      }
+      sq_fin(stmt);
+      if (done == 1) { return 0; }
+    }
+  }
+
+  let av = db_query_i64_cd(db, Q_GET_AV.off, Q_GET_AV.len);
+  if (av == 2) {
+    if (has_meta == 1) {
+      db_exec_cd(db, Q_SET_META_AV.off, Q_SET_META_AV.len);
+    }
+    return 0;
+  }
+  if (av < 0) { return -1; }
+
+  // Require free filesystem space > 3 * db_size before running VACUUM
+  let i = 0;
+  while (i < 128) { aux[A_STATVFS + i] = 0; i += 1; }
+  if (c_statvfs(@buf(P_DD, dd_len + 1), @aux(A_STATVFS, 128)) != 0) {
+    return -1;
+  }
+  let frsize = a_ld64(A_STATVFS + 8);
+  let bavail = a_ld64(A_STATVFS + 32);
+  let db_size = b_ld64(ST_DB_SIZE);
+  if (frsize <= 0) { return -1; }
+  let need_blocks = ((db_size * 3) / frsize) + 1;
+  if (bavail <= need_blocks) { return -1; }
+
+  if (db_exec_cd(db, Q_SET_AV_INC.off, Q_SET_AV_INC.len) != SQLITE_OK) { return -1; }
+  if (db_exec_cd(db, Q_VACUUM.off, Q_VACUUM.len) != SQLITE_OK) { return -1; }
+  let av2 = db_query_i64_cd(db, Q_GET_AV.off, Q_GET_AV.len);
+  if (av2 == 2 && has_meta == 1) {
+    db_exec_cd(db, Q_SET_META_AV.off, Q_SET_META_AV.len);
+  }
+  return av2 == 2 ? 0 : -1;
+}
+
+// 2. Prune conversation_deltas: keep <= keep_hours (72h) OR newest keep_rows (3000),
+//    and ALWAYS protect newest guard_sec (300s / 5m) even under bursts > keep_rows.
+func prune_conversation_deltas(db) {
+  if (db_table_exists(db, T_DELTAS.off, T_DELTAS.len) != 1) { return 0; }
+  let now_ms = c_time(0) * 1000;
+  let keep_hours = b_ld64(ST_DLT_HOURS);
+  let keep_rows = b_ld64(ST_DLT_ROWS);
+  let guard_sec = b_ld64(ST_DLT_GUARD);
+  let cutoff_guard_ms = now_ms - (guard_sec * 1000);
+  let cutoff_age_ms = now_ms - (keep_hours * 3600000);
+
+  let cutoff_seq = 9223372036854775807;
+  if (keep_rows > 0) {
+    let cs = db_prep_cd(db, Q_DLT_CUTOFF.off, Q_DLT_CUTOFF.len);
+    if (cs == 0) { return -1; }
+    if (sq_bi64(cs, 1, keep_rows - 1) != SQLITE_OK) {
+      sq_fin(cs);
+      return -1;
+    }
+    let sr = sq_step(cs);
+    if (sr != SQLITE_ROW) {
+      // Total rows <= keep_rows: delete nothing!
+      sq_fin(cs);
+      return 0;
+    }
+    cutoff_seq = sq_ci64(cs, 0);
+    sq_fin(cs);
+  }
+
+  // Delete in bounded 5000-row batches so writers are never blocked long
+  let iter = 0;
+  while (iter < 200) {
+    if (db_exec_cd(db, Q_BEGIN_IMM.off, Q_BEGIN_IMM.len) != SQLITE_OK) { break; }
+    let stmt = db_prep_cd(db, Q_DLT_PRUNE.off, Q_DLT_PRUNE.len);
+    if (stmt == 0) {
+      db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      break;
+    }
+    let ok = 1;
+    if (sq_bi64(stmt, 1, cutoff_guard_ms) != SQLITE_OK) { ok = 0; }
+    if (ok == 1 && sq_bi64(stmt, 2, cutoff_age_ms) != SQLITE_OK) { ok = 0; }
+    if (ok == 1 && sq_bi64(stmt, 3, cutoff_seq) != SQLITE_OK) { ok = 0; }
+    if (ok == 1 && sq_step(stmt) != SQLITE_DONE) { ok = 0; }
+    sq_fin(stmt);
+    if (ok == 0) {
+      db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      break;
+    }
+    let ch = sq_changes(db);
+    if (db_exec_cd(db, Q_COMMIT.off, Q_COMMIT.len) != SQLITE_OK) {
+      db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      break;
+    }
+    if (ch <= 0) { break; }
+    iter += 1;
+  }
+  return 0;
+}
+
+// 3. Expire messages.raw_payload_json older than RSALE_RAW_PAYLOAD_TTL_DAYS (default 14d),
+//    preserving content_type='unsupported', non-empty error_code, and status='failed'.
+func expire_raw_payload_json(db) {
+  if (db_table_exists(db, T_MESSAGES.off, T_MESSAGES.len) != 1) { return 0; }
+  let ttl_days = b_ld64(ST_RAW_DAYS);
+  let iter = 0;
+  while (iter < 500) {
+    if (db_exec_cd(db, Q_BEGIN_IMM.off, Q_BEGIN_IMM.len) != SQLITE_OK) { break; }
+    let stmt = db_prep_cd(db, Q_RAW_EXPIRE.off, Q_RAW_EXPIRE.len);
+    if (stmt == 0) {
+      db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      break;
+    }
+    let ok = 1;
+    if (sq_bi64(stmt, 1, ttl_days) != SQLITE_OK) { ok = 0; }
+    if (ok == 1 && sq_step(stmt) != SQLITE_DONE) { ok = 0; }
+    sq_fin(stmt);
+    if (ok == 0) {
+      db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      break;
+    }
+    let ch = sq_changes(db);
+    if (db_exec_cd(db, Q_COMMIT.off, Q_COMMIT.len) != SQLITE_OK) {
+      db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+      break;
+    }
+    if (ch <= 0) { break; }
+    iter += 1;
+  }
+  return 0;
+}
+
+func run_wal_vac_opt(db) {
+  db_exec_cd(db, Q_WAL_TRUNC.off, Q_WAL_TRUNC.len);
+  db_exec_cd(db, Q_INC_VAC.off, Q_INC_VAC.len);
+  db_exec_cd(db, Q_OPTIMIZE.off, Q_OPTIMIZE.len);
+  return 0;
+}
+
 // ---------------- Exported Lifecycle Entry Points ----------------
 
 export func init() {
@@ -1231,7 +1481,36 @@ export func init() {
   load_env_config();
   b_st64(ST_INIT, 1);
   b_st64(ST_LAST_GC, 0);
+  b_st64(ST_LAST_MAINT, 0);
   b_st64(ST_DB, 0);
+  return 0;
+}
+
+// RS #563: Startup DB maintenance — runs AFTER daemon.lock and BEFORE spawning children!
+// Deliberately independent of RSALE_GC_DISABLED (which only disables P0 filesystem GC).
+export func startup_db_maint(dd_len) {
+  if (b_ld64(ST_INIT) == 0) { init(); }
+  let now = c_time(0);
+  b_st64(ST_NOW, now);
+  b_st64(ST_LAST_MAINT, now);
+  if (b_ld64(ST_MAINT_DIS) == 1) { return 0; }
+  if (dd_len <= 1 || dd_len > 3800) { return -1; }
+
+  let p = put_paths(P_DD, 0, dd_len);
+  buf[p] = 0;
+  b_st64(ST_DD_LEN, dd_len);
+
+  let db_rc = db_open_rw(dd_len);
+  if (db_rc != 1) { return 0; }
+  let db = b_ld64(ST_DB);
+
+  normalize_local_paths(db);
+  migrate_auto_vacuum(dd_len, db);
+  prune_conversation_deltas(db);
+  expire_raw_payload_json(db);
+  run_wal_vac_opt(db);
+
+  db_close_if_open();
   return 0;
 }
 
@@ -1278,15 +1557,56 @@ export func run_gc(dd_len) {
 }
 
 export func periodic_tick() {
-  if (b_ld64(ST_INIT) == 0 || b_ld64(ST_DISABLED) == 1) { return 0; }
+  if (b_ld64(ST_INIT) == 0) { return 0; }
   let dd_len = meta[20];
   if (dd_len <= 1 || dd_len > 3800) { return 0; }
   let now = c_time(0);
-  let last = b_ld64(ST_LAST_GC);
-  let interval = b_ld64(ST_INTERVAL);
-  if (last == 0 || (now - last) >= interval) {
-    run_gc(dd_len);
-    return 1;
+  let did = 0;
+
+  // P0 periodic filesystem GC (default 24h, gated by RSALE_GC_DISABLED)
+  if (b_ld64(ST_DISABLED) == 0) {
+    let last_gc = b_ld64(ST_LAST_GC);
+    let gc_int = b_ld64(ST_INTERVAL);
+    if (last_gc == 0 || (now - last_gc) >= gc_int) {
+      run_gc(dd_len);
+      did = 1;
+    }
+  }
+
+  // P1 periodic DB maintenance (default 6h, gated by RSALE_MAINT_DISABLED only)
+  if (b_ld64(ST_MAINT_DIS) == 0) {
+    let last_m = b_ld64(ST_LAST_MAINT);
+    let m_int = b_ld64(ST_MAINT_INT);
+    if (last_m == 0 || (now - last_m) >= m_int) {
+      b_st64(ST_LAST_MAINT, now);
+      let p = put_paths(P_DD, 0, dd_len);
+      buf[p] = 0;
+      b_st64(ST_DD_LEN, dd_len);
+      if (db_open_rw(dd_len) == 1) {
+        let db = b_ld64(ST_DB);
+        prune_conversation_deltas(db);
+        expire_raw_payload_json(db);
+        run_wal_vac_opt(db);
+        db_close_if_open();
+      }
+      did = 1;
+    }
+  }
+  return did;
+}
+
+// RS #563: Graceful shutdown DB maintenance — runs AFTER all child workers have exited!
+export func shutdown_maintenance() {
+  if (b_ld64(ST_INIT) == 0 || b_ld64(ST_MAINT_DIS) == 1) { return 0; }
+  let dd_len = meta[20];
+  if (dd_len <= 1 || dd_len > 3800) { return 0; }
+  let p = put_paths(P_DD, 0, dd_len);
+  buf[p] = 0;
+  b_st64(ST_DD_LEN, dd_len);
+  if (db_open_rw(dd_len) == 1) {
+    let db = b_ld64(ST_DB);
+    run_wal_vac_opt(db);
+    db_close_if_open();
   }
   return 0;
 }

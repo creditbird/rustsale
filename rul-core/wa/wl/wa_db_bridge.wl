@@ -154,7 +154,7 @@ export func set_paths(dd_len, sd_len, db_len, z) {
   return 0;
 }
 
-// Opens rustsale.db: WAL + busy_timeout=5000. Never creates schema.
+// Opens rustsale.db: busy_timeout=5000 + full RS #563 8-PRAGMA batch (via sqlitx::wal_enable). Never creates schema.
 export func db_open() {
   if (ld64le(ST_INIT) != 1 || ld64le(ST_DB_LEN) <= 0) { return WADB_ERR_STATE; }
   if (ld64le(ST_DB_OPEN) != 0) { return 0; }

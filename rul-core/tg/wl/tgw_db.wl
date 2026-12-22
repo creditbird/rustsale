@@ -34,7 +34,9 @@ ffi c_access "libc.so.6" "access" (nul, i) -> i32;
 data Q_BEGIN str "BEGIN IMMEDIATE;";
 data Q_COMMIT str "COMMIT;";
 data Q_ROLLBACK str "ROLLBACK;";
-data Q_CACHE str "PRAGMA cache_size = -512;";
+// RS #563: All 8 standard SQLite PRAGMAs (busy_timeout=5000, WAL, synchronous=NORMAL,
+// cache_size=-16000, temp_store=MEMORY, mmap_size=134217728, wal_autocheckpoint=1000,
+// foreign_keys=ON) are applied atomically by sqlitx::wal_enable().
 data J_TG_CAPS str "{\"maxTextLength\":4096,\"maxAttachmentsPerBatch\":10,\"maxFileSizeBytes\":104857600,\"supportedImageTypes\":[\"image/jpeg\",\"image/png\",\"image/webp\",\"image/gif\"],\"supportedVideoTypes\":[\"video/mp4\",\"video/quicktime\"],\"supportedAudioTypes\":[\"audio/ogg\",\"audio/mpeg\",\"audio/mp4\",\"audio/aac\"],\"supportedDocTypes\":[\"application/pdf\",\"text/plain\",\"text/csv\",\"application/zip\",\"application/octet-stream\"],\"supportsStickers\":true,\"supportsQuoteReply\":true,\"supportsRecall\":true,\"recallWindowSeconds\":0,\"supportsReactions\":true,\"reactions\":{\"read\":true,\"write\":true,\"supported\":[\"heart\",\"like\",\"haha\",\"wow\",\"cry\",\"angry\"]},\"forward\":{\"enabled\":true,\"maxTargets\":5},\"mentions\":{\"enabled\":true,\"maxPerMessage\":50,\"supportsAllMention\":false},\"quickTemplates\":{\"enabled\":true,\"maxTemplates\":500}}";
 data Q_UPS_CA str "INSERT INTO channel_accounts (channel, provider_account_key, display_name, avatar_url, enabled, connection_status, last_connected_at, last_error, capabilities_json, self_external_id, created_at, updated_at) VALUES ('telegram', ?1, ?2, NULL, 1, 'connected', strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel, provider_account_key) DO UPDATE SET display_name = COALESCE(NULLIF(excluded.display_name, ''), channel_accounts.display_name), enabled = 1, connection_status = 'connected', last_connected_at = excluded.last_connected_at, last_error = NULL, capabilities_json = ?3, self_external_id = COALESCE(NULLIF(excluded.self_external_id, ''), channel_accounts.self_external_id), updated_at = excluded.updated_at;";
 data Q_SEL_CA str "SELECT id FROM channel_accounts WHERE channel = 'telegram' AND provider_account_key = ?1 LIMIT 1;";
@@ -120,7 +122,6 @@ export func db_open() {
   if (sqlitx::open(n) != SQLITE_OK) { return TGDB_ERR_SQL; }
   sqlitx::busy_timeout(5000);
   if (sqlitx::wal_enable() != SQLITE_OK) { sqlitx::close(); return TGDB_ERR_SQL; }
-  exec_cd(Q_CACHE.off, Q_CACHE.len);
   st64le(ST_DBOPEN, 1);
   return 0;
 }

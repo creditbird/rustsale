@@ -56,7 +56,7 @@ done
 "$rul_bin" link -O \
   "$vendor_tls" \
   "$stdlib/json_tape.rul" \
-  "$stdlib/sqlite_stmt.rul" \
+  "$root/rul-core/vendor/stdlib/sqlite_stmt.rul" \
   "${mods[@]}" \
   --entry ks_main::main \
   -o "$out/rsale-kelvot-sync.rl" >&2

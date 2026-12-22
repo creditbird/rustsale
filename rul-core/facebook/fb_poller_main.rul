@@ -143,7 +143,7 @@ func_region_effect func=4 slots=5..=8,13..=19 pre=owned post=owned
 func_region_effect func=5 slots=13,15,19 pre=owned post=owned
 func_region_effect func=6 slots=5,15 pre=owned post=owned
 func_region_effect func=7 slots=20..=31 pre=owned post=owned
-func_region_effect func=8 slots=20,31 pre=owned post=owned
+func_region_effect func=8 slots=20,21,31 pre=owned post=owned
 func_region_effect func=9 slot=20 pre=owned post=owned
 func_region_effect func=10 slots=1..=31 pre=owned post=owned
 func_region_effect func=11 slots=35..=41 pre=owned post=owned

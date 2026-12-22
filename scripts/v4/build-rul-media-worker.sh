@@ -33,7 +33,7 @@ stdlib_mods=(
   "$stdlib/json_tape.rul"
   "$root/rul-core/vendor/stdlib/tls.rul"
   "$stdlib/http_client.rul"
-  "$stdlib/sqlite_stmt.rul"
+  "$root/rul-core/vendor/stdlib/sqlite_stmt.rul"
   "$stdlib/sha256.rul"
 )
 for mod in "${stdlib_mods[@]}"; do

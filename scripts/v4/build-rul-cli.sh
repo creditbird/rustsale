@@ -36,7 +36,7 @@ target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
 mkdir -p "$out"
-stdlib_mods=("$stdlib/sqlite_stmt.rul")
+stdlib_mods=("$root/rul-core/vendor/stdlib/sqlite_stmt.rul")
 mods=(
   "$util/backup_restore.rul"
   "$cli/cli_http.rul" "$cli/sha256_hex.rul" "$cli/qr_ascii.rul" "$cli/cli_token.rul"
