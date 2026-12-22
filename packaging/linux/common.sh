@@ -147,6 +147,11 @@ stage_tree() {
       ln -s "$INSTALL_DIR/$wbin" "$root/usr/bin/$wbin"
     fi
   done
+  # RS #565 (built in RS #549): standalone pure-Rul RSale -> KELVOT ERP CRM sync CLI (0 Rust, 0 GTK4/X11, no legacy rustsale-* alias).
+  if [[ -f "$src/rsale-kelvot-sync" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-kelvot-sync"
+    ln -s "$INSTALL_DIR/rsale-kelvot-sync" "$root/usr/bin/rsale-kelvot-sync"
+  fi
   install -m 0644 "$HERE/$APP_ID.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/$ICON_NAME.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
@@ -320,7 +325,8 @@ stage_p3_rul_binaries() {
     "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rsale-scraper-worker" \
     "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rsale-media-worker" \
     "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker" \
-    "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker"; do
+    "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker" \
+    "RSALE_KELVOT_SYNC:scripts/v4/build-rul-kelvot-sync.sh:rsale-kelvot-sync"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then
