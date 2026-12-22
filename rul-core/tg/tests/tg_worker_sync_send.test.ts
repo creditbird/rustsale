@@ -303,7 +303,7 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
           expect(acctsRep.ok[0].id).toBe(accId);
 
           const conv = db.query("SELECT id, external_thread_id, kind, title, is_pinned FROM channel_conversations WHERE channel_account_id = ?").get(accId) as any;
-          expect(conv).toMatchObject({ external_thread_id: "888002", kind: "direct", title: "Minh", is_pinned: 1 });
+          expect(conv).toMatchObject({ external_thread_id: "888002", kind: "direct", title: "Minh", is_pinned: 0 });
 
           const ident = db.query("SELECT channel, identity_namespace, external_id, display_name, normalized_address FROM channel_identities WHERE channel_account_id = ?").get(accId) as any;
           expect(ident).toMatchObject({ channel: "telegram", identity_namespace: "telegram_user", external_id: "888002", display_name: "Minh", normalized_address: "84901234567" });
@@ -696,7 +696,7 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
     const tok = crypto.randomBytes(32);
     const selfUid = 777105n;
     const peerUid = 888105n;
-    const zeroChunk = Buffer.alloc(65536, 0x41);
+    const zeroChunk = Buffer.alloc(524288, 0x41);
     const tailChunk = Buffer.alloc(4096, 0x42);
     let qrExports = 0;
     let dlMode: "oversize" | "flood" | "dup" = "oversize";
