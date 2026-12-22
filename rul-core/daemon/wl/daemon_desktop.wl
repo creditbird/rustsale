@@ -45,11 +45,14 @@ import dpool::channel_call(3)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm
 import dpool::smart_call(2)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::accounts_op_scope(1) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::handle_accounts_rpc(2) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
-import dstore::init(0)                  @meta,paths,dsbuf,dsaux;
-import dstore::startup_db_maint(1)      @meta,paths,dsbuf,dsaux;
-import dstore::run_gc(1)                @meta,paths,dsbuf,dsaux;
-import dstore::periodic_tick(0)         @meta,paths,dsbuf,dsaux;
-import dstore::shutdown_maintenance(0)  @meta,paths,dsbuf,dsaux;
+import dstore::init(0)                  @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::startup_db_maint(1)      @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::run_gc(1)                @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::periodic_tick(0)         @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::shutdown_maintenance(0)  @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::rpc_summary(0)           @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::rpc_clear_cache(1)       @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dstore::rpc_set_limit(1)         @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
 
 ffi c_open       "libc.so.6" "open"       (nul, i, i)          -> i32;
 ffi c_close      "libc.so.6" "close"      (i)                  -> i32;
@@ -164,6 +167,10 @@ data OP_D_INFO     str "daemon.info";
 data OP_D_STATUS   str "daemon.channelStatus";
 data OP_D_START    str "daemon.startChannel";
 data OP_D_STOP     str "daemon.stopChannel";
+data OP_STORAGE_PFX str "storage.";
+data OP_S_SUMMARY  str "storage.summary";
+data OP_S_CLEAR    str "storage.clearCache";
+data OP_S_LIMIT    str "storage.setLimit";
 
 data J_NULL        str "null";
 data J_ID_PFX      str "{\"id\":";
@@ -188,6 +195,7 @@ data M_TG_STOP     str "rsale-tg-worker is stopped";
 data M_CH_UNAVAIL  str "channel worker unavailable";
 data M_BAD_ATT     str "invalid attemptId";
 data M_LINE_LONG   str "NDJSON line exceeds 1 MiB limit";
+data M_STORAGE_ERR str "storage operation failed";
 
 data J_INFO_1      str ",\"ok\":{\"mode\":\"primary\",\"httpPort\":";
 data J_INFO_2      str ",\"httpListening\":";
@@ -936,6 +944,27 @@ func reply_daemon_info(reply_fd, id_len) {
   return send_reply_fd(reply_fd, p - D_TX);
 }
 
+func reply_dsbuf_storage(reply_fd, id_len, out_len) {
+  if (out_len == -300) {
+    return reply_err(reply_fd, id_len, -300, sp(M_BAD_REQ.off, M_BAD_REQ.len));
+  }
+  if (out_len <= 0 || out_len > 20480) {
+    return reply_err(reply_fd, id_len, -105, sp(M_STORAGE_ERR.off, M_STORAGE_ERR.len));
+  }
+  let p = D_TX;
+  p = put_cd(p, J_ID_PFX.off, J_ID_PFX.len);
+  p = put_buf(p, D_IDBUF, id_len);
+  p = put_cd(p, J_OK_PFX.off, J_OK_PFX.len);
+  let i = 0;
+  while (i < out_len) {
+    buf[p + i] = dsbuf[45056 + i];
+    i += 1;
+  }
+  p += out_len;
+  p = put_cd(p, J_CLOSE_NL.off, J_CLOSE_NL.len);
+  return send_reply_fd(reply_fd, p - D_TX);
+}
+
 func reply_channel_ok(reply_fd, id_len, ch, running) {
   let p = D_TX;
   p = put_cd(p, J_ID_PFX.off, J_ID_PFX.len);
@@ -1207,10 +1236,11 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     return wrc;
   }
 
-  // Fast-path in-process daemon / supervisor ping ops
+  // Fast-path in-process daemon / storage / supervisor ping ops
   let is_ping = tx_eq_cd(op_len, OP_PING.off, OP_PING.len);
   let is_d_pfx = tx_starts_cd(op_len, OP_DAEMON_PFX.off, OP_DAEMON_PFX.len);
-  if (tgt == 4 || (tgt == 0 && (is_ping == 1 || is_d_pfx == 1))) {
+  let is_s_pfx = tx_starts_cd(op_len, OP_STORAGE_PFX.off, OP_STORAGE_PFX.len);
+  if (tgt == 4 || (tgt == 0 && (is_ping == 1 || is_d_pfx == 1 || is_s_pfx == 1))) {
     if (is_ping == 1) {
       return reply_pong(reply_fd, id_len);
     }
@@ -1222,6 +1252,18 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     }
     if (tx_eq_cd(op_len, OP_D_STOP.off, OP_D_STOP.len) == 1) {
       return handle_channel_ctl(reply_fd, id_len, argsn, 0);
+    }
+    if (tx_eq_cd(op_len, OP_S_SUMMARY.off, OP_S_SUMMARY.len) == 1) {
+      let slen = dstore::rpc_summary();
+      return reply_dsbuf_storage(reply_fd, id_len, slen);
+    }
+    if (tx_eq_cd(op_len, OP_S_CLEAR.off, OP_S_CLEAR.len) == 1) {
+      let clen = dstore::rpc_clear_cache(argsn);
+      return reply_dsbuf_storage(reply_fd, id_len, clen);
+    }
+    if (tx_eq_cd(op_len, OP_S_LIMIT.off, OP_S_LIMIT.len) == 1) {
+      let llen = dstore::rpc_set_limit(argsn);
+      return reply_dsbuf_storage(reply_fd, id_len, llen);
     }
     return reply_err(reply_fd, id_len, -104, sp(M_BAD_OP.off, M_BAD_OP.len));
   }

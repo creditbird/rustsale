@@ -32,7 +32,7 @@ ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
 ffi 4 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
-data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\n"
+data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\nwrite"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
@@ -417,7 +417,12 @@ End
 $147 = Call 10($134, 69, 5)
 $148 = CmpEq $147 1
 If $148
-%21 = BitOr %21 63
+%21 = BitOr %21 127
+End
+$wr_0 = Call 10($134, 202, 5)
+$wr_1 = CmpEq $wr_0 1
+If $wr_1
+%21 = BitOr %21 64
 End
 End
 %22 = Add $128 1
@@ -637,8 +642,8 @@ $53 = Call 8(64)
 $54 = CmpEq $53 1
 If $54
 RegionStore 10 263 64
-RegionStore 10 264 63
-Return 63
+RegionStore 10 264 127
+Return 127
 End
 End
 End -1
@@ -1068,6 +1073,27 @@ $152 = Cast u8x1 $150
 RegionStore u8x1 9 $151 $152
 %4 = Add $151 1
 %24 = Add $145 1
+Br 0
+End
+End
+End
+$aw_0 = CmpEq $0 64
+If $aw_0
+%40 = 0
+Block
+Loop
+$aw_1 = LocalGet 40
+$aw_2 = CmpLt $aw_1 5
+$aw_3 = MaskNot $aw_2
+BrIf $aw_3 1
+$aw_4 = Add 202 $aw_1
+$aw_5 = ConstDataLoad u8x1 0 $aw_4
+$aw_6 = Cast $aw_5
+$aw_7 = LocalGet 4
+$aw_8 = Cast u8x1 $aw_6
+RegionStore u8x1 9 $aw_7 $aw_8
+%4 = Add $aw_7 1
+%40 = Add $aw_1 1
 Br 0
 End
 End

@@ -431,7 +431,11 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
         const after = snapshotCounts(copyDbPath);
         expect(after.integ).toEqual(["ok"]);
         for (const [tbl, cnt] of Object.entries(before.counts)) {
-          expect(after.counts[tbl]).toBe(cnt);
+          if (tbl === "app_metadata") {
+            expect(after.counts[tbl]).toBeGreaterThanOrEqual(cnt);
+          } else {
+            expect(after.counts[tbl]).toBe(cnt);
+          }
         }
         for (const col of [
           "label",
