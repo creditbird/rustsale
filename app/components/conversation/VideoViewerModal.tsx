@@ -28,10 +28,12 @@ export type VideoViewerStatus = "loading" | "ready" | "error";
 export interface VideoViewerModalProps {
   open: () => boolean;
   item: () => VideoViewerItem | null;
-  /** `loading`: the media worker is fetching the file; `ready`: `src` is a validated `file://`; `error`: `errorMessage` says why. */
+  /** `loading`: the media worker is fetching the file; `ready`: `src` is a validated `file://` or loopback stream URL; `error`: `errorMessage` says why. */
   status: () => VideoViewerStatus;
-  /** `file://` URL of the video in the spool (set when `status() === "ready"`); video bytes never enter JS. */
+  /** Validated `file://` spool URL or `http://127.0.0.1:<port>/tg-stream/...` URL (set when `status() === "ready"`); video bytes never enter JS. */
   src: () => string;
+  /** RS #553: true when `src()` is a live loopback HTTP Range stream (e.g. large Telegram video up to 2 GiB). */
+  isStream?: () => boolean;
   errorMessage: () => string;
   onClose: () => void;
   onRetry: () => void;
@@ -78,6 +80,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
   const durationS = signal(0);
   const scrubbing = signal<number | null>(null);
   const ended = signal(false);
+  const buffering = signal(false);
   const playbackError = signal<string | null>(null);
   const isOsFullscreen = signal(false);
   const busyAction = signal<"save" | "open" | null>(null);
@@ -126,6 +129,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
   cleanup(leaveOsFullscreen);
 
   const item = () => props.item();
+  const isStreaming = () => props.isStream?.() === true || props.src().startsWith("http://127.0.0.1:");
   const hasPlayableFile = () => props.status() === "ready" && props.src() !== "" && (item()?.blockedReason ?? "") === "";
   const isReady = () => hasPlayableFile() && playbackError() === null;
   const isError = () => props.status() === "error" || playbackError() !== null || (item()?.blockedReason ?? "") !== "";
@@ -139,6 +143,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
   effect(() => {
     if (!props.open()) {
       lastKey = null;
+      buffering.set(false);
       return;
     }
     const key = `${item()?.attachmentId ?? 0}:${props.src()}`;
@@ -146,6 +151,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
     lastKey = key;
     paused.set(false);
     ended.set(false);
+    buffering.set(false);
     currentTime.set(0);
     scrubbing.set(null);
     durationS.set(0);
@@ -318,21 +324,29 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
                 progressUpdateInterval={250}
                 style={{ width: "100%", height: "100%", objectFit: "contain" }}
                 onLoad={(e: { duration: number }) => {
+                  buffering.set(false);
                   if (Number.isFinite(e.duration) && e.duration > 0) durationS.set(e.duration);
                 }}
                 onProgress={(e: { currentTime: number; duration: number }) => {
                   if (scrubbing() === null) currentTime.set(e.currentTime);
                   if (durationS() <= 0 && e.duration > 0) durationS.set(e.duration);
                 }}
+                onBuffer={({ isBuffering }: { isBuffering: boolean }) => {
+                  buffering.set(Boolean(isBuffering));
+                }}
                 onEnd={() => {
+                  buffering.set(false);
                   ended.set(true);
                   paused.set(true);
                 }}
                 onError={(e: { message?: string; code?: string }) => {
+                  buffering.set(false);
                   playbackError.set(
                     e.code === "ERR_ACCESS_DENIED"
                       ? "Ứng dụng chưa được phép phát tệp này. Hãy mở bằng trình phát hệ thống."
-                      : "Không phát được video này trong ứng dụng. Hãy mở bằng trình phát hệ thống.",
+                      : isStreaming()
+                        ? "Không thể phát trực tuyến video này trong ứng dụng. Hãy bấm Thử lại hoặc mở bằng trình phát hệ thống."
+                        : "Không phát được video này trong ứng dụng. Hãy mở bằng trình phát hệ thống.",
                   );
                 }}
               />
@@ -341,7 +355,7 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
                 testID="video-viewer-surface"
                 accessibilityLabel={paused() ? "Phát video" : "Tạm dừng video"}
                 onPress={togglePlay}
-                class="absolute inset-0 items-center justify-center cursor-pointer"
+                class="absolute inset-0 items-center justify-center gap-3 cursor-pointer"
               >
                 <If when={paused()}>
                   <View
@@ -349,6 +363,16 @@ export function VideoViewerModal(props: VideoViewerModalProps) {
                     class="h-16 w-16 items-center justify-center rounded-full border border-lightbox-edge bg-lightbox-glass"
                   >
                     <Icon name="play" size={28} class="tint-lightbox-ink" />
+                  </View>
+                </If>
+                <If when={buffering()}>
+                  <View
+                    testID="video-viewer-buffering"
+                    class="flex-row items-center gap-2 rounded-full border border-lightbox-edge bg-lightbox-glass px-3.5 py-1.5"
+                    style={GLASS_HUD_STYLE}
+                  >
+                    <Icon name="refresh-cw" size={13} class="tint-lightbox-ink" />
+                    <Text class="select-none text-xs font-medium text-lightbox-ink">Đang đệm video…</Text>
                   </View>
                 </If>
               </Base>

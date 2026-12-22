@@ -35,6 +35,15 @@ export interface Usage {
 export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com", "*.whatsapp.net", "pps.whatsapp.net", "mmg.whatsapp.net", "*.telegram.org", "*.telesco.pe"];
 
 /**
+ * RS #553: the sole permitted HTTP (non-HTTPS) capability exception — loopback Range streaming from `rsale-tg-worker`
+ * for Telegram videos up to 2 GiB, strictly locked to host `127.0.0.1`, methods within `["GET", "HEAD"]`, and
+ * `pathPrefixes: ["/tg-stream/"]` (never `/v1/rpc`, never `POST`/`PUT`, never any non-loopback host).
+ */
+export const LOOPBACK_TG_STREAM_HOST = "127.0.0.1";
+export const LOOPBACK_TG_STREAM_METHODS: readonly string[] = ["GET", "HEAD"];
+export const LOOPBACK_TG_STREAM_PATH_PREFIXES: readonly string[] = ["/tg-stream/"];
+
+/**
  * Hosts the app must never reach from TSX any more (#230, #232): the license server, Meta's Graph API and GeoNames are
  * reached by the `rsale-engine` sidecar, so a grant or a literal for them in the app is a regression.
  */
@@ -123,6 +132,7 @@ const RULES: Rule[] = [
 
 const HOST_LITERAL = /https?:\/\/([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})/gu;
 const HOST_CONSTANT = /_HOST\s*=\s*"([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})"/gu;
+const TG_STREAM_USE = /\btelegram\.streamMedia\b/u;
 /**
  * A program the code runs by name: `program: "xdg-open"` (the open-file shim), `process.spawn("x", ...)` or
  * `process.run("x", ...)` with a literal, and the default of a `command` option (`opts.command ?? "x"`, how the
@@ -158,6 +168,7 @@ export function usages(appDir: string): Usage[] {
         if (!PLACEHOLDER_HOSTS.has(host)) found.push({ need: "network", file, line, host });
       }
       for (const m of text.matchAll(HOST_CONSTANT)) found.push({ need: "network", file, line, host: (m[1] ?? "").toLowerCase() });
+      if (TG_STREAM_USE.test(text)) found.push({ need: "network", file, line, host: LOOPBACK_TG_STREAM_HOST });
       for (const re of PROGRAM_LITERALS) {
         for (const m of text.matchAll(re)) found.push({ need: "process", file, line, program: m[1] });
       }
@@ -193,6 +204,11 @@ interface HttpRule {
   host?: unknown;
   methods?: unknown;
   schemes?: unknown;
+  paths?: unknown;
+  pathPrefixes?: unknown;
+  pathPrefix?: unknown;
+  path_prefixes?: unknown;
+  port?: unknown;
 }
 
 /** Whether a grant pattern (`*`, `*.x.y`, exact) covers `host` (a pattern in `host` is covered by the same pattern). */
@@ -257,25 +273,52 @@ export function check(
     }
     patterns.push(host);
     const schemes = strings(r.schemes);
-    if (schemes.length !== 1 || schemes[0] !== "https") {
-      problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`schemes: ["https"]\`` });
-    }
-    // A wildcard is only for the hosts whose name the code cannot spell out: a literal host must be written whole.
-    if (host.includes("*") && !wildcards.includes(host.toLowerCase())) {
-      problems.push({
-        where: "nsh.json",
-        rule: `\`network.http\` rule ${host} is a wildcard wider than the hosts the app reaches (allowed wildcards: ${wildcards.join(", ")})`,
-      });
-    }
-    // Every host is read-only: a rule without `methods: ["GET"]` allows POST, PUT and DELETE.
-    {
-      const methods = strings(r.methods);
+    const methods = strings(r.methods);
+    if (host === LOOPBACK_TG_STREAM_HOST) {
+      if (schemes.length !== 1 || schemes[0] !== "http") {
+        problems.push({ where: "nsh.json", rule: `\`network.http\` loopback rule for ${host} must have \`schemes: ["http"]\`` });
+      }
+      const uniqueMethods = new Set(methods);
+      const validMethods =
+        methods.length >= 1 &&
+        methods.length === uniqueMethods.size &&
+        methods.every((m) => LOOPBACK_TG_STREAM_METHODS.includes(m));
+      if (!validMethods) {
+        problems.push({
+          where: "nsh.json",
+          rule: `\`network.http\` loopback rule for ${host} must restrict \`methods\` to a subset of ["GET", "HEAD"]`,
+        });
+      }
+      const prefixes = strings(r.pathPrefixes);
+      const hasExtraPath = r.paths !== undefined || r.pathPrefix !== undefined || r.path_prefixes !== undefined;
+      if (
+        hasExtraPath ||
+        prefixes.length !== LOOPBACK_TG_STREAM_PATH_PREFIXES.length ||
+        prefixes[0] !== LOOPBACK_TG_STREAM_PATH_PREFIXES[0]
+      ) {
+        problems.push({
+          where: "nsh.json",
+          rule: `\`network.http\` loopback rule for ${host} must lock \`pathPrefixes: ["/tg-stream/"]\` (no \`paths\` or other prefixes)`,
+        });
+      }
+    } else {
+      if (schemes.length !== 1 || schemes[0] !== "https") {
+        problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`schemes: ["https"]\`` });
+      }
+      // A wildcard is only for the hosts whose name the code cannot spell out: a literal host must be written whole.
+      if (host.includes("*") && !wildcards.includes(host.toLowerCase())) {
+        problems.push({
+          where: "nsh.json",
+          rule: `\`network.http\` rule ${host} is a wildcard wider than the hosts the app reaches (allowed wildcards: ${wildcards.join(", ")})`,
+        });
+      }
+      // Every non-loopback host is read-only GET: a rule without `methods: ["GET"]` allows POST, PUT and DELETE.
       if (methods.length !== 1 || methods[0] !== "GET") {
         problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`methods: ["GET"]\`` });
       }
-    }
-    if (ENGINE_ONLY_HOSTS.some((h) => h.toLowerCase() === host.toLowerCase())) {
-      problems.push({ where: "nsh.json", rule: `\`network.http\` grants ${host}, which only the rsale-engine sidecar reaches now (#230, #232)` });
+      if (ENGINE_ONLY_HOSTS.some((h) => h.toLowerCase() === host.toLowerCase())) {
+        problems.push({ where: "nsh.json", rule: `\`network.http\` grants ${host}, which only the rsale-engine sidecar reaches now (#230, #232)` });
+      }
     }
   }
   const hostUses = used.filter((u) => u.need === "network" && u.host !== undefined);

@@ -12,7 +12,8 @@ import {
   type InboxItem,
   type PinnedMessage,
 } from "../../stores/conversationAdv";
-import { createThumbnailController, type ThumbnailImage } from "../../stores/mediaSpool";
+import { createThumbnailController, isTelegramMediaChannel, type ThumbnailImage } from "../../stores/mediaSpool";
+import { isWhatsappMediaAttachment, isWhatsappMediaUrl } from "../../stores/videoAttachment";
 import { scanGroupMembers } from "../../stores/groupMembersScan";
 import { hhmm, type TimelineMessage } from "../../stores/format";
 import { openExternalUrl } from "../../stores/linkParser";
@@ -70,6 +71,8 @@ export interface ConversationInfoDrawerProps {
   /** The decoded media of an attachment, when the screen already holds it. */
   resolveMedia: (attachmentId: number) => string | null;
   onEnsureMedia: (attachmentId: number) => void;
+  /** RS #554: returns a Vietnamese error message when decryption/fetch failed for `attachmentId`. */
+  mediaError?: (attachmentId: number) => string | null;
   onSaveImage: (item: GalleryImageItem) => void;
   onOpenFile: (item: SharedMediaItem) => void;
   onSaveFile?: (item: SharedMediaItem) => void;
@@ -87,15 +90,18 @@ export function sharedAttachmentId(it: SharedMediaItem): number {
   return typeof attId === "number" && Number.isSafeInteger(attId) && attId > 0 ? attId : 0;
 }
 
-/** RS #454: a shared IMAGE whose own `thumbnailUrl` is empty or the original: the grid and the filmstrip use a <=320px file instead. */
-export function sharedWantsThumb(it: SharedMediaItem): boolean {
+/** RS #454 / #554: a shared IMAGE whose own `thumbnailUrl` is empty or the original: the grid and the filmstrip use a <=320px file instead (never for un-decrypted WhatsApp E2E media). */
+export function sharedWantsThumb(it: SharedMediaItem, channel?: string | null): boolean {
   if (isVideoItem(it)) return false;
-  return needsLocalThumbnail({
-    id: sharedAttachmentId(it),
-    thumbnailUrl: it.thumbnailUrl,
-    remoteUrl: it.remoteUrl ?? it.url,
-    localPath: it.localPath,
-  });
+  return needsLocalThumbnail(
+    {
+      id: sharedAttachmentId(it),
+      thumbnailUrl: it.thumbnailUrl,
+      remoteUrl: it.remoteUrl ?? it.url,
+      localPath: it.localPath,
+    },
+    channel,
+  );
 }
 
 /** A shared item as a lightbox slide (the lightbox shows images; a video opens as a file instead). */
@@ -103,14 +109,19 @@ export function toGalleryItem(
   it: SharedMediaItem,
   resolved: string | null,
   thumbs?: { resolved: Record<number, { dataUrl: string }>; failed: ReadonlySet<number> },
+  channel?: string | null,
 ): GalleryImageItem {
   const attId = it.attachmentId ?? (typeof it.id === "number" ? it.id : 0);
-  const thumb = safeMediaUrl(it.thumbnailUrl);
-  const remote = safeMediaUrl(it.remoteUrl ?? it.url);
+  const rawThumb = safeMediaUrl(it.thumbnailUrl);
+  const thumb = isWhatsappMediaUrl(rawThumb) ? null : rawThumb;
+  const rawRemote = safeMediaUrl(it.remoteUrl ?? it.url);
+  const directRemote = isWhatsappMediaUrl(rawRemote) ? null : rawRemote;
+  const isWa = isWhatsappMediaAttachment({ remoteUrl: it.remoteUrl ?? it.url }, channel);
+  const isTg = isTelegramMediaChannel(channel);
   // RS #454: the filmstrip cell of an "original used as thumbnail" image shows the <=320px file (or its placeholder); `src` is unchanged.
   let thumbnailSrc = thumb;
   let thumbPending = false;
-  if (thumbs !== undefined && sharedWantsThumb(it)) {
+  if (thumbs !== undefined && sharedWantsThumb(it, channel)) {
     const t = thumbs.resolved[sharedAttachmentId(it)]?.dataUrl;
     if (typeof t === "string" && t !== "") thumbnailSrc = t;
     else if (!thumbs.failed.has(sharedAttachmentId(it))) {
@@ -118,16 +129,21 @@ export function toGalleryItem(
       thumbPending = true;
     }
   }
+  const src = resolved ?? directRemote ?? thumb ?? "";
   return {
     key: `shared-${it.id}`,
     attachmentId: attId > 0 ? attId : null,
     messageId: it.messageId ?? 0,
-    src: resolved ?? remote ?? thumb ?? "",
+    src,
     thumbnailSrc,
     ...(thumbPending ? { thumbPending: true } : {}),
-    needsFullMedia: resolved === null && remote === null && !!it.localPath,
+    needsFullMedia:
+      resolved === null &&
+      directRemote === null &&
+      (!!it.localPath || isWa || isTg) &&
+      (src === "" || (thumb !== null && src === thumb)),
     localPath: it.localPath ?? null,
-    remoteUrl: remote,
+    remoteUrl: rawRemote,
     fileName: it.fileName ?? `anh-${attId}.jpg`,
     caption: null,
     timestamp: it.occurredAt ?? null,
@@ -323,35 +339,60 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
   effect(() => {
     if (sharedTab() !== "media") return;
     const rows = shared();
+    const ch = props.channel();
     untracked(() => {
       let n = 0;
       for (const it of rows) {
         if (n >= MAX_DRAWER_THUMBS) break;
-        if (!sharedWantsThumb(it)) continue;
-        n += 1;
-        thumbCache.ensure(sharedAttachmentId(it), it.localPath ?? null);
+        const attId = sharedAttachmentId(it);
+        if (sharedWantsThumb(it, ch)) {
+          n += 1;
+          thumbCache.ensure(attId, it.localPath ?? null);
+          continue;
+        }
+        // RS #554: WhatsApp E2E images without a safe inline thumbnail decrypt through `onEnsureMedia` (never `mmg.whatsapp.net`).
+        if (!isVideoItem(it) && attId > 0 && isWhatsappMediaAttachment({ remoteUrl: it.remoteUrl ?? it.url }, ch)) {
+          const rawThumb = safeMediaUrl(it.thumbnailUrl);
+          const safeThumb = rawThumb !== null && !isWhatsappMediaUrl(rawThumb) ? rawThumb : null;
+          if (safeThumb === null && props.resolveMedia(attId) === null) {
+            n += 1;
+            props.onEnsureMedia(attId);
+          }
+        }
       }
     });
   });
-  /** The grid cell's source: the thumbnail file; `null` (placeholder) while it is pending; the old `thumbnailUrl ?? remoteUrl` only when the worker cannot make one. */
+  /** The grid cell's source: decrypted/cached media or thumbnail file; never raw encrypted `*.whatsapp.net` ciphertext. */
   const tileSrc = (it: SharedMediaItem): string | null => {
-    if (sharedWantsThumb(it)) {
-      const attId = sharedAttachmentId(it);
+    const attId = sharedAttachmentId(it);
+    const ch = props.channel();
+    if (sharedWantsThumb(it, ch)) {
       const t = drawerThumbs()[attId]?.dataUrl;
       if (typeof t === "string" && t !== "") return t;
       if (!drawerThumbFailed().has(attId)) return null;
     }
-    return safeMediaUrl(it.thumbnailUrl ?? it.remoteUrl ?? it.url);
+    const resolved = attId > 0 ? props.resolveMedia(attId) : null;
+    if (resolved !== null && resolved !== "") return resolved;
+    const rawThumb = safeMediaUrl(it.thumbnailUrl);
+    if (rawThumb !== null && !isWhatsappMediaUrl(rawThumb)) return rawThumb;
+    const rawRemote = safeMediaUrl(it.remoteUrl ?? it.url);
+    return rawRemote !== null && !isWhatsappMediaUrl(rawRemote) ? rawRemote : null;
   };
 
-  const galleryItems = computed<GalleryImageItem[]>(() =>
-    shared()
+  const galleryItems = computed<GalleryImageItem[]>(() => {
+    const ch = props.channel();
+    return shared()
       .filter((it) => !isVideoItem(it))
       .map((it) => {
         const attId = it.attachmentId ?? (typeof it.id === "number" ? it.id : 0);
-        return toGalleryItem(it, attId > 0 ? props.resolveMedia(attId) : null, { resolved: drawerThumbs(), failed: drawerThumbFailed() });
-      }),
-  );
+        return toGalleryItem(
+          it,
+          attId > 0 ? props.resolveMedia(attId) : null,
+          { resolved: drawerThumbs(), failed: drawerThumbFailed() },
+          ch,
+        );
+      });
+  });
 
   const openShared = (it: SharedMediaItem) => {
     if (isVideoItem(it)) {
@@ -643,6 +684,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
         onSaveImage={(img) => props.onSaveImage(img)}
         onOpenImageFile={(img) => { const it = shared().find((x) => `shared-${x.id}` === img.key); if (it) props.onOpenFile(it); }}
         onEnsureMedia={(id) => props.onEnsureMedia(id)}
+        mediaError={props.mediaError}
         onEnsureThumb={(id, localPath) => thumbCache.ensure(id, localPath ?? null)}
       />
     </View>
