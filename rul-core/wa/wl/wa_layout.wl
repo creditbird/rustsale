@@ -127,7 +127,18 @@ const OB_ERRB2   = 0x00700900;   // 256 B error text (prefixed)
 const OB_CDNB    = 0x00700A00;   // 128 B CDN base url (env)
 const OB_PW      = 0x00700A80;   // 16 B protobuf writer ctx (outer)
 const OB_PW2     = 0x00700A90;   // 16 B protobuf writer ctx (nested)
+// RS #559: outbox prekey/usync diagnostics & retry state (0x00700AA0..0x00700AFF, free gap before OB_NTH)
+const MD_PK_REQ  = 0x00700AA0;   // devices requested in last md_send_pk
+const MD_PK_RX   = 0x00700AA8;   // <user> nodes seen in last prekey <list>
+const MD_PK_OK   = 0x00700AB0;   // bundles parsed ok
+const MD_PK_FAIL = 0x00700AB8;   // matched <user> nodes that failed ob_parse_user
+const MD_PK_MISS = 0x00700AC0;   // <user> nodes whose JID matched no MD_DEV entry
+const MD_PK_UERR = 0x00700AC8;   // last per-user <error code> in prekey response
+const MD_PK_WHY  = 0x00700AD0;   // last parse failure reason (1 uerr, 2 reg, 3 id, 4 skey, 5 skey_f, 6 nolist, 7 jid_miss)
+const MD_PK_HASO = 0x00700AD8;   // 1 when last md_send_pk batch included own device(s)
 const OB_NTH     = 0x00700B00;   // 128 B in-memory normalized thread jid (RS #555 defense-in-depth)
+const MD_RLID    = 0x00700B80;   // 64 B RS #559: recipient bare @lid JID learned from usync
+const MD_JCAN    = 0x00700BC0;   // 64 B RS #559: canonicalized JID scratch for md_parse_bundles
 const OB_INFO    = 0x00700C00;   // 64 B hkdf info
 const OB_TOK     = 0x00700C40;   // 64 B url token
 const OB_MCAUTH  = 0x00700100;   // 256 B
@@ -184,6 +195,11 @@ const MD_SENT    = 0x00700F40;   // 128 B one byte per device: 1 = got our SKDM 
 const MD_NO_WA   = 0x00700FC0;   // RS #555: 1 = usync reported recipient not on WhatsApp (contact type="out" or error 404)
 const MD_US_ZERO = 0x00700FC8;   // RS #555: 1 = usync result had 0 devices for 1:1 recipient
 const MD_PK_404  = 0x00700FD0;   // RS #555: 1 = prekey fetch returned <error code="404"> for a 1:1 recipient device
+const MD_RLIDL   = 0x00700FD8;   // RS #559: length of MD_RLID (0 = none)
+const MD_PK_SOLO = 0x00700FE0;   // RS #559: 1 = retried prekey fetch with recipient-only batch
+const MD_LID_TRY = 0x00700FE8;   // RS #559: 1 = retried prekey fetch using resolved @lid JID
+const MD_US_ERR  = 0x00700FF0;   // RS #559: last <error code> in usync response
+const MD_PK_IQE  = 0x00700FF8;   // RS #559: last IQ-level <error code> on prekey batch
 const MD_ESZ     = 64;           // device entry: +0 jid length, +8 flags (1 own, 2 session, 4 bundle), +16 jid (<= 47 B)
 const MD_MAX     = 128;
 const MD_DEV     = 0x00794000;   // 128 x 64 B device entries

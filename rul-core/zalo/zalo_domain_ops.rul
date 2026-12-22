@@ -861,6 +861,7 @@ data seg 0 {
   S_379 = "provider_failure: Zalo HTTP error (http="
   S_380 = "provider_failure: Zalo API call failed (rc="
   S_381 = "provider_failure: Zalo API rate limited (zalo error_code="
+  S_382 = "not_found: zalo_stranger_search_blocked (zalo error_code="
 }
 
 # func 15: pack_span
@@ -2524,7 +2525,11 @@ If $f86_any_a
 End
 If $f86_is_9
   $f86_is_114 = CmpEq $f86_zerr 114
-  If $f86_is_114
+  $f86_is_221 = CmpEq $f86_zerr 221
+  $f86_is_429 = CmpEq $f86_zerr 429
+  $f86_rl1 = MaskOr $f86_is_114 $f86_is_221
+  $f86_is_rl = MaskOr $f86_rl1 $f86_is_429
+  If $f86_is_rl
     $f86_e114 = Call 150(ERR_PROVIDER_FAILURE, S_381.off, S_381.len, $f86_zerr)
     Return $f86_e114
   End
@@ -3799,6 +3804,11 @@ If $f96_do_fu
       If $f96_is_nf
         $f96_enf2 = Call 150(ERR_NOT_FOUND, S_373.off, S_373.len, $f96_zerr)
         Return $f96_enf2
+      End
+      $f96_e122 = CmpEq $f96_zerr 122
+      If $f96_e122
+        $f96_e122r = Call 150(ERR_NOT_FOUND, S_382.off, S_382.len, $f96_zerr)
+        Return $f96_e122r
       End
       $f96_e212 = CmpEq $f96_zerr 212
       If $f96_e212

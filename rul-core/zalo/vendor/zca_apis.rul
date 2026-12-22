@@ -3575,14 +3575,50 @@ $f113_pb3 = CmpLt %pl 1
 If $f113_pb3
   Return ZCA_ERR_INVALID_ARG
 End
-$f113_c0 = RegionLoad u8x1 3 JSON_OUT_VAL
-$f113_c0i = Cast $f113_c0
-$f113_is0 = CmpEq $f113_c0i 48
 $f113_ll = Call zcactx::get_field(3, CTX_SCRATCH)
 $f113_ll0 = CmpEq $f113_ll 0
 $f113_isvi = Call 30(CTX_TAG_VAL, $f113_ll, K_VI.off, K_VI.len)
 $f113_isvi_m = CmpEq $f113_isvi 1
 $f113_vi_ok = MaskOr $f113_ll0 $f113_isvi_m
+# RS #559: collapse stray domestic '0' after VN country code ("840xxxxxxxxx" 12 digits -> "84xxxxxxxxx" 11 digits)
+$f113_is12 = CmpEq %pl 12
+$f113_c840_chk = MaskAnd $f113_is12 $f113_vi_ok
+If $f113_c840_chk
+  $f113_d0 = RegionLoad u8x1 3 JSON_OUT_VAL
+  $f113_d0i = Cast $f113_d0
+  $f113_p1b = Add JSON_OUT_VAL 1
+  $f113_d1 = RegionLoad u8x1 3 $f113_p1b
+  $f113_d1i = Cast $f113_d1
+  $f113_p2b = Add JSON_OUT_VAL 2
+  $f113_d2 = RegionLoad u8x1 3 $f113_p2b
+  $f113_d2i = Cast $f113_d2
+  $f113_m8 = CmpEq $f113_d0i 56
+  $f113_m4 = CmpEq $f113_d1i 52
+  $f113_m0 = CmpEq $f113_d2i 48
+  $f113_m84 = MaskAnd $f113_m8 $f113_m4
+  $f113_m840 = MaskAnd $f113_m84 $f113_m0
+  If $f113_m840
+    %i = 2
+    Block
+      Loop
+        $f113_8lt = CmpLt %i 11
+        $f113_8dn = MaskNot $f113_8lt
+        BrIf $f113_8dn 1
+        $f113_8s0 = Add %i 1
+        $f113_8s = Add JSON_OUT_VAL $f113_8s0
+        $f113_8b = RegionLoad u8x1 3 $f113_8s
+        $f113_8d = Add JSON_OUT_VAL %i
+        RegionStore u8x1 3 $f113_8d $f113_8b
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %pl = 11
+  End
+End
+$f113_c0 = RegionLoad u8x1 3 JSON_OUT_VAL
+$f113_c0i = Cast $f113_c0
+$f113_is0 = CmpEq $f113_c0i 48
 $f113_norm = MaskAnd $f113_is0 $f113_vi_ok
 _ = Call 31(0)
 _ = Call 35(0, S_232.off, S_232.len)
