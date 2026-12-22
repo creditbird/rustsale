@@ -285,6 +285,25 @@ export function ConversationScreen() {
     onFailedChange: (failedIds) => thumbFailedIds.set(failedIds),
   });
   let composerInput: InputRef | null = null;
+  /**
+   * RS #547: move keyboard focus to `<Input testID="composer">` and place the caret at `caret` (default: UTF-16 end
+   * of the latest `draft()`). Called synchronously in the same turn as state/popover updates so:
+   *  1. NSH `<Popover>` sees an outside `focus()` in the same turn as closing and does not restore focus to its trigger.
+   *  2. NSH emits layout (`composer-reply-bar`) and `InputValue` before `Command { Focus }` and `Command { SetSelection }`
+   *     in the same mount batch.
+   * Async callers (file picker, clipboard, drop) pass `expectedKey` so switching threads mid-flight never steals focus.
+   */
+  const focusComposer = (opts?: { caret?: number; expectedKey?: string | null }) => {
+    const cur = current();
+    if (!cur) return;
+    if (opts?.expectedKey !== undefined && cur.key !== opts.expectedKey) return;
+    const input = composerInput;
+    if (!input) return;
+    const len = draft().length;
+    const pos = opts?.caret !== undefined ? Math.max(0, Math.min(len, opts.caret)) : len;
+    input.focus();
+    input.setSelection(pos, pos);
+  };
   const ensureAttachmentThumb = (attId: number, localPath?: string | null) => {
     thumbCache.ensure(attId, localPath ?? null);
   };
@@ -1286,7 +1305,10 @@ export function ConversationScreen() {
     const text = (m.textContent ?? "").trim();
     if (!c || !t) return;
     if ((m.attachments?.length ?? 0) > 0 || text === "") {
-      if (text !== "") draft.set(text);
+      if (text !== "") {
+        draft.set(text);
+        focusComposer({ expectedKey: c.key });
+      }
       notify("Tin có tệp đính kèm: đính kèm lại tệp rồi gửi.", "warning");
       return;
     }
@@ -1410,7 +1432,7 @@ export function ConversationScreen() {
     const channel = msg?.channel ?? singleChannelOf();
     const meta = videoMetaOf(att, msg?.content ?? null);
     const poster = safeMediaUrl(att.thumbnailUrl);
-    const directPoster = poster !== null && poster !== (att.remoteUrl ?? "").trim() ? poster : null;
+    const directPoster = poster !== null && poster !== safeMediaUrl(att.remoteUrl) ? poster : null;
     const resolvedPoster = resolvedThumbs()[att.id]?.dataUrl ?? null;
     videoViewAtt = att;
     videoViewChannel = channel;
@@ -2070,6 +2092,7 @@ export function ConversationScreen() {
     if (!pickedMentions().some((p) => p.identity_id === member.identity_id)) {
       pickedMentions.set([...pickedMentions(), member]);
     }
+    focusComposer();
   };
 
   const handleDraftChange = (val: string) => {
@@ -2091,9 +2114,11 @@ export function ConversationScreen() {
 
   const selectQuickTemplate = (tpl: QuickTemplate) => {
     const token = activeSlashToken();
+    let caret: number | undefined;
     if (token) {
       const next = replaceSlashToken(draft(), token, tpl.bodyText);
       draft.set(next.value);
+      caret = next.caret;
     } else {
       const cur = draft();
       if (cur === "") draft.set(tpl.bodyText);
@@ -2102,6 +2127,7 @@ export function ConversationScreen() {
     activeSlashToken.set(null);
     quickPickerSlashDriven.set(false);
     quickPickerOpen.set(false);
+    focusComposer({ caret });
     void ConversationActions.markQuickTemplateUsed({ id: tpl.id })
       .then(() => loadQuickTemplates())
       .catch(() => {});
@@ -2128,7 +2154,8 @@ export function ConversationScreen() {
       .catch(() => {});
   };
 
-  const appendStagedAttachments = (stagedList: StagedAttachment[]) => {
+  const appendStagedAttachments = (stagedList: StagedAttachment[], expectedKey?: string | null) => {
+    if (expectedKey !== undefined && expectedKey !== null && current()?.key !== expectedKey) return;
     const added: ComposerAttachmentItem[] = stagedList.map((s) => {
       attachmentSeq += 1;
       const localId = `att-${attachmentSeq}`;
@@ -2148,9 +2175,11 @@ export function ConversationScreen() {
       hydrateStagedThumbnail(added[i].localId, stagedList[i]);
     }
     notify(`Đã đính kèm ${added.length} tệp vào hàng chờ.`, "success");
+    focusComposer({ expectedKey });
   };
 
   const pickAttachments = async () => {
+    const startedKey = current()?.key ?? null;
     const t = activeTarget();
     if (!t) {
       notify("Hội thoại này chưa có kênh để đính kèm tệp.", "warning");
@@ -2161,7 +2190,7 @@ export function ConversationScreen() {
     try {
       const staged = (await ConversationNetwork.pickAndStageAttachments(t.conversationId)) as StagedAttachment[];
       if (Array.isArray(staged) && staged.length > 0) {
-        appendStagedAttachments(staged);
+        appendStagedAttachments(staged, startedKey);
       }
     } catch (e) {
       report(e, { retry: () => { void pickAttachments(); } });
@@ -2171,6 +2200,7 @@ export function ConversationScreen() {
   };
 
   const pasteClipboardImage = async () => {
+    const startedKey = current()?.key ?? null;
     const t = activeTarget();
     if (!t) {
       notify("Hội thoại này chưa có kênh để dán ảnh.", "warning");
@@ -2184,7 +2214,7 @@ export function ConversationScreen() {
         notify("Clipboard hiện không có hình ảnh.", "info");
         return;
       }
-      appendStagedAttachments([staged]);
+      appendStagedAttachments([staged], startedKey);
     } catch (e) {
       report(e, { retry: () => { void pasteClipboardImage(); } });
     } finally {
@@ -2198,6 +2228,7 @@ export function ConversationScreen() {
     stage: (conversationId: number, event: unknown) => Promise<unknown>,
     noTarget: string,
   ) => {
+    const startedKey = current()?.key ?? null;
     const t = activeTarget();
     if (!t) {
       notify(noTarget, "warning");
@@ -2207,7 +2238,7 @@ export function ConversationScreen() {
     pickingFiles.set(true);
     try {
       const staged = await stage(t.conversationId, event);
-      if (Array.isArray(staged) && staged.length > 0) appendStagedAttachments(staged as StagedAttachment[]);
+      if (Array.isArray(staged) && staged.length > 0) appendStagedAttachments(staged as StagedAttachment[], startedKey);
     } catch (e) {
       report(e);
     } finally {
@@ -2911,6 +2942,7 @@ export function ConversationScreen() {
                           onReply={(m) => {
                             closeAllPopovers();
                             replyingTo.set(m);
+                            focusComposer();
                           }}
                           reactionPickerOpen={() => activeReactionMessageId() === displayRow().message.id}
                           onReactionPickerOpenChange={setReactionPickerOpen}
@@ -2950,7 +2982,7 @@ export function ConversationScreen() {
                           onSendBirthdayWish={() => {
                             closeAllPopovers();
                             draft.set("Chúc mừng sinh nhật!");
-                            composerInput?.focus();
+                            focusComposer();
                           }}
                         />
                         </If>
@@ -3014,7 +3046,10 @@ export function ConversationScreen() {
                   onPickMention={pickMention}
                   mentionAll={isZaloGroup}
                   onSend={() => { void send(); }}
-                  onCancelReply={() => replyingTo.set(null)}
+                  onCancelReply={() => {
+                    replyingTo.set(null);
+                    focusComposer();
+                  }}
                   onPickAttachments={() => {
                     closeAllPopovers();
                     void pickAttachments();
@@ -3035,7 +3070,10 @@ export function ConversationScreen() {
                       conversationId={() => activeTarget()?.conversationId ?? null}
                       channel={() => activeTarget()?.channel ?? ""}
                       sending={sending}
-                      onInsertEmoji={(emoji) => draft.set(`${draft()}${emoji}`)}
+                      onInsertEmoji={(emoji) => {
+                        draft.set(`${draft()}${emoji}`);
+                        focusComposer();
+                      }}
                       onSendSticker={(sticker) => { void sendSticker(sticker); }}
                       onClose={() => setEmojiPickerOpen(false)}
                       trigger={
@@ -3083,6 +3121,7 @@ export function ConversationScreen() {
                     closeAllPopovers();
                     selectedTargetId.set(convId);
                     fbSelectedTag.set(null);
+                    focusComposer();
                   }}
                 />
               </View>

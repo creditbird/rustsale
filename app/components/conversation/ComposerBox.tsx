@@ -1,4 +1,4 @@
-import { effect, Image, reduceMotion, signal, Text, View, type InputRef, type JSX, type PasteEvent } from "nsh";
+import { cleanup, effect, Image, reduceMotion, signal, Text, View, type InputRef, type JSX, type PasteEvent } from "nsh";
 import { Button as Base, Input as BaseInput, Popover } from "nsh/base";
 import { BLUR_BAR, BLUR_FLOAT, FOCUS, GLASS_SURFACE, Icon, IconButton, POPUP_FROM, POPUP_MOTION, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
@@ -63,8 +63,8 @@ export interface ComposerBoxProps {
   emojiControl?: JSX.Element;
   /** Optional anchored `<Popover>` wrapping the quick-templates toolbar trigger (`composer-templates-btn`). */
   templatesControl?: JSX.Element;
-  /** RS #543: optional ref callback for focusing the composer input (e.g. from Zalo birthday ecard quick wish). */
-  onInputRef?: (ref: InputRef) => void;
+  /** RS #543 / #547: optional ref callback for focusing the composer input (clears to `null` on unmount). */
+  onInputRef?: (ref: InputRef | null) => void;
 }
 
 /**
@@ -88,6 +88,7 @@ export function composerInputHeight(contentHeight: number): number {
 
 export function ComposerBox(props: ComposerBoxProps) {
   const inputHeight = signal(COMPOSER_LINE_PX + COMPOSER_INPUT_PAD);
+  cleanup(() => props.onInputRef?.(null));
 
   const mentionOptions = (): GroupMemberDetail[] => {
     const members = props.mentionMembers?.() ?? [];

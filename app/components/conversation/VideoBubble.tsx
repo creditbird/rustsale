@@ -48,7 +48,7 @@ export function VideoBubble(props: VideoBubbleProps) {
     const a = props.att();
     const thumb = safeMediaUrl(a.thumbnailUrl);
     // A `thumbnailUrl` equal to the video URL is not a preview: never hand a video to `<Image>`.
-    if (thumb === null || thumb === (a.remoteUrl ?? "").trim()) return null;
+    if (thumb === null || thumb === safeMediaUrl(a.remoteUrl)) return null;
     return thumb;
   };
   const resolvedThumb = () => {
