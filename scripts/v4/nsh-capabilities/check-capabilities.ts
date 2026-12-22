@@ -32,7 +32,7 @@ export interface Usage {
 }
 
 /** Remote images the core hands to `<Image>` (thumbnail, remote url, Zalo sticker): no literal names them in code. */
-export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com", "*.whatsapp.net", "pps.whatsapp.net", "mmg.whatsapp.net", "*.telegram.org", "*.telesco.pe"];
+export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com", "*.whatsapp.net", "pps.whatsapp.net", "mmg.whatsapp.net", "*.telegram.org", "*.telesco.pe"];
 
 /**
  * Hosts the app must never reach from TSX any more (#230, #232): the license server, Meta's Graph API and GeoNames are

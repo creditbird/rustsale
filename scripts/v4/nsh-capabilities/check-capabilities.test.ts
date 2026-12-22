@@ -90,7 +90,7 @@ describe("a widened grant is refused (#238 N1)", () => {
   test("(a3) every known image host is green, and no engine-only host is granted (#230, #232)", () => {
     const m = real();
     const hosts = http(m).map((r) => r.host);
-    for (const host of ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(host);
+    for (const host of ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(host);
     for (const host of ENGINE_ONLY_HOSTS) expect(hosts).not.toContain(host);
     expect(problemsOf(m)).toEqual([]);
   });
