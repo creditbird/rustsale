@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-49
+- RS #547 (PR #548): auto-focus composer and place caret at end on reply and compose actions (0 Rust)
+
 * Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-48
 - RS #541 (PR #544): Telegram 512 KiB media/cross-DC fix, auto FILE_REFERENCE_EXPIRED refresh, video thumb & .webm/.tgs stickers, recalled text preservation, folder_id=1 & pin fix; RS #542 (PR #546): rsale-media-worker HTTP redirect + 100 MiB cap, WhatsApp 50 MiB & recalled preservation, Zalo eCard preview; RS #543 (PR #545): Telegram video/thumb/sticker UI, Zalo eCard & recalled message toggle (0 Rust)
 
