@@ -430,6 +430,12 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
           if (phone === "84978798114") {
             return Response.json({ error_code: 114, error_message: "Rate limited", data: "" });
           }
+          if (phone === "84978798122") {
+            return Response.json({ error_code: 122, error_message: "Blocked stranger lookup", data: "" });
+          }
+          if (phone === "84978798221") {
+            return Response.json({ error_code: 221, error_message: "Rate limited 221", data: "" });
+          }
           if (phone === "84978798500") {
             return new Response("upstream error", { status: 500 });
           }
@@ -1851,5 +1857,53 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       expect(res.reply.err?.code).toBe(-311);
       expect(calls).toHaveLength(0);
     }
+  });
+
+  test("19. RS #559 Bug 2: op_find_user zca-js payload parity (phone/avatar_size/language/imei/reqSrc + 840->84) & error_code 122/221 mapping", async () => {
+    // 1. Verify exact zca-js findUser JSON payload & GET query contract across 0xxx, +84xxx, 84xxx, 0084xxx, and stray +84 0xxx (840->84)
+    for (const rawPhone of ["0978798497", "+84978798497", "84978798497", "0084978798497", "+84 0978798497", "840978798497"]) {
+      calls.length = 0;
+      const { reply } = await worker.rpc("conversationNetwork.startDirect", {
+        channelAccountId: 1,
+        phoneOrExternalId: rawPhone,
+        displayName: "RS559 Zalo Parity",
+      });
+      expect(reply.err).toBeUndefined();
+      expect(reply.ok.externalThreadId).toBe("uid_0978798497");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.method).toBe("GET");
+      expect(calls[0]!.path).toBe("/api/friend/profile/get");
+      expect(calls[0]!.query["zpw_ver"]).toBe("695");
+      expect(calls[0]!.query["zpw_type"]).toBe("30");
+      expect(calls[0]!.params).toEqual({
+        phone: "84978798497",
+        avatar_size: 240,
+        language: "vi",
+        imei: "IMEI-001",
+        reqSrc: 40,
+      });
+    }
+
+    // 2. Zalo error_code=122 (BLOCKED_STRANGER_USER, http=200) -> -312 not_found: zalo_stranger_search_blocked (NOT generic -314)
+    calls.length = 0;
+    const e122 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0978798122",
+    });
+    expect(e122.reply.err?.code).toBe(-312);
+    expect(e122.reply.err?.message).toContain("zalo_stranger_search_blocked");
+    expect(e122.reply.err?.message).toContain("122");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.params.phone).toBe("84978798122");
+
+    // 3. Zalo error_code=221 (rate limited) -> -314 with explicit rate-limit diagnostic
+    calls.length = 0;
+    const e221 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0978798221",
+    });
+    expect(e221.reply.err?.code).toBe(-314);
+    expect(e221.reply.err?.message).toContain("rate limited");
+    expect(e221.reply.err?.message).toContain("221");
   });
 });
