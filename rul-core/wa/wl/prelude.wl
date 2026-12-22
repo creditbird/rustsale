@@ -58,7 +58,7 @@ func range_ok(o, n) {
 }
 func ensure_mem(n) {
   let cur = region_len(mem);
-  if (n > 67108864) { return WA_ERR_NOMEM; }
+  if (n > 167772160) { return WA_ERR_NOMEM; }
   if (n > cur) { let d = n - cur; region_grow(mem, d); if (region_len(mem) < n) { return WA_ERR_NOMEM; } }
   return 0;
 }

@@ -91,7 +91,7 @@ data seg 0 {
   Q_ASV_GET = hex "53454c4543542076657273696f6e2c686173682046524f4d2077615f6170705f73746174655f76657273696f6e73205748455245206e616d653d3f313b"
 }
 
-proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
+proof 2 rule=region_decl target=0 lo=0 hi=167772160 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4096 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=64 witness=i64:plain

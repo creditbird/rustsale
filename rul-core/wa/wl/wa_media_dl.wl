@@ -11,6 +11,7 @@
 
 ffi oc_unlink "libc.so.6" "unlink" (nul) -> i32;
 ffi oc_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
+ffi mw_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
 
 data K_MW1 str "attachmentId";
 data K_MW2 str "attachment_id";
@@ -32,7 +33,7 @@ data MW_E_NOKEY str "wa_media:no_key: Tin nhắn thiếu khoá giải mã (media
 data MW_E_NOPATH str "wa_media:no_path: Tin nhắn thiếu đường dẫn tải về (direct_path) nên không thể mở tệp này trong RSale. Hãy mở trên điện thoại.";
 data MW_E_BADMETA str "wa_media:bad_metadata: Thông tin giải mã của tệp bị hỏng.";
 data MW_E_TYPE str "wa_media:unsupported: Loại tệp đính kèm này chưa được hỗ trợ.";
-data MW_E_BIG str "wa_media:too_large: Tệp lớn hơn giới hạn 15 MiB nên RSale không giải mã được.";
+data MW_E_BIG str "wa_media:too_large: Tệp lớn hơn giới hạn 50 MiB nên RSale không giải mã được.";
 data MW_E_EXP str "wa_media:expired: Liên kết tải của tệp đã hết hạn. Hãy mở video trên điện thoại hoặc nhờ người gửi gửi lại.";
 data MW_E_NET str "wa_media:network: Không tải được tệp từ máy chủ WhatsApp. Kiểm tra mạng rồi thử lại.";
 data MW_E_PATH str "wa_media:bad_path: Đường dẫn tải về không hợp lệ.";
@@ -230,11 +231,32 @@ func mw_write(n) {
   return 0;
 }
 
+// RS #542: return media / transient pages in wam.mem and wam.io to the OS (MADV_DONTNEED = 4) after each media download
+// so idle RSS stays near baseline and no decrypted plaintext remains in wam.io (used as scratch by wa_crypto::aes_cbc_decrypt).
+func mw_release_mem() {
+  let cur = region_len(mem);
+  let base = MB_PLAIN;
+  // When history sync and oversize-frame reassembly are idle, also drop any zero-faulted pages in 0x00800000..MB_PLAIN.
+  if (ld64le(HS_ST) == 0 && ld64le(HS_NEW) == 0 && (ld64le(WS_ACC) & 15) != 1 && ld64le(WS_BIGN) == 0) {
+    base = WB_END;
+  }
+  if (base < cur) {
+    let len = MB_END - base;
+    if (base + len > cur) { len = cur - base; }
+    len = (len >> 12) << 12;
+    if (len > 0) { mw_madvise(@mem(base, len), len, 4); }
+  }
+  let icur = (region_len(io) >> 12) << 12;
+  if (icur > 0) { mw_madvise(@io(0, icur), icur, 4); }
+  return 0;
+}
+
 func mw_fail(id_o, id_l, d, dn) {
   hs_wipe_keys();
   zero(HS_ADP, 2048);
   st64le(HS_DPL, 0);
   zero(MW_KB, 128); zero(MW_SB, 128); zero(MW_EB, 128);
+  mw_release_mem();
   return reply_domain(id_o, id_l, d, dn);
 }
 
@@ -304,6 +326,7 @@ func op_wa_media(id_o, id_l, asp, osp) {
   st64le(MW_PLEN, n);
   let wr = mw_write(n);
   zero(MB_PLAIN, n);
+  mw_release_mem();
   if (wr < 0) { return mw_fail(id_o, id_l, MW_E_IO.off, MW_E_IO.len); }
   let pl = ld64le(MW_PL);
   let dr = wa_db_bridge::db_media_set(aid, sp_mk(MW_P1, pl), sp_mk(MW_MIME, ld64le(MW_MIL)));

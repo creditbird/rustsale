@@ -70,7 +70,7 @@ data seg 0 {
   L_BOOT = hex "7273616c652d77612d776f726b65723a20626f6f742073746570206661696c656420286e6f6e2d666174616c290a"
 }
 
-proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
+proof 2 rule=region_decl target=0 lo=0 hi=167772160 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4096 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=67108864 witness=u8:plain
@@ -1671,7 +1671,7 @@ local %cur_1_0 = 1
 local %d_2_1 = 2
 $f36_1 = RegionLen 0
 %cur_1_0 = $f36_1
-$f36_2 = CmpGt %n_0 67108864
+$f36_2 = CmpGt %n_0 167772160
 If $f36_2
 Return -20
 End

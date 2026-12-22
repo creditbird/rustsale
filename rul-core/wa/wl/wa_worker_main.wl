@@ -5,7 +5,7 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // Same CLI contract as the engine:   rsale-wa-worker --data-dir <abs path> [--secret-store <v>] [--secrets-dir <dir>]
 //   env fallback RUSTSALE_DATA_DIR (flag wins; empty ignored). Exit codes: 0 ok, 64 usage, 74 IO, 75 lock busy, 78 data dir unusable.
 //   NDJSON over stdin/stdout (see wa_domain_ops.wl); stdin EOF => clean shutdown (QR attempt cancelled, temp db removed).
-region mem "wam.mem" 0 u8 67108864 import;
+region mem "wam.mem" 0 u8 167772160 import;
 region io "wam.io" 1 u8 67108864 import;
 region aux "wam.aux" 2 u8 4096 import;
 region b64_in "base64.in" 3 u8 67108864 import;

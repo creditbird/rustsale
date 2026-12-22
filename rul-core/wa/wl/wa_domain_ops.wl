@@ -7,7 +7,7 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // The QR login runs as a cooperative state machine driven by tick(): connect (TLS+WS+Noise_XX, registration payload) ->
 // pair-device (QR events, rotating) -> pair-success (ADV verified + signed) -> 515 -> login reconnect -> persist.
 // Region budget: 0 new regions (reuses the wa-rl stack: wam.* + base64 + tls + ws + sqlitx).
-region mem "wam.mem" 0 u8 67108864 import;
+region mem "wam.mem" 0 u8 167772160 import;
 region io "wam.io" 1 u8 67108864 import;
 region aux "wam.aux" 2 u8 4096 import;
 region b64_in "base64.in" 3 u8 67108864 import;

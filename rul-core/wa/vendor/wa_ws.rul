@@ -120,7 +120,7 @@ data seg 0 {
   S_DEV_REM = hex "6465766963652d72656d6f766564"
 }
 
-proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
+proof 2 rule=region_decl target=0 lo=0 hi=167772160 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4096 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=67108864 witness=u8:plain

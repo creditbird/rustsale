@@ -50,7 +50,7 @@ data seg 0 {
   L_WHISPER_GROUP = hex "5768697370657247726f7570"
 }
 
-proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
+proof 2 rule=region_decl target=0 lo=0 hi=167772160 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4096 witness=u8:plain
 proof 5 rule=func_sig target=0 lo=0 hi=0 witness=i64

@@ -5,7 +5,7 @@ cap STDIO|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // Regions: 0 new (wam.mem + sqlitx.* of the wa-rl stack). rustsale.db schema is owned by rustsale-rul-worker
 // (58 tables): this module NEVER creates tables. It only (1) patches empty capabilities_json,
 // (2) enforces Gate 0 B1 (legacy session store -> re-scan QR), (3) writes NDJSON lines to stdout.
-region mem "wam.mem" 0 u8 67108864 import;
+region mem "wam.mem" 0 u8 167772160 import;
 region io "wam.io" 1 u8 67108864 import;
 region aux "wam.aux" 2 u8 4096 import;
 region sql_h "sqlitx.handles" 3 i64 64 import;

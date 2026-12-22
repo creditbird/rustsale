@@ -197,10 +197,10 @@ const OB_HTTP    = 0x007A0000;   // 64 KiB http request head / response
 const OB_HTTP_CAP = 0x00010000;
 const OB_SOCK    = 0x007B0000;   // 4 KiB socket scratch (sockaddr, pollfd)
 const OB_BODY    = 0x007C0000;   // 64 KiB response body copy
-const MB_PLAIN   = 0x00800000;   // media plaintext (grown on demand)
-const MB_CAP     = 0x00F00000;   // 15 MiB
-const MB_ENC     = 0x01800000;   // media enc||mac
-const MB_END     = 0x02800000;
+const MB_PLAIN   = 0x03000000;   // media plaintext (grown on demand; 51 MiB slot, disjoint from RX_BIG & HS_*)
+const MB_CAP     = 0x03200000;   // 50 MiB (RS #542)
+const MB_ENC     = 0x06300000;   // media enc||mac (51 MiB slot)
+const MB_END     = 0x09600000;   // 150 MiB (fits inside wam.mem 160 MiB = 0x0A000000)
 
 // campaign engine scratch (OB_CAMP block, 0x7000A8..0x7000FF)
 const CP_NEXT    = 0x007000A8;   // next campaign step (monotonic ms)
@@ -326,14 +326,14 @@ const HS_RSP     = 0x007E8000;   // 16 KiB response head
 const HS_RSP_CAP = 0x00004000;
 const HS_INL     = 0x007F0000;   // 64 KiB staged inline bootstrap payload (zlib)
 const HS_INL_CAP = 0x00010000;
-const HS_IVP     = 0x02800000;   // 16 B: iv written in front of the downloaded blob (the MAC covers iv||ciphertext)
-const HS_ENC     = 0x02800010;   // downloaded enc||mac (<= 6 MiB)
+const HS_IVP     = 0x01800000;   // 16 B: iv written in front of the downloaded blob (the MAC covers iv||ciphertext)
+const HS_ENC     = 0x01800010;   // downloaded enc||mac (<= 6 MiB)
 const HS_ENC_CAP = 0x00600000;
-const HS_RAW     = 0x02800000;   // inflated HistorySync (<= 16 MiB), overlays HS_ENC once the download was decrypted
+const HS_RAW     = 0x01800000;   // inflated HistorySync (<= 16 MiB), overlays HS_ENC once the download was decrypted
 const HS_RAW_CAP = 0x01000000;
-const HS_DEC     = 0x03A00000;   // decrypted (compressed) HistorySync (<= 6 MiB)
+const HS_DEC     = 0x02A00000;   // decrypted (compressed) HistorySync (<= 6 MiB)
 const HS_DEC_CAP = 0x00600000;
-const HS_END_MEM = 0x04000000;
+const HS_END_MEM = 0x03000000;
 
 // ---- RS #432: queued outbound reactions (conversationNetwork.setReaction), 1:1 chats only ----
 // Ring of 8 slots x 512 B in the free window 0x7E1000..0x7E1FFF.
@@ -453,5 +453,5 @@ const MW_TYPE    = 0x004B1300;   // 64 B attachment_type
 const MW_LP      = 0x004B1400;   // 2 KiB local_path column
 const MW_P1      = 0x004B2000;   // 4 KiB final spool path (NUL-terminated)
 const MW_P2      = 0x004B3000;   // 4 KiB temporary spool path (NUL-terminated)
-const MW_ENC_CAP = 0x00F0001A;   // largest enc||mac body accepted (15 MiB plaintext + 16 B PKCS#7 + 10 B MAC): iv (16) + body fit inside MB_ENC..MB_END (16 MiB)
-const MW_MS      = 45000;        // download deadline (ms)
+const MW_ENC_CAP = 0x0320001A;   // largest enc||mac body accepted (50 MiB plaintext + 16 B PKCS#7 + 10 B MAC): iv (16) + body fit inside MB_ENC..MB_END (51 MiB)
+const MW_MS      = 120000;       // download deadline (ms)
