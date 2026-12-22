@@ -8252,24 +8252,25 @@ local %limit_3 = 3
 local %kind_4_0 = 4
 local %dc_5_1 = 5
 local %t_6_2 = 6
-local %tries_7_3 = 7
-local %auth_retry_8_4 = 8
-local %force_auth_9_5 = 9
-local %r_10_6 = 10
-local %t_11_7 = 11
+local %t_7_3 = 7
+local %tries_8_4 = 8
+local %auth_retry_9_5 = 9
+local %force_auth_10_6 = 10
+local %r_11_7 = 11
 local %t_12_8 = 12
-local %b_13_9 = 13
-local %t_14_10 = 14
+local %t_13_9 = 13
+local %b_14_10 = 14
 local %t_15_11 = 15
-local %nd_16_12 = 16
-local %t_16_13 = 16
+local %t_16_12 = 16
+local %nd_17_13 = 17
 local %t_17_14 = 17
 local %t_18_15 = 18
 local %t_19_16 = 19
 local %t_20_17 = 20
-local %sp_21_18 = 21
-local %n_22_19 = 22
-local %ob_23_20 = 23
+local %t_21_18 = 21
+local %sp_22_19 = 22
+local %n_23_20 = 23
+local %ob_24_21 = 24
 $f202_1 = CmpLt %loc_len_1 24
 $f202_2 = CmpGt %loc_len_1 280
 $f202_3 = MaskOr $f202_1 $f202_2
@@ -8300,230 +8301,244 @@ If $f202_18
 Return -1
 End
 %t_6_2 = 0
+%t_7_3 = 0
 $f202_19 = Add %loc_off_0 7
 $f202_20 = RegionLoad u8x1 0 $f202_19
 $f202_21 = Cast $f202_20
 $f202_22 = CmpGt $f202_21 250
 If $f202_22
-%t_6_2 = 1
+%t_7_3 = 1
 Else
 $f202_23 = Add %loc_off_0 2
 $f202_24 = RegionLoad u8x1 0 $f202_23
 $f202_25 = Cast $f202_24
 $f202_26 = CmpGt $f202_25 4
 If $f202_26
+%t_7_3 = 1
+End
+End
+$f202_27 = CmpEq %t_7_3 1
+If $f202_27
+%t_6_2 = 1
+Else
+$f202_28 = Add %loc_off_0 7
+$f202_29 = RegionLoad u8x1 0 $f202_28
+$f202_30 = Cast $f202_29
+$f202_31 = Add 24 $f202_30
+$f202_32 = CmpGt $f202_31 %loc_len_1
+If $f202_32
 %t_6_2 = 1
 End
 End
-$f202_27 = CmpEq %t_6_2 1
-If $f202_27
+$f202_33 = CmpEq %t_6_2 1
+If $f202_33
 Return -1
 End
-%tries_7_3 = 0
-%auth_retry_8_4 = 0
-%force_auth_9_5 = 0
-%r_10_6 = 0
+%tries_8_4 = 0
+%auth_retry_9_5 = 0
+%force_auth_10_6 = 0
+%r_11_7 = 0
 Block
 Loop proof=0
-$f202_28 = CmpLt %tries_7_3 4
-$f202_29 = MaskNot $f202_28
-BrIf $f202_29 1
+$f202_34 = CmpLt %tries_8_4 4
+$f202_35 = MaskNot $f202_34
+BrIf $f202_35 1
 Block
-$f202_30 = Call 200(%dc_5_1, %force_auth_9_5)
-%r_10_6 = $f202_30
-%force_auth_9_5 = 0
-%t_11_7 = 0
+$f202_36 = Call 200(%dc_5_1, %force_auth_10_6)
+%r_11_7 = $f202_36
+%force_auth_10_6 = 0
 %t_12_8 = 0
-$f202_31 = CmpEq %r_10_6 -14
-If $f202_31
-$f202_32 = Call 146()
-$f202_34 = CmpEq %dc_5_1 $f202_32
-$f202_33 = MaskNot $f202_34
-If $f202_33
+%t_13_9 = 0
+$f202_37 = CmpEq %r_11_7 -14
+If $f202_37
+$f202_38 = Call 146()
+$f202_40 = CmpEq %dc_5_1 $f202_38
+$f202_39 = MaskNot $f202_40
+If $f202_39
+%t_13_9 = 1
+End
+End
+$f202_41 = CmpEq %t_13_9 1
+If $f202_41
+$f202_42 = CmpEq %auth_retry_9_5 0
+If $f202_42
 %t_12_8 = 1
 End
 End
-$f202_35 = CmpEq %t_12_8 1
-If $f202_35
-$f202_36 = CmpEq %auth_retry_8_4 0
-If $f202_36
-%t_11_7 = 1
-End
-End
-$f202_37 = CmpEq %t_11_7 1
-If $f202_37
-$f202_38 = Call 15(%dc_5_1, 0, 0, 0)
-$f202_39 = Call 35(53512)
-$f202_40 = Shl 1 %dc_5_1
-$f202_41 = BitXor $f202_40 -1
-$f202_42 = BitAnd $f202_39 $f202_41
-$f202_43 = Call 40(53512, $f202_42)
-%auth_retry_8_4 = 1
-%force_auth_9_5 = 1
-%tries_7_3 = Add %tries_7_3 1
+$f202_43 = CmpEq %t_12_8 1
+If $f202_43
+$f202_44 = Call 15(%dc_5_1, 0, 0, 0)
+$f202_45 = Call 35(53512)
+$f202_46 = Shl 1 %dc_5_1
+$f202_47 = BitXor $f202_46 -1
+$f202_48 = BitAnd $f202_45 $f202_47
+$f202_49 = Call 40(53512, $f202_48)
+%auth_retry_9_5 = 1
+%force_auth_10_6 = 1
+%tries_8_4 = Add %tries_8_4 1
 Br 1
 End
-$f202_44 = CmpLt %r_10_6 0
-If $f202_44
-Return %r_10_6
+$f202_50 = CmpLt %r_11_7 0
+If $f202_50
+Return %r_11_7
 End
-$f202_45 = Call 79()
-%b_13_9 = $f202_45
-$f202_46 = Call 74(3193124286)
-$f202_47 = Call 74(1)
-$f202_48 = CmpEq %kind_4_0 1
-If $f202_48
-%t_14_10 = 1075322878
+$f202_51 = Call 79()
+%b_14_10 = $f202_51
+$f202_52 = Call 74(3193124286)
+$f202_53 = Call 74(1)
+$f202_54 = CmpEq %kind_4_0 1
+If $f202_54
+%t_15_11 = 1075322878
 Else
-%t_14_10 = 3134223748
+%t_15_11 = 3134223748
 End
-$f202_49 = Call 74(%t_14_10)
-$f202_50 = Add %loc_off_0 8
-$f202_51 = Call 35($f202_50)
-$f202_52 = Call 75($f202_51)
-$f202_53 = Add %loc_off_0 16
-$f202_54 = Call 35($f202_53)
-$f202_55 = Call 75($f202_54)
-$f202_56 = Add %loc_off_0 24
-$f202_57 = Add %loc_off_0 7
-$f202_58 = RegionLoad u8x1 0 $f202_57
-$f202_59 = Cast $f202_58
-$f202_60 = Call 76($f202_56, $f202_59)
-$f202_61 = Add %loc_off_0 3
-$f202_62 = Add %loc_off_0 2
-$f202_63 = RegionLoad u8x1 0 $f202_62
-$f202_64 = Cast $f202_63
-$f202_65 = Call 76($f202_61, $f202_64)
-$f202_66 = Call 75(%offset_2)
-$f202_67 = Call 74(%limit_3)
-$f202_68 = Call 78(%b_13_9)
-$f202_69 = Call 147($f202_68)
-%r_10_6 = $f202_69
-%t_15_11 = 0
-$f202_70 = CmpEq %r_10_6 -20
-If $f202_70
-$f202_71 = Call 35(49760)
-$f202_72 = CmpEq $f202_71 303
-If $f202_72
-%t_15_11 = 1
+$f202_55 = Call 74(%t_15_11)
+$f202_56 = Add %loc_off_0 8
+$f202_57 = Call 35($f202_56)
+$f202_58 = Call 75($f202_57)
+$f202_59 = Add %loc_off_0 16
+$f202_60 = Call 35($f202_59)
+$f202_61 = Call 75($f202_60)
+$f202_62 = Add %loc_off_0 24
+$f202_63 = Add %loc_off_0 7
+$f202_64 = RegionLoad u8x1 0 $f202_63
+$f202_65 = Cast $f202_64
+$f202_66 = Call 76($f202_62, $f202_65)
+$f202_67 = Add %loc_off_0 3
+$f202_68 = Add %loc_off_0 2
+$f202_69 = RegionLoad u8x1 0 $f202_68
+$f202_70 = Cast $f202_69
+$f202_71 = Call 76($f202_67, $f202_70)
+$f202_72 = Call 75(%offset_2)
+$f202_73 = Call 74(%limit_3)
+$f202_74 = Call 78(%b_14_10)
+$f202_75 = Call 147($f202_74)
+%r_11_7 = $f202_75
+%t_16_12 = 0
+$f202_76 = CmpEq %r_11_7 -20
+If $f202_76
+$f202_77 = Call 35(49760)
+$f202_78 = CmpEq $f202_77 303
+If $f202_78
+%t_16_12 = 1
 End
 End
-$f202_73 = CmpEq %t_15_11 1
-If $f202_73
-$f202_74 = Call 35(49768)
-%nd_16_12 = $f202_74
-$f202_75 = CmpLt %nd_16_12 1
-$f202_76 = CmpGt %nd_16_12 5
-$f202_77 = MaskOr $f202_75 $f202_76
-If $f202_77
-Return %r_10_6
+$f202_79 = CmpEq %t_16_12 1
+If $f202_79
+$f202_80 = Call 35(49768)
+%nd_17_13 = $f202_80
+$f202_81 = CmpLt %nd_17_13 1
+$f202_82 = CmpGt %nd_17_13 5
+$f202_83 = MaskOr $f202_81 $f202_82
+If $f202_83
+Return %r_11_7
 End
-%dc_5_1 = %nd_16_12
-%tries_7_3 = Add %tries_7_3 1
+%dc_5_1 = %nd_17_13
+%tries_8_4 = Add %tries_8_4 1
 Br 1
 End
-%t_16_13 = 0
 %t_17_14 = 0
 %t_18_15 = 0
-$f202_78 = CmpEq %r_10_6 -20
-If $f202_78
-$f202_79 = Call 35(49760)
-$f202_80 = CmpEq $f202_79 401
-If $f202_80
-%t_18_15 = 1
-End
-End
-$f202_81 = CmpEq %t_18_15 1
-If $f202_81
-$f202_82 = Call 146()
-$f202_84 = CmpEq %dc_5_1 $f202_82
-$f202_83 = MaskNot $f202_84
-If $f202_83
-%t_17_14 = 1
-End
-End
-$f202_85 = CmpEq %t_17_14 1
-If $f202_85
-$f202_86 = CmpEq %auth_retry_8_4 0
-If $f202_86
-%t_16_13 = 1
-End
-End
-$f202_87 = CmpEq %t_16_13 1
-If $f202_87
-$f202_88 = Call 35(53512)
-$f202_89 = Shl 1 %dc_5_1
-$f202_90 = BitXor $f202_89 -1
-$f202_91 = BitAnd $f202_88 $f202_90
-$f202_92 = Call 40(53512, $f202_91)
-%auth_retry_8_4 = 1
-%force_auth_9_5 = 1
-%tries_7_3 = Add %tries_7_3 1
-Br 1
-End
 %t_19_16 = 0
-%t_20_17 = 0
-$f202_93 = CmpEq %r_10_6 -14
-If $f202_93
-$f202_94 = Call 146()
-$f202_96 = CmpEq %dc_5_1 $f202_94
-$f202_95 = MaskNot $f202_96
-If $f202_95
-%t_20_17 = 1
-End
-End
-$f202_97 = CmpEq %t_20_17 1
-If $f202_97
-$f202_98 = CmpEq %auth_retry_8_4 0
-If $f202_98
+$f202_84 = CmpEq %r_11_7 -20
+If $f202_84
+$f202_85 = Call 35(49760)
+$f202_86 = CmpEq $f202_85 401
+If $f202_86
 %t_19_16 = 1
 End
 End
-$f202_99 = CmpEq %t_19_16 1
-If $f202_99
-$f202_100 = Call 15(%dc_5_1, 0, 0, 0)
-$f202_101 = Call 35(53512)
-$f202_102 = Shl 1 %dc_5_1
-$f202_103 = BitXor $f202_102 -1
-$f202_104 = BitAnd $f202_101 $f202_103
-$f202_105 = Call 40(53512, $f202_104)
-%auth_retry_8_4 = 1
-%force_auth_9_5 = 1
-%tries_7_3 = Add %tries_7_3 1
+$f202_87 = CmpEq %t_19_16 1
+If $f202_87
+$f202_88 = Call 146()
+$f202_90 = CmpEq %dc_5_1 $f202_88
+$f202_89 = MaskNot $f202_90
+If $f202_89
+%t_18_15 = 1
+End
+End
+$f202_91 = CmpEq %t_18_15 1
+If $f202_91
+$f202_92 = CmpEq %auth_retry_9_5 0
+If $f202_92
+%t_17_14 = 1
+End
+End
+$f202_93 = CmpEq %t_17_14 1
+If $f202_93
+$f202_94 = Call 35(53512)
+$f202_95 = Shl 1 %dc_5_1
+$f202_96 = BitXor $f202_95 -1
+$f202_97 = BitAnd $f202_94 $f202_96
+$f202_98 = Call 40(53512, $f202_97)
+%auth_retry_9_5 = 1
+%force_auth_10_6 = 1
+%tries_8_4 = Add %tries_8_4 1
 Br 1
 End
-$f202_106 = CmpLt %r_10_6 0
-If $f202_106
-Return %r_10_6
+%t_20_17 = 0
+%t_21_18 = 0
+$f202_99 = CmpEq %r_11_7 -14
+If $f202_99
+$f202_100 = Call 146()
+$f202_102 = CmpEq %dc_5_1 $f202_100
+$f202_101 = MaskNot $f202_102
+If $f202_101
+%t_21_18 = 1
 End
-$f202_107 = Call 64(0)
-$f202_109 = CmpEq $f202_107 157948117
-$f202_108 = MaskNot $f202_109
-If $f202_108
+End
+$f202_103 = CmpEq %t_21_18 1
+If $f202_103
+$f202_104 = CmpEq %auth_retry_9_5 0
+If $f202_104
+%t_20_17 = 1
+End
+End
+$f202_105 = CmpEq %t_20_17 1
+If $f202_105
+$f202_106 = Call 15(%dc_5_1, 0, 0, 0)
+$f202_107 = Call 35(53512)
+$f202_108 = Shl 1 %dc_5_1
+$f202_109 = BitXor $f202_108 -1
+$f202_110 = BitAnd $f202_107 $f202_109
+$f202_111 = Call 40(53512, $f202_110)
+%auth_retry_9_5 = 1
+%force_auth_10_6 = 1
+%tries_8_4 = Add %tries_8_4 1
+Br 1
+End
+$f202_112 = CmpLt %r_11_7 0
+If $f202_112
+Return %r_11_7
+End
+$f202_113 = Call 64(0)
+$f202_115 = CmpEq $f202_113 157948117
+$f202_114 = MaskNot $f202_115
+If $f202_114
 Return -23
 End
-$f202_110 = Call 60(0, 2)
-$f202_111 = Call 63($f202_110)
-%sp_21_18 = $f202_111
-$f202_112 = Call 30(%sp_21_18)
-%n_22_19 = $f202_112
-$f202_113 = Call 35(51456)
-%ob_23_20 = $f202_113
-$f202_114 = CmpGt %n_22_19 %limit_3
-$f202_115 = Add %n_22_19 16
-$f202_116 = CmpGt $f202_115 3145728
-$f202_117 = MaskOr $f202_114 $f202_116
-If $f202_117
+$f202_116 = Call 60(0, 2)
+$f202_117 = Call 63($f202_116)
+%sp_22_19 = $f202_117
+$f202_118 = Call 30(%sp_22_19)
+%n_23_20 = $f202_118
+$f202_119 = Call 35(51456)
+%ob_24_21 = $f202_119
+$f202_120 = CmpGt %n_23_20 %limit_3
+$f202_121 = Add %n_23_20 16
+$f202_122 = CmpGt $f202_121 3145728
+$f202_123 = MaskOr $f202_120 $f202_122
+If $f202_123
 Return -7
 End
-$f202_118 = Call 40(%ob_23_20, %n_22_19)
-$f202_119 = Add %ob_23_20 8
-$f202_120 = Call 40($f202_119, 0)
-$f202_121 = Add %ob_23_20 16
-$f202_122 = Call 29(%sp_21_18)
-$f202_123 = Call 42($f202_121, $f202_122, %n_22_19)
-$f202_124 = Add 16 %n_22_19
-Return $f202_124
+$f202_124 = Call 40(%ob_24_21, %n_23_20)
+$f202_125 = Add %ob_24_21 8
+$f202_126 = Call 40($f202_125, 0)
+$f202_127 = Add %ob_24_21 16
+$f202_128 = Call 29(%sp_22_19)
+$f202_129 = Call 42($f202_127, $f202_128, %n_23_20)
+$f202_130 = Add 16 %n_23_20
+Return $f202_130
 End
 Br 0
 End

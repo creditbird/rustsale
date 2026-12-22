@@ -27,6 +27,7 @@ import tg_client::cl_session_open(4);
 import tg_client::cl_session_close(4);
 import tg_client::cl_save(4);
 import tg_client::cl_home(4);
+import tg_client::cl_dc(4);
 import tg_client::cl_key_set(4);
 import tg_client::cl_host_override(4);
 import tg_client::cl_connect(4);
@@ -99,6 +100,7 @@ ffi c_lseek "libc.so.6" "lseek" (i, i, i) -> i64;
 ffi c_write_f "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_rename "libc.so.6" "rename" (ro, ro) -> i32;
 ffi c_realpath "libc.so.6" "realpath" (nul, mut) -> i64;
+ffi c_readlink "libc.so.6" "readlink" (ro, mut, i) -> i64;
 ffi c_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi c_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
 
@@ -1250,7 +1252,7 @@ func op_sync_now(id_o, id_l) {
 }
 
 // Parses { attachmentId|attachment_id: <pos_int>, variant?: "full"|"thumb" }.
-// Returns (is_thumb << 48) | att_id, or -1 on invalid args.
+// Writes variant flag (0=full, 1=thumb) into OB_DL_THUMB; returns att_id in [1, 2^48-1] or -1 on invalid args.
 func arg_dl_media(ao, al) {
   if (ao == 0 || al < 2 || mem[ao] != 123) { return -1; }
   let e = ao + al;
@@ -1266,7 +1268,7 @@ func arg_dl_media(ao, al) {
     if (eq_cd(ko, kl, K_ATTID1.off, K_ATTID1.len) || eq_cd(ko, kl, K_ATTID2.off, K_ATTID2.len)) {
       if (seen_id != 0) { return -1; }
       att_id = js_int(vo, vl);
-      if (att_id < 1) { return -1; }
+      if (att_id < 1 || att_id >= 0x1000000000000) { return -1; }
       seen_id = 1;
     } else if (eq_cd(ko, kl, K_VARIANT.off, K_VARIANT.len)) {
       if (seen_var != 0) { return -1; }
@@ -1282,7 +1284,8 @@ func arg_dl_media(ao, al) {
     p = ld64le(out + 32);
   }
   if (js_ws(p, e) != e || seen_id == 0) { return -1; }
-  return (is_thumb << 48) | att_id;
+  st64le(OB_DL_THUMB, is_thumb);
+  return att_id;
 }
 
 func reply_dl_rpc_generic(id_o, id_l, msglen) {
@@ -1303,10 +1306,9 @@ func reply_dl_rpc_generic(id_o, id_l, msglen) {
 func op_download_media(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let parsed = arg_dl_media(ao, al);
-  if (parsed < 0) { return reply_bad_args(id_o, id_l, op_o, op_l); }
-  let att_id = parsed & 0xFFFFFFFFFFFF;
-  let is_thumb = (parsed >> 48) & 1;
+  let att_id = arg_dl_media(ao, al);
+  if (att_id < 1) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  let is_thumb = ld64le(OB_DL_THUMB) & 1;
   if (ld64le(SUP_PH) == 0) { sup_boot(now_ms()); }
   if (ld64le(SUP_PH) != 1) { return reply_domain(id_o, id_l, T_NOT_CONN.off, T_NOT_CONN.len); }
   let plen = sup_download_media(att_id, is_thumb);

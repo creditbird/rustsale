@@ -784,21 +784,64 @@ func sup_ext_for_mime(mo, ml, dst) {
   return ap_cd(dst, S_EXT_BIN.off, S_EXT_BIN.len);
 }
 
-func sup_file_size(po, pl) {
-  if (po <= 0 || pl <= 0) { return -1; }
+func sup_is_symlink(po, pl) {
+  if (po <= 0 || pl <= 0 || pl > 3800) { return 0; }
   mem[po + pl] = 0;
-  let fd = i32s(c_open(@mem(po, pl + 1), 0xA0000, 0));   // O_RDONLY|O_CLOEXEC|O_NOFOLLOW
-  if (fd < 0) { return -1; }
+  zaux(0, 64);
+  let r = c_readlink(@mem(po, pl + 1), @aux(0, 64), 64);
+  zaux(0, 64);
+  return r >= 0 ? 1 : 0;
+}
+
+// Verifies a cached file path is <= 3800 B, not a symlink, regular file, and strictly inside attachments-spool.
+// Returns file size (>= 0) on safe hit, -1 when absent (cache miss), or -2 when unsafe (symlink / outside spool / non-regular / too long).
+func sup_safe_cached_file(po, pl) {
+  if (po <= 0 || pl <= 1 || pl > 3800) { return -2; }
+  if (sup_is_symlink(po, pl) == 1) { return -2; }
+  mem[po + pl] = 0;
+  let fd = i32s(c_open(@mem(po, pl + 1), 0xA0800, 0));   // O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK
+  if (fd < 0) {
+    if (tgw_db_bridge::fs_exists(po, pl) == 1) { return -2; }
+    return -1;
+  }
   zaux(0, 160);
   let rc = i32s(c_fstat(fd, @aux(0, 160)));
-  let sz = -1;
+  let mode = 0; let sz = -1;
   if (rc == 0) {
     aux2mem(L_WC + 40960, 0, 160);
+    mode = ld32le(L_WC + 40960 + 24);
     sz = ld64le(L_WC + 40960 + 48);
   }
   zaux(0, 160);
   c_close(fd);
+  if (rc != 0 || (mode & 0xF000) != 0x8000) { return -2; }
+  if (sup_spool_check(po, pl, L_WC + 36864) < 0) { return -2; }
   return sz;
+}
+
+// Creates temp file safely with O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW (0xA00C1, mode 0600).
+// Rejects symlinks/non-regular files without following or unlinking them; recovers only stale regular .tmp files.
+func sup_open_tmp_safe(po, pl) {
+  if (po <= 0 || pl <= 1 || pl > 3800) { return -1; }
+  if (sup_is_symlink(po, pl) == 1) { return -1; }
+  mem[po + pl] = 0;
+  let fd = i32s(c_open(@mem(po, pl + 1), 0xA00C1, 0x180));
+  if (fd >= 0) { return fd; }
+  if (sup_is_symlink(po, pl) == 1) { return -1; }
+  let rfd = i32s(c_open(@mem(po, pl + 1), 0xA0800, 0));
+  if (rfd < 0) { return -1; }
+  zaux(0, 160);
+  let rc = i32s(c_fstat(rfd, @aux(0, 160)));
+  let mode = 0;
+  if (rc == 0) {
+    aux2mem(L_WC + 40960, 0, 160);
+    mode = ld32le(L_WC + 40960 + 24);
+  }
+  zaux(0, 160);
+  c_close(rfd);
+  if (rc != 0 || (mode & 0xF000) != 0x8000) { return -1; }
+  if (tgw_db_bridge::fs_unlink(po, pl) != 0) { return -1; }
+  return i32s(c_open(@mem(po, pl + 1), 0xA00C1, 0x180));
 }
 
 func sup_set_dl_meta(sz, mime_sp, fn_sp) {
@@ -889,36 +932,38 @@ func sup_download_media(att_id, is_thumb) {
   let mdl = ld64le(ST_MDLEN);
   if (mdl <= 0 || mdl > 3600) { return -1014; }
 
-  // Cache hit check
+  // Cache hit check (rejects symlinks, non-regular files, >3800 B paths, and anything outside attachments-spool)
   if (is_thumb == 0) {
     let cur_p = ld64le(OB_APATH);
-    if (cur_p != 0 && sp_len(cur_p) > 0 && tgw_db_bridge::fs_exists(sp_off(cur_p), sp_len(cur_p)) == 1) {
+    if (cur_p != 0 && sp_len(cur_p) > 0) {
       let cl = sp_len(cur_p);
-      cpy(L_TMP1, sp_off(cur_p), cl);
-      mem[L_TMP1 + cl] = 0;
-      let sz = sup_file_size(L_TMP1, cl);
-      if (sz < 0) { sz = ld64le(OB_ASIZE); }
-      let mi = ld64le(OB_AMIME);
-      let fn = ld64le(OB_AFNAME);
-      if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(L_TMP1, cl); }
-      sup_set_dl_meta(sz, mi, fn);
-      return cl;
+      let st = sup_safe_cached_file(sp_off(cur_p), cl);
+      if (st == -2) { return -1015; }
+      if (st >= 0) {
+        let mi = ld64le(OB_AMIME);
+        let fn = ld64le(OB_AFNAME);
+        if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(L_TMP1, cl); }
+        sup_set_dl_meta(st, mi, fn);
+        return cl;
+      }
     }
   } else {
     let jl = sup_build_thumb_path(att_id, 0);
-    if (tgw_db_bridge::fs_exists(L_TMP1, jl) == 1) {
-      let sz = sup_file_size(L_TMP1, jl);
+    let jst = sup_safe_cached_file(L_TMP1, jl);
+    if (jst == -2) { return -1015; }
+    if (jst >= 0) {
       let bn = sup_basename_off(L_TMP1, jl);
       ap_cd(L_WC + 12288, MT_IMG.off, MT_IMG.len);
-      sup_set_dl_meta(sz, sp_mk(L_WC + 12288, MT_IMG.len), bn);
+      sup_set_dl_meta(jst, sp_mk(L_WC + 12288, MT_IMG.len), bn);
       return jl;
     }
     let wl = sup_build_thumb_path(att_id, 1);
-    if (tgw_db_bridge::fs_exists(L_TMP1, wl) == 1) {
-      let sz = sup_file_size(L_TMP1, wl);
+    let wst = sup_safe_cached_file(L_TMP1, wl);
+    if (wst == -2) { return -1015; }
+    if (wst >= 0) {
       let bn = sup_basename_off(L_TMP1, wl);
       ap_cd(L_WC + 12288, S_M_WEBP.off, S_M_WEBP.len);
-      sup_set_dl_meta(sz, sp_mk(L_WC + 12288, S_M_WEBP.len), bn);
+      sup_set_dl_meta(wst, sp_mk(L_WC + 12288, S_M_WEBP.len), bn);
       return wl;
     }
   }
@@ -971,7 +1016,8 @@ func sup_download_media(att_id, is_thumb) {
     }
 
     st64le(OB_DL_DC, mem[loc_buf + 1]);
-    let fd = i32s(c_open(@mem(L_TMP2, tmp_len + 1), 0x80241, 0x180));   // O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600
+    if (is_thumb == 0 && sup_is_symlink(L_TMP1, dst_len) == 1) { ap_go_home(0, 0, 0, 0); return -1015; }
+    let fd = sup_open_tmp_safe(L_TMP2, tmp_len);
     if (fd < 0) { ap_go_home(0, 0, 0, 0); return -1015; }
     offset = 0;
     err = 0;
@@ -979,6 +1025,8 @@ func sup_download_media(att_id, is_thumb) {
     is_webp = 0;
     while (offset < SUP_MAX_SZ) {
       let cr = ap_file_chunk(loc_buf, loc_len, offset, SUP_CHUNK);
+      let cur_dc = cl_dc(0, 0, 0, 0);
+      if (cur_dc >= 1 && cur_dc <= 5) { st64le(OB_DL_DC, cur_dc); }
       if (cr < 0) { err = cr; break; }
       let ob = ap_ob(0, 0, 0, 0);
       let n = ld64le(ob);
@@ -1003,6 +1051,8 @@ func sup_download_media(att_id, is_thumb) {
     if (err == 0 && hit_eof == 0) {
       // Reached exact 100 MiB boundary without short chunk: probe 4 KiB more to fail closed if oversized.
       let cr2 = ap_file_chunk(loc_buf, loc_len, offset, 4096);
+      let cur_dc2 = cl_dc(0, 0, 0, 0);
+      if (cur_dc2 >= 1 && cur_dc2 <= 5) { st64le(OB_DL_DC, cur_dc2); }
       if (cr2 < 0) { err = cr2; }
       else if (ld64le(ap_ob(0, 0, 0, 0)) > 0) { err = -1004; }
     }
@@ -1036,6 +1086,10 @@ func sup_download_media(att_id, is_thumb) {
   }
   if (is_thumb) {
     dst_len = sup_build_thumb_path(att_id, is_webp);
+  }
+  if (sup_is_symlink(L_TMP1, dst_len) == 1) {
+    tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+    return -1015;
   }
   if (i32s(c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1))) != 0) {
     tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);

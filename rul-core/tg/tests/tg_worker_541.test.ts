@@ -314,6 +314,7 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
         await w.until(async () => ((await w.rpc("telegram.status")).ok?.connected ? true : undefined), 10000);
 
         const db = new Database(dbPath);
+        db.exec("PRAGMA busy_timeout = 5000;");
         try {
           const atts = db.query("SELECT id, attachment_type, mime_type, file_name, local_path, metadata_json FROM message_attachments ORDER BY id ASC").all() as any[];
           expect(atts.length).toBe(4);
@@ -507,6 +508,7 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
         await w.until(async () => ((await w.rpc("telegram.status")).ok?.connected ? true : undefined), 10000);
 
         const db = new Database(dbPath);
+        db.exec("PRAGMA busy_timeout = 5000;");
         try {
           const attDc4 = db.query("SELECT a.id FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE m.provider_message_id = '198996'").get() as any;
           const attDc1 = db.query("SELECT a.id FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE m.provider_message_id = '3568666'").get() as any;
@@ -615,6 +617,7 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
         await w.until(async () => ((await w.rpc("telegram.status")).ok?.connected ? true : undefined), 10000);
 
         const db = new Database(dbPath);
+        db.exec("PRAGMA busy_timeout = 5000;");
         try {
           // Snapshot session file right after initial connect+sync (after sup_trim_mem() has run!)
           const sessPath = path.join(dir, "telegram-sessions", okEv.data.sessionFile);
@@ -679,4 +682,148 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
     expect(raises.length).toBe(4);
     expect(restores.length).toBe(4);
   });
+
+  test("Security QA regression: B1 symlink .tmp & symlink/outside cache hit rejected, B2 att_id >= 2^48 rejected (-100), N2 FILE_MIGRATE_4 OB_DL_DC, N3 >4096 path, N4 truncated file_reference", async () => {
+    const dir = fs.mkdtempSync(path.join(TMP, "sec-b1b2-"));
+    const outsideDir = fs.mkdtempSync(path.join(TMP, "sec-outside-"));
+    const dbPath = createLegacyDb(dir);
+    const tok = crypto.randomBytes(32);
+    const selfUid = 777549n;
+    const peerUid = 888549n;
+    const thumbPayload = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(512)]);
+    const fullPayload = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(1024)]);
+    let qrExports = 0;
+    let migOnce = true;
+
+    const photo = tlPhoto(771122n, 334455n, 2, "sec-fref-1", 800, 600, fullPayload.length, true);
+    const m1 = tlMessage({ id: 901, peer: peerUser(peerUid), from: peerUser(peerUid), text: "Sec photo", media: tlMediaPhoto(photo) });
+
+    const handler: Handler = (r) => {
+      const q = query(r);
+      const id = q.readUInt32LE(0);
+      if (id === ID.exportLoginToken) {
+        qrExports++;
+        if (qrExports === 1) return [rpcResult(r.mid, loginToken(Math.floor(Date.now() / 1000) + 30, tok)), loginUpdate()];
+        return [rpcResult(r.mid, Buffer.concat([le32(ID.loginTokenSuccess), authorization(selfUid)]))];
+      }
+      if (id === M.getDialogs) {
+        return [rpcResult(r.mid, tlDialogs([tlDialog(peerUser(peerUid), 901)], [m1], [], [tlUser(peerUid, 555n, "SecPeer")]))];
+      }
+      if (id === M.getState) return [rpcResult(r.mid, tlState(1, 1))];
+      if (id === M.getDifference) return [rpcResult(r.mid, tlDiffEmpty(1))];
+      if (id === M.exportAuth) {
+        const dcId = q.readUInt32LE(4);
+        return [rpcResult(r.mid, tlExportedAuth(selfUid, Buffer.from(`exp-dc-${dcId}`)))];
+      }
+      if (id === M.importAuth) return [rpcResult(r.mid, authorization(selfUid))];
+      if (id === M.getFile) {
+        const gf = parseGetFile(q);
+        // N2: locator starts at DC2 (home), server replies 303 FILE_MIGRATE_4, then DC4 returns persistent 401 AUTH_KEY_UNREGISTERED
+        if (gf.id === 999888n) {
+          if (migOnce) { migOnce = false; return [rpcError(r.mid, 303, "FILE_MIGRATE_4")]; }
+          return [rpcError(r.mid, 401, "AUTH_KEY_UNREGISTERED")];
+        }
+        const src = gf.thumbSize === "m" ? thumbPayload : fullPayload;
+        return [rpcResult(r.mid, tlUploadFile(src.subarray(gf.offset, gf.offset + gf.limit)))];
+      }
+      return [rpcResult(r.mid, BOOL_TRUE)];
+    };
+
+    await withDc(handler, async (port, key, salt) => {
+      const w = new Worker(dir, edgeEnv(port, key, salt));
+      try {
+        await w.rpc("conversationNetwork.startTelegramQr", { attemptId: "sec541" });
+        const okEv = (await w.event("telegram-login-success")).ev;
+        const accId: number = okEv.data.accountId;
+        await w.until(async () => ((await w.rpc("telegram.status")).ok?.connected ? true : undefined), 10000);
+
+        const db = new Database(dbPath);
+        db.exec("PRAGMA busy_timeout = 5000;");
+        try {
+          const att = db.query("SELECT id FROM message_attachments ORDER BY id ASC LIMIT 1").get() as any;
+          const attId: number = att.id;
+          const spoolDir = path.join(dir, "attachments-spool");
+
+          // B2: attachmentId >= 2^48 (e.g. (1<<48)+attId = 281474976710657) MUST be rejected with -100, never coerced to variant="thumb"
+          const b2a = await w.rpc("telegram.downloadMedia", { attachmentId: 281474976710656 + attId });
+          expect(b2a.err?.code).toBe(-100);
+          const b2b = await w.rpc("telegram.downloadMedia", { attachmentId: 281474976710656 });
+          expect(b2b.err?.code).toBe(-100);
+
+          // B1a: pre-planted symlink at tg_thumb_<id>.tmp -> outside victim file MUST be rejected and victim untouched
+          const victimTmp = path.join(outsideDir, "victim-tmp.txt");
+          fs.writeFileSync(victimTmp, "DO_NOT_OVERWRITE_TMP");
+          const tmpLink = path.join(spoolDir, `tg_thumb_${attId}.tmp`);
+          fs.symlinkSync(victimTmp, tmpLink);
+          const rSymTmp = await w.rpc("telegram.downloadMedia", { attachmentId: attId, variant: "thumb" });
+          expect(rSymTmp.err).toBeDefined();
+          expect(fs.readFileSync(victimTmp, "utf8")).toBe("DO_NOT_OVERWRITE_TMP");
+          fs.unlinkSync(tmpLink);
+
+          // B1b: pre-planted symlink at tg_thumb_<id>.jpg (cache hit path) MUST be rejected and victim untouched
+          const victimCache = path.join(outsideDir, "victim-cache.txt");
+          fs.writeFileSync(victimCache, "DO_NOT_LEAK_OUTSIDE");
+          const jpgLink = path.join(spoolDir, `tg_thumb_${attId}.jpg`);
+          fs.symlinkSync(victimCache, jpgLink);
+          const rSymCache = await w.rpc("telegram.downloadMedia", { attachmentId: attId, variant: "thumb" });
+          expect(rSymCache.err).toBeDefined();
+          expect(fs.readFileSync(victimCache, "utf8")).toBe("DO_NOT_LEAK_OUTSIDE");
+          fs.unlinkSync(jpgLink);
+
+          // B1c: stale REGULAR .tmp file (non-symlink) recovers cleanly and downloads thumb with mode 0600
+          fs.writeFileSync(tmpLink, "stale-regular-tmp");
+          const rStaleOk = await w.rpc("telegram.downloadMedia", { attachmentId: attId, variant: "thumb" });
+          expect(rStaleOk.err, JSON.stringify(rStaleOk)).toBeUndefined();
+          expect(fs.readFileSync(rStaleOk.ok.localPath).equals(thumbPayload)).toBe(true);
+          expect(fs.statSync(rStaleOk.ok.localPath).mode & 0o777).toBe(0o600);
+
+          // B1d + N3: full download cache hit rejects symlink, outside-spool path, and >4096-byte local_path
+          const victimFull = path.join(outsideDir, "victim-full.txt");
+          fs.writeFileSync(victimFull, "OUTSIDE_SECRET");
+          const fullLink = path.join(spoolDir, `tg_att_${attId}.jpg`);
+          fs.symlinkSync(victimFull, fullLink);
+          db.query("UPDATE message_attachments SET local_path = ? WHERE id = ?").run(fullLink, attId);
+          const rFullSym = await w.rpc("telegram.downloadMedia", { attachmentId: attId });
+          expect(rFullSym.err).toBeDefined();
+          fs.unlinkSync(fullLink);
+
+          db.query("UPDATE message_attachments SET local_path = ? WHERE id = ?").run(victimFull, attId);
+          const rFullOut = await w.rpc("telegram.downloadMedia", { attachmentId: attId });
+          expect(rFullOut.err).toBeDefined();
+
+          db.query("UPDATE message_attachments SET local_path = ? WHERE id = ?").run("/" + "a".repeat(4200), attId);
+          const rFullLong = await w.rpc("telegram.downloadMedia", { attachmentId: attId });
+          expect(rFullLong.err).toBeDefined();
+          db.query("UPDATE message_attachments SET local_path = NULL WHERE id = ?").run(attId);
+
+          // N2: 303 FILE_MIGRATE_4 from DC2 (home) -> DC4 persistent 401 MUST update OB_DL_DC=4 so home session stays connected!
+          const conv = db.query("SELECT id FROM channel_conversations WHERE channel_account_id = ? LIMIT 1").get(accId) as any;
+          const nowIso = new Date().toISOString();
+          const mMig = db.query("INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, raw_payload_json, provider_message_id, ingested_at, status) VALUES (?, 'inbound', 'image', 'mig', '{}', '{}', '902', ?, 'received')").run(conv.id, nowIso);
+          const locMig = Buffer.alloc(24 + 4);
+          locMig[0] = 1; locMig[1] = 2; locMig[2] = 1; locMig[3] = "x".charCodeAt(0); locMig[7] = 4;
+          locMig.writeBigInt64LE(999888n, 8); locMig.writeBigInt64LE(12345n, 16); Buffer.from("fref").copy(locMig, 24);
+          const aMig = db.query("INSERT INTO message_attachments (message_id, attachment_type, mime_type, size_bytes, metadata_json, created_at) VALUES (?, 'image', 'image/jpeg', 100, ?, ?)").run(mMig.lastInsertRowid, JSON.stringify({ tg_locator: locMig.toString("hex") }), nowIso);
+          const rMig = await w.rpc("telegram.downloadMedia", { attachmentId: Number(aMig.lastInsertRowid) });
+          expect(rMig.err).toContain("xác thực");
+          const acctRow = db.query("SELECT connection_status FROM channel_accounts WHERE id = ?").get(accId) as any;
+          expect(acctRow.connection_status).toBe("connected");
+          expect((await w.rpc("telegram.status")).ok.connected).toBe(true);
+
+          // N4: truncated tg_locator where file_reference length byte (50) > loc_len - 24 (0) -> rejected cleanly with TG_ERR_ARG
+          const mBadLoc = db.query("INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, raw_payload_json, provider_message_id, ingested_at, status) VALUES (?, 'inbound', 'image', 'badloc', '{}', '{}', '903', ?, 'received')").run(conv.id, nowIso);
+          const locBad = Buffer.alloc(24);
+          locBad[0] = 1; locBad[1] = 2; locBad[2] = 1; locBad[3] = "x".charCodeAt(0); locBad[7] = 50; // claims 50 bytes, buffer is only 24 bytes!
+          locBad.writeBigInt64LE(111111n, 8); locBad.writeBigInt64LE(222222n, 16);
+          const aBad = db.query("INSERT INTO message_attachments (message_id, attachment_type, mime_type, size_bytes, metadata_json, created_at) VALUES (?, 'image', 'image/jpeg', 100, ?, ?)").run(mBadLoc.lastInsertRowid, JSON.stringify({ tg_locator: locBad.toString("hex") }), nowIso);
+          const rBad = await w.rpc("telegram.downloadMedia", { attachmentId: Number(aBad.lastInsertRowid) });
+          expect(rBad.err).toBeDefined();
+          expect((await w.rpc("telegram.status")).ok.connected).toBe(true);
+        } finally { db.close(); }
+      } finally {
+        await w.stop();
+        fs.rmSync(outsideDir, { recursive: true, force: true });
+      }
+    });
+  }, 60000);
 });

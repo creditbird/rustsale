@@ -124,3 +124,4 @@ const OB_DL_SZ    = 0x0010C0B8;  // output: downloaded/cached file sizeBytes
 const OB_DL_MIME  = 0x0010C0C0;  // output: mem span of resolved mimeType
 const OB_DL_FNAME = 0x0010C0C8;  // output: mem span of resolved fileName
 const OB_DL_DC    = 0x0010C0D0;  // target DC attempted by downloadMedia (for foreign-DC 401 distinction)
+const OB_DL_THUMB = 0x0010C0D8;  // parsed variant flag (0=full, 1=thumb) from arg_dl_media
