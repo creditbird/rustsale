@@ -1,13 +1,13 @@
-# `rsale-cli` — CLI-First Pure-Rul Tool (`RS #457` Wave 2)
+# `rsale-cli` — CLI-First Pure-Rul Tool (`RS #457` / `RS #570` Wave 2)
 
-`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `35/64` regions). It covers all **22 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
+`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `35/64` regions). It covers all **23 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
 
 - **Binary & aliases:**
   - Canonical binary: `/opt/rsale/rsale-cli` -> `/usr/bin/rsale-cli`
   - **Headless container & build dir:** `/usr/bin/rsale` links directly to `rsale-cli`
   - **Desktop Linux packages:** `/usr/bin/rsale` launches the **GUI** (`/usr/bin/rustsale-v4`), so desktop users invoke `rsale-cli` for the CLI
   - **Legacy compat symlinks:** `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rsale/rustsale-cli` all resolve to `rsale-cli`
-- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (`1,055 B`, ~290 tokens). Top-level `rsale-cli --help` is `1,185 B` (~330 tokens).
+- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (`1,348 B`, ~335 tokens). Top-level `rsale-cli --help` is `1,255 B` (~345 tokens).
 
 ---
 
@@ -50,24 +50,26 @@ Default output is single-line JSON. Exit codes: `0` success, `1` API/runtime err
 
 Explicit CLI flags always override environment variables:
 
-| Env Var | Used By | Fallback Flag |
+| Env Var | Used By | Fallback / Security Rule |
 |---|---|---|
 | `RSALE_SMTP_PASSWORD` | `rsale-cli smtp create` | `--password <p>` |
 | `RSALE_FB_TOKEN` | `rsale-cli facebook pages` | `--token <fb-token>` |
+| `RSALE_TG_PASSWORD` | `rsale-cli auth telegram-password` | Reads 1 line from `stdin` if unset; `--password` on argv is **strictly forbidden** (exit `2`), never echoed/logged, and RAM buffers are zero-filled right after RPC |
 
 ---
 
-## 3. Command Groups (22 Groups)
+## 3. Command Groups (23 Groups)
 
 Run `rsale-cli <group> --help` for concise per-group flags.
 
 | Group | Subcommands & Key Flags |
 |---|---|
-| `serve` | `exec`s `rsale-daemon` (`$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rsale/rsale-daemon`). Forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects `'` in values (exit 2). |
+| `serve` | `exec`s `rsale-daemon` (`$RSALE_DAEMON_BIN` -> `$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rsale/rsale-daemon`). Forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects `'` in values (exit 2). |
 | `status` | Checks `GET /healthz` and `daemon.status`. Exits `1` if either fails. |
 | `token` | `create --name <client> --scopes <csv> [--data-dir <dir>]` (scopes: `inbox,timeline,read,crm_write,send`; prints `rs_<64 hex>` once, writes SHA-256 atomically `0600` to `local-api-clients.json`), `list [--data-dir <dir>]` (never prints token/hash), `revoke --name <client> [--purge] [--data-dir <dir>]`. |
-| `auth` | `status`, `zalo-qr [--wait-sec <N>] [--ascii]`, `whatsapp-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]`, `disconnect-zalo --imei <i>`, `disconnect-whatsapp --account-id <A>`. |
-| `inbox` | `list [--limit <N>]`, `unread [--limit <N>]` (1..200). |
+| `auth` | `status`, `zalo-qr [--wait-sec <N>] [--ascii]`, `whatsapp-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]`, `telegram-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]` (ephemeral `--login-only`, auto-generates safe `cli-<16hex>` `attemptId` when omitted), `telegram-phone --phone <+...> [--attempt-id <id>]`, `telegram-code --attempt-id <id> --code <otp>`, `telegram-password --attempt-id <id>` (reads `RSALE_TG_PASSWORD` or `stdin`; rejects `--password` argv with exit `2`, zero-fills RAM), `disconnect-zalo --imei <i>`, `disconnect-whatsapp --account-id <A>`, `disconnect-telegram --account-id <A>`, `telegram-accounts`, `telegram-sync`, `telegram-status`. |
+| `accounts` | `list [--channel <zalo\|whatsapp\|telegram\|email\|messenger>] [--status active\|paused\|disconnected]`, `pause --id <N>`, `resume --id <N>`, `set-default --id <N>`, `set-label --id <N> --label <str> [--color <tok>]`, `set-proxy --id <N> --proxy <url\|none>` (`none` sends `"proxyUrl": null`), `health [--id <N>]`. |
+| `inbox` | `list [--limit <N>] [--channel <ch>] [--account-id <N>]`, `unread [--limit <N>] [--channel <ch>] [--account-id <N>]` (`--account-id` must be integer `>= 1`). |
 | `chat` | `timeline --id N [--limit N] [--before c]`, `read --id N`, `unread --id N` (`conversations.markUnread`, requires `crm_write`), `send --id N --text s [--reply-to M] [--channel-account-id A]`, `send-image\|send-file --id N --path p [--path p2] [--caption s]` (images via `daemon.sendImage`), `download-attachment --id <attachment-id>`, `react --message-id M --conversation-id C [--reaction heart] [--active true\|false] [--channel c]`, `pin\|unpin --conversation-id C --message-id M`, `recall --message-id M`, `forward --op-id K --message-id M --to C[,C2]`, `delete --id N`, `mute --id N [--muted true\|false] [--until t]`, `search [--search q] [--limit N] [--cursor c]` (contact search via `leads.page`), `start --name n --phone P [--text s] [--channel-account-id A] [--channel c]`, `group-members --id N`, `group-scan --id N [--channel c]`, `zalo-add-friend --uid U [--message s] [--conversation-id C]`. |
 | `leads` | `list [--search q] [--status s] [--owner o] [--limit N] [--cursor c]`, `get --id N`, `create --name str [...]`, `update --id N [...]`, `delete --id N`, `import --file <f.csv\|f.xlsx> [--no-header] [--conflict skip\|overwrite] [--status s] [--name-col N] [--company-col N] [--phone-col N] [--email-col N] [--value-col N] [--address-col N] [--about-col N]`, `export [--search q] [--limit N (200)] [--cursor c] [--fields f1,f2]` (writes CSV to stdout). |
 | `categories` | `list`, `leads --id N`, `create --name str [--color c]`, `delete --id N`, `assign --category-id C --lead-id L`, `unassign --category-id C --lead-id L`. |
@@ -106,5 +108,5 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 | `qr_ascii.rul` | Pure-Rul ISO-18004 QR encoder (byte mode, level L, v1–v10, `<= 271 B`) + UTF-8 half-block ASCII renderer |
 | `cli_token.rul` | Atomic `local-api-clients.json` (`0600`) create/list/revoke |
 | `cli_commands.rul` | Table-driven RPC dispatcher across business groups + `RSALE_SMTP_PASSWORD`/`RSALE_FB_TOKEN` fallback |
-| `cli_help.rul` | Tiered zero-token-bloat help (`0..21`, top-level `1,185 B`) |
-| `cli_main.rul` | Entry point: group routing, `serve`, `status`, `auth` QR event polling |
+| `cli_help.rul` | Tiered zero-token-bloat help (`0..22`, top-level `1,255 B`) |
+| `cli_main.rul` | Entry point: group routing, `serve`, `status`, `auth` QR polling + `telegram-phone` / secure `telegram-password` |
