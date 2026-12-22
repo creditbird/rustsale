@@ -64,6 +64,23 @@ const SUP_FNLEN  = 0x0010B050;   // active session filename length
 const SUP_RESYNC = 0x0010B058;   // 1 = resync dialogs on next tick
 const SUP_FN     = 0x0010B100;   // active session filename (<= 256 B)
 
+// ---- RS #569 multi-account CLI/runtime & diagnostic log state (outside L_ST/L_SUP zeroed prefixes) ----
+const ST_PIN_ACC    = 0x0010B400; // >0 when --account-id <N> is passed
+const ST_LOGIN_ONLY = 0x0010B408; // 1 when --login-only is passed
+const ST_EXIT_NOW   = 0x0010B410; // 1 when --login-only completed login and should exit 0
+const ST_CLI_ATTLEN = 0x0010B418; // length of --attempt-id (0 if absent)
+const ST_PID        = 0x0010B420; // getpid() for outbox jitter
+const ST_DDLEN      = 0x0010B428; // length of L_DATA_DIR
+const DL_INIT       = 0x0010B430; // 0 uninit, 1 ready, 2 disabled
+const DL_FD         = 0x0010B438; // active diagnostic log fd
+const DL_MAX        = 0x0010B440; // max log file bytes
+const DL_SIZE       = 0x0010B448; // current log file bytes
+const DL_PL         = 0x0010B450; // length of active log path
+const L_CLI_ATT     = 0x0010B480; // 128 B: --attempt-id value
+const L_DLP         = 0x0010B500; // 1024 B: active log path
+const L_DLP1        = 0x0010B900; // 1024 B: rotated .1 log path
+const L_DLG         = 0x0010BD00; // 768 B: diagnostic log line builder
+
 // ---- inbound record slots (L_IN_REC) ----
 const IN_ACC     = 0x00140800;   // channel_account_id
 const IN_DID     = 0x00140808;   // signed dialog_id

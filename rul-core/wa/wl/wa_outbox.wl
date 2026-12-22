@@ -2602,12 +2602,22 @@ func ob_conn_lost(hard) {
 }
 
 
+// RS #569: per-account poll jitter 100..300 ms to avoid SQLite WAL write contention across parallel workers.
+func ob_jitter_ms() {
+  let a = ld64le(ST_PIN_ACC);
+  if (a <= 0) { a = ld64le(SUP_ACC); }
+  if (a <= 0) { return 200; }
+  return 100 + (((a * 73 + ld64le(ST_PID)) & 0x7FFFFFFF) % 201);
+}
+
 // ======================= campaigns (B4) =======================
 // Idle step of the outbox: lets the campaign engine queue the next recipient (pacing: random delay between messages, pause after a burst).
 func camp_tick(now) {
   if (now < ld64le(CP_NEXT)) { return 0; }
   let acc = ld64le(SUP_ACC);
   if (acc <= 0) { return 0; }
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0 && acc != pin) { return 0; }
   let r = wa_db_bridge::db_camp_step(acc);
   wa_db_bridge::db_close();
   if (r == 0 || r == 3 || r < 0) { st64le(CP_NEXT, now + 1000); return 0; }
@@ -2654,9 +2664,11 @@ func ob_tick(now) {
   let st = ld64le(OB_ST);
   if (st == 0) {
     if (now < ld64le(OB_NC)) { return 0; }
-    st64le(OB_NC, now + 200);
+    st64le(OB_NC, now + ob_jitter_ms());
     let acc = ld64le(SUP_ACC);
     if (acc <= 0) { return 0; }
+    let pin = ld64le(ST_PIN_ACC);
+    if (pin > 0 && acc != pin) { return 0; }
     if (rx_start(now) != 0) { return 0; }
     let r = wa_db_bridge::db_ob_peek(acc);
     if (r <= 0) { wa_db_bridge::db_close(); camp_tick(now); if (gs_tick(now) != 0) { return 0; } if (ax_tick(now) != 0) { return 0; } return av_tick(now); }

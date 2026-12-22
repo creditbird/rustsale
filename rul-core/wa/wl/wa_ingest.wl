@@ -25,7 +25,7 @@ data QI_REV str "UPDATE wa_in SET mid = (SELECT m.id FROM messages m JOIN channe
 data QI_REACT str "UPDATE wa_in SET ext = COALESCE((SELECT NULLIF(ca.self_external_id, '') FROM channel_accounts ca WHERE ca.id = wa_in.acct), 'self') WHERE kind = 2 AND (fl & 1) = 1; UPDATE wa_in SET mid = (SELECT m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = wa_in.acct AND c.external_thread_id = wa_in.chat AND m.provider_message_id = wa_in.tgt LIMIT 1) WHERE kind = 2 AND tgt IS NOT NULL; UPDATE wa_in SET cid = (SELECT conversation_id FROM messages WHERE id = wa_in.mid) WHERE kind = 2 AND mid IS NOT NULL; DELETE FROM message_reactions WHERE message_id = (SELECT mid FROM wa_in WHERE kind = 2) AND actor_external_id = (SELECT ext FROM wa_in WHERE kind = 2); INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) SELECT mid, ext, emoji, 1, iso, NULL FROM wa_in WHERE kind = 2 AND mid IS NOT NULL AND emoji IS NOT NULL AND emoji <> '' ON CONFLICT(message_id, actor_external_id, reaction) DO UPDATE SET count = 1, reacted_at = excluded.reacted_at, removed_at = NULL; INSERT OR IGNORE INTO pending_message_reactions (channel_account_id, external_thread_id, conversation_kind, provider_message_id, actor_external_id, reaction, removed, occurred_at, created_at, updated_at) SELECT acct, chat, CASE grp WHEN 1 THEN 'group' WHEN 2 THEN 'newsletter' ELSE 'direct' END, tgt, ext, COALESCE(emoji, ''), CASE WHEN emoji IS NULL OR emoji = '' THEN 1 ELSE 0 END, iso, nowiso, nowiso FROM wa_in WHERE kind = 2 AND mid IS NULL AND tgt IS NOT NULL;";
 
 // E: conversation_deltas row + payload (ConversationMessageDeltaEvent, camelCase).
-data QI_DELTA str "UPDATE wa_in SET lead_id = COALESCE(lead_id, (SELECT ci.lead_id FROM channel_identities ci JOIN conversation_participants cp ON cp.identity_id = ci.id WHERE cp.conversation_id = wa_in.cid AND ci.lead_id IS NOT NULL LIMIT 1)) WHERE kind IN (0, 1, 3); INSERT INTO conversation_deltas (conversation_id, lead_id, channel, message_id, event_type, payload_json, created_at_ms) SELECT cid, lead_id, 'whatsapp', mid, 'message', '{}', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM wa_in WHERE kind IN (0, 1, 3) AND mid IS NOT NULL AND cid IS NOT NULL ON CONFLICT(message_id, event_type) DO UPDATE SET created_at_ms = excluded.created_at_ms; UPDATE wa_in SET seq = (SELECT d.sequence FROM conversation_deltas d WHERE d.message_id = wa_in.mid AND d.event_type = 'message') WHERE kind IN (0, 1, 3) AND mid IS NOT NULL; UPDATE conversation_deltas SET payload_json = (SELECT json_object('sequence', w.seq, 'conversationId', w.cid, 'leadId', w.lead_id, 'channel', 'whatsapp', 'message', json_object('id', m.id, 'providerMessageId', m.provider_message_id, 'conversationId', m.conversation_id, 'channelAccountId', c.channel_account_id, 'channel', 'whatsapp', 'accountDisplayName', ca.display_name, 'senderIdentityId', m.sender_identity_id, 'senderExternalId', ci.external_id, 'senderDisplayName', ci.display_name, 'senderAvatarUrl', NULLIF(TRIM(ci.avatar_url), ''), 'direction', m.direction, 'contentType', m.content_type, 'textContent', m.text_content, 'content', json('{}'), 'occurredAt', COALESCE(m.provider_timestamp, m.ingested_at), 'status', m.status, 'removedAt', m.removed_at, 'errorMessage', m.error_message, 'replyToMessageId', m.reply_to_message_id, 'attachments', json(COALESCE((SELECT json_group_array(json_object('id', a.id, 'mediaType', a.attachment_type, 'mimeType', a.mime_type, 'fileName', a.file_name, 'sizeBytes', a.size_bytes, 'remoteUrl', a.remote_url, 'thumbnailUrl', a.thumbnail_url, 'localPath', NULLIF(TRIM(a.local_path), ''), 'width', json_extract(a.metadata_json, '$.width'), 'height', json_extract(a.metadata_json, '$.height'), 'durationSeconds', NULL)) FROM message_attachments a WHERE a.message_id = m.id), '[]')), 'replyTarget', NULL, 'reactions', json('[]'), 'batchIndex', m.batch_index, 'sendBatch', NULL, 'mentions', json(COALESCE((SELECT json_group_array(json(x)) FROM (SELECT json_object('pos', mm.start_utf16, 'len', mm.length_utf16, 'identityId', mm.identity_id, 'externalId', mm.external_id, 'targetIdentityId', mm.identity_id, 'targetExternalId', mm.external_id, 'displayName', substr(COALESCE(mci.display_name, mm.display_text), 1, 64), 'isAll', json('false')) AS x FROM message_mentions mm LEFT JOIN channel_identities mci ON mci.id = mm.identity_id WHERE mm.message_id = m.id ORDER BY mm.start_utf16, mm.length_utf16 LIMIT 20)), '[]'))), 'emittedAtMs', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) FROM wa_in w JOIN messages m ON m.id = w.mid JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts ca ON ca.id = c.channel_account_id LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id) WHERE sequence = (SELECT seq FROM wa_in WHERE seq IS NOT NULL);";
+data QI_DELTA str "UPDATE wa_in SET lead_id = COALESCE(lead_id, (SELECT ci.lead_id FROM channel_identities ci JOIN conversation_participants cp ON cp.identity_id = ci.id WHERE cp.conversation_id = wa_in.cid AND ci.lead_id IS NOT NULL LIMIT 1)) WHERE kind IN (0, 1, 3); INSERT INTO conversation_deltas (conversation_id, lead_id, channel, message_id, event_type, payload_json, created_at_ms) SELECT cid, lead_id, 'whatsapp', mid, 'message', '{}', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM wa_in WHERE kind IN (0, 1, 3) AND mid IS NOT NULL AND cid IS NOT NULL ON CONFLICT(message_id, event_type) DO UPDATE SET created_at_ms = excluded.created_at_ms; UPDATE wa_in SET seq = (SELECT d.sequence FROM conversation_deltas d WHERE d.message_id = wa_in.mid AND d.event_type = 'message') WHERE kind IN (0, 1, 3) AND mid IS NOT NULL; UPDATE conversation_deltas SET payload_json = (SELECT json_object('sequence', w.seq, 'conversationId', w.cid, 'leadId', w.lead_id, 'channel', 'whatsapp', 'channelAccountId', c.channel_account_id, 'message', json_object('id', m.id, 'providerMessageId', m.provider_message_id, 'conversationId', m.conversation_id, 'channelAccountId', c.channel_account_id, 'channel', 'whatsapp', 'accountDisplayName', ca.display_name, 'senderIdentityId', m.sender_identity_id, 'senderExternalId', ci.external_id, 'senderDisplayName', ci.display_name, 'senderAvatarUrl', NULLIF(TRIM(ci.avatar_url), ''), 'direction', m.direction, 'contentType', m.content_type, 'textContent', m.text_content, 'content', json('{}'), 'occurredAt', COALESCE(m.provider_timestamp, m.ingested_at), 'status', m.status, 'removedAt', m.removed_at, 'errorMessage', m.error_message, 'replyToMessageId', m.reply_to_message_id, 'attachments', json(COALESCE((SELECT json_group_array(json_object('id', a.id, 'mediaType', a.attachment_type, 'mimeType', a.mime_type, 'fileName', a.file_name, 'sizeBytes', a.size_bytes, 'remoteUrl', a.remote_url, 'thumbnailUrl', a.thumbnail_url, 'localPath', NULLIF(TRIM(a.local_path), ''), 'width', json_extract(a.metadata_json, '$.width'), 'height', json_extract(a.metadata_json, '$.height'), 'durationSeconds', NULL)) FROM message_attachments a WHERE a.message_id = m.id), '[]')), 'replyTarget', NULL, 'reactions', json('[]'), 'batchIndex', m.batch_index, 'sendBatch', NULL, 'mentions', json(COALESCE((SELECT json_group_array(json(x)) FROM (SELECT json_object('pos', mm.start_utf16, 'len', mm.length_utf16, 'identityId', mm.identity_id, 'externalId', mm.external_id, 'targetIdentityId', mm.identity_id, 'targetExternalId', mm.external_id, 'displayName', substr(COALESCE(mci.display_name, mm.display_text), 1, 64), 'isAll', json('false')) AS x FROM message_mentions mm LEFT JOIN channel_identities mci ON mci.id = mm.identity_id WHERE mm.message_id = m.id ORDER BY mm.start_utf16, mm.length_utf16 LIMIT 20)), '[]'))), 'emittedAtMs', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) FROM wa_in w JOIN messages m ON m.id = w.mid JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts ca ON ca.id = c.channel_account_id LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id) WHERE sequence = (SELECT seq FROM wa_in WHERE seq IS NOT NULL);";
 
 // R: delivery receipt state machine (outbound messages only; never downgrades).
 data QI_RCPT str "UPDATE wa_in SET iso = strftime('%Y-%m-%dT%H:%M:%fZ', ts, 'unixepoch'), ext = COALESCE(phone, sender), rcpt = CASE WHEN rcpt IN ('read', 'read-self', 'played') THEN 'read' WHEN rcpt IS NULL OR rcpt IN ('delivery', 'delivered') THEN 'delivered' WHEN rcpt IN ('sent', 'accepted') THEN 'sent' WHEN rcpt = 'failed' THEN 'failed' ELSE NULL END; UPDATE wa_in SET mid = (SELECT m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = wa_in.acct AND m.provider_message_id = wa_in.pmid AND m.direction = 'outbound' LIMIT 1) WHERE rcpt IS NOT NULL; UPDATE wa_in SET cid = (SELECT conversation_id FROM messages WHERE id = wa_in.mid) WHERE mid IS NOT NULL; UPDATE messages SET status = (SELECT rcpt FROM wa_in) WHERE id = (SELECT mid FROM wa_in) AND CASE (SELECT rcpt FROM wa_in) WHEN 'read' THEN status NOT IN ('read', 'failed', 'removed') WHEN 'delivered' THEN status IN ('sending', 'queued', 'pending', 'sent') WHEN 'sent' THEN status IN ('sending', 'queued', 'pending') WHEN 'failed' THEN status IN ('sending', 'queued', 'pending', 'sent') ELSE 0 END; INSERT INTO message_receipts (message_id, recipient_external_id, receipt_type, occurred_at, raw_payload_json) SELECT mid, COALESCE(ext, ''), rcpt, iso, '{}' FROM wa_in WHERE mid IS NOT NULL AND rcpt IS NOT NULL ON CONFLICT(message_id, recipient_external_id, receipt_type) DO UPDATE SET occurred_at = excluded.occurred_at;";
@@ -50,7 +50,9 @@ data QI_SELP str "SELECT payload_json FROM conversation_deltas WHERE sequence = 
 data XI_DELTA str "{\"event\":\"conversation-message-delta\",\"data\":";
 data XI_INV1 str "{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":";
 data XI_INV2 str ",\"channel\":\"whatsapp\",\"reason\":\"";
+data XI_INV_ACC str "\",\"channelAccountId\":";
 data XI_INV3 str "\"}}";
+data XI_INV3_ACC str "}}";
 data XI_R_MSG str "message";
 data XI_R_REACT str "reaction";
 data XI_R_RCPT str "receipt";
@@ -126,13 +128,25 @@ func ing_begin() {
   return 0;
 }
 
-func ing_emit_inv(cid, rd, rn) {
+func ing_emit_inv_acc(cid, acc, rd, rn) {
   let p = ap_cd(L_EVT, XI_INV1.off, XI_INV1.len);
   p = ap_i(p, cid);
   p = ap_cd(p, XI_INV2.off, XI_INV2.len);
   p = ap_cd(p, rd, rn);
-  p = ap_cd(p, XI_INV3.off, XI_INV3.len);
+  if (acc <= 0) { acc = ld64le(ST_CUR_ACC); }
+  if (acc <= 0) { acc = ld64le(ST_PIN_ACC); }
+  if (acc > 0) {
+    p = ap_cd(p, XI_INV_ACC.off, XI_INV_ACC.len);
+    p = ap_i(p, acc);
+    p = ap_cd(p, XI_INV3_ACC.off, XI_INV3_ACC.len);
+  } else {
+    p = ap_cd(p, XI_INV3.off, XI_INV3.len);
+  }
   return emit_line(L_EVT, p - L_EVT);
+}
+
+func ing_emit_inv(cid, rd, rn) {
+  return ing_emit_inv_acc(cid, 0, rd, rn);
 }
 
 // payload_json of the delta row of wa_in -> NDJSON event (skipped when it would not fit in one event line).
@@ -222,12 +236,12 @@ export func db_ingest_msg() {
   ing_ids(ids);
   let cid = ld64le(ids);
   let mid = ld64le(ids + 8);
-  if (k == 5 && pn_fill > 0) { ing_emit_inv(pn_cid, XI_R_PROF.off, XI_R_PROF.len); }
+  if (k == 5 && pn_fill > 0) { ing_emit_inv_acc(pn_cid, ld64le(RC_ACC), XI_R_PROF.off, XI_R_PROF.len); }
   if (mid > 0) {
-    if (k == 2) { ing_emit_inv(cid, XI_R_REACT.off, XI_R_REACT.len); }
+    if (k == 2) { ing_emit_inv_acc(cid, ld64le(RC_ACC), XI_R_REACT.off, XI_R_REACT.len); }
     else {
       ing_emit_delta();
-      ing_emit_inv(cid, XI_R_MSG.off, XI_R_MSG.len);
+      ing_emit_inv_acc(cid, ld64le(RC_ACC), XI_R_MSG.off, XI_R_MSG.len);
     }
   }
   return 0;
@@ -243,7 +257,7 @@ export func db_ingest_receipt() {
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   let ids = L_TMP2 + 3500;
   ing_ids(ids);
-  if (ld64le(ids + 8) > 0) { ing_emit_inv(ld64le(ids), XI_R_RCPT.off, XI_R_RCPT.len); }
+  if (ld64le(ids + 8) > 0) { ing_emit_inv_acc(ld64le(ids), ld64le(RC_ACC), XI_R_RCPT.off, XI_R_RCPT.len); }
   return 0;
 }
 

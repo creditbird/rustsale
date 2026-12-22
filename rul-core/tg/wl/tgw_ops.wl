@@ -77,6 +77,7 @@ import tgw_db_bridge::db_ingest_del(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_ingest_read_out(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_emit_hist_inv(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_emit_acct_inv(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_db_bridge::db_emit_acct_inv_acc(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_ob_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_ob_peek(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_db_bridge::db_ob_claim(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -218,6 +219,7 @@ data E_OK_UID str ",\"userId\":";
 data E_OK_PHONE str ",\"phoneNumber\":\"";
 data E_OK_SESS str "\",\"sessionFile\":\"tg_";
 data E_OK_ACC str ",\"accountId\":";
+data E_OK_CHACC str ",\"channelAccountId\":";
 data E_OK_EXT str ".tgs\"";
 data E_ERR_HEAD str "{\"event\":\"telegram-login-error\",\"data\":{\"attemptId\":";
 data E_ERR_MSG str ",\"error\":\"";
@@ -784,11 +786,16 @@ func on_authorized() {
   if (acc_id > 0) {
     p = ap_cd(p, E_OK_ACC.off, E_OK_ACC.len);
     p = ap_i(p, acc_id);
+    p = ap_cd(p, E_OK_CHACC.off, E_OK_CHACC.len);
+    p = ap_i(p, acc_id);
   }
   ev_send(p);
   lg_cleanup(1);
-  if (acc_id > 0) {
-    tgw_db_bridge::db_emit_acct_inv();
+  if (ld64le(ST_LOGIN_ONLY) != 0) {
+    tgw_db_bridge::db_close();
+    st64le(ST_EXIT_NOW, 1);
+  } else if (acc_id > 0) {
+    tgw_db_bridge::db_emit_acct_inv_acc(acc_id);
     st64le(SUP_WANT, 1);
   }
   return 0;
@@ -1114,10 +1121,24 @@ func begin_attempt(kind) {
   st64le(ST_DEADLINE, now_ms() + (kind == 1 ? QR_TTL_MS : PHONE_TTL_MS));
   return 0;
 }
+func args_scan_cli(ao, al) {
+  let m = -1;
+  if (ao == 0 || al == 0) {
+    if (ld64le(ST_CLI_ATTLEN) > 0) { m = 0; }
+  } else {
+    m = args_scan(ao, al);
+  }
+  if (m >= 0 && (m & 1) == 0 && ld64le(ST_CLI_ATTLEN) > 0) {
+    st64le(L_ENV + 2048, L_CLI_ATT);
+    st64le(L_ENV + 2056, ld64le(ST_CLI_ATTLEN));
+    m = m | 1;
+  }
+  return m;
+}
 func op_start_qr(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let m = args_scan(ao, al);
+  let m = args_scan_cli(ao, al);
   if (m != 1 || !att_valid()) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   begin_attempt(1);
   return reply_phase(id_o, id_l, P_CONNECTING.off, P_CONNECTING.len);
@@ -1125,7 +1146,7 @@ func op_start_qr(id_o, id_l, ops, asp) {
 func op_start_phone(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let m = args_scan(ao, al);
+  let m = args_scan_cli(ao, al);
   if (m != 3 || !att_valid()) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   let pl = phone_norm();
   if (pl < 0) { zero(LG_PHONE, 32); return reply_domain(id_o, id_l, T_ARG_PHONE.off, T_ARG_PHONE.len); }
@@ -1139,7 +1160,7 @@ func op_start_phone(id_o, id_l, ops, asp) {
 func op_submit_code(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let m = args_scan(ao, al);
+  let m = args_scan_cli(ao, al);
   if (m != 5 || !att_valid()) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   if (!att_is_current()) { return reply_domain(id_o, id_l, T_STALE.off, T_STALE.len); }
   if (ld64le(ST_PHASE) != PH_CODE || ld64le(ST_ACT) != A_NONE) { return reply_domain(id_o, id_l, T_NOT_CODE.off, T_NOT_CODE.len); }
@@ -1154,7 +1175,7 @@ func op_submit_code(id_o, id_l, ops, asp) {
 func op_submit_password(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let m = args_scan(ao, al);
+  let m = args_scan_cli(ao, al);
   if (m != 9 || !att_valid()) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   if (!att_is_current()) { return reply_domain(id_o, id_l, T_STALE.off, T_STALE.len); }
   if (ld64le(ST_PHASE) != PH_PWD || ld64le(ST_ACT) != A_NONE) { return reply_domain(id_o, id_l, T_NOT_PWD.off, T_NOT_PWD.len); }
@@ -1174,7 +1195,7 @@ func op_submit_password(id_o, id_l, ops, asp) {
 func op_cancel(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let m = args_scan(ao, al);
+  let m = args_scan_cli(ao, al);
   if (m != 1 || !att_valid()) { return reply_bad_args(id_o, id_l, op_o, op_l); }
   if (att_is_current()) { lg_cleanup(0); }
   return reply_lit(id_o, id_l, R_OK_NULL.off, R_OK_NULL.len);
@@ -1184,7 +1205,7 @@ export func set_paths(sd_len, md_len, db_len) {
   st64le(ST_SDLEN, sd_len);
   st64le(ST_MDLEN, md_len);
   st64le(ST_DBLEN, db_len);
-  if (db_len > 0 && tgw_db_bridge::fs_exists(L_DB_PATH, db_len) == 1) {
+  if (ld64le(ST_LOGIN_ONLY) == 0 && db_len > 0 && tgw_db_bridge::fs_exists(L_DB_PATH, db_len) == 1) {
     st64le(SUP_WANT, 1);
   }
   return 0;
@@ -1238,7 +1259,7 @@ func op_disconnect(id_o, id_l, ops, asp) {
       st64le(ST_SPLEN, 0);
     }
   }
-  st64le(SUP_WANT, 1);
+  if (ld64le(ST_LOGIN_ONLY) == 0) { st64le(SUP_WANT, 1); }
   return reply_lit(id_o, id_l, R_OK_DISC.off, R_OK_DISC.len);
 }
 
