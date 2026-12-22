@@ -212,15 +212,19 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     if (bMcp.exitCode !== 0) throw new Error(`build-rul-mcp failed:\n${bMcp.stderr.toString()}`);
     mcpBin = bMcp.stdout.toString().trim();
 
-    workerBin = process.env.RUSTSALE_WORKER_BIN && existsSync(process.env.RUSTSALE_WORKER_BIN)
-      ? process.env.RUSTSALE_WORKER_BIN
+    const envWorkerBin = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN;
+    workerBin = envWorkerBin && existsSync(envWorkerBin)
+      ? envWorkerBin
       : existsSync("/opt/rsale/rsale-rul-worker")
         ? "/opt/rsale/rsale-rul-worker"
         : (await Bun.$`${BUILD_WORKER} ${join(binDir, "worker")}`.text()).trim();
 
-    tgBin = existsSync("/opt/rsale/rsale-tg-worker")
-      ? "/opt/rsale/rsale-tg-worker"
-      : (await Bun.$`${BUILD_TG} ${join(binDir, "tg")}`.text()).trim();
+    const envTgBin = process.env.RSALE_TG_WORKER_BIN || process.env.RUSTSALE_TG_WORKER_BIN;
+    tgBin = envTgBin && existsSync(envTgBin)
+      ? envTgBin
+      : existsSync("/opt/rsale/rsale-tg-worker")
+        ? "/opt/rsale/rsale-tg-worker"
+        : (await Bun.$`${BUILD_TG} ${join(binDir, "tg")}`.text()).trim();
 
     const mockWa = join(binDir, "mock-wa-worker");
     const mockZalo = join(binDir, "mock-zalo-worker");
@@ -279,7 +283,7 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
         stderr: Bun.file(daemonStderr),
         env: {
           ...process.env,
-          RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
+          RSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
         },
       },
     );
@@ -697,6 +701,53 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
         target: "daemon",
         op: "accounts.list",
         args: { status: badStatus },
+      });
+      expect(r.status).toBe(400);
+      expect(r.json.ok).toBe(false);
+      expect(r.json.error.code).toBe("BAD_REQUEST");
+      expect(r.json.error.rpc_code).toBe(-100);
+    }
+
+    // QA R1 N1 regression: accounts.list with invalid channel (unknown / empty / non-string) -> 400 BAD_REQUEST (-100)
+    for (const badChannel of ["sms", "", "ZALO", "discord", 123, true, []]) {
+      const r = await postRpc(TOK_INBOX, {
+        target: "daemon",
+        op: "accounts.list",
+        args: { channel: badChannel },
+      });
+      expect(r.status).toBe(400);
+      expect(r.json.ok).toBe(false);
+      expect(r.json.error.code).toBe("BAD_REQUEST");
+      expect(r.json.error.rpc_code).toBe(-100);
+    }
+
+    // QA R1 N1 regression: accounts.health without id returns all accounts; with id <= 0 or non-integer -> 400 BAD_REQUEST (-100)
+    const hAll = await postRpc(TOK_INBOX, { target: "daemon", op: "accounts.health", args: {} });
+    expect(hAll.status).toBe(200);
+    expect(hAll.json.result.accounts.length).toBeGreaterThanOrEqual(4);
+
+    const hOne = await postRpc(TOK_INBOX, { target: "daemon", op: "accounts.health", args: { id: accZalo1 } });
+    expect(hOne.status).toBe(200);
+    expect(hOne.json.result.accounts.map((a: any) => a.id)).toEqual([accZalo1]);
+
+    for (const badHealthArgs of [
+      { id: 0 },
+      { id: -5 },
+      { id: "1" },
+      { id: 1.5 },
+      { id: true },
+      { id: null },
+      { accountId: 0 },
+      { account_id: -1 },
+      { channelAccountId: "bad" },
+      { channel_account_id: 0 },
+      { channel: "sms" },
+      { channel: 42 },
+    ]) {
+      const r = await postRpc(TOK_INBOX, {
+        target: "daemon",
+        op: "accounts.health",
+        args: badHealthArgs,
       });
       expect(r.status).toBe(400);
       expect(r.json.ok).toBe(false);

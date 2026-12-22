@@ -2981,9 +2981,14 @@ func op_accounts_list(args_len) {
     while (i < args_len) { jsrc[i] = tx[256 + i]; i += 1; }
     if (json::parse(args_len) > 0 && json::node_kind(0) == 7) {
       let cn = find_key(0, K_CH.off, K_CH.len);
-      if (cn >= 0 && json::node_kind(cn) == 5) {
-        let cl = json::unescape_str(cn, 0);
-        if (cl > 0 && cl < 64) {
+      if (cn >= 0) {
+        let ck = json::node_kind(cn);
+        if (ck != 1) {
+          if (ck != 5) { return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len); }
+          let cl = json::unescape_str(cn, 0);
+          if (is_valid_channel_jout(cl) == 0) {
+            return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len);
+          }
           i = 0;
           while (i < cl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
           ch_len = cl;
@@ -3054,6 +3059,17 @@ func op_accounts_list(args_len) {
   return 200;
 }
 
+// Validate one optional positive integer id key on node 0 strictly:
+// Returns: 0 = key absent, >0 = valid integer >= 1, -1 = key present with <= 0 or non-integer (including null/string/float/bool).
+func parse_present_aid_key(soff, slen) {
+  let n = find_key(0, soff, slen);
+  if (n < 0) { return 0; }
+  if (json::node_kind(n) != 4) { return -1; }
+  let v = json::read_i64(n);
+  if (json::last_status() != 0 || v <= 0) { return -1; }
+  return v;
+}
+
 func op_accounts_health(args_len) {
   tick_supervision();
   let ch_len = 0;
@@ -3064,16 +3080,46 @@ func op_accounts_health(args_len) {
     while (i < args_len) { jsrc[i] = tx[256 + i]; i += 1; }
     if (json::parse(args_len) > 0 && json::node_kind(0) == 7) {
       let cn = find_key(0, K_CH.off, K_CH.len);
-      if (cn >= 0 && json::node_kind(cn) == 5) {
-        let cl = json::unescape_str(cn, 0);
-        if (cl > 0 && cl < 64) {
+      if (cn >= 0) {
+        let ck = json::node_kind(cn);
+        if (ck != 1) {
+          if (ck != 5) { return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len); }
+          let cl = json::unescape_str(cn, 0);
+          if (is_valid_channel_jout(cl) == 0) {
+            return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len);
+          }
           i = 0;
           while (i < cl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
           ch_len = cl;
         }
       }
-      filter_id = extract_aid_from_node(0);
-      if (filter_id < 0) { filter_id = 0; }
+      let h0 = parse_present_aid_key(K_ID.off, K_ID.len);
+      if (h0 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h1 = parse_present_aid_key(K_ACC_ID.off, K_ACC_ID.len);
+      if (h1 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h2 = parse_present_aid_key(K_ACC_ID_S.off, K_ACC_ID_S.len);
+      if (h2 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h3 = parse_present_aid_key(K_CAID.off, K_CAID.len);
+      if (h3 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h4 = parse_present_aid_key(K_CAID_S.off, K_CAID_S.len);
+      if (h4 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      if (h0 > 0) { filter_id = h0; }
+      if (h1 > 0) {
+        if (filter_id > 0 && filter_id != h1) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h1;
+      }
+      if (h2 > 0) {
+        if (filter_id > 0 && filter_id != h2) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h2;
+      }
+      if (h3 > 0) {
+        if (filter_id > 0 && filter_id != h3) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h3;
+      }
+      if (h4 > 0) {
+        if (filter_id > 0 && filter_id != h4) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h4;
+      }
     }
   }
   pb[M_TMP2 + ch_len] = 0;

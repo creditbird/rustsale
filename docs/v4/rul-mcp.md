@@ -123,7 +123,7 @@ Each item in the returned JSON payload includes `account_id` and `account_label`
 }
 ```
 
-- **Linked region budget (Rul `v1.3.1`, hard cap `<= 64`):** `rsale-mcp` uses **`23/64` regions** (`0` Rust, `0` GUI libs); embedded `rsale-daemon` uses **`40/64` regions**.
+- **Linked region budget (Rul `v1.3.1`, hard cap `<= 64`):** `rsale-mcp` uses **`23/64` regions** (`0` Rust, `0` GUI libs); embedded `rsale-daemon` uses **`42/64` regions** (including `daemon_storage.rul`).
 
 ---
 
