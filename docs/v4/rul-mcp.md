@@ -3,7 +3,7 @@
 `rsale-mcp` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~100 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `23/64` regions, no `bunx mcp-remote` proxy required).
 
 - **Binary & compat symlink:** `/opt/rsale/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
-- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`3,552 B`, ~990 tokens) with the **10 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 22-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~290 tokens).
+- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`3,648 B`, ~990–1,020 tokens) with the **10 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 22-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~290 tokens).
 
 ---
 
@@ -74,7 +74,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 
 | # | Tool | Scope | `POST /v1/rpc` Mapping | Input Constraints & Behavior |
 |---|---|---|---|---|
-| 1 | `inbox_unread` | `inbox` | `daemon` / `daemon.inboxUnread` | `{limit?: 1..200}` |
+| 1 | `inbox_unread` | `inbox` | `daemon` / `daemon.inboxUnread` | `{limit?: 1..200, account_id?: int >= 1, channel?: "zalo"\|"whatsapp"\|"telegram"\|"email"\|"messenger"}` — filters by `channel`/`account_id` **before** applying `limit`; every returned item includes `account_id` and `account_label` (`COALESCE(NULLIF(label,''), NULLIF(display_name,''), provider_account_key)`). Invalid `account_id`/`channel`/`limit` returns `INVALID_ARGUMENT` (`isError: true`). |
 | 2 | `read_timeline` | `timeline` | `daemon` / `daemon.readTimeline` | `{id: int, limit?: 1..200, before?: string}` |
 | 3 | `read_attachment` | `timeline` | `daemon` / `daemon.readAttachment` | `{attachment_id: int}` — returns standard MCP image block `{"content":[{"type":"image","data":"<base64>","mimeType":"<mime>"}],"isError":false}` (up to 16 MiB base64). |
 | 4 | `mark_read` | `read` | `daemon` / `daemon.markRead` | `{id: int}` |
@@ -84,6 +84,46 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 | 8 | `lead_upsert` | `crm_write` | `daemon` / `daemon.leadUpsert` | `{id?: int, name: string, company?, phone?, email?, address?, status?, value?, currency?, about?, category_id?: int}` |
 | 9 | `deal_upsert` | `crm_write` | `daemon` / `daemon.dealUpsert` | `{id?: int, lead_id: int, title: string, value?: number, stage?, currency?, notes?}` |
 | 10 | `ai_proposals` | `read` / `crm_write` / `send` | `worker` / `ai.proposals` (`list`), `ai.editProposal` (`edit`), `ai.reviewProposal` (`reject` / `approve`) | `{action?: "list"\|"approve"\|"reject"\|"edit", proposal_id?: int, status?, edited_text?: string (1..8000), limit?: 1..200}`. `approve` requires `send`; `reject` and `edit` require `crm_write`. |
+
+### Multi-Account `inbox_unread` Example
+
+Filter unread conversations for a specific account or channel (both standalone `rsale-mcp` and embedded `rsale-daemon` `POST /mcp` enforce the exact same schema and validation):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "inbox_unread",
+    "arguments": {
+      "channel": "zalo",
+      "account_id": 2,
+      "limit": 20
+    }
+  }
+}
+```
+
+Each item in the returned JSON payload includes `account_id` and `account_label` alongside `id`, `title`, `unreadCount`, and `channel` so agents can identify which account received the message and reply using `send_message`/`send_image` with that conversation `id` (which is pinned 1:1 to `channel_account_id`):
+
+```json
+{
+  "items": [
+    {
+      "id": 42,
+      "title": "Nguyen Van An",
+      "channel": "zalo",
+      "account_id": 2,
+      "account_label": "Sales 01",
+      "unreadCount": 3
+    }
+  ],
+  "total": 1
+}
+```
+
+- **Linked region budget (Rul `v1.3.1`, hard cap `<= 64`):** `rsale-mcp` uses **`23/64` regions** (`0` Rust, `0` GUI libs); embedded `rsale-daemon` uses **`40/64` regions**.
 
 ---
 

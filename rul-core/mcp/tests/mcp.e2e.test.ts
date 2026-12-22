@@ -333,13 +333,28 @@ beforeAll(async () => {
       } else if (body.target === "daemon") {
         const a = body.args || {};
         switch (body.op) {
-          case "daemon.inboxUnread":
+          case "daemon.inboxUnread": {
+            const allItems = [
+              { id: 42, title: "Nguyen Van An", unreadCount: 3, channel: "zalo", account_id: 1, account_label: "Sales 01" },
+              { id: 43, title: "Tran Thi Binh", unreadCount: 1, channel: "zalo", account_id: 2, account_label: "CSKH 02" },
+              { id: 44, title: "John Doe", unreadCount: 2, channel: "whatsapp", account_id: 3, account_label: "WA UAE" },
+            ];
+            let filtered = allItems;
+            if (a.channel !== undefined) {
+              filtered = filtered.filter((it) => it.channel === a.channel);
+            }
+            if (a.account_id !== undefined) {
+              filtered = filtered.filter((it) => it.account_id === a.account_id);
+            }
+            const lim = typeof a.limit === "number" ? a.limit : 50;
+            const sliced = filtered.slice(0, lim);
             result = {
-              items: [{ id: 42, title: "Nguyen Van An", unreadCount: 3, channel: "zalo" }],
-              total: 1,
-              limit: a.limit ?? 50,
+              items: sliced,
+              total: sliced.length,
+              limit: lim,
             };
             break;
+          }
           case "daemon.readTimeline":
             result = {
               items: [{ id: 101, conversationId: a.id, text: "Xin bao gia", atts: [{ id: 77, kind: "image" }] }],
@@ -494,8 +509,16 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       const list = await client.request({ jsonrpc: "2.0", id: 5, method: "tools/list" });
       const names = list.result.tools.map((t: any) => t.name);
       expect(names).toEqual(EXPECTED_TOOLS);
-      // RS #457: thin MCP — the whole tool catalogue must stay <= ~1,100 tokens (~4 chars/token)
+      expect(list.result.tools.length).toBe(10);
+      // RS #457 + #570: thin MCP — the whole tool catalogue must stay <= ~1,100 tokens (~4 chars/token)
       expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(4400);
+      const inboxTool = list.result.tools.find((t: any) => t.name === "inbox_unread");
+      expect(inboxTool.inputSchema.properties.limit).toEqual({ type: "integer", minimum: 1, maximum: 200 });
+      expect(inboxTool.inputSchema.properties.account_id).toEqual({ type: "integer", minimum: 1 });
+      expect(inboxTool.inputSchema.properties.channel).toEqual({
+        type: "string",
+        enum: ["zalo", "whatsapp", "telegram", "email", "messenger"],
+      });
       for (const tool of list.result.tools) {
         expect(tool.inputSchema.type).toBe("object");
         expect(tool.inputSchema.additionalProperties).toBe(false);
@@ -548,7 +571,56 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
         params: { name: "inbox_unread", arguments: { limit: 10 } },
       });
       expect(r1.result.isError).toBe(false);
-      expect(JSON.parse(r1.result.content[0].text).items[0].id).toBe(42);
+      const r1Payload = JSON.parse(r1.result.content[0].text);
+      expect(r1Payload.items[0].id).toBe(42);
+      expect(r1Payload.items[0].account_id).toBe(1);
+      expect(r1Payload.items[0].account_label).toBe("Sales 01");
+
+      // 1b. RS #570 Wave 2: inbox_unread filtering by account_id & channel + validation
+      const r1Acc = await client.request({
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/call",
+        params: { name: "inbox_unread", arguments: { account_id: 2, limit: 5 } },
+      });
+      expect(r1Acc.result.isError).toBe(false);
+      const r1AccBody = JSON.parse(r1Acc.result.content[0].text);
+      expect(r1AccBody.items.length).toBe(1);
+      expect(r1AccBody.items[0]).toMatchObject({ id: 43, channel: "zalo", account_id: 2, account_label: "CSKH 02" });
+
+      const r1Ch = await client.request({
+        jsonrpc: "2.0",
+        id: 102,
+        method: "tools/call",
+        params: { name: "inbox_unread", arguments: { channel: "whatsapp", limit: 5 } },
+      });
+      expect(r1Ch.result.isError).toBe(false);
+      const r1ChBody = JSON.parse(r1Ch.result.content[0].text);
+      expect(r1ChBody.items.length).toBe(1);
+      expect(r1ChBody.items[0]).toMatchObject({ id: 44, channel: "whatsapp", account_id: 3, account_label: "WA UAE" });
+
+      // Invalid account_id / channel rejected BEFORE hitting daemon
+      const callsBeforeBad = rpcCallsSeen.length;
+      for (const [idx, badArgs] of [
+        { account_id: 0 },
+        { account_id: -3 },
+        { account_id: "2" },
+        { account_id: 1.5 },
+        { channel: "sms" },
+        { channel: "ZALO" },
+        { channel: "" },
+        { channel: 123 },
+      ].entries()) {
+        const badRes = await client.request({
+          jsonrpc: "2.0",
+          id: 150 + idx,
+          method: "tools/call",
+          params: { name: "inbox_unread", arguments: badArgs },
+        });
+        expect(badRes.result.isError).toBe(true);
+        expect(JSON.parse(badRes.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+      }
+      expect(rpcCallsSeen.length).toBe(callsBeforeBad);
 
       // 2. read_timeline
       const r2 = await client.request({
@@ -856,7 +928,7 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(list.status).toBe(200);
     expect(list.json.result.tools.map((t: any) => t.name)).toEqual(EXPECTED_TOOLS);
 
-    // 1. inbox_unread
+    // 1. inbox_unread (unfiltered + RS #570 account_id/channel filters + validation)
     const t1 = await postMcp({
       jsonrpc: "2.0",
       id: 11,
@@ -864,7 +936,44 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
       params: { name: "inbox_unread", arguments: { limit: 5 } },
     });
     expect(t1.status).toBe(200);
-    expect(JSON.parse(t1.json.result.content[0].text).total).toBe(1);
+    const t1Body = JSON.parse(t1.json.result.content[0].text);
+    expect(t1Body.total).toBe(3);
+    expect(t1Body.items[0].account_id).toBe(1);
+    expect(t1Body.items[0].account_label).toBe("Sales 01");
+
+    const t1Filtered = await postMcp({
+      jsonrpc: "2.0",
+      id: 110,
+      method: "tools/call",
+      params: { name: "inbox_unread", arguments: { channel: "zalo", account_id: 2, limit: 10 } },
+    });
+    expect(t1Filtered.status).toBe(200);
+    expect(t1Filtered.json.result.isError).toBe(false);
+    const t1FBody = JSON.parse(t1Filtered.json.result.content[0].text);
+    expect(t1FBody.items.length).toBe(1);
+    expect(t1FBody.items[0]).toMatchObject({ id: 43, account_id: 2, account_label: "CSKH 02" });
+
+    const beforeInvalidHttp = rpcCallsSeen.length;
+    const t1BadAcc = await postMcp({
+      jsonrpc: "2.0",
+      id: 111,
+      method: "tools/call",
+      params: { name: "inbox_unread", arguments: { account_id: 0 } },
+    });
+    expect(t1BadAcc.status).toBe(200);
+    expect(t1BadAcc.json.result.isError).toBe(true);
+    expect(JSON.parse(t1BadAcc.json.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+
+    const t1BadCh = await postMcp({
+      jsonrpc: "2.0",
+      id: 112,
+      method: "tools/call",
+      params: { name: "inbox_unread", arguments: { channel: "discord" } },
+    });
+    expect(t1BadCh.status).toBe(200);
+    expect(t1BadCh.json.result.isError).toBe(true);
+    expect(JSON.parse(t1BadCh.json.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+    expect(rpcCallsSeen.length).toBe(beforeInvalidHttp);
 
     // 2. read_timeline
     const t2 = await postMcp({
