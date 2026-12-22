@@ -229,8 +229,9 @@ describe("telegram.migrateDb", () => {
       expect(counts(db)).toEqual(c0);
       expect((db.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");
       expect((db.query("PRAGMA quick_check").get() as any).quick_check).toBe("ok");
+      const beforeTg = (db.query("SELECT COUNT(*) c FROM channel_accounts WHERE channel='telegram'").get() as any).c;
       db.exec("INSERT INTO channel_accounts (channel, provider_account_key, created_at, updated_at) VALUES ('telegram','mig-test','x','x')");
-      expect((db.query("SELECT COUNT(*) c FROM channel_accounts WHERE channel='telegram'").get() as any).c).toBe(1);
+      expect((db.query("SELECT COUNT(*) c FROM channel_accounts WHERE channel='telegram'").get() as any).c).toBe(beforeTg + 1);
       db.close();
     }, 120000);
   }
