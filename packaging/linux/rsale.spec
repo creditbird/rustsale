@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-52
+- RS #559 (PR #560): resolve WhatsApp cold-JID prekey failures (ob_pke), add 0-PII diagnostics & handle Zalo error_code=122 (zalo_stranger_search_blocked); includes RS #552 (0.1.0-51) Telegram msgs_ack timeout fix & HTTP Range streaming up to 2 GiB (0 Rust)
+
 * Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-51
 - RS #552 (PR #557): fix 1ms msgs_ack timeout in tg-rl, periodic ACK flush, tp_recv >= 30s & HTTP/1.1 Range loopback streaming up to 2 GiB (telegram.streamMedia + daemon_ops.rul); includes RS #553/#554 (PR #556) Telegram 2 GiB video streaming & WhatsApp E2E image/sticker decrypt (0 Rust)
 
