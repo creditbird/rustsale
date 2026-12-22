@@ -12,7 +12,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=localhost/rsale-headless:0.1.0-49
+Image=localhost/rsale-headless:0.1.0-50
 ContainerName=rsale-headless
 # Rootless UID mapping: host UID maps to container UID 1000 so /data ownership stays clean (0700).
 UserNS=keep-id

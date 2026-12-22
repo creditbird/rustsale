@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-50
+- RS #555 (PR #558): WhatsApp/Zalo chat start JID & error handling, partial CLI leads update (--about); RS #553/#554 (PR #556): Telegram 2 GiB video streaming UI, daemon ping guard & WhatsApp E2E image/sticker decrypt; RS #549 (PR #550): pure-Rul rsale-kelvot-sync CLI (0 Rust)
+
 * Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-49
 - RS #547 (PR #548): auto-focus composer and place caret at end on reply and compose actions (0 Rust)
 
