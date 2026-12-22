@@ -1,8 +1,30 @@
-import { effect, signal, Text, View } from "nsh";
-import { Button as Base } from "nsh/base";
-import { Conversations, ConversationNetwork } from "../stores/coreBridge";
-import { Button, ErrorState, Input, LoadingState, Modal, ROW } from "../ui";
+import { computed, effect, reduceMotion, signal, Text, View } from "nsh";
+import { Select as BaseSelect } from "nsh/base";
+import { Accounts, Conversations, ConversationNetwork } from "../stores/coreBridge";
+import {
+  BLUR_FLOAT,
+  Button,
+  ErrorState,
+  FIELD,
+  Icon,
+  Input,
+  LoadingState,
+  Modal,
+  MOTION_FAST,
+  POPUP,
+  POPUP_FROM,
+  POPUP_ITEM,
+} from "../ui";
 import { accountLabel, parseDirectChat, type DirectChatAccount } from "../stores/inboxFilter";
+import {
+  accountColorSpec,
+  deriveAccountVisualStatus,
+  normalizeManagedAccount,
+  pickDefaultDirectAccount,
+  sortAccountsByChannelGroup,
+  type ManagedAccount,
+} from "../stores/accounts";
+import { channelLabel, channelSpec, normalizeChannel } from "../stores/channelRegistry";
 import { startCore } from "../stores/core";
 import { notify, report } from "../stores/toast";
 
@@ -13,9 +35,41 @@ export interface NewChatDialogProps {
   onStarted: (conversationId: number) => void;
 }
 
+/** Merges `Conversations.directChatAccounts` with Wave 1 `Accounts.list` metadata (nickname, colorTag, isDefault, pausedAt). */
+export function mergeDirectChatAccounts(
+  directRows: readonly DirectChatAccount[],
+  managedRows: readonly ManagedAccount[],
+): DirectChatAccount[] {
+  const byId = new Map<number, ManagedAccount>();
+  for (const m of managedRows) byId.set(m.id, m);
+  const merged: DirectChatAccount[] = directRows.map((d) => {
+    const m = byId.get(d.id);
+    if (!m) return d;
+    return {
+      ...d,
+      displayName: d.displayName ?? m.displayName,
+      label: d.label ?? m.label,
+      colorTag: d.colorTag ?? m.colorTag,
+      isDefault: d.isDefault ?? m.isDefault,
+      pausedAt: d.pausedAt ?? m.pausedAt,
+      status: d.status ?? m.status,
+      workerRunning: d.workerRunning ?? m.workerRunning,
+      connectionStatus: m.pausedAt ? "paused" : d.connectionStatus || m.connectionStatus,
+    };
+  });
+  return sortAccountsByChannelGroup(
+    merged.map((a) => ({
+      ...a,
+      isDefault: a.isDefault === true,
+      label: a.label ?? null,
+      displayName: a.displayName ?? "",
+    })),
+  );
+}
+
 /**
- * "Tin nhắn mới": opens a direct chat with a phone number or an id on a Zalo or WhatsApp account and queues
- * the first message in the core's outbox. The channel supervisor delivers it once the account is connected.
+ * "Tin nhắn mới" (RS #570): grouped `<Select>` by platform (semantic color dot + Đang chạy / Tạm dừng / Chưa kết nối),
+ * defaults to `isDefault === true` online account, 0 `ring-focus` on Select/Inputs.
  */
 export function NewChatDialog(props: NewChatDialogProps) {
   const accounts = signal<DirectChatAccount[]>([]);
@@ -30,15 +84,52 @@ export function NewChatDialog(props: NewChatDialogProps) {
 
   const account = (): DirectChatAccount | null => accounts().find((a) => a.id === chosen()) ?? null;
 
+  const accountStatus = (a: DirectChatAccount) =>
+    deriveAccountVisualStatus({
+      channel: a.channel,
+      status: a.status ?? (a.pausedAt ? "paused" : a.connectionStatus === "connected" || a.connectionStatus === "synced" ? "running" : "stopped"),
+      connectionStatus: a.connectionStatus,
+      workerRunning: a.workerRunning ?? (a.connectionStatus === "connected" || a.connectionStatus === "synced"),
+      pausedAt: a.pausedAt ?? null,
+    });
+
+  const isOfflineOrPaused = (a: DirectChatAccount | null): boolean => {
+    if (!a) return false;
+    const st = accountStatus(a);
+    return st.kind !== "running";
+  };
+
+  const selectItems = computed(() =>
+    accounts().map((a) => ({
+      value: String(a.id),
+      title: accountLabel(a),
+      group: channelLabel(a.channel),
+    })),
+  );
+
+  const accountByValue = (val: string): DirectChatAccount | undefined =>
+    accounts().find((a) => String(a.id) === val);
+
   const load = async () => {
     try {
-      // The screen mounts this dialog before the core is wired (`routeAll = false`): wait for it, or the read
-      // fails with "no core wired" and shows a false error.
       await startCore();
-      const rows = (await Conversations.directChatAccounts()) as DirectChatAccount[];
-      accounts.set(rows);
+      const [directRaw, managedRaw] = await Promise.all([
+        Conversations.directChatAccounts() as Promise<DirectChatAccount[]>,
+        (Accounts.list({ includeDisabled: false }) as Promise<unknown[]>).catch(() => [] as unknown[]),
+      ]);
+      const direct = Array.isArray(directRaw) ? directRaw : [];
+      const managed = Array.isArray(managedRaw)
+        ? managedRaw.map(normalizeManagedAccount).filter((m): m is ManagedAccount => m !== null)
+        : [];
+      const list = mergeDirectChatAccounts(direct, managed);
+      accounts.set(list);
       failed.set(false);
-      if (rows.length === 1) chosen.set(rows[0].id);
+      // Keep an existing valid choice on reopen; otherwise auto-pick `isDefault === true` online account.
+      const prev = chosen();
+      if (prev === null || !list.some((a) => a.id === prev)) {
+        const picked = pickDefaultDirectAccount(list);
+        chosen.set(picked?.id ?? null);
+      }
     } catch (e) {
       failed.set(true);
       report(e, { retry: () => { void load(); } });
@@ -46,8 +137,7 @@ export function NewChatDialog(props: NewChatDialogProps) {
       loaded.set(true);
     }
   };
-  // The list is small and local: read it each time the dialog opens (accounts may have been added or
-  // reconnected since), never while it is closed.
+
   effect(() => {
     if (!props.open) return;
     loaded.set(false);
@@ -57,7 +147,10 @@ export function NewChatDialog(props: NewChatDialogProps) {
   const submit = async () => {
     if (busy()) return;
     const parsed = parseDirectChat(account(), target(), name(), message());
-    if (!parsed.ok) { error.set(parsed.error); return; }
+    if (!parsed.ok) {
+      error.set(parsed.error);
+      return;
+    }
     error.set(null);
     busy.set(true);
     try {
@@ -68,7 +161,6 @@ export function NewChatDialog(props: NewChatDialogProps) {
       notify("Đã mở cuộc trò chuyện. Tin đầu tiên sẽ gửi khi tài khoản kết nối.", "success");
       props.onStarted(first.conversationId);
     } catch (e) {
-      // Nothing was opened: the form keeps what was typed so it can be corrected.
       report(e, { retry: () => { void submit(); } });
     } finally {
       busy.set(false);
@@ -91,26 +183,109 @@ export function NewChatDialog(props: NewChatDialogProps) {
           <View class="gap-3">
             <View class="gap-1.5">
               <Text class="text-xs font-medium text-ink-secondary">Gửi từ tài khoản</Text>
-              <View class="gap-0.5 rounded-[8px] bg-inset p-1">
-                <Each of={accounts()} key={(a) => String(a.id)}>
-                  {(a) => (
-                    <Base
-                      testID={`newchat-account-${a().id}`}
-                      selected={chosen() === a().id}
-                      accessibilityLabel={accountLabel(a())}
-                      onPress={() => chosen.set(a().id)}
-                      class={`flex-row items-center px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}
+              <BaseSelect
+                testID="newchat-account-select"
+                items={selectItems()}
+                value={chosen() !== null ? String(chosen()) : null}
+                accessibilityLabel="Chọn tài khoản gửi tin"
+                placeholder="Chọn tài khoản…"
+                onChange={({ value }) => {
+                  const id = Number(value);
+                  chosen.set(Number.isInteger(id) && id > 0 ? id : null);
+                }}
+                offset={4}
+                popupClass={reduceMotion() ? POPUP : `${POPUP} transition ${MOTION_FAST}`}
+                popupStyle={{ backdropFilter: BLUR_FLOAT }}
+                popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+                popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
+                backdropClass="bg-ink/40"
+                listClass="max-h-[280px]"
+                groupClass="px-2.5 pb-1 pt-2"
+                itemClass={POPUP_ITEM}
+                class="w-full"
+                trigger={
+                  <View
+                    testID="newchat-account-select-trigger"
+                    class={`group h-9 flex-row items-center justify-between gap-2 px-3 cursor-pointer disabled:cursor-default active:bg-control active:border-hairline aria-expanded:border-hairline transition-colors duration-150 ease-out ${FIELD}`}
+                  >
+                    <If when={account() !== null}>
+                      <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                        <Icon
+                          name={channelSpec(account()?.channel).icon}
+                          size={14}
+                          class="shrink-0 tint-ink-secondary"
+                        />
+                        <View
+                          class={`h-2 w-2 shrink-0 rounded-full ${accountColorSpec(account()?.colorTag).dotClass}`}
+                        />
+                        <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">
+                          {account() ? accountLabel(account()!) : ""}
+                        </Text>
+                        <Text
+                          class={`shrink-0 text-[11px] font-medium ${
+                            account() && accountStatus(account()!).kind === "running"
+                              ? "text-success"
+                              : account() && accountStatus(account()!).kind === "paused"
+                                ? "text-ink-tertiary"
+                                : "text-warning"
+                          }`}
+                        >
+                          {account() ? accountStatus(account()!).label : ""}
+                        </Text>
+                      </View>
+                    </If>
+                    <If when={account() === null}>
+                      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-tertiary">Chọn tài khoản…</Text>
+                    </If>
+                    <Icon
+                      name="chevron-down"
+                      size={15}
+                      class="shrink-0 tint-ink-secondary transition-transform duration-150 ease-out group-aria-expanded:rotate-180"
+                    />
+                  </View>
+                }
+                renderGroup={(g) => (
+                  <Text class="text-[11px] font-semibold text-ink-tertiary">{g.title}</Text>
+                )}
+                renderItem={(entry) => {
+                  const acc = accountByValue(entry.value);
+                  const st = acc ? accountStatus(acc) : null;
+                  const ch = acc ? normalizeChannel(acc.channel) : "other";
+                  return (
+                    <View
+                      testID={`newchat-account-${entry.value}`}
+                      class="flex-row items-center gap-2"
                     >
-                      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">
-                        {`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}
-                      </Text>
-                    </Base>
-                  )}
-                </Each>
-              </View>
-              <If when={account() !== null && account()?.connectionStatus !== "connected"}>
+                      <Icon name={channelSpec(ch).icon} size={14} class="shrink-0 tint-ink-secondary" />
+                      <View class={`h-2 w-2 shrink-0 rounded-full ${accountColorSpec(acc?.colorTag).dotClass}`} />
+                      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{entry.title}</Text>
+                      <If when={acc?.isDefault === true}>
+                        <Text class="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-text">
+                          Mặc định
+                        </Text>
+                      </If>
+                      <If when={st !== null}>
+                        <Text
+                          class={`shrink-0 text-[11px] font-medium ${
+                            st?.kind === "running"
+                              ? "text-success"
+                              : st?.kind === "paused"
+                                ? "text-ink-tertiary"
+                                : "text-warning"
+                          }`}
+                        >
+                          {st?.label ?? ""}
+                        </Text>
+                      </If>
+                    </View>
+                  );
+                }}
+              />
+              <If when={isOfflineOrPaused(account())}>
                 <Text testID="newchat-offline" class="text-xs text-ink-secondary">
-                  Tài khoản này chưa kết nối: tin nằm trong hàng gửi và đi khi kết nối lại.
+                  {account() && accountStatus(account()!).kind === "paused"
+                    ? "Tài khoản này đang tạm dừng: hãy bật Tiếp tục trong Cài đặt để tin đi ngay."
+                    : "Tài khoản này chưa kết nối: tin nằm trong hàng gửi và đi khi kết nối lại."}
                 </Text>
               </If>
             </View>

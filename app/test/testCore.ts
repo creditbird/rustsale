@@ -18,7 +18,7 @@ import { CoreError } from "../stores/coreError";
 import { registerRulPort, setRouteAllForTests } from "../stores/coreRoute";
 import { useEngineCaller } from "../stores/engineOps";
 import { inboxCounts, pageInbox, parseInboxQuery, type InboxRow } from "../stores/inboxPage";
-import { parseChannelSelection } from "../stores/inboxFilter";
+import { parseAccountIds, parseChannelSelection } from "../stores/inboxFilter";
 import { configureDemoHarness, type DemoSeedDriver } from "./demoHarness";
 import {
   DEMO_ACCOUNT,
@@ -319,6 +319,21 @@ class TestCoreState {
   directAccounts: Array<Record<string, unknown>> = [];
   zaloAccounts: Array<Record<string, unknown>> = [];
   whatsappAccounts: Array<Record<string, unknown>> = [];
+  /** RS #570: per-account metadata overrides for in-memory `Accounts.*` RPCs. */
+  accountMeta = new Map<
+    number,
+    {
+      label?: string | null;
+      colorTag?: string;
+      isDefault?: boolean;
+      pausedAt?: string | null;
+      proxyUrl?: string | null;
+      ratePolicyJson?: string;
+      todayOutbound?: number;
+      todayColdOutbound?: number;
+      todayFailed?: number;
+    }
+  >();
   quickTemplates: QuickTemplateRow[] = [];
 
   folders: TemplateFolderRow[] = [];
@@ -988,7 +1003,12 @@ class TestCoreState {
         return pageInbox(this.toInboxRows(), parsed, typeof cursor === "string" ? cursor : null, typeof limit === "number" ? limit : 50);
       }
       case "Conversations.inboxCounts":
-        return inboxCounts(this.toInboxRows(), typeof args[0] === "string" ? args[0] : null, parseChannelSelection(args[1]));
+        return inboxCounts(
+          this.toInboxRows(),
+          typeof args[0] === "string" ? args[0] : null,
+          parseChannelSelection(args[1]),
+          parseAccountIds(args[2]),
+        );
       case "Conversations.timeline": {
         const id = Number(args[0]);
         const c = this.conversations.find((x) => x.id === id && !x.deleted);
@@ -1822,6 +1842,102 @@ class TestCoreState {
         } catch (e) {
           throw mapStorageError(e);
         }
+      }
+
+      // ---- Accounts (RS #570 Wave 2) ----
+      case "Accounts.list":
+      case "Accounts.health": {
+        const opts = asObj(args[0]);
+        const filterCh = typeof opts.channel === "string" && opts.channel.trim() !== "" ? opts.channel.trim().toLowerCase() : null;
+        const filterId = typeof opts.id === "number" && opts.id > 0 ? opts.id : null;
+        const items = this.directAccounts
+          .map((raw) => {
+            const id = Number(raw.id ?? 0);
+            const meta = this.accountMeta.get(id) ?? {};
+            const pausedAt = meta.pausedAt ?? (typeof raw.pausedAt === "string" ? raw.pausedAt : null);
+            const conn = String(raw.connectionStatus ?? "connected");
+            const running = pausedAt === null && (conn === "connected" || conn === "synced");
+            const status = pausedAt !== null ? "paused" : running ? "running" : "stopped";
+            return {
+              id,
+              channelAccountId: id,
+              channel: String(raw.channel ?? "zalo"),
+              providerAccountKey: String(raw.providerAccountKey ?? `${String(raw.channel ?? "zalo")}_${id}`),
+              displayName: String(raw.displayName ?? `Tài khoản #${id}`),
+              label: meta.label !== undefined ? meta.label : (typeof raw.label === "string" ? raw.label : null),
+              colorTag: meta.colorTag ?? (typeof raw.colorTag === "string" ? raw.colorTag : "slate"),
+              isDefault: meta.isDefault ?? (raw.isDefault === true),
+              enabled: true,
+              pausedAt,
+              proxyUrl: meta.proxyUrl !== undefined ? meta.proxyUrl : (typeof raw.proxyUrl === "string" ? raw.proxyUrl : null),
+              ratePolicyJson: meta.ratePolicyJson ?? (typeof raw.ratePolicyJson === "string" ? raw.ratePolicyJson : "{}"),
+              healthJson: "{}",
+              connectionStatus: pausedAt !== null ? "paused" : conn,
+              workerRunning: running,
+              workerPid: running ? 1000 + id : 0,
+              todayOutbound: meta.todayOutbound ?? 0,
+              todayColdOutbound: meta.todayColdOutbound ?? 0,
+              todayFailed: meta.todayFailed ?? 0,
+              status,
+              state: status,
+              pid: running ? 1000 + id : 0,
+              restartCount: 0,
+              backoffMs: 0,
+              lastSentAt: null,
+            };
+          })
+          .filter((a) => (filterCh === null || a.channel === filterCh) && (filterId === null || a.id === filterId));
+        if (key === "Accounts.health") {
+          return { activeWorkers: items.filter((i) => i.workerRunning).length, ephemeralLogins: 0, items };
+        }
+        return items;
+      }
+      case "Accounts.updateMeta": {
+        const req = asObj(args[0]);
+        const id = Number(req.id ?? req.accountId ?? 0);
+        const cur = this.accountMeta.get(id) ?? {};
+        if ("label" in req) cur.label = typeof req.label === "string" && req.label.trim() !== "" ? req.label.trim() : null;
+        if (typeof req.colorTag === "string") cur.colorTag = req.colorTag;
+        if ("proxyUrl" in req) cur.proxyUrl = typeof req.proxyUrl === "string" && req.proxyUrl.trim() !== "" ? req.proxyUrl.trim() : null;
+        if (typeof req.ratePolicyJson === "string") cur.ratePolicyJson = req.ratePolicyJson;
+        this.accountMeta.set(id, cur);
+        const list = this.dispatch("Accounts.list", [{ id }]) as Array<Record<string, unknown>>;
+        return list[0] ?? null;
+      }
+      case "Accounts.setDefault": {
+        const req = asObj(args[0]);
+        const id = Number(req.id ?? req.accountId ?? args[0] ?? 0);
+        const target = this.directAccounts.find((a) => Number(a.id) === id);
+        if (!target) throw new CoreError("not_found", `Account ${id} not found`);
+        const ch = String(target.channel ?? "");
+        for (const a of this.directAccounts) {
+          if (String(a.channel ?? "") === ch) {
+            const aid = Number(a.id);
+            const cur = this.accountMeta.get(aid) ?? {};
+            cur.isDefault = aid === id;
+            this.accountMeta.set(aid, cur);
+          }
+        }
+        const list = this.dispatch("Accounts.list", [{ id }]) as Array<Record<string, unknown>>;
+        return list[0] ?? null;
+      }
+      case "Accounts.pause": {
+        const req = asObj(args[0]);
+        const id = Number(req.id ?? req.accountId ?? args[0] ?? 0);
+        const cur = this.accountMeta.get(id) ?? {};
+        cur.pausedAt = nowIso();
+        this.accountMeta.set(id, cur);
+        const list = this.dispatch("Accounts.list", [{ id }]) as Array<Record<string, unknown>>;
+        return list[0] ?? null;
+      }
+      case "Accounts.resume": {
+        const req = asObj(args[0]);
+        const id = Number(req.id ?? req.accountId ?? args[0] ?? 0);
+        const cur = this.accountMeta.get(id) ?? {};
+        cur.pausedAt = null;
+        this.accountMeta.set(id, cur);
+        const list = this.dispatch("Accounts.list", [{ id }]) as Array<Record<string, unknown>>;
+        return list[0] ?? null;
       }
 
       // ---- Zalo ----

@@ -6,10 +6,20 @@ import { route } from "../stores/nav";
 import { inboxUnreadTotal } from "../stores/uiPrefs";
 import { Badge, Button, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, BLUR_FLOAT, PRESS, PRESS_SCALE, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
-import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, toggleChannel, visibleChannels, type DirectChatAccount, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
-import { loadInboxChannels, sessionAllPlatforms, sessionChannels, sessionTab, setInboxChannels } from "../stores/inboxFilterSession";
+import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, toggleTwoLevelAccount, toggleTwoLevelPlatform, visibleChannels, type DirectChatAccount, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
+import { loadInboxChannels, sessionAccountIds, sessionAllPlatforms, sessionChannels, sessionTab, setInboxChannels } from "../stores/inboxFilterSession";
 import { type FilterableChannelId } from "../stores/channelRegistry";
-import { ChannelCorner, InboxChannelChip, InboxChannelFilter, InboxStatusTabs } from "../components/conversation/InboxFilterBar";
+import {
+  accountByIdMap,
+  accountColorSpec,
+  accountNickname,
+  applyAccountStatusChangedEvent,
+  channelAccountCounts,
+  loadManagedAccounts,
+  managedAccounts,
+  sortAccountsByChannelGroup,
+} from "../stores/accounts";
+import { ChannelCorner, InboxChannelChip, InboxChannelFilter, InboxStatusTabs, type AccountFilterOption } from "../components/conversation/InboxFilterBar";
 import { rememberConversationMute } from "../stores/shellSettings";
 import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClient";
 import { coreDataDir, startCore, type Page } from "../stores/core";
@@ -36,21 +46,24 @@ import {
 } from "../stores/mediaSpool";
 import { pager } from "../stores/paged";
 import {
+  activeChannelsForFilterKeys,
   canFilterConversationChannels,
+  canFilterConversationTargets,
   countNewInboundMessages,
+  evaluateStickyReplyMismatch,
   formatUnreadBelow,
   SCROLL_BOTTOM_THRESHOLD,
   collectGalleryImages,
   evaluateFacebookWindow,
-  filterMessagesByChannels,
+  filterMessagesByTargetKeys,
   findDisplayRowIndexForMessageId,
   findSlashToken,
   findThreadMatches,
   chatSubline,
   resolveIdentityId,
   groupTimelineDisplayRows,
-  isAllChannelsActive,
-  isChannelEnabled,
+  isAllFilterKeysActive,
+  isFilterKeyEnabled,
   isGroupConversation,
   inboxChannelsChanged,
   inboxProfileChanged,
@@ -59,17 +72,17 @@ import {
   newsletterConversationId,
   mergePinnedMessages,
   normalizeChannelKey,
-  reconcileActiveChannels,
+  reconcileActiveFilterKeys,
   lastMessageChannel,
-  resolveItemChannels,
+  resolveInboxRowAccountPill,
   replaceSlashToken,
-  resolveChannelFilterOptions,
+  resolveTargetFilterOptions,
   safeMediaUrl,
-  resolveComposerTargetForActiveChannels,
+  resolveComposerTargetForActiveKeys,
   resolveFacebookLastInboundAt,
   resolveMessageChannel,
   stepMatchIndex,
-  toggleActiveChannel,
+  toggleActiveFilterKey,
   validateFacebookOutbound,
   type AttachmentMediaPayload,
   type ComposerAttachmentItem,
@@ -168,25 +181,31 @@ export function ConversationScreen() {
   const inboxFailed = signal(false);
   const draft = signal("");
   const sending = signal(false);
-  // RS #488: the filters are remembered for the session (module-level signals), so leaving and re-entering keeps them.
+  // RS #488 + #570: the filters are remembered for the session (module-level signals), so leaving and re-entering keeps them.
   const tab = sessionTab;
   const channels = sessionChannels;
+  const accountIds = sessionAccountIds;
   const allPlatforms = sessionAllPlatforms;
   const tabMoreOpen = signal(false);
   const channelMenuOpen = signal(false);
   /** RS #488: exact totals for the tab badges and the channel menu (the loaded page only holds 50 rows). */
   const counts = signal<InboxCounts>(EMPTY_COUNTS);
   /**
-   * RS #510: the same totals narrowed to the chosen platforms (only read while platforms are chosen). `forKey` names the
+   * RS #510 + #570: the same totals narrowed to the chosen platforms/accounts. `forKey` names the
    * selection they were counted for: after a change the old numbers are never shown for the new selection.
    */
   const filteredCounts = signal<{ forKey: string; counts: InboxCounts } | null>(null);
-  const channelsKey = () => effectiveChannels().join(",");
+  const effectiveAccountIds = computed((): readonly number[] => (allPlatforms() ? [] : accountIds()));
+  const channelsKey = () => `${effectiveChannels().join(",")}|${effectiveAccountIds().join(",")}`;
+  const hasScopeFilter = () => effectiveChannels().length > 0 || effectiveAccountIds().length > 0;
   const tabCounts = (): InboxCounts | null => {
-    if (effectiveChannels().length === 0) return counts();
+    if (!hasScopeFilter()) return counts();
     const f = filteredCounts();
     return f !== null && f.forKey === channelsKey() ? f.counts : null;
   };
+  /** RS #570: screen-level computed account metadata & channel counts (0 per-row signals inside `<List>`). */
+  const accountMetaMap = computed(() => accountByIdMap(managedAccounts()));
+  const accountCountsByChannel = computed(() => channelAccountCounts(managedAccounts()));
   // The tab badges follow the platforms; the sidebar badge (`inboxUnreadTotal`) and the platform list below never do.
   const unreadTotal = () => tabCounts()?.unread ?? 0;
   const waitingTotal = () => tabCounts()?.waiting ?? 0;
@@ -498,12 +517,12 @@ export function ConversationScreen() {
     return c.replyTargets[0] ?? null;
   };
 
-  const syncComposerTarget = (c: InboxItem, enabledChannels: readonly string[]) => {
+  const syncComposerTarget = (c: InboxItem, enabledKeys: readonly string[]) => {
     const prevTarget = resolveActiveTarget(c);
-    const nextTarget = resolveComposerTargetForActiveChannels(
+    const nextTarget = resolveComposerTargetForActiveKeys(
       c.replyTargets,
       selectedTargetId(),
-      enabledChannels,
+      enabledKeys,
     );
     const nextId = nextTarget?.conversationId ?? null;
     if (nextId !== selectedTargetId()) {
@@ -518,9 +537,11 @@ export function ConversationScreen() {
     }
   };
 
+  const targetOptionsOf = (c: InboxItem) => resolveTargetFilterOptions(c, accountMetaMap());
+
   const syncActiveChannelsForItem = (c: InboxItem): string[] => {
-    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
-    const next = reconcileActiveChannels(available, activeChannelsPerKey.get(c.key));
+    const available = targetOptionsOf(c).map((o) => o.key ?? o.normalized);
+    const next = reconcileActiveFilterKeys(available, activeChannelsPerKey.get(c.key));
     if (available.length > 0) {
       activeChannelsPerKey.set(c.key, next);
     } else {
@@ -534,11 +555,11 @@ export function ConversationScreen() {
     for (const item of items) {
       const stored = activeChannelsPerKey.get(item.key);
       if (stored) {
-        const available = resolveChannelFilterOptions(item).map((o) => o.channel);
+        const available = targetOptionsOf(item).map((o) => o.key ?? o.normalized);
         if (available.length === 0) {
           activeChannelsPerKey.delete(item.key);
         } else {
-          activeChannelsPerKey.set(item.key, reconcileActiveChannels(available, stored));
+          activeChannelsPerKey.set(item.key, reconcileActiveFilterKeys(available, stored));
         }
       }
     }
@@ -546,12 +567,12 @@ export function ConversationScreen() {
     if (!cur) return;
     const updated = items.find((i) => i.key === cur.key);
     if (!updated) return;
-    const prevAvail = resolveChannelFilterOptions(cur).map((o) => o.channel);
-    const nextAvail = resolveChannelFilterOptions(updated).map((o) => o.channel);
-    const wasAll = prevAvail.length > 0 && isAllChannelsActive(prevAvail, activeChannels());
+    const prevAvail = targetOptionsOf(cur).map((o) => o.key ?? o.normalized);
+    const nextAvail = targetOptionsOf(updated).map((o) => o.key ?? o.normalized);
+    const wasAll = prevAvail.length > 0 && isAllFilterKeysActive(prevAvail, activeChannels());
     const nextActive = wasAll
       ? [...nextAvail]
-      : reconcileActiveChannels(nextAvail, activeChannelsPerKey.get(updated.key));
+      : reconcileActiveFilterKeys(nextAvail, activeChannelsPerKey.get(updated.key));
     if (nextAvail.length > 0) activeChannelsPerKey.set(updated.key, nextActive);
     else activeChannelsPerKey.delete(updated.key);
     // RS #437: a profile enrich (title, avatar, pin, mute, members) must refresh the open header at once, but only a change
@@ -559,7 +580,7 @@ export function ConversationScreen() {
     const channelsChanged =
       inboxChannelsChanged(cur, updated) ||
       nextAvail.length !== prevAvail.length ||
-      nextAvail.some((ch, idx) => normalizeChannelKey(ch) !== normalizeChannelKey(prevAvail[idx]));
+      nextAvail.some((k, idx) => k !== prevAvail[idx]);
     const profileChanged = inboxProfileChanged(cur, updated);
     if (profileChanged || channelsChanged) {
       current.set({ ...updated, unreadCount: cur.unreadCount === 0 ? 0 : updated.unreadCount });
@@ -597,7 +618,11 @@ export function ConversationScreen() {
     async (cursor) => {
       await startCore();
       await loadInboxChannels();
-      const page = (await Conversations.inboxPage(inboxQuery(tab(), effectiveChannels(), search()), cursor, 50)) as Page<InboxItem>;
+      const page = (await Conversations.inboxPage(
+        inboxQuery(tab(), effectiveChannels(), search(), effectiveAccountIds()),
+        cursor,
+        50,
+      )) as Page<InboxItem>;
       if (Array.isArray(page.items)) {
         page.items = guardUnread(page.items);
         if (cursor === null) reconcileAfterInboxPage(page.items);
@@ -642,6 +667,10 @@ export function ConversationScreen() {
   });
 
   const activeTarget = () => resolveActiveTarget(current());
+  /** RS #570 Sticky-Reply Guard: warns if the user manually switched away from the latest inbound account. */
+  const stickyWarning = computed(() =>
+    evaluateStickyReplyMismatch(current()?.replyTargets ?? [], activeTarget()?.conversationId ?? null, accountMetaMap()),
+  );
   const isFacebookThread = () => activeTarget()?.channel === "messenger";
   const facebookLastInbound = () => resolveFacebookLastInboundAt(activeTarget(), messages());
   /** RS #494: the channel chip of a bubble is only for a conversation merged from several channels. */
@@ -696,13 +725,14 @@ export function ConversationScreen() {
     cursor: unknown | null,
     channelsOverride?: readonly string[],
   ): Promise<TimelinePage> => {
-    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
-    const effectiveActive = reconcileActiveChannels(available, channelsOverride ?? activeChannels());
+    const opts = targetOptionsOf(c);
+    const availableKeys = opts.map((o) => o.key ?? o.normalized);
+    const effectiveActive = reconcileActiveFilterKeys(availableKeys, channelsOverride ?? activeChannels());
     let page: TimelinePage;
     if (c.kind === "customer" && typeof c.leadId === "number") {
       const ch =
         effectiveActive.length > 0
-          ? effectiveActive
+          ? activeChannelsForFilterKeys(opts, effectiveActive)
           : c.channels && c.channels.length > 0
             ? c.channels.map((b) => b.channel)
             : ["zalo", "whatsapp", "messenger", "email"];
@@ -714,10 +744,10 @@ export function ConversationScreen() {
       if (convId === null || convId === undefined) return { items: [], nextCursor: null };
       page = (await Conversations.timeline(convId, cursor, 50)) as TimelinePage;
     }
-    if (!isGroupConversation(c) && available.length >= 2 && !isAllChannelsActive(available, effectiveActive)) {
+    if (!isGroupConversation(c) && availableKeys.length >= 2 && !isAllFilterKeysActive(availableKeys, effectiveActive)) {
       return {
         ...page,
-        items: filterMessagesByChannels(page.items, c, effectiveActive),
+        items: filterMessagesByTargetKeys(page.items, c, effectiveActive, accountMetaMap()),
       };
     }
     return page;
@@ -1042,7 +1072,7 @@ export function ConversationScreen() {
     const prev = activeChannels();
     const same =
       prev.length === next.length &&
-      prev.every((ch, idx) => normalizeChannelKey(ch) === normalizeChannelKey(next[idx]));
+      prev.every((k, idx) => k === next[idx]);
     if (same) return;
     activeChannelsPerKey.set(c.key, next);
     activeChannels.set(next);
@@ -1050,19 +1080,19 @@ export function ConversationScreen() {
     void loadTimeline(c, next);
   };
 
-  const toggleChannelView = (ch: string) => {
+  const toggleChannelView = (keyOrCh: string) => {
     const c = current();
-    if (!c || !canFilterConversationChannels(c)) return;
-    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
-    const next = toggleActiveChannel(available, activeChannels(), ch);
+    if (!c || !canFilterConversationTargets(c)) return;
+    const available = targetOptionsOf(c).map((o) => o.key ?? o.normalized);
+    const next = toggleActiveFilterKey(available, activeChannels(), keyOrCh);
     applyChannelFilter(c, next);
   };
 
   const selectAllChannelViews = () => {
     const c = current();
-    if (!c || !canFilterConversationChannels(c)) return;
-    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
-    if (isAllChannelsActive(available, activeChannels())) return;
+    if (!c || !canFilterConversationTargets(c)) return;
+    const available = targetOptionsOf(c).map((o) => o.key ?? o.normalized);
+    if (isAllFilterKeysActive(available, activeChannels())) return;
     applyChannelFilter(c, available);
   };
 
@@ -1088,7 +1118,7 @@ export function ConversationScreen() {
       closeVideoViewer();
       memberProfile.set(null);
       fbSelectedTag.set(null);
-      const initialTarget = resolveComposerTargetForActiveChannels(c.replyTargets, null, nextChannels);
+      const initialTarget = resolveComposerTargetForActiveKeys(c.replyTargets, null, nextChannels);
       selectedTargetId.set(initialTarget?.conversationId ?? null);
       // The members and the picked @mentions belong to the group that was open, never to this one.
       mentionMembers.set([]);
@@ -1261,6 +1291,39 @@ export function ConversationScreen() {
     visibleChannels([...channels(), ...rowChannels(), ...counts().present, ...configured()])
       .filter((c): c is { id: FilterableChannelId; label: string } => c.id !== "all"),
   );
+  /** RS #570: per-account unread counts (prefers `counts().byAccount` from whole inbox, falls back to loaded rows). */
+  const accountUnreadMap = computed<Record<number, number>>(() => {
+    const fromCounts = counts().byAccount;
+    if (fromCounts && Object.keys(fromCounts).length > 0) return fromCounts;
+    const out: Record<number, number> = {};
+    for (const r of inbox.items()) {
+      if (r.unreadCount <= 0) continue;
+      const seen = new Set<number>();
+      for (const t of r.replyTargets ?? []) {
+        if (t.channelAccountId > 0) seen.add(t.channelAccountId);
+      }
+      for (const id of seen) out[id] = (out[id] ?? 0) + 1;
+    }
+    return out;
+  });
+  /** RS #570: accounts grouped by normalized channel id for the 2-level `InboxChannelFilter` popover. */
+  const filterAccountsByChannel = computed<Record<string, AccountFilterOption[]>>(() => {
+    const unreadByAcc = accountUnreadMap();
+    const out: Record<string, AccountFilterOption[]> = {};
+    for (const acc of sortAccountsByChannelGroup(managedAccounts().filter((a) => a.enabled !== false))) {
+      const ch = normalizeChannelKey(acc.channel);
+      if (ch === "other") continue;
+      const list = (out[ch] ??= []);
+      list.push({
+        id: acc.id,
+        channel: ch,
+        nickname: accountNickname(acc),
+        colorTag: acc.colorTag,
+        unread: unreadByAcc[acc.id] ?? 0,
+      });
+    }
+    return out;
+  });
   /**
    * RS #517 N3: the platforms the inbox is really narrowed to. Ticking every platform ("Chọn tất cả") is no filter: this is
    * empty then, so the list, the counts, the chip and the "filtered" empty state all read as unfiltered (the checkboxes
@@ -1271,7 +1334,7 @@ export function ConversationScreen() {
     if (allPlatforms()) return [];
     const raw = channels();
     const chips = channelChips();
-    return raw.length > 0 && chips.length > 0 && chips.every((c) => raw.includes(c.id)) ? [] : raw;
+    return raw.length > 0 && accountIds().length === 0 && chips.length > 0 && chips.every((c) => raw.includes(c.id)) ? [] : raw;
   });
   /**
    * RS #522: what the menu shows as ticked: every platform now listed while "Chọn tất cả" is on (a platform that appears
@@ -1299,18 +1362,21 @@ export function ConversationScreen() {
       await startCore();
       await loadInboxChannels();
       const only = [...effectiveChannels()];
+      const onlyAccs = [...effectiveAccountIds()];
       const [next, narrowed, direct, facebook, smtp] = await Promise.all([
         // The open conversation held read counts as read here too (the same `guardUnread` rule as the list): no +1 flash.
         Conversations.inboxCounts(heldReadKey()) as Promise<InboxCounts>,
-        // RS #510: the tab badges for the chosen platforms (the host counts them: the fast worker count has no channel filter).
-        only.length > 0 ? (Conversations.inboxCounts(heldReadKey(), only) as Promise<InboxCounts>) : Promise.resolve(null),
+        // RS #510 + #570: the tab badges for the chosen platforms / specific accounts.
+        only.length > 0 || onlyAccs.length > 0
+          ? (Conversations.inboxCounts(heldReadKey(), only, onlyAccs) as Promise<InboxCounts>)
+          : Promise.resolve(null),
         (Conversations.directChatAccounts() as Promise<DirectChatAccount[]>).catch(() => [] as DirectChatAccount[]),
         (Facebook.accounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
         (Templates.smtpAccounts() as Promise<unknown[]>).catch(() => [] as unknown[]),
       ]);
       if (seq !== countsSeq) return;
       counts.set(next);
-      filteredCounts.set(narrowed === null ? null : { forKey: only.join(","), counts: narrowed });
+      filteredCounts.set(narrowed === null ? null : { forKey: `${only.join(",")}|${onlyAccs.join(",")}`, counts: narrowed });
       inboxUnreadTotal.set(next.unread);
       configured.set(configuredChannels({ direct, facebook, smtp }));
     } catch {
@@ -2155,22 +2221,31 @@ export function ConversationScreen() {
   // ---- Filters & Lead linking ----
 
   const setTab = (next: InboxTab) => { tab.set(next); selectedKeys.set(new Set()); inboxFailed.set(false); void inbox.reload(); };
-  /** RS #510: any change of the chosen platforms drops the batch selection and re-reads the list. */
-  const applyChannels = (next: readonly FilterableChannelId[]) => {
-    setInboxChannels(next);
+  /** RS #510 + #570: any change of the chosen platforms or specific accounts drops batch selection and reloads. */
+  const applyChannelScope = (nextChannels: readonly FilterableChannelId[], nextAccIds: readonly number[]) => {
+    setInboxChannels(nextChannels, false, nextAccIds);
     selectedKeys.set(new Set());
     inboxFailed.set(false);
     void inbox.reload();
   };
-  const toggleChannelFilter = (id: FilterableChannelId) => applyChannels(toggleChannel(tickedChannels(), id));
+  const toggleChannelFilter = (id: FilterableChannelId) => {
+    const platformIds = (filterAccountsByChannel()[id] ?? []).map((a) => a.id);
+    const next = toggleTwoLevelPlatform(tickedChannels(), effectiveAccountIds(), id, platformIds);
+    applyChannelScope(next.channels, next.accountIds);
+  };
+  const toggleAccountFilter = (channelId: FilterableChannelId, accountId: number) => {
+    const platformIds = (filterAccountsByChannel()[channelId] ?? []).map((a) => a.id);
+    const next = toggleTwoLevelAccount(tickedChannels(), effectiveAccountIds(), channelId, accountId, platformIds);
+    applyChannelScope(next.channels, next.accountIds);
+  };
   /** RS #522: turns the "all platforms" mode on instead of storing today's list (a new platform would be left out). */
   const selectAllChannelFilters = () => {
-    setInboxChannels([], true);
+    setInboxChannels([], true, []);
     selectedKeys.set(new Set());
     inboxFailed.set(false);
     void inbox.reload();
   };
-  const clearChannelFilters = () => applyChannels([]);
+  const clearChannelFilters = () => applyChannelScope([], []);
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   const setSearch = (next: string) => {
@@ -2565,6 +2640,10 @@ export function ConversationScreen() {
   };
   // Native events and the ones the host emits after a worker write (`coreEvents.ts`, #173) arrive the same way.
   const onCoreEvent = (name: string, payload: unknown) => {
+    if (name === "account-status-changed") {
+      if (!applyAccountStatusChangedEvent(payload)) void loadManagedAccounts({ includeDisabled: false });
+      return;
+    }
     if (name !== "conversation-invalidated" && name !== "conversation-message-delta") return;
     const eventConv = conversationOf(payload);
     const reason = (payload as { reason?: unknown } | null)?.reason;
@@ -2596,10 +2675,21 @@ export function ConversationScreen() {
     if (!c || convId === null || !itemConversationIds(c).includes(convId)) return;
     const delta = (payload as { message?: Message } | null)?.message;
     if (name === "conversation-message-delta" && delta && typeof delta.id === "number") {
-      if (canFilterConversationChannels(c)) {
-        const deltaChannel = resolveMessageChannel(delta, c, convId);
-        if (deltaChannel !== null && !isChannelEnabled(deltaChannel, activeChannels())) {
-          return;
+      if (canFilterConversationTargets(c)) {
+        const opts = targetOptionsOf(c);
+        const hasConvKeys = opts.some((o) => (o.key ?? o.normalized).startsWith("conv:"));
+        if (hasConvKeys) {
+          const convKey = `conv:${delta.conversationId ?? convId}`;
+          const deltaChannel = resolveMessageChannel(delta, c, convId);
+          const allowed =
+            isFilterKeyEnabled(convKey, activeChannels()) ||
+            (deltaChannel !== null && isFilterKeyEnabled(deltaChannel, activeChannels()));
+          if (!allowed) return;
+        } else {
+          const deltaChannel = resolveMessageChannel(delta, c, convId);
+          if (deltaChannel !== null && !isFilterKeyEnabled(deltaChannel, activeChannels())) {
+            return;
+          }
         }
       }
       const known = messages().some((m) => m.id === delta.id);
@@ -2639,6 +2729,7 @@ export function ConversationScreen() {
 
   void inbox.reload();
   void loadQuickTemplates();
+  void loadManagedAccounts({ includeDisabled: false });
   // RS #424: opening Hội thoại revives a Zalo worker that died of a transient failure (never after fatal exit / explicit stop).
   recoverZaloWorkerOnScreenOpen();
   const zaloWorkerNoticeText = computed(() => zaloWorkerNotice(zaloWorkerState(), zaloWorkerPermanent()));
@@ -2681,9 +2772,22 @@ export function ConversationScreen() {
                 </View>
               </View>
             </View>
-            {/* Line 2: one-line preview, state icons and the unread badge on the right. */}
-            <View class="flex-row items-center gap-2">
+            {/* Line 2: one-line preview, optional Progressive-Disclosure account pill (>= 2 accounts on platform), state icons & unread badge. */}
+            <View class="flex-row items-center gap-1.5">
               <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="min-w-0 flex-1 truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt, c().title))}</Text>
+              <If when={resolveInboxRowAccountPill(c(), accountMetaMap(), accountCountsByChannel()) !== null}>
+                <View
+                  testID={`inbox-account-pill-${zone === "pinned" ? "pinned-" : ""}${c().key}`}
+                  class="h-4 max-w-[96px] shrink-0 flex-row items-center gap-1 rounded-full border border-edge bg-ink/5 px-1.5"
+                >
+                  <View
+                    class={`h-1.5 w-1.5 shrink-0 rounded-full ${accountColorSpec(resolveInboxRowAccountPill(c(), accountMetaMap(), accountCountsByChannel())?.colorTag).dotClass}`}
+                  />
+                  <Text class="min-w-0 truncate text-[10px] leading-none text-ink-secondary">
+                    {resolveInboxRowAccountPill(c(), accountMetaMap(), accountCountsByChannel())?.nickname ?? ""}
+                  </Text>
+                </View>
+              </If>
               <If when={c().isPinned === true}><Icon testID={`inbox-pin-icon-${c().key}`} name="pin" size={12} class="tint-ink-tertiary" /></If>
               <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-tertiary" /></If>
               <If when={c().unreadCount > 0}><Badge testID={`inbox-unread-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} label={String(c().unreadCount)} tone={muted() ? "neutral" : "success"} /></If>
@@ -2749,10 +2853,13 @@ export function ConversationScreen() {
             <InboxChannelFilter
               channels={tickedChannels}
               effective={effectiveChannels}
+              selectedAccountIds={effectiveAccountIds}
+              accountsByChannel={filterAccountsByChannel}
               options={channelChips}
               unread={channelUnread}
               enabled={channelEnabled}
               onToggle={toggleChannelFilter}
+              onToggleAccount={toggleAccountFilter}
               onSelectAll={selectAllChannelFilters}
               onClear={clearChannelFilters}
               open={channelMenuOpen}
@@ -2767,7 +2874,13 @@ export function ConversationScreen() {
             moreOpen={tabMoreOpen}
             onMoreOpen={(o) => { if (o) channelMenuOpen.set(false); tabMoreOpen.set(o); }}
           />
-          <InboxChannelChip channels={effectiveChannels} options={channelChips} onClear={clearChannelFilters} />
+          <InboxChannelChip
+            channels={effectiveChannels}
+            selectedAccountIds={effectiveAccountIds}
+            accountsByChannel={filterAccountsByChannel}
+            options={channelChips}
+            onClear={clearChannelFilters}
+          />
           <If when={selectMode()}>
             <View testID="inbox-batch-bar" class="gap-2 rounded-[8px] bg-ink/4 px-3 py-2">
               <View class="flex-row items-center justify-between gap-2">
@@ -2798,8 +2911,8 @@ export function ConversationScreen() {
         <If when={!inbox.ready() && inboxFailed()}>
           <ErrorState message="Chưa tải được hộp thư. Kiểm tra kết nối rồi thử lại." onRetry={() => { inboxFailed.set(false); void inbox.reload(); }} />
         </If>
-        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), effectiveChannels(), search())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
-        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), effectiveChannels(), search())}>
+        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), effectiveChannels(), search(), effectiveAccountIds())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
+        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), effectiveChannels(), search(), effectiveAccountIds())}>
           <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
         </If>
         <If when={stripShown()}>
@@ -2836,7 +2949,7 @@ export function ConversationScreen() {
                 <View class="min-w-0 flex-1 gap-0.5">
                   <View class="flex-row items-center gap-1.5">
                     <Text testID="chat-title" class="min-w-0 shrink truncate text-[15px] font-semibold text-ink">{c().title}</Text>
-                    <If when={!canFilterConversationChannels(c())}>
+                    <If when={!canFilterConversationTargets(c())}>
                       <ChannelBadgeRow
                         channels={c().channels}
                         replyTargets={c().replyTargets}
@@ -2850,14 +2963,18 @@ export function ConversationScreen() {
                   </If>
                   <If when={!showZaloWorkerNotice()}>
                     <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">
-                      {chatSubline(c(), resolveChannelFilterOptions(c()).map((o) => o.channel), activeChannels())}
+                      {(() => {
+                        const opts = targetOptionsOf(c());
+                        const labelMap = new Map(opts.map((o) => [o.key ?? o.normalized, o.label]));
+                        return chatSubline(c(), opts.map((o) => o.key ?? o.normalized), activeChannels(), labelMap);
+                      })()}
                     </Text>
                   </If>
                 </View>
-                <If when={canFilterConversationChannels(c())}>
+                <If when={canFilterConversationTargets(c())}>
                   <View class="shrink-0">
                     <ChannelViewFilter
-                      options={() => resolveChannelFilterOptions(c())}
+                      options={() => targetOptionsOf(c())}
                       activeChannels={activeChannels}
                       onToggle={toggleChannelView}
                       onSelectAll={selectAllChannelViews}
@@ -3193,6 +3310,9 @@ export function ConversationScreen() {
                   attachments={attachments}
                   replyTargets={() => c().replyTargets}
                   selectedTargetId={() => activeTarget()?.conversationId ?? null}
+                  accounts={accountMetaMap}
+                  channelCounts={accountCountsByChannel}
+                  stickyWarning={stickyWarning}
                   emojiOpen={emojiPickerOpen}
                   templatesOpen={quickPickerOpen}
                   onDraftChange={handleDraftChange}

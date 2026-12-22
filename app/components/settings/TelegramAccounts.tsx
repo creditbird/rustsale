@@ -1,8 +1,18 @@
-import { computed, Image, cleanup, signal, Text, View } from "nsh";
+import { computed, effect, Image, cleanup, signal, Text, View } from "nsh";
 import { ConversationNetwork, Conversations } from "../../stores/coreBridge";
 import { subscribeCoreEvents } from "../../stores/coreEventSource";
 import { startCore } from "../../stores/core";
 import { normalizeChannel } from "../../stores/channelRegistry";
+import {
+  accountColorSpec,
+  formatDailyQuota,
+  managedAccounts,
+  pauseAccount,
+  refreshAccountHealth,
+  resumeAccount,
+  setAccountDefault,
+  type ManagedAccount,
+} from "../../stores/accounts";
 import {
   formatTelegramCountdown,
   makeTelegramAttemptId,
@@ -74,8 +84,22 @@ function statusBadge(status: string | null | undefined): { label: string; tone: 
  * - Password state is cleared immediately when submitted and whenever the modal closes/cancels/unmounts.
  * - 2FA password is never logged, toasted, or echoed in UI text.
  */
-export function TelegramAccounts() {
+export interface TelegramAccountsProps {
+  /** Incrementing signal from `AccountsHub` (`+ Thêm tài khoản -> Telegram`) to open the login modal directly. */
+  openLoginSeq?: () => number;
+  /** Called right after a Telegram login succeeds with a real DB `accountId > 0` for the quick nickname/color banner. */
+  onPostLogin?: (target: { id: number; channel: string; defaultLabel: string }) => void;
+  /** Opens the shared nickname/color modal on the parent hub. */
+  onEditMeta?: (acc: ManagedAccount) => void;
+  /** Opens the shared safety/proxy modal on the parent hub. */
+  onEditSafety?: (acc: ManagedAccount) => void;
+  /** Called when Telegram accounts change so the parent hub count/list stays in sync. */
+  onAccountsChanged?: () => void;
+}
+
+export function TelegramAccounts(props: TelegramAccountsProps = {}) {
   let disposed = false;
+  let lastOpenSeq = props.openLoginSeq?.() ?? 0;
 
   const accounts = signal<TelegramAccountRow[]>([]);
   const localAuthorized = signal<LocalAuthorizedEntry[]>([]);
@@ -526,6 +550,10 @@ export function TelegramAccounts() {
         { row: nextRow, knownDbIds },
       ]);
       notify("Đã kết nối tài khoản Telegram", "success");
+      if (ev.accountId > 0) {
+        props.onPostLogin?.({ id: ev.accountId, channel: "telegram", defaultLabel: label });
+      }
+      props.onAccountsChanged?.();
       void load();
       return;
     }
@@ -602,6 +630,58 @@ export function TelegramAccounts() {
 
   void load();
 
+  effect(() => {
+    const seq = props.openLoginSeq?.() ?? 0;
+    if (seq > lastOpenSeq) {
+      lastOpenSeq = seq;
+      openLoginModal("qr");
+    }
+  });
+
+  const managedById = computed(() => {
+    const m = new Map<number, ManagedAccount>();
+    for (const a of managedAccounts()) {
+      if (normalizeChannel(a.channel) === "telegram") m.set(a.id, a);
+    }
+    return m;
+  });
+
+  const togglePauseTg = async (acc: ManagedAccount) => {
+    try {
+      const paused = (acc.pausedAt !== null && acc.pausedAt !== "") || acc.status === "paused";
+      if (paused) {
+        await resumeAccount(acc.id);
+        notify("Đã tiếp tục tài khoản Telegram", "success");
+      } else {
+        await pauseAccount(acc.id);
+        notify("Đã tạm dừng tài khoản Telegram", "success");
+      }
+      props.onAccountsChanged?.();
+      void load();
+    } catch {
+      notify("Không cập nhật được trạng thái tài khoản Telegram", "danger");
+    }
+  };
+
+  const setDefaultTg = async (acc: ManagedAccount) => {
+    try {
+      await setAccountDefault(acc.id);
+      notify("Đã đặt làm tài khoản Telegram mặc định", "success");
+      props.onAccountsChanged?.();
+    } catch {
+      notify("Không đặt được tài khoản mặc định", "danger");
+    }
+  };
+
+  const checkHealthTg = async (acc: ManagedAccount) => {
+    try {
+      await refreshAccountHealth(acc.id);
+      notify("Đã cập nhật trạng thái tài khoản Telegram", "success");
+    } catch {
+      void load();
+    }
+  };
+
   const workerNotice = computed(() =>
     telegramWorkerNotice(telegramWorkerState(), telegramWorkerPermanent(), telegramWorkerProblem()),
   );
@@ -643,26 +723,87 @@ export function TelegramAccounts() {
         <View testID="settings-tg-list" class="gap-2">
           <Each of={visibleAccounts()} key={(a) => String(a.id)}>
             {(a) => {
-              const badge = () => statusBadge(a().connectionStatus);
+              const meta = () => managedById().get(a().id) ?? null;
+              const isPaused = () => {
+                const m = meta();
+                return m !== null && ((m.pausedAt !== null && m.pausedAt !== "") || m.status === "paused");
+              };
+              const badge = () => (isPaused() ? { label: "Tạm dừng", tone: "neutral" as const } : statusBadge(a().connectionStatus));
+              const dotClass = () => accountColorSpec(meta()?.colorTag).dotClass;
+              const titleText = () =>
+                meta()?.label?.trim() || a().displayName?.trim() || a().phoneNumber?.trim() || `Telegram #${a().id}`;
               return (
                 <View testID={`settings-tg-account-${a().id}`} class={`gap-2 p-3 ${CARD}`}>
                   <View class="flex-row items-center gap-2.5">
                     <ChannelBadge channel="telegram" variant="glyph" />
                     <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="truncate text-[13px] font-medium text-ink">
-                        {a().displayName?.trim() || a().phoneNumber?.trim() || `Telegram #${a().id}`}
-                      </Text>
+                      <View class="flex-row flex-wrap items-center gap-1.5">
+                        <If when={meta() !== null}>
+                          <View testID={`account-color-dot-${a().id}`} class={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass()}`} />
+                        </If>
+                        <Text class="truncate text-[13px] font-medium text-ink">{titleText()}</Text>
+                        <If when={meta()?.isDefault === true}>
+                          <Badge testID={`account-default-badge-${a().id}`} label="Mặc định" tone="accent" />
+                        </If>
+                      </View>
                       <If when={Boolean(a().phoneNumber)}>
                         <Text class="truncate font-mono text-xs text-ink-secondary">{a().phoneNumber ?? ""}</Text>
+                      </If>
+                      <If when={meta() !== null}>
+                        <Text testID={`account-quota-${a().id}`} class="text-xs tabular-nums text-ink-secondary">
+                          {formatDailyQuota(meta()?.todayOutbound ?? 0, meta()?.ratePolicyJson)}
+                        </Text>
                       </If>
                     </View>
                     <Badge label={badge().label} tone={badge().tone} />
                   </View>
-                  <If when={badge().tone !== "success"}>
-                    <View class="flex-row justify-end">
-                      <Button testID={`settings-tg-relogin-${a().id}`} size="sm" label="Đăng nhập lại" onPress={() => openLoginModal("qr")} />
-                    </View>
-                  </If>
+                  <View class="flex-row flex-wrap items-center justify-end gap-1.5">
+                    <If when={badge().tone !== "success" && !isPaused()}>
+                      <Button testID={`settings-tg-relogin-${a().id}`} variant="primary" size="sm" label="Đăng nhập lại" onPress={() => openLoginModal("qr")} />
+                    </If>
+                    <If when={meta() !== null}>
+                      <Button
+                        testID={isPaused() ? `account-resume-${a().id}` : `account-pause-${a().id}`}
+                        size="sm"
+                        icon={isPaused() ? "play" : "pause"}
+                        label={isPaused() ? "Tiếp tục" : "Tạm dừng"}
+                        onPress={() => { const m = meta(); if (m) void togglePauseTg(m); }}
+                      />
+                      <Button
+                        testID={`account-verify-${a().id}`}
+                        size="sm"
+                        label="Kiểm tra"
+                        onPress={() => { const m = meta(); if (m) void checkHealthTg(m); }}
+                      />
+                      <If when={props.onEditMeta !== undefined}>
+                        <IconButton
+                          testID={`account-edit-meta-${a().id}`}
+                          icon="pencil"
+                          label="Đổi biệt danh & màu"
+                          tooltip="Đổi biệt danh & màu"
+                          onPress={() => { const m = meta(); if (m) props.onEditMeta?.(m); }}
+                        />
+                      </If>
+                      <If when={meta()?.isDefault !== true}>
+                        <IconButton
+                          testID={`account-set-default-${a().id}`}
+                          icon="shield-check"
+                          label="Đặt làm mặc định"
+                          tooltip="Đặt làm mặc định"
+                          onPress={() => { const m = meta(); if (m) void setDefaultTg(m); }}
+                        />
+                      </If>
+                      <If when={props.onEditSafety !== undefined}>
+                        <IconButton
+                          testID={`account-safety-${a().id}`}
+                          icon="settings"
+                          label="Cài đặt gửi & an toàn"
+                          tooltip="Cài đặt gửi & an toàn"
+                          onPress={() => { const m = meta(); if (m) props.onEditSafety?.(m); }}
+                        />
+                      </If>
+                    </If>
+                  </View>
                 </View>
               );
             }}

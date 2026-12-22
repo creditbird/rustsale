@@ -99,7 +99,9 @@ test("each account tab reads its channel list from the core", async () => {
   await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-all");
   await app.waitFor("id:settings-tab-zalo");
+  await app.press("id:settings-tab-zalo");
   await app.waitUntil(() => has(app, "Tài khoản Zalo"));
   await app.press("id:settings-tab-email");
   await app.waitUntil(() => has(app, "Tài khoản email"));

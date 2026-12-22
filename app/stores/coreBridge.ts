@@ -24,6 +24,8 @@ export const Categories: CoreNamespace = routed("Categories", () => unavailableC
 export const GoogleMaps: CoreNamespace = routed("GoogleMaps", () => unavailableCore("GoogleMaps"));
 export const GoogleMapsMore: CoreNamespace = routed("GoogleMapsMore", () => unavailableCore("GoogleMapsMore"));
 export const ImportLeads: CoreNamespace = routed("ImportLeads", () => unavailableCore("ImportLeads"));
+/** RS #570 (Wave 2): unified multi-account management RPCs on `rsale-daemon` (`accounts.*`). */
+export const Accounts: CoreNamespace = routed("Accounts", () => unavailableCore("Accounts"));
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";
 export type {

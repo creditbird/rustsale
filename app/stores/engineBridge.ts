@@ -17,6 +17,7 @@
  */
 import { WorkerError } from "../worker/errors";
 import { CoreError, asCoreError, isStateConflict, isTransientLock } from "./coreError";
+import { callDesktopDaemon, hasDesktopDaemonCallerOverride, hasDesktopDaemonFactoryOverride } from "./daemon";
 import { type EngineCall, callEngine, hasEngineCallerOverride } from "./engineOps";
 import {
   type RulSidecarCall,
@@ -173,6 +174,8 @@ export interface EngineBridgeOptions {
   scraperCall?: RulSidecarCall;
   /** Override the pure-Rul media/outbox worker caller (non-Zalo outbox + `importGroupMembers`). */
   mediaCall?: RulSidecarCall;
+  /** Override the `rsale-daemon` direct RPC caller (`accounts.*`, RS #570). */
+  daemonCall?: EngineCall;
   /** Async fallback lookup for outbox channel resolution on cache miss. */
   resolveOutboxChannel?: OutboxChannelResolver;
   /**
@@ -284,7 +287,17 @@ export const ENGINE_UTIL_KEYS: readonly string[] = [
   "Settings.stageBackupDiscard",
 ];
 
-/** All 55 engine + zalo-worker + telegram-worker bridged `Module.command` keys (#322 + #370 + #499). */
+/** RS #570 (Wave 2): unified multi-account management RPCs on `rsale-daemon` (`daemon_pool.wl`). */
+export const ACCOUNTS_BRIDGE_KEYS: readonly string[] = [
+  "Accounts.list",
+  "Accounts.updateMeta",
+  "Accounts.setDefault",
+  "Accounts.pause",
+  "Accounts.resume",
+  "Accounts.health",
+];
+
+/** All engine + zalo-worker + telegram-worker + daemon accounts bridged `Module.command` keys (#322 + #370 + #499 + #570). */
 export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_OUTBOX_KEYS,
   ...ZALO_WORKER_KEYS,
@@ -294,6 +307,7 @@ export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_SMTP_KEYS,
   ...ENGINE_IMPORT_KEYS,
   ...ENGINE_UTIL_KEYS,
+  ...ACCOUNTS_BRIDGE_KEYS,
 ];
 
 /** Map from `Module.command` to the exact NDJSON op name on `rsale-wa-worker` / `rsale-zalo-worker`. */
@@ -362,6 +376,13 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "Settings.stageBackupChunk": "backup.stageChunk",
   "Settings.stageBackupFinish": "backup.stageFinish",
   "Settings.stageBackupDiscard": "backup.stageDiscard",
+  // RS #570: multi-account management RPCs on rsale-daemon
+  "Accounts.list": "accounts.list",
+  "Accounts.updateMeta": "accounts.updateMeta",
+  "Accounts.setDefault": "accounts.setDefault",
+  "Accounts.pause": "accounts.pause",
+  "Accounts.resume": "accounts.resume",
+  "Accounts.health": "accounts.health",
 };
 
 /** Exact NDJSON op names handled by `rsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
@@ -867,6 +888,14 @@ function defaultSidecarCaller(kind: "util" | "scraper" | "media", live: RulSidec
   return live;
 }
 
+const liveDaemonAccountsCaller: EngineCall = (op, args, o) => callDesktopDaemon("daemon", op, args, o);
+
+function defaultDaemonAccountsCaller(): EngineCall {
+  if (hasDesktopDaemonCallerOverride() || hasDesktopDaemonFactoryOverride()) return liveDaemonAccountsCaller;
+  if (hasEngineCallerOverride()) return callEngine;
+  return liveDaemonAccountsCaller;
+}
+
 export function engineHandlers(
   call: EngineCall = callEngine,
   options: EngineBridgeOptions = {},
@@ -898,6 +927,13 @@ export function engineHandlers(
     if (call !== callEngine) return call;
     return defaultSidecarCaller("media", callMediaWorker);
   };
+  const resolveDaemonAccounts = (): EngineCall => {
+    if (options.daemonCall !== undefined) return options.daemonCall;
+    if (call !== callEngine) return call;
+    return defaultDaemonAccountsCaller();
+  };
+  const invokeDaemonAccounts = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveDaemonAccounts(), op, args, opts);
   const invokeZalo = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveZalo(), op, args, opts);
   const invokeTelegram = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
@@ -1168,6 +1204,26 @@ export function engineHandlers(
       invokeBackup("backup.stageChunk", { stageId, dataBase64 }),
     "Settings.stageBackupFinish": ([stageId]) => invokeBackup("backup.stageFinish", { stageId }),
     "Settings.stageBackupDiscard": ([opts]) => invokeBackup("backup.stageDiscard", asRecord(opts)),
+
+    // ---- RS #570: Multi-account management RPCs on `rsale-daemon` (`daemon_pool.wl`) ----
+    "Accounts.list": ([opts]) => invokeDaemonAccounts("accounts.list", compact(asRecord(opts))),
+    "Accounts.updateMeta": ([opts]) => invokeDaemonAccounts("accounts.updateMeta", compact(asRecord(opts))),
+    "Accounts.setDefault": ([opts]) => {
+      const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
+      return invokeDaemonAccounts("accounts.setDefault", args);
+    },
+    "Accounts.pause": ([opts]) => {
+      const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
+      return invokeDaemonAccounts("accounts.pause", args);
+    },
+    "Accounts.resume": ([opts]) => {
+      const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
+      return invokeDaemonAccounts("accounts.resume", args);
+    },
+    "Accounts.health": ([opts]) => {
+      const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
+      return invokeDaemonAccounts("accounts.health", args);
+    },
   };
 }
 

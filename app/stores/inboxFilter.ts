@@ -68,10 +68,12 @@ export interface InboxCounts {
   unread: number;
   waiting: number;
   byChannel: Record<string, number>;
+  /** RS #570: unread conversation count per `channelAccountId`. */
+  byAccount?: Record<number, number>;
   present: string[];
 }
 
-export const EMPTY_COUNTS: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
+export const EMPTY_COUNTS: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, byAccount: {}, present: [] };
 
 /**
  * RS #488: channels the user has set up, whatever their link state: any direct-chat account (Zalo / WhatsApp, even
@@ -114,9 +116,21 @@ export interface InboxQuery {
   /** RS #522: only archived conversations (the "Lưu trữ" tab); absent = the inbox without them. */
   archived?: boolean;
   channels?: FilterableChannelId[];
+  /** RS #570: specific `channelAccountId`s selected in the 2-level inbox filter. */
+  accountIds?: number[];
   unreadOnly?: boolean;
   pinnedOnly?: boolean;
   waitingOnly?: boolean;
+}
+
+/** RS #570: positive integer account ids, deduped and ascending. */
+export function parseAccountIds(raw: unknown): number[] {
+  const list: unknown[] = Array.isArray(raw) ? raw : [];
+  const seen = new Set<number>();
+  for (const v of list) {
+    if (typeof v === "number" && Number.isInteger(v) && v > 0) seen.add(v);
+  }
+  return [...seen].sort((a, b) => a - b);
 }
 
 /** RS #510: the platform ids of a saved or incoming value, valid ones only, deduped, in registry order. */
@@ -132,7 +146,89 @@ export function toggleChannel(selected: InboxChannels, id: FilterableChannelId):
   return parseChannelSelection(selected.includes(id) ? selected.filter((c) => c !== id) : [...selected, id]);
 }
 
-export function inboxQuery(tab: InboxTab, channels: InboxChannels, search: string): InboxQuery {
+/**
+ * RS #570: 2-level platform -> account filter toggle helpers.
+ * - `channels` holds whole-platform picks (all accounts of that platform).
+ * - `accountIds` holds specific per-account picks for platforms with >= 2 accounts.
+ */
+export function toggleTwoLevelPlatform(
+  channels: InboxChannels,
+  accountIds: readonly number[],
+  channelId: FilterableChannelId,
+  platformAccountIds: readonly number[],
+): { channels: FilterableChannelId[]; accountIds: number[] } {
+  const pSet = new Set(platformAccountIds);
+  const wholeSelected = channels.includes(channelId);
+  const allChildrenSelected =
+    platformAccountIds.length >= 2 && platformAccountIds.every((id) => accountIds.includes(id));
+  if (wholeSelected || allChildrenSelected) {
+    return {
+      channels: parseChannelSelection(channels.filter((c) => c !== channelId)),
+      accountIds: parseAccountIds(accountIds.filter((id) => !pSet.has(id))),
+    };
+  }
+  return {
+    channels: parseChannelSelection([...channels, channelId]),
+    accountIds: parseAccountIds(accountIds.filter((id) => !pSet.has(id))),
+  };
+}
+
+export function toggleTwoLevelAccount(
+  channels: InboxChannels,
+  accountIds: readonly number[],
+  channelId: FilterableChannelId,
+  accountId: number,
+  platformAccountIds: readonly number[],
+): { channels: FilterableChannelId[]; accountIds: number[] } {
+  const pSet = new Set(platformAccountIds);
+  const otherAccounts = accountIds.filter((id) => !pSet.has(id));
+  if (channels.includes(channelId)) {
+    // Whole platform was checked -> unchecking one account keeps all sibling accounts checked.
+    const siblings = platformAccountIds.filter((id) => id !== accountId);
+    return {
+      channels: parseChannelSelection(channels.filter((c) => c !== channelId)),
+      accountIds: parseAccountIds([...otherAccounts, ...siblings]),
+    };
+  }
+  const currentForPlatform = accountIds.filter((id) => pSet.has(id));
+  const nextForPlatform = currentForPlatform.includes(accountId)
+    ? currentForPlatform.filter((id) => id !== accountId)
+    : [...currentForPlatform, accountId];
+  if (platformAccountIds.length >= 2 && platformAccountIds.every((id) => nextForPlatform.includes(id))) {
+    // All accounts of this platform are now checked -> collapse cleanly into whole-platform pick.
+    return {
+      channels: parseChannelSelection([...channels, channelId]),
+      accountIds: parseAccountIds(otherAccounts),
+    };
+  }
+  return {
+    channels: parseChannelSelection(channels),
+    accountIds: parseAccountIds([...otherAccounts, ...nextForPlatform]),
+  };
+}
+
+/** Parent platform checkbox state: `true` (all selected), `"mixed"` (some accounts selected), `false` (none). */
+export function platformCheckboxState(
+  channels: InboxChannels,
+  accountIds: readonly number[],
+  channelId: FilterableChannelId,
+  platformAccountIds: readonly number[],
+): boolean | "mixed" {
+  if (channels.includes(channelId)) return true;
+  if (platformAccountIds.length < 2) return false;
+  let picked = 0;
+  for (const id of platformAccountIds) if (accountIds.includes(id)) picked += 1;
+  if (picked === 0) return false;
+  if (picked === platformAccountIds.length) return true;
+  return "mixed";
+}
+
+export function inboxQuery(
+  tab: InboxTab,
+  channels: InboxChannels,
+  search: string,
+  accountIds?: readonly number[],
+): InboxQuery {
   const query: InboxQuery = { sort: "recent" };
   const text = search.trim();
   if (text !== "") query.search = text;
@@ -142,23 +238,38 @@ export function inboxQuery(tab: InboxTab, channels: InboxChannels, search: strin
   else if (tab === "archived") query.archived = true;
   else if (tab !== "all") query.kind = tab;
   if (channels.length > 0) query.channels = [...channels];
+  const accs = parseAccountIds(accountIds);
+  if (accs.length > 0) query.accountIds = accs;
   return query;
 }
 
 /** Whether any filter narrows the inbox (so an empty list reads "nothing matches", not "inbox is empty"). */
-export const isFiltered = (tab: InboxTab, channels: InboxChannels, search: string): boolean =>
-  tab !== "all" || channels.length > 0 || search.trim() !== "";
+export const isFiltered = (
+  tab: InboxTab,
+  channels: InboxChannels,
+  search: string,
+  accountIds?: readonly number[],
+): boolean =>
+  tab !== "all" || channels.length > 0 || (accountIds !== undefined && accountIds.length > 0) || search.trim() !== "";
 
-/** An account `ConversationNetwork.startDirect` can open a chat from (`Conversations.directChatAccounts`). */
+/** An account `ConversationNetwork.startDirect` can open a chat from (`Conversations.directChatAccounts` / `Accounts.list`). */
 export interface DirectChatAccount {
   id: number;
   channel: string;
   displayName: string | null;
   connectionStatus: string;
+  label?: string | null;
+  colorTag?: string | null;
+  isDefault?: boolean;
+  pausedAt?: string | null;
+  status?: string | null;
+  workerRunning?: boolean;
 }
 
-export const accountLabel = (a: DirectChatAccount): string =>
-  `${channelLabel(a.channel)} · ${a.displayName ?? `tài khoản ${a.id}`}`;
+export const accountLabel = (a: DirectChatAccount): string => {
+  const nick = (a.label ?? "").trim() || (a.displayName ?? "").trim() || `tài khoản ${a.id}`;
+  return `${channelLabel(a.channel)} · ${nick}`;
+};
 
 export interface DirectChatRequest {
   channelAccountId: number;

@@ -1,15 +1,20 @@
 import { cleanup, effect, Image, reduceMotion, signal, Text, View, type InputRef, type JSX, type PasteEvent } from "nsh";
-import { Button as Base, Input as BaseInput, Popover } from "nsh/base";
-import { BLUR_BAR, BLUR_FLOAT, FOCUS, GLASS_SURFACE, Icon, IconButton, POPUP_FROM, POPUP_MOTION, Tooltip } from "../../ui";
+import { Button as Base, Input as BaseInput, Popover, Select as BaseSelect } from "nsh/base";
+import { BLUR_BAR, BLUR_FLOAT, FIELD, FOCUS, GLASS_SURFACE, Icon, IconButton, MOTION_FAST, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import { activeMentionQuery, suggestMembers } from "../../stores/mentions";
+import { accountColorSpec } from "../../stores/accounts";
+import { channelSpec, normalizeChannel } from "../../stores/channelRegistry";
 import {
   channelDisplayLabel,
+  resolveTargetNickname,
+  type AccountMetaBrief,
   type GroupMemberDetail,
   formatBytes,
   isImageAttachment,
   type ComposerAttachmentItem,
   type InboxReplyTarget,
+  type StickyReplyGuardState,
 } from "../../stores/conversationAdv";
 import type { DropEventLike } from "../../stores/mediaSpool";
 
@@ -65,6 +70,12 @@ export interface ComposerBoxProps {
   templatesControl?: JSX.Element;
   /** RS #543 / #547: optional ref callback for focusing the composer input (clears to `null` on unmount). */
   onInputRef?: (ref: InputRef | null) => void;
+  /** RS #570: managed account metadata map for nickname + semantic color dot rendering. */
+  accounts?: () => ReadonlyMap<number, AccountMetaBrief>;
+  /** RS #570: enabled account counts per channel (Progressive Disclosure: show nickname/dot when >= 2). */
+  channelCounts?: () => Readonly<Record<string, number>>;
+  /** RS #570: Sticky-Reply Guard mismatch warning when user switched away from the latest inbound account. */
+  stickyWarning?: () => StickyReplyGuardState | null;
 }
 
 /**
@@ -117,6 +128,42 @@ export function ComposerBox(props: ComposerBoxProps) {
   const isEmpty = () =>
     props.draft().trim() === "" &&
     props.attachments().filter((a) => a.status === "ready" && a.stagedAttachmentId !== null).length === 0;
+
+  /** True when a reply target needs nickname + color dot (platform has >= 2 accounts OR >= 2 targets share this channel). */
+  const showAccountDetailForTarget = (t: InboxReplyTarget): boolean => {
+    const ch = normalizeChannel(t.channel);
+    if ((props.channelCounts?.()[ch] ?? 0) >= 2) return true;
+    let same = 0;
+    for (const r of props.replyTargets()) {
+      if (normalizeChannel(r.channel) === ch) same += 1;
+    }
+    return same >= 2;
+  };
+
+  const targetMeta = (t: InboxReplyTarget): AccountMetaBrief | undefined => props.accounts?.().get(t.channelAccountId);
+  const targetNick = (t: InboxReplyTarget): string => resolveTargetNickname(t, props.accounts?.());
+  const targetLabelText = (t: InboxReplyTarget): string =>
+    showAccountDetailForTarget(t) ? targetNick(t) : channelDisplayLabel(t.channel);
+  const targetAriaLabel = (t: InboxReplyTarget): string =>
+    showAccountDetailForTarget(t)
+      ? `Gửi qua ${channelDisplayLabel(t.channel)} · ${targetNick(t)}`
+      : `Gửi qua ${channelDisplayLabel(t.channel)}`;
+
+  const selectedTargetObj = (): InboxReplyTarget | null => {
+    const id = props.selectedTargetId();
+    return props.replyTargets().find((t) => t.conversationId === id) ?? props.replyTargets()[0] ?? null;
+  };
+
+  const selectItems = () =>
+    props.replyTargets().map((t) => ({
+      value: String(t.conversationId),
+      title: `${channelDisplayLabel(t.channel)} · ${targetNick(t)}`,
+    }));
+
+  const targetByValue = (val: string): InboxReplyTarget | undefined =>
+    props.replyTargets().find((t) => String(t.conversationId) === val);
+
+  const sticky = () => props.stickyWarning?.() ?? null;
 
   return (
     <View class="px-4 pb-3 pt-1.5">
@@ -209,27 +256,123 @@ export function ComposerBox(props: ComposerBoxProps) {
           </View>
         </If>
 
-        {/* Layer 1b + 2: @mention suggestions (groups only, a Popover over the input: Esc / press outside closes it) + borderless multiline input */}
-        <If when={props.replyTargets().length > 1}>
-          <View testID="composer-channel-selector" class="mb-1.5 flex-row items-center gap-1">
+        {/* Layer 1c: RS #570 Sticky-Reply Guard warning strip when user switches away from the latest inbound account */}
+        <If when={sticky()?.mismatch === true && sticky()?.warningText !== null}>
+          <View
+            testID="composer-sticky-warning"
+            class="mb-1.5 flex-row items-center gap-1.5 rounded-[8px] border border-warning/30 bg-warning/10 px-2.5 py-1"
+          >
+            <Icon name="triangle-alert" size={13} class="shrink-0 tint-warning" />
+            <Text testID="composer-sticky-warning-text" class="min-w-0 flex-1 truncate text-[11px] font-medium text-warning">
+              {sticky()?.warningText ?? ""}
+            </Text>
+            <If when={sticky()?.inboundTarget !== null}>
+              <Base
+                testID="composer-sticky-revert"
+                accessibilityLabel="Chuyển về tài khoản khách vừa nhắn"
+                onPress={() => {
+                  const id = sticky()?.inboundTarget?.conversationId;
+                  if (typeof id === "number") props.onSelectTarget(id);
+                }}
+                class={`shrink-0 rounded-full bg-warning/15 px-2 py-0.5 cursor-pointer hover:bg-warning/25 active:bg-warning/30 ${FOCUS}`}
+              >
+                <Text class="text-[11px] font-semibold text-warning">Quay lại</Text>
+              </Base>
+            </If>
+          </View>
+        </If>
+
+        {/* Layer 1d: Multi-target / multi-account reply selector (<= 3 pills; > 3 collapses into native <Select>) */}
+        <If when={props.replyTargets().length > 1 && props.replyTargets().length <= 3}>
+          <View testID="composer-channel-selector" class="mb-1.5 flex-row flex-wrap items-center gap-1">
             <Each of={props.replyTargets()} key={(t) => String(t.conversationId)}>
               {(t) => {
                 const active = () => props.selectedTargetId() === t().conversationId;
+                const detailed = () => showAccountDetailForTarget(t());
+                const dotClass = () => accountColorSpec(targetMeta(t())?.colorTag).dotClass;
                 return (
                   <Base
                     testID={`composer-target-${t().conversationId}`}
-                    accessibilityLabel={`Gửi qua ${channelDisplayLabel(t().channel)}`}
+                    accessibilityLabel={targetAriaLabel(t())}
                     selected={active()}
                     onPress={() => props.onSelectTarget(t().conversationId)}
-                    class={`rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${active() ? "border-ink bg-ink" : "border-edge bg-transparent hover:bg-ink/6"}`}
+                    class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${FOCUS} ${active() ? "border-ink bg-ink" : "border-edge bg-transparent hover:bg-ink/6"}`}
                   >
-                    <Text class={`text-[11px] font-medium ${active() ? "text-app" : "text-ink-secondary"}`}>
-                      {channelDisplayLabel(t().channel)}
+                    <Icon
+                      name={channelSpec(t().channel).icon}
+                      size={12}
+                      class={active() ? "tint-app" : "tint-ink-secondary"}
+                    />
+                    <If when={detailed()}>
+                      <View
+                        testID={`composer-target-dot-${t().conversationId}`}
+                        class={`h-1.5 w-1.5 shrink-0 rounded-full ${active() ? "bg-app/85" : dotClass()}`}
+                      />
+                    </If>
+                    <Text class={`max-w-[140px] truncate text-[11px] font-medium ${active() ? "text-app" : "text-ink-secondary"}`}>
+                      {targetLabelText(t())}
                     </Text>
                   </Base>
                 );
               }}
             </Each>
+          </View>
+        </If>
+
+        <If when={props.replyTargets().length > 3}>
+          <View testID="composer-channel-selector" class="mb-1.5 flex-row items-center gap-2">
+            <Text class="shrink-0 text-[11px] font-medium text-ink-tertiary">Gửi từ</Text>
+            <View class="min-w-0 max-w-[260px] flex-1">
+              <BaseSelect
+                testID="composer-target-select"
+                items={selectItems()}
+                value={selectedTargetObj() ? String(selectedTargetObj()!.conversationId) : null}
+                accessibilityLabel="Chọn tài khoản gửi tin"
+                onChange={({ value }) => {
+                  const id = Number(value);
+                  if (Number.isInteger(id) && id > 0) props.onSelectTarget(id);
+                }}
+                offset={4}
+                popupClass={reduceMotion() ? POPUP : `${POPUP} transition ${MOTION_FAST}`}
+                popupStyle={{ backdropFilter: BLUR_FLOAT }}
+                popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+                popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
+                backdropClass="bg-ink/40"
+                listClass="max-h-[240px]"
+                itemClass={POPUP_ITEM}
+                class="w-full"
+                trigger={
+                  <View
+                    testID="composer-target-select-trigger"
+                    class={`group h-7 flex-row items-center justify-between gap-1.5 px-2.5 cursor-pointer disabled:cursor-default active:bg-control active:border-hairline aria-expanded:border-hairline transition-colors duration-150 ease-out ${FIELD}`}
+                  >
+                    <If when={selectedTargetObj() !== null}>
+                      <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                        <Icon name={channelSpec(selectedTargetObj()?.channel).icon} size={12} class="shrink-0 tint-ink-secondary" />
+                        <View class={`h-1.5 w-1.5 shrink-0 rounded-full ${accountColorSpec(selectedTargetObj() ? targetMeta(selectedTargetObj()!)?.colorTag : "slate").dotClass}`} />
+                        <Text class="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">
+                          {selectedTargetObj() ? `${channelDisplayLabel(selectedTargetObj()!.channel)} · ${targetNick(selectedTargetObj()!)}` : ""}
+                        </Text>
+                      </View>
+                    </If>
+                    <Icon name="chevron-down" size={13} class="shrink-0 tint-ink-secondary transition-transform duration-150 ease-out group-aria-expanded:rotate-180" />
+                  </View>
+                }
+                renderItem={(entry) => {
+                  const t = targetByValue(entry.value);
+                  const dot = t ? accountColorSpec(targetMeta(t)?.colorTag).dotClass : "bg-ink-secondary";
+                  return (
+                    <View testID={`composer-target-${entry.value}`} class="flex-row items-center gap-2">
+                      <If when={t !== undefined}>
+                        <Icon name={channelSpec(t?.channel).icon} size={13} class="shrink-0 tint-ink-secondary" />
+                      </If>
+                      <View class={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
+                      <Text class="min-w-0 flex-1 truncate text-[12px] text-ink">{entry.title}</Text>
+                    </View>
+                  );
+                }}
+              />
+            </View>
           </View>
         </If>
 
