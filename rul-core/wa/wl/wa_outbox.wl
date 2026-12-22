@@ -1410,7 +1410,12 @@ func md_dev_add(uo, un, id) {
   if (id == ld64le(SUP_DEV) && is_own_jid(uo, un) != 0) { return 0; }
   let p = ap_mem(OB_NUMB, uo, ul);
   if (id > 0) { mem[p] = 58; p = ap_i(p + 1, id); }
-  p = ap_mem(p, uo + at, un - at);
+  let sl = un - at;
+  if (eq_mem_cd(uo + at, sl, X_CUS.off, X_CUS.len) != 0) {
+    p = ap_cd(p, X_SWAJ.off, X_SWAJ.len);
+  } else {
+    p = ap_mem(p, uo + at, sl);
+  }
   let jl = p - OB_NUMB;
   let n = ld64le(MD_N);
   let i = 0;
@@ -1469,6 +1474,34 @@ func md_jid_canon(so, sn, dst) {
   }
   let p = ap_mem(dst, so, ul);
   if (did > 0) { mem[p] = 58; p = ap_i(p + 1, did); }
+  if (eq_mem_cd(so + at, sl, X_CUS.off, X_CUS.len) != 0) {
+    p = ap_cd(p, X_SWAJ.off, X_SWAJ.len);
+  } else {
+    p = ap_mem(p, so + at, sl);
+  }
+  return p - dst;
+}
+
+// RS #559: bare user@server form of a JID into mem[dst..dst+len) (strips :dev and .agent, maps @c.us -> @s.whatsapp.net). Returns len or 0.
+func md_jid_bare(so, sn, dst) {
+  if (sn <= 0 || sn > 63) { return 0; }
+  let at = 0;
+  let found = 0;
+  while (at < sn) {
+    if (mem[so + at] == 64) { found = 1; break; }
+    at += 1;
+  }
+  if (found == 0 || at == 0) { return 0; }
+  let sl = sn - at;
+  if (sl > 24) { return 0; }
+  let ul = 0;
+  while (ul < at) {
+    let ch = mem[so + ul];
+    if (ch == 58 || ch == 46) { break; }
+    ul += 1;
+  }
+  if (ul == 0 || ul > 24) { return 0; }
+  let p = ap_mem(dst, so, ul);
   if (eq_mem_cd(so + at, sl, X_CUS.off, X_CUS.len) != 0) {
     p = ap_cd(p, X_SWAJ.off, X_SWAJ.len);
   } else {
@@ -1539,6 +1572,7 @@ func md_switch_to_lid(th) {
 func md_parse_usync(n) {
   let us = tp_child(n, U_USYNC.off, U_USYNC.len);
   if (us < 0) { return 0 - 1; }
+  let grp = md_is_group(ld64le(OB_THREAD));
   st64le(MD_RLIDL, 0);
   st64le(MD_US_ERR, 0);
   let resn = tp_child(us, T_RESULT.off, T_RESULT.len);
@@ -1574,18 +1608,20 @@ func md_parse_usync(n) {
           st64le(MD_US_ERR, ue);
           if (ue == 404) { st64le(MD_NO_WA, 1); }
         }
-        // RS #559: capture recipient @lid mapping from <lid val="...@lid"/> or @lid jid
-        let ln = tp_child(q, U_LIDM.off, U_LIDM.len);
-        if (ln >= 0) {
-          let lv = tp_attr(ln, U_VAL.off, U_VAL.len);
-          if (lv >= 0 && jid_is(sp_off(lv), sp_len(lv), X_LIDS.off, X_LIDS.len) != 0) {
-            let ll = md_jid_canon(sp_off(lv), sp_len(lv), MD_RLID);
+        // RS #559: capture 1:1 recipient bare @lid mapping from <lid val="...@lid"/> or @lid jid (never for groups)
+        if (grp == 0) {
+          let ln = tp_child(q, U_LIDM.off, U_LIDM.len);
+          if (ln >= 0) {
+            let lv = tp_attr(ln, U_VAL.off, U_VAL.len);
+            if (lv >= 0 && jid_is(sp_off(lv), sp_len(lv), X_LIDS.off, X_LIDS.len) != 0) {
+              let ll = md_jid_bare(sp_off(lv), sp_len(lv), MD_RLID);
+              if (ll > 0) { st64le(MD_RLIDL, ll); }
+            }
+          }
+          if (ld64le(MD_RLIDL) == 0 && jv >= 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
+            let ll = md_jid_bare(sp_off(jv), sp_len(jv), MD_RLID);
             if (ll > 0) { st64le(MD_RLIDL, ll); }
           }
-        }
-        if (ld64le(MD_RLIDL) == 0 && jv >= 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
-          let ll = md_jid_canon(sp_off(jv), sp_len(jv), MD_RLID);
-          if (ll > 0) { st64le(MD_RLIDL, ll); }
         }
       }
       let dv = tp_child(q, U_DEVICES.off, U_DEVICES.len);
@@ -1935,6 +1971,7 @@ func md_find_dev(so, sn) {
 func md_parse_bundles(n) {
   let lst = tp_child(n, T_LIST.off, T_LIST.len);
   if (lst < 0) { st64le(MD_PK_WHY, 6); return 0 - 1; }
+  let grp = md_is_group(ld64le(OB_THREAD));
   let c = tp_nchild(lst);
   let q = tp_child0(lst);
   let i = 0;
@@ -1951,8 +1988,8 @@ func md_parse_bundles(n) {
         if (pv < 0) { pv = tp_attr(q, U_PHONENUM.off, U_PHONENUM.len); }
         if (pv >= 0) { k = md_find_dev(sp_off(pv), sp_len(pv)); }
       }
-      // RS #559: server may return <user jid="<lid>[:dev]@lid"> matching learned MD_RLID for a requested PN device
-      if (k < 0 && jv >= 0 && ld64le(MD_RLIDL) > 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
+      // RS #559: for 1:1 PN chats only, server may return <user jid="<lid>[:dev]@lid"> matching learned MD_RLID
+      if (grp == 0 && k < 0 && jv >= 0 && ld64le(MD_RLIDL) > 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
         let rlu = jid_user_num(MD_RLID, ld64le(MD_RLIDL));
         let jvu = jid_user_num(sp_off(jv), sp_len(jv));
         if (rlu > 0 && rlu == jvu) {
@@ -1981,6 +2018,7 @@ func md_parse_bundles(n) {
               st64le(e, cl);
               cpy(e + 16, MD_JCAN, cl);
               st64le(MD_LID_TRY, 1);
+              st64le(MD_CEXP, 0);
             }
           }
           cpy(MD_BND + k * 256, OB_BNDL, 256);
@@ -2336,27 +2374,31 @@ func ob_send(now) {
     return sd_abort(1, OE_PKE.off, OE_PKE.len);
   }
   st64le(MD_ANYPK, 0);
-  // RS #559: when encrypting to @lid device(s) for a PN chat, align outer <message to> with the recipient's @lid JID
+  // RS #559: when encrypting to @lid device(s) for a 1:1 PN chat (including cached MD_CEXP msg #2+), align outer <message to> with bare @lid
   let mto = th;
-  if (grp == 0 && ld64le(MD_RLIDL) > 0) {
-    let use_lid = ld64le(MD_LID_TRY);
-    if (use_lid == 0) {
-      let n = ld64le(MD_N);
-      let i = 0;
-      let any_r = 0;
-      let all_lid = 1;
-      while (i < n) {
-        let e = MD_DEV + i * 64;
-        let f = ld64le(e + 8);
-        if ((f & 16) != 0 && (f & 1) == 0) {
-          any_r = 1;
-          if (jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len) == 0) { all_lid = 0; }
-        }
-        i += 1;
+  if (grp == 0) {
+    let n = ld64le(MD_N);
+    let i = 0;
+    let any_r = 0;
+    let all_lid = 1;
+    let first_r = 0;
+    while (i < n) {
+      let e = MD_DEV + i * 64;
+      let f = ld64le(e + 8);
+      if ((f & 16) != 0 && (f & 1) == 0) {
+        if (any_r == 0) { first_r = e; }
+        any_r = 1;
+        if (jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len) == 0) { all_lid = 0; }
       }
-      if (any_r != 0 && all_lid != 0) { use_lid = 1; }
+      i += 1;
     }
-    if (use_lid != 0) { mto = sp_mk(MD_RLID, ld64le(MD_RLIDL)); }
+    if (any_r != 0 && all_lid != 0) {
+      let bl = md_jid_bare(first_r + 16, ld64le(first_r), MD_JCAN);
+      if (bl > 0) { mto = sp_mk(MD_JCAN, bl); }
+      else if (ld64le(MD_RLIDL) > 0) { mto = sp_mk(MD_RLID, ld64le(MD_RLIDL)); }
+    } else if (ld64le(MD_LID_TRY) != 0 && ld64le(MD_RLIDL) > 0) {
+      mto = sp_mk(MD_RLID, ld64le(MD_RLIDL));
+    }
   }
   let dir = 0;
   if (grp == 0 && np == 1 && ld64le(MD_OWNUC) == 0) {

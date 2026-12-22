@@ -126,7 +126,7 @@ async function makeRig(name: string, edgeOpts: { autoRespondUsync?: boolean; aut
 }
 type Rig = Awaited<ReturnType<typeof makeRig>>;
 
-function enqueue(rig: Rig, thread: string, text: string): number {
+function enqueue(rig: Rig, thread: string, text: string, kind: "direct" | "group" = "direct"): number {
   const now = new Date().toISOString();
   let conv = rig.db
     .query("SELECT id FROM channel_conversations WHERE channel_account_id = ? AND external_thread_id = ?")
@@ -134,9 +134,9 @@ function enqueue(rig: Rig, thread: string, text: string): number {
   if (!conv) {
     rig.db
       .query(
-        "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) VALUES (?, ?, 'direct', ?, 'active', ?, ?)",
+        "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
       )
-      .run(rig.accountId, thread, thread, now, now);
+      .run(rig.accountId, thread, kind, thread, now, now);
     conv = rig.db.query("SELECT last_insert_rowid() AS id").get() as { id: number };
   }
   rig.db
@@ -441,6 +441,248 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       expect(log).not.toContain("971554288915");
       expect(log).not.toContain("RS559_SECRET_404");
       expect(log).not.toContain("RS559_SECRET_406");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("6. RS #559 QA B1: cached MD_CEXP msg #1 + msg #2 on PN chat where usync returns @lid both align outer <message to='...@lid'>", async () => {
+    if (skip()) return;
+    const rig = await makeRig("b1-cache-usync-lid", { autoRespondUsync: false, autoRespondPreKey: false });
+    try {
+      const targetPn = "971554288916@s.whatsapp.net";
+      const targetLid = "1000000559016@lid";
+      const targetLidDev2 = "1000000559016:2@lid";
+      const mid1 = enqueue(rig, targetPn, "B1 cached usync-lid msg #1");
+      await pollUntil(() => rig.edge.usyncRequests.length >= 1, 10000, 50, "usync req #1");
+      const us1 = rig.edge.usyncRequests[0]!;
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: us1.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [
+          {
+            tag: "usync",
+            attrs: { sid: us1.iqId, mode: "query", last: "true", index: "0", context: "message" },
+            content: [
+              {
+                tag: "list",
+                attrs: {},
+                content: [
+                  {
+                    tag: "user",
+                    attrs: { jid: targetLid, pn_jid: targetPn },
+                    content: [
+                      {
+                        tag: "devices",
+                        attrs: {},
+                        content: [
+                          {
+                            tag: "device-list",
+                            attrs: {},
+                            content: [
+                              { tag: "device", attrs: { id: "0" } },
+                              { tag: "device", attrs: { id: "2" } },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "pk req #1");
+      const pk1 = rig.edge.preKeyFetchRequests[0]!;
+      expect(pk1.jids.sort()).toEqual([targetLid, targetLidDev2].sort());
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: pk1.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [
+          {
+            tag: "list",
+            attrs: {},
+            content: [buildUserBundleNode(targetLid), buildUserBundleNode(targetLidDev2)],
+          },
+        ],
+      });
+      const sent1 = await rig.edge.waitForOutboundMessage(1, 15000);
+      expect(sent1.node.attrs.to).toBe(targetLid);
+      await pollUntil(() => jobState(rig, mid1).status === "completed", 10000, 50, "msg #1 completed");
+
+      // Msg #2 inside 120s MD_CEXP cache window: 0 new usync, 0 new prekey, STILL aligns outer <message to> to bare @lid!
+      const mid2 = enqueue(rig, targetPn, "B1 cached usync-lid msg #2");
+      const sent2 = await rig.edge.waitForOutboundMessage(2, 15000);
+      expect(sent2.node.attrs.to).toBe(targetLid);
+      await pollUntil(() => jobState(rig, mid2).status === "completed", 10000, 50, "msg #2 completed");
+      expect(rig.edge.usyncRequests.length).toBe(1);
+      expect(rig.edge.preKeyFetchRequests.length).toBe(1);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("7. RS #559 QA B1+N1: via_lid=1 prekey rewrite strips :dev from <lid val>, clears MD_CEXP, and keeps msg #1 + msg #2 aligned to bare @lid", async () => {
+    if (skip()) return;
+    const rig = await makeRig("b1-via-lid-msg2", { autoRespondUsync: false, autoRespondPreKey: false });
+    try {
+      const targetPn = "971554288917@s.whatsapp.net";
+      const targetLid = "1000000559017@lid";
+      const respondUsync = (iqId: string) =>
+        rig.conn.sendNode({
+          tag: "iq",
+          attrs: { id: iqId, from: "s.whatsapp.net", type: "result" },
+          content: [
+            {
+              tag: "usync",
+              attrs: { sid: iqId, mode: "query", last: "true", index: "0", context: "message" },
+              content: [
+                {
+                  tag: "list",
+                  attrs: {},
+                  content: [
+                    {
+                      tag: "user",
+                      attrs: { jid: targetPn },
+                      content: [
+                        // N1: :3 device suffix on <lid val> must be stripped to bare @lid
+                        { tag: "lid", attrs: { val: "1000000559017:3@lid" } },
+                        {
+                          tag: "devices",
+                          attrs: {},
+                          content: [{ tag: "device-list", attrs: {}, content: [{ tag: "device", attrs: { id: "0" } }] }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+
+      const mid1 = enqueue(rig, targetPn, "B1 via_lid msg #1");
+      await pollUntil(() => rig.edge.usyncRequests.length >= 1, 10000, 50, "via_lid usync #1");
+      respondUsync(rig.edge.usyncRequests[0]!.iqId);
+      await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "via_lid pk #1");
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: rig.edge.preKeyFetchRequests[0]!.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [{ tag: "list", attrs: {}, content: [buildUserBundleNode(targetLid)] }],
+      });
+      const sent1 = await rig.edge.waitForOutboundMessage(1, 15000);
+      expect(sent1.node.attrs.to).toBe(targetLid);
+      await pollUntil(() => jobState(rig, mid1).status === "completed", 10000, 50, "via_lid msg #1 completed");
+
+      // Msg #2 immediately after: MD_CEXP was cleared by via_lid, runs fresh usync+pk and still sends to bare @lid
+      const mid2 = enqueue(rig, targetPn, "B1 via_lid msg #2");
+      await pollUntil(() => rig.edge.usyncRequests.length >= 2, 10000, 50, "via_lid usync #2");
+      respondUsync(rig.edge.usyncRequests[1]!.iqId);
+      await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 2, 10000, 50, "via_lid pk #2");
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: rig.edge.preKeyFetchRequests[1]!.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [{ tag: "list", attrs: {}, content: [buildUserBundleNode(targetLid)] }],
+      });
+      const sent2 = await rig.edge.waitForOutboundMessage(2, 15000);
+      expect(sent2.node.attrs.to).toBe(targetLid);
+      await pollUntil(() => jobState(rig, mid2).status === "completed", 10000, 50, "via_lid msg #2 completed");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("8. RS #559 QA B2: group send with 2 members carrying <lid val> does not overwrite MD_DEV[0] & delivers SKDM to both members", async () => {
+    if (skip()) return;
+    const rig = await makeRig("b2-group-lid", { autoRespondUsync: false, autoRespondPreKey: false });
+    try {
+      const grp = "120363559001@g.us";
+      const memA = "84901110001@s.whatsapp.net";
+      const memB = "84901110002@s.whatsapp.net";
+      const lidA = "1000000559901@lid";
+      const lidB = "1000000559902@lid";
+      rig.edge.groupParticipants.set(grp, [memA, memB]);
+      const mid = enqueue(rig, grp, "B2 group send with lid tags", "group");
+      await pollUntil(() => rig.edge.groupRequests.length >= 1, 10000, 50, "group metadata req");
+      const gm = rig.edge.groupRequests[0]!;
+      rig.conn.sendGroupResult(gm.iqId, grp, [memA, memB]);
+      await pollUntil(() => rig.edge.usyncRequests.length >= 1, 10000, 50, "group usync req");
+      const us = rig.edge.usyncRequests[0]!;
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: us.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [
+          {
+            tag: "usync",
+            attrs: { sid: us.iqId, mode: "query", last: "true", index: "0", context: "message" },
+            content: [
+              {
+                tag: "list",
+                attrs: {},
+                content: [
+                  {
+                    tag: "user",
+                    attrs: { jid: memA },
+                    content: [
+                      { tag: "lid", attrs: { val: lidA } },
+                      {
+                        tag: "devices",
+                        attrs: {},
+                        content: [{ tag: "device-list", attrs: {}, content: [{ tag: "device", attrs: { id: "0" } }] }],
+                      },
+                    ],
+                  },
+                  {
+                    tag: "user",
+                    attrs: { jid: memB },
+                    content: [
+                      { tag: "lid", attrs: { val: lidB } },
+                      {
+                        tag: "devices",
+                        attrs: {},
+                        content: [{ tag: "device-list", attrs: {}, content: [{ tag: "device", attrs: { id: "0" } }] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "group prekey req");
+      const pk = rig.edge.preKeyFetchRequests[0]!;
+      expect(pk.jids.sort()).toEqual([memA, memB].sort());
+      // Place lidB FIRST in <list> before memA/memB: without B2's grp==0 guard, lidB would overwrite MD_DEV[0] (memA)!
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: pk.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [
+          {
+            tag: "list",
+            attrs: {},
+            content: [
+              buildUserBundleNode(lidB),
+              buildUserBundleNode(memA),
+              buildUserBundleNode(memB),
+            ],
+          },
+        ],
+      });
+      const sent = await rig.edge.waitForOutboundMessage(1, 15000);
+      expect(sent.node.attrs.to).toBe(grp);
+      const children = Array.isArray(sent.node.content) ? sent.node.content : [];
+      const parts = children.find((c: any) => c.tag === "participants") as any;
+      expect(parts).toBeDefined();
+      const toJids = (Array.isArray(parts.content) ? parts.content : [])
+        .filter((c: any) => c.tag === "to")
+        .map((c: any) => c.attrs.jid)
+        .sort();
+      expect(toJids).toEqual([memA, memB].sort());
+      expect(children.some((c: any) => c.tag === "enc" && c.attrs.type === "skmsg")).toBe(true);
+      await pollUntil(() => jobState(rig, mid).status === "completed", 10000, 50, "group msg completed");
     } finally {
       await rig.stop();
     }
