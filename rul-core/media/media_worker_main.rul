@@ -224,7 +224,7 @@ func_region_effect func=18 slots=32,33,35 pre=owned post=owned
 func_region_effect func=19 slots=32,35 pre=owned post=owned
 func_region_effect func=20 slots=2,3,5,19,21,22,32..=35 pre=owned post=owned
 func_region_effect func=21 slots=2,3,5,15..=19,21,22,32..=35 pre=owned post=owned
-func_region_effect func=22 slots=2,3,5,15..=18,32,33,35 pre=owned post=owned
+func_region_effect func=22 slots=2,3,5,15..=18,32..=35 pre=owned post=owned
 func_region_effect func=23 slots=2,3,5,15..=18,32..=35 pre=owned post=owned
 func_region_effect func=24 slots=2,3,5..=19,21,22,32..=35 pre=owned post=owned
 func_region_effect func=25 slots=36..=38 pre=owned post=owned

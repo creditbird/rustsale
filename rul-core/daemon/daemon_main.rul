@@ -39,6 +39,8 @@ export region dmain.scr 34
 import region ddesk.buf 35
 import region dpool.meta 36
 import region dpool.buf 37
+import region dstore.buf 38
+import region dstore.aux 39
 import func io::write_all_out 0
 import func io::fmt_u64_out 1
 import func dmed::init 2
@@ -157,6 +159,8 @@ proof 77 rule=func_sig target=39 lo=3 hi=i64,i64,i64 witness=i64
 proof 78 rule=region_decl target=36 lo=0 hi=1024 witness=i64:plain
 proof 79 rule=region_decl target=37 lo=0 hi=6553600 witness=u8:plain
 proof 80 rule=func_sig target=40 lo=0 hi=0 witness=i64
+proof 81 rule=region_decl target=38 lo=0 hi=4194304 witness=u8:plain
+proof 82 rule=region_decl target=39 lo=0 hi=16384 witness=u8:plain
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=10..=13 pre=owned post=owned
@@ -184,18 +188,18 @@ func_region_effect func=23 slot=33 pre=owned post=owned
 func_region_effect func=24 slot=33 pre=owned post=owned
 func_region_effect func=25 slots=0,24 pre=owned post=owned
 func_region_effect func=26 slots=0..=33,36,37 pre=owned post=owned
-func_region_effect func=27 slots=0..=37 pre=owned post=owned
+func_region_effect func=27 slots=0..=39 pre=owned post=owned
 func_region_effect func=28 slots=0,12..=15,17..=20,34 pre=owned post=owned
 func_region_effect func=29 slots=1..=4,17..=22,24..=32,36,37 pre=owned post=owned
-func_region_effect func=30 slots=0..=37 pre=owned post=owned
-func_region_effect func=31 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=32 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=33 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=34 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=35 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=36 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=37 slots=1..=4,17..=22,35..=37 pre=owned post=owned
-func_region_effect func=38 slots=1..=4,17..=22,35..=37 pre=owned post=owned
+func_region_effect func=30 slots=0..=39 pre=owned post=owned
+func_region_effect func=31 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=32 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=33 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=34 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=35 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=36 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=37 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=38 slots=1..=4,17..=22,35..=39 pre=owned post=owned
 func_region_effect func=39 slot=0 pre=owned post=owned
 func_region_effect func=40 slots=1..=4,17..=22,36,37 pre=owned post=owned
 # func 15: write_seg_fd(i64, i64, i64) -> i64

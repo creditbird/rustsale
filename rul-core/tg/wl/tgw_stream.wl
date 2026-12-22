@@ -844,16 +844,17 @@ func op_stream_media(id_o, id_l, ops, asp) {
     let st = sup_safe_cached_file(po, pl);
     if (st == -2) { return reply_domain(id_o, id_l, T_DL_DISK.off, T_DL_DISK.len); }
     if (st >= 0) {
+      let rl = ld64le(L_WC + 36856);
       let mi = ld64le(OB_AMIME);
       let fn = ld64le(OB_AFNAME);
-      if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(po, pl); }
+      if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(L_TMP1, rl); }
       sup_set_dl_meta(st, mi, fn);
       let rmi = ld64le(OB_DL_MIME);
       let rfn = ld64le(OB_DL_FNAME);
       let p = ap_cd(rp_begin(id_o, id_l), R_OK_SM_F.off, R_OK_SM_F.len);
       p = ap_i(p, att_id);
       p = ap_cd(p, R_OK_DL2.off, R_OK_DL2.len);
-      p = ap_jstr(p, po, pl);
+      p = ap_jstr(p, L_TMP1, rl);
       p = ap_cd(p, R_OK_DL3.off, R_OK_DL3.len);
       p = ap_jstr(p, sp_off(rmi), sp_len(rmi));
       p = ap_cd(p, R_OK_DL4.off, R_OK_DL4.len);

@@ -42,6 +42,8 @@ import region scr.fstate 32
 export region sw.in 33
 export region sw.out 34
 export region sw.state 35
+import region sgc.buf 36
+import region sgc.aux 37
 
 import func json::parse 0
 import func json::node_kind 1
@@ -109,6 +111,8 @@ proof auto rule=region_decl target=32 lo=0 hi=64 witness=f64:plain
 proof auto rule=region_decl target=33 lo=0 hi=2097152 witness=u8:plain
 proof auto rule=region_decl target=34 lo=0 hi=2097152 witness=u8:plain
 proof auto rule=region_decl target=35 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=36 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=37 lo=0 hi=8192 witness=u8:plain
 
 proof auto rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=json::node_kind lo=1 hi=i64 witness=i64
@@ -150,12 +154,12 @@ func_region_effect func=net1::set_config slots=24,26,27 pre=owned post=owned
 func_region_effect func=net1::discover_pages slots=0..=27 pre=owned post=owned
 func_region_effect func=net1::save_account slots=0..=27 pre=owned post=owned
 func_region_effect func=net1::load_country slots=0..=27 pre=owned post=owned
-func_region_effect func=scr::init slots=28..=32 pre=owned post=owned
-func_region_effect func=scr::set_data_dir slots=2..=18,24..=32 pre=owned post=owned
+func_region_effect func=scr::init slots=18,28..=32,36,37 pre=owned post=owned
+func_region_effect func=scr::set_data_dir slots=2..=18,24..=32,36,37 pre=owned post=owned
 func_region_effect func=scr::get_child_fd slots=31 pre=owned post=owned
-func_region_effect func=scr::poll_child_step slots=2..=18,24..=32 pre=owned post=owned
+func_region_effect func=scr::poll_child_step slots=2..=18,24..=32,36,37 pre=owned post=owned
 func_region_effect func=scr::shutdown_child slots=30,31 pre=owned post=owned
-func_region_effect func=scr::dispatch_op slots=2..=18,24..=32 pre=owned post=owned
+func_region_effect func=scr::dispatch_op slots=2..=18,24..=32,36,37 pre=owned post=owned
 func_region_effect func=17 slots=34 pre=owned post=owned
 func_region_effect func=18 slots=34 pre=owned post=owned
 func_region_effect func=19 slots=34 pre=owned post=owned
@@ -165,8 +169,8 @@ func_region_effect func=22 slots=33,34 pre=owned post=owned
 func_region_effect func=23 slots=2,3,5 pre=owned post=owned
 func_region_effect func=24 slots=33,34 pre=owned post=owned
 func_region_effect func=25 slots=25,29,33,34 pre=owned post=owned
-func_region_effect func=26 slots=0..=35 pre=owned post=owned
-func_region_effect func=scraper_worker::main slots=0..=35 pre=owned post=owned
+func_region_effect func=26 slots=0..=37 pre=owned post=owned
+func_region_effect func=scraper_worker::main slots=0..=37 pre=owned post=owned
 
 # func 17: write_stdout
 Func 17

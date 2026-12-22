@@ -218,6 +218,20 @@ export function spoolDir(dataDir: string): string {
   return join(dataDir, "attachments-spool");
 }
 
+/**
+ * RS #562: resolves a relative DB spool path (`attachments-spool/<file>`) against `<dataDir>/attachments-spool`.
+ * Leaves absolute paths and invalid/traversal inputs untouched so `resolveContainedFile` enforces containment.
+ */
+export function resolveSpoolPath(candidate: string, dataDir: string): string {
+  if (typeof candidate !== "string" || candidate.includes("\0")) return candidate;
+  const trimmed = candidate.trim();
+  const match = /^attachments-spool\/([^/\\]+)$/u.exec(trimmed);
+  if (match === null) return candidate;
+  const base = match[1] ?? "";
+  if (base === "" || base === "." || base === "..") return candidate;
+  return join(spoolDir(dataDir), base);
+}
+
 /** Mirrors `extension_for_mime` of `native/src/media.rs` for the names it knows. */
 export function extensionForMime(mime: string): string {
   switch (mime.trim().toLowerCase()) {
@@ -467,7 +481,7 @@ export async function openAttachmentFile(
   deps: GapDeps = realDeps(),
   meta?: OpenAttachmentMeta,
 ): Promise<{ opened: true; localPath: string }> {
-  const canonical = await resolveContainedFile(localPath, spoolDir(dataDir), deps.fs);
+  const canonical = await resolveContainedFile(resolveSpoolPath(localPath, dataDir), spoolDir(dataDir), deps.fs);
   if (meta === undefined && isRunnableName(canonical)) {
     throw new GapError("invalid_request", "this kind of file is not opened from the attachment spool");
   }
@@ -580,7 +594,7 @@ export async function saveAttachmentAs(
   deps: GapDeps = realDeps(),
 ): Promise<{ savedPath: string }> {
   if (!attachment.localPath) throw new GapError("not_found", "attachment has no local file to save");
-  const source = await resolveContainedFile(attachment.localPath, spoolDir(dataDir), deps.fs);
+  const source = await resolveContainedFile(resolveSpoolPath(attachment.localPath, dataDir), spoolDir(dataDir), deps.fs);
   let bytes: Uint8Array;
   try {
     const stat = await deps.fs.lstat(source);

@@ -21,6 +21,7 @@ import {
   parentFolderOf,
   overWriteLimit,
   resolveContainedFile,
+  resolveSpoolPath,
   sanitizeFileName,
   saveAttachmentAs,
   setAutostart,
@@ -680,4 +681,21 @@ test("openAttachmentFolder saves into exports once and opens that folder, for an
     { kind: "folder", target: exportsDir(DATA), dataDir: DATA },
     { kind: "folder", target: exportsDir(DATA), dataDir: DATA },
   ]);
+});
+
+test("RS #562: resolveSpoolPath resolves relative attachments-spool/<file> and leaves traversal/outside inputs untouched", async () => {
+  const hashName = `${"a".repeat(64)}.pdf`;
+  expect(resolveSpoolPath(`attachments-spool/${hashName}`, DATA)).toBe(`${SPOOL}/${hashName}`);
+  expect(resolveSpoolPath("attachments-spool/../etc/passwd", DATA)).toBe("attachments-spool/../etc/passwd");
+  expect(resolveSpoolPath("attachments-spool/..", DATA)).toBe("attachments-spool/..");
+  expect(resolveSpoolPath("attachments-spool/sub/a.pdf", DATA)).toBe("attachments-spool/sub/a.pdf");
+  expect(resolveSpoolPath("/other/path/a.pdf", DATA)).toBe("/other/path/a.pdf");
+
+  const { sys, deps } = detachedSystem();
+  putFile(sys, `${SPOOL}/${hashName}`, "PDFBYTES");
+  const opened = await openAttachmentFile(`attachments-spool/${hashName}`, DATA, deps);
+  expect(opened).toEqual({ opened: true, localPath: `${SPOOL}/${hashName}` });
+  const saved = await saveAttachmentAs(42, { localPath: `attachments-spool/${hashName}`, fileName: "invoice.pdf", mimeType: "application/pdf" }, DATA, deps);
+  expect(saved.savedPath).toBe(`${exportsDir(DATA)}/invoice.pdf`);
+  expect(await codeOfFailure(openAttachmentFile("attachments-spool/../outside.pdf", DATA, deps))).toBe("invalid_request");
 });

@@ -63,6 +63,8 @@ import func sqlitx::column_text 33
 import func sqlitx::column_int64 34
 import func sqlitx::column_type 35
 import func sha256::digest_hex 36
+import func mpath::sha256_file_commit 87
+import func mpath::normalize_in_spool 88
 export func msp::http_get_to_work 66
 export func msp::init 67
 export func msp::sweep_spools 68
@@ -216,6 +218,8 @@ proof 111 rule=func_sig target=83 lo=2 hi=i64,i64 witness=i64
 proof 112 rule=func_sig target=84 lo=1 hi=i64 witness=i64
 proof 113 rule=func_sig target=85 lo=0 hi=0 witness=i64
 proof 114 rule=func_sig target=86 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 115 rule=func_sig target=87 lo=3 hi=i64,i64,i64 witness=i64
+proof 116 rule=func_sig target=88 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slots=0..=2 pre=owned post=owned
 func_region_effect func=1 slot=1 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -267,7 +271,7 @@ func_region_effect func=47 slots=21,24 pre=owned post=owned
 func_region_effect func=48 slot=21 pre=owned post=owned
 func_region_effect func=49 slots=21..=24 pre=owned post=owned
 func_region_effect func=50 slots=21,23,24 pre=owned post=owned
-func_region_effect func=51 slots=21,22,24 pre=owned post=owned
+func_region_effect func=51 slots=15,21..=24 pre=owned post=owned
 func_region_effect func=52 slots=13,14,16 pre=owned post=owned
 func_region_effect func=53 slots=0,1,3 pre=owned post=owned
 func_region_effect func=54 slots=0,1,3,21 pre=owned post=owned
@@ -288,7 +292,7 @@ func_region_effect func=68 slots=21,22,24 pre=owned post=owned
 func_region_effect func=69 slots=21,24 pre=owned post=owned
 func_region_effect func=70 slots=0,1,3,17,19..=24 pre=owned post=owned
 func_region_effect func=71 slots=0,1,3,13..=17,19..=24 pre=owned post=owned
-func_region_effect func=72 slots=0,1,3,13..=16,21,22,24 pre=owned post=owned
+func_region_effect func=72 slots=0,1,3,13..=16,21..=24 pre=owned post=owned
 func_region_effect func=73 slots=0,1,3,13..=16,21..=24 pre=owned post=owned
 func_region_effect func=74 slots=0,1,3..=17,19..=24 pre=owned post=owned
 func_region_effect func=75 slots=21,22 pre=owned post=owned
@@ -303,6 +307,8 @@ func_region_effect func=83 slots=9,23,24 pre=owned post=owned
 func_region_effect func=84 slots=9,21,24 pre=owned post=owned
 func_region_effect func=85 slots=21,24 pre=owned post=owned
 func_region_effect func=86 slots=4..=12,21..=24 pre=owned post=owned
+func_region_effect func=87 slots=15,21..=24 pre=owned post=owned
+func_region_effect func=88 slots=15,21..=24 pre=owned post=owned
 # func 37: set_err(i64, i64, i64) -> i64
 Func 37
 RegionStore 24 4 %0
@@ -1490,6 +1496,12 @@ $0 = ConstI64 0
 %2 = $0
 %3 = $0
 %4 = $0
+$500 = Call 88(%0, %1)
+$501 = CmpLt $500 1
+If $501
+Return -1
+End
+%1 = $500
 $1 = Call 48(%0, %1)
 $2 = CmpEq $1 0
 $3 = MaskNot $2
@@ -6057,7 +6069,7 @@ RegionLease u8x1 22
 $199 = LocalGet 13
 $200 = Add $199 1
 $201 = FfiBuf 22 ptr_nul 8192 $200
-$202 = FfiCall 0 $201 131265 384
+$202 = FfiCall 0 $201 655553 384
 $203 = Shl $202 32
 $204 = ShrS $203 32
 RegionEndLease u8x1 22
@@ -6135,277 +6147,40 @@ End
 End
 $242 = LocalGet 23
 %3 = $242
-$243 = RegionLoad 24 35
-$244 = Add $243 64
-$245 = RegionLen 17
+$243 = LocalGet 16
+$244 = LocalGet 17
+%11 = 0
+Block
+Loop
+$245 = LocalGet 11
 $246 = CmpLt $245 $244
-If $246
-$247 = CmpEq $245 0
-If $247
-RegionNew u8x1 17 $244
-Else
-$248 = Sub $244 $245
-RegionGrow 17 $248
-End
-End
-%11 = 0
-Block
-Loop
-$249 = LocalGet 11
-$250 = CmpLt $249 $243
-$251 = MaskNot $250
-BrIf $251 1
-$252 = Add 0 $249
-$253 = RegionLoad u8x1 23 $252
-$254 = Cast $253
-$255 = Add 0 $249
-$256 = Cast u8x1 $254
-RegionStore u8x1 17 $255 $256
-$257 = Add $249 1
-%11 = $257
+$247 = MaskNot $246
+BrIf $247 1
+$248 = Add $243 $245
+$249 = ConstDataLoad u8x1 0 $248
+$250 = Cast $249
+$251 = Add 20000 $245
+$252 = Cast u8x1 $250
+RegionStore u8x1 21 $251 $252
+$253 = Add $245 1
+%11 = $253
 Br 0
 End
 End
-$258 = LocalGet 15
-$259 = BitAnd $258 255
-$260 = Add $243 0
-$261 = Cast u8x1 $259
-RegionStore u8x1 17 $260 $261
-$262 = ShrU $258 8
-$263 = BitAnd $262 255
-$264 = Add $243 1
-$265 = Cast u8x1 $263
-RegionStore u8x1 17 $264 $265
-$266 = ShrU $258 16
-$267 = BitAnd $266 255
-$268 = Add $243 2
-$269 = Cast u8x1 $267
-RegionStore u8x1 17 $268 $269
-$270 = ShrU $258 24
-$271 = BitAnd $270 255
-$272 = Add $243 3
-$273 = Cast u8x1 $271
-RegionStore u8x1 17 $272 $273
-$274 = ShrU $258 32
-$275 = BitAnd $274 255
-$276 = Add $243 4
-$277 = Cast u8x1 $275
-RegionStore u8x1 17 $276 $277
-$278 = ShrU $258 40
-$279 = BitAnd $278 255
-$280 = Add $243 5
-$281 = Cast u8x1 $279
-RegionStore u8x1 17 $280 $281
-$282 = ShrU $258 48
-$283 = BitAnd $282 255
-$284 = Add $243 6
-$285 = Cast u8x1 $283
-RegionStore u8x1 17 $284 $285
-$286 = ShrU $258 56
-$287 = BitAnd $286 255
-$288 = Add $243 7
-$289 = Cast u8x1 $287
-RegionStore u8x1 17 $288 $289
-$290 = Add $243 8
-Call 36(0, $290, 0)
-$291 = LocalGet 12
-%11 = 0
-Block
-Loop
-$292 = LocalGet 11
-$293 = CmpLt $292 $291
-$294 = MaskNot $293
-BrIf $294 1
-$295 = Add 4096 $292
-$296 = RegionLoad u8x1 21 $295
-$297 = Cast $296
-$298 = Add 12288 $292
-$299 = Cast u8x1 $297
-RegionStore u8x1 21 $298 $299
-$300 = Add $292 1
-%11 = $300
-Br 0
+$254 = LocalGet 12
+$255 = LocalGet 13
+$256 = LocalGet 17
+$257 = Call 87($254, $255, $256)
+$258 = CmpLt $257 1
+If $258
+$259 = Call 37(-109, 2129, 27)
+Return $259
 End
-End
-$301 = LocalGet 12
-$302 = Add 12288 $301
-%21 = $302
-$303 = LocalGet 21
-$304 = Cast u8x1 47
-RegionStore u8x1 21 $303 $304
-$305 = LocalGet 21
-$306 = Add $305 1
-%21 = $306
-$307 = LocalGet 21
-%11 = 0
-Block
-Loop
-$308 = LocalGet 11
-$309 = CmpLt $308 3
-$310 = MaskNot $309
-BrIf $310 1
-$311 = Add 117 $308
-$312 = ConstDataLoad u8x1 0 $311
-$313 = Cast $312
-$314 = Add $307 $308
-$315 = Cast u8x1 $313
-RegionStore u8x1 21 $314 $315
-$316 = Add $308 1
-%11 = $316
-Br 0
-End
-End
-$317 = LocalGet 21
-$318 = Add $317 3
-%21 = $318
-$319 = LocalGet 21
-$320 = LocalGet 10
-$321 = Call 41($319, $320)
-%21 = $321
-$322 = LocalGet 21
-$323 = Cast u8x1 45
-RegionStore u8x1 21 $322 $323
-$324 = LocalGet 21
-$325 = Add $324 1
-%21 = $325
-$326 = LocalGet 21
-%11 = 0
-Block
-Loop
-$327 = LocalGet 11
-$328 = CmpLt $327 16
-$329 = MaskNot $328
-BrIf $329 1
-$330 = Add 0 $327
-$331 = RegionLoad u8x1 19 $330
-$332 = Cast $331
-$333 = Add $326 $327
-$334 = Cast u8x1 $332
-RegionStore u8x1 21 $333 $334
-$335 = Add $327 1
-%11 = $335
-Br 0
-End
-End
-$336 = LocalGet 21
-$337 = Add $336 16
-%21 = $337
-$338 = LocalGet 16
-$339 = LocalGet 21
-$340 = LocalGet 17
-%11 = 0
-Block
-Loop
-$341 = LocalGet 11
-$342 = CmpLt $341 $340
-$343 = MaskNot $342
-BrIf $343 1
-$344 = Add $338 $341
-$345 = ConstDataLoad u8x1 0 $344
-$346 = Cast $345
-$347 = Add $339 $341
-$348 = Cast u8x1 $346
-RegionStore u8x1 21 $347 $348
-$349 = Add $341 1
-%11 = $349
-Br 0
-End
-End
-$350 = LocalGet 21
-$351 = LocalGet 17
-$352 = Add $350 $351
-%21 = $352
-$353 = LocalGet 21
-$354 = Cast u8x1 0
-RegionStore u8x1 21 $353 $354
-$355 = LocalGet 21
-$356 = Sub $355 12288
-%18 = $356
-$357 = LocalGet 18
-$358 = Call 43(12288, $357)
-$359 = CmpEq $358 0
-If $359
-$360 = ConstI64 24
-$361 = Add $360 0
-$362 = RegionLoad u8x1 22 $361
-$363 = Cast $362
-$364 = Add $360 1
-$365 = RegionLoad u8x1 22 $364
-$366 = Cast $365
-$367 = Shl $366 8
-$368 = Add $360 2
-$369 = RegionLoad u8x1 22 $368
-$370 = Cast $369
-$371 = Shl $370 16
-$372 = Add $360 3
-$373 = RegionLoad u8x1 22 $372
-$374 = Cast $373
-$375 = Shl $374 24
-$376 = BitOr $363 $367
-$377 = BitOr $371 $375
-$378 = BitOr $376 $377
-$379 = BitAnd $378 61440
-$380 = CmpEq $379 32768
-$381 = MaskNot $380
-If $381
-RegionLease u8x1 22
-$382 = LocalGet 13
-$383 = Add $382 1
-$384 = FfiBuf 22 ptr_nul 8192 $383
-FfiCall 9 $384
-RegionEndLease u8x1 22
-$385 = Call 37(-109, 2129, 27)
-Return $385
-End
-End
-RegionLease u8x1 22
-RegionLease u8x1 21
-$386 = LocalGet 13
-$387 = Add $386 1
-$388 = FfiBuf 22 ptr_nul 8192 $387
-$389 = LocalGet 18
-$390 = Add $389 1
-$391 = FfiBuf 21 ptr_nul 12288 $390
-$392 = FfiCall 11 $388 $391
-$393 = Shl $392 32
-$394 = ShrS $393 32
-RegionEndLease u8x1 21
-RegionEndLease u8x1 22
-$395 = CmpEq $394 0
-$396 = MaskNot $395
-If $396
-RegionLease u8x1 22
-$397 = LocalGet 13
-$398 = Add $397 1
-$399 = FfiBuf 22 ptr_nul 8192 $398
-FfiCall 9 $399
-RegionEndLease u8x1 22
-$400 = Call 37(-109, 2129, 27)
-Return $400
-End
+%18 = $257
 $401 = Call 52(4, 1618, 93)
 $402 = CmpEq $401 0
 If $402
-$403 = LocalGet 18
-%11 = 0
-Block
-Loop
-$404 = LocalGet 11
-$405 = CmpLt $404 $403
-$406 = MaskNot $405
-BrIf $406 1
-$407 = Add 12288 $404
-$408 = RegionLoad u8x1 21 $407
-$409 = Cast $408
-$410 = Add 0 $404
-$411 = Cast u8x1 $409
-RegionStore u8x1 15 $410 $411
-$412 = Add $404 1
-%11 = $412
-Br 0
-End
-End
-$413 = LocalGet 18
+$413 = RegionLoad 24 60
 Call 28(4, 1, $413)
 $414 = LocalGet 23
 %11 = 0

@@ -38,6 +38,7 @@ import func sqlitx::finalize 8
 import func sqlitx::column_text 9
 import func sha256::digest_hex 10
 import func msp::http_get_to_work 11
+import func mpath::normalize_in_spool 43
 export func mthumb::init 33
 export func mthumb::op_attachment_thumbnail 34
 ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
@@ -140,6 +141,7 @@ proof 66 rule=func_sig target=39 lo=1 hi=i64 witness=i64
 proof 67 rule=func_sig target=40 lo=1 hi=i64 witness=i64
 proof 68 rule=func_sig target=41 lo=1 hi=i64 witness=i64
 proof 69 rule=func_sig target=42 lo=1 hi=i64 witness=i64
+proof 70 rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slot=1 pre=owned post=owned
 func_region_effect func=1 slots=0..=2 pre=owned post=owned
 func_region_effect func=2 slots=0,1 pre=owned post=owned
@@ -167,7 +169,7 @@ func_region_effect func=23 slot=23 pre=owned post=owned
 func_region_effect func=24 slots=21,24 pre=owned post=owned
 func_region_effect func=25 slots=19,20,22..=24 pre=owned post=owned
 func_region_effect func=26 slots=19,20,22,23 pre=owned post=owned
-func_region_effect func=27 slots=19..=24 pre=owned post=owned
+func_region_effect func=27 slots=14,19..=24 pre=owned post=owned
 func_region_effect func=28 slots=19,22,23 pre=owned post=owned
 func_region_effect func=29 slots=17,20,21,23,24 pre=owned post=owned
 func_region_effect func=30 slots=20,23,24 pre=owned post=owned
@@ -183,6 +185,7 @@ func_region_effect func=39 slot=21 pre=owned post=owned
 func_region_effect func=40 slot=21 pre=owned post=owned
 func_region_effect func=41 slot=21 pre=owned post=owned
 func_region_effect func=42 slot=21 pre=owned post=owned
+func_region_effect func=43 slots=14,19..=22 pre=owned post=owned
 # func 12: cc_buf(dst, src, len) -> dst+len
 Func 12
 %3 = 0
@@ -1333,6 +1336,46 @@ $1 = CmpGt %0 4095
 $2 = MaskOr $0 $1
 If $2
 Return -311
+End
+$mt_in_ok = CmpGt %0 3800
+$mt_in_go = MaskNot $mt_in_ok
+If $mt_in_go
+%2 = 0
+Block
+Loop
+$mt_c1 = CmpLt %2 %0
+$mt_c2 = MaskNot $mt_c1
+BrIf $mt_c2 1
+$mt_s = Add 8256 %2
+$mt_b = RegionLoad u8x1 23 $mt_s
+$mt_d = Add 24000 %2
+RegionStore u8x1 19 $mt_d $mt_b
+%2 = Add %2 1
+Br 0
+End
+End
+$mt_nl = Call 43(24000, %0)
+$mt_g0 = CmpGt $mt_nl 0
+$mt_le = CmpGt $mt_nl 3800
+$mt_nle = MaskNot $mt_le
+$mt_cp = MaskAnd $mt_g0 $mt_nle
+If $mt_cp
+%2 = 0
+Block
+Loop
+$mt_k1 = CmpLt %2 $mt_nl
+$mt_k2 = MaskNot $mt_k1
+BrIf $mt_k2 1
+$mt_s2 = Add 24000 %2
+$mt_b2 = RegionLoad u8x1 19 $mt_s2
+$mt_d2 = Add 8256 %2
+RegionStore u8x1 23 $mt_d2 $mt_b2
+%2 = Add %2 1
+Br 0
+End
+End
+%0 = $mt_nl
+End
 End
 $3 = Call 23(8256, %0)
 $4 = CmpEq $3 0

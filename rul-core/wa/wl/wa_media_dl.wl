@@ -11,6 +11,7 @@
 
 ffi oc_unlink "libc.so.6" "unlink" (nul) -> i32;
 ffi oc_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
+ffi mw_lstat "libc.so.6" "lstat" (nul, mut) -> i32;
 ffi mw_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
 
 data K_MW1 str "attachmentId";
@@ -22,7 +23,10 @@ data MW_T_VIDEO str "video";
 data MW_T_AUDIO str "audio";
 data MW_T_FILE str "file";
 data MW_T_DOC str "document";
-data MW_SPOOL str "/attachments-spool/wa-media-";
+data MW_SPOOL str "/attachments-spool/";
+data MW_TMP_PFX str "/attachments-spool/.wa-tmp-";
+data MW_REL_PFX str "attachments-spool/";
+data MW_HEXL str "0123456789abcdef";
 data MW_PART str ".part";
 data MW_SPDIR str "/attachments-spool";
 data MW_E_BUSY str "wa_media:busy: WhatsApp đang bận đồng bộ hoặc gửi tin, thử lại sau ít giây.";
@@ -153,20 +157,40 @@ func mw_ext(p, kind) {
   return ap_cd(p, MW_X_BIN.off, MW_X_BIN.len);
 }
 
-// <dataDir>/attachments-spool/wa-media-<id>.<ext> -> MW_P1 (final) and ...<.part> -> MW_P2. 1 ok, 0 when the data dir is unusable.
+// <dataDir>/attachments-spool/<sha256_hex>.<ext> -> MW_P1 (final),
+// <dataDir>/attachments-spool/.wa-tmp-<aid>.part -> MW_P2 (temp),
+// attachments-spool/<sha256_hex>.<ext> -> MW_LP (relative path for DB).
+// Requires HS_HASH[0..32] to hold sha256(plaintext). 1 ok, 0 when the data dir is unusable.
 func mw_paths(aid, kind) {
   let dd = ld64le(ST_DD_LEN);
   if (dd <= 0 || dd > 3000) { return 0; }
+  // Build relative path at MW_LP: attachments-spool/<64_hex>.<ext>
+  let r = ap_cd(MW_LP, MW_REL_PFX.off, MW_REL_PFX.len);
+  let i = 0;
+  while (i < 32) {
+    let b = mem[HS_HASH + i];
+    mem[r] = cd[MW_HEXL.off + ((b >> 4) & 15)];
+    mem[r + 1] = cd[MW_HEXL.off + (b & 15)];
+    r += 2;
+    i += 1;
+  }
+  mem[r] = 46; r += 1;
+  r = mw_ext(r, kind);
+  mem[r] = 0;
+  let rl = r - MW_LP;
+  st64le(MW_LPL, rl);
+  // Build absolute path at MW_P1: <dataDir>/<rel>
   cpy(MW_P1, L_DATA_DIR, dd);
-  let p = ap_cd(MW_P1 + dd, MW_SPOOL.off, MW_SPOOL.len);
-  p = ap_i(p, aid);
-  mem[p] = 46; p += 1;
-  p = mw_ext(p, kind);
-  mem[p] = 0;
-  let pl = p - MW_P1;
+  mem[MW_P1 + dd] = 47;
+  cpy(MW_P1 + dd + 1, MW_LP, rl);
+  let pl = dd + 1 + rl;
+  mem[MW_P1 + pl] = 0;
   st64le(MW_PL, pl);
-  cpy(MW_P2, MW_P1, pl);
-  let q = ap_cd(MW_P2 + pl, MW_PART.off, MW_PART.len);
+  // Build temp path at MW_P2: <dataDir>/attachments-spool/.wa-tmp-<aid>.part
+  cpy(MW_P2, L_DATA_DIR, dd);
+  let q = ap_cd(MW_P2 + dd, MW_TMP_PFX.off, MW_TMP_PFX.len);
+  q = ap_i(q, aid);
+  q = ap_cd(q, MW_PART.off, MW_PART.len);
   mem[q] = 0;
   st64le(MW_TL, q - MW_P2);
   return 1;
@@ -197,8 +221,8 @@ func mw_open(kind, tot, fl) {
   zero(HS_MAC, 32);
   if (pl <= 0) { return 0 - 12; }
   if (pl > MB_CAP) { zero(MB_PLAIN, pl); return 0 - 14; }
+  if (wa_crypto::sha256(MB_PLAIN, pl, HS_HASH, 0) < 0) { zero(MB_PLAIN, pl); return 0 - 10; }
   if ((fl & 2) != 0) {
-    if (wa_crypto::sha256(MB_PLAIN, pl, HS_HASH, 0) < 0) { zero(MB_PLAIN, pl); return 0 - 10; }
     if (!ceq(HS_HASH, HS_ASHA, 32)) { zero(MB_PLAIN, pl); return 0 - 13; }
   }
   return pl;
@@ -227,6 +251,16 @@ func mw_write(n) {
     done += w;
   }
   if (ob_i32(oc_close(fd)) != 0) { oc_unlink(@mem(MW_P2, tl + 1)); return 0 - 1; }
+  zaux(0, 160);
+  let lrc = ob_i32(mw_lstat(@mem(MW_P1, pl + 1), @aux(0, 160)));
+  if (lrc == 0) {
+    let mode = aux[24] | (aux[25] << 8) | (aux[26] << 16) | (aux[27] << 24);
+    zaux(0, 160);
+    oc_unlink(@mem(MW_P2, tl + 1));
+    if ((mode & 0xF000) == 0x8000) { return 0; }
+    return 0 - 1;
+  }
+  zaux(0, 160);
   if (ob_i32(dl_rename(@mem(MW_P2, tl + 1), @mem(MW_P1, pl + 1))) != 0) { oc_unlink(@mem(MW_P2, tl + 1)); return 0 - 1; }
   return 0;
 }
@@ -297,7 +331,7 @@ func op_wa_media(id_o, id_l, asp, osp) {
   if (kind == 0) { return mw_fail(id_o, id_l, MW_E_TYPE.off, MW_E_TYPE.len); }
   st64le(MW_KIND, kind);
   if (ld64le(MW_SZ) > MB_CAP) { return mw_fail(id_o, id_l, MW_E_BIG.off, MW_E_BIG.len); }
-  if (mw_paths(aid, kind) == 0) { return mw_fail(id_o, id_l, M_NOT_READY.off, M_NOT_READY.len); }
+  if (ld64le(ST_DD_LEN) <= 0 || ld64le(ST_DD_LEN) > 3000) { return mw_fail(id_o, id_l, M_NOT_READY.off, M_NOT_READY.len); }
   // download (strict TLS, fixed CDN host)
   let tot = hs_dl2(MB_ENC + 16, MW_ENC_CAP, MW_MS);
   zero(HS_ADP, 2048);
@@ -322,6 +356,7 @@ func op_wa_media(id_o, id_l, asp, osp) {
     if (n == 0 - 13) { return mw_fail(id_o, id_l, MW_E_PLAIN.off, MW_E_PLAIN.len); }
     return mw_fail(id_o, id_l, MW_E_DEC.off, MW_E_DEC.len);
   }
+  if (mw_paths(aid, kind) == 0) { zero(MB_PLAIN, n); return mw_fail(id_o, id_l, M_NOT_READY.off, M_NOT_READY.len); }
   hs_wipe_keys();
   st64le(MW_PLEN, n);
   let wr = mw_write(n);
@@ -329,7 +364,8 @@ func op_wa_media(id_o, id_l, asp, osp) {
   mw_release_mem();
   if (wr < 0) { return mw_fail(id_o, id_l, MW_E_IO.off, MW_E_IO.len); }
   let pl = ld64le(MW_PL);
-  let dr = wa_db_bridge::db_media_set(aid, sp_mk(MW_P1, pl), sp_mk(MW_MIME, ld64le(MW_MIL)));
+  let rl = ld64le(MW_LPL);
+  let dr = wa_db_bridge::db_media_set(aid, sp_mk(MW_LP, rl), sp_mk(MW_MIME, ld64le(MW_MIL)));
   wa_db_bridge::db_close();
   // the file exists even when the row could not be updated: the caller gets the path either way
   let q = ap_cd(rp_begin(id_o, id_l), R_MW_LP.off, R_MW_LP.len);

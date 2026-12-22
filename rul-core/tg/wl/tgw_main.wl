@@ -65,6 +65,7 @@ data N_SESS str "/telegram-sessions";
 data N_DB str "/rustsale.db";
 data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
+data N_THUMBS str "/thumbs";
 data N_LEGACY str "com.rustsale.crm";
 data N_LEGACY_V4 str "com.rustsale.crm.v4";
 data N_DOTDOT str "..";
@@ -336,6 +337,7 @@ export func main() {
   ensure_dir(dd, N_LOGS.off, N_LOGS.len);
   ensure_dir(dd, N_SESS.off, N_SESS.len);
   ensure_dir(dd, N_SPOOL.off, N_SPOOL.len);
+  ensure_dir(dd, N_THUMBS.off, N_THUMBS.len);
   let sd_len = join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
   let md_len = join(L_MEDIA_DIR, dd, N_SPOOL.off, N_SPOOL.len);
   mem[L_DATA_DIR + dd] = 0;

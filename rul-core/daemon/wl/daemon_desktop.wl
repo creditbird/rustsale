@@ -18,6 +18,8 @@ region evm   "dch.ev_meta"  9 i64 512      import;
 region buf   "ddesk.buf"   10 u8  3670016  export;
 region pm    "dpool.meta"  11 i64 1024     import;
 region pb    "dpool.buf"   12 u8  6553600  import;
+region dsbuf "dstore.buf"  13 u8  4194304  import;
+region dsaux "dstore.aux"  14 u8  16384    import;
 
 import json::parse(1)              @jsrc,jtape,jstk;
 import json::node_kind(1)          @jtape;
@@ -43,6 +45,9 @@ import dpool::channel_call(3)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm
 import dpool::smart_call(2)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::accounts_op_scope(1) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::handle_accounts_rpc(2) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dstore::init(0)             @meta,paths,dsbuf,dsaux;
+import dstore::run_gc(1)           @meta,paths,dsbuf,dsaux;
+import dstore::periodic_tick(0)    @meta,paths,dsbuf,dsaux;
 
 ffi c_open       "libc.so.6" "open"       (nul, i, i)          -> i32;
 ffi c_close      "libc.so.6" "close"      (i)                  -> i32;
@@ -447,6 +452,7 @@ func check_channel_state_changes() {
 
 export func init() {
   region_new(buf, BUF_TOTAL);
+  dstore::init();
   buf[D_EMPTY] = 0;
   meta[116] = -1;
   meta[117] = -1;
@@ -790,6 +796,11 @@ func check_bin_xok(poff, plen) {
 }
 
 export func boot_channels() {
+  // RS #562: Run startup storage GC (scraper profiles, spool orphans/LRU, thumbs cap, secondary cache TTL)
+  if (meta[20] > 1) {
+    dstore::run_gc(meta[20]);
+  }
+
   // Check actual executable availability of wa (8192), zalo (20480), media (36864), tg (40960)
   meta[13]  = check_bin_xok(8192,  meta[22]);
   meta[55]  = check_bin_xok(20480, meta[54]);
@@ -1369,6 +1380,9 @@ func add_poll(nfds, fd) {
 // Polls HTTP listen fd, Unix listen fd, desktop stdin, unix client fd, and all alive channel worker stdouts.
 // Returns 1 if http_fd is ready for SysAccept, 0 otherwise.
 export func poll_and_step(http_fd, wait_ms) {
+  // RS #562: Periodic storage GC (default every 24h, configurable via RSALE_GC_INTERVAL_SEC)
+  dstore::periodic_tick();
+
   // Close broken unix client before polling
   if (meta[110] == 1 && meta[124] >= 0) {
     c_close(meta[124]);

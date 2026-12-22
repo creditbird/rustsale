@@ -37,6 +37,8 @@ export region scr.out 22
 export region scr.buf 23
 export region scr.state 24
 export region scr.fstate 25
+import region sgc.buf 26
+import region sgc.aux 27
 
 import func json::parse 0
 import func json::node_kind 1
@@ -67,6 +69,9 @@ import func sqlitx::changes 25
 import func sqlitx::busy_timeout 26
 import func net1::ssrf_http_get 27
 import func net1::check_url_ssrf 28
+import func sgc::init 104
+import func sgc::gc_orphan_profiles 105
+import func sgc::cleanup_if_terminal 106
 
 export func scr::shutdown_child 72
 export func scr::get_child_fd 81
@@ -127,6 +132,8 @@ proof auto rule=region_decl target=22 lo=0 hi=1048576 witness=u8:plain
 proof auto rule=region_decl target=23 lo=0 hi=4194304 witness=u8:plain
 proof auto rule=region_decl target=24 lo=0 hi=512 witness=i64:plain
 proof auto rule=region_decl target=25 lo=0 hi=64 witness=f64:plain
+proof auto rule=region_decl target=26 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=27 lo=0 hi=8192 witness=u8:plain
 
 proof auto rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=json::node_kind lo=1 hi=i64 witness=i64
@@ -157,6 +164,9 @@ proof auto rule=func_sig target=sqlitx::changes lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=sqlitx::busy_timeout lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=net1::ssrf_http_get lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=net1::check_url_ssrf lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=sgc::init lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=sgc::gc_orphan_profiles lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=sgc::cleanup_if_terminal lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=29 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=30 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=31 lo=2 hi=i64,i64 witness=i64
@@ -262,6 +272,9 @@ func_region_effect func=sqlitx::changes slots=13 pre=owned post=owned
 func_region_effect func=sqlitx::busy_timeout slots=13 pre=owned post=owned
 func_region_effect func=net1::ssrf_http_get slots=4..=12,19,20 pre=owned post=owned
 func_region_effect func=net1::check_url_ssrf slots=19,20 pre=owned post=owned
+func_region_effect func=sgc::init slots=16,23,24,26,27 pre=owned post=owned
+func_region_effect func=sgc::gc_orphan_profiles slots=16,23,24,26,27 pre=owned post=owned
+func_region_effect func=sgc::cleanup_if_terminal slots=16,23,24,26,27 pre=owned post=owned
 func_region_effect func=29 slots=23 pre=owned post=owned
 func_region_effect func=30 slots=22 pre=owned post=owned
 func_region_effect func=31 slots=14 pre=owned post=owned
@@ -313,28 +326,28 @@ func_region_effect func=76 slots=0,1,3,13..=16,23..=25 pre=owned post=owned
 func_region_effect func=77 slots=13,15,23,24 pre=owned post=owned
 func_region_effect func=78 slots=13,15,22..=25 pre=owned post=owned
 func_region_effect func=79 slots=0..=25 pre=owned post=owned
-func_region_effect func=80 slots=0..=25 pre=owned post=owned
+func_region_effect func=80 slots=0..=27 pre=owned post=owned
 func_region_effect func=scr::get_child_fd slots=24 pre=owned post=owned
-func_region_effect func=scr::poll_child_step slots=0..=25 pre=owned post=owned
-func_region_effect func=scr::init slots=21..=25 pre=owned post=owned
-func_region_effect func=scr::set_data_dir slots=0..=25 pre=owned post=owned
+func_region_effect func=scr::poll_child_step slots=0..=27 pre=owned post=owned
+func_region_effect func=scr::init slots=16,21..=27 pre=owned post=owned
+func_region_effect func=scr::set_data_dir slots=0..=27 pre=owned post=owned
 func_region_effect func=85 slots=0..=25 pre=owned post=owned
 func_region_effect func=86 slots=0..=25 pre=owned post=owned
 func_region_effect func=87 slots=0,1,3,22..=24 pre=owned post=owned
-func_region_effect func=88 slots=0..=25 pre=owned post=owned
+func_region_effect func=88 slots=0..=27 pre=owned post=owned
 func_region_effect func=89 slots=0,1,3,23 pre=owned post=owned
 func_region_effect func=90 slots=0..=25 pre=owned post=owned
-func_region_effect func=91 slots=0..=25 pre=owned post=owned
-func_region_effect func=92 slots=0..=25 pre=owned post=owned
-func_region_effect func=93 slots=0..=25 pre=owned post=owned
-func_region_effect func=94 slots=0..=25 pre=owned post=owned
-func_region_effect func=95 slots=0..=25 pre=owned post=owned
+func_region_effect func=91 slots=0..=27 pre=owned post=owned
+func_region_effect func=92 slots=0..=27 pre=owned post=owned
+func_region_effect func=93 slots=0..=27 pre=owned post=owned
+func_region_effect func=94 slots=0..=27 pre=owned post=owned
+func_region_effect func=95 slots=0..=27 pre=owned post=owned
 func_region_effect func=96 slots=0..=25 pre=owned post=owned
 func_region_effect func=97 slots=19,23 pre=owned post=owned
 func_region_effect func=98 slots=0..=25 pre=owned post=owned
 func_region_effect func=99 slots=0..=25 pre=owned post=owned
 func_region_effect func=100 slots=0..=25 pre=owned post=owned
-func_region_effect func=scr::dispatch_op slots=0..=25 pre=owned post=owned
+func_region_effect func=scr::dispatch_op slots=0..=27 pre=owned post=owned
 func_region_effect func=102 slots=13..=16,22..=24 pre=owned post=owned
 func_region_effect func=103 slots=13..=16,22..=24 pre=owned post=owned
 
@@ -7297,7 +7310,11 @@ $f80_lg311 = LocalGet i64x1 a=2 b=0
 $f80_c312 = ConstI64 i64x1 const_i64=1
 $f80_cmp313 = CmpEq maskx1 $f80_lg311 $f80_c312
 If $f80_cmp313
+  $f80_gc_c8 = ConstI64 i64x1 const_i64=8
+  $f80_gc_jl = RegionLoad i64x1 24 $f80_gc_c8
   $f80_cr314 = Call 72()
+  $f80_gc_c0 = ConstI64 i64x1 const_i64=3072
+  $f80_gc_ok = Call 106($f80_gc_c0, $f80_gc_jl)
   $f80_c315 = ConstI64 i64x1 const_i64=1
   Return $f80_c315
 End
@@ -7340,8 +7357,12 @@ If $f82_cmp13
     $f82_c20 = ConstI64 i64x1 const_i64=0
     _ = RegionStore i64x1 24 $f82_c19 $f82_c20
   End
+  $f82_gc_c8 = ConstI64 i64x1 const_i64=8
+  $f82_gc_jl = RegionLoad i64x1 24 $f82_gc_c8
   $f82_cr_crash = Call 103()
   $f82_cr21 = Call 72()
+  $f82_gc_c0 = ConstI64 i64x1 const_i64=3072
+  $f82_gc_ok = Call 106($f82_gc_c0, $f82_gc_jl)
   $f82_c22 = ConstI64 i64x1 const_i64=-1
   Return $f82_c22
 End
@@ -7466,6 +7487,7 @@ $f83_sigret = FfiCall i64x1 a=22 b=$f83_sigpipe c=$f83_sigign d=none
 $f83_c20 = ConstI64 i64x1 const_i64=2
 $f83_c21 = ConstI64 i64x1 const_i64=1
 _ = RegionStore i64x1 24 $f83_c20 $f83_c21
+$f83_gc_init = Call 104()
 $f83_c22 = ConstI64 i64x1 const_i64=0
 End $f83_c22
 
@@ -7507,6 +7529,7 @@ End
 $f84_c21 = ConstI64 i64x1 const_i64=3
 $f84_lg22 = LocalGet i64x1 a=2 b=0
 _ = RegionStore i64x1 24 $f84_c21 $f84_lg22
+$f84_gc_run = Call 105()
 $f84_lg23 = LocalGet i64x1 a=1 b=0
 $f84_c24 = ConstI64 i64x1 const_i64=0
 $f84_cmp25 = CmpEq maskx1 $f84_lg23 $f84_c24
@@ -9580,6 +9603,15 @@ $f91_c107 = ConstI64 i64x1 const_i64=0
 $f91_cmp108 = CmpEq maskx1 $f91_cr106 $f91_c107
 If $f91_cmp108
   $f91_cr109 = Call 75()
+  $f91_gc_z = ConstI64 i64x1 const_i64=0
+  $f91_gc_done = CmpEq maskx1 $f91_cr109 $f91_gc_z
+  If $f91_gc_done
+    $f91_gc_c8 = ConstI64 i64x1 const_i64=8
+    $f91_gc_jl = RegionLoad i64x1 24 $f91_gc_c8
+    $f91_gc_sd = Call 72()
+    $f91_gc_c0 = ConstI64 i64x1 const_i64=3072
+    $f91_gc_cl = Call 106($f91_gc_c0, $f91_gc_jl)
+  End
 End
 $f91_c110 = ConstI64 i64x1 const_i64=0
 End $f91_c110
@@ -9762,6 +9794,7 @@ $f93_cr81 = Call 71($f93_c78, $f93_cr1, $f93_c79, $f93_c80)
 $f93_c82 = ConstI64 i64x1 const_i64=96512
 $f93_cr83 = Call 70($f93_c82, $f93_cr1)
 $f93_cr84 = Call 10()
+$f93_gc_cl = Call 106($f93_c82, $f93_cr1)
 $f93_c85 = ConstI64 i64x1 const_i64=0
 $f93_c86 = ConstI64 i64x1 const_i64=0
 _ = RegionStore i64x1 24 $f93_c85 $f93_c86

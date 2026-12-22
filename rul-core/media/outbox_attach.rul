@@ -888,6 +888,77 @@ Func 29
 RegionStore 13 0 0
 %1 = RegionLoad 13 3
 %2 = RegionLoad 10 1
+$500 = CmpGt %1 18
+$501 = CmpGt %2 0
+$502 = MaskAnd $500 $501
+$503 = Add %2 1
+$504 = Add $503 %1
+$505 = CmpLt $504 1024
+$506 = MaskAnd $502 $505
+If $506
+%5 = 1
+%3 = 0
+Block
+Loop
+$507 = CmpLt %3 18
+$508 = MaskNot $507
+BrIf $508 1
+$509 = Add 384 %3
+$510 = RegionLoad u8x1 12 $509
+$511 = Cast $510
+$512 = Add 81 %3
+$513 = ConstDataLoad u8x1 0 $512
+$514 = Cast $513
+$515 = CmpEq $511 $514
+$516 = MaskNot $515
+If $516
+%5 = 0
+End
+%3 = Add %3 1
+Br 0
+End
+End
+$517 = CmpEq %5 1
+If $517
+%3 = Sub %1 1
+Block
+Loop
+$518 = CmpLt %3 0
+BrIf $518 1
+$519 = Add 384 %3
+$520 = RegionLoad u8x1 12 $519
+$521 = Cast $520
+$522 = Add $519 %2
+$523 = Add $522 1
+$524 = Cast u8x1 $521
+RegionStore u8x1 12 $523 $524
+%3 = Sub %3 1
+Br 0
+End
+End
+%3 = 0
+Block
+Loop
+$525 = CmpLt %3 %2
+$526 = MaskNot $525
+BrIf $526 1
+$527 = RegionLoad u8x1 9 %3
+$528 = Cast $527
+$529 = Add 384 %3
+$530 = Cast u8x1 $528
+RegionStore u8x1 12 $529 $530
+%3 = Add %3 1
+Br 0
+End
+End
+$531 = Add 384 %2
+$532 = Cast u8x1 47
+RegionStore u8x1 12 $531 $532
+$533 = Add %2 1
+%1 = Add %1 $533
+RegionStore 13 3 %1
+End
+End
 $0 = CmpLt %1 1
 $1 = CmpLt %2 1
 $2 = MaskOr $0 $1

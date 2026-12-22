@@ -51,6 +51,7 @@ mkdir -p "$out"
 scraper_dir="$root/rul-core/scraper"
 scraper_mods=(
   "$scraper_dir/net1.rul"
+  "$scraper_dir/scraper_gc.rul"
   "$scraper_dir/scraper_supervisor.rul"
   "$scraper_dir/scraper_worker_main.rul"
 )

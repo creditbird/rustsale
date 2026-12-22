@@ -129,6 +129,10 @@ data O_HDR3 hex "0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a";
 data O_Q_AUTH hex "3f617574683d";
 data O_Q_TOK hex "26746f6b656e3d";
 data O_SPOOL str "/attachments-spool";
+data O_REL_SP str "attachments-spool/";
+data O_LEG_V4 str "/rustsale-v4/attachments-spool/";
+data O_LEG_RS str "/rsale/attachments-spool/";
+data O_LEG_CV4 str "/com.rustsale.crm.v4/attachments-spool/";
 data O_MMS hex "504f5354202f6d6d732f";
 
 // libc (plain-HTTP IPv4 media upload + attachment file read)
@@ -483,15 +487,81 @@ func ob_realpath(src, n, dst) {
   return k;
 }
 
-// Containment check of the attachment path in L_TMP1 (length l): absolute, no NUL / ".." segment, and its realpath must be
-// strictly inside realpath(<dataDir>/attachments-spool) (so symlinks cannot escape). Resolved path -> OB_RPT; returns its length or -1.
+func ob_plain_base_ok(o, n) {
+  if (n <= 0 || n > 255) { return 0; }
+  if (n == 1 && mem[o] == 46) { return 0; }
+  if (n == 2 && mem[o] == 46 && mem[o + 1] == 46) { return 0; }
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    if (c == 0 || c == 47 || c == 92) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func ob_find_cd(o, n, d, dn) {
+  if (dn <= 0 || n < dn) { return 0 - 1; }
+  let i = 0;
+  while (i + dn <= n) {
+    let j = 0; let ok = 1;
+    while (j < dn) { if (mem[o + i + j] != cd[d + j]) { ok = 0; break; } j += 1; }
+    if (ok) { return i; }
+    i += 1;
+  }
+  return 0 - 1;
+}
+
+// Rewrites L_TMP1 (len l) from a relative attachments-spool/<base> or legacy absolute spool path into <dataDir>/attachments-spool/<base>.
+// Returns new length, or 0 if not a legacy/relative pattern, or -1 if invalid.
+func ob_try_rebase_spool(l, only_rel) {
+  let dd = ld64le(ST_DD_LEN);
+  if (dd <= 0 || dd + 20 > 3800) { return 0 - 1; }
+  let bo = 0 - 1; let bl = 0;
+  if (only_rel) {
+    if (l <= O_REL_SP.len || !eq_mem_cd(L_TMP1, O_REL_SP.len, O_REL_SP.off, O_REL_SP.len)) { return 0; }
+    bo = O_REL_SP.len; bl = l - bo;
+  } else {
+    let pos = ob_find_cd(L_TMP1, l, O_LEG_V4.off, O_LEG_V4.len);
+    if (pos >= 0) { bo = pos + O_LEG_V4.len; bl = l - bo; }
+    if (bo < 0) {
+      pos = ob_find_cd(L_TMP1, l, O_LEG_RS.off, O_LEG_RS.len);
+      if (pos >= 0) { bo = pos + O_LEG_RS.len; bl = l - bo; }
+    }
+    if (bo < 0) {
+      pos = ob_find_cd(L_TMP1, l, O_LEG_CV4.off, O_LEG_CV4.len);
+      if (pos >= 0) { bo = pos + O_LEG_CV4.len; bl = l - bo; }
+    }
+    if (bo < 0) { return 0; }
+  }
+  if (!ob_plain_base_ok(L_TMP1 + bo, bl)) { return 0 - 1; }
+  if (dd + 1 + O_REL_SP.len + bl > 3900) { return 0 - 1; }
+  // Stage base into OB_RPT temporarily, then build <dataDir>/attachments-spool/<base> in L_TMP1
+  cpy(OB_RPT, L_TMP1 + bo, bl);
+  cpy(L_TMP1, L_DATA_DIR, dd);
+  mem[L_TMP1 + dd] = 47;
+  let q = ap_cd(L_TMP1 + dd + 1, O_REL_SP.off, O_REL_SP.len);
+  cpy(q, OB_RPT, bl);
+  let nl = (q - L_TMP1) + bl;
+  mem[L_TMP1 + nl] = 0;
+  return nl;
+}
+
+// Containment check of the attachment path in L_TMP1 (length l): accepts relative attachments-spool/<name>, current absolute
+// <dataDir>/attachments-spool/<name>, or legacy /rustsale-v4|/rsale|/com.rustsale.crm.v4/attachments-spool/<name>.
+// No NUL / ".." segment, and realpath strictly inside realpath(<dataDir>/attachments-spool). Resolved path -> OB_RPT; length or -1.
 func ob_spool_check(l) {
-  if (l <= 1 || l > 3900 || mem[L_TMP1] != 47) { return 0 - 1; }
+  if (l <= 1 || l > 3900) { return 0 - 1; }
   let i = 0;
   while (i < l) {
     if (mem[L_TMP1 + i] == 0) { return 0 - 1; }
     if (mem[L_TMP1 + i] == 46 && mem[L_TMP1 + i + 1] == 46 && (i == 0 || mem[L_TMP1 + i - 1] == 47) && (i + 2 >= l || mem[L_TMP1 + i + 2] == 47)) { return 0 - 1; }
     i += 1;
+  }
+  if (mem[L_TMP1] != 47) {
+    let rl = ob_try_rebase_spool(l, 1);
+    if (rl <= 0) { return 0 - 1; }
+    l = rl;
   }
   let dd = ld64le(ST_DD_LEN);
   if (dd <= 0 || dd + O_SPOOL.len > 3800) { return 0 - 1; }
@@ -500,12 +570,24 @@ func ob_spool_check(l) {
   let sl = ob_realpath(OB_RPT, q - OB_RPT, OB_RPS);
   if (sl <= 1) { return 0 - 1; }
   let tl = ob_realpath(L_TMP1, l, OB_RPT);
-  if (tl <= sl + 1) { return 0 - 1; }
-  if (mem[OB_RPT + sl] != 47) { return 0 - 1; }
-  let j = 0;
-  while (j < sl) {
-    if (mem[OB_RPT + j] != mem[OB_RPS + j]) { return 0 - 1; }
-    j += 1;
+  let ok = 0;
+  if (tl > sl + 1 && mem[OB_RPT + sl] == 47) {
+    ok = 1;
+    let j = 0;
+    while (j < sl) {
+      if (mem[OB_RPT + j] != mem[OB_RPS + j]) { ok = 0; break; }
+      j += 1;
+    }
+  }
+  if (ok) { return tl; }
+  let rl2 = ob_try_rebase_spool(l, 0);
+  if (rl2 <= 0) { return 0 - 1; }
+  tl = ob_realpath(L_TMP1, rl2, OB_RPT);
+  if (tl <= sl + 1 || mem[OB_RPT + sl] != 47) { return 0 - 1; }
+  let j2 = 0;
+  while (j2 < sl) {
+    if (mem[OB_RPT + j2] != mem[OB_RPS + j2]) { return 0 - 1; }
+    j2 += 1;
   }
   return tl;
 }
