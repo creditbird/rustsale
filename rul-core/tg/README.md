@@ -31,7 +31,7 @@ Requests `{"id":..,"op":"conversationNetwork.<op>","args":{..}}`:
 | `disconnectTelegramAccount` | `channelAccountId` \| `channel_account_id` | `{disconnected:true}` |
 | `telegramAccounts` (`telegram.accounts`) | none | `[{id,provider_account_key,display_name,phone_number,connection_status,self_external_id}]` |
 | `telegram.syncNow` | none | `{synced:N}` |
-| `telegram.downloadMedia` (`conversationNetwork.downloadAttachment`) | `attachmentId` \| `attachment_id` | `{attachmentId, localPath}` |
+| `telegram.downloadMedia` (`conversationNetwork.downloadAttachment`) | `attachmentId` \| `attachment_id`, `variant?` (`"full"` \| `"thumb"`) | `{attachmentId, localPath, mimeType, fileName, sizeBytes}` |
 | `telegram.status` | none | `{connected,accountId,userId,floodWaitSec}` |
 | `telegram.migrateDb` | none | `{status:"migrated"\|"already"\|"no-db"}` |
 

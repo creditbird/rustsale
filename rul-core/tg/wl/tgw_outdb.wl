@@ -19,7 +19,7 @@ data QO_BAT1 str "UPDATE message_send_batches SET status = (SELECT CASE WHEN t.t
 data QO_BAT2 str "UPDATE message_send_batches SET completed_at = CASE WHEN status IN ('sent', 'failed', 'partial') THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END WHERE id = ?1;";
 data QO_DUK_MSG str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after restart; manual retry required.' WHERE id IN (SELECT oj.message_id FROM message_outbox_jobs oj JOIN channel_accounts ca ON ca.id = oj.channel_account_id WHERE oj.status = 'running' AND ca.channel = 'telegram');";
 data QO_DUK_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id IN (SELECT id FROM channel_accounts WHERE channel = 'telegram');";
-data QO_ATT_GET str "SELECT a.id, a.attachment_type, a.mime_type, a.file_name, a.local_path, json_extract(a.metadata_json, '$.tg_locator') FROM message_attachments a JOIN messages m ON m.id = a.message_id JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE a.id = ?1 AND ca.channel = 'telegram' LIMIT 1;";
+data QO_ATT_GET str "SELECT a.id, a.attachment_type, a.mime_type, a.file_name, a.local_path, json_extract(a.metadata_json, '$.tg_locator'), json_extract(a.metadata_json, '$.tg_thumb_locator'), cc.external_thread_id, m.provider_message_id, COALESCE(a.size_bytes, 0) FROM message_attachments a JOIN messages m ON m.id = a.message_id JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE a.id = ?1 AND ca.channel = 'telegram' LIMIT 1;";
 data QO_ATT_LP str "UPDATE message_attachments SET local_path = ?2 WHERE id = ?1;";
 
 func ob_alloc(n) {
@@ -203,12 +203,13 @@ export func db_ob_fail(code_sp, err_sp) {
   return 0;
 }
 
-// Loads a Telegram attachment row into OB_ATT_* / OB_APATH / OB_AFNAME / OB_AMIME / OB_ATT_LOC. 1 found / 0 none / <0 error.
+// Loads a Telegram attachment row into OB_ATT_* / OB_APATH / OB_AFNAME / OB_AMIME / OB_ATT_LOC / OB_ATT_TLOC / OB_ATT_DID / OB_ATT_PMID / OB_ASIZE. 1 found / 0 none / <0 error.
 export func db_att_get(att_id) {
   if (db_open() < 0) { return TGDB_ERR_SQL; }
   st64le(OB_SP, L_OB_STR);
   st64le(OB_ATT_ID, att_id);
-  st64le(OB_ATYPE, 0); st64le(OB_AMIME, 0); st64le(OB_AFNAME, 0); st64le(OB_APATH, 0); st64le(OB_ATT_LOC, 0);
+  st64le(OB_ATYPE, 0); st64le(OB_AMIME, 0); st64le(OB_AFNAME, 0); st64le(OB_APATH, 0);
+  st64le(OB_ATT_LOC, 0); st64le(OB_ATT_TLOC, 0); st64le(OB_ATT_DID, 0); st64le(OB_ATT_PMID, 0); st64le(OB_ASIZE, 0);
   if (prep_cd(QO_ATT_GET.off, QO_ATT_GET.len, 1) < 0) { return TGDB_ERR_SQL; }
   let r = sqlitx::bind_int64(1, 1, att_id) == SQLITE_OK ? 0 : TGDB_ERR_SQL;
   let found = 0;
@@ -221,6 +222,10 @@ export func db_att_get(att_id) {
       st64le(OB_AFNAME, ob_col(1, 3));
       st64le(OB_APATH, ob_col(1, 4));
       st64le(OB_ATT_LOC, ob_col(1, 5));
+      st64le(OB_ATT_TLOC, ob_col(1, 6));
+      st64le(OB_ATT_DID, ob_col(1, 7));
+      st64le(OB_ATT_PMID, ob_col(1, 8));
+      st64le(OB_ASIZE, sqlitx::column_int64(1, 9));
     } else if (s != SQLITE_DONE) { r = TGDB_ERR_SQL; }
   }
   sqlitx::finalize(1);

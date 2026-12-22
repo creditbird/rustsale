@@ -65,7 +65,7 @@ const IN_KIND    = 0x00140810;   // 0=direct, 1=group, 2=newsletter
 const IN_MID     = 0x00140818;   // telegram message_id
 const IN_FROM    = 0x00140820;   // sender user_id
 const IN_DATE    = 0x00140828;   // unix timestamp (s)
-const IN_FLAGS   = 0x00140830;   // 1=out, 2=edited, 4=pinned, 8=muted
+const IN_FLAGS   = 0x00140830;   // 1=out, 2=edited, 4=reserved, 8=muted, 16=archived(folder_id=1)
 const IN_RTO     = 0x00140838;   // reply_to telegram msg_id
 const IN_EDATE   = 0x00140840;   // edit_date unix s
 const IN_MKIND   = 0x00140848;   // tg_api media_kind (0..15)
@@ -115,5 +115,13 @@ const OB_ATYPE   = 0x0010C070;   // span: attachment_type
 const OB_AMIME   = 0x0010C078;   // span: mime_type
 const OB_AFNAME  = 0x0010C080;   // span: file_name
 const OB_APATH   = 0x0010C088;   // span: local_path
-const OB_ATT_LOC = 0x0010C090;   // span: attachment metadata_json / locator (for downloadMedia)
+const OB_ATT_LOC = 0x0010C090;   // span: attachment tg_locator hex (for downloadMedia)
 const OB_ATT_ID  = 0x0010C098;   // attachment id (for downloadMedia)
+const OB_ATT_TLOC = 0x0010C0A0;  // span: attachment tg_thumb_locator hex (for downloadMedia variant=thumb)
+const OB_ATT_DID  = 0x0010C0A8;  // span: conversation external_thread_id (for FILE_REFERENCE_EXPIRED refresh)
+const OB_ATT_PMID = 0x0010C0B0;  // span: message provider_message_id (for FILE_REFERENCE_EXPIRED refresh)
+const OB_DL_SZ    = 0x0010C0B8;  // output: downloaded/cached file sizeBytes
+const OB_DL_MIME  = 0x0010C0C0;  // output: mem span of resolved mimeType
+const OB_DL_FNAME = 0x0010C0C8;  // output: mem span of resolved fileName
+const OB_DL_DC    = 0x0010C0D0;  // target DC attempted by downloadMedia (for foreign-DC 401 distinction)
+const OB_DL_THUMB = 0x0010C0D8;  // parsed variant flag (0=full, 1=thumb) from arg_dl_media

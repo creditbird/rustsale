@@ -1931,46 +1931,48 @@ $f77_38 = CmpLt %r_7_5 0
 If $f77_38
 Return %r_7_5
 End
+$f77_39 = Call 33(49720, %dc_0)
+$f77_40 = Call 33(49712, 0)
 Else
-$f77_39 = Call 6(%hs_4_0, %port_2, 0, 0)
-%r_7_5 = $f77_39
-$f77_40 = CmpLt %r_7_5 0
-If $f77_40
-Return %r_7_5
-End
-$f77_41 = Call 7(55552, 0, 0, 0)
+$f77_41 = Call 6(%hs_4_0, %port_2, 0, 0)
 %r_7_5 = $f77_41
 $f77_42 = CmpLt %r_7_5 0
 If $f77_42
 Return %r_7_5
 End
-$f77_43 = Add %b_6_4 8
-$f77_44 = Call 35($f77_43, 55552, 272)
-$f77_45 = Call 33(%b_6_4, 1)
-$f77_46 = ConstI64 i64x1 const_i64=55552
-$f77_47 = ConstI64 i64x1 const_i64=288
-$f77_48 = ConstI64 i64x1 const_i64=288
-$f77_49 = FfiBuf i64x1 a=0 b=ptr_mut c=$f77_46 d=$f77_47
-$f77_50 = FfiCall i64x1 a=3 b=$f77_49 c=$f77_48 d=none
-$f77_51 = Call 10(0, 0, 0, 0)
-%r_7_5 = $f77_51
-$f77_52 = CmpLt %r_7_5 0
-If $f77_52
+$f77_43 = Call 7(55552, 0, 0, 0)
+%r_7_5 = $f77_43
+$f77_44 = CmpLt %r_7_5 0
+If $f77_44
 Return %r_7_5
 End
-$f77_53 = Call 28(49864)
-$f77_54 = CmpEq $f77_53 1
+$f77_45 = Add %b_6_4 8
+$f77_46 = Call 35($f77_45, 55552, 272)
+$f77_47 = Call 33(%b_6_4, 1)
+$f77_48 = ConstI64 i64x1 const_i64=55552
+$f77_49 = ConstI64 i64x1 const_i64=288
+$f77_50 = ConstI64 i64x1 const_i64=288
+$f77_51 = FfiBuf i64x1 a=0 b=ptr_mut c=$f77_48 d=$f77_49
+$f77_52 = FfiCall i64x1 a=3 b=$f77_51 c=$f77_50 d=none
+$f77_53 = Call 10(0, 0, 0, 0)
+%r_7_5 = $f77_53
+$f77_54 = CmpLt %r_7_5 0
 If $f77_54
-$f77_55 = Call 79(0, 0, 0, 0)
-%r_7_5 = $f77_55
-$f77_56 = CmpLt %r_7_5 0
-If $f77_56
+Return %r_7_5
+End
+$f77_55 = Call 33(49720, %dc_0)
+$f77_56 = Call 33(49712, 0)
+$f77_57 = Call 28(49864)
+$f77_58 = CmpEq $f77_57 1
+If $f77_58
+$f77_59 = Call 79(0, 0, 0, 0)
+%r_7_5 = $f77_59
+$f77_60 = CmpLt %r_7_5 0
+If $f77_60
 Return %r_7_5
 End
 End
 End
-$f77_57 = Call 33(49720, %dc_0)
-$f77_58 = Call 33(49712, 0)
 Return 0
 End 0
 

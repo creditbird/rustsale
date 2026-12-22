@@ -27,6 +27,7 @@ import tg_client::cl_session_open(4);
 import tg_client::cl_session_close(4);
 import tg_client::cl_save(4);
 import tg_client::cl_home(4);
+import tg_client::cl_dc(4);
 import tg_client::cl_key_set(4);
 import tg_client::cl_host_override(4);
 import tg_client::cl_connect(4);
@@ -43,10 +44,12 @@ import tg_api::ap_poll(4);
 import tg_api::ap_ev_count(4);
 import tg_api::ap_ev_pop(4);
 import tg_api::ap_get_dialogs(4);
+import tg_api::ap_get_messages(4);
 import tg_api::ap_send_text(4);
 import tg_api::ap_up_part(4);
 import tg_api::ap_send_media(4);
 import tg_api::ap_file_chunk(4);
+import tg_api::ap_go_home(4);
 import tg_api::ap_resolve(4);
 import tg_login::lg_qr_step(4);
 import tg_login::lg_qr_url(4);
@@ -97,6 +100,7 @@ ffi c_lseek "libc.so.6" "lseek" (i, i, i) -> i64;
 ffi c_write_f "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_rename "libc.so.6" "rename" (ro, ro) -> i32;
 ffi c_realpath "libc.so.6" "realpath" (nul, mut) -> i64;
+ffi c_readlink "libc.so.6" "readlink" (ro, mut, i) -> i64;
 ffi c_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi c_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
 
@@ -142,11 +146,17 @@ data K_ACC1 str "channelAccountId";
 data K_ACC2 str "channel_account_id";
 data K_ATTID1 str "attachmentId";
 data K_ATTID2 str "attachment_id";
+data K_VARIANT str "variant";
+data V_FULL str "full";
+data V_THUMB str "thumb";
 data R_OK_OBJ str ",\"ok\":";
 data R_OK_DISC str ",\"ok\":{\"disconnected\":true}}";
 data R_OK_SYNC1 str ",\"ok\":{\"synced\":";
 data R_OK_DL1 str ",\"ok\":{\"attachmentId\":";
 data R_OK_DL2 str ",\"localPath\":";
+data R_OK_DL3 str ",\"mimeType\":";
+data R_OK_DL4 str ",\"fileName\":";
+data R_OK_DL5 str ",\"sizeBytes\":";
 data R_OK_ST1 str ",\"ok\":{\"connected\":";
 data R_OK_ST2 str ",\"accountId\":";
 data R_OK_ST3 str ",\"userId\":";
@@ -154,6 +164,17 @@ data R_OK_ST4 str ",\"floodWaitSec\":";
 data T_DISC_FAIL str "Không ngắt được kết nối tài khoản Telegram.";
 data T_NOT_CONN str "Tài khoản Telegram chưa kết nối.";
 data T_DL_FAIL str "Không tải được tệp đính kèm từ Telegram.";
+data T_DL_NOATT str "Không tìm thấy tệp đính kèm Telegram trong cơ sở dữ liệu.";
+data T_DL_NOLOC str "Thiếu thông tin vị trí tệp Telegram để tải xuống.";
+data T_DL_NOTHUMB str "Tệp này không có ảnh thu nhỏ.";
+data T_DL_BIG str "Tệp vượt quá giới hạn 100 MiB của RSale.";
+data T_DL_TMO str "Hết thời gian chờ khi tải tệp từ Telegram. Vui lòng thử lại.";
+data T_DL_DC str "Lỗi kết nối tới máy chủ dữ liệu (DC) của Telegram. Vui lòng thử lại.";
+data T_DL_DCAUTH str "Không xác thực được phiên tải tệp trên máy chủ dữ liệu (DC) của Telegram. Vui lòng thử lại.";
+data T_DL_FREF str "Liên kết tệp Telegram đã hết hạn và không thể làm mới. Hãy đồng bộ lại hội thoại rồi thử lại.";
+data T_DL_MIG str "Lỗi chuyển máy chủ dữ liệu (DC) của Telegram khi tải tệp.";
+data T_DL_DISK str "Không thể lưu tệp đính kèm vào bộ nhớ đệm cục bộ.";
+data T_DL_RPC str "Telegram từ chối tải tệp: ";
 data R_OK_MIG str ",\"ok\":{\"status\":\"migrated\"}}";
 data R_OK_ALREADY str ",\"ok\":{\"status\":\"already\"}}";
 data R_OK_NODB str ",\"ok\":{\"status\":\"no-db\"}}";
@@ -662,6 +683,9 @@ data X_APIPUB str "API_ID_PUBLISHED_FLOOD";
 data X_DUP str "AUTH_KEY_DUPLICATED";
 data X_UNREG str "AUTH_KEY_UNREGISTERED";
 data X_REVOKED str "SESSION_REVOKED";
+data X_FREF str "FILE_REFERENCE_";
+data X_FMIG str "FILE_MIGRATE_";
+data X_DCINV str "DC_ID_INVALID";
 
 // Maps a failed tg-rl call to a person-facing event. stage: 1 start/send code, 2 sign in with code, 3 2FA password, 4 QR step.
 // Wrong code / wrong password / flood waits of the code and password steps keep the attempt alive (non-fatal).
@@ -1227,19 +1251,117 @@ func op_sync_now(id_o, id_l) {
   return rp_send(ap_cd(p, E_END2.off, E_END2.len));
 }
 
+// Parses { attachmentId|attachment_id: <pos_int>, variant?: "full"|"thumb" }.
+// Writes variant flag (0=full, 1=thumb) into OB_DL_THUMB; returns att_id in [1, 2^48-1] or -1 on invalid args.
+func arg_dl_media(ao, al) {
+  if (ao == 0 || al < 2 || mem[ao] != 123) { return -1; }
+  let e = ao + al;
+  let out = L_ENV + 3072;
+  let p = js_ws(ao + 1, e);
+  let att_id = -1; let seen_id = 0; let seen_var = 0; let is_thumb = 0;
+  while (1) {
+    let r = js_next(p, e, out);
+    if (r < 0) { return -1; }
+    if (r == 0) { p = ld64le(out + 32); break; }
+    let ko = ld64le(out); let kl = ld64le(out + 8);
+    let vo = ld64le(out + 16); let vl = ld64le(out + 24);
+    if (eq_cd(ko, kl, K_ATTID1.off, K_ATTID1.len) || eq_cd(ko, kl, K_ATTID2.off, K_ATTID2.len)) {
+      if (seen_id != 0) { return -1; }
+      att_id = js_int(vo, vl);
+      if (att_id < 1 || att_id >= 0x1000000000000) { return -1; }
+      seen_id = 1;
+    } else if (eq_cd(ko, kl, K_VARIANT.off, K_VARIANT.len)) {
+      if (seen_var != 0) { return -1; }
+      if (vl < 2 || mem[vo] != 34 || mem[vo + vl - 1] != 34) { return -1; }
+      let so = vo + 1; let sl = vl - 2;
+      if (eq_cd(so, sl, V_FULL.off, V_FULL.len)) { is_thumb = 0; }
+      else if (eq_cd(so, sl, V_THUMB.off, V_THUMB.len)) { is_thumb = 1; }
+      else { return -1; }
+      seen_var = 1;
+    } else {
+      return -1;
+    }
+    p = ld64le(out + 32);
+  }
+  if (js_ws(p, e) != e || seen_id == 0) { return -1; }
+  st64le(OB_DL_THUMB, is_thumb);
+  return att_id;
+}
+
+func reply_dl_rpc_generic(id_o, id_l, msglen) {
+  let p = ap_cd(rp_begin(id_o, id_l), R_ERR_DOM.off, R_ERR_DOM.len);
+  mem[p] = 34; p += 1;
+  p = ap_cd(p, T_DL_RPC.off, T_DL_RPC.len);
+  let i = 0;
+  while (i < msglen && i < 96) {
+    let c = mem[L_WC + 24 + i];
+    if ((c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95) { mem[p] = c; p += 1; }
+    i += 1;
+  }
+  mem[p] = 46; p += 1;
+  mem[p] = 34; p += 1;
+  return rp_send(ap_cd(p, R_END.off, R_END.len));
+}
+
 func op_download_media(id_o, id_l, ops, asp) {
   let op_o = ops >> 32; let op_l = ops & 0xFFFFFFFF;
   let ao = asp >> 32; let al = asp & 0xFFFFFFFF;
-  let att_id = arg_pos_int(ao, al, sp_mk(K_ATTID1.off, K_ATTID1.len), sp_mk(K_ATTID2.off, K_ATTID2.len));
+  let att_id = arg_dl_media(ao, al);
   if (att_id < 1) { return reply_bad_args(id_o, id_l, op_o, op_l); }
+  let is_thumb = ld64le(OB_DL_THUMB) & 1;
   if (ld64le(SUP_PH) == 0) { sup_boot(now_ms()); }
   if (ld64le(SUP_PH) != 1) { return reply_domain(id_o, id_l, T_NOT_CONN.off, T_NOT_CONN.len); }
-  let plen = sup_download_media(att_id);
+  let plen = sup_download_media(att_id, is_thumb);
   if (plen <= 0) {
-    if (plen < 0) {
-      let now = now_ms();
-      let fc = sup_check_rpc_fatal(plen, now);
-      if (fc == 0 && (plen == -10 || plen == E_TIMEOUT)) { sup_sched_reconnect(now); }
+    let now = now_ms();
+    if (plen == -24 || plen == -25) {
+      sup_check_rpc_fatal(plen, now);
+      return reply_domain(id_o, id_l, T_DUP.off, T_DUP.len);
+    }
+    if (plen == E_RPC) {
+      cl_rpc_info(L_WC, 0, 0, 0);
+      let code = ld64le(L_WC); let arg = ld64le(L_WC + 8);
+      if (code == 420 || msg_pfx(X_FLOOD.off, X_FLOOD.len)) {
+        let secs = arg < 1 ? 1 : (arg > 86400 ? 86400 : arg);
+        st64le(SUP_FLOOD, now + secs * 1000);
+        return reply_domain_n(id_o, id_l, secs);
+      }
+      if (msg_is(X_DUP.off, X_DUP.len)) {
+        sup_check_rpc_fatal(plen, now);
+        return reply_domain(id_o, id_l, T_DUP.off, T_DUP.len);
+      }
+      if (msg_is(X_UNREG.off, X_UNREG.len) || msg_is(X_REVOKED.off, X_REVOKED.len)) {
+        let dl_dc = ld64le(OB_DL_DC);
+        let home = cl_home(-1, 0, 0, 0);
+        if (dl_dc == 0 || dl_dc == home) {
+          sup_check_rpc_fatal(plen, now);
+          return reply_domain(id_o, id_l, T_REVOKED.off, T_REVOKED.len);
+        }
+        return reply_domain(id_o, id_l, T_DL_DCAUTH.off, T_DL_DCAUTH.len);
+      }
+      if (msg_pfx(X_FREF.off, X_FREF.len)) {
+        return reply_domain(id_o, id_l, T_DL_FREF.off, T_DL_FREF.len);
+      }
+      if (code == 303 || msg_pfx(X_FMIG.off, X_FMIG.len) || msg_is(X_DCINV.off, X_DCINV.len)) {
+        return reply_domain(id_o, id_l, T_DL_MIG.off, T_DL_MIG.len);
+      }
+      return reply_dl_rpc_generic(id_o, id_l, ld64le(L_WC + 16));
+    }
+    if (plen == -1011) { return reply_domain(id_o, id_l, T_NOT_CONN.off, T_NOT_CONN.len); }
+    if (plen == -1012) { return reply_domain(id_o, id_l, T_DL_NOATT.off, T_DL_NOATT.len); }
+    if (plen == -1013) { return reply_domain(id_o, id_l, T_DL_NOLOC.off, T_DL_NOLOC.len); }
+    if (plen == -1018) { return reply_domain(id_o, id_l, T_DL_NOTHUMB.off, T_DL_NOTHUMB.len); }
+    if (plen == -1004) { return reply_domain(id_o, id_l, T_DL_BIG.off, T_DL_BIG.len); }
+    if (plen == E_TIMEOUT) {
+      sup_sched_reconnect(now);
+      return reply_domain(id_o, id_l, T_DL_TMO.off, T_DL_TMO.len);
+    }
+    if (plen == -10 || plen == -14 || plen == -19) {
+      sup_sched_reconnect(now);
+      return reply_domain(id_o, id_l, T_DL_DC.off, T_DL_DC.len);
+    }
+    if (plen == -1014 || plen == -1015 || plen == -1016 || plen == -1017) {
+      return reply_domain(id_o, id_l, T_DL_DISK.off, T_DL_DISK.len);
     }
     return reply_domain(id_o, id_l, T_DL_FAIL.off, T_DL_FAIL.len);
   }
@@ -1247,6 +1369,14 @@ func op_download_media(id_o, id_l, ops, asp) {
   p = ap_i(p, att_id);
   p = ap_cd(p, R_OK_DL2.off, R_OK_DL2.len);
   p = ap_jstr(p, L_TMP1, plen);
+  let mi = ld64le(OB_DL_MIME);
+  p = ap_cd(p, R_OK_DL3.off, R_OK_DL3.len);
+  p = ap_jstr(p, sp_off(mi), sp_len(mi));
+  let fn = ld64le(OB_DL_FNAME);
+  p = ap_cd(p, R_OK_DL4.off, R_OK_DL4.len);
+  p = ap_jstr(p, sp_off(fn), sp_len(fn));
+  p = ap_cd(p, R_OK_DL5.off, R_OK_DL5.len);
+  p = ap_i(p, ld64le(OB_DL_SZ));
   return rp_send(ap_cd(p, E_END2.off, E_END2.len));
 }
 
