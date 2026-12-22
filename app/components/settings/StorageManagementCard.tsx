@@ -77,11 +77,11 @@ export function StorageManagementCard() {
   const segments = computed(() => storageSegments(summary()));
   const estimatedBytes = computed(() => estimateClearableBytes(summary(), selectedScopes()));
   const activeLimitBytes = computed(() => selectedLimit() ?? summary()?.mediaCacheLimitBytes ?? null);
+  const anyBusy = computed(() => loading() || limitSaving() || clearing());
   const canClear = computed(() => {
     const s = summary();
-    return s !== null && s.reclaimableBytes > 0 && !clearing() && !limitSaving();
+    return s !== null && s.reclaimableBytes > 0 && !anyBusy();
   });
-  const anyBusy = computed(() => loading() || limitSaving() || clearing());
 
   const load = async (userInitiated = false) => {
     loadGen += 1;
@@ -122,9 +122,10 @@ export function StorageManagementCard() {
 
   const chooseLimit = async (nextBytes: number) => {
     const current = summary();
-    if (current === null || limitSaving() || clearing()) return;
+    if (current === null || anyBusy()) return;
     const prevBytes = activeLimitBytes() ?? current.mediaCacheLimitBytes;
     if (prevBytes === nextBytes) return;
+    loadGen += 1;
     selectedLimit.set(nextBytes);
     limitSaving.set(true);
     try {
@@ -178,12 +179,13 @@ export function StorageManagementCard() {
   };
 
   const confirmClear = async () => {
-    if (clearing()) return;
+    if (anyBusy()) return;
     const scopes = selectedScopes();
     if (scopes.length === 0) {
       clearError.set(t("settings.storage.clearSelectOne"));
       return;
     }
+    loadGen += 1;
     clearing.set(true);
     clearError.set(null);
     try {
@@ -325,7 +327,7 @@ export function StorageManagementCard() {
                     testID={preset().testID}
                     label={t(PRESET_LABEL_KEY[preset().id])}
                     selected={activeLimitBytes() === preset().bytes}
-                    disabled={limitSaving() || clearing()}
+                    disabled={anyBusy()}
                     onPress={() => {
                       void chooseLimit(preset().bytes);
                     }}

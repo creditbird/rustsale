@@ -165,12 +165,24 @@ test("clear cache modal toggles scopes, updates computed estimate live, confirms
   await app.waitUntil(() => !app.shows("id:settings-storage-scope-thumbs-tick"));
   expect(has(app, "106.0 MB")).toBe(true);
 
-  // Tick thumbs back + tick redownloadableMedia (520 MB) -> estimate jumps to 710.0 MB
-  await app.press("id:settings-storage-scope-thumbs");
-  await app.waitFor("id:settings-storage-scope-thumbs-tick");
-  await app.press("id:settings-storage-scope-redownloadableMedia");
-  await app.waitFor("id:settings-storage-scope-redownloadableMedia-tick");
+  // Untick remaining 3 default scopes (all 5 unchecked) -> confirm button must disable (never sends scopes: [])
+  await app.press("id:settings-storage-scope-openCache");
+  await app.waitUntil(() => !app.shows("id:settings-storage-scope-openCache-tick"));
+  await app.press("id:settings-storage-scope-scraperProfiles");
+  await app.waitUntil(() => !app.shows("id:settings-storage-scope-scraperProfiles-tick"));
+  await app.press("id:settings-storage-scope-oldLogs");
+  await app.waitUntil(() => !app.shows("id:settings-storage-scope-oldLogs-tick"));
+  expect(has(app, "0 B")).toBe(true);
+  expect(app.enabled("id:settings-storage-clear-confirm")).toBe(false);
+  expect(clearCalls).toHaveLength(0);
+
+  // Tick all 5 scopes (4 default + redownloadableMedia 520 MB) -> estimate jumps to 710.0 MB and confirm re-enables
+  for (const s of [...DEFAULT_STORAGE_CLEAR_SCOPES, "redownloadableMedia"] as const) {
+    await app.press(`id:settings-storage-scope-${s}`);
+    await app.waitFor(`id:settings-storage-scope-${s}-tick`);
+  }
   expect(has(app, "710.0 MB")).toBe(true);
+  expect(app.enabled("id:settings-storage-clear-confirm")).toBe(true);
 
   // Confirm clear -> modal closes, toast shows freed bytes & files, reclaimable drops to 0 B and button disables
   await app.press("id:settings-storage-clear-confirm");
