@@ -40,7 +40,8 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rsale-license-worker" \
     "$SRC/rsale-util-worker" \
     "$SRC/rsale-scraper-worker" \
-    "$SRC/rsale-media-worker")"
+    "$SRC/rsale-media-worker" \
+    "$SRC/rsale-kelvot-sync")"
   # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0, zlib1g and libgdk-pixbuf-2.0-0 by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
   case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac

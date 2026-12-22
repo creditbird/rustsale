@@ -1,8 +1,8 @@
-# RSale v4 — Headless Server Container Image (RS-V4 #348 / #380 / #385 / #499)
+# RSale v4 — Headless Server Container Image (RS-V4 #348 / #380 / #385 / #499 / #565)
 # Minimal Debian 13 slim runtime with ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor.
-# Bundles the 14 headless binaries in /opt/rsale/ (13 pure-Rul + cloak-runtime, 0 Rust) and runs rootless (UID/GID 1000, --userns=keep-id).
+# Bundles the 15 headless binaries in /opt/rsale/ (14 pure-Rul + cloak-runtime, 0 Rust) and runs rootless (UID/GID 1000, --userns=keep-id).
 #
-# Build (pass a staging directory containing the 14 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
+# Build (pass a staging directory containing the 15 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
 #   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rsale-headless:0.1.0-52 <staged-bin-dir>
 # Or from repo root with a subdirectory:
 #   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rsale-headless:0.1.0-52 .
@@ -22,8 +22,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Install minimal headless runtime dependencies only:
 # - chromium: native Debian Chromium for cloak-runtime headless Google Maps scraping (no snap)
-# - libsqlite3-0: required by Rul binaries (rsale-rul-worker, rsale-daemon, rsale-zalo-worker, rsale-tg-worker, etc.)
-# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rsale-wa-worker, rsale-tg-worker, rsale-fb-poller, rsale-zalo-worker, rsale-license-worker
+# - libsqlite3-0: required by Rul binaries (rsale-rul-worker, rsale-daemon, rsale-zalo-worker, rsale-tg-worker, rsale-kelvot-sync, etc.)
+# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rsale-wa-worker, rsale-tg-worker, rsale-fb-poller, rsale-zalo-worker, rsale-license-worker, rsale-kelvot-sync
 # - zlib1g: zlib runtime (libz.so.1) explicitly required by rsale-zalo-worker (zca-rl) and rsale-tg-worker (tg-rl gzip/deflate)
 # - libgdk-pixbuf-2.0-0: headless image scaling library (libgdk_pixbuf-2.0.so.0, 0 GTK4/X11) required by rsale-media-worker thumbnails (#454)
 # - ca-certificates: TLS root certificates
@@ -70,7 +70,7 @@ RUN set -eu; \
     install -d -m 0755 /opt/rsale; \
     install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool /data/attachments-spool /data/thumbs /data/telegram-sessions
 
-# Copy the 14 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
+# Copy the 15 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
 COPY --chmod=0755 \
   ${BIN_DIR}/rsale-daemon \
   ${BIN_DIR}/rsale-mcp \
@@ -85,6 +85,7 @@ COPY --chmod=0755 \
   ${BIN_DIR}/rsale-rul-worker \
   ${BIN_DIR}/rsale-wa-worker \
   ${BIN_DIR}/rsale-tg-worker \
+  ${BIN_DIR}/rsale-kelvot-sync \
   ${BIN_DIR}/cloak-runtime \
   /opt/rsale/
 
@@ -109,8 +110,9 @@ RUN set -eu; \
     ln -sf /opt/rsale/rsale-rul-worker         /usr/bin/rsale-rul-worker; \
     ln -sf /opt/rsale/rsale-wa-worker          /usr/bin/rsale-wa-worker; \
     ln -sf /opt/rsale/rsale-tg-worker          /usr/bin/rsale-tg-worker; \
+    ln -sf /opt/rsale/rsale-kelvot-sync        /usr/bin/rsale-kelvot-sync; \
     # Build-time gate: verify every binary is a valid ELF with zero missing shared libraries and zero GTK4/WebKit/X11 links.
-    for bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-rul-worker rsale-wa-worker rsale-tg-worker cloak-runtime; do \
+    for bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-rul-worker rsale-wa-worker rsale-tg-worker rsale-kelvot-sync cloak-runtime; do \
       path="/opt/rsale/$bin"; \
       test -x "$path"; \
       magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"; \
