@@ -39,6 +39,8 @@ import {
   settingsHandlers,
   settingsShellHandlers,
 } from "./settingsWorker";
+import { SETTINGS_STORAGE_KEYS, storageHandlers } from "./storageOps";
+import type { DesktopDaemonCall } from "./daemon";
 import { AI_KEYS, aiHandlers } from "./aiWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
@@ -117,7 +119,7 @@ export { CAMPAIGN_KEYS };
 export { NETWORK_KEYS };
 
 /** Answered by the `settings.*` ops of W5 (#179): currency and language, probed by `settings.currency`. #184 adds the shell group (notifications/tray, probed by `settings.tray`) and the always-on autostart pair. */
-export { SETTINGS_AUTOSTART_KEYS, SETTINGS_KEYS, SETTINGS_SHELL_KEYS };
+export { SETTINGS_AUTOSTART_KEYS, SETTINGS_KEYS, SETTINGS_SHELL_KEYS, SETTINGS_STORAGE_KEYS };
 
 /** Answered by the `ai.*` ops of W5 (#179): proposals, edit/review, lead evidence context. Probed by `ai.proposals`. */
 export { AI_KEYS };
@@ -174,6 +176,8 @@ export interface WireDeps {
   stop?: () => Promise<void>;
   engineCall?: EngineCall;
   zaloCall?: ZaloWorkerCall;
+  /** Optional daemon caller override for `storage.*` ops (defaults to `callDesktopDaemon`, which respects `useDesktopDaemonCaller`). */
+  daemonCall?: DesktopDaemonCall;
   /** The folder the attachment and QR spools live under (`importDataDir()`); without it the media commands stay unwired. */
   dataDir?: () => Promise<string>;
 }
@@ -378,6 +382,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
   };
   const handlers: Record<string, RulHandler> = {
     ...workerHandlers,
+    ...storageHandlers(deps.daemonCall),
     ...engineHandlers(deps.engineCall ?? callEngine, {
       zaloCall: deps.zaloCall,
       resolveOutboxChannel,
@@ -385,7 +390,12 @@ async function connect(deps: WireDeps): Promise<Wired> {
     }),
     ...(deps.dataDir !== undefined ? mediaHandlers(deps.dataDir) : {}),
   };
-  const allKeys = [...keys, ...ENGINE_BRIDGE_KEYS, ...(deps.dataDir !== undefined ? MEDIA_BRIDGE_KEYS : [])];
+  const allKeys = [
+    ...keys,
+    ...SETTINGS_STORAGE_KEYS,
+    ...ENGINE_BRIDGE_KEYS,
+    ...(deps.dataDir !== undefined ? MEDIA_BRIDGE_KEYS : []),
+  ];
   registerRulPort(portOver(handlers));
   routeToPort(allKeys);
   return { keys: allKeys, notes };
