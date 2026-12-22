@@ -37,7 +37,7 @@ data seg 0 {
   WA_CERT_PUB_KEY = hex "142375574d0a587166aae71ebe516437c4a28b73e3695c6ce1f7f9545da8ee6b"
 }
 
-proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
+proof 2 rule=region_decl target=0 lo=0 hi=167772160 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4096 witness=u8:plain
 proof 5 rule=func_sig target=0 lo=1 hi=i64 witness=i64

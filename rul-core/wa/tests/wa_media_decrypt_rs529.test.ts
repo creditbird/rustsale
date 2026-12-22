@@ -423,31 +423,30 @@ describe("RS #529 downloadWhatsappMedia: metadata, SSRF and error handling", () 
     expect(String((await call({ attachmentId: v5.id })).err)).toContain("wa_media:network");
   }, T);
 
-  test("declared size above the 15 MiB limit -> too_large (no download); unsupported attachment type -> unsupported", async () => {
+  test("declared size above the 50 MiB limit -> too_large (no download); unsupported attachment type -> unsupported", async () => {
     if (skip()) return;
     const h0 = cdn.hits.length;
-    const id = seed({ meta: { media_key: crypto.randomBytes(32).toString("base64"), direct_path: "/v/t62/big.enc" }, sizeBytes: 16 * 1024 * 1024 });
+    const id = seed({ meta: { media_key: crypto.randomBytes(32).toString("base64"), direct_path: "/v/t62/big.enc" }, sizeBytes: 51 * 1024 * 1024 });
     expect(String((await call({ attachmentId: id })).err)).toContain("wa_media:too_large");
     const id2 = seed({ type: "location", meta: { media_key: crypto.randomBytes(32).toString("base64"), direct_path: "/v/t62/l.enc" } });
     expect(String((await call({ attachmentId: id2 })).err)).toContain("wa_media:unsupported");
     expect(cdn.hits.length).toBe(h0);
   }, T);
 
-  test("exact 15 MiB plaintext (enc+padding+MAC = 0x00F0001A) succeeds; a 16 MiB blob returns too_large without being buffered", async () => {
+  test("20 MiB plaintext (> old 15 MiB cap) succeeds; a 51 MiB blob returns too_large without being buffered", async () => {
     if (skip()) return;
-    // Exact 15 MiB plaintext: PKCS#7 adds 16 B + 10 B MAC = 15,728,666 B (MW_ENC_CAP = 0x00F0001A)
-    const exact15 = crypto.randomBytes(15 * 1024 * 1024);
-    const vExact = valid(exact15, "video");
-    const rExact = await call({ attachmentId: vExact.id }, OP, 90000);
-    expect(rExact.err).toBeUndefined();
-    expect(rExact.ok.sizeBytes).toBe(exact15.length);
-    expect(crypto.createHash("sha256").update(fs.readFileSync(rExact.ok.localPath)).digest("hex")).toBe(
-      crypto.createHash("sha256").update(exact15).digest("hex"),
+    const mid20 = crypto.randomBytes(20 * 1024 * 1024);
+    const vMid = valid(mid20, "video");
+    const rMid = await call({ attachmentId: vMid.id }, OP, 90000);
+    expect(rMid.err).toBeUndefined();
+    expect(rMid.ok.sizeBytes).toBe(mid20.length);
+    expect(crypto.createHash("sha256").update(fs.readFileSync(rMid.ok.localPath)).digest("hex")).toBe(
+      crypto.createHash("sha256").update(mid20).digest("hex"),
     );
 
-    // 16 MiB body with size_bytes = NULL -> CDN Content-Length exceeds MW_ENC_CAP -> wa_media:too_large
+    // 51 MiB body with size_bytes = NULL -> CDN Content-Length exceeds MW_ENC_CAP (50 MiB + 26 B) -> wa_media:too_large
     const dp = "/v/t62.7161-24/toobig.enc?oe=1";
-    cdn.routes.set(dp, { status: 200, body: new Uint8Array(16 * 1024 * 1024 + 32) });
+    cdn.routes.set(dp, { status: 200, body: new Uint8Array(51 * 1024 * 1024 + 32) });
     const id = seed({ meta: { media_key: crypto.randomBytes(32).toString("base64"), direct_path: dp } });
     const r = await call({ attachmentId: id }, OP, 60000);
     expect(String(r.err)).toContain("wa_media:too_large");

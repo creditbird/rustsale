@@ -2,7 +2,7 @@ module wa_astate_h;
 cap STDIO|NET|FS_READ|CLOCK|FFI|DIVERGE;
 // RS #479 phase 1: unit harness of wa_astate.wl (known-answer tests, bun rul-core/wa/tests/wa_astate_rs479.test.ts). NOT part of the worker.
 //   argv[1] = command, stdin = TLV args [u32 BE len][bytes]..., stdout = [i64 LE status][payload]. Same convention as wa-rl m1_harness.
-region mem "wam.mem" 0 u8 67108864 import;
+region mem "wam.mem" 0 u8 167772160 import;
 region io "wam.io" 1 u8 67108864 import;
 region aux "wam.aux" 2 u8 4096 import;
 import wa_crypto::init(0);
