@@ -48,7 +48,10 @@ ffi 15 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
 ffi 16 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
 ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
 ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\nSELECT 1 FROM channel_accounts WHERE channel = 'whatsapp' AND enabled = ? LIMIT 1telegram.downloadMediaconversationNetwork.downloadWhatsappMedia"
+ffi 19 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64
+ffi 20 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_nul,i64,i64,i64 ret=i64
+ffi 21 lib="libc.so.6" sym="sigprocmask" params=i64,ptr_ro,i64 ret=i64
+data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\nSELECT 1 FROM channel_accounts WHERE channel = 'whatsapp' AND enabled = ? LIMIT 1telegram.downloadMediaconversationNetwork.downloadWhatsappMediaPRAGMA busy_timeout=5000;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;\0"
 proof 2 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
 proof 3 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=524288 witness=u8:plain
@@ -718,6 +721,24 @@ FfiCall 3 $10
 FfiCall 3 $11
 FfiCall 3 $12
 FfiCall 3 $13
+%10 = 0
+Block
+Loop
+$f8_0 = LocalGet 10
+$f8_1 = CmpLt $f8_0 128
+$f8_2 = MaskNot $f8_1
+BrIf $f8_2 1
+$f8_3 = Add 19456 $f8_0
+$f8_4 = Cast u8x1 0
+RegionStore u8x1 1 $f8_3 $f8_4
+%10 = Add $f8_0 1
+Br 0
+End
+End
+RegionLease u8x1 1
+$f8_5 = FfiBuf 1 ptr_ro 19456 128
+FfiCall 21 2 $f8_5 0
+RegionEndLease u8x1 1
 $17 = RegionLoad 0 20
 $18 = RegionLoad 0 21
 RegionLease u8x1 1
@@ -848,6 +869,24 @@ FfiCall 3 $10
 FfiCall 3 $11
 FfiCall 3 $12
 FfiCall 3 $13
+%10 = 0
+Block
+Loop
+$f9_0 = LocalGet 10
+$f9_1 = CmpLt $f9_0 128
+$f9_2 = MaskNot $f9_1
+BrIf $f9_2 1
+$f9_3 = Add 19456 $f9_0
+$f9_4 = Cast u8x1 0
+RegionStore u8x1 1 $f9_3 $f9_4
+%10 = Add $f9_0 1
+Br 0
+End
+End
+RegionLease u8x1 1
+$f9_5 = FfiBuf 1 ptr_ro 19456 128
+FfiCall 21 2 $f9_5 0
+RegionEndLease u8x1 1
 $17 = RegionLoad 0 22
 $18 = RegionLoad 0 32
 $19 = RegionLoad 0 23
@@ -1831,6 +1870,30 @@ FfiCall 13 $11
 End
 Return -1
 End
+FfiCall 19 $11 5000
+%10 = 0
+Block
+Loop
+$p13_0 = LocalGet 10
+$p13_1 = CmpLt $p13_0 183
+$p13_2 = MaskNot $p13_1
+BrIf $p13_2 1
+$p13_3 = Add 2811 $p13_0
+$p13_4 = ConstDataLoad u8x1 0 $p13_3
+$p13_5 = Cast $p13_4
+$p13_6 = Add 19456 $p13_0
+$p13_7 = Cast u8x1 $p13_5
+RegionStore u8x1 1 $p13_6 $p13_7
+%10 = Add $p13_0 1
+Br 0
+End
+End
+RegionLease u8x1 1
+$p13_8 = FfiBuf 1 ptr_nul 19456 183
+$p13_9 = ConstI64 0
+CallArg proof=1 a=$p13_9 b=$p13_9 c=none
+FfiCall 20 $11 $p13_8 $p13_9
+RegionEndLease u8x1 1
 %1 = 19456
 %2 = 0
 Block
@@ -2008,6 +2071,24 @@ FfiCall 3 $13
 FfiCall 3 $14
 FfiCall 3 $15
 FfiCall 3 $16
+%10 = 0
+Block
+Loop
+$f15_0 = LocalGet 10
+$f15_1 = CmpLt $f15_0 128
+$f15_2 = MaskNot $f15_1
+BrIf $f15_2 1
+$f15_3 = Add 19456 $f15_0
+$f15_4 = Cast u8x1 0
+RegionStore u8x1 1 $f15_3 $f15_4
+%10 = Add $f15_0 1
+Br 0
+End
+End
+RegionLease u8x1 1
+$f15_5 = FfiBuf 1 ptr_ro 19456 128
+FfiCall 21 2 $f15_5 0
+RegionEndLease u8x1 1
 $20 = RegionLoad 0 54
 $21 = RegionLoad 0 32
 $22 = RegionLoad 0 23
@@ -2435,6 +2516,30 @@ FfiCall 13 $11
 End
 Return 0
 End
+FfiCall 19 $11 5000
+%10 = 0
+Block
+Loop
+$p19_0 = LocalGet 10
+$p19_1 = CmpLt $p19_0 183
+$p19_2 = MaskNot $p19_1
+BrIf $p19_2 1
+$p19_3 = Add 2811 $p19_0
+$p19_4 = ConstDataLoad u8x1 0 $p19_3
+$p19_5 = Cast $p19_4
+$p19_6 = Add 19456 $p19_0
+$p19_7 = Cast u8x1 $p19_5
+RegionStore u8x1 1 $p19_6 $p19_7
+%10 = Add $p19_0 1
+Br 0
+End
+End
+RegionLease u8x1 1
+$p19_8 = FfiBuf 1 ptr_nul 19456 183
+$p19_9 = ConstI64 0
+CallArg proof=1 a=$p19_9 b=$p19_9 c=none
+FfiCall 20 $11 $p19_8 $p19_9
+RegionEndLease u8x1 1
 %4 = 19456
 %5 = 0
 Block
@@ -2949,6 +3054,24 @@ FfiCall 3 $29
 FfiCall 3 $30
 FfiCall 3 $31
 FfiCall 3 $32
+%10 = 0
+Block
+Loop
+$f24_0 = LocalGet 10
+$f24_1 = CmpLt $f24_0 128
+$f24_2 = MaskNot $f24_1
+BrIf $f24_2 1
+$f24_3 = Add 19456 $f24_0
+$f24_4 = Cast u8x1 0
+RegionStore u8x1 1 $f24_3 $f24_4
+%10 = Add $f24_0 1
+Br 0
+End
+End
+RegionLease u8x1 1
+$f24_5 = FfiBuf 1 ptr_ro 19456 128
+FfiCall 21 2 $f24_5 0
+RegionEndLease u8x1 1
 $36 = RegionLoad 0 $13
 $37 = RegionLoad 0 32
 $38 = RegionLoad 0 23

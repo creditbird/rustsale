@@ -415,7 +415,10 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
             "--tg-worker-bin",
             join(rootTmp, "no-tg"),
           ],
-          { stderrPath: join(rootTmp, `t1-live-run${run}.err`) },
+          {
+            stderrPath: join(rootTmp, `t1-live-run${run}.err`),
+            env: { RSALE_MAINT_DISABLED: "1", RSALE_GC_DISABLED: "1" },
+          },
         );
         try {
           await d.waitFor((m) => m.event === "daemon-channel-state");

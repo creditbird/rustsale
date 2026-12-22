@@ -87,7 +87,7 @@ validate_baked_tg() {
 
 validate_baked_tg "$baked_api_id" "$baked_api_hash"
 
-stdlib_mods=("$stdlib/sqlite_stmt.rul")
+stdlib_mods=("$root/rul-core/vendor/stdlib/sqlite_stmt.rul")
 
 exe=rsale-tg-worker
 case "$target" in x86_64-windows) exe=rsale-tg-worker.exe ;; esac
