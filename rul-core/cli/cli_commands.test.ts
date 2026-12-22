@@ -76,6 +76,7 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
     "status",
     "token",
     "auth",
+    "accounts",
     "inbox",
     "chat",
     "leads",
@@ -94,7 +95,7 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
     "license",
   ] as const;
 
-  test("top-level --help and -h are <= 26 lines / 2200 bytes and list all 20 groups + global flags", () => {
+  test("top-level --help and -h are <= 26 lines / 2200 bytes and list all 21+ groups + global flags", () => {
     for (const flag of ["--help", "-h"]) {
       const res = runCli(flag);
       expect(res.exitCode).toBe(0);
@@ -134,7 +135,7 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
 });
 
 describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc payloads (gid 4..14 + status)", () => {
-  test("gid 4 (inbox): list (explicit & default), unread", () => {
+  test("gid 4 (inbox): list (explicit & default), unread, plus --channel and --account-id (RS #570)", () => {
     expect(runRpc("inbox")).toEqual({
       target: "worker",
       op: "conversations.inboxTop",
@@ -150,10 +151,96 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
       op: "conversations.inboxTop",
       args: { limit: 50 },
     });
+    expect(runRpc("inbox", "list", "--channel", "zalo", "--account-id", "3")).toEqual({
+      target: "worker",
+      op: "conversations.inboxTop",
+      args: { limit: 20, channel: "zalo", account_id: 3 },
+    });
     expect(runRpc("inbox", "unread", "--limit", "25")).toEqual({
       target: "daemon",
       op: "daemon.inboxUnread",
       args: { limit: 25 },
+    });
+    expect(runRpc("inbox", "unread", "--limit", "15", "--channel", "whatsapp", "--account-id", "7")).toEqual({
+      target: "daemon",
+      op: "daemon.inboxUnread",
+      args: { limit: 15, channel: "whatsapp", account_id: 7 },
+    });
+  });
+
+  test("gid 22 (accounts): all 7 multi-account management commands (RS #570)", () => {
+    expect(runRpc("accounts", "list")).toEqual({
+      target: "daemon",
+      op: "accounts.list",
+      args: {},
+    });
+    expect(runRpc("accounts", "list", "--channel", "zalo", "--status", "active")).toEqual({
+      target: "daemon",
+      op: "accounts.list",
+      args: { channel: "zalo", status: "active" },
+    });
+    expect(runRpc("accounts", "list", "--status", "paused")).toEqual({
+      target: "daemon",
+      op: "accounts.list",
+      args: { status: "paused" },
+    });
+    expect(runRpc("accounts", "list", "--status", "disconnected")).toEqual({
+      target: "daemon",
+      op: "accounts.list",
+      args: { status: "disconnected" },
+    });
+    expect(runRpc("accounts", "pause", "--id", "5")).toEqual({
+      target: "daemon",
+      op: "accounts.pause",
+      args: { id: 5 },
+    });
+    expect(runRpc("accounts", "resume", "--id", "5")).toEqual({
+      target: "daemon",
+      op: "accounts.resume",
+      args: { id: 5 },
+    });
+    expect(runRpc("accounts", "set-default", "--id", "5")).toEqual({
+      target: "daemon",
+      op: "accounts.setDefault",
+      args: { id: 5 },
+    });
+    expect(runRpc("accounts", "set-label", "--id", "5", "--label", "Sales 01")).toEqual({
+      target: "daemon",
+      op: "accounts.updateMeta",
+      args: { id: 5, label: "Sales 01" },
+    });
+    expect(runRpc("accounts", "set-label", "--id", "5", "--label", "Sales 01", "--color", "emerald")).toEqual({
+      target: "daemon",
+      op: "accounts.updateMeta",
+      args: { id: 5, label: "Sales 01", colorTag: "emerald" },
+    });
+    expect(runRpc("accounts", "set-proxy", "--id", "5", "--proxy", "socks5://127.0.0.1:1080")).toEqual({
+      target: "daemon",
+      op: "accounts.updateMeta",
+      args: { id: 5, proxyUrl: "socks5://127.0.0.1:1080" },
+    });
+    expect(runRpc("accounts", "set-proxy", "--id", "5", "--proxy", "none")).toEqual({
+      target: "daemon",
+      op: "accounts.updateMeta",
+      args: { id: 5, proxyUrl: null },
+    });
+    expect(runRpc("accounts", "health")).toEqual({
+      target: "daemon",
+      op: "accounts.health",
+      args: {},
+    });
+    expect(runRpc("accounts", "health", "--id", "5")).toEqual({
+      target: "daemon",
+      op: "accounts.health",
+      args: { id: 5 },
+    });
+  });
+
+  test("gid 3 (auth): telegram-code submits attemptId & code (RS #570)", () => {
+    expect(runRpc("auth", "telegram-code", "--attempt-id", "tg-att-1", "--code", "12345")).toEqual({
+      target: "engine",
+      op: "conversationNetwork.submitTelegramCode",
+      args: { attemptId: "tg-att-1", code: "12345" },
     });
   });
 
@@ -608,6 +695,26 @@ describe("cli_commands.rul: JSON escaping, global flags & strict error handling"
       ["outreach", "email-send", "--smtp-id", "1", "--template-id", "2", "--lead-ids", "1,,2"], // bad csv
       ["outreach", "email-send", "--smtp-id", "1", "--template-id", "2", "--lead-ids", "1,abc"], // non-int csv
       ["leads", "get", "--id"], // missing flag value
+      // RS #570 validation cases
+      ["inbox", "list", "--account-id", "0"],
+      ["inbox", "list", "--account-id", "-2"],
+      ["inbox", "list", "--account-id", "abc"],
+      ["inbox", "unread", "--account-id", "0"],
+      ["inbox", "unread", "--account-id", "-1"],
+      ["accounts"],
+      ["accounts", "unknown-sub"],
+      ["accounts", "list", "--status", "bogus"],
+      ["accounts", "pause"],
+      ["accounts", "pause", "--id", "0"],
+      ["accounts", "resume", "--id", "-5"],
+      ["accounts", "set-default", "--id", "0"],
+      ["accounts", "set-label", "--id", "5"],
+      ["accounts", "set-label", "--label", "Sales"],
+      ["accounts", "set-proxy", "--id", "5"],
+      ["accounts", "health", "--id", "0"],
+      ["accounts", "health", "--id", "-3"],
+      ["auth", "telegram-code", "--attempt-id", "a1"],
+      ["auth", "telegram-code", "--code", "12345"],
     ];
 
     for (const args of badCases) {

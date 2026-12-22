@@ -69,6 +69,10 @@ import srcCompLeadImportDialog from "./components/LeadImportDialog.tsx?url";
 import srcCompLicenseModal from "./components/LicenseModal.tsx?url";
 import srcCompUpdateModal from "./components/UpdateModal.tsx?url";
 import srcSettingsStorageCard from "./components/settings/StorageManagementCard.tsx?url";
+import srcSettingsAccountCard from "./components/settings/AccountCard.tsx?url";
+import srcSettingsAccountMetaModal from "./components/settings/AccountMetaModal.tsx?url";
+import srcSettingsAccountsHub from "./components/settings/AccountsHub.tsx?url";
+import srcSettingsTelegramAccounts from "./components/settings/TelegramAccounts.tsx?url";
 import srcConvChannelBadge from "./components/conversation/ChannelBadge.tsx?url";
 import srcConvChatWallpaper from "./components/conversation/ChatWallpaper.tsx?url";
 import srcConvComposerBox from "./components/conversation/ComposerBox.tsx?url";
@@ -150,6 +154,10 @@ const SCANNED_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["components/LicenseModal.tsx", srcCompLicenseModal],
   ["components/UpdateModal.tsx", srcCompUpdateModal],
   ["components/settings/StorageManagementCard.tsx", srcSettingsStorageCard],
+  ["components/settings/AccountCard.tsx", srcSettingsAccountCard],
+  ["components/settings/AccountMetaModal.tsx", srcSettingsAccountMetaModal],
+  ["components/settings/AccountsHub.tsx", srcSettingsAccountsHub],
+  ["components/settings/TelegramAccounts.tsx", srcSettingsTelegramAccounts],
   ["components/conversation/ChannelBadge.tsx", srcConvChannelBadge],
   ["components/conversation/ChatWallpaper.tsx", srcConvChatWallpaper],
   ["components/conversation/ComposerBox.tsx", srcConvComposerBox],
@@ -558,8 +566,8 @@ test("#442 guard self-test: catches duration>200ms, transitionDuration, createMo
   expect(badListSignal.map((v) => v.rule)).toEqual(["per-row-signal"]);
 });
 
-test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 79 app/ UI/screen/component sources", async () => {
-  expect(SCANNED_SOURCES.length).toBe(79);
+test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 83 app/ UI/screen/component sources", async () => {
+  expect(SCANNED_SOURCES.length).toBe(83);
 
   const violations: MotionViolation[] = [];
   let scannedBytes = 0;

@@ -15,6 +15,7 @@ export interface ChannelBadgeSummary {
   channel: string;
   messageCount: number;
   unreadCount: number;
+  channelAccountId?: number | null;
 }
 
 export interface InboxReplyTarget {
@@ -25,6 +26,8 @@ export interface InboxReplyTarget {
   conversationKind: string;
   lastInboundAt?: string | null;
   lastMessageAt?: string | null;
+  messageCount?: number | null;
+  unreadCount?: number | null;
 }
 
 export interface ConversationParticipantSummary {
@@ -404,11 +407,352 @@ export function isGroupConversation(item: InboxItem | null): boolean {
 // ---- Interactive channel view filter helpers (RS #129) ----
 
 export interface ChannelFilterOption {
+  /** Stable selection key: normalized channel (`zalo`) for single-target platforms, or `conv:<id>` when a platform has multiple targets on this Lead. */
+  key?: string;
   channel: string;
   normalized: NormalizedChannel;
   label: string;
   messageCount: number;
   unreadCount: number;
+  conversationId?: number | null;
+  channelAccountId?: number | null;
+  colorTag?: string | null;
+}
+
+/** Minimal account metadata needed to render multi-account pills, header toggles and Sticky-Reply Guard warnings. */
+export interface AccountMetaBrief {
+  id: number;
+  channel: string;
+  label?: string | null;
+  displayName?: string | null;
+  colorTag?: string | null;
+}
+
+/** Short nickname for an `InboxReplyTarget`, preferring account store `label` -> `accountDisplayName` -> store `displayName`. */
+export function resolveTargetNickname(
+  target: Pick<InboxReplyTarget, "channelAccountId" | "accountDisplayName">,
+  accounts?: ReadonlyMap<number, AccountMetaBrief>,
+): string {
+  const meta = accounts?.get(target.channelAccountId);
+  const lbl = (meta?.label ?? "").trim();
+  if (lbl !== "") return lbl;
+  const dn = (target.accountDisplayName ?? "").trim();
+  if (dn !== "") return dn;
+  const metaDn = (meta?.displayName ?? "").trim();
+  if (metaDn !== "") return metaDn;
+  return `Tài khoản #${target.channelAccountId}`;
+}
+
+/** Formats `<Channel> · <Nickname>` for a reply target. */
+export function formatTargetAccountLabel(
+  target: Pick<InboxReplyTarget, "channel" | "channelAccountId" | "accountDisplayName">,
+  accounts?: ReadonlyMap<number, AccountMetaBrief>,
+): string {
+  return `${channelDisplayLabel(target.channel)} · ${resolveTargetNickname(target, accounts)}`;
+}
+
+/**
+ * RS #570: Resolves header view-filter options for a merged Lead conversation.
+ * - Progressive Disclosure: when each channel has at most 1 reply target, behaves identically to `resolveChannelFilterOptions`
+ *   (keys are normalized channel names `zalo`, `whatsapp`, `messenger`, preserving all existing testIDs & labels).
+ * - When a channel has >= 2 reply targets on the same Lead (e.g. 2 Zalo accounts), expands those targets into
+ *   per-account toggle pills (`Zalo · Cá nhân`, `Zalo · Sales 01`) keyed by `conv:<conversationId>`.
+ */
+export function resolveTargetFilterOptions(
+  item: Pick<InboxItem, "channels" | "replyTargets">,
+  accounts?: ReadonlyMap<number, AccountMetaBrief>,
+): ChannelFilterOption[] {
+  const targets = item.replyTargets ?? [];
+  const countPerChannel = new Map<NormalizedChannel, number>();
+  for (const t of targets) {
+    const k = normalizeChannelKey(t.channel);
+    countPerChannel.set(k, (countPerChannel.get(k) ?? 0) + 1);
+  }
+  const hasSameChannelMulti = [...countPerChannel.values()].some((n) => n >= 2);
+  if (!hasSameChannelMulti) {
+    return resolveChannelFilterOptions(item).map((o) => {
+      const target = targets.find((t) => normalizeChannelKey(t.channel) === o.normalized);
+      const meta = target ? accounts?.get(target.channelAccountId) : undefined;
+      return {
+        ...o,
+        key: o.normalized,
+        conversationId: target?.conversationId ?? null,
+        channelAccountId: target?.channelAccountId ?? null,
+        colorTag: meta?.colorTag ?? null,
+      };
+    });
+  }
+
+  const baseByChannel = new Map<NormalizedChannel, ChannelFilterOption>();
+  for (const opt of resolveChannelFilterOptions(item)) baseByChannel.set(opt.normalized, opt);
+  const out: ChannelFilterOption[] = [];
+  const handledChannels = new Set<NormalizedChannel>();
+
+  for (const t of targets) {
+    const norm = normalizeChannelKey(t.channel);
+    const sameCount = countPerChannel.get(norm) ?? 1;
+    const meta = accounts?.get(t.channelAccountId);
+    if (sameCount >= 2) {
+      handledChannels.add(norm);
+      const msgCount =
+        typeof t.messageCount === "number" && t.messageCount >= 0
+          ? t.messageCount
+          : 0;
+      const unread = typeof t.unreadCount === "number" && t.unreadCount >= 0 ? t.unreadCount : 0;
+      out.push({
+        key: `conv:${t.conversationId}`,
+        channel: t.channel,
+        normalized: norm,
+        label: formatTargetAccountLabel(t, accounts),
+        messageCount: msgCount,
+        unreadCount: unread,
+        conversationId: t.conversationId,
+        channelAccountId: t.channelAccountId,
+        colorTag: meta?.colorTag ?? null,
+      });
+    } else if (!handledChannels.has(norm)) {
+      handledChannels.add(norm);
+      const base = baseByChannel.get(norm);
+      out.push({
+        key: norm,
+        channel: t.channel,
+        normalized: norm,
+        label: base?.label ?? channelDisplayLabel(t.channel),
+        messageCount: base?.messageCount ?? 0,
+        unreadCount: base?.unreadCount ?? 0,
+        conversationId: t.conversationId,
+        channelAccountId: t.channelAccountId,
+        colorTag: meta?.colorTag ?? null,
+      });
+    }
+  }
+  for (const opt of baseByChannel.values()) {
+    if (!handledChannels.has(opt.normalized)) {
+      out.push({ ...opt, key: opt.normalized });
+    }
+  }
+  return out;
+}
+
+/** True when a non-group conversation spans >= 2 channels OR >= 2 reply targets (same-channel multi-account). */
+export function canFilterConversationTargets(item: InboxItem | null): boolean {
+  if (!item || isGroupConversation(item)) return false;
+  return resolveChannelFilterOptions(item).length >= 2 || (item.replyTargets?.length ?? 0) >= 2;
+}
+
+/** Checks whether an active key list includes a given filter option key (`conv:N` or normalized channel). */
+export function isFilterKeyEnabled(key: string, activeKeys: readonly string[]): boolean {
+  if (activeKeys.length === 0) return true;
+  if (key.startsWith("conv:")) return activeKeys.includes(key);
+  const norm = normalizeChannelKey(key);
+  return activeKeys.some((k) => !k.startsWith("conv:") && normalizeChannelKey(k) === norm);
+}
+
+/** Reconciles persisted active filter keys against currently available option keys. */
+export function reconcileActiveFilterKeys(
+  availableKeys: readonly string[],
+  stored: readonly string[] | null | undefined,
+): string[] {
+  if (availableKeys.length === 0) return [];
+  if (!stored || stored.length === 0) return [...availableKeys];
+  const kept = availableKeys.filter((k) => isFilterKeyEnabled(k, stored));
+  return kept.length > 0 ? kept : [...availableKeys];
+}
+
+export function isAllFilterKeysActive(availableKeys: readonly string[], activeKeys: readonly string[]): boolean {
+  if (availableKeys.length === 0) return true;
+  return availableKeys.every((k) => isFilterKeyEnabled(k, activeKeys));
+}
+
+export function toggleActiveFilterKey(
+  availableKeys: readonly string[],
+  currentActive: readonly string[],
+  keyToToggle: string,
+): string[] {
+  const current = reconcileActiveFilterKeys(availableKeys, currentActive);
+  if (availableKeys.length === 0) return [];
+  const enabled = isFilterKeyEnabled(keyToToggle, current);
+  if (enabled) {
+    if (current.length <= 1) return current;
+    return current.filter((k) =>
+      keyToToggle.startsWith("conv:") ? k !== keyToToggle : normalizeChannelKey(k) !== normalizeChannelKey(keyToToggle),
+    );
+  }
+  return availableKeys.filter((k) => isFilterKeyEnabled(k, current) || k === keyToToggle || (!keyToToggle.startsWith("conv:") && !k.startsWith("conv:") && normalizeChannelKey(k) === normalizeChannelKey(keyToToggle)));
+}
+
+/** Filters messages against active target keys (`conv:<id>` matches `conversationId`; channel keys match normalized channel). */
+export function filterMessagesByTargetKeys(
+  messages: readonly TimelineMessage[],
+  item: Pick<InboxItem, "channels" | "replyTargets">,
+  activeKeys: readonly string[],
+  accounts?: ReadonlyMap<number, AccountMetaBrief>,
+): TimelineMessage[] {
+  const opts = resolveTargetFilterOptions(item, accounts);
+  const availableKeys = opts.map((o) => o.key ?? o.normalized);
+  if (availableKeys.length < 2 || isAllFilterKeysActive(availableKeys, activeKeys)) {
+    return [...messages];
+  }
+  const hasConvKeys = availableKeys.some((k) => k.startsWith("conv:"));
+  if (!hasConvKeys) {
+    return filterMessagesByChannels(messages, item, activeKeys);
+  }
+  const allowedConvIds = new Set<number>();
+  const allowedChannels = new Set<NormalizedChannel>();
+  for (const o of opts) {
+    const k = o.key ?? o.normalized;
+    if (!isFilterKeyEnabled(k, activeKeys)) continue;
+    if (k.startsWith("conv:") && typeof o.conversationId === "number") {
+      allowedConvIds.add(o.conversationId);
+    } else {
+      allowedChannels.add(o.normalized);
+    }
+  }
+  return messages.filter((m) => {
+    if (typeof m.conversationId === "number" && allowedConvIds.has(m.conversationId)) return true;
+    const ch = resolveMessageChannel(m, item);
+    if (ch !== null && allowedChannels.has(ch)) return true;
+    return false;
+  });
+}
+
+/** Unique raw channels needed for `contactTimeline` given the active filter keys. */
+export function activeChannelsForFilterKeys(
+  options: readonly ChannelFilterOption[],
+  activeKeys: readonly string[],
+): string[] {
+  const seen = new Set<NormalizedChannel>();
+  const out: string[] = [];
+  for (const o of options) {
+    const k = o.key ?? o.normalized;
+    if (!isFilterKeyEnabled(k, activeKeys)) continue;
+    if (!seen.has(o.normalized)) {
+      seen.add(o.normalized);
+      out.push(o.channel);
+    }
+  }
+  return out;
+}
+
+/**
+ * RS #570 Sticky-Reply Guard: returns the reply target that received the most recent inbound message
+ * from the customer (`lastInboundAt` newest). Falls back to `replyTargets[0]` when none has a timestamp.
+ */
+export function resolveLatestInboundTarget(
+  replyTargets: readonly InboxReplyTarget[],
+): InboxReplyTarget | null {
+  if (replyTargets.length === 0) return null;
+  let best: { target: InboxReplyTarget; at: number } | null = null;
+  for (const t of replyTargets) {
+    if (!t.lastInboundAt) continue;
+    const ms = parseTimestampMs(t.lastInboundAt);
+    if (Number.isNaN(ms)) continue;
+    if (best === null || ms > best.at) best = { target: t, at: ms };
+  }
+  return best?.target ?? null;
+}
+
+/**
+ * Picks the composer's default reply target honoring Sticky-Reply Guard + active header filter keys:
+ * 1) Keeps `selectedTargetId` if it is still enabled.
+ * 2) Otherwise prefers the enabled target with the newest `lastInboundAt` (Sticky-Reply Guard).
+ * 3) Otherwise falls back to the first enabled target / `replyTargets[0]`.
+ */
+export function resolveComposerTargetForActiveKeys(
+  replyTargets: readonly InboxReplyTarget[],
+  selectedTargetId: number | null,
+  activeKeys: readonly string[],
+): InboxReplyTarget | null {
+  if (replyTargets.length === 0) return null;
+  const targetEnabled = (t: InboxReplyTarget): boolean => {
+    if (activeKeys.length === 0) return true;
+    if (activeKeys.includes(`conv:${t.conversationId}`)) return true;
+    return activeKeys.some((k) => !k.startsWith("conv:") && normalizeChannelKey(k) === normalizeChannelKey(t.channel));
+  };
+  if (selectedTargetId !== null) {
+    const chosen = replyTargets.find((t) => t.conversationId === selectedTargetId);
+    if (chosen && targetEnabled(chosen)) return chosen;
+  }
+  const enabledTargets = replyTargets.filter(targetEnabled);
+  const pool = enabledTargets.length > 0 ? enabledTargets : replyTargets;
+  return resolveLatestInboundTarget(pool) ?? pool[0] ?? null;
+}
+
+export interface StickyReplyGuardState {
+  mismatch: boolean;
+  inboundTarget: InboxReplyTarget | null;
+  selectedTarget: InboxReplyTarget | null;
+  inboundLabel: string;
+  selectedLabel: string;
+  warningText: string | null;
+}
+
+/**
+ * RS #570 Sticky-Reply Guard (RFC §4.3): detects when the user manually switched the Composer target away
+ * from the account that most recently received an inbound message from the customer.
+ */
+export function evaluateStickyReplyMismatch(
+  replyTargets: readonly InboxReplyTarget[],
+  selectedTargetId: number | null,
+  accounts?: ReadonlyMap<number, AccountMetaBrief>,
+): StickyReplyGuardState {
+  const none: StickyReplyGuardState = {
+    mismatch: false,
+    inboundTarget: null,
+    selectedTarget: null,
+    inboundLabel: "",
+    selectedLabel: "",
+    warningText: null,
+  };
+  if (replyTargets.length < 2 || selectedTargetId === null) return none;
+  const inbound = resolveLatestInboundTarget(replyTargets);
+  const selected = replyTargets.find((t) => t.conversationId === selectedTargetId) ?? null;
+  if (!inbound || !selected) return none;
+  if (inbound.conversationId === selected.conversationId && inbound.channelAccountId === selected.channelAccountId) {
+    return none;
+  }
+  const inboundLabel = formatTargetAccountLabel(inbound, accounts);
+  const selectedLabel = formatTargetAccountLabel(selected, accounts);
+  return {
+    mismatch: true,
+    inboundTarget: inbound,
+    selectedTarget: selected,
+    inboundLabel,
+    selectedLabel,
+    warningText: `Khách vừa nhắn vào ${inboundLabel} — bạn đang gửi từ ${selectedLabel}`,
+  };
+}
+
+/**
+ * RS #570 Progressive Disclosure for Inbox `<List>` rows:
+ * Returns `{ accountId, nickname, colorTag }` ONLY when the row's primary/last-message platform has >= 2 enabled accounts.
+ * Returns `null` when the platform has <= 1 account (keeping 1-account inbox rows clean and unchanged).
+ */
+export function resolveInboxRowAccountPill(
+  item: Pick<InboxItem, "channels" | "replyTargets">,
+  accounts: ReadonlyMap<number, AccountMetaBrief>,
+  channelCounts: Readonly<Record<string, number>>,
+): { accountId: number; nickname: string; colorTag: string } | null {
+  const targets = item.replyTargets ?? [];
+  if (targets.length === 0) return null;
+  // Pick the reply target of the newest message (same tie-break as `lastMessageChannel`).
+  let chosen = targets[0]!;
+  let bestAt = Number.NEGATIVE_INFINITY;
+  for (const t of targets) {
+    const ms = t.lastMessageAt ? parseTimestampMs(t.lastMessageAt) : Number.NaN;
+    if (!Number.isNaN(ms) && ms > bestAt) {
+      bestAt = ms;
+      chosen = t;
+    }
+  }
+  const ch = normalizeChannelKey(chosen.channel);
+  if ((channelCounts[ch] ?? 0) < 2) return null;
+  const meta = accounts.get(chosen.channelAccountId);
+  return {
+    accountId: chosen.channelAccountId,
+    nickname: resolveTargetNickname(chosen, accounts),
+    colorTag: meta?.colorTag ?? "slate",
+  };
 }
 
 /**
@@ -531,6 +875,7 @@ export function chatSubline(
   item: InboxItem,
   available: readonly string[],
   active: readonly string[],
+  optionLabels?: ReadonlyMap<string, string>,
 ): string {
   let base: string;
   if (isGroupConversation(item)) {
@@ -538,12 +883,15 @@ export function chatSubline(
   } else {
     const phone = resolveInitialPhone(item);
     const title = item.title.trim();
-    base = phone !== "" && phone !== title ? phone : available.map((ch) => channelDisplayLabel(ch)).join(" · ");
+    base =
+      phone !== "" && phone !== title
+        ? phone
+        : [...new Set(available.map((ch) => (ch.startsWith("conv:") ? (optionLabels?.get(ch) ?? ch) : channelDisplayLabel(ch))))].join(" · ");
   }
   if (available.length >= 2) {
-    const reconciled = reconcileActiveChannels(available, active);
-    if (!isAllChannelsActive(available, reconciled)) {
-      const labels = reconciled.map((ch) => channelDisplayLabel(ch));
+    const reconciled = reconcileActiveFilterKeys(available, active);
+    if (!isAllFilterKeysActive(available, reconciled)) {
+      const labels = reconciled.map((ch) => optionLabels?.get(ch) ?? channelDisplayLabel(ch));
       return `${base} · Đang xem: ${labels.join(", ")}`;
     }
   }

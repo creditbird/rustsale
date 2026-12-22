@@ -292,7 +292,23 @@ proof 165 rule=func_sig target=129 lo=1 hi=i64 witness=i64
 proof 166 rule=func_sig target=130 lo=1 hi=i64 witness=i64
 proof 167 rule=func_sig target=131 lo=1 hi=i64 witness=i64
 proof 168 rule=func_sig target=132 lo=2 hi=i64,i64 witness=i64
-proof 169 rule=func_sig target=133 lo=0 hi=0 witness=i64
+proof 169 rule=func_sig target=133 lo=1 hi=i64 witness=i64
+proof 170 rule=func_sig target=134 lo=0 hi=0 witness=i64
+proof 171 rule=func_sig target=135 lo=1 hi=i64 witness=i64
+proof 172 rule=func_sig target=136 lo=1 hi=i64 witness=i64
+proof 173 rule=func_sig target=137 lo=0 hi=0 witness=i64
+proof 174 rule=func_sig target=138 lo=0 hi=0 witness=i64
+proof 175 rule=func_sig target=139 lo=2 hi=i64,i64 witness=i64
+proof 176 rule=func_sig target=140 lo=2 hi=i64,i64 witness=i64
+proof 177 rule=func_sig target=141 lo=1 hi=i64 witness=i64
+proof 178 rule=func_sig target=142 lo=1 hi=i64 witness=i64
+proof 179 rule=func_sig target=143 lo=1 hi=i64 witness=i64
+proof 180 rule=func_sig target=144 lo=1 hi=i64 witness=i64
+proof 181 rule=func_sig target=145 lo=1 hi=i64 witness=i64
+proof 182 rule=func_sig target=146 lo=1 hi=i64 witness=i64
+proof 183 rule=func_sig target=147 lo=1 hi=i64 witness=i64
+proof 184 rule=func_sig target=148 lo=1 hi=i64 witness=i64
+proof 185 rule=func_sig target=149 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=4 pre=owned post=owned
 func_region_effect func=1 slot=4 pre=owned post=owned
 func_region_effect func=2 slots=4..=6 pre=owned post=owned
@@ -420,7 +436,7 @@ func_region_effect func=123 slot=5 pre=owned post=owned
 func_region_effect func=124 slot=5 pre=owned post=owned
 func_region_effect func=125 slot=5 pre=owned post=owned
 func_region_effect func=126 slot=5 pre=owned post=owned
-func_region_effect func=133 slots=22,23,4..=10,3,1,2,0,17..=21,14..=16,11..=13,32,33,34 pre=owned post=owned
+func_region_effect func=149 slots=22,23,4..=10,3,1,2,0,17..=21,14..=16,11..=13,32,33,34 pre=owned post=owned
 func_region_effect func=10 slots=25..=31 pre=owned post=owned
 proof 153 rule=region_decl target=24 lo=0 hi=64 witness=i64:plain
 proof 154 rule=region_decl target=25 lo=0 hi=1048576 witness=u8:plain
@@ -433,15 +449,31 @@ proof 160 rule=region_decl target=31 lo=0 hi=64 witness=i64:plain
 proof 161 rule=region_decl target=32 lo=0 hi=1048576 witness=u8:plain
 proof 162 rule=region_decl target=33 lo=0 hi=1024 witness=i64:plain
 proof 163 rule=region_decl target=34 lo=0 hi=98304 witness=u8:plain
-func_region_effect func=133 slots=24..=31 pre=owned post=owned
+func_region_effect func=149 slots=24..=31 pre=owned post=owned
 func_region_effect func=127 slot=9 pre=owned post=owned
 func_region_effect func=128 slot=5 pre=owned post=owned
 func_region_effect func=129 slot=5 pre=owned post=owned
 func_region_effect func=130 slot=9 pre=owned post=owned
 func_region_effect func=131 slot=10 pre=owned post=owned
 func_region_effect func=132 slot=5 pre=owned post=owned
+func_region_effect func=133 slot=5 pre=owned post=owned
+func_region_effect func=134 slots=1,3,11,13 pre=owned post=owned
+func_region_effect func=135 slot=8 pre=owned post=owned
+func_region_effect func=136 slots=1,5,7,9 pre=owned post=owned
+func_region_effect func=137 slots=1,3,4..=11,13 pre=owned post=owned
+func_region_effect func=138 slots=1,3,4..=10 pre=owned post=owned
+func_region_effect func=139 slot=5 pre=owned post=owned
+func_region_effect func=140 slot=5 pre=owned post=owned
+func_region_effect func=141 slot=5 pre=owned post=owned
+func_region_effect func=142 slot=5 pre=owned post=owned
+func_region_effect func=143 slot=5 pre=owned post=owned
+func_region_effect func=144 slot=9 pre=owned post=owned
+func_region_effect func=145 slot=9 pre=owned post=owned
+func_region_effect func=146 slot=9 pre=owned post=owned
+func_region_effect func=147 slot=9 pre=owned post=owned
+func_region_effect func=148 slot=10 pre=owned post=owned
 data seg 0 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group; run `rsale-cli --help`\"}}\n"
-data seg 1 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"usage: rsale-cli auth <status|zalo-qr|whatsapp-qr|telegram-qr> [--wait-sec N] [--attempt-id ID] [--ascii]\"}}\n"
+data seg 1 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"usage: rsale-cli auth <status|zalo-qr|whatsapp-qr|telegram-qr|telegram-phone|telegram-code|telegram-password> [FLAGS]\"}}\n"
 data seg 2 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid command line\"}}\n"
 data seg 3 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid --wait-sec (1-600)\"}}\n"
 data seg 4 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"a flag value contains a quote character\"}}\n"
@@ -508,6 +540,21 @@ data seg 64 "url"
 data seg 65 "{\"target\":\"engine\",\"op\":\"conversationNetwork.startTelegramQr\",\"args\":{\"attemptId\":"
 data seg 66 "{\"ok\":true,\"channel\":\"telegram\",\"attempt_id\":"
 data seg 67 "telegram-qr"
+data seg 68 "telegram-phone"
+data seg 69 "telegram-password"
+data seg 70 "--phone"
+data seg 71 "--password"
+data seg 72 "RSALE_TG_PASSWORD"
+data seg 73 "{\"target\":\"engine\",\"op\":\"conversationNetwork.startTelegramPhone\",\"args\":{\"attemptId\":"
+data seg 74 ",\"phone\":"
+data seg 75 "{\"target\":\"engine\",\"op\":\"conversationNetwork.submitTelegramPassword\",\"args\":{\"attemptId\":"
+data seg 76 ",\"password\":"
+data seg 77 ",\"attemptId\":"
+data seg 78 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"--phone is required for auth telegram-phone\"}}\n"
+data seg 79 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid --attempt-id (allowed: [A-Za-z0-9._-], 1..64 chars)\"}}\n"
+data seg 80 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"--attempt-id is required for auth telegram-password\"}}\n"
+data seg 81 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"--password on command line is forbidden; pass password via RSALE_TG_PASSWORD env or stdin\"}}\n"
+data seg 82 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"Telegram 2FA password is empty; set RSALE_TG_PASSWORD env or pipe 1 line to stdin\"}}\n"
 # __ginit
 Func 46
 RegionNew 3 16
@@ -1334,8 +1381,6 @@ $58 = ConstI64 0
 RegionStore 3 0 $58
 $59 = ConstI64 0
 RegionStore 3 1 $59
-$60 = ConstI64 0
-RegionStore 3 2 $60
 %3 = Call 99(0)
 %11 = Call 55(%3, %4, %9)
 $61 = CmpGt %11 0
@@ -1492,10 +1537,16 @@ End
 $6 = CmpEq %0 0
 $7 = MaskNot $6
 If $7
-$8 = CmpGt %3 0
-$9 = CmpLt %3 200
-$10 = MaskAnd $8 $9
-If $10
+$8 = CmpLt %3 0
+If $8
+Call 134()
+Else
+$vqr = Call 133(%3)
+$vqr0 = CmpEq $vqr 0
+If $vqr0
+$rqre = Call 135(2)
+Return $rqre
+End
 %4 = 0
 Block
 Loop
@@ -1515,43 +1566,6 @@ End
 End
 $17 = LocalGet 3
 RegionStore 3 2 $17
-Else
-Call 31()
-Call 30(8)
-$18 = ConstI64 0
-$19 = Cast u8x1 99
-$m19 = Add $18 MAIN_S8_AID
-RegionStore u8x1 1 $m19 $19
-$20 = ConstI64 1
-$21 = Cast u8x1 108
-$m20 = Add $20 MAIN_S8_AID
-RegionStore u8x1 1 $m20 $21
-$22 = ConstI64 2
-$23 = Cast u8x1 105
-$m21 = Add $22 MAIN_S8_AID
-RegionStore u8x1 1 $m21 $23
-$24 = ConstI64 3
-$25 = Cast u8x1 45
-$m22 = Add $24 MAIN_S8_AID
-RegionStore u8x1 1 $m22 $25
-%5 = 0
-Block
-Loop
-$26 = CmpLt %5 16
-$27 = MaskNot $26
-BrIf $27 1
-$28 = Add 4 %5
-$29 = RegionLoad u8x1 11 %5
-$30 = Cast $29
-$31 = Cast u8x1 $30
-$m23 = Add $28 MAIN_S8_AID
-RegionStore u8x1 1 $m23 $31
-%5 = Add %5 1
-Br 0
-End
-End
-$32 = ConstI64 20
-RegionStore 3 2 $32
 End
 End
 %6 = Call 54(0, %0)
@@ -1847,6 +1861,24 @@ If $tg_a4
 $tg_a5 = Call 58(2)
 Return $tg_a5
 End
+$tgp0 = CmpEq %0 14
+$tgp1 = Call 139(0, 14)
+$tgp2 = CmpEq $tgp1 0
+$tgp3 = MaskNot $tgp2
+$tgp4 = MaskAnd $tgp0 $tgp3
+If $tgp4
+$tgp5 = Call 137()
+Return $tgp5
+End
+$tgw0 = CmpEq %0 17
+$tgw1 = Call 140(0, 17)
+$tgw2 = CmpEq $tgw1 0
+$tgw3 = MaskNot $tgw2
+$tgw4 = MaskAnd $tgw0 $tgw3
+If $tgw4
+$tgw5 = Call 138()
+Return $tgw5
+End
 $21 = Call 45(3)
 Return $21
 End 0
@@ -1877,7 +1909,7 @@ Func 61
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 162
+$0 = CmpLt %1 174
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -1889,7 +1921,7 @@ RegionStore u8x1 8 $2 $5
 Br 0
 End
 End
-$6 = Add %0 162
+$6 = Add %0 174
 Return $6
 End 0
 # __cl_2__cli_http_out
@@ -3703,8 +3735,769 @@ End
 End
 Return 1
 End 0
+# is_valid_aid_val(len) -> 1 valid, 0 invalid (cli_http.s8[VAL..+len]: [A-Za-z0-9._-], 1..64, no "..", no lead '.'/'-', no trail '.')
+Func 133
+$0 = ConstI64 0
+%1 = $0
+%2 = $0
+%3 = $0
+$1 = CmpLt %0 1
+$2 = CmpGt %0 64
+$3 = MaskOr $1 $2
+If $3
+Return 0
+End
+$b0 = RegionLoad u8x1 5 HTTP_S8_VAL
+$c0 = Cast $b0
+$l1 = CmpEq $c0 46
+$l2 = CmpEq $c0 45
+$l3 = MaskOr $l1 $l2
+If $l3
+Return 0
+End
+$em = Sub %0 1
+$em2 = Add $em HTTP_S8_VAL
+$be = RegionLoad u8x1 5 $em2
+$ce = Cast $be
+$te = CmpEq $ce 46
+If $te
+Return 0
+End
+%1 = 0
+%3 = 0
+Block
+Loop
+$4 = CmpLt %1 %0
+$5 = MaskNot $4
+BrIf $5 1
+$m = Add %1 HTTP_S8_VAL
+$bu = RegionLoad u8x1 5 $m
+%2 = Cast $bu
+$is_az1 = CmpLt %2 65
+$is_az2 = CmpGt %2 90
+$n_AZ = MaskOr $is_az1 $is_az2
+$ok_AZ = MaskNot $n_AZ
+$is_lo1 = CmpLt %2 97
+$is_lo2 = CmpGt %2 122
+$n_az = MaskOr $is_lo1 $is_lo2
+$ok_az = MaskNot $n_az
+$is_d1 = CmpLt %2 48
+$is_d2 = CmpGt %2 57
+$n_09 = MaskOr $is_d1 $is_d2
+$ok_09 = MaskNot $n_09
+$ok_dot = CmpEq %2 46
+$ok_us = CmpEq %2 95
+$ok_hy = CmpEq %2 45
+$ok1 = MaskOr $ok_AZ $ok_az
+$ok2 = MaskOr $ok1 $ok_09
+$ok3 = MaskOr $ok2 $ok_dot
+$ok4 = MaskOr $ok3 $ok_us
+$ok5 = MaskOr $ok4 $ok_hy
+$bad = MaskNot $ok5
+If $bad
+Return 0
+End
+$dd1 = CmpEq %3 46
+$dd2 = CmpEq %2 46
+$dd = MaskAnd $dd1 $dd2
+If $dd
+Return 0
+End
+%3 = %2
+%1 = Add %1 1
+Br 0
+End
+End
+Return 1
+End 0
+# gen_aid() -> 20 (writes "cli-<16hex>" into MAIN_S8_AID and stores 20 in cli_main.__g[2])
+Func 134
+%0 = 0
+Call 31()
+Call 30(8)
+$c0 = Cast u8x1 99
+$a0 = Add 0 MAIN_S8_AID
+RegionStore u8x1 1 $a0 $c0
+$c1 = Cast u8x1 108
+$a1 = Add 1 MAIN_S8_AID
+RegionStore u8x1 1 $a1 $c1
+$c2 = Cast u8x1 105
+$a2 = Add 2 MAIN_S8_AID
+RegionStore u8x1 1 $a2 $c2
+$c3 = Cast u8x1 45
+$a3 = Add 3 MAIN_S8_AID
+RegionStore u8x1 1 $a3 $c3
+%0 = 0
+Block
+Loop
+$lt = CmpLt %0 16
+$dn = MaskNot $lt
+BrIf $dn 1
+$dst = Add 4 %0
+$md = Add $dst MAIN_S8_AID
+$hb = RegionLoad u8x1 11 %0
+RegionStore u8x1 1 $md $hb
+%0 = Add %0 1
+Br 0
+End
+End
+$c20 = ConstI64 20
+RegionStore 3 2 $c20
+Return 20
+End 0
+# stderr_err(code: 1..5) -> 2 (writes usage error JSON seg 78..82 to fd 2)
+Func 135
+%1 = 0
+%2 = 0
+$e1 = CmpEq %0 1
+If $e1
+%1 = 100
+%2 = 0
+Block
+Loop
+$l1 = CmpLt %2 100
+$d1 = MaskNot $l1
+BrIf $d1 1
+$b1 = ConstDataLoad u8x1 78 %2
+RegionStore u8x1 8 %2 $b1
+%2 = Add %2 1
+Br 0
+End
+End
+End
+$e2 = CmpEq %0 2
+If $e2
+%1 = 116
+%2 = 0
+Block
+Loop
+$l2 = CmpLt %2 116
+$d2 = MaskNot $l2
+BrIf $d2 1
+$b2 = ConstDataLoad u8x1 79 %2
+RegionStore u8x1 8 %2 $b2
+%2 = Add %2 1
+Br 0
+End
+End
+End
+$e3 = CmpEq %0 3
+If $e3
+%1 = 108
+%2 = 0
+Block
+Loop
+$l3 = CmpLt %2 108
+$d3 = MaskNot $l3
+BrIf $d3 1
+$b3 = ConstDataLoad u8x1 80 %2
+RegionStore u8x1 8 %2 $b3
+%2 = Add %2 1
+Br 0
+End
+End
+End
+$e4 = CmpEq %0 4
+If $e4
+%1 = 146
+%2 = 0
+Block
+Loop
+$l4 = CmpLt %2 146
+$d4 = MaskNot $l4
+BrIf $d4 1
+$b4 = ConstDataLoad u8x1 81 %2
+RegionStore u8x1 8 %2 $b4
+%2 = Add %2 1
+Br 0
+End
+End
+End
+$e5 = CmpEq %0 5
+If $e5
+%1 = 138
+%2 = 0
+Block
+Loop
+$l5 = CmpLt %2 138
+$d5 = MaskNot $l5
+BrIf $d5 1
+$b5 = ConstDataLoad u8x1 82 %2
+RegionStore u8x1 8 %2 $b5
+%2 = Add %2 1
+Br 0
+End
+End
+End
+SysWrite 2 8 0 %1
+Return 2
+End 0
+# zero_tg_secrets(wipe_all) -> 0 (zero-fills VAL, RAW, and when wipe_all!=0 also cli_http.req and cli_http.env)
+Func 136
+%1 = 0
+$zu = Cast u8x1 0
+%1 = 0
+Block
+Loop
+$lt1 = CmpLt %1 4096
+$dn1 = MaskNot $lt1
+BrIf $dn1 1
+$mv = Add %1 HTTP_S8_VAL
+RegionStore u8x1 5 $mv $zu
+$mr = Add %1 MAIN_S8_RAW
+RegionStore u8x1 1 $mr $zu
+%1 = Add %1 1
+Br 0
+End
+End
+$wa = CmpEq %0 0
+$nwa = MaskNot $wa
+If $nwa
+%1 = 0
+Block
+Loop
+$lt2 = CmpLt %1 65536
+$dn2 = MaskNot $lt2
+BrIf $dn2 1
+RegionStore u8x1 9 %1 $zu
+RegionStore u8x1 7 %1 $zu
+%1 = Add %1 1
+Br 0
+End
+End
+End
+Return 0
+End 0
+# do_tg_phone() -> 0|1|2
+Func 137
+$0 = ConstI64 0
+%0 = $0
+%1 = $0
+%2 = $0
+%3 = $0
+%4 = $0
+%5 = $0
+# 1. --phone (required, 1..64)
+%0 = Call 141(0)
+%1 = Call 7(%0)
+$p_bad1 = CmpLt %1 1
+$p_bad2 = CmpGt %1 64
+$p_bad = MaskOr $p_bad1 $p_bad2
+If $p_bad
+$re1 = Call 135(1)
+Return $re1
+End
+%2 = 0
+Block
+Loop
+$plt = CmpLt %2 %1
+$pdn = MaskNot $plt
+BrIf $pdn 1
+$mv = Add %2 HTTP_S8_VAL
+$pb = RegionLoad u8x1 5 $mv
+$mr = Add %2 MAIN_S8_RAW
+RegionStore u8x1 1 $mr $pb
+%2 = Add %2 1
+Br 0
+End
+End
+# 2. --attempt-id (optional; auto-gen cli-<16hex> if omitted; validate if provided)
+%0 = Call 106(0)
+%3 = Call 7(%0)
+$no_aid = CmpLt %3 0
+If $no_aid
+%3 = Call 134()
+Else
+$vok = Call 133(%3)
+$vbad = CmpEq $vok 0
+If $vbad
+$re2 = Call 135(2)
+Return $re2
+End
+%2 = 0
+Block
+Loop
+$alt = CmpLt %2 %3
+$adn = MaskNot $alt
+BrIf $adn 1
+$amv = Add %2 HTTP_S8_VAL
+$ab = RegionLoad u8x1 5 $amv
+$ama = Add %2 MAIN_S8_AID
+RegionStore u8x1 1 $ama $ab
+%2 = Add %2 1
+Br 0
+End
+End
+RegionStore 3 2 %3
+End
+# 3. Build JSON in cli_http.req
+%4 = Call 144(0)
+%2 = 0
+Block
+Loop
+$clt1 = CmpLt %2 %3
+$cdn1 = MaskNot $clt1
+BrIf $cdn1 1
+$cs1 = Add %2 MAIN_S8_AID
+$cb1 = RegionLoad u8x1 1 $cs1
+$cd1 = Add %2 HTTP_S8_VAL
+RegionStore u8x1 5 $cd1 $cb1
+%2 = Add %2 1
+Br 0
+End
+End
+%4 = Call 12(%4, %3)
+%4 = Call 145(%4)
+%2 = 0
+Block
+Loop
+$clt2 = CmpLt %2 %1
+$cdn2 = MaskNot $clt2
+BrIf $cdn2 1
+$cs2 = Add %2 MAIN_S8_RAW
+$cb2 = RegionLoad u8x1 1 $cs2
+$cd2 = Add %2 HTTP_S8_VAL
+RegionStore u8x1 5 $cd2 $cb2
+%2 = Add %2 1
+Br 0
+End
+End
+%4 = Call 12(%4, %1)
+%4 = Call 108(%4)
+# 4. Call RPC
+Call 16(%4)
+$ok = Call 21()
+$nok = CmpEq $ok 0
+If $nok
+$ef = Call 22()
+Return $ef
+End
+# 5. Splice ,"attemptId":"<aid>" before closing brace of cli_http.resp
+%5 = Call 15()
+Block
+Loop
+$gt0 = CmpGt %5 0
+$ngt0 = MaskNot $gt0
+BrIf $ngt0 1
+$im1 = Sub %5 1
+$lb = RegionLoad u8x1 10 $im1
+$lbi = Cast $lb
+$ws = CmpGt $lbi 32
+BrIf $ws 1
+%5 = Sub %5 1
+Br 0
+End
+End
+$gt1 = CmpGt %5 1
+If $gt1
+$im2 = Sub %5 1
+$cb = RegionLoad u8x1 10 $im2
+$cbi = Cast $cb
+$is_rb = CmpEq $cbi 125
+$room = Add %5 %3
+$room2 = Add $room 32
+$fits = CmpLt $room2 1048576
+$can = MaskAnd $is_rb $fits
+If $can
+%5 = Sub %5 1
+%5 = Call 148(%5)
+%5 = Call 112(0, %3, %5)
+$rbu = Cast u8x1 125
+RegionStore u8x1 10 %5 $rbu
+%5 = Add %5 1
+Call 19(%5)
+End
+End
+$eo = Call 22()
+Return $eo
+End 0
+# do_tg_password() -> 0|1|2 (SECURITY: never accepts --password argv, reads RSALE_TG_PASSWORD or 1 stdin line, never echoes/logs, zero-fills RAM)
+Func 138
+$0 = ConstI64 0
+%0 = $0
+%1 = $0
+%2 = $0
+%3 = $0
+%4 = $0
+%5 = $0
+%6 = $0
+# 1. STRICT REJECT --password on argv (both --password <v> and --password=<v>)
+%0 = Call 142(0)
+$has_pw = Call 9(%0)
+$hp_nz = CmpEq $has_pw 0
+$hp_yes = MaskNot $hp_nz
+If $hp_yes
+Call 136(0)
+$re4 = Call 135(4)
+Return $re4
+End
+# 2. Validate required --attempt-id
+%0 = Call 106(0)
+%1 = Call 7(%0)
+$miss_a = CmpLt %1 0
+If $miss_a
+$re3 = Call 135(3)
+Return $re3
+End
+$vok = Call 133(%1)
+$vbad = CmpEq $vok 0
+If $vbad
+$re2 = Call 135(2)
+Return $re2
+End
+%2 = 0
+Block
+Loop
+$alt = CmpLt %2 %1
+$adn = MaskNot $alt
+BrIf $adn 1
+$amv = Add %2 HTTP_S8_VAL
+$ab = RegionLoad u8x1 5 $amv
+$ama = Add %2 MAIN_S8_AID
+RegionStore u8x1 1 $ama $ab
+%2 = Add %2 1
+Br 0
+End
+End
+RegionStore 3 2 %1
+# 3. Read password: RSALE_TG_PASSWORD env first, else 1 line from stdin (fd 0)
+%0 = Call 143(0)
+%3 = Call 8(%0)
+$no_env = CmpLt %3 1
+If $no_env
+%3 = 0
+Block
+Loop
+$rlt = CmpLt %3 1024
+$rdn = MaskNot $rlt
+BrIf $rdn 1
+$rm = Add %3 HTTP_S8_VAL
+%4 = SysRead 0 5 $rm 1
+$eintr = CmpEq %4 -4
+If $eintr
+Br 1
+End
+$eof = CmpLt %4 1
+If $eof
+Br 2
+End
+$rbu = RegionLoad u8x1 5 $rm
+%5 = Cast $rbu
+$is_nl = CmpEq %5 10
+If $is_nl
+Br 2
+End
+%3 = Add %3 1
+Br 0
+End
+End
+# Strip trailing CR/LF
+Block
+Loop
+$tgt = CmpGt %3 0
+$ntgt = MaskNot $tgt
+BrIf $ntgt 1
+$tm1 = Sub %3 1
+$tmv = Add $tm1 HTTP_S8_VAL
+$tbu = RegionLoad u8x1 5 $tmv
+%5 = Cast $tbu
+$t13 = CmpEq %5 13
+$t10 = CmpEq %5 10
+$tcrlf = MaskOr $t13 $t10
+If $tcrlf
+%3 = Sub %3 1
+Else
+Br 2
+End
+Br 0
+End
+End
+End
+# Reject empty password
+$emp = CmpLt %3 1
+If $emp
+Call 136(0)
+$re5 = Call 135(5)
+Return $re5
+End
+# 4. Stage password into MAIN_S8_RAW, build JSON in cli_http.req
+%2 = 0
+Block
+Loop
+$plt = CmpLt %2 %3
+$pdn = MaskNot $plt
+BrIf $pdn 1
+$pmv = Add %2 HTTP_S8_VAL
+$pb = RegionLoad u8x1 5 $pmv
+$pmr = Add %2 MAIN_S8_RAW
+RegionStore u8x1 1 $pmr $pb
+%2 = Add %2 1
+Br 0
+End
+End
+%6 = Call 146(0)
+%2 = 0
+Block
+Loop
+$clt1 = CmpLt %2 %1
+$cdn1 = MaskNot $clt1
+BrIf $cdn1 1
+$cs1 = Add %2 MAIN_S8_AID
+$cb1 = RegionLoad u8x1 1 $cs1
+$cd1 = Add %2 HTTP_S8_VAL
+RegionStore u8x1 5 $cd1 $cb1
+%2 = Add %2 1
+Br 0
+End
+End
+%6 = Call 12(%6, %1)
+%6 = Call 147(%6)
+%2 = 0
+Block
+Loop
+$clt2 = CmpLt %2 %3
+$cdn2 = MaskNot $clt2
+BrIf $cdn2 1
+$cs2 = Add %2 MAIN_S8_RAW
+$cb2 = RegionLoad u8x1 1 $cs2
+$cd2 = Add %2 HTTP_S8_VAL
+RegionStore u8x1 5 $cd2 $cb2
+%2 = Add %2 1
+Br 0
+End
+End
+%6 = Call 12(%6, %3)
+%6 = Call 108(%6)
+# 5. Wipe staging password buffers immediately before RPC, send RPC, then wipe req & env immediately after RPC
+Call 136(0)
+Call 16(%6)
+Call 136(1)
+# 6. Emit daemon response (never contains password)
+$eo = Call 22()
+Return $eo
+End 0
+# eq_val_68
+Func 139
+%2 = 0
+$0 = CmpEq %1 14
+$1 = MaskNot $0
+If $1
+Return 0
+End
+Block
+Loop
+$2 = CmpLt %2 14
+$3 = MaskNot $2
+BrIf $3 1
+$4 = Add %0 %2
+$m = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m
+$6 = Cast $5
+$7 = ConstDataLoad u8x1 68 %2
+$8 = Cast $7
+$9 = CmpEq $6 $8
+$10 = MaskNot $9
+If $10
+Return 0
+End
+%2 = Add %2 1
+Br 0
+End
+End
+Return 1
+End 0
+# eq_val_69
+Func 140
+%2 = 0
+$0 = CmpEq %1 17
+$1 = MaskNot $0
+If $1
+Return 0
+End
+Block
+Loop
+$2 = CmpLt %2 17
+$3 = MaskNot $2
+BrIf $3 1
+$4 = Add %0 %2
+$m = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m
+$6 = Cast $5
+$7 = ConstDataLoad u8x1 69 %2
+$8 = Cast $7
+$9 = CmpEq $6 $8
+$10 = MaskNot $9
+If $10
+Return 0
+End
+%2 = Add %2 1
+Br 0
+End
+End
+Return 1
+End 0
+# cp_seg_70
+Func 141
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 7
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 70 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 5 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 7
+Return $6
+End 0
+# cp_seg_71
+Func 142
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 10
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 71 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 5 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 10
+Return $6
+End 0
+# cp_seg_72
+Func 143
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 17
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 72 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 5 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 17
+Return $6
+End 0
+# cp_seg_73
+Func 144
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 85
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 73 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 9 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 85
+Return $6
+End 0
+# cp_seg_74
+Func 145
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 9
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 74 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 9 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 9
+Return $6
+End 0
+# cp_seg_75
+Func 146
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 89
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 75 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 9 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 89
+Return $6
+End 0
+# cp_seg_76
+Func 147
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 12
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 76 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 9 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 12
+Return $6
+End 0
+# cp_seg_77
+Func 148
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 13
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 77 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 10 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 13
+Return $6
+End 0
 # main
-$f133 = Func 133
+$f149 = Func 149
 $0 = ConstI64 0
 %0 = $0
 %1 = $0
@@ -3797,4 +4590,4 @@ End
 $30 = Call 45(%2)
 SysExit $30
 End 0
-output $f133
+output $f149

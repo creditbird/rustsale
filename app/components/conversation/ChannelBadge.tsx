@@ -5,14 +5,15 @@ import { channelSpec } from "../../stores/channelRegistry";
 import {
   channelDisplayLabel,
   channelFilterTooltip,
-  isAllChannelsActive,
-  isChannelEnabled,
+  isAllFilterKeysActive,
+  isFilterKeyEnabled,
   normalizeChannelKey,
   resolveItemChannels,
   type ChannelBadgeSummary,
   type ChannelFilterOption,
   type InboxReplyTarget,
 } from "../../stores/conversationAdv";
+import { accountColorSpec } from "../../stores/accounts";
 
 export const CHANNEL_FILTER_ALL_ACTIVE_PILL =
   "border-ink bg-ink hover:bg-ink/90 active:bg-ink/80";
@@ -162,10 +163,11 @@ export interface ChannelViewFilterProps {
  * in both Daylight and Midnight themes, Lucide icons, message counts, and Vietnamese tooltips.
  */
 export function ChannelViewFilter(props: ChannelViewFilterProps) {
-  const availableKeys = () => props.options().map((o) => o.channel);
-  const isAll = () => isAllChannelsActive(availableKeys(), props.activeChannels());
+  const optKey = (o: ChannelFilterOption): string => o.key ?? o.normalized;
+  const availableKeys = () => props.options().map(optKey);
+  const isAll = () => isAllFilterKeysActive(availableKeys(), props.activeChannels());
   const activeCount = () =>
-    props.options().filter((o) => isChannelEnabled(o.channel, props.activeChannels())).length;
+    props.options().filter((o) => isFilterKeyEnabled(optKey(o), props.activeChannels())).length;
 
   return (
     <If when={props.options().length >= 2}>
@@ -194,9 +196,11 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
           </Text>
         </BaseButton>
 
-        <Each of={props.options()} key={(opt) => opt.normalized}>
+        <Each of={props.options()} key={(opt) => opt.key ?? opt.normalized}>
           {(opt) => {
-            const active = () => isChannelEnabled(opt().channel, props.activeChannels());
+            const key = () => optKey(opt());
+            const isPerConv = () => key().startsWith("conv:");
+            const active = () => isFilterKeyEnabled(key(), props.activeChannels());
             const isLastActive = () => active() && activeCount() <= 1;
             const spec = () => channelSpec(opt().channel);
             const visual = () => spec().filter;
@@ -207,21 +211,29 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
                 isAllActive: isAll(),
                 isLastActive: isLastActive(),
               });
+            const pillTestId = () =>
+              isPerConv() && opt().conversationId
+                ? `header-channel-filter-conv-${opt().conversationId}`
+                : `header-channel-filter-${opt().normalized}`;
+            const countTestId = () =>
+              isPerConv() && opt().conversationId
+                ? `header-channel-filter-count-conv-${opt().conversationId}`
+                : `header-channel-filter-count-${opt().normalized}`;
 
             return (
               <BaseButton
-                testID={`header-channel-filter-${opt().normalized}`}
+                testID={pillTestId()}
                 selected={active()}
                 accessibilityLabel={`${opt().label} (${active() ? "đang bật" : "đang ẩn"})`}
                 tooltip={
                   <Tooltip
-                    testID={`header-channel-filter-${opt().normalized}-tooltip`}
+                    testID={`${pillTestId()}-tooltip`}
                     text={tip()}
                     placement="bottom"
                     delay={250}
                   />
                 }
-                onPress={() => props.onToggle(opt().channel)}
+                onPress={() => props.onToggle(isPerConv() ? key() : opt().channel)}
                 class={channelFilterPillClass("channel", opt().channel, active())}
               >
                 <Icon
@@ -229,6 +241,15 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
                   size={12}
                   class={active() ? visual().activeTint : "tint-ink-tertiary"}
                 />
+                <If when={isPerConv() && Boolean(opt().colorTag)}>
+                  <View
+                    class={`h-2.5 w-2.5 shrink-0 items-center justify-center rounded-full ${active() ? "bg-accent-ink/95" : ""}`}
+                  >
+                    <View
+                      class={`h-1.5 w-1.5 rounded-full ${accountColorSpec(opt().colorTag).dotClass}`}
+                    />
+                  </View>
+                </If>
                 <Text
                   class={`select-none text-[11px] leading-none ${active() ? `font-semibold ${visual().activeText}` : "font-medium text-ink-tertiary"}`}
                 >
@@ -236,7 +257,7 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
                 </Text>
                 <If when={opt().messageCount > 0}>
                   <View
-                    testID={`header-channel-filter-count-${opt().normalized}`}
+                    testID={countTestId()}
                     class={`rounded-full px-1.5 py-0.5 ${active() ? visual().activeCountBg : "bg-ink/8"}`}
                   >
                     <Text

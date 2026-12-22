@@ -2,8 +2,9 @@ import { reduceMotion, Scroll, Text, View } from "nsh";
 import { Button as Base, Checkbox, Popover } from "nsh/base";
 import { BLUR_FLOAT, FOCUS, Icon, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, PRESS_SCALE, Tooltip } from "../../ui";
 import { channelSpec, type FilterableChannelId } from "../../stores/channelRegistry";
+import { accountColorSpec } from "../../stores/accounts";
 import { ChannelBadge } from "./ChannelBadge";
-import { countBadge, OVERFLOW_TABS, rowTabs, type InboxTab } from "../../stores/inboxFilter";
+import { countBadge, OVERFLOW_TABS, platformCheckboxState, rowTabs, type InboxTab } from "../../stores/inboxFilter";
 
 /**
  * RS #488: the compact filter area of the inbox.
@@ -119,6 +120,15 @@ export interface ChannelOption {
   label: string;
 }
 
+/** RS #570: child account row under a multi-account platform (>= 2 accounts) in the 2-level inbox filter popover. */
+export interface AccountFilterOption {
+  id: number;
+  channel: FilterableChannelId;
+  nickname: string;
+  colorTag: string;
+  unread: number;
+}
+
 export interface InboxChannelFilterProps {
   /** The platforms ticked in the menu (the raw choice; every platform may be ticked). */
   channels: () => readonly FilterableChannelId[];
@@ -127,12 +137,18 @@ export interface InboxChannelFilterProps {
    * tất cả" = no filter). The button, its dot/badge and the chip follow this; the ticks follow `channels`. Omitted: the same as `channels`.
    */
   effective?: () => readonly FilterableChannelId[];
+  /** RS #570: specific account IDs selected under multi-account platforms. */
+  selectedAccountIds?: () => readonly number[];
+  /** RS #570: accounts grouped by normalized channel id; platforms with >= 2 render 2-level parent + indented children. */
+  accountsByChannel?: () => Readonly<Record<string, readonly AccountFilterOption[]>>;
   options: () => ChannelOption[];
   /** Conversations with unread messages per channel id (`channelUnreadCounts`), never narrowed by the filter itself. */
   unread: () => Record<string, number>;
   /** Channels with a connected account or a conversation; the others stay listed but dimmed. */
   enabled: (id: FilterableChannelId) => boolean;
   onToggle: (id: FilterableChannelId) => void;
+  /** RS #570: toggles a single account under a multi-account platform. */
+  onToggleAccount?: (channelId: FilterableChannelId, accountId: number) => void;
   /** "Chọn tất cả": ticks every listed platform. */
   onSelectAll: () => void;
   /** "Bỏ chọn": back to every platform. */
@@ -143,25 +159,51 @@ export interface InboxChannelFilterProps {
 
 const channelIcon = (id: FilterableChannelId) => channelSpec(id).icon;
 
-/** The names of the chosen platforms, in the order of the list ("Zalo, WhatsApp"). */
-const chosenLabel = (props: Pick<InboxChannelFilterProps, "channels" | "options">, chosen: () => readonly FilterableChannelId[] = props.channels): string =>
-  props.options().filter((o) => chosen().includes(o.id)).map((o) => o.label).join(", ");
+/** The names of the chosen platforms & accounts, in list order ("Zalo · Sales 01, WhatsApp"). */
+function chosenFilterLabel(
+  props: Pick<InboxChannelFilterProps, "channels" | "options" | "selectedAccountIds" | "accountsByChannel">,
+  chosen: () => readonly FilterableChannelId[] = props.channels,
+): string {
+  const parts: string[] = [];
+  const accIds = props.selectedAccountIds?.() ?? [];
+  const byCh = props.accountsByChannel?.() ?? {};
+  for (const o of props.options()) {
+    if (chosen().includes(o.id)) {
+      parts.push(o.label);
+    } else if (accIds.length > 0) {
+      const children = byCh[o.id] ?? [];
+      for (const acc of children) {
+        if (accIds.includes(acc.id)) parts.push(`${o.label} · ${acc.nickname}`);
+      }
+    }
+  }
+  return parts.join(", ");
+}
 
 /**
- * RS #510: the "Nền tảng" button (right of the search box) and its popover: one checkbox row per platform (icon, name,
- * unread count), plus "Chọn tất cả" / "Bỏ chọn". Several platforms can be ticked at once; the popover stays open while
- * ticking and closes on Esc / press outside. While filtering the button wears the platform's icon + a dot (one platform)
- * or the filter glyph + the number of platforms (two or more). Rows are a plain `Each` over a short list: no per-row signal.
+ * RS #510 + #570: the "Nền tảng" button (right of the search box) and its 2-level popover:
+ * - Platform with <= 1 account: 1 checkbox row (icon, name, unread count).
+ * - Platform with >= 2 accounts: parent checkbox (toggles whole platform) + indented 20px child rows
+ *   (checkbox + semantic color dot + nickname + account unread count).
+ * Plus "Chọn tất cả" / "Bỏ chọn". Rows are a plain `Each` over a short list: no per-row signal.
  */
 export function InboxChannelFilter(props: InboxChannelFilterProps) {
-  // The button speaks for the real filter (`effective`); the ticks and the two menu buttons for the raw choice.
+  // The button speaks for the real filter (`effective` + `selectedAccountIds`); the ticks and buttons for raw state.
   const eff = () => (props.effective ? props.effective() : props.channels());
-  const count = () => eff().length;
+  const accIds = () => props.selectedAccountIds?.() ?? [];
+  const byCh = () => props.accountsByChannel?.() ?? {};
+  const count = () => eff().length + accIds().length;
   const active = () => count() > 0;
-  const single = () => (count() === 1 ? eff()[0] : null);
-  const ticked = () => props.channels().length;
-  const chosen = () => chosenLabel(props, eff);
+  const single = () => (eff().length === 1 && accIds().length === 0 ? eff()[0] : null);
+  const ticked = () => props.channels().length + accIds().length;
+  const chosen = () => chosenFilterLabel(props, eff);
   const label = () => (active() ? `Nền tảng: ${chosen()}` : "Lọc theo nền tảng");
+  const platformIds = (chId: FilterableChannelId): number[] => (byCh()[chId] ?? []).map((a) => a.id);
+  const parentState = (chId: FilterableChannelId): boolean | "mixed" =>
+    platformCheckboxState(props.channels(), accIds(), chId, platformIds(chId));
+  const isChildChecked = (chId: FilterableChannelId, aid: number): boolean =>
+    props.channels().includes(chId) || accIds().includes(aid);
+
   return (
     <Popover
       open={props.open()}
@@ -190,7 +232,7 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
           <If when={single() !== null}>
             <View testID="inbox-channel-filter-dot" class={`absolute right-1 top-1 h-2 w-2 rounded-full border border-panel ${channelDot(single() ?? "")}`} />
           </If>
-          <If when={count() >= 2}>
+          <If when={count() >= 2 || (eff().length === 0 && accIds().length === 1)}>
             <View testID="inbox-channel-filter-badge" class="absolute right-0 top-0.5 h-3.5 min-w-3.5 items-center justify-center rounded-full border border-panel bg-ink px-0.5">
               <Text class="text-[9px] font-semibold leading-3 tabular-nums text-app">{String(count())}</Text>
             </View>
@@ -198,35 +240,78 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
         </Base>
       }
     >
-      <View testID="inbox-channel-popup" class={`min-w-[232px] ${POPUP}`}>
-        <Text class="px-3 pb-1 pt-1.5 text-[11px] font-medium text-ink-tertiary">Nền tảng</Text>
+      <View testID="inbox-channel-popup" class={`min-w-[248px] ${POPUP}`}>
+        <Text class="px-3 pb-1 pt-1.5 text-[11px] font-medium text-ink-tertiary">Nền tảng & Tài khoản</Text>
         <Each of={props.options()} key={(o) => o.id}>
-          {(o) => (
-            <Checkbox
-              testID={`inbox-channel-${o().id}`}
-              checked={props.channels().includes(o().id)}
-              accessibilityLabel={props.enabled(o().id) ? o().label : `${o().label} (chưa kết nối)`}
-              onChange={() => props.onToggle(o().id)}
-              class={`group flex-row items-center gap-2.5 ${POPUP_ITEM} ${FOCUS} ${props.enabled(o().id) ? "" : "opacity-45"}`}
-              indicatorClass="h-4 w-4 items-center justify-center rounded-[4px] border border-hairline bg-app transition duration-150 ease-out group-hover:border-ink/60 checked:border-ink checked:bg-ink"
-              indicator={props.channels().includes(o().id) ? <Icon name="check" size={12} class="tint-app" testID={`inbox-channel-${o().id}-tick`} /> : undefined}
-            >
-              <Icon name={channelIcon(o().id)} size={16} class="tint-ink-secondary" />
-              <Text class="min-w-0 flex-1 text-[13px] text-ink">{o().label}</Text>
-              <If when={(props.unread()[o().id] ?? 0) > 0}>
-                <Text testID={`inbox-channel-count-${o().id}`} class="shrink-0 text-xs font-medium tabular-nums text-ink-secondary">
-                  {countBadge(props.unread()[o().id] ?? 0) ?? ""}
-                </Text>
-              </If>
-            </Checkbox>
-          )}
+          {(o) => {
+            const children = () => byCh()[o().id] ?? [];
+            const isMulti = () => children().length >= 2;
+            const state = () => parentState(o().id);
+            return (
+              <View>
+                <Checkbox
+                  testID={`inbox-channel-${o().id}`}
+                  checked={state() === true}
+                  indeterminate={state() === "mixed"}
+                  accessibilityLabel={props.enabled(o().id) ? o().label : `${o().label} (chưa kết nối)`}
+                  onChange={() => props.onToggle(o().id)}
+                  class={`group flex-row items-center gap-2.5 ${POPUP_ITEM} ${FOCUS} ${props.enabled(o().id) ? "" : "opacity-45"}`}
+                  indicatorClass="h-4 w-4 items-center justify-center rounded-[4px] border border-hairline bg-app transition duration-150 ease-out group-hover:border-ink/60 checked:border-ink checked:bg-ink"
+                  indicator={
+                    state() === true ? (
+                      <Icon name="check" size={12} class="tint-app" testID={`inbox-channel-${o().id}-tick`} />
+                    ) : state() === "mixed" ? (
+                      <View testID={`inbox-channel-${o().id}-mixed`} class="h-0.5 w-2 rounded-full bg-ink" />
+                    ) : undefined
+                  }
+                >
+                  <Icon name={channelIcon(o().id)} size={16} class="tint-ink-secondary" />
+                  <Text class="min-w-0 flex-1 text-[13px] text-ink">{o().label}</Text>
+                  <If when={(props.unread()[o().id] ?? 0) > 0}>
+                    <Text testID={`inbox-channel-count-${o().id}`} class="shrink-0 text-xs font-medium tabular-nums text-ink-secondary">
+                      {countBadge(props.unread()[o().id] ?? 0) ?? ""}
+                    </Text>
+                  </If>
+                </Checkbox>
+                {/* 2nd level: indented 20px child accounts strictly when platform has >= 2 accounts */}
+                <If when={isMulti()}>
+                  <View testID={`inbox-channel-children-${o().id}`} class="pl-[20px]">
+                    <Each of={children() as AccountFilterOption[]} key={(acc) => String(acc.id)}>
+                      {(acc) => {
+                        const checked = () => isChildChecked(o().id, acc().id);
+                        return (
+                          <Checkbox
+                            testID={`inbox-account-${acc().id}`}
+                            checked={checked()}
+                            accessibilityLabel={`${o().label} · ${acc().nickname}`}
+                            onChange={() => props.onToggleAccount?.(o().id, acc().id)}
+                            class={`group flex-row items-center gap-2 py-1 pl-2 pr-3 rounded-[6px] cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out hover:bg-menu-hover active:bg-menu-active focus:bg-menu-hover ${FOCUS}`}
+                            indicatorClass="h-3.5 w-3.5 items-center justify-center rounded-[4px] border border-hairline bg-app transition duration-150 ease-out group-hover:border-ink/60 checked:border-ink checked:bg-ink"
+                            indicator={checked() ? <Icon name="check" size={10} class="tint-app" testID={`inbox-account-${acc().id}-tick`} /> : undefined}
+                          >
+                            <View class={`h-2 w-2 shrink-0 rounded-full ${accountColorSpec(acc().colorTag).dotClass}`} />
+                            <Text class="min-w-0 flex-1 truncate text-[12px] text-ink">{acc().nickname}</Text>
+                            <If when={acc().unread > 0}>
+                              <Text testID={`inbox-account-count-${acc().id}`} class="shrink-0 text-[11px] font-medium tabular-nums text-ink-secondary">
+                                {countBadge(acc().unread) ?? ""}
+                              </Text>
+                            </If>
+                          </Checkbox>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            );
+          }}
         </Each>
         <View class="mx-1 my-1 h-px bg-edge" />
         <View class="flex-row items-center gap-1">
           <Base
             testID="inbox-channel-select-all"
             accessibilityLabel="Chọn tất cả nền tảng"
-            disabled={ticked() === props.options().length}
+            disabled={props.channels().length === props.options().length && accIds().length === 0}
             onPress={() => props.onSelectAll()}
             class={`h-7 flex-1 items-center justify-center rounded-[6px] cursor-pointer hover:bg-menu-hover active:bg-menu-active disabled:cursor-default disabled:opacity-40 ${FOCUS}`}
           >
@@ -248,17 +333,32 @@ export function InboxChannelFilter(props: InboxChannelFilterProps) {
 }
 
 /**
- * RS #510: the chip under the tab row while platforms are chosen: their icons, their names and an "x" that clears the
- * choice at once (every platform again). Not rendered when nothing is chosen, so the default layout is unchanged.
+ * RS #510 + #570: the chip under the tab row while platforms or specific accounts are chosen: their icons, names and
+ * an "x" that clears the choice at once. Not rendered when nothing is chosen, so the default layout is unchanged.
  */
-export function InboxChannelChip(props: Pick<InboxChannelFilterProps, "channels" | "options" | "onClear">) {
+export function InboxChannelChip(
+  props: Pick<InboxChannelFilterProps, "channels" | "options" | "selectedAccountIds" | "accountsByChannel" | "onClear">,
+) {
+  const hasAny = () => props.channels().length > 0 || (props.selectedAccountIds?.().length ?? 0) > 0;
+  const iconChannels = (): FilterableChannelId[] => {
+    const out = new Set<FilterableChannelId>(props.channels());
+    const accIds = props.selectedAccountIds?.() ?? [];
+    const byCh = props.accountsByChannel?.() ?? {};
+    for (const o of props.options()) {
+      const list = byCh[o.id] ?? [];
+      if (list.some((a) => accIds.includes(a.id))) out.add(o.id);
+    }
+    return props.options().map((o) => o.id).filter((id) => out.has(id));
+  };
   return (
-    <If when={props.channels().length > 0}>
+    <If when={hasAny()}>
       <View testID="inbox-channel-chip" class="h-6 flex-row items-center gap-1 self-start rounded-full bg-ink/6 pl-2 pr-0.5">
-        <Each of={props.channels() as FilterableChannelId[]} key={(id) => id}>
+        <Each of={iconChannels()} key={(id) => id}>
           {(id) => <Icon name={channelIcon(id())} size={12} class="tint-ink-secondary" />}
         </Each>
-        <Text testID="inbox-channel-chip-label" class="min-w-0 shrink text-[11px] font-medium text-ink">{chosenLabel(props)}</Text>
+        <Text testID="inbox-channel-chip-label" class="min-w-0 shrink truncate text-[11px] font-medium text-ink">
+          {chosenFilterLabel(props)}
+        </Text>
         <Base
           testID="inbox-channel-chip-clear"
           accessibilityLabel="Bỏ lọc nền tảng"

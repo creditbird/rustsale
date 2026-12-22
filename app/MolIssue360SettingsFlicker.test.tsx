@@ -538,9 +538,12 @@ test("1C.4 100% molecular Settings walkthrough: General tab + Channel Accounts t
   expect(app.shows("id:settings-update-check")).toBe(true);
   expect(app.shows("id:settings-engine-status")).toBe(true);
 
-  // Channel Accounts tab: Zalo, WhatsApp, Facebook, Email (SMTP)
+  // Channel Accounts tab: Unified Hub (Tất cả) + Zalo, WhatsApp, Facebook, Email (SMTP)
   await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-all");
   await app.waitFor("id:settings-tab-zalo");
+  await app.press("id:settings-tab-zalo");
+  await app.waitFor("id:settings-zalo-add");
   expect(app.shows("id:settings-zalo-add")).toBe(true);
 
   await app.press("id:settings-tab-whatsapp");

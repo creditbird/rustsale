@@ -28,7 +28,7 @@ import {
   rememberInboxChannels,
   rememberTimelineMessages,
 } from "./engineBridge";
-import { parseChannelSelection, type InboxCounts } from "./inboxFilter";
+import { parseAccountIds, parseChannelSelection, type InboxCounts } from "./inboxFilter";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxCounts, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 import { rememberInboxRows, setActiveConversationId } from "./shellSettings";
 
@@ -379,15 +379,18 @@ export function convHandlers(
     // RS #517: the worker takes the platforms too (`channels`), so a platform-filtered count is also one SQL call with no
     // 1,500-row ceiling. A binary from before #517 (no `filtered: 1` in the reply), `-104` and `-102` fall back to the
     // slices and the host-side count (at most 1,500 rows), which give the same numbers under the cap.
-    "Conversations.inboxCounts": async ([held, channels]) => {
+    "Conversations.inboxCounts": async ([held, channels, accountIds]) => {
       const readKey = typeof held === "string" && held !== "" ? held : null;
       const only = parseChannelSelection(channels);
-      const fast = await readCounts(readKey, only);
-      if (fast !== null) return fast;
+      const onlyAccs = parseAccountIds(accountIds);
+      if (onlyAccs.length === 0) {
+        const fast = await readCounts(readKey, only);
+        if (fast !== null) return fast;
+      }
       const rows = await readInbox();
       rememberInboxRows(rows);
       rememberInboxChannels(rows);
-      return inboxCounts(rows, readKey, only);
+      return inboxCounts(rows, readKey, only, onlyAccs);
     },
 
     // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).

@@ -186,6 +186,22 @@ function seedRig(rig: Area5Rig): void {
 
 const shown = (app: App, ids: string[]): boolean => ids.some((id) => app.shows(`id:${id}`));
 
+/** Selects a reply target in ComposerBox whether inline pills (<= 3 targets) or native Select (> 3 targets) are mounted. */
+async function selectComposerTarget(app: App, convId: number): Promise<void> {
+  await app.waitUntil(
+    () => app.shows(`id:composer-target-${convId}`) || app.shows("id:composer-target-select-trigger"),
+    { timeout: 8000 },
+  );
+  if (app.shows(`id:composer-target-${convId}`)) {
+    await app.press(`id:composer-target-${convId}`);
+    return;
+  }
+  await app.press("id:composer-target-select-trigger");
+  await app.waitFor(`id:composer-target-${convId}`, { timeout: 4000 });
+  await app.press(`id:composer-target-${convId}`);
+  await app.waitFor(`id:composer-target-${convId}`, { state: "gone", timeout: 4000 });
+}
+
 test("#446 on Zalo, WhatsApp, Messenger and Email an image is shown as an image (never a Link Card) and a TikTok link is a Link Card (never a File Card)", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-446-bubbles-${Date.now()}`);
   seedRig(rig);
@@ -236,8 +252,7 @@ test("#446 Ctrl+V of an image file stages it as a composer attachment, on every 
   await app.press("id:inbox-lead:10");
   let n = 0;
   for (const channel of CHANNELS) {
-    await app.waitFor(`id:composer-target-${CONV[channel]}`, { timeout: 8000 });
-    await app.press(`id:composer-target-${CONV[channel]}`);
+    await selectComposerTarget(app, CONV[channel]);
     n += 1;
     await app.paste("id:composer", { files: ["assets/tray-icon.png"] });
     await app.waitFor(`id:attachment-item-att-${n}`, { timeout: 8000 });
@@ -263,8 +278,7 @@ test("#446 a caption + file leaves as ONE attachment part carrying the text on E
   await app.waitFor("id:inbox-lead:10", { timeout: 8000 });
   await app.press("id:inbox-lead:10");
   for (const channel of CHANNELS) {
-    await app.waitFor(`id:composer-target-${CONV[channel]}`, { timeout: 8000 });
-    await app.press(`id:composer-target-${CONV[channel]}`);
+    await selectComposerTarget(app, CONV[channel]);
     await app.paste("id:composer", { files: ["assets/tray-icon.png"] });
     await app.waitFor("id:attachment-preview-queue", { timeout: 8000 });
     await setText(app, "id:composer", `Chú thích ${channel}`);
@@ -300,7 +314,7 @@ test("#446 Ctrl+V and drop of local files (file:// URIs) stage ordinary files; a
   const app = await openMolArea5(rig, { platform: "linux" });
   await app.waitFor("id:inbox-lead:10", { timeout: 8000 });
   await app.press("id:inbox-lead:10");
-  await app.waitFor(`id:composer-target-${CONV.zalo}`, { timeout: 8000 });
+  await selectComposerTarget(app, CONV.zalo);
 
   // Paste a PDF (file manager copy).
   await app.paste("id:composer", { uris: [`file://${encodeURI(`${dir}/Báo giá.pdf`)}`] });
@@ -343,7 +357,7 @@ test("#446 the 🖼️ button: a data: image is staged here; an nsh-blob:// URL 
   const app = await openMolArea5(rig, { platform: "linux" });
   await app.waitFor("id:inbox-lead:10", { timeout: 8000 });
   await app.press("id:inbox-lead:10");
-  await app.waitFor(`id:composer-target-${CONV.zalo}`, { timeout: 8000 });
+  await selectComposerTarget(app, CONV.zalo);
 
   // 1) data: PNG -> written here, staged by path.
   await app.press("id:composer-paste-image-btn");
@@ -375,8 +389,7 @@ test("#446 the composer features behave the same on all 4 channels: Enter sends,
   await app.press("id:inbox-lead:10");
   for (const channel of CHANNELS) {
     const conv = CONV[channel];
-    await app.waitFor(`id:composer-target-${conv}`, { timeout: 8000 });
-    await app.press(`id:composer-target-${conv}`);
+    await selectComposerTarget(app, conv);
 
     // Send with a caption: text goes to this channel's conversation.
     const isSend = (c: { op: string }) => c.op === "conversationActions.sendMessage" || c.op === "conversationActions.sendBatch";

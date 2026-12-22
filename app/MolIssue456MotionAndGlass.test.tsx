@@ -210,9 +210,10 @@ test("#456 reduceMotion(): 7 Popovers, Select, Modal, Toast, Drawer, Gallery, Co
     ["components/conversation/ThreadPanels.tsx", 1],
   ] as const) {
     const c = code(name);
+    const selectOpeners = count(c, /<BaseSelect\b/g);
     expect({ name, n: openers(c) }).toEqual({ name, n: expected });
-    expect({ name, n: count(c, /popupStartingClass=\{reduceMotion\(\) \? undefined : POPUP_FROM\}/g) }).toEqual({ name, n: expected });
-    expect({ name, n: count(c, /popupEndingClass=\{reduceMotion\(\) \? undefined : POPUP_FROM\}/g) }).toEqual({ name, n: expected });
+    expect({ name, n: count(c, /popupStartingClass=\{reduceMotion\(\) \? undefined : POPUP_FROM\}/g) }).toEqual({ name, n: expected + selectOpeners });
+    expect({ name, n: count(c, /popupEndingClass=\{reduceMotion\(\) \? undefined : POPUP_FROM\}/g) }).toEqual({ name, n: expected + selectOpeners });
     expect({ name, n: count(c, /reduceMotion\(\) \? undefined : POPUP_MOTION|\$\{reduceMotion\(\) \? "" : ` \$\{POPUP_MOTION\}`\}/g) }).toEqual({ name, n: expected });
   }
   // Select: popup motion + starting + ending, all gated

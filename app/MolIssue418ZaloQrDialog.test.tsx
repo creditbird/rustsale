@@ -25,6 +25,7 @@ async function openZalo(overrides: Record<string, (...a: unknown[]) => unknown>)
   await app.waitFor("id:settings-tab-accounts");
   await app.press("id:settings-tab-accounts");
   await app.waitFor("id:settings-tab-zalo");
+  await app.press("id:settings-tab-zalo");
   return app;
 }
 

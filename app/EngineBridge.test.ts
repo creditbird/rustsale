@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { CoreError } from "./stores/coreError";
 import {
+  ACCOUNTS_BRIDGE_KEYS,
   ENGINE_BRIDGE_KEYS,
   ENGINE_BRIDGE_OPS,
   ENGINE_IMPORT_KEYS,
@@ -43,7 +44,7 @@ function makeRecorder(reply: (op: string, args?: Record<string, unknown>) => unk
   return { calls, call };
 }
 
-test("engineBridge registers all 55 Engine Train 1 + Zalo + Telegram + RS #422 ops with exact counts and no duplicates", () => {
+test("engineBridge registers all 61 Engine Train 1 + Zalo + Telegram + RS #422 + RS #570 Accounts ops with exact counts and no duplicates", () => {
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
   expect(ZALO_WORKER_KEYS).toHaveLength(14);
   expect(ENGINE_ZALO_KEYS).toHaveLength(14);
@@ -53,12 +54,13 @@ test("engineBridge registers all 55 Engine Train 1 + Zalo + Telegram + RS #422 o
   expect(ENGINE_SMTP_KEYS).toHaveLength(2);
   expect(ENGINE_IMPORT_KEYS).toHaveLength(3);
   expect(ENGINE_UTIL_KEYS).toHaveLength(8);
-  expect(ENGINE_BRIDGE_KEYS).toHaveLength(55);
-  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(55);
-  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(55);
+  expect(ACCOUNTS_BRIDGE_KEYS).toHaveLength(6);
+  expect(ENGINE_BRIDGE_KEYS).toHaveLength(61);
+  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(61);
+  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(61);
 
   const handlers = engineHandlers(async () => null);
-  expect(Object.keys(handlers)).toHaveLength(55);
+  expect(Object.keys(handlers)).toHaveLength(61);
   for (const key of ENGINE_BRIDGE_KEYS) {
     expect(handlers[key]).toBeDefined();
     expect(ENGINE_BRIDGE_OPS[key]).toBeDefined();

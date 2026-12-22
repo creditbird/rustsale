@@ -217,7 +217,7 @@ test("Zalo (i): the [🗑] dialog says the history is kept, removes only the ses
   await app.press("id:settings-zalo-del-z1");
   await app.waitFor("id:settings-zalo-confirm-del");
   expect(has(app, "Phiên đăng nhập")).toBe(false);
-  expect(has(app, "sẽ được gỡ khỏi máy này (lịch sử hội thoại và khách hàng vẫn được giữ nguyên).")).toBe(true);
+  expect(has(app, "lịch sử hội thoại và khách hàng vẫn được giữ nguyên")).toBe(true);
   await app.press("id:settings-zalo-confirm-del");
   await eventually(async () => deleted.length === 1);
   expect(deleted[0]).toBe("z1");
@@ -348,9 +348,9 @@ test("WhatsApp: a connected account shows one 'Đã kết nối' badge, a discon
   });
   await app.waitFor("id:settings-wa-1");
   await app.waitFor("id:settings-wa-reauth-2");
-  expect(app.texts().filter((t) => t === "Đã kết nối").length).toBe(1);
+  // RS #570 Wave 2: unified AccountCard status across all 5 channels uses "Đang chạy" for connected accounts.
+  expect(app.texts().filter((t) => t === "Đang chạy").length).toBe(1);
   expect(has(app, "Cần quét lại QR")).toBe(true);
-  expect(has(app, "Đang chạy")).toBe(false);
 
   await app.press("id:settings-wa-reauth-qr-2");
   await app.waitFor("id:settings-wa-qr");

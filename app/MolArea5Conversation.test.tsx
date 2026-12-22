@@ -4,7 +4,7 @@
  *
  * Every test here runs with `routeAll = false` through `connectWorker` (`workerWire.ts` -> `convWorker.ts`,
  * `networkWorker.ts`, `quickWorker.ts`, `crmWorker.ts`, `engineBridge.ts`, `mediaBridge.ts`, `mediaSpool.ts`):
- * - Part 1 verifies the 198-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
+ * - Part 1 verifies the 204-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
  *   commands, all `-300..-327` `rsale-wa-worker` error mappings, and `pickAndStageAttachments` file spooling.
  * - Part 2 mounts `./harness/MolArea5App.tsx` (`<Shell />` on `routeAll = false`) and exercises every UI molecule
  *   (`testID`) across Inbox tabs/channels, multi-channel `ChannelViewFilter`, cursor pagination, `markRead`,
@@ -58,7 +58,7 @@ import { menuShows, pressMenu, waitMenu } from "./test/convMenu";
 // PART 1: STRICT `routeAll = false` WIRE CONTRACT & ERROR MAPPING
 // ============================================================================
 
-test("Area 5 wire contract (routeAll = false): wires 198 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
+test("Area 5 wire contract (routeAll = false): wires 204 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-alice-wire-${Date.now()}`);
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -101,7 +101,7 @@ test("Area 5 wire contract (routeAll = false): wires 198 keys with 0 notes, reje
       dataDir: async () => rig.sys.dataDir,
     });
     expect(wired.notes).toEqual([]);
-    expect(wired.keys.length).toBe(198);
+    expect(wired.keys.length).toBe(204);
 
     const area5Keys = [
       ...CONV_ACCOUNT_KEYS,
@@ -469,16 +469,18 @@ test("Area 5 · NewChatDialog: empty accounts, offline warning, validation, -301
   await emptyApp.press("id:newchat-cancel");
   await emptyApp.waitFor("id:newchat-no-account", { state: "gone", timeout: 4000 });
 
-  // 2) Connected + disconnected accounts, validation, -301, -311, and successful `startDirect`
+  // 2) Connected + disconnected accounts (RS #570 grouped <Select>), validation, -301, -311, and successful `startDirect`
   const rig = createArea5Rig(`/tmp/rs-mol-alice-newchat-${Date.now()}`);
   const app = await openMolArea5(rig);
   await app.waitFor("id:new-chat", { timeout: 8000 });
   await app.press("id:new-chat");
-  await app.waitFor("id:newchat-account-1", { timeout: 4000 });
+  await app.waitFor("id:newchat-account-select-trigger", { timeout: 4000 });
   expect(has(app, "Chưa tải được danh sách tài khoản nhắn tin.")).toBe(false);
-  expect(app.shows("id:newchat-account-2")).toBe(true);
 
-  // Selecting disconnected WhatsApp account (`id: 2`) shows `newchat-offline`
+  // Open grouped <Select> and pick disconnected WhatsApp account (`id: 2`) -> shows `newchat-offline`
+  await app.press("id:newchat-account-select-trigger");
+  await app.waitFor("id:newchat-account-1", { timeout: 4000 });
+  expect(app.shows("id:newchat-account-2")).toBe(true);
   await app.press("id:newchat-account-2");
   await app.waitFor("id:newchat-offline", { timeout: 4000 });
 
@@ -513,6 +515,8 @@ test("Area 5 · NewChatDialog: empty accounts, offline warning, validation, -301
 
   // Switch back to connected Zalo (`id: 1`), clear error injection, and send
   delete rig.engineFailures["conversationNetwork.startDirect"];
+  await app.press("id:newchat-account-select-trigger");
+  await app.waitFor("id:newchat-account-1", { timeout: 4000 });
   await app.press("id:newchat-account-1");
   await app.waitFor("id:newchat-offline", { state: "gone", timeout: 4000 });
   await app.press("id:newchat-send");

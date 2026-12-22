@@ -37,6 +37,16 @@ export interface DaemonChannelStatePayload {
   httpListening?: boolean;
 }
 
+/** RS #570: realtime account lifecycle push emitted by `rsale-daemon` (`daemon_pool.wl`). */
+export interface AccountStatusChangedPayload {
+  channelAccountId: number;
+  channel: string;
+  status: string;
+  workerRunning: boolean;
+  workerPid: number;
+  pausedAt: string | null;
+}
+
 export interface DaemonInfoResult {
   mode: "primary" | "proxy";
   httpPort: number;
@@ -103,6 +113,22 @@ export function normalizeEventPayload(eventName: string, raw: unknown): unknown 
   if (eventName === "zalo-qr-scanned") {
     const out: Record<string, unknown> = { ...r };
     if (out.display_name === undefined && typeof r.displayName === "string") out.display_name = r.displayName;
+    return out;
+  }
+  if (eventName === "account-status-changed") {
+    const out: Record<string, unknown> = { ...r };
+    if (out.channelAccountId === undefined && typeof r.channel_account_id === "number") {
+      out.channelAccountId = r.channel_account_id;
+    }
+    if (out.workerRunning === undefined && typeof r.worker_running === "boolean") {
+      out.workerRunning = r.worker_running;
+    }
+    if (out.workerPid === undefined && typeof r.worker_pid === "number") {
+      out.workerPid = r.worker_pid;
+    }
+    if (out.pausedAt === undefined && (typeof r.paused_at === "string" || r.paused_at === null)) {
+      out.pausedAt = r.paused_at;
+    }
     return out;
   }
   return raw;
