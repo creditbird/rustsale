@@ -326,12 +326,13 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
           expect(JSON.parse(tgsAtt.metadata_json).tg_thumb_locator).toBeUndefined();
           expect(JSON.parse(gifAtt.metadata_json).tg_thumb_locator).toBeUndefined();
 
-          // 1. Download 1.1 MiB video -> MUST use 512 KiB chunks (limit=524288) -> 3 chunks total
+          // 1. Download 1.1 MiB video -> MUST use 512 KiB chunks (limit=524288) -> 3 chunks total, content-addressed SHA-256 (#562)
+          const vidSha = crypto.createHash("sha256").update(videoPayload).digest("hex");
           const vidDl = await w.rpc("telegram.downloadMedia", { attachmentId: vidAtt.id });
           expect(vidDl.err).toBeUndefined();
           expect(vidDl.ok).toEqual({
             attachmentId: vidAtt.id,
-            localPath: path.join(dir, "attachments-spool", `tg_att_${vidAtt.id}.mp4`),
+            localPath: path.join(dir, "attachments-spool", `${vidSha}.mp4`),
             mimeType: "video/mp4",
             fileName: "demo.mp4",
             sizeBytes: videoPayload.length,
@@ -344,12 +345,12 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
             [1048576, 524288],
           ]);
 
-          // 2. Download video thumbnail (variant:"thumb") -> saves tg_thumb_<id>.jpg (0600), does NOT overwrite DB local_path
+          // 2. Download video thumbnail (variant:"thumb") -> saves thumbs/tg_thumb_<id>.jpg (0600, #562), does NOT overwrite DB local_path
           const vidTh = await w.rpc("telegram.downloadMedia", { attachmentId: vidAtt.id, variant: "thumb" });
           expect(vidTh.err).toBeUndefined();
           expect(vidTh.ok).toEqual({
             attachmentId: vidAtt.id,
-            localPath: path.join(dir, "attachments-spool", `tg_thumb_${vidAtt.id}.jpg`),
+            localPath: path.join(dir, "thumbs", `tg_thumb_${vidAtt.id}.jpg`),
             mimeType: "image/jpeg",
             fileName: `tg_thumb_${vidAtt.id}.jpg`,
             sizeBytes: videoThumbJpg.length,
@@ -357,7 +358,7 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
           expect(fs.readFileSync(vidTh.ok.localPath).equals(videoThumbJpg)).toBe(true);
           expect(fs.statSync(vidTh.ok.localPath).mode & 0o777).toBe(0o600);
           const vidDbRow = db.query("SELECT local_path FROM message_attachments WHERE id = ?").get(vidAtt.id) as any;
-          expect(vidDbRow.local_path).toBe(vidDl.ok.localPath);
+          expect(vidDbRow.local_path).toBe(`attachments-spool/${vidSha}.mp4`);
 
           // 3. Legacy record missing tg_thumb_locator -> delete cached thumb + strip tg_thumb_locator from DB -> must refresh via ap_get_messages once & succeed!
           fs.unlinkSync(vidTh.ok.localPath);
@@ -370,22 +371,24 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
           expect(getMessagesCalls).toBe(gmBefore + 1);
           expect(fs.readFileSync(vidTh2.ok.localPath).equals(videoThumbJpg)).toBe(true);
 
-          // 4. WebM sticker thumbnail (RIFF....WEBP magic -> .webp + image/webp) & full .webm extension
+          // 4. WebM sticker thumbnail (RIFF....WEBP magic -> thumbs/.webp + image/webp) & full .webm extension
           const webmTh = await w.rpc("telegram.downloadMedia", { attachmentId: webmAtt.id, variant: "thumb" });
           expect(webmTh.err).toBeUndefined();
-          expect(webmTh.ok.localPath).toBe(path.join(dir, "attachments-spool", `tg_thumb_${webmAtt.id}.webp`));
+          expect(webmTh.ok.localPath).toBe(path.join(dir, "thumbs", `tg_thumb_${webmAtt.id}.webp`));
           expect(webmTh.ok.mimeType).toBe("image/webp");
           expect(fs.readFileSync(webmTh.ok.localPath).equals(webmThumbWebp)).toBe(true);
 
+          const webmSha = crypto.createHash("sha256").update(webmPayload).digest("hex");
           const webmFull = await w.rpc("telegram.downloadMedia", { attachmentId: webmAtt.id, variant: "full" });
           expect(webmFull.err).toBeUndefined();
-          expect(webmFull.ok.localPath).toBe(path.join(dir, "attachments-spool", `tg_att_${webmAtt.id}.webm`));
+          expect(webmFull.ok.localPath).toBe(path.join(dir, "attachments-spool", `${webmSha}.webm`));
           expect(fs.readFileSync(webmFull.ok.localPath).equals(webmPayload)).toBe(true);
 
           // 5. .tgs & .gif extensions (no longer saved as .bin!)
+          const tgsSha = crypto.createHash("sha256").update(tgsPayload).digest("hex");
           const tgsFull = await w.rpc("telegram.downloadMedia", { attachmentId: tgsAtt.id });
           expect(tgsFull.err).toBeUndefined();
-          expect(tgsFull.ok.localPath).toBe(path.join(dir, "attachments-spool", `tg_att_${tgsAtt.id}.tgs`));
+          expect(tgsFull.ok.localPath).toBe(path.join(dir, "attachments-spool", `${tgsSha}.tgs`));
 
           // 6. Attachment with genuinely NO thumbnail: variant:"thumb" MUST return domain error and MUST NOT download the full file!
           const gifCallsBefore = getFileCalls.filter((c) => c.id === 1004n).length;
@@ -394,9 +397,10 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
           expect(getFileCalls.filter((c) => c.id === 1004n).length).toBe(gifCallsBefore);
 
           // Now download full GIF -> .gif
+          const gifSha = crypto.createHash("sha256").update(gifPayload).digest("hex");
           const gifFull = await w.rpc("telegram.downloadMedia", { attachmentId: gifAtt.id });
           expect(gifFull.err).toBeUndefined();
-          expect(gifFull.ok.localPath).toBe(path.join(dir, "attachments-spool", `tg_att_${gifAtt.id}.gif`));
+          expect(gifFull.ok.localPath).toBe(path.join(dir, "attachments-spool", `${gifSha}.gif`));
 
           // 7. Invalid variant rejected with ERR_INVALID
           const badVar = await w.rpc("telegram.downloadMedia", { attachmentId: gifAtt.id, variant: "preview" });
@@ -743,6 +747,7 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
           const att = db.query("SELECT id FROM message_attachments ORDER BY id ASC LIMIT 1").get() as any;
           const attId: number = att.id;
           const spoolDir = path.join(dir, "attachments-spool");
+          const thumbsDir = path.join(dir, "thumbs");
 
           // B2: attachmentId >= 2^48 (e.g. (1<<48)+attId = 281474976710657) MUST be rejected with -100, never coerced to variant="thumb"
           const b2a = await w.rpc("telegram.downloadMedia", { attachmentId: 281474976710656 + attId });
@@ -750,30 +755,31 @@ describe("RS #541: Telegram media 512 KiB, cross-DC auth/refresh, thumbs, .webm/
           const b2b = await w.rpc("telegram.downloadMedia", { attachmentId: 281474976710656 });
           expect(b2b.err?.code).toBe(-100);
 
-          // B1a: pre-planted symlink at tg_thumb_<id>.tmp -> outside victim file MUST be rejected and victim untouched
+          // B1a: pre-planted symlink at thumbs/.tg_thumb_<id>.tmp -> outside victim file MUST be rejected and victim untouched
           const victimTmp = path.join(outsideDir, "victim-tmp.txt");
           fs.writeFileSync(victimTmp, "DO_NOT_OVERWRITE_TMP");
-          const tmpLink = path.join(spoolDir, `tg_thumb_${attId}.tmp`);
+          const tmpLink = path.join(thumbsDir, `.tg_thumb_${attId}.tmp`);
           fs.symlinkSync(victimTmp, tmpLink);
           const rSymTmp = await w.rpc("telegram.downloadMedia", { attachmentId: attId, variant: "thumb" });
           expect(rSymTmp.err).toBeDefined();
           expect(fs.readFileSync(victimTmp, "utf8")).toBe("DO_NOT_OVERWRITE_TMP");
           fs.unlinkSync(tmpLink);
 
-          // B1b: pre-planted symlink at tg_thumb_<id>.jpg (cache hit path) MUST be rejected and victim untouched
+          // B1b: pre-planted symlink at thumbs/tg_thumb_<id>.jpg (cache hit path) MUST be rejected and victim untouched
           const victimCache = path.join(outsideDir, "victim-cache.txt");
           fs.writeFileSync(victimCache, "DO_NOT_LEAK_OUTSIDE");
-          const jpgLink = path.join(spoolDir, `tg_thumb_${attId}.jpg`);
+          const jpgLink = path.join(thumbsDir, `tg_thumb_${attId}.jpg`);
           fs.symlinkSync(victimCache, jpgLink);
           const rSymCache = await w.rpc("telegram.downloadMedia", { attachmentId: attId, variant: "thumb" });
           expect(rSymCache.err).toBeDefined();
           expect(fs.readFileSync(victimCache, "utf8")).toBe("DO_NOT_LEAK_OUTSIDE");
           fs.unlinkSync(jpgLink);
 
-          // B1c: stale REGULAR .tmp file (non-symlink) recovers cleanly and downloads thumb with mode 0600
+          // B1c: stale REGULAR .tmp file (non-symlink) recovers cleanly and downloads thumb into thumbs/ with mode 0600
           fs.writeFileSync(tmpLink, "stale-regular-tmp");
           const rStaleOk = await w.rpc("telegram.downloadMedia", { attachmentId: attId, variant: "thumb" });
           expect(rStaleOk.err, JSON.stringify(rStaleOk)).toBeUndefined();
+          expect(rStaleOk.ok.localPath).toBe(path.join(thumbsDir, `tg_thumb_${attId}.jpg`));
           expect(fs.readFileSync(rStaleOk.ok.localPath).equals(thumbPayload)).toBe(true);
           expect(fs.statSync(rStaleOk.ok.localPath).mode & 0o777).toBe(0o600);
 

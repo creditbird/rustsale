@@ -735,10 +735,12 @@ describe("rsale-media-worker pure-Rul E2E", () => {
     expect(row?.conversation_id).toBe(10);
     expect(row?.status).toBe("staged");
     expect(existsSync(row!.local_path)).toBe(true);
-    // The original download stays in attachments-spool and DB keeps pointing at it
+    // The original download stays in attachments-spool and DB stores a relative attachments-spool/<sha256>.<ext> path (#562)
     const orig = db.query("SELECT local_path FROM message_attachments WHERE id = 520").get() as { local_path: string };
-    expect(orig.local_path.startsWith(join(dataDir, "attachments-spool"))).toBe(true);
-    expect(statSync(orig.local_path).size).toBe(12);
+    expect(orig.local_path.startsWith("attachments-spool/")).toBe(true);
+    expect(/^attachments-spool\/[0-9a-f]{64}\.png$/.test(orig.local_path)).toBe(true);
+    const origAbs = join(dataDir, orig.local_path);
+    expect(statSync(origAbs).size).toBe(12);
     // The temporary hardlink is consumed by staging: nothing named fwd-* is left in the staging spool
     expect(Bun.spawnSync(["bash", "-c", `ls "${join(dataDir, "attachment-spool")}" | grep -c '^fwd-' || true`]).stdout.toString().trim()).toBe("0");
 
@@ -746,8 +748,8 @@ describe("rsale-media-worker pure-Rul E2E", () => {
     const again = await worker.call("conversationNetwork.stageFromAttachment", { conversationId: 20, attachmentId: 520 });
     expect(again.err).toBeUndefined();
     expect((again.ok as unknown[]).length).toBe(1);
-    expect(statSync(orig.local_path).size).toBe(12);
-    expect(readFileSync(orig.local_path)[0]).toBe(0x89);
+    expect(statSync(origAbs).size).toBe(12);
+    expect(readFileSync(origAbs)[0]).toBe(0x89);
 
     // Over 8 MiB: -304, nothing staged
     const stagedBefore = (db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n;

@@ -33,7 +33,7 @@ import { mapEngineError } from "./engineBridge";
 import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
 import { callEngine } from "./engineOps";
 import { callTelegramMediaWorker, TELEGRAM_STREAM_CALL_TIMEOUT_MS } from "./telegramOps";
-import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
+import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, resolveSpoolPath, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
 export const INCOMING_DIRNAME = "attachment-spool";
@@ -1136,7 +1136,7 @@ export async function attachmentMediaDataUrl(
   const root = spoolDir(dataDir);
   if (typeof knownLocalPath === "string" && knownLocalPath.trim() !== "") {
     try {
-      return await readImageUnder(knownLocalPath.trim(), root, MAX_DATA_URL_BYTES, deps, true, knownMimeType);
+      return await readImageUnder(resolveSpoolPath(knownLocalPath.trim(), dataDir), root, MAX_DATA_URL_BYTES, deps, true, knownMimeType);
     } catch (e) {
       if (e instanceof GapError && e.code === DATA_FOLDER_DENIED) throw e;
     }
@@ -1152,7 +1152,7 @@ export async function attachmentMediaDataUrl(
     typeof record?.mimeType === "string" && record.mimeType.trim() !== ""
       ? record.mimeType
       : knownMimeType;
-  return readImageUnder(localPath, root, MAX_DATA_URL_BYTES, deps, true, effectiveMime);
+  return readImageUnder(resolveSpoolPath(localPath, dataDir), root, MAX_DATA_URL_BYTES, deps, true, effectiveMime);
 }
 
 /** RS #526: what `attachmentVideoFile` answers: a validated `file://` URL of the video in the spool. */
@@ -1187,7 +1187,7 @@ export async function attachmentVideoFile(
   }
   const root = spoolDir(dataDir);
   const inspect = async (candidate: string, mimeType: string | null): Promise<VideoFile> => {
-    const path = await resolveContainedFile(candidate, root, deps.fs);
+    const path = await resolveContainedFile(resolveSpoolPath(candidate, dataDir), root, deps.fs);
     let stat: MediaFsStat;
     try {
       stat = await deps.fs.lstat(path);
@@ -1256,7 +1256,7 @@ export async function streamTelegramVideo(
     mimeType: string | null,
     fileName: string | null,
   ): Promise<TelegramVideoSource> => {
-    const path = await resolveContainedFile(candidate, root, deps.fs);
+    const path = await resolveContainedFile(resolveSpoolPath(candidate, dataDir), root, deps.fs);
     let stat: MediaFsStat;
     try {
       stat = await deps.fs.lstat(path);
@@ -1383,20 +1383,25 @@ export async function telegramAttachmentThumbnail(
   } catch {
     return null;
   }
+  let img: ImageDataUrl | null = null;
   try {
-    const img = await readImageUnder(record.localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true, record.mimeType);
-    if (!img.mimeType.startsWith("image/")) return null;
-    return {
-      dataUrl: img.dataUrl,
-      mimeType: img.mimeType,
-      width: 0,
-      height: 0,
-      bytes: img.sizeBytes,
-      cached: true,
-    };
+    img = await readImageUnder(record.localPath, thumbsDir(dataDir), MAX_DATA_URL_BYTES, deps, true, record.mimeType);
   } catch {
-    return null;
+    try {
+      img = await readImageUnder(resolveSpoolPath(record.localPath, dataDir), spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true, record.mimeType);
+    } catch {
+      return null;
+    }
   }
+  if (!img.mimeType.startsWith("image/")) return null;
+  return {
+    dataUrl: img.dataUrl,
+    mimeType: img.mimeType,
+    width: 0,
+    height: 0,
+    bytes: img.sizeBytes,
+    cached: true,
+  };
 }
 
 /**
@@ -1433,7 +1438,7 @@ export async function attachmentThumbnail(
       ? Math.min(THUMB_MAX_EDGE, Math.max(16, Math.floor(opts.maxEdge)))
       : THUMB_MAX_EDGE;
   const args: Record<string, unknown> = { attachmentId, maxEdge: edge };
-  if (typeof opts.localPath === "string" && opts.localPath.trim() !== "") args.localPath = opts.localPath.trim();
+  if (typeof opts.localPath === "string" && opts.localPath.trim() !== "") args.localPath = resolveSpoolPath(opts.localPath.trim(), dataDir);
   if (typeof opts.url === "string" && opts.url.trim() !== "") args.url = opts.url.trim();
   let raw: unknown;
   try {
@@ -1509,7 +1514,7 @@ export async function readStagedImageDataUrl(idOrPath: string, dataDir: string, 
     localPath = info.localPath;
     if (typeof info.mimeType === "string" && info.mimeType.trim() !== "") knownMimeType = info.mimeType;
   }
-  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true, knownMimeType);
+  return readImageUnder(resolveSpoolPath(localPath, dataDir), spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true, knownMimeType);
 }
 
 /**

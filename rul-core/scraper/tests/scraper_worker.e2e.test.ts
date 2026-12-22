@@ -1620,9 +1620,8 @@ for await (const line of rl) {
         );
         expect(await w.close()).toBe(0);
 
-        // Verify Chromium created real profile files (NOT empty!)
-        expect(existsSync(profileDir)).toBe(true);
-        expect(readdirSync(profileDir).length).toBeGreaterThan(0);
+        // RS #562: completed job profile_dir is auto-deleted immediately after child shutdown
+        expect(existsSync(profileDir)).toBe(false);
 
         // Verify DB job, results, and auto-imported lead
         const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
@@ -1691,8 +1690,8 @@ for await (const line of rl) {
         );
         expect(await w.close()).toBe(0);
 
-        expect(existsSync(profileDir)).toBe(true);
-        expect(readdirSync(profileDir).length).toBeGreaterThan(0);
+        // RS #562: completed grid job profile_dir is auto-deleted immediately
+        expect(existsSync(profileDir)).toBe(false);
 
         const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, total_units, processed_units, failed_units, businesses_discovered, leads_created FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
