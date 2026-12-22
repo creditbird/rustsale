@@ -37,6 +37,7 @@ for m in \
   daemon_media.rul \
   daemon_auth.rul \
   daemon_children.rul \
+  daemon_pool.rul \
   daemon_desktop.rul \
   daemon_ops.rul \
   daemon_main.rul
@@ -53,6 +54,7 @@ done
   "$root/rul-core/daemon/daemon_media.rul" \
   "$root/rul-core/daemon/daemon_auth.rul" \
   "$root/rul-core/daemon/daemon_children.rul" \
+  "$root/rul-core/daemon/daemon_pool.rul" \
   "$root/rul-core/daemon/daemon_desktop.rul" \
   "$root/rul-core/daemon/daemon_ops.rul" \
   "$root/rul-core/daemon/daemon_main.rul" \

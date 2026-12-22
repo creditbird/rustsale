@@ -33,6 +33,8 @@ import region csched.work 28
 export region dops.req 29
 export region dops.resp 30
 export region dops.meta 31
+import region dpool.meta 32
+import region dpool.buf 33
 import func json::init 0
 import func json::parse 1
 import func json::node_kind 2
@@ -49,14 +51,16 @@ import func dmed::read_attachment_file 12
 import func dauth::check_rate_limit 13
 import func dauth::write_audit 14
 import func dch::worker_call 15
-import func dch::engine_call 16
-import func dch::drain_engine_events 17
+import func dpool::smart_call 16
+import func dpool::drain_all_events 17
 import func dch::resolve_conv_account 18
-import func dch::health_probe 19
+import func dpool::health_probe 19
 import func csched::init 54
 import func csched::claim 55
 import func csched::complete 56
 import func dch::emit_conv_invalidated 59
+import func dpool::accounts_op_scope 62
+import func dpool::handle_accounts_rpc 63
 export func dops::init 40
 export func dops::handle_v1_rpc 41
 export func dops::check_origin 42
@@ -157,6 +161,11 @@ proof 92 rule=func_sig target=58 lo=1 hi=i64 witness=i64
 proof 93 rule=func_sig target=59 lo=1 hi=i64 witness=i64
 proof 94 rule=func_sig target=60 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 95 rule=func_sig target=61 lo=3 hi=i64,i64,i64 witness=i64
+proof 96 rule=region_decl target=32 lo=0 hi=1024 witness=i64:plain
+proof 97 rule=region_decl target=33 lo=0 hi=6553600 witness=u8:plain
+proof 98 rule=func_sig target=62 lo=1 hi=i64 witness=i64
+proof 99 rule=func_sig target=63 lo=2 hi=i64,i64 witness=i64
+proof 100 rule=func_sig target=64 lo=3 hi=i64,i64,i64 witness=i64
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slots=0..=2 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -173,10 +182,10 @@ func_region_effect func=12 slots=9..=12 pre=owned post=owned
 func_region_effect func=13 slots=14,15 pre=owned post=owned
 func_region_effect func=14 slots=13,14 pre=owned post=owned
 func_region_effect func=15 slots=16..=19 pre=owned post=owned
-func_region_effect func=16 slots=16..=21 pre=owned post=owned
-func_region_effect func=17 slots=16,17,19..=21 pre=owned post=owned
+func_region_effect func=16 slots=0..=3,16..=21,32,33 pre=owned post=owned
+func_region_effect func=17 slots=0..=3,16..=21,32,33 pre=owned post=owned
 func_region_effect func=18 slots=16,17 pre=owned post=owned
-func_region_effect func=19 slots=16..=21 pre=owned post=owned
+func_region_effect func=19 slots=0..=3,16..=21,32,33 pre=owned post=owned
 func_region_effect func=20 slots=0,1,3 pre=owned post=owned
 func_region_effect func=21 slots=0,1,3 pre=owned post=owned
 func_region_effect func=22 slot=3 pre=owned post=owned
@@ -190,35 +199,38 @@ func_region_effect func=29 slots=30,31 pre=owned post=owned
 func_region_effect func=30 slots=30,31 pre=owned post=owned
 func_region_effect func=31 slot=3 pre=owned post=owned
 func_region_effect func=32 slot=3 pre=owned post=owned
-func_region_effect func=33 slots=0..=3,16..=21,30,31 pre=owned post=owned
-func_region_effect func=34 slots=0..=3,16..=21,30,31 pre=owned post=owned
+func_region_effect func=33 slots=0..=3,16..=21,30..=33 pre=owned post=owned
+func_region_effect func=34 slots=0..=3,16..=21,30..=33 pre=owned post=owned
 func_region_effect func=35 slots=0..=3,16..=19,30,31 pre=owned post=owned
-func_region_effect func=36 slots=0..=3,9..=21,30,31 pre=owned post=owned
-func_region_effect func=37 slots=0..=3,9..=12,16..=21,30,31 pre=owned post=owned
+func_region_effect func=36 slots=0..=3,9..=21,30..=33 pre=owned post=owned
+func_region_effect func=37 slots=0..=3,9..=12,16..=21,30..=33 pre=owned post=owned
 func_region_effect func=38 slots=0..=3,11,13,14,16..=19,30,31 pre=owned post=owned
 func_region_effect func=39 slots=0..=3,13,14,16..=19,30,31 pre=owned post=owned
 func_region_effect func=40 slots=0..=3,22..=31 pre=owned post=owned
-func_region_effect func=41 slots=0..=3,9..=31 pre=owned post=owned
+func_region_effect func=41 slots=0..=3,9..=33 pre=owned post=owned
 func_region_effect func=42 slot=29 pre=owned post=owned
 func_region_effect func=43 slots=29..=31 pre=owned post=owned
 func_region_effect func=44 slots=19,29..=31 pre=owned post=owned
-func_region_effect func=45 slots=0..=3,9..=31 pre=owned post=owned
+func_region_effect func=45 slots=0..=3,9..=33 pre=owned post=owned
 func_region_effect func=46 slot=18 pre=owned post=owned
 func_region_effect func=47 slot=18 pre=owned post=owned
-func_region_effect func=48 slots=0,1,3,16..=21 pre=owned post=owned
+func_region_effect func=48 slots=0..=3,16..=21,32,33 pre=owned post=owned
 func_region_effect func=49 slots=0..=3,11,16..=19 pre=owned post=owned
-func_region_effect func=50 slots=0..=3,13,14,16..=21,30,31 pre=owned post=owned
-func_region_effect func=51 slots=0..=3,13..=21,30,31 pre=owned post=owned
+func_region_effect func=50 slots=0..=3,13,14,16..=21,30..=33 pre=owned post=owned
+func_region_effect func=51 slots=0..=3,13..=21,30..=33 pre=owned post=owned
 func_region_effect func=52 slot=29 pre=owned post=owned
 func_region_effect func=53 slots=0,29 pre=owned post=owned
 func_region_effect func=54 slots=22..=28 pre=owned post=owned
 func_region_effect func=55 slots=22..=28 pre=owned post=owned
 func_region_effect func=56 slots=22..=24,28 pre=owned post=owned
 func_region_effect func=57 slot=19 pre=owned post=owned
-func_region_effect func=58 slots=0..=3,16..=28,30,31 pre=owned post=owned
+func_region_effect func=58 slots=0..=3,16..=28,30..=33 pre=owned post=owned
 func_region_effect func=59 slots=16,19 pre=owned post=owned
 func_region_effect func=60 slots=0,1,3,18 pre=owned post=owned
 func_region_effect func=61 slots=0..=3,18,30 pre=owned post=owned
+func_region_effect func=62 slots=0..=3,16..=21,32,33 pre=owned post=owned
+func_region_effect func=63 slots=0..=3,16..=21,32,33 pre=owned post=owned
+func_region_effect func=64 slots=0..=3,13,14,16..=21,30..=33 pre=owned post=owned
 # func 20: find_key(i64, i64, i64) -> i64
 Func 20
 %3 = 0
@@ -799,6 +811,10 @@ If $2
 End
 $3 = CmpEq $0 4
 If $3
+%1 = Call 23(%1, 895, 4)
+End
+$3b = CmpEq $0 5
+If $3b
 %1 = Call 23(%1, 895, 4)
 End
 $4 = CmpEq $0 8
@@ -4908,6 +4924,11 @@ RegionStore u8x1 13 $72 $76
 Br 0
 End
 End
+$acc_st = Call 64($61, $31, $1)
+$acc_hit = CmpGt $acc_st 0
+If $acc_hit
+Return $acc_st
+End
 $77 = CmpEq $58 1
 If $77
 %13 = 0
@@ -8382,4 +8403,142 @@ RegionStore u8x1 18 %3 $rb_end
 %3 = Add %3 1
 $res_len = Sub %3 256
 End $res_len
+# func 64: handle_accounts_http(op_len, args_node, client_scopes) -> 0 (not accounts.*) | HTTP status
+Func 64
+%3 = 0
+Block
+Loop
+$i0 = LocalGet 3
+$c0 = CmpLt $i0 %0
+$nc0 = MaskNot $c0
+BrIf $nc0 1
+$b0 = RegionLoad u8x1 3 $i0
+RegionStore u8x1 18 $i0 $b0
+%3 = Add $i0 1
+Br 0
+End
+End
+$req_sc = Call 62(%0)
+$is_acc = CmpGt $req_sc 0
+$not_acc = MaskNot $is_acc
+If $not_acc
+Return 0
+End
+$has_sc = BitAnd %2 $req_sc
+$no_sc = CmpEq $has_sc 0
+If $no_sc
+Call 14($req_sc, %0, 2, 0)
+$f_rc = Call 29($req_sc)
+Return $f_rc
+End
+%4 = 0
+$has_a = CmpLt %1 0
+$nhas_a = MaskNot $has_a
+If $nhas_a
+$ak = Call 2(%1)
+$is_obj = CmpEq $ak 7
+If $is_obj
+$ao = Call 3(%1)
+$al = Call 4(%1)
+$al_ok = CmpGt $al 260000
+$al_n = MaskNot $al_ok
+If $al_n
+%5 = 0
+Block
+Loop
+$j0 = LocalGet 5
+$c1 = CmpLt $j0 $al
+$nc1 = MaskNot $c1
+BrIf $nc1 1
+$s1 = Add $ao $j0
+$d1 = Add 256 $j0
+$b1 = RegionLoad u8x1 0 $s1
+RegionStore u8x1 18 $d1 $b1
+%5 = Add $j0 1
+Br 0
+End
+End
+%4 = $al
+End
+End
+End
+$hst = Call 63(%0, %4)
+$rlen = RegionLoad 32 700
+$is_ok = CmpEq $hst 200
+If $is_ok
+$p0 = Call 23(0, 1185, 20)
+$need = Add $p0 $rlen
+$need2 = Add $need 8
+$rlen_cur = RegionLen 30
+$too_sm = CmpLt $rlen_cur $need2
+If $too_sm
+$diff = Sub $need2 $rlen_cur
+%6 = $diff
+$sm2 = CmpLt $diff 65536
+If $sm2
+%6 = 65536
+End
+RegionGrow 30 %6
+End
+%7 = 0
+Block
+Loop
+$k0 = LocalGet 7
+$c2 = CmpLt $k0 $rlen
+$nc2 = MaskNot $c2
+BrIf $nc2 1
+$ps = Add 5817600 $k0
+$pd = Add $p0 $k0
+$b2 = RegionLoad u8x1 33 $ps
+RegionStore u8x1 30 $pd $b2
+%7 = Add $k0 1
+Br 0
+End
+End
+$cb = Cast u8x1 125
+RegionStore u8x1 30 $need $cb
+$tot = Add $need 1
+RegionStore 31 0 $tot
+RegionStore 31 1 200
+$is_wr = CmpEq $req_sc 8
+If $is_wr
+Call 14(8, %0, 0, 0)
+End
+Return 200
+End
+$ep = Call 23(0, 2130, 67)
+%8 = $ep
+%9 = 0
+Block
+Loop
+$m0 = LocalGet 9
+$c3 = CmpLt $m0 $rlen
+$nc3 = MaskNot $c3
+BrIf $nc3 1
+$ms = Add 5817600 $m0
+$mb = RegionLoad u8x1 33 $ms
+$mi = Cast $mb
+$is_q = CmpEq $mi 34
+$is_bs = CmpEq $mi 92
+$esc = MaskOr $is_q $is_bs
+If $esc
+$bsb = Cast u8x1 92
+RegionStore u8x1 30 %8 $bsb
+%8 = Add %8 1
+End
+RegionStore u8x1 30 %8 $mb
+%8 = Add %8 1
+%9 = Add $m0 1
+Br 0
+End
+End
+$eend = Call 23(%8, 1477, 3)
+%10 = $hst
+$is_500 = CmpEq %10 500
+If $is_500
+%10 = 502
+End
+RegionStore 31 0 $eend
+RegionStore 31 1 %10
+End %10
 output $f40

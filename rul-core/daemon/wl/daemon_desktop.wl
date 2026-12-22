@@ -16,6 +16,8 @@ region rx    "dch.rx"       7 u8  10485760 import;
 region ev    "dch.ev"       8 u8  262144   import;
 region evm   "dch.ev_meta"  9 i64 512      import;
 region buf   "ddesk.buf"   10 u8  3670016  export;
+region pm    "dpool.meta"  11 i64 1024     import;
+region pb    "dpool.buf"   12 u8  6553600  import;
 
 import json::parse(1)              @jsrc,jtape,jstk;
 import json::node_kind(1)          @jtape;
@@ -25,19 +27,22 @@ import json::obj_find_key(3)       @jsrc,jtape,jout;
 import json::unescape_str(2)       @jsrc,jtape,jout;
 import dch::stop_child(1)          @meta,paths;
 import dch::ensure_worker(0)       @meta,paths,tx,rx;
-import dch::ensure_engine(0)       @meta,paths;
-import dch::ensure_zalo_worker(0)  @meta,paths;
-import dch::ensure_sidecar(1)      @meta,paths;
-import dch::drain_engine_events(0) @meta,paths,rx,ev,evm;
-import dch::drain_zalo_events(0)   @meta,paths,rx,ev,evm;
 import dch::drain_sidecar_events(1) @meta,paths,rx,ev,evm;
-import dch::engine_call(2)         @meta,paths,tx,rx,ev,evm;
-import dch::wa_call(2)             @meta,paths,tx,rx,ev,evm;
-import dch::zalo_call(2)           @meta,paths,tx,rx,ev,evm;
-import dch::sidecar_call(3)        @meta,paths,tx,rx,ev,evm;
-import dch::has_enabled_zalo(0)    @meta,paths;
-import dch::has_enabled_tg(0)      @meta,paths;
-import dch::has_enabled_wa(0)      @meta,paths;
+import dpool::migrate_db(0)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::boot_pool(0)         @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::start_channel(1)     @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::stop_channel(1)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::channel_state(1)     @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::shutdown_all(0)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::drain_pool_slot(1)   @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::drain_eph_slot(1)    @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::get_pool_fd(1)       @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::get_eph_fd(1)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::tick_supervision(0)  @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::channel_call(3)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::smart_call(2)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::accounts_op_scope(1) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::handle_accounts_rpc(2) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 
 ffi c_open       "libc.so.6" "open"       (nul, i, i)          -> i32;
 ffi c_close      "libc.so.6" "close"      (i)                  -> i32;
@@ -82,9 +87,12 @@ const D_SA       = 3551232;  // sockaddr_un (112 B)
 const D_UCRED    = 3551360;  // ucred (12 B)
 const D_SOCKLEN  = 3551376;  // socklen_t (4 B)
 const D_STATX    = 3551488;  // struct statx (256 B)
-const D_POLL     = 3551744;  // pollfd[16] (128 B)
 const D_EMPTY    = 3551872;  // "" NUL (8 B)
+const D_POLL     = 3555328;  // pollfd[64] (512 B)
+const D_PMAP_P   = 3555840;  // 32 bytes: poll idx for pool slots 0..31 (255 = unused)
+const D_PMAP_E   = 3555872;  // 8 bytes: poll idx for ephemeral slots 0..7 (255 = unused)
 const D_PROXY_B  = 3244032;  // 64 KiB proxy relay buffer (inside D_SYNC)
+const PB_RESP_OFF = 5817600; // matches dpool::PB_RESP
 
 // Linux constants
 const O_RDONLY_NF     = 655360;  // O_RDONLY | O_NOFOLLOW | O_CLOEXEC (0xA0000)
@@ -133,6 +141,7 @@ data T_DAEMON      str "daemon";
 
 data OP_PING       str "ping";
 data OP_DAEMON_PFX str "daemon.";
+data OP_ACC_PFX    str "accounts.";
 data OP_D_INFO     str "daemon.info";
 data OP_D_STATUS   str "daemon.channelStatus";
 data OP_D_START    str "daemon.startChannel";
@@ -374,9 +383,6 @@ func emit_to_desktop_tx(len) {
 
 // Returns: 0 = stopped, 1 = running, 2 = dead
 func probe_channel_state(slot) {
-  let pid_idx = 0;
-  let ustop_idx = 0;
-  let was_idx = 0;
   if (slot == 0) {
     let pid0 = meta[0];
     if (pid0 > 0) {
@@ -386,18 +392,9 @@ func probe_channel_state(slot) {
     }
     return 0;
   }
-  if (slot == 1) { pid_idx = 8; ustop_idx = 112; was_idx = 121; }
-  else if (slot == 2) { pid_idx = 48; ustop_idx = 113; was_idx = 122; }
-  else { pid_idx = 96; ustop_idx = 114; was_idx = 123; }
-
-  let pid = meta[pid_idx];
-  if (pid > 0) {
-    let wr = c_waitpid(pid, 0, 1);
-    if (wr == 0) { return 1; }
-    dch::stop_child(slot);
-  }
-  if (meta[ustop_idx] == 0 && meta[was_idx] == 1) { return 2; }
-  return 0;
+  if (slot == 1) { return dpool::channel_state(1); }
+  if (slot == 2) { return dpool::channel_state(2); }
+  return dpool::channel_state(3);
 }
 
 func put_state_str(p, st) {
@@ -792,40 +789,20 @@ func check_bin_xok(poff, plen) {
 }
 
 export func boot_channels() {
-  // Check actual executable availability of wa (8192), zalo (20480), tg (40960)
+  // Check actual executable availability of wa (8192), zalo (20480), media (36864), tg (40960)
   meta[13]  = check_bin_xok(8192,  meta[22]);
   meta[55]  = check_bin_xok(20480, meta[54]);
+  meta[95]  = check_bin_xok(36864, meta[94]);
   meta[103] = check_bin_xok(40960, meta[102]);
 
-  // 1. Always start rsale-rul-worker
+  // 1. Always start rsale-rul-worker first so base rustsale.db schema exists
   dch::ensure_worker();
 
-  // 2. Start WA worker:
-  //    - standalone (meta[104] == 0): eager if binary exists (keeps headless /healthz & CLI compat)
-  //    - desktop (meta[104] == 1): lazy on clean HOME (#392/#394); auto-start only if DB has an enabled WA account
-  if (meta[13] == 1 && meta[112] == 0) {
-    if (meta[104] == 0) {
-      dch::ensure_engine();
-    } else if (dch::has_enabled_wa() == 1) {
-      dch::ensure_engine();
-    }
-  }
+  // 2. Run idempotent multi-account schema migration (channel_accounts + account_daily_counters)
+  dpool::migrate_db();
 
-  // 3. Auto-start TG worker independently whenever binary exists and DB has an enabled TG account
-  if (meta[103] == 1 && meta[114] == 0) {
-    if (dch::has_enabled_tg() == 1) {
-      dch::ensure_sidecar(7);
-    }
-  }
-
-  // 4. Start Zalo worker in --desktop if binary exists, OR standalone if enabled Zalo account exists in DB
-  if (meta[55] == 1 && meta[113] == 0) {
-    if (meta[104] == 1) {
-      dch::ensure_zalo_worker();
-    } else if (dch::has_enabled_zalo() == 1) {
-      dch::ensure_zalo_worker();
-    }
-  }
+  // 3. Boot dynamic account pool (MAX_ACTIVE_ACCOUNTS = 32) with legacy cold-boot compatibility
+  dpool::boot_pool();
 
   if (meta[104] == 1) {
     meta[108] = 0;
@@ -1012,13 +989,12 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
 
   if (is_start == 1) {
     if (ch == 1) {
-      meta[112] = 0;
       meta[13] = check_bin_xok(8192, meta[22]);
       if (meta[13] == 0) {
         emit_channel_state_all();
         return reply_err(reply_fd, id_len, -105, sp(M_WA_MISS.off, M_WA_MISS.len));
       }
-      if (dch::ensure_engine() != 1) {
+      if (dpool::start_channel(1) != 1) {
         emit_channel_state_all();
         return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
       }
@@ -1026,26 +1002,24 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
       return reply_channel_ok(reply_fd, id_len, 1, 1);
     }
     if (ch == 2) {
-      meta[113] = 0;
       meta[55] = check_bin_xok(20480, meta[54]);
       if (meta[55] == 0) {
         emit_channel_state_all();
         return reply_err(reply_fd, id_len, -105, sp(M_ZALO_MISS.off, M_ZALO_MISS.len));
       }
-      if (dch::ensure_zalo_worker() != 1) {
+      if (dpool::start_channel(2) != 1) {
         emit_channel_state_all();
         return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
       }
       emit_channel_state_all();
       return reply_channel_ok(reply_fd, id_len, 2, 1);
     }
-    meta[114] = 0;
     meta[103] = check_bin_xok(40960, meta[102]);
     if (meta[103] == 0) {
       emit_channel_state_all();
       return reply_err(reply_fd, id_len, -105, sp(M_TG_MISS.off, M_TG_MISS.len));
     }
-    if (dch::ensure_sidecar(7) != 1) {
+    if (dpool::start_channel(3) != 1) {
       emit_channel_state_all();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
     }
@@ -1054,25 +1028,41 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
   }
 
   // stopChannel
-  if (ch == 1) {
-    meta[112] = 1;
-    meta[121] = 0;
-    dch::stop_child(1);
-    emit_channel_state_all();
-    return reply_channel_ok(reply_fd, id_len, 1, 0);
-  }
-  if (ch == 2) {
-    meta[113] = 1;
-    meta[122] = 0;
-    dch::stop_child(2);
-    emit_channel_state_all();
-    return reply_channel_ok(reply_fd, id_len, 2, 0);
-  }
-  meta[114] = 1;
-  meta[123] = 0;
-  dch::stop_child(7);
+  dpool::stop_channel(ch);
   emit_channel_state_all();
-  return reply_channel_ok(reply_fd, id_len, 3, 0);
+  return reply_channel_ok(reply_fd, id_len, ch, 0);
+}
+
+func reply_accounts_pb(reply_fd, id_len, http_st) {
+  let rlen = pm[700];
+  let rcode = pm[701];
+  let p = D_TX;
+  p = put_cd(p, J_ID_PFX.off, J_ID_PFX.len);
+  p = put_buf(p, D_IDBUF, id_len);
+  if (http_st == 200) {
+    p = put_cd(p, J_OK_PFX.off, J_OK_PFX.len);
+    let i = 0;
+    while (i < rlen && p + 8 < D_TX + D_RX_CAP) {
+      buf[p] = pb[PB_RESP_OFF + i];
+      p += 1;
+      i += 1;
+    }
+    p = put_cd(p, J_CLOSE_NL.off, J_CLOSE_NL.len);
+  } else {
+    p = put_cd(p, J_ERR_PFX.off, J_ERR_PFX.len);
+    p = put_i64(p, rcode);
+    p = put_cd(p, J_ERR_MSG.off, J_ERR_MSG.len);
+    let i = 0;
+    while (i < rlen && p + 16 < D_TX + D_RX_CAP) {
+      let c = pb[PB_RESP_OFF + i];
+      if (c == 34 || c == 92) { buf[p] = 92; p += 1; }
+      buf[p] = c;
+      p += 1;
+      i += 1;
+    }
+    p = put_cd(p, J_ERR_END.off, J_ERR_END.len);
+  }
+  return send_reply_fd(reply_fd, p - D_TX);
 }
 
 func handle_desktop_line(reply_fd, line_off, line_len) {
@@ -1139,6 +1129,27 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
 
   let argsn = find_key(0, K_ARGS.off, K_ARGS.len);
 
+  // Copy raw args object into tx[256..]
+  let args_len = 0;
+  if (argsn >= 0 && json::node_kind(argsn) == 7) {
+    let ao = json::node_off(argsn);
+    let al = json::node_len(argsn);
+    if (al > 260000) {
+      return reply_err(reply_fd, id_len, -100, sp(M_BAD_REQ.off, M_BAD_REQ.len));
+    }
+    i = 0;
+    while (i < al) { tx[256 + i] = jsrc[ao + i]; i += 1; }
+    args_len = al;
+  }
+
+  // Fast-path accounts.* management RPCs (target == daemon or omitted)
+  if (tx_starts_cd(op_len, OP_ACC_PFX.off, OP_ACC_PFX.len) == 1) {
+    let hrc = dpool::handle_accounts_rpc(op_len, args_len);
+    let wrc = reply_accounts_pb(reply_fd, id_len, hrc);
+    check_channel_state_changes();
+    return wrc;
+  }
+
   // Fast-path in-process daemon / supervisor ping ops
   let is_ping = tx_eq_cd(op_len, OP_PING.off, OP_PING.len);
   let is_d_pfx = tx_starts_cd(op_len, OP_DAEMON_PFX.off, OP_DAEMON_PFX.len);
@@ -1158,24 +1169,11 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     return reply_err(reply_fd, id_len, -104, sp(M_BAD_OP.off, M_BAD_OP.len));
   }
 
-  // Copy raw args object into tx[256..]
-  let args_len = 0;
-  if (argsn >= 0 && json::node_kind(argsn) == 7) {
-    let ao = json::node_off(argsn);
-    let al = json::node_len(argsn);
-    if (al > 260000) {
-      return reply_err(reply_fd, id_len, -100, sp(M_BAD_REQ.off, M_BAD_REQ.len));
-    }
-    i = 0;
-    while (i < al) { tx[256 + i] = jsrc[ao + i]; i += 1; }
-    args_len = al;
-  }
-
-  // Dispatch to channel worker
+  // Dispatch to channel worker pool
   if (tgt == 1) {
     if (meta[13] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_WA_MISS.off, M_WA_MISS.len)); }
     if (meta[112] == 1) { return reply_err(reply_fd, id_len, -105, sp(M_WA_STOP.off, M_WA_STOP.len)); }
-    let rlen = dch::wa_call(op_len, args_len);
+    let rlen = dpool::channel_call(1, op_len, args_len);
     if (rlen <= 0) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1187,7 +1185,7 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
   if (tgt == 2) {
     if (meta[55] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_ZALO_MISS.off, M_ZALO_MISS.len)); }
     if (meta[113] == 1) { return reply_err(reply_fd, id_len, -105, sp(M_ZALO_STOP.off, M_ZALO_STOP.len)); }
-    let rlen = dch::zalo_call(op_len, args_len);
+    let rlen = dpool::channel_call(2, op_len, args_len);
     if (rlen <= 0) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1199,7 +1197,7 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
   if (tgt == 3) {
     if (meta[103] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_TG_MISS.off, M_TG_MISS.len)); }
     if (meta[114] == 1) { return reply_err(reply_fd, id_len, -105, sp(M_TG_STOP.off, M_TG_STOP.len)); }
-    let rlen = dch::sidecar_call(7, op_len, args_len);
+    let rlen = dpool::channel_call(3, op_len, args_len);
     if (rlen <= 0) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1209,8 +1207,8 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     return wrc;
   }
 
-  // tgt == 0 (no target): route via dch::engine_call
-  let rlen = dch::engine_call(op_len, args_len);
+  // tgt == 0 (no target): route via Smart RPC Router
+  let rlen = dpool::smart_call(op_len, args_len);
   if (rlen <= 0) {
     check_channel_state_changes();
     return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1282,7 +1280,8 @@ func pump_ndjson(in_fd, reply_fd, is_unix) {
 // ---------------- Clean Shutdown (--desktop primary stdin EOF) ----------------
 
 func shutdown_primary(http_fd) {
-  // Stop every child worker cleanly (SIGTERM + waitpid + SIGKILL fallback -> 0 zombies)
+  // Stop every pool worker + ephemeral login + sidecar + worker cleanly (0 zombies)
+  dpool::shutdown_all();
   dch::stop_child(7);
   dch::stop_child(6);
   dch::stop_child(5);
@@ -1367,14 +1366,15 @@ export func poll_and_step(http_fd, wait_ms) {
     if (meta[104] == 0) { meta[108] = -1; meta[109] = -1; }
   }
 
+  // Reap exited pool/ephemeral slots & trigger due backoff recoveries
+  let any_rec = dpool::tick_supervision();
+  if (any_rec == 1 && wait_ms > 50) { wait_ms = 50; }
+
   let nfds = 0;
   let idx_http = -1;
   let idx_ulsn = -1;
   let idx_st   = -1;
   let idx_ucli = -1;
-  let idx_wa   = -1;
-  let idx_zalo = -1;
-  let idx_tg   = -1;
   let idx_s3   = -1;
   let idx_s4   = -1;
   let idx_s5   = -1;
@@ -1384,34 +1384,67 @@ export func poll_and_step(http_fd, wait_ms) {
   if (meta[107] >= 0) { idx_ulsn = nfds; nfds = add_poll(nfds, meta[107]); }
   if (meta[104] == 1) { idx_st   = nfds; nfds = add_poll(nfds, 0); }
   if (meta[124] >= 0) { idx_ucli = nfds; nfds = add_poll(nfds, meta[124]); }
-  if (meta[10] >= 0)  { idx_wa   = nfds; nfds = add_poll(nfds, meta[10]); }
-  if (meta[50] >= 0)  { idx_zalo = nfds; nfds = add_poll(nfds, meta[50]); }
-  if (meta[98] >= 0)  { idx_tg   = nfds; nfds = add_poll(nfds, meta[98]); }
   if (meta[66] >= 0)  { idx_s3   = nfds; nfds = add_poll(nfds, meta[66]); }
   if (meta[74] >= 0)  { idx_s4   = nfds; nfds = add_poll(nfds, meta[74]); }
   if (meta[82] >= 0)  { idx_s5   = nfds; nfds = add_poll(nfds, meta[82]); }
   if (meta[90] >= 0)  { idx_s6   = nfds; nfds = add_poll(nfds, meta[90]); }
 
+  // Add all active pool slot stdouts (up to 32)
+  let s = 0;
+  while (s < 32) {
+    let pfd = dpool::get_pool_fd(s);
+    if (pfd >= 0 && nfds < 60) {
+      buf[D_PMAP_P + s] = nfds;
+      nfds = add_poll(nfds, pfd);
+    } else {
+      buf[D_PMAP_P + s] = 255;
+    }
+    s += 1;
+  }
+
+  // Add all active ephemeral login slot stdouts (up to 8)
+  let e = 0;
+  while (e < 8) {
+    let efd = dpool::get_eph_fd(e);
+    if (efd >= 0 && nfds < 60) {
+      buf[D_PMAP_E + e] = nfds;
+      nfds = add_poll(nfds, efd);
+    } else {
+      buf[D_PMAP_E + e] = 255;
+    }
+    e += 1;
+  }
+
   if (nfds == 0) {
     sleep_ms(wait_ms > 0 ? wait_ms : 100);
+    dpool::tick_supervision();
+    check_channel_state_changes();
     return 0;
   }
 
   let rc = c_poll(@buf(D_POLL, nfds * 8), nfds, wait_ms);
   if (rc <= 0) {
+    dpool::tick_supervision();
     check_channel_state_changes();
     return 0;
   }
 
-  // 1. Drain live worker events immediately (<1ms)
-  if (idx_wa >= 0 && (ld16le(D_POLL + idx_wa * 8 + 6) & 25) != 0) {
-    dch::drain_engine_events();
+  // 1. Drain live pool & ephemeral worker events immediately (<1ms)
+  s = 0;
+  while (s < 32) {
+    let pi = buf[D_PMAP_P + s];
+    if (pi != 255 && (ld16le(D_POLL + pi * 8 + 6) & 25) != 0) {
+      dpool::drain_pool_slot(s);
+    }
+    s += 1;
   }
-  if (idx_zalo >= 0 && (ld16le(D_POLL + idx_zalo * 8 + 6) & 25) != 0) {
-    dch::drain_zalo_events();
-  }
-  if (idx_tg >= 0 && (ld16le(D_POLL + idx_tg * 8 + 6) & 25) != 0) {
-    dch::drain_sidecar_events(7);
+  e = 0;
+  while (e < 8) {
+    let ei = buf[D_PMAP_E + e];
+    if (ei != 255 && (ld16le(D_POLL + ei * 8 + 6) & 25) != 0) {
+      dpool::drain_eph_slot(e);
+    }
+    e += 1;
   }
   if (idx_s3 >= 0 && (ld16le(D_POLL + idx_s3 * 8 + 6) & 25) != 0) {
     dch::drain_sidecar_events(3);
@@ -1426,7 +1459,8 @@ export func poll_and_step(http_fd, wait_ms) {
     dch::drain_sidecar_events(6);
   }
 
-  // Detect any unexpected child exit and push daemon-channel-state
+  // Detect any unexpected child exit, schedule backoff recovery, and push daemon-channel-state
+  dpool::tick_supervision();
   check_channel_state_changes();
 
   // 2. Accept Unix proxy client if pending
