@@ -43,3 +43,15 @@ export type {
   BackupStageFinishResult,
   ZaloGroupHistorySyncResult,
 } from "./engineBridge";
+export type {
+  StorageCategoryKey,
+  StorageCategoryStats,
+  StorageClearCacheArgs,
+  StorageClearCacheResult,
+  StorageClearScope,
+  StorageLimitPreset,
+  StorageMediaStats,
+  StorageSetLimitArgs,
+  StorageSetLimitResult,
+  StorageSummary,
+} from "./storageOps";

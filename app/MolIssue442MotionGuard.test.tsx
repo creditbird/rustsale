@@ -68,6 +68,7 @@ import srcCompLeadDetail from "./components/LeadDetail.tsx?url";
 import srcCompLeadImportDialog from "./components/LeadImportDialog.tsx?url";
 import srcCompLicenseModal from "./components/LicenseModal.tsx?url";
 import srcCompUpdateModal from "./components/UpdateModal.tsx?url";
+import srcSettingsStorageCard from "./components/settings/StorageManagementCard.tsx?url";
 import srcConvChannelBadge from "./components/conversation/ChannelBadge.tsx?url";
 import srcConvChatWallpaper from "./components/conversation/ChatWallpaper.tsx?url";
 import srcConvComposerBox from "./components/conversation/ComposerBox.tsx?url";
@@ -148,6 +149,7 @@ const SCANNED_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["components/LeadImportDialog.tsx", srcCompLeadImportDialog],
   ["components/LicenseModal.tsx", srcCompLicenseModal],
   ["components/UpdateModal.tsx", srcCompUpdateModal],
+  ["components/settings/StorageManagementCard.tsx", srcSettingsStorageCard],
   ["components/conversation/ChannelBadge.tsx", srcConvChannelBadge],
   ["components/conversation/ChatWallpaper.tsx", srcConvChatWallpaper],
   ["components/conversation/ComposerBox.tsx", srcConvComposerBox],
@@ -556,8 +558,8 @@ test("#442 guard self-test: catches duration>200ms, transitionDuration, createMo
   expect(badListSignal.map((v) => v.rule)).toEqual(["per-row-signal"]);
 });
 
-test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 78 app/ UI/screen/component sources", async () => {
-  expect(SCANNED_SOURCES.length).toBe(78);
+test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 79 app/ UI/screen/component sources", async () => {
+  expect(SCANNED_SOURCES.length).toBe(79);
 
   const violations: MotionViolation[] = [];
   let scannedBytes = 0;

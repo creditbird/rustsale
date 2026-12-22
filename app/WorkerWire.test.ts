@@ -24,6 +24,7 @@ import {
   SCRAPER_JOB_KEYS,
   SCRAPER_KEYS,
   SETTINGS_KEYS,
+  SETTINGS_STORAGE_KEYS,
   TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
@@ -96,6 +97,7 @@ const W2_ALL = [
   ...NETWORK_KEYS,
   ...SCRAPER_CATALOG_KEYS,
   ...SETTINGS_AUTOSTART_KEYS,
+  ...SETTINGS_STORAGE_KEYS,
   ...ENGINE_BRIDGE_KEYS,
 ];
 
@@ -311,6 +313,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...NETWORK_KEYS,
     ...SCRAPER_CATALOG_KEYS,
     ...SETTINGS_AUTOSTART_KEYS,
+    ...SETTINGS_STORAGE_KEYS,
     ...ENGINE_BRIDGE_KEYS,
   ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
@@ -811,4 +814,68 @@ test("the guard would have caught the B1 gap: an old binary that lacks a group s
   });
   const wired = await connectWorker({ start: async () => lacks.core, dataDir: async () => "/tmp/rs-wire-guard" });
   expect(CORE_CALL_SITES.filter((key) => !wired.keys.includes(key))).toEqual([...CONV_TIMELINE_KEYS].sort());
+});
+
+test("RS #564: Settings.storage* routes to daemon target via workerWire and maps -104/-300 errors", async () => {
+  await fresh();
+  const daemonCalls: Array<{ target: string; op: string; args?: Record<string, unknown> }> = [];
+  const { core } = fakeCore();
+  const wired = await connectWorker({
+    start: async () => core,
+    daemonCall: async (target, op, args) => {
+      daemonCalls.push({ target, op, args });
+      if (op === "storage.summary") {
+        return {
+          totalBytes: 1000,
+          reclaimableBytes: 400,
+          mediaCacheLimitBytes: 1073741824,
+          categories: {
+            database: { bytes: 600, fileCount: 2 },
+            media: { bytes: 200, fileCount: 3, redownloadableBytes: 200, redownloadableCount: 3 },
+            thumbs: { bytes: 100, fileCount: 4 },
+            scraperProfiles: { bytes: 50, fileCount: 1 },
+            otherCache: { bytes: 50, fileCount: 2 },
+          },
+          breakdown: {
+            openCacheBytes: 30,
+            openCacheCount: 1,
+            exportsBytes: 0,
+            exportsCount: 0,
+            oldLogsBytes: 20,
+            oldLogsCount: 1,
+            preBackupsBytes: 0,
+            preBackupsCount: 0,
+            inactiveScraperProfilesBytes: 50,
+            inactiveScraperProfilesCount: 1,
+          },
+          dbStats: { dbBytes: 500, walBytes: 100, shmBytes: 0, autoVacuum: 2, fts5Enabled: true },
+        };
+      }
+      if (op === "storage.setLimit" && args?.mediaCacheLimitBytes === -1) {
+        throw new WorkerError(-300, "invalid_request", true);
+      }
+      if (op === "storage.clearCache") {
+        throw new WorkerError(-104, "unsupported op", true);
+      }
+      return { mediaCacheLimitBytes: args?.mediaCacheLimitBytes ?? 0, evictedFiles: 0, freedBytes: 0, summary: {} };
+    },
+  });
+  for (const key of SETTINGS_STORAGE_KEYS) {
+    expect(wired.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  const SettingsProxy = routed("Settings", () => ({}) as never) as unknown as {
+    storageSummary(): Promise<{ totalBytes: number }>;
+    storageSetLimit(a: { mediaCacheLimitBytes: number }): Promise<unknown>;
+    storageClearCache(a: { scopes: string[] }): Promise<unknown>;
+  };
+  const summary = await SettingsProxy.storageSummary();
+  expect(summary.totalBytes).toBe(1000);
+  await expect(SettingsProxy.storageSetLimit({ mediaCacheLimitBytes: -1 })).rejects.toMatchObject({ code: "invalid_request" });
+  await expect(SettingsProxy.storageClearCache({ scopes: ["thumbs"] })).rejects.toMatchObject({ code: "unsupported_op" });
+  expect(daemonCalls.map((c) => `${c.target}:${c.op}`)).toEqual([
+    "daemon:storage.summary",
+    "daemon:storage.setLimit",
+    "daemon:storage.clearCache",
+  ]);
 });

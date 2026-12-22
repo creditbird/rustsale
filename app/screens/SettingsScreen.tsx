@@ -18,6 +18,7 @@ import { chatPattern, setChatPattern, setShowRecalledOriginal, showRecalledOrigi
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
 import { TelegramAccounts } from "../components/settings/TelegramAccounts";
+import { StorageManagementCard } from "../components/settings/StorageManagementCard";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -802,6 +803,8 @@ function GeneralSettings() {
       </View>
 
       <BackupRestoreCard />
+
+      <StorageManagementCard />
 
       <View class={`gap-3 p-4 ${CARD}`}>
         <Text class="text-[15px] font-semibold text-ink">{t("settings.engine.heading")}</Text>

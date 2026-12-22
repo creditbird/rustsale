@@ -12,12 +12,13 @@ import { mount, signal, Text, View } from "nsh";
 import { Shell } from "../Shell";
 import { configureCoreRuntime } from "../stores/core";
 import { emitCoreEvent } from "../stores/coreEvents";
+import { useDesktopDaemonCaller } from "../stores/daemon";
 import { useEngineCaller } from "../stores/engineOps";
 import { connectWorker, disconnectWorker, enableWorker } from "../stores/workerWire";
 import { Button } from "../ui";
 import { WorkerPool } from "../worker/pool";
 import { FakeWorker, fakeSpawn } from "../testkit/fakeWorker";
-import { newSettingsDb, settingsOps } from "../testkit/settingsOps";
+import { newSettingsDb, settingsOps, storageDaemonCaller } from "../testkit/settingsOps";
 
 const db = newSettingsDb();
 const dump = signal("");
@@ -39,6 +40,7 @@ const snapshot = (verified: boolean) => ({
   polling: false,
 });
 let signedIn = true;
+useDesktopDaemonCaller(storageDaemonCaller(db));
 useEngineCaller(async (op) => {
   switch (op) {
     case "license.status":
