@@ -35,6 +35,8 @@ export type TelegramWorkerCall = (
 export const TELEGRAM_WORKER_READY_WAIT_MS = 10_000;
 /** RS #499 / #543: client timeout for `telegram.downloadMedia` / `conversationNetwork.downloadAttachment` via MTProto (up to 100 MiB videos). */
 export const TELEGRAM_MEDIA_CALL_TIMEOUT_MS = 180_000;
+/** RS #553: fast client timeout for `telegram.streamMedia` (opens local loopback HTTP Range endpoint without downloading the whole file). */
+export const TELEGRAM_STREAM_CALL_TIMEOUT_MS = 30_000;
 const READY_STEP_MS = 50;
 
 const VIETNAMESE_TEXT = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/iu;
@@ -82,6 +84,9 @@ export function mapTelegramError(e: unknown): unknown {
   }
   if (e.code === -105) {
     return userCoreError("unavailable", TELEGRAM_WORKER_UNAVAILABLE_VI);
+  }
+  if (e.code === -104) {
+    return new CoreError("unsupported_op", e.message);
   }
   if (e.code === "APP_ERROR") {
     const text = e.message.trim();

@@ -176,6 +176,8 @@ interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: WorkerError) => void;
   timer: unknown;
+  /** Monotonic timestamp (`timers.now() + timeoutMs`) when this RPC times out, or `Infinity` when `timeoutMs === 0`. */
+  deadlineAt: number;
 }
 
 export class DesktopDaemonClient {
@@ -312,6 +314,10 @@ export class DesktopDaemonClient {
 
   nudge(): boolean {
     if (this.st === "running") {
+      if (this.hasActiveLongRpc()) {
+        this.scheduleDeferredPing();
+        return false;
+      }
       if (this.pendingPing === null && this.child !== null && !this.stopping) {
         this.sendPing(this.o.pingTimeoutMs);
         return true;
@@ -421,7 +427,8 @@ export class DesktopDaemonClient {
     }
     const child = this.child;
     return new Promise<unknown>((resolve, reject) => {
-      const entry: Pending = { target, op, resolve, reject, timer: null };
+      const deadlineAt = timeoutMs > 0 ? this.timers.now() + timeoutMs : Number.POSITIVE_INFINITY;
+      const entry: Pending = { target, op, resolve, reject, timer: null, deadlineAt };
       this.pending.set(id, entry);
       try {
         child.write(line + "\n");
@@ -523,6 +530,47 @@ export class DesktopDaemonClient {
     this.sendPing(this.o.startupTimeoutMs);
   }
 
+  /** Longest remaining deadline (ms) across all in-flight RPCs, or `0` when none are pending. */
+  private longestPendingRpcRemainingMs(now: number): number {
+    let maxRemaining = 0;
+    for (const entry of this.pending.values()) {
+      const remaining = entry.deadlineAt - now;
+      if (remaining > maxRemaining) maxRemaining = remaining;
+    }
+    return maxRemaining;
+  }
+
+  /**
+   * RS #553: true when the daemon is already running and has at least one in-flight RPC whose valid
+   * deadline still has more than `pingTimeoutMs` remaining (e.g. a 180 s Telegram media download).
+   * Deferring the watchdog ping prevents falsely killing `rsale-daemon` while a long worker op runs.
+   */
+  private hasActiveLongRpc(): boolean {
+    if (!this.firstPongSeen || this.pending.size === 0) return false;
+    return this.longestPendingRpcRemainingMs(this.timers.now()) > this.o.pingTimeoutMs;
+  }
+
+  private scheduleDeferredPing(): void {
+    if (this.pingTimer !== null) {
+      this.timers.clear(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.stopping || this.st === "stopping" || this.child === null) return;
+    const remaining = this.longestPendingRpcRemainingMs(this.timers.now());
+    const deferBy =
+      !Number.isFinite(remaining) || remaining <= this.o.pingTimeoutMs
+        ? this.o.pingIntervalMs
+        : Math.min(this.o.pingIntervalMs, Math.max(1, remaining - this.o.pingTimeoutMs));
+    this.pingTimer = this.timers.set(() => {
+      this.pingTimer = null;
+      if (this.hasActiveLongRpc()) {
+        this.scheduleDeferredPing();
+        return;
+      }
+      this.sendPing(this.o.pingTimeoutMs);
+    }, deferBy);
+  }
+
   private scheduleNextPing(): void {
     if (this.pingTimer !== null) {
       this.timers.clear(this.pingTimer);
@@ -531,6 +579,10 @@ export class DesktopDaemonClient {
     if (this.stopping || this.st === "stopping" || this.child === null) return;
     this.pingTimer = this.timers.set(() => {
       this.pingTimer = null;
+      if (this.hasActiveLongRpc()) {
+        this.scheduleDeferredPing();
+        return;
+      }
       this.sendPing(this.o.pingTimeoutMs);
     }, this.o.pingIntervalMs);
   }
@@ -558,6 +610,11 @@ export class DesktopDaemonClient {
     this.timeoutTimer = this.timers.set(() => {
       this.timeoutTimer = null;
       if (this.pendingPing !== id || this.child !== child || this.stopping) return;
+      if (this.hasActiveLongRpc()) {
+        this.pendingPing = null;
+        this.scheduleDeferredPing();
+        return;
+      }
       this.emitSupervisor({ type: "stall", pid: child.pid });
       this.diag(child.pid, "stall", `no pong in ${timeoutMs} ms, killing pid ${child.pid}`);
       try {

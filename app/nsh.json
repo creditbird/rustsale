@@ -127,6 +127,19 @@
           "methods": [
             "GET"
           ]
+        },
+        {
+          "host": "127.0.0.1",
+          "schemes": [
+            "http"
+          ],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "pathPrefixes": [
+            "/tg-stream/"
+          ]
         }
       ]
     },

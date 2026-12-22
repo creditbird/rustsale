@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, LOOPBACK_TG_STREAM_HOST, LOOPBACK_TG_STREAM_METHODS, LOOPBACK_TG_STREAM_PATH_PREFIXES, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -59,7 +59,7 @@ describe("a widened grant is refused (#238 N1)", () => {
   const real = () => JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
   const used = usages(REAL_APP);
   const problemsOf = (manifest: unknown) => check(manifest as Parameters<typeof check>[0], used).map((p) => `${p.where}: ${p.rule}`);
-  type Rule = { host: string; schemes?: string[]; methods?: string[] };
+  type Rule = { host: string; schemes?: string[]; methods?: string[]; pathPrefixes?: string[]; paths?: string[]; pathPrefix?: string };
   const http = (m: ReturnType<typeof real>): Rule[] => m.capabilities.network.http;
   const ruleOf = (m: ReturnType<typeof real>, host: string): Rule => {
     const found = http(m).find((r) => r.host === host);
@@ -124,6 +124,61 @@ describe("a widened grant is refused (#238 N1)", () => {
     const m = real();
     ruleOf(m, "*.zdn.vn").methods = ["GET", "POST"];
     expect(problemsOf(m).some((x) => x.includes("*.zdn.vn") && x.includes('methods: ["GET"]'))).toBe(true);
+  });
+
+  test("RS #553: narrow loopback HTTP 127.0.0.1 rule is green iff GET/HEAD and pathPrefixes=['/tg-stream/'], every widening is red", () => {
+    const ok = real();
+    const loop = ruleOf(ok, LOOPBACK_TG_STREAM_HOST);
+    expect(loop).toEqual({
+      host: "127.0.0.1",
+      schemes: ["http"],
+      methods: [...LOOPBACK_TG_STREAM_METHODS],
+      pathPrefixes: [...LOOPBACK_TG_STREAM_PATH_PREFIXES],
+    });
+    expect(problemsOf(ok)).toEqual([]);
+
+    // 1. Adding POST or PUT to 127.0.0.1 is refused
+    for (const badMethods of [["GET", "POST"], ["GET", "HEAD", "PUT"], ["POST"], []]) {
+      const m = real();
+      ruleOf(m, "127.0.0.1").methods = badMethods;
+      expect(problemsOf(m).some((x) => x.includes("127.0.0.1") && x.includes('["GET", "HEAD"]'))).toBe(true);
+    }
+
+    // 2. Removing pathPrefixes or widening to / or /v1/rpc or smuggling via paths/pathPrefix is refused
+    const noPrefix = real();
+    delete ruleOf(noPrefix, "127.0.0.1").pathPrefixes;
+    expect(problemsOf(noPrefix).some((x) => x.includes("127.0.0.1") && x.includes('pathPrefixes: ["/tg-stream/"]'))).toBe(true);
+
+    for (const badPrefixes of [["/"], ["/v1/rpc"], ["/tg-stream/", "/v1/rpc"], ["/tg-stream"]]) {
+      const m = real();
+      ruleOf(m, "127.0.0.1").pathPrefixes = badPrefixes;
+      expect(problemsOf(m).some((x) => x.includes("127.0.0.1") && x.includes('pathPrefixes: ["/tg-stream/"]'))).toBe(true);
+    }
+
+    const withPaths = real();
+    ruleOf(withPaths, "127.0.0.1").paths = ["/v1/rpc"];
+    expect(problemsOf(withPaths).some((x) => x.includes("127.0.0.1") && x.includes('pathPrefixes: ["/tg-stream/"]'))).toBe(true);
+
+    const withAltPrefix = real();
+    ruleOf(withAltPrefix, "127.0.0.1").pathPrefix = "/v1/rpc";
+    expect(problemsOf(withAltPrefix).some((x) => x.includes("127.0.0.1") && x.includes('pathPrefixes: ["/tg-stream/"]'))).toBe(true);
+
+    // 3. HTTP scheme on ANY other host (even localhost, 127.0.0.2, or a CDN host) is strictly refused
+    for (const otherHost of ["localhost", "127.0.0.2", "evil.example.com"]) {
+      const m = real();
+      http(m).push({ host: otherHost, schemes: ["http"], methods: ["GET", "HEAD"], pathPrefixes: ["/tg-stream/"] });
+      expect(problemsOf(m).some((x) => x.includes(otherHost) && x.includes('schemes: ["https"]'))).toBe(true);
+    }
+
+    // 4. Widening 127.0.0.1 schemes to ["http", "https"] is refused
+    const bothSchemes = real();
+    ruleOf(bothSchemes, "127.0.0.1").schemes = ["http", "https"];
+    expect(problemsOf(bothSchemes).some((x) => x.includes("127.0.0.1") && x.includes('schemes: ["http"]'))).toBe(true);
+
+    // 5. Dropping 127.0.0.1 from nsh.json while app uses telegram.streamMedia fails check
+    const dropped = real();
+    dropped.capabilities.network.http = http(dropped).filter((r) => r.host !== "127.0.0.1");
+    expect(problemsOf(dropped).some((x) => x.includes("127.0.0.1"))).toBe(true);
   });
 
   test("(c1) fs.write widened to the home directory", () => {

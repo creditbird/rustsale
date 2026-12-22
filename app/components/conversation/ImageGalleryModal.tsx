@@ -14,6 +14,8 @@ export interface ImageGalleryModalProps {
   onSaveImage: (item: GalleryImageItem) => Promise<void> | void;
   onOpenImageFile: (item: GalleryImageItem) => Promise<void> | void;
   onEnsureMedia?: (attachmentId: number) => void;
+  /** RS #554: returns a Vietnamese error message when full-media decryption/fetch failed for `attachmentId` (or `null` while loading). */
+  mediaError?: (attachmentId: number) => string | null;
   /**
    * RS #454: asks for the <=320px filmstrip thumbnail of an image whose own thumbnail is the original
    * (`GalleryImageItem.thumbPending`). Only the cells within `GALLERY_THUMB_WINDOW` of the active slide are asked for;
@@ -267,13 +269,22 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   const safeIndex = () => stepMatchIndex(props.activeIndex(), 0, props.images().length);
   const current = (): GalleryImageItem | null => props.images()[safeIndex()] ?? null;
   const total = () => props.images().length;
+  const activeFetchError = (): string | null => {
+    const cur = current();
+    if (cur === null || cur.src !== "" || typeof cur.attachmentId !== "number" || cur.attachmentId <= 0) return null;
+    return props.mediaError?.(cur.attachmentId) ?? null;
+  };
   const isLoaded = () => {
     const cur = current();
     return cur !== null && cur.src !== "";
   };
+  const isUnfetchable = () => {
+    const cur = current();
+    return cur !== null && cur.src === "" && (typeof cur.attachmentId !== "number" || cur.attachmentId <= 0);
+  };
   const isLoading = () => {
     const cur = current();
-    return cur !== null && cur.src === "";
+    return cur !== null && cur.src === "" && !isUnfetchable() && activeFetchError() === null;
   };
 
   // The fit box is the whole stage minus a small margin; before the first layout it is the 1280x800 fallback.
@@ -866,10 +877,12 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             </View>
           </If>
 
-          <If when={current() === null || (isLoaded() && imageError())}>
-            <View testID="gallery-image-error" class="items-center gap-2 py-8">
+          <If when={current() === null || isUnfetchable() || activeFetchError() !== null || (isLoaded() && imageError())}>
+            <View testID="gallery-image-error" class="max-w-[420px] items-center gap-2 px-5 py-8">
               <Icon name="image" size={28} class="tint-lightbox-ink-muted" />
-              <Text class="select-none text-[13px] text-lightbox-ink-muted">Không thể hiển thị ảnh này.</Text>
+              <Text class="select-none text-center text-[13px] leading-[1.45] text-lightbox-ink-muted">
+                {activeFetchError() ?? "Không thể hiển thị ảnh này."}
+              </Text>
             </View>
           </If>
 

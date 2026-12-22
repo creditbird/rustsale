@@ -9,6 +9,7 @@ import {
 } from "./format";
 import { formatEmoticons } from "./emoticons";
 import { channelLabel, normalizeChannel, type ChannelId } from "./channelRegistry";
+import { isWhatsappMediaAttachment, isWhatsappMediaUrl } from "./videoAttachment";
 
 export interface ChannelBadgeSummary {
   channel: string;
@@ -660,11 +661,16 @@ export function safeMediaUrl(url: string | null | undefined): string | null {
  */
 export function needsLocalThumbnail(
   att: Pick<ConversationAttachment, "id" | "thumbnailUrl" | "remoteUrl" | "localPath">,
+  channel?: string | null,
 ): boolean {
   if (typeof att.id !== "number" || !Number.isSafeInteger(att.id) || att.id <= 0) return false;
   const thumb = safeMediaUrl(att.thumbnailUrl);
   const remote = safeMediaUrl(att.remoteUrl);
   const local = typeof att.localPath === "string" && att.localPath.trim() !== "";
+  // RS #554: un-decrypted WhatsApp media (`*.whatsapp.net`) is E2E ciphertext and must never be sent to rsale-media-worker.
+  if (!local && (isWhatsappMediaUrl(remote) || isWhatsappMediaUrl(thumb) || isWhatsappMediaAttachment(att, channel))) {
+    return false;
+  }
   if (thumb === null) return remote !== null || local;
   return thumb === remote;
 }
@@ -748,10 +754,20 @@ function pickUrlFromObj(obj: Record<string, unknown> | null | undefined): string
     const v = obj[key];
     if (typeof v === "string") {
       const safe = safeMediaUrl(v);
-      if (safe) return safe;
+      if (safe && !isWhatsappMediaUrl(safe)) return safe;
     }
   }
   return null;
+}
+
+function isTelegramChannelName(channel: string | null | undefined): boolean {
+  const ch = (channel ?? "").trim().toLowerCase();
+  return ch === "telegram" || ch === "tg";
+}
+
+function safeDirectMediaUrl(url: string | null | undefined): string | null {
+  const safe = safeMediaUrl(url);
+  return safe !== null && !isWhatsappMediaUrl(safe) ? safe : null;
 }
 
 function positiveId(raw: unknown): number | null {
@@ -771,9 +787,10 @@ function positiveId(raw: unknown): number | null {
 export function extractStickerInfo(m: TimelineMessage): { url: string | null; stickerId: number | null; attachmentId: number | null } {
   const atts = m.attachments ?? [];
   const stickerAtt = atts.find((a) => isStickerAttachment(a)) ?? atts[0] ?? null;
+  // RS #554: never surface encrypted `*.whatsapp.net` ciphertext URLs directly to `<Image src>`.
   const url =
-    safeMediaUrl(stickerAtt?.remoteUrl) ??
-    safeMediaUrl(stickerAtt?.thumbnailUrl) ??
+    safeDirectMediaUrl(stickerAtt?.remoteUrl) ??
+    safeDirectMediaUrl(stickerAtt?.thumbnailUrl) ??
     pickUrlFromObj(m.content);
   const attExtra = (stickerAtt ?? {}) as unknown as Record<string, unknown>;
   const stickerId =
@@ -796,12 +813,15 @@ export function collectGalleryImages(
     if (isRecalledMessage(m) || isStickerMessage(m)) continue;
     for (const att of messageImageAttachments(m)) {
       const cached = resolvedMedia[att.id];
-      const legacyThumbnailSrc = safeMediaUrl(att.thumbnailUrl);
+      const legacyThumbnailSrc = safeDirectMediaUrl(att.thumbnailUrl);
       const remoteSrc = safeMediaUrl(att.remoteUrl);
+      // RS #554: WhatsApp `*.whatsapp.net` URLs are E2E-encrypted `.enc` blobs; never pass directly to `<Image src>`.
+      const directRemoteSrc = isWhatsappMediaUrl(remoteSrc) ? null : remoteSrc;
+      const requiresWorkerDecrypt = isWhatsappMediaAttachment(att, m.channel) || isTelegramChannelName(m.channel);
       // RS #454: a thumbnail that is really the original is replaced by the <=320px file (or `""` + pending until it is there).
       let thumbnailSrc = legacyThumbnailSrc;
       let thumbPending = false;
-      if (thumbs !== undefined && needsLocalThumbnail(att)) {
+      if (thumbs !== undefined && needsLocalThumbnail(att, m.channel)) {
         const t = thumbs.resolved[att.id]?.dataUrl;
         if (typeof t === "string" && t !== "") thumbnailSrc = t;
         else if (!thumbs.failed.has(att.id)) {
@@ -810,11 +830,14 @@ export function collectGalleryImages(
         }
       }
       // Sharp copy first: the lightbox must not stay stuck on the small thumbnail (RS #414).
-      const src = cached?.dataUrl ?? remoteSrc ?? legacyThumbnailSrc ?? "";
-      // RS #451: a valid sharp `remoteUrl` is already the best copy, even when it equals the thumbnail URL
-      // (`thumbnailUrl === remoteUrl`): nothing is loaded in the background, so `src` never changes under the viewer.
+      const src = cached?.dataUrl ?? directRemoteSrc ?? legacyThumbnailSrc ?? "";
+      // RS #451 / #554: a valid sharp non-encrypted `remoteUrl` is already the best copy, while WhatsApp E2E,
+      // Telegram, and local-only spool photos must resolve through their worker into a decrypted `file://` URL.
       const needsFullMedia =
-        !cached?.dataUrl && remoteSrc === null && !!att.localPath && (src === "" || (legacyThumbnailSrc !== null && src === legacyThumbnailSrc));
+        !cached?.dataUrl &&
+        directRemoteSrc === null &&
+        (!!att.localPath || requiresWorkerDecrypt) &&
+        (src === "" || (legacyThumbnailSrc !== null && src === legacyThumbnailSrc));
       items.push({
         key: `${m.id}-${att.id}`,
         attachmentId: att.id,
