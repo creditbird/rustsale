@@ -402,7 +402,7 @@ describe("RS #437 WhatsApp: profile invalidation + title/name guards (wa-worker 
       await sleep(1500); // let the B / C IQs finish too
       const prof = rig.inv("profile");
       expect(prof.length).toBe(1);
-      expect(prof[0].data).toEqual({ conversationId: convA.id, channel: "whatsapp", reason: "profile" });
+      expect(prof[0].data).toEqual({ conversationId: convA.id, channelAccountId: rig.accountId, channel: "whatsapp", reason: "profile" });
       expect(one<{ a: string }>(rig.db, "SELECT avatar_url a FROM channel_conversations WHERE id = ?", convA.id).a).toBe(URL_A);
       expect(one<{ a: string | null }>(rig.db, "SELECT avatar_url a FROM channel_identities WHERE external_id = '84911111111'").a).toBe(URL_A);
       expect(one<{ a: string | null }>(rig.db, "SELECT avatar_url a FROM channel_identities WHERE external_id = '84922222222'").a).toBeNull();
@@ -475,7 +475,7 @@ describe("RS #437 WhatsApp: profile invalidation + title/name guards (wa-worker 
       await pollUntil(() => rig.inv("profile").length >= 1, 25000, 50, "profile invalidation for the self chat avatar");
       const prof = rig.inv("profile");
       expect(prof.length).toBe(1);
-      expect(prof[0].data).toEqual({ conversationId: conv.id, channel: "whatsapp", reason: "profile" });
+      expect(prof[0].data).toEqual({ conversationId: conv.id, channelAccountId: rig.accountId, channel: "whatsapp", reason: "profile" });
       const it = await topItem(rig.dbPath, conv.id);
       expect(it?.title).toBe("Chu Shop");
       expect(it?.avatarUrl).toBe(URL_SELF);

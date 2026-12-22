@@ -42,6 +42,7 @@ data Q_UPS_CP str "INSERT INTO channel_sync_checkpoints (channel_account_id, sco
 data Q_SEL_CP str "SELECT cursor FROM channel_sync_checkpoints WHERE channel_account_id = ?1 AND scope = ?2 LIMIT 1;";
 data Q_DEL_CP str "DELETE FROM channel_sync_checkpoints WHERE channel_account_id = ?1 AND scope = ?2;";
 data Q_PICK str "SELECT ca.id, COALESCE(CAST(ca.self_external_id AS INTEGER), 0), cp.cursor FROM channel_accounts ca JOIN channel_sync_checkpoints cp ON cp.channel_account_id = ca.id AND cp.scope = 'telegram_session' WHERE ca.channel = 'telegram' AND ca.enabled = 1 AND ca.connection_status IN ('connected', 'synced') AND cp.cursor IS NOT NULL AND cp.cursor <> '' ORDER BY ca.id DESC LIMIT 1;";
+data Q_PICK_ACC str "SELECT ca.id, COALESCE(CAST(ca.self_external_id AS INTEGER), 0), cp.cursor FROM channel_accounts ca JOIN channel_sync_checkpoints cp ON cp.channel_account_id = ca.id AND cp.scope = 'telegram_session' WHERE ca.id = ?1 AND ca.channel = 'telegram' AND ca.enabled = 1 AND ca.connection_status IN ('connected', 'synced') AND cp.cursor IS NOT NULL AND cp.cursor <> '' LIMIT 1;";
 data Q_SET_CONN str "UPDATE channel_accounts SET connection_status = 'connected', last_connected_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND channel = 'telegram';";
 data Q_SET_DISC str "UPDATE channel_accounts SET connection_status = 'disconnected', enabled = 0, last_error = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND channel = 'telegram';";
 data Q_SET_INV str "UPDATE channel_accounts SET connection_status = 'invalid', last_error = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND channel = 'telegram';";
@@ -211,10 +212,17 @@ func sess_fname_ok_mem(o, n) {
   return 1;
 }
 
-// Picks the newest enabled connected/synced Telegram account -> fills SUP_ACC, SUP_UID, SUP_FN, SUP_FNLEN. 1 found / 0 none / <0 err.
+// Picks the eligible Telegram account (strictly ca.id = ST_PIN_ACC when --account-id N is set, else newest).
+// Fills SUP_ACC, SUP_UID, SUP_FN, SUP_FNLEN. 1 found / 0 none / <0 err.
 export func db_pick_account() {
   if (db_open() < 0) { return 0; }
-  if (prep_cd(Q_PICK.off, Q_PICK.len, 1) < 0) { return TGDB_ERR_SQL; }
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0) {
+    if (prep_cd(Q_PICK_ACC.off, Q_PICK_ACC.len, 1) < 0) { return TGDB_ERR_SQL; }
+    if (sqlitx::bind_int64(1, 1, pin) != SQLITE_OK) { sqlitx::finalize(1); return TGDB_ERR_SQL; }
+  } else {
+    if (prep_cd(Q_PICK.off, Q_PICK.len, 1) < 0) { return TGDB_ERR_SQL; }
+  }
   let found = 0;
   if (sqlitx::step(1) == SQLITE_ROW) {
     let aid = sqlitx::column_int64(1, 0);
@@ -259,7 +267,7 @@ export func db_set_acct_status(acc, status_kind, err_sp) {
   sqlitx::finalize(1);
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
-  tg_emit_inv(0, XT_R_ACCT.off, XT_R_ACCT.len);
+  tg_emit_inv_acc(0, acc, XT_R_ACCT.off, XT_R_ACCT.len);
   return 0;
 }
 
@@ -303,7 +311,7 @@ export func db_disconnect_account(acc) {
   }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
-  tg_emit_inv(0, XT_R_ACCT.off, XT_R_ACCT.len);
+  tg_emit_inv_acc(0, acc, XT_R_ACCT.off, XT_R_ACCT.len);
   return fnlen;
 }
 

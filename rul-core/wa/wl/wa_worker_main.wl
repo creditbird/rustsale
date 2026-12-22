@@ -45,6 +45,9 @@ ffi c_close "libc.so.6" "close" (i) -> i32;
 ffi c_flock "libc.so.6" "flock" (i, i) -> i32;
 ffi c_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
 ffi c_chmod "libc.so.6" "chmod" (nul, i) -> i32;
+ffi c_fchmod "libc.so.6" "fchmod" (i, i) -> i32;
+ffi c_getpid "libc.so.6" "getpid" () -> i64;
+ffi c_prctl "libc.so.6" "prctl" (i, i, i, i, i) -> i64;
 ffi c_umask "libc.so.6" "umask" (i) -> i32;
 ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
@@ -54,12 +57,21 @@ ffi c_exit "libc.so.6" "_exit" (i) -> i64;
 data F_DD str "--data-dir";
 data F_SS str "--secret-store";
 data F_SD str "--secrets-dir";
+data F_ACC str "--account-id";
+data F_LO str "--login-only";
+data F_ATT str "--attempt-id";
 data F_EQ_DD str "--data-dir=";
 data F_EQ_SS str "--secret-store=";
 data F_EQ_SD str "--secrets-dir=";
+data F_EQ_ACC str "--account-id=";
+data F_EQ_ATT str "--attempt-id=";
+data ENV_RSALE_DD str "RSALE_DATA_DIR";
 data ENV_DD str "RUSTSALE_DATA_DIR";
 data ENV_ZALO str "RUSTSALE_ZALO_WEBHOOK_URL";
 data N_LOCK str "/engine.lock";
+data N_LOCKS str "/locks";
+data N_LOCK_PFX str "/locks/wa-";
+data N_LOCK_SFX str ".lock";
 data N_SESS str "/whatsapp-sessions";
 data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
@@ -152,35 +164,97 @@ func arg_at(i) {
   return n;
 }
 
+// RS #569: strict positive integer parser (1..9007199254740992, ASCII digits only)
+func parse_pos_int(o, n) {
+  if (n < 1 || n > 16) { return 0 - 1; }
+  let v = 0; let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    if (c < 48 || c > 57) { return 0 - 1; }
+    v = v * 10 + (c - 48);
+    i += 1;
+  }
+  if (v < 1 || v > 9007199254740992) { return 0 - 1; }
+  return v;
+}
+
+// RS #569: attempt-id validator [A-Za-z0-9._-]{1,64}, no ".."
+func valid_att_id(o, n) {
+  if (n < 1 || n > 64) { return 0; }
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45;
+    if (!ok) { return 0; }
+    if (c == 46 && i + 1 < n && mem[o + i + 1] == 46) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
 // Parses flags. On success the data dir is stored at L_DATA_DIR and its length returned. Exits 64 on usage errors.
 func parse_args() {
   let argc = sys_argc();
   let dd = -1;
+  let pin_acc = 0;
+  let login_only = 0;
+  let cli_attlen = 0;
   let i = 0;
   while (i < argc) {
     let n = arg_at(i);
     if (n < 0) { die(64, L_USAGE.off, L_USAGE.len); }
+    if (n == F_LO.len && pfx(A_BUF, n, F_LO.off, F_LO.len)) {
+      login_only = 1;
+      i += 1;
+      continue;
+    }
     let kind = 0; let eq = 0;
     if (n == F_DD.len && pfx(A_BUF, n, F_DD.off, F_DD.len)) { kind = 1; }
     else if (n == F_SS.len && pfx(A_BUF, n, F_SS.off, F_SS.len)) { kind = 2; }
     else if (n == F_SD.len && pfx(A_BUF, n, F_SD.off, F_SD.len)) { kind = 3; }
+    else if (n == F_ACC.len && pfx(A_BUF, n, F_ACC.off, F_ACC.len)) { kind = 4; }
+    else if (n == F_ATT.len && pfx(A_BUF, n, F_ATT.off, F_ATT.len)) { kind = 5; }
     else if (pfx(A_BUF, n, F_EQ_DD.off, F_EQ_DD.len)) { kind = 1; eq = F_EQ_DD.len; }
     else if (pfx(A_BUF, n, F_EQ_SS.off, F_EQ_SS.len)) { kind = 2; eq = F_EQ_SS.len; }
     else if (pfx(A_BUF, n, F_EQ_SD.off, F_EQ_SD.len)) { kind = 3; eq = F_EQ_SD.len; }
+    else if (pfx(A_BUF, n, F_EQ_ACC.off, F_EQ_ACC.len)) { kind = 4; eq = F_EQ_ACC.len; }
+    else if (pfx(A_BUF, n, F_EQ_ATT.off, F_EQ_ATT.len)) { kind = 5; eq = F_EQ_ATT.len; }
     if (kind == 0) { die(64, L_USAGE.off, L_USAGE.len); }
-    let vl = 0;
+    let vo = A_BUF; let vl = 0;
     if (eq > 0) {
+      vo = A_BUF + eq;
       vl = n - eq;
-      if (kind == 1) { cpy(L_DATA_DIR, A_BUF + eq, vl); }
     } else {
       i += 1;
       if (i >= argc) { die(64, L_USAGE.off, L_USAGE.len); }
       vl = arg_at(i);
       if (vl < 0) { die(64, L_USAGE.off, L_USAGE.len); }
-      if (kind == 1) { cpy(L_DATA_DIR, A_BUF, vl); }
     }
-    if (kind == 1) { dd = vl; }
+    if (kind == 1) { cpy(L_DATA_DIR, vo, vl); dd = vl; }
+    else if (kind == 4) {
+      let av = parse_pos_int(vo, vl);
+      if (av < 1) { die(64, L_USAGE.off, L_USAGE.len); }
+      pin_acc = av;
+    } else if (kind == 5) {
+      if (!valid_att_id(vo, vl)) { die(64, L_USAGE.off, L_USAGE.len); }
+      cpy(L_CLI_ATT, vo, vl);
+      cli_attlen = vl;
+    }
     i += 1;
+  }
+  if (login_only != 0 && pin_acc > 0) { die(64, L_USAGE.off, L_USAGE.len); }
+  st64le(ST_PIN_ACC, pin_acc);
+  st64le(ST_LOGIN_ONLY, login_only);
+  st64le(ST_CLI_ATTLEN, cli_attlen);
+  st64le(ST_EXIT_NOW, 0);
+  if (dd < 0) {
+    ap_cd(L_ENV, ENV_RSALE_DD.off, ENV_RSALE_DD.len);
+    mem[L_ENV + ENV_RSALE_DD.len] = 0;
+    let ptr0 = c_getenv(@mem(L_ENV, ENV_RSALE_DD.len + 1));
+    if (ptr0 != 0) {
+      let en0 = c_strlen(ptr0);
+      if (en0 > 0 && en0 <= A_MAX) { c_memcpy(@mem(L_DATA_DIR, en0), ptr0, en0); dd = en0; }
+    }
   }
   if (dd < 0) {
     ap_cd(L_ENV, ENV_DD.off, ENV_DD.len);
@@ -256,7 +330,9 @@ func pump_stdin(fill, over) {
 
 export func main() {
   c_umask(0x3F);   // new files 0600, dirs 0700
+  c_prctl(41, 1, 0, 0, 0);   // PR_SET_THP_DISABLE keeps sparse regions off 2 MiB zero huge pages
   if (wa_db_bridge::init() < 0) { return 70; }   // grows wam.mem to WB_END before anything touches it
+  st64le(ST_PID, c_getpid());
   let dd = parse_args();
   chk_env_webhook();
   if (find_lit(L_DATA_DIR, dd, N_DOTDOT.off, N_DOTDOT.len) >= 0 && has_dotdot(L_DATA_DIR, dd)) { die(78, L_BADDIR.off, L_BADDIR.len); }
@@ -269,11 +345,32 @@ export func main() {
   if (dfd < 0) { die(78, L_BADDIR.off, L_BADDIR.len); }
   c_close(dfd);
 
-  // exclusive, non-blocking lock on <data>/engine.lock (kept for the process lifetime)
-  let ln = join(L_TMP1, dd, N_LOCK.off, N_LOCK.len);
-  let lfd = i32s(c_open(@mem(L_TMP1, ln + 1), 0x80042, 0x180));   // O_RDWR|O_CREAT|O_CLOEXEC, 0600
-  if (lfd < 0) { die(74, L_IO.off, L_IO.len); }
-  if (i32s(c_flock(lfd, 6)) != 0) { die(75, L_BUSY.off, L_BUSY.len); }
+  // RS #569: lock handling:
+  // - --login-only: acquire NO lock (zero impact on running accounts)
+  // - --account-id N: <data>/locks/wa-<N>.lock (O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW, 0600)
+  // - legacy: <data>/engine.lock (kept for process lifetime)
+  let login_only = ld64le(ST_LOGIN_ONLY);
+  let pin_acc = ld64le(ST_PIN_ACC);
+  if (login_only == 0) {
+    if (pin_acc > 0) {
+      ensure_dir(dd, N_LOCKS.off, N_LOCKS.len);
+      cpy(L_TMP1, L_DATA_DIR, dd);
+      let lp = ap_cd(L_TMP1 + dd, N_LOCK_PFX.off, N_LOCK_PFX.len);
+      lp = ap_i(lp, pin_acc);
+      lp = ap_cd(lp, N_LOCK_SFX.off, N_LOCK_SFX.len);
+      mem[lp] = 0;
+      let ln = lp - L_TMP1;
+      let lfd = i32s(c_open(@mem(L_TMP1, ln + 1), 0xA0042, 0x180));   // O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW, 0600
+      if (lfd < 0) { die(74, L_IO.off, L_IO.len); }
+      c_fchmod(lfd, 0x180);
+      if (i32s(c_flock(lfd, 6)) != 0) { die(75, L_BUSY.off, L_BUSY.len); }
+    } else {
+      let ln = join(L_TMP1, dd, N_LOCK.off, N_LOCK.len);
+      let lfd = i32s(c_open(@mem(L_TMP1, ln + 1), 0x80042, 0x180));   // O_RDWR|O_CREAT|O_CLOEXEC, 0600
+      if (lfd < 0) { die(74, L_IO.off, L_IO.len); }
+      if (i32s(c_flock(lfd, 6)) != 0) { die(75, L_BUSY.off, L_BUSY.len); }
+    }
+  }
 
   // harden + layout
   c_chmod(@mem(L_DATA_DIR, dd + 1), 0x1C0);
@@ -287,8 +384,8 @@ export func main() {
   if (wa_db_bridge::set_paths(dd, sd, dbl, 0) < 0) { die(78, L_BADDIR.off, L_BADDIR.len); }
   wa_domain_ops::init();
 
-  // boot: only when rustsale.db already exists (its 58 tables are owned by rustsale-rul-worker; never created here)
-  if (wa_db_bridge::fs_exists(L_DB_PATH, dbl)) {
+  // boot: only when rustsale.db already exists and not in --login-only mode
+  if (login_only == 0 && wa_db_bridge::fs_exists(L_DB_PATH, dbl)) {
     if (wa_db_bridge::patch_capabilities() < 0) { elog(L_BOOT.off, L_BOOT.len); }
     if (wa_db_bridge::boot_check_sessions() < 0) { elog(L_BOOT.off, L_BOOT.len); }
     wa_db_bridge::db_close();
@@ -297,6 +394,7 @@ export func main() {
   let fill = 0; let over = 0; let active = 0;
   while (1) {
     active = wa_domain_ops::tick(now_ms());
+    if (ld64le(ST_EXIT_NOW) != 0) { break; }
     st32le(L_POLL, 0); mem[L_POLL + 4] = 1; mem[L_POLL + 5] = 0; mem[L_POLL + 6] = 0; mem[L_POLL + 7] = 0;
     let nfds = 1;
     let wfd = wa_domain_ops::ws_fd();

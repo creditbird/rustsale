@@ -257,12 +257,14 @@ data E_QR_EXP str ",\"expiresInSec\":";
 data E_QR_SEQ str ",\"sequence\":";
 data E_OK_HEAD str "{\"event\":\"whatsapp-login-success\",\"data\":{\"attemptId\":";
 data E_OK_ACC str ",\"accountId\":";
+data E_OK_CHACC str ",\"channelAccountId\":";
 data E_OK_KEY str ",\"accountKey\":";
 data E_OK_PHONE str ",\"phoneNumber\":";
 data E_OK_LID str ",\"lid\":";
 data E_ERR_HEAD str "{\"event\":\"whatsapp-login-error\",\"data\":{\"attemptId\":";
 data E_ERR_ERR str ",\"error\":";
-data E_INV str "{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":0,\"channel\":\"whatsapp\",\"reason\":\"account_status\"}}";
+data E_INV_P1 str "{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":0,\"channelAccountId\":";
+data E_INV_P2 str ",\"channel\":\"whatsapp\",\"reason\":\"account_status\"}}";
 
 data T_EXPIRED str "QR code was not scanned in time";
 data T_CONNECT str "connection to WhatsApp failed";
@@ -523,7 +525,7 @@ func lg_cleanup(remove_temp) {
   st64le(LG_TMPLEN, 0);
   st64le(LG_ATTLEN, 0);
   st64le(LG_PHASE, PH_IDLE);
-  st64le(SUP_WANT, 1);
+  st64le(SUP_WANT, ld64le(ST_LOGIN_ONLY) == 0 ? 1 : 0);
   return 0;
 }
 
@@ -783,10 +785,12 @@ func lg_finish() {
   }
   // rustsale.db is released at once: the supervisor / logged_out path reopens it on demand (no SQLITE_BUSY for readers)
   wa_db_bridge::db_close();
-  // whatsapp-login-success {attemptId,accountId,accountKey,phoneNumber,lid?} is BUILT now (L_WC/LG_ATT still intact) and EMITTED
-  // only after the prekeys are out; nothing between touches L_RPL.
+  // whatsapp-login-success {attemptId,accountId,channelAccountId,accountKey,phoneNumber,lid?} is BUILT now (L_WC/LG_ATT still intact)
+  // and EMITTED only after the prekeys are out; nothing between touches L_RPL.
   let p = ev_head(E_OK_HEAD.off, E_OK_HEAD.len);
   p = ap_cd(p, E_OK_ACC.off, E_OK_ACC.len);
+  p = ap_i(p, acc);
+  p = ap_cd(p, E_OK_CHACC.off, E_OK_CHACC.len);
   p = ap_i(p, acc);
   p = ap_cd(p, E_OK_KEY.off, E_OK_KEY.len);
   p = ap_jstr(p, key, kl);
@@ -805,6 +809,7 @@ func lg_finish() {
   st64le(LG_ATTLEN, 0);
   st64le(LG_PHASE, PH_IDLE);
   st64le(SUP_ACC, acc);
+  st64le(ST_CUR_ACC, acc);
   st64le(SUP_USER, user);
   st64le(SUP_DEV, dev_id);
   st64le(SUP_LID, lidv);
@@ -814,17 +819,24 @@ func lg_finish() {
   st64le(SUP_UPL, 0);
   st64le(SUP_WANT, 0);
   st64le(SUP_PH, 1);
-  dl_online();
-  of_online(now_ms());
+  let lo = ld64le(ST_LOGIN_ONLY);
+  if (lo == 0) {
+    dl_online();
+    of_online(now_ms());
+  }
   // prekeys go out BEFORE login-success so a <stream:error 401/> that follows the login is still readable if the send fails
   let ur = sup_upload_prekeys();
   let gone = 0;
   if (ur < 0) { gone = sup_upl_failed(); } else { st64le(SUP_UPL, 1); }
-  // RS #483: leave passive mode after the prekeys (node_io.rs:1139), same as sup_go_online
-  if (ur >= 0 && of_send_active(now_ms()) < 0) { ur = -1; }
+  // RS #483: leave passive mode after the prekeys (node_io.rs:1139), same as sup_go_online (skip in --login-only so messages stay queued for the account worker)
+  if (lo == 0 && ur >= 0 && of_send_active(now_ms()) < 0) { ur = -1; }
   wa_db_bridge::emit_line(L_RPL, evl);
   if (gone == 1) { sup_logged_out(); }
-  else if (ur < 0) { wa_ws::ws_disconnect(); sup_backoff(now_ms()); }
+  else if (lo != 0) {
+    sup_stop();
+    wa_db_bridge::db_close();
+    st64le(ST_EXIT_NOW, 1);
+  } else if (ur < 0) { wa_ws::ws_disconnect(); sup_backoff(now_ms()); }
   return 0;
 }
 
@@ -913,7 +925,7 @@ export func shutdown() {
 
 export func init() {
   zero(LG_PHASE, 0x400);
-  st64le(SUP_WANT, 1);
+  st64le(SUP_WANT, ld64le(ST_LOGIN_ONLY) == 0 ? 1 : 0);
   lg_zero_keys();
   wa_ws::ws_init(0, 0);
   rx_setup();
@@ -935,7 +947,7 @@ func op_start_qr(io_, il, att_o, att_l) {
   }
   let tl = temp_path(att_o, att_l, L_LGP);
   if (tl <= 0) { return reply_code(io_, il, ERR_INVALID, sp_mk(M_BAD_ARGS.off, M_BAD_ARGS.len)); }
-  sup_suspend(1);   // wa_ws is a single connection: the persistent session pauses while a QR login runs
+  sup_suspend(ld64le(ST_LOGIN_ONLY) == 0 ? 1 : 0);   // wa_ws is a single connection: the persistent session pauses while a QR login runs
   wa_db_bridge::unlink_family(L_LGP, tl);
   let r = wa_store::store_open(sp_mk(L_LGP, tl), 0);
   if (r < 0) { return reply_domain(io_, il, M_STORE_FAIL.off, M_STORE_FAIL.len); }
@@ -972,12 +984,14 @@ func op_qr_image(io_, il, c_o, c_l) {
 }
 
 func op_disconnect(io_, il, acct) {
-  if (acct == ld64le(SUP_ACC) && ld64le(SUP_PH) != 0) { sup_suspend(1); }
+  if (acct == ld64le(SUP_ACC) && ld64le(SUP_PH) != 0) { sup_suspend(ld64le(ST_LOGIN_ONLY) == 0 ? 1 : 0); }
   let r = wa_db_bridge::db_disconnect_account(acct);
   if (r < 0) { return reply_domain(io_, il, M_DISC_FAIL.off, M_DISC_FAIL.len); }
   reply_null(io_, il);
-  let n = ap_cd(L_RPL, E_INV.off, E_INV.len) - L_RPL;
-  return wa_db_bridge::emit_line(L_RPL, n);
+  let p = ap_cd(L_RPL, E_INV_P1.off, E_INV_P1.len);
+  p = ap_i(p, acct);
+  p = ap_cd(p, E_INV_P2.off, E_INV_P2.len);
+  return wa_db_bridge::emit_line(L_RPL, p - L_RPL);
 }
 
 // Full-byte check of the request "id" token before it is echoed into the NDJSON reply: exactly `null`, a JSON integer
@@ -1148,8 +1162,16 @@ export func handle_line(off, len) {
   if (eq_cd(op_o, op_l, S_INFO.off, S_INFO.len)) { return reply_lit(id_o, id_l, R_OK_INFO.off, R_OK_INFO.len); }
 
   if (eq_cd(op_o, op_l, S_OP_START.off, S_OP_START.len) || eq_cd(op_o, op_l, S_OP_CANCEL.off, S_OP_CANCEL.len)) {
-    let v = args_one(ar_o, ar_l, 1);
-    let c = v < 0 ? -1 : str_content(v, 128, 1);
+    let empty_ar = 0;
+    if (ar_l == 0) { empty_ar = 1; }
+    else if (ar_l >= 2 && js_ws(ar_o + 1, ar_o + ar_l - 1) == ar_o + ar_l - 1) { empty_ar = 1; }
+    let c = 0 - 1;
+    if (empty_ar && ld64le(ST_CLI_ATTLEN) > 0) {
+      c = sp_mk(L_CLI_ATT, ld64le(ST_CLI_ATTLEN));
+    } else {
+      let v = args_one(ar_o, ar_l, 1);
+      c = v < 0 ? -1 : str_content(v, 128, 1);
+    }
     if (c < 0) { return reply_bad_args(id_o, id_l, op_o, op_l); }
     if (eq_cd(op_o, op_l, S_OP_START.off, S_OP_START.len)) { return op_start_qr(id_o, id_l, sp_off(c), sp_len(c)); }
     return op_cancel_qr(id_o, id_l, sp_off(c), sp_len(c));

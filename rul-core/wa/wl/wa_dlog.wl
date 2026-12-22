@@ -38,9 +38,13 @@ const DL_MIN_MAX = 4096;
 const DL_CEIL_MAX = 8388608;
 const DL_DEF_HB = 300000;
 
+data DL_ENV_MAX_RS str "RSALE_WA_LOG_MAX";
 data DL_ENV_MAX str "RUSTSALE_WA_LOG_MAX";
+data DL_ENV_HB_RS str "RSALE_WA_LOG_HB_MS";
 data DL_ENV_HB str "RUSTSALE_WA_LOG_HB_MS";
 data DL_SUF str "/logs/wa-worker.log";
+data DL_PFX str "/logs/wa-";
+data DL_EXT str ".log";
 data DL_ROT1 str ".1";
 data DL_T str "t=";
 data DL_EVK str " ev=";
@@ -181,8 +185,8 @@ func dl_env_int(d, dn) {
 
 // opens the active file for append (trunc != 0: also truncates, used after a rotation). Returns the fd or -1.
 func dl_open_file(trunc) {
-  let fl = 0x80441;
-  if (trunc != 0) { fl = 0x80641; }
+  let fl = 0xA0441;
+  if (trunc != 0) { fl = 0xA0641; }
   let fd = ob_i32(oc_open(@mem(L_DLP, ld64le(DL_PL) + 1), fl, 0x180));
   if (fd < 0) { st64le(DL_FD, 0 - 1); return 0 - 1; }
   let sz = dl_lseek(fd, 0, 2);
@@ -196,7 +200,10 @@ func dl_beg(d, dn) {
   let p = ap_cd(L_DLG, DL_T.off, DL_T.len);
   p = ap_i(p, dl_now_ms());
   p = ap_cd(p, DL_EVK.off, DL_EVK.len);
-  return ap_cd(p, d, dn);
+  p = ap_cd(p, d, dn);
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0) { p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, pin); }
+  return p;
 }
 func dl_n(p, kd, kn, v) { p = ap_cd(p, kd, kn); return ap_i(p, v); }
 
@@ -206,19 +213,29 @@ func dl_init() {
   let dd = ld64le(ST_DD_LEN);
   if (dd <= 0 || dd > 1800) { return 0; }
   cpy(L_DLP, L_DATA_DIR, dd);
-  let q = ap_cd(L_DLP + dd, DL_SUF.off, DL_SUF.len);
+  let pin = ld64le(ST_PIN_ACC);
+  let q = L_DLP + dd;
+  if (pin > 0) {
+    q = ap_cd(q, DL_PFX.off, DL_PFX.len);
+    q = ap_i(q, pin);
+    q = ap_cd(q, DL_EXT.off, DL_EXT.len);
+  } else {
+    q = ap_cd(q, DL_SUF.off, DL_SUF.len);
+  }
   mem[q] = 0;
   let pl = q - L_DLP;
   st64le(DL_PL, pl);
   cpy(L_DLP + 2048, L_DLP, pl);
   let r = ap_cd(L_DLP + 2048 + pl, DL_ROT1.off, DL_ROT1.len);
   mem[r] = 0;
-  let mx = dl_env_int(DL_ENV_MAX.off, DL_ENV_MAX.len);
+  let mx = dl_env_int(DL_ENV_MAX_RS.off, DL_ENV_MAX_RS.len);
+  if (mx < 0) { mx = dl_env_int(DL_ENV_MAX.off, DL_ENV_MAX.len); }
   if (mx < 0) { mx = DL_DEF_MAX; }
   if (mx < DL_MIN_MAX) { mx = DL_MIN_MAX; }
   if (mx > DL_CEIL_MAX) { mx = DL_CEIL_MAX; }
   st64le(DL_MAX, mx);
-  let hb = dl_env_int(DL_ENV_HB.off, DL_ENV_HB.len);
+  let hb = dl_env_int(DL_ENV_HB_RS.off, DL_ENV_HB_RS.len);
+  if (hb < 0) { hb = dl_env_int(DL_ENV_HB.off, DL_ENV_HB.len); }
   if (hb < 1000 || hb > 86400000) { hb = DL_DEF_HB; }
   st64le(DL_HBMS, hb);
   if (dl_open_file(0) < 0) { return 0; }
@@ -382,7 +399,7 @@ func dl_retry(rc) {
 // supervisor stages
 func dl_online() {
   let p = dl_beg(DL_E_ONLINE.off, DL_E_ONLINE.len);
-  p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, ld64le(SUP_ACC));
+  if (ld64le(ST_PIN_ACC) <= 0) { p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, ld64le(SUP_ACC)); }
   return dl_emit(p);
 }
 func dl_backoff(ms) {
@@ -392,7 +409,7 @@ func dl_backoff(ms) {
 }
 func dl_logged_out() {
   let p = dl_beg(DL_E_LOGOUT.off, DL_E_LOGOUT.len);
-  p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, ld64le(SUP_ACC));
+  if (ld64le(ST_PIN_ACC) <= 0) { p = dl_n(p, DL_K_ACC.off, DL_K_ACC.len, ld64le(SUP_ACC)); }
   return dl_emit(p);
 }
 func dl_stream_err(code) {
