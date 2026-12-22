@@ -1,0 +1,4010 @@
+# RS #549: Pure-Rul subcommand orchestration for rsale-kelvot-sync (0 Rust, 100% Compact .rul).
+# Implements:
+#   - kso::cmd_sync_leads    (RSale daemon RPC or --input-file -> Gate G0 -> SQLite map -> POST/PUT KELVOT leads)
+#   - kso::cmd_log_activity  (CLI flags or --input-file -> activityType enum map -> SQLite dedupe -> POST KELVOT activities)
+#   - kso::cmd_promote_g3    (SQLite idempotent check -> /qualify -> /convert -> PUT /opportunities/{id} -> POST /stage)
+#   - kso::cmd_check_partners (strictly read-only GET /api/v1/partners)
+cap FS_READ|FS_WRITE|NET|FFI|DIVERGE
+default fg=1 pol=simd
+
+const KSH_CFG_MAX = 16384
+const KSH_META_MAX = 32
+const KSH_REQ_MAX = 262144
+const KSH_BODY_MAX = 1048576
+const KSS_BUF_MAX = 65536
+const KSS_META_MAX = 32
+const JSON_SRC_MAX = 4194304
+const JSON_TAPE_MAX = 4194304
+const JSON_STACK_MAX = 256
+const JSON_OUT_MAX = 4194304
+const KSO_CFG_MAX = 65536
+const KSO_OPT_MAX = 64
+const KSO_WORK_MAX = 262144
+const KSO_OUT_MAX = 65536
+
+# ksh.cfg & ksh.meta
+const CFG_AUTH = 2048
+const CFG_IDEM = 4096
+const CFG_PATH = 4608
+const CFG_URL = 8704
+const M_BODY_LEN = 6
+const M_AUTH_LEN = 10
+const M_IDEM_LEN = 11
+
+# kss.buf & kss.meta
+const B_DBPATH = 0
+const B_RSALE_ID = 4096
+const B_KELVOT_ID = 4352
+const B_OPP_ID = 4608
+const B_HASH = 4864
+const B_CAT = 5120
+const B_ACT_KEY = 5632
+const B_ACT_ID = 6144
+const B_ACT_TYPE = 6400
+const B_ACT_PFX = 6528
+const B_G0_IN = 6656
+const S_KELVOT_LEN = 1
+const S_OPP_LEN = 2
+const S_HASH_LEN = 3
+const S_CAT_LEN = 4
+const S_ACT_ID_LEN = 5
+const S_ACT_TYPE_LEN = 6
+const S_ACT_PFX_LEN = 7
+const S_RSALE_LEN = 8
+const S_ACT_KEY_LEN = 9
+
+# kso.cfg offsets
+const O_KELVOT_URL = 0
+const O_RSALE_URL = 2048
+const O_KELVOT_KEY = 4096
+const O_RSALE_TOK = 6144
+const O_STATE_DB = 8192
+const O_INPUT_FILE = 12288
+const O_RSALE_LEAD_ID = 16384
+const O_KELVOT_LEAD_ID = 16640
+const O_OPP_ID = 16896
+const O_PARTNER_NAME = 17152
+const O_ACT_TYPE = 17664
+const O_SUMMARY = 17792
+const O_VOC = 19840
+const O_ASSIGNED_TO = 28032
+const O_DUE_DATE = 28544
+const O_ACT_KEY = 28672
+const O_TITLE = 29184
+const O_EXP_REV = 30208
+const O_CURRENCY = 30336
+const O_TAGS = 30400
+const O_PIPELINE = 32448
+const O_STAGE = 32960
+const O_CLOSE_DATE = 33088
+const O_NOTES = 33216
+const O_SEARCH = 41408
+const O_LIMIT = 41920
+
+# kso.opt indices
+const P_KELVOT_URL_LEN = 0
+const P_RSALE_URL_LEN = 1
+const P_KELVOT_KEY_LEN = 2
+const P_RSALE_TOK_LEN = 3
+const P_STATE_DB_LEN = 4
+const P_INPUT_FILE_LEN = 5
+const P_DRY_RUN = 6
+const P_JSON_OUT = 7
+const P_RSALE_LEAD_ID_LEN = 8
+const P_KELVOT_LEAD_ID_LEN = 9
+const P_OPP_ID_LEN = 10
+const P_PARTNER_NAME_LEN = 11
+const P_ACT_TYPE_LEN = 12
+const P_SUMMARY_LEN = 13
+const P_VOC_LEN = 14
+const P_ASSIGNED_TO_LEN = 15
+const P_DUE_DATE_LEN = 16
+const P_ACT_KEY_LEN = 17
+const P_TITLE_LEN = 18
+const P_EXP_REV_LEN = 19
+const P_CURRENCY_LEN = 20
+const P_MEDDIC_SCORE = 21
+const P_TAGS_LEN = 22
+const P_PIPELINE_LEN = 23
+const P_STAGE_LEN = 24
+const P_CLOSE_DATE_LEN = 25
+const P_NOTES_LEN = 26
+const P_SEARCH_LEN = 27
+const P_LIMIT_LEN = 28
+const P_BANT_BUDGET = 29
+const P_BANT_AUTH = 30
+const P_BANT_NEED = 31
+const P_BANT_TIME = 32
+
+# Local scratch slots in kso.opt[40..63]
+const L_ID = 40
+const L_COMP = 41
+const L_NAME = 42
+const L_EMAIL = 43
+const L_PHONE = 44
+const L_SRC = 45
+const L_CAT = 46
+const L_TIER = 47
+const L_PORT = 48
+const L_OWNER = 49
+const L_ONOTES = 50
+const L_FNOTES = 51
+const L_SCORE = 52
+const L_CURSOR = 53
+const L_EXT = 54
+const C_CREATED = 55
+const C_UPDATED = 56
+const C_UNCHANGED = 57
+const C_BLOCKED = 58
+const C_FAILED = 59
+const C_LOGGED = 60
+const C_SKIPDUP = 61
+const L_TMP1 = 62
+
+# kso.work offsets
+const W_ID = 0
+const W_COMP = 256
+const W_NAME = 768
+const W_EMAIL = 1280
+const W_PHONE = 1792
+const W_SRC = 2048
+const W_CAT = 2304
+const W_TIER = 2816
+const W_PORT = 2944
+const W_OWNER = 3200
+const W_ONOTES = 3456
+const W_FNOTES = 7552
+const W_HASH = 12160
+const W_EXT_ID = 12224
+const W_TMP1 = 12480
+const W_TMP2 = 16576
+const W_SCAN_KEY = 20672
+const W_ACT_KEY = 21000
+const W_ACT_OUT_ID = 21600
+const W_OPP_OUT_ID = 22000
+const W_STAGE_LOW = 22400
+
+const TLS_SLOTS_WORDS = 256
+const TLS_BUF_MAX = 1048576
+const TLS_STR_MAX = 8192
+const KSH_TX_MAX = 262144
+const KSH_RX_MAX = 1048576
+const SQLITX_HANDLES = 64
+const SQLITX_SQL_MAX = 1048576
+const SQLITX_BUF_MAX = 67108864
+const SQLITX_NULL_MAX = 16
+
+import region ksh.cfg 0
+import region ksh.meta 1
+import region ksh.req 2
+import region ksh.body 3
+import region kss.buf 4
+import region kss.meta 5
+import region json.src 6
+import region json.tape 7
+import region json.stack 8
+import region json.out 9
+import region kso.cfg 10
+import region kso.opt 11
+import region kso.work 12
+import region kso.out 13
+import region tls.slots 14
+import region tls.cipher 15
+import region tls.plain 16
+import region tls.str 17
+import region ksh.tx 18
+import region ksh.rx 19
+import region sqlitx.handles 20
+import region sqlitx.sql 21
+import region sqlitx.buf 22
+import region sqlitx.null 23
+
+import func ksh::configure_url 0
+import func ksh::request 1
+import func kss::open_db 2
+import func kss::close_db 3
+import func kss::get_lead_map 4
+import func kss::upsert_lead_map 5
+import func kss::set_lead_opp 6
+import func kss::has_activity 7
+import func kss::record_activity 8
+import func kss::check_gate_g0 9
+import func kss::map_activity_type 10
+import func json::parse 11
+import func json::node_kind 12
+import func json::node_size 13
+import func json::obj_find_key 14
+import func json::arr_get 15
+import func json::read_i64 16
+import func json::unescape_str 17
+import func ksj::req_put_ch 18
+import func ksj::req_put_work 19
+import func ksj::req_put_cfg 20
+import func ksj::req_put_json_work 21
+import func ksj::req_put_json_cfg 22
+import func ksj::req_put_i64 23
+import func ksj::out_put_ch 24
+import func ksj::out_put_work 25
+import func ksj::out_put_cfg 26
+import func ksj::out_put_json_work 27
+import func ksj::out_put_json_cfg 28
+import func ksj::out_put_i64 29
+import func ksj::emit_out 30
+import func ksj::hash_req_to_work 31
+import func ksj::scan_body_str 32
+import func ksj::jget_str_to_work 33
+import func ksj::jget_i64_clamp 34
+import func ksj::read_file_to_jsrc 35
+import func ksj::url_enc_cfg_to_path 36
+
+export func kso::cmd_sync_leads 50
+export func kso::cmd_log_activity 51
+export func kso::cmd_promote_g3 52
+export func kso::cmd_check_partners 53
+
+data seg 0 {
+  # Endpoints
+  EP_LEADS = "/api/v1/enterprise/crm/leads"
+  EP_ACTIVITIES = "/api/v1/enterprise/crm/activities"
+  EP_OPPS = "/api/v1/enterprise/crm/opportunities/"
+  EP_PARTNERS = "/api/v1/partners?page=1&page_size="
+  EP_Q_SEARCH = "&search="
+  EP_RPC = "/v1/rpc"
+  SFX_QUALIFY = "/qualify"
+  SFX_CONVERT = "/convert"
+  SFX_STAGE = "/stage"
+  DEF_LIMIT = "20"
+
+  # JSON keys for parsing
+  K_ID = "id"
+  K_RSALE_LEAD_ID = "rsale_lead_id"
+  K_RSALE_LEAD_ID2 = "rsaleLeadId"
+  K_COMP_NAME = "companyName"
+  K_COMP = "company"
+  K_CONT_NAME = "contactName"
+  K_NAME = "name"
+  K_CONT_EMAIL = "contactEmail"
+  K_EMAIL = "email"
+  K_CONT_PHONE = "contactPhone"
+  K_PHONE = "phone"
+  K_SOURCE = "source"
+  K_LEAD_SCORE = "leadScore"
+  K_MEDDIC_SCORE = "meddicScore"
+  K_MEDDIC_SCORE2 = "meddic_score"
+  K_LEAD_SCORE2 = "lead_score"
+  K_CATEGORY = "category"
+  K_CATEGORIES = "categories"
+  K_TIER = "tier"
+  K_PORT = "port"
+  K_ASSIGNED = "assignedToName"
+  K_OWNER = "owner"
+  K_NOTES = "notes"
+  K_ABOUT = "about"
+  K_ITEMS = "items"
+  K_LEADS = "leads"
+  K_RESULT = "result"
+  K_NEXT_CURSOR = "nextCursor"
+  K_LEAD_ID = "leadId"
+  K_LEAD_ID2 = "lead_id"
+  K_OPP_ID = "opportunityId"
+  K_OPP_ID2 = "opportunity_id"
+  K_ACT_ID = "activityId"
+  K_ACT_ID2 = "activity_id"
+  K_TOTAL = "total"
+  K_PARTNER_ID = "partnerId"
+  K_PARTNER_ID2 = "partner_id"
+  K_CODE = "code"
+  K_PARTNER_NAME = "partnerName"
+  K_PARTNER_NAME2 = "partner_name"
+  K_TYPE = "type"
+  K_ACT_TYPE = "activityType"
+  K_SUMMARY = "summary"
+  K_VOC = "voc"
+  K_OUTCOME = "outcomeNotes"
+  K_ASSIGNED_TO = "assignedTo"
+  K_DUE_DATE = "dueDate"
+  K_ACT_KEY = "activityKey"
+
+  # JSON fragments for building requests
+  F_LEAD_START = "{\"companyName\":"
+  F_CONT_NAME = ",\"contactName\":"
+  F_CONT_EMAIL = ",\"contactEmail\":"
+  F_CONT_PHONE = ",\"contactPhone\":"
+  F_SOURCE = ",\"source\":"
+  F_LEAD_SCORE = ",\"leadScore\":"
+  F_ASSIGNED = ",\"assignedToName\":"
+  F_NOTES = ",\"notes\":"
+  F_DEF_SRC = "RSale"
+  F_NA = "NA"
+  F_A = "A"
+  F_B = "B"
+  F_RSALE_PFX = "[RSALE:#"
+  F_CAT_PFX = "][CAT:"
+  F_TIER_PFX = "][TIER:"
+  F_PORT_PFX = "][PORT:"
+  F_RSALE_TAG_END = "] "
+  F_IDEM_LEAD = "rsale-lead-"
+  F_IDEM_QUAL = "rsale-qualify-"
+  F_IDEM_CONV = "rsale-convert-"
+  F_IDEM_STAGE = "rsale-stage-"
+  F_IDEM_ACT = "act-"
+
+  # RSale daemon RPC templates
+  RPC_LEADS_1 = "{\"target\":\"worker\",\"op\":\"leads.page\",\"args\":{\"query\":{},\"limit\":200"
+  RPC_LEADS_CUR = ",\"cursor\":"
+  RPC_LEADS_END = "}}"
+  RPC_CAT_1 = "{\"target\":\"worker\",\"op\":\"categories.forLead\",\"args\":{\"leadId\":"
+  RPC_CAT_END = "}}"
+
+  # Activity request fragments
+  F_ACT_START = "{\"partnerName\":"
+  F_ACT_OPP = ",\"opportunityId\":"
+  F_ACT_TYPE = ",\"activityType\":"
+  F_ACT_SUM = ",\"summary\":"
+  F_ACT_OUT = ",\"outcomeNotes\":"
+  F_ACT_DUE = ",\"dueDate\":"
+
+  # Promote G3 request fragments
+  F_QUAL_START = "{\"status\":\"qualified\""
+  F_BANT_B = ",\"bantBudget\":"
+  F_BANT_A = ",\"bantAuthority\":"
+  F_BANT_N = ",\"bantNeed\":"
+  F_BANT_T = ",\"bantTimeline\":"
+  F_TRUE = "true"
+  F_FALSE = "false"
+  F_OPP_TITLE = "\"opportunityTitle\":"
+  F_EXP_REV = "\"expectedRevenue\":"
+  F_CLOSE_DATE = "\"expectedCloseDate\":"
+  F_TITLE = "\"title\":"
+  F_CURR = "\"currencyCode\":"
+  F_TAGS_OPEN = "\"tags\":["
+  F_PIPE = "\"pipelineName\":"
+  F_NOTES_K = "\"notes\":"
+  F_STAGE_START = "{\"stage\":"
+
+  # Output JSON fragments
+  O_ERR_1 = "{\"ok\":false,\"error\":\""
+  O_ERR_ST = "\",\"http_status\":"
+  O_END_NL = "}\n"
+  O_SYNC_1 = "{\"ok\":"
+  O_SYNC_2 = ",\"command\":\"sync-leads\",\"dry_run\":"
+  O_SYNC_3 = ",\"created\":"
+  O_SYNC_4 = ",\"updated\":"
+  O_SYNC_5 = ",\"unchanged\":"
+  O_SYNC_6 = ",\"skipped_blocked\":"
+  O_SYNC_7 = ",\"failed\":"
+
+  O_ACT_2 = ",\"command\":\"log-activity\",\"dry_run\":"
+  O_ACT_3 = ",\"logged\":"
+  O_ACT_4 = ",\"skipped_duplicate\":"
+  O_ACT_5 = ",\"failed\":"
+  O_ACT_6 = ",\"activity_type\":"
+  O_ACT_7 = ",\"activity_id\":"
+  O_ACT_8 = ",\"opportunity_id\":"
+
+  O_G3_2 = ",\"command\":\"promote-g3\",\"dry_run\":"
+  O_G3_3 = ",\"already_promoted\":"
+  O_G3_4 = ",\"rsale_lead_id\":"
+  O_G3_5 = ",\"kelvot_lead_id\":"
+  O_G3_6 = ",\"kelvot_opportunity_id\":"
+  O_G3_7 = ",\"currency_code\":"
+  O_G3_8 = ",\"stage\":"
+
+  O_PART_1 = "{\"ok\":true,\"command\":\"check-partners\",\"http_status\":200,\"total\":"
+  O_PART_2 = ",\"returned\":"
+  O_PART_3 = ",\"partners\":["
+  O_PART_I1 = "{\"partnerId\":"
+  O_PART_I2 = ",\"code\":"
+  O_PART_I3 = ",\"name\":"
+  O_PART_END = "]}\n"
+
+  # Error codes
+  E_BAD_URL = "INVALID_OR_INSECURE_URL"
+  E_NO_KEY = "MISSING_KELVOT_API_KEY"
+  E_DB_OPEN = "STATE_DB_OPEN_FAILED"
+  E_INPUT_READ = "INPUT_FILE_READ_FAILED"
+  E_JSON_PARSE = "INVALID_JSON"
+  E_RSALE_RPC = "RSALE_DAEMON_RPC_FAILED"
+  E_MISSING_ARGS = "MISSING_REQUIRED_FLAGS"
+  E_BAD_ACT_TYPE = "INVALID_ACTIVITY_TYPE"
+  E_LEAD_NOT_SYNCED = "LEAD_NOT_SYNCED_IN_STATE_DB"
+  E_KELVOT_HTTP = "KELVOT_HTTP_ERROR"
+  E_CONVERT_PARSE = "KELVOT_CONVERT_RESPONSE_INVALID"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=KSH_CFG_MAX witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=KSH_META_MAX witness=i64:plain
+proof auto rule=region_decl target=2 lo=0 hi=KSH_REQ_MAX witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=KSH_BODY_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=KSS_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=KSS_META_MAX witness=i64:plain
+proof auto rule=region_decl target=6 lo=0 hi=JSON_SRC_MAX witness=u8:plain
+proof auto rule=region_decl target=7 lo=0 hi=JSON_TAPE_MAX witness=i64:plain
+proof auto rule=region_decl target=8 lo=0 hi=JSON_STACK_MAX witness=i64:plain
+proof auto rule=region_decl target=9 lo=0 hi=JSON_OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=10 lo=0 hi=KSO_CFG_MAX witness=u8:plain
+proof auto rule=region_decl target=11 lo=0 hi=KSO_OPT_MAX witness=i64:plain
+proof auto rule=region_decl target=12 lo=0 hi=KSO_WORK_MAX witness=u8:plain
+proof auto rule=region_decl target=13 lo=0 hi=KSO_OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=14 lo=0 hi=TLS_SLOTS_WORDS witness=i64:plain
+proof auto rule=region_decl target=15 lo=0 hi=TLS_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=16 lo=0 hi=TLS_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=17 lo=0 hi=TLS_STR_MAX witness=u8:plain
+proof auto rule=region_decl target=18 lo=0 hi=KSH_TX_MAX witness=u8:plain
+proof auto rule=region_decl target=19 lo=0 hi=KSH_RX_MAX witness=u8:plain
+proof auto rule=region_decl target=20 lo=0 hi=SQLITX_HANDLES witness=i64:plain
+proof auto rule=region_decl target=21 lo=0 hi=SQLITX_SQL_MAX witness=u8:plain
+proof auto rule=region_decl target=22 lo=0 hi=SQLITX_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=23 lo=0 hi=SQLITX_NULL_MAX witness=u8:plain
+
+proof auto rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=1 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=5 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=9 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=17 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=20 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=21 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=22 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=23 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=24 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=25 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=26 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=27 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=29 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=30 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=31 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=32 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=33 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=34 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=35 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=36 lo=3 hi=i64,i64,i64 witness=i64
+# Local helper funcs 37..49 + exported 50..53
+proof auto rule=func_sig target=37 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=38 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=39 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=40 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=42 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=43 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=44 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=45 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=46 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=47 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=48 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=49 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=50 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=51 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=52 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=53 lo=0 hi=0 witness=i64
+
+func_region_effect func=0 slots=0,1 pre=owned post=owned
+func_region_effect func=1 slots=0..=3,14..=19 pre=owned post=owned
+func_region_effect func=2 slots=4,5,20..=23 pre=owned post=owned
+func_region_effect func=3 slots=5,20 pre=owned post=owned
+func_region_effect func=4 slots=4,5,20..=23 pre=owned post=owned
+func_region_effect func=5 slots=4,5,20..=23 pre=owned post=owned
+func_region_effect func=6 slots=4,5,20..=23 pre=owned post=owned
+func_region_effect func=7 slots=4,5,20..=23 pre=owned post=owned
+func_region_effect func=8 slots=4,5,20..=23 pre=owned post=owned
+func_region_effect func=9 slot=4 pre=owned post=owned
+func_region_effect func=10 slots=4,5 pre=owned post=owned
+func_region_effect func=11 slots=6..=8 pre=owned post=owned
+func_region_effect func=12 slot=7 pre=owned post=owned
+func_region_effect func=13 slot=7 pre=owned post=owned
+func_region_effect func=14 slots=6,7,9 pre=owned post=owned
+func_region_effect func=15 slot=7 pre=owned post=owned
+func_region_effect func=16 slots=6,7 pre=owned post=owned
+func_region_effect func=17 slots=6,7,9 pre=owned post=owned
+func_region_effect func=18 slot=2 pre=owned post=owned
+func_region_effect func=19 slots=2,12 pre=owned post=owned
+func_region_effect func=20 slots=2,10 pre=owned post=owned
+func_region_effect func=21 slots=2,12 pre=owned post=owned
+func_region_effect func=22 slots=2,10 pre=owned post=owned
+func_region_effect func=23 slot=2 pre=owned post=owned
+func_region_effect func=24 slot=13 pre=owned post=owned
+func_region_effect func=25 slots=12,13 pre=owned post=owned
+func_region_effect func=26 slots=10,13 pre=owned post=owned
+func_region_effect func=27 slots=12,13 pre=owned post=owned
+func_region_effect func=28 slots=10,13 pre=owned post=owned
+func_region_effect func=29 slot=13 pre=owned post=owned
+func_region_effect func=30 slot=13 pre=owned post=owned
+func_region_effect func=31 slots=2,12 pre=owned post=owned
+func_region_effect func=32 slots=1,3,12 pre=owned post=owned
+func_region_effect func=33 slots=6,7,9,12 pre=owned post=owned
+func_region_effect func=34 slots=6,7,9 pre=owned post=owned
+func_region_effect func=35 slots=6,10 pre=owned post=owned
+func_region_effect func=36 slots=0,10 pre=owned post=owned
+func_region_effect func=37 slot=2 pre=owned post=owned
+func_region_effect func=38 slot=13 pre=owned post=owned
+func_region_effect func=39 slot=0 pre=owned post=owned
+func_region_effect func=40 slot=9 pre=owned post=owned
+func_region_effect func=41 slot=12 pre=owned post=owned
+func_region_effect func=42 slot=13 pre=owned post=owned
+func_region_effect func=43 slots=0,1,10,11 pre=owned post=owned
+func_region_effect func=44 slots=4,5,10,11,20..=23 pre=owned post=owned
+func_region_effect func=45 slots=1,3,12 pre=owned post=owned
+func_region_effect func=46 slots=0..=12,14..=23 pre=owned post=owned
+func_region_effect func=47 slots=0..=12,14..=23 pre=owned post=owned
+func_region_effect func=48 slots=0..=12,14..=23 pre=owned post=owned
+func_region_effect func=49 slots=0..=12 pre=owned post=owned
+func_region_effect func=50 slots=0..=23 pre=owned post=owned
+func_region_effect func=51 slots=0..=23 pre=owned post=owned
+func_region_effect func=52 slots=0..=23 pre=owned post=owned
+func_region_effect func=53 slots=0..=23 pre=owned post=owned
+
+# func 37: req_put_data(pos, doff, dlen) -> new_pos
+$fn_37 = Func 37
+local %pos = 0
+local %doff = 1
+local %dlen = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f37_1 = CmpLt %i %dlen
+    $f37_2 = MaskNot $f37_1
+    BrIf $f37_2 1
+    $f37_s = Add %doff %i
+    $f37_b = ConstDataLoad u8x1 0 $f37_s
+    $f37_v = Cast i64x1 $f37_b
+    %pos = Call ksj::req_put_ch(%pos, $f37_v)
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %pos
+End 0
+
+# func 38: out_put_data(pos, doff, dlen) -> new_pos
+$fn_38 = Func 38
+local %pos = 0
+local %doff = 1
+local %dlen = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f38_1 = CmpLt %i %dlen
+    $f38_2 = MaskNot $f38_1
+    BrIf $f38_2 1
+    $f38_s = Add %doff %i
+    $f38_b = ConstDataLoad u8x1 0 $f38_s
+    $f38_v = Cast i64x1 $f38_b
+    %pos = Call ksj::out_put_ch(%pos, $f38_v)
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %pos
+End 0
+
+# func 39: path_put_data(pos, doff, dlen) -> new_pos (ksh.cfg[CFG_PATH+pos..])
+$fn_39 = Func 39
+local %pos = 0
+local %doff = 1
+local %dlen = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f39_1 = CmpLt %i %dlen
+    $f39_2 = MaskNot $f39_1
+    BrIf $f39_2 1
+    $f39_s = Add %doff %i
+    $f39_b = ConstDataLoad u8x1 0 $f39_s
+    $f39_d1 = Add CFG_PATH %pos
+    $f39_d = Add $f39_d1 %i
+    _ = RegionStore u8x1 0 $f39_d $f39_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f39_r = Add %pos %dlen
+Return $f39_r
+End 0
+
+# func 40: put_jkey(doff, dlen) -> dlen (copies data seg 0 -> json.out[0..dlen))
+$fn_40 = Func 40
+local %doff = 0
+local %dlen = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f40_1 = CmpLt %i %dlen
+    $f40_2 = MaskNot $f40_1
+    BrIf $f40_2 1
+    $f40_s = Add %doff %i
+    $f40_b = ConstDataLoad u8x1 0 $f40_s
+    _ = RegionStore u8x1 9 %i $f40_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %dlen
+End 0
+
+# func 41: put_skey(doff, dlen) -> dlen (copies data seg 0 -> kso.work[W_SCAN_KEY..+dlen))
+$fn_41 = Func 41
+local %doff = 0
+local %dlen = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f41_1 = CmpLt %i %dlen
+    $f41_2 = MaskNot $f41_1
+    BrIf $f41_2 1
+    $f41_s = Add %doff %i
+    $f41_b = ConstDataLoad u8x1 0 $f41_s
+    $f41_d = Add W_SCAN_KEY %i
+    _ = RegionStore u8x1 12 $f41_d $f41_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %dlen
+End 0
+
+# func 42: emit_err(code_off, code_len, http_status) -> 1
+$fn_42 = Func 42
+local %coff = 0
+local %clen = 1
+local %st = 2
+local %p = 3
+%p = 0
+%p = Call 38(%p, O_ERR_1.off, O_ERR_1.len)
+%p = Call 38(%p, %coff, %clen)
+%p = Call 38(%p, O_ERR_ST.off, O_ERR_ST.len)
+%p = Call ksj::out_put_i64(%p, %st)
+%p = Call 38(%p, O_END_NL.off, O_END_NL.len)
+_ = Call ksj::emit_out(1, %p)
+Return 1
+End 0
+
+# func 43: setup_client(is_kelvot) -> 0 ok, <0 error (-1/-2 url, -3 missing key)
+$fn_43 = Func 43
+local %isk = 0
+local %ulen = 1
+local %uoff = 2
+local %klen = 3
+local %koff = 4
+local %i = 5
+local %rc = 6
+
+$f43_k = CmpEq %isk 1
+If $f43_k
+  %uoff = O_KELVOT_URL
+  %ulen = RegionLoad 11 P_KELVOT_URL_LEN
+  %koff = O_KELVOT_KEY
+  %klen = RegionLoad 11 P_KELVOT_KEY_LEN
+Else
+  %uoff = O_RSALE_URL
+  %ulen = RegionLoad 11 P_RSALE_URL_LEN
+  %koff = O_RSALE_TOK
+  %klen = RegionLoad 11 P_RSALE_TOK_LEN
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f43_1 = CmpLt %i %ulen
+    $f43_2 = MaskNot $f43_1
+    BrIf $f43_2 1
+    $f43_s = Add %uoff %i
+    $f43_b = RegionLoad u8x1 10 $f43_s
+    $f43_d = Add CFG_URL %i
+    _ = RegionStore u8x1 0 $f43_d $f43_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+%rc = Call ksh::configure_url(%ulen)
+$f43_ok = CmpEq %rc 0
+$f43_nok = MaskNot $f43_ok
+If $f43_nok
+  Return %rc
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f43_3 = CmpLt %i %klen
+    $f43_4 = MaskNot $f43_3
+    BrIf $f43_4 1
+    $f43_ks = Add %koff %i
+    $f43_kb = RegionLoad u8x1 10 $f43_ks
+    $f43_kd = Add CFG_AUTH %i
+    _ = RegionStore u8x1 0 $f43_kd $f43_kb
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 1 M_AUTH_LEN %klen
+Return 0
+End 0
+
+# func 44: open_state_db() -> 0 ok, <0 error
+$fn_44 = Func 44
+local %plen = 0
+local %i = 1
+local %rc = 2
+%plen = RegionLoad 11 P_STATE_DB_LEN
+%i = 0
+Block
+  Loop proof=0
+    $f44_1 = CmpLt %i %plen
+    $f44_2 = MaskNot $f44_1
+    BrIf $f44_2 1
+    $f44_s = Add O_STATE_DB %i
+    $f44_b = RegionLoad u8x1 10 $f44_s
+    $f44_d = Add B_DBPATH %i
+    _ = RegionStore u8x1 4 $f44_d $f44_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+%rc = Call kss::open_db(%plen)
+Return %rc
+End 0
+
+# func 45: scan_body_id(k1_off, k1_len, dst_woff) -> len > 0 or -1
+# Tries primary key in ksh.body, then fallback "id".
+$fn_45 = Func 45
+local %koff = 0
+local %klen = 1
+local %dst = 2
+local %n = 3
+_ = Call 41(%koff, %klen)
+%n = Call ksj::scan_body_str(0, %klen, %dst, 200)
+$f45_1 = CmpGt %n 0
+If $f45_1
+  Return %n
+End
+_ = Call 41(K_ID.off, K_ID.len)
+%n = Call ksj::scan_body_str(0, K_ID.len, %dst, 200)
+Return %n
+End 0
+
+# func 46: eval_lead_categories(lead_idx, from_daemon) -> 1 allowed (W_CAT + L_CAT set), 0 blocked
+$fn_46 = Func 46
+local %lidx = 0
+local %from_d = 1
+local %allowed = 2
+local %blocked = 3
+local %vidx = 4
+local %kind = 5
+local %sz = 6
+local %i = 7
+local %elem = 8
+local %ekind = 9
+local %n = 10
+local %j = 11
+local %res = 12
+local %pos = 13
+local %st = 14
+local %bpos = 15
+local %blen = 16
+local %ch = 17
+local %tstart = 18
+local %tlen = 19
+
+%allowed = 0
+%blocked = 0
+_ = RegionStore 11 L_CAT 0
+
+# 1) Check "categories" array if present
+_ = Call 40(K_CATEGORIES.off, K_CATEGORIES.len)
+%vidx = Call json::obj_find_key(%lidx, 0, K_CATEGORIES.len)
+$f46_hc = CmpGt %vidx -1
+If $f46_hc
+  %kind = Call json::node_kind(%vidx)
+  $f46_arr = CmpEq %kind 6
+  If $f46_arr
+    %sz = Call json::node_size(%vidx)
+    %i = 0
+    Block
+      Loop proof=0
+        $f46_1 = CmpLt %i %sz
+        $f46_2 = MaskNot $f46_1
+        BrIf $f46_2 1
+        %elem = Call json::arr_get(%vidx, %i)
+        %ekind = Call json::node_kind(%elem)
+        %n = -1
+        $f46_es = CmpEq %ekind 5
+        If $f46_es
+          %n = Call json::unescape_str(%elem, 1024)
+        Else
+          $f46_eo = CmpEq %ekind 7
+          If $f46_eo
+            _ = Call 40(K_NAME.off, K_NAME.len)
+            $f46_nv = Call json::obj_find_key(%elem, 0, K_NAME.len)
+            $f46_hn = CmpGt $f46_nv -1
+            If $f46_hn
+              %n = Call json::unescape_str($f46_nv, 1024)
+            End
+          End
+        End
+        $f46_gn = CmpGt %n 0
+        If $f46_gn
+          $f46_cap = CmpGt %n 400
+          If $f46_cap
+            %n = 400
+          End
+          %j = 0
+          Block
+            Loop proof=0
+              $f46_c1 = CmpLt %j %n
+              $f46_c2 = MaskNot $f46_c1
+              BrIf $f46_c2 1
+              $f46_s = Add 1024 %j
+              $f46_b = RegionLoad u8x1 9 $f46_s
+              $f46_d = Add B_G0_IN %j
+              _ = RegionStore u8x1 4 $f46_d $f46_b
+              %j = Add %j 1
+              Br 0
+            End
+          End
+          %res = Call kss::check_gate_g0(%n)
+          $f46_hb = CmpLt %res 0
+          If $f46_hb
+            %blocked = 1
+          End
+          $f46_ok = CmpEq %res 1
+          If $f46_ok
+            $f46_first = CmpEq %allowed 0
+            If $f46_first
+              %j = 0
+              Block
+                Loop proof=0
+                  $f46_w1 = CmpLt %j %n
+                  $f46_w2 = MaskNot $f46_w1
+                  BrIf $f46_w2 1
+                  $f46_ws = Add B_G0_IN %j
+                  $f46_wb = RegionLoad u8x1 4 $f46_ws
+                  $f46_wd = Add W_CAT %j
+                  _ = RegionStore u8x1 12 $f46_wd $f46_wb
+                  %j = Add %j 1
+                  Br 0
+                End
+              End
+              _ = RegionStore 11 L_CAT %n
+            End
+            %allowed = 1
+          End
+        End
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  End
+End
+
+$f46_bchk1 = CmpEq %blocked 1
+If $f46_bchk1
+  Return 0
+End
+
+# 2) Check "category" string (supports comma-separated categories)
+_ = Call 40(K_CATEGORY.off, K_CATEGORY.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_CATEGORY.len, W_TMP1, 500)
+$f46_hc2 = CmpGt %n 0
+If $f46_hc2
+  %pos = 0
+  Block
+    Loop proof=0
+      $f46_t1 = CmpLt %pos %n
+      $f46_t2 = MaskNot $f46_t1
+      BrIf $f46_t2 1
+      %tstart = %pos
+      Block
+        Loop proof=0
+          $f46_t3 = CmpLt %pos %n
+          $f46_t4 = MaskNot $f46_t3
+          BrIf $f46_t4 1
+          $f46_ti = Add W_TMP1 %pos
+          $f46_tb = RegionLoad u8x1 12 $f46_ti
+          %ch = Cast i64x1 $f46_tb
+          $f46_cm = CmpEq %ch 44
+          BrIf $f46_cm 1
+          %pos = Add %pos 1
+          Br 0
+        End
+      End
+      %tlen = Sub %pos %tstart
+      $f46_tl = CmpGt %tlen 0
+      If $f46_tl
+        %j = 0
+        Block
+          Loop proof=0
+            $f46_x1 = CmpLt %j %tlen
+            $f46_x2 = MaskNot $f46_x1
+            BrIf $f46_x2 1
+            $f46_xs1 = Add %tstart %j
+            $f46_xs = Add W_TMP1 $f46_xs1
+            $f46_xb = RegionLoad u8x1 12 $f46_xs
+            $f46_xd = Add B_G0_IN %j
+            _ = RegionStore u8x1 4 $f46_xd $f46_xb
+            %j = Add %j 1
+            Br 0
+          End
+        End
+        %res = Call kss::check_gate_g0(%tlen)
+        $f46_hb2 = CmpLt %res 0
+        If $f46_hb2
+          Return 0
+        End
+        $f46_ok2 = CmpEq %res 1
+        If $f46_ok2
+          $f46_fa = CmpEq %allowed 0
+          If $f46_fa
+            %j = 0
+            Block
+              Loop proof=0
+                $f46_y1 = CmpLt %j %tlen
+                $f46_y2 = MaskNot $f46_y1
+                BrIf $f46_y2 1
+                $f46_ys = Add B_G0_IN %j
+                $f46_yb = RegionLoad u8x1 4 $f46_ys
+                $f46_yd = Add W_CAT %j
+                _ = RegionStore u8x1 12 $f46_yd $f46_yb
+                %j = Add %j 1
+                Br 0
+              End
+            End
+            _ = RegionStore 11 L_CAT %tlen
+          End
+          %allowed = 1
+        End
+      End
+      $f46_skc = CmpLt %pos %n
+      If $f46_skc
+        %pos = Add %pos 1
+      End
+      Br 0
+    End
+  End
+End
+
+# 3) If daemon mode and no inline category found, call RSale daemon categories.forLead
+$f46_need_rpc1 = CmpEq %allowed 0
+$f46_need_rpc2 = CmpEq %from_d 1
+$f46_need_rpc = MaskAnd $f46_need_rpc1 $f46_need_rpc2
+If $f46_need_rpc
+  $f46_crc = Call 43(0)
+  $f46_crok = CmpEq $f46_crc 0
+  If $f46_crok
+    %pos = 0
+    %pos = Call 37(%pos, RPC_CAT_1.off, RPC_CAT_1.len)
+    $f46_idl = RegionLoad 11 L_ID
+    %pos = Call ksj::req_put_work(%pos, W_ID, $f46_idl)
+    %pos = Call 37(%pos, RPC_CAT_END.off, RPC_CAT_END.len)
+    $f46_pl = Call 39(0, EP_RPC.off, EP_RPC.len)
+    %st = Call ksh::request(1, $f46_pl, 1, %pos)
+    $f46_s200 = CmpEq %st 200
+    If $f46_s200
+      # Scan all "name":"..." entries in ksh.body without touching json_tape
+      %blen = RegionLoad 1 M_BODY_LEN
+      _ = Call 41(K_NAME.off, K_NAME.len)
+      %bpos = 0
+      Block
+        Loop proof=0
+          $f46_bl = CmpLt %bpos %blen
+          $f46_nbl = MaskNot $f46_bl
+          BrIf $f46_nbl 1
+          %n = Call ksj::scan_body_str(%bpos, K_NAME.len, W_TMP1, 400)
+          $f46_nf = CmpLt %n 0
+          BrIf $f46_nf 1
+          $f46_gn2 = CmpGt %n 0
+          If $f46_gn2
+            %j = 0
+            Block
+              Loop proof=0
+                $f46_z1 = CmpLt %j %n
+                $f46_z2 = MaskNot $f46_z1
+                BrIf $f46_z2 1
+                $f46_zs = Add W_TMP1 %j
+                $f46_zb = RegionLoad u8x1 12 $f46_zs
+                $f46_zd = Add B_G0_IN %j
+                _ = RegionStore u8x1 4 $f46_zd $f46_zb
+                %j = Add %j 1
+                Br 0
+              End
+            End
+            %res = Call kss::check_gate_g0(%n)
+            $f46_hb3 = CmpLt %res 0
+            If $f46_hb3
+              Return 0
+            End
+            $f46_ok3 = CmpEq %res 1
+            If $f46_ok3
+              $f46_fa3 = CmpEq %allowed 0
+              If $f46_fa3
+                %j = 0
+                Block
+                  Loop proof=0
+                    $f46_q1 = CmpLt %j %n
+                    $f46_q2 = MaskNot $f46_q1
+                    BrIf $f46_q2 1
+                    $f46_qs = Add B_G0_IN %j
+                    $f46_qb = RegionLoad u8x1 4 $f46_qs
+                    $f46_qd = Add W_CAT %j
+                    _ = RegionStore u8x1 12 $f46_qd $f46_qb
+                    %j = Add %j 1
+                    Br 0
+                  End
+                End
+                _ = RegionStore 11 L_CAT %n
+              End
+              %allowed = 1
+            End
+          End
+          # Advance bpos past the current "name" occurrence (find next '{' or '}' after bpos+1)
+          %bpos = Add %bpos 1
+          Block
+            Loop proof=0
+              $f46_a1 = CmpLt %bpos %blen
+              $f46_a2 = MaskNot $f46_a1
+              BrIf $f46_a2 1
+              $f46_ab = RegionLoad u8x1 3 %bpos
+              %ch = Cast i64x1 $f46_ab
+              $f46_rcb = CmpEq %ch 125
+              BrIf $f46_rcb 1
+              %bpos = Add %bpos 1
+              Br 0
+            End
+          End
+          %bpos = Add %bpos 1
+          Br 0
+        End
+      End
+    End
+  End
+End
+
+Return %allowed
+End 0
+
+# func 47: process_lead_obj(lidx, from_daemon) -> 0
+$fn_47 = Func 47
+local %lidx = 0
+local %from_d = 1
+local %n = 2
+local %pos = 3
+local %i = 4
+local %mres = 5
+local %same = 6
+local %dry = 7
+local %st = 8
+local %klen = 9
+local %plen = 10
+local %ch = 11
+local %score = 12
+local %cat_len = 13
+local %id_len = 14
+local %fn_pos = 15
+
+# 1) Extract rsale_lead_id
+_ = Call 40(K_ID.off, K_ID.len)
+%id_len = Call ksj::jget_str_to_work(%lidx, K_ID.len, W_ID, 200)
+$f47_nid1 = CmpLt %id_len 1
+If $f47_nid1
+  _ = Call 40(K_RSALE_LEAD_ID.off, K_RSALE_LEAD_ID.len)
+  %id_len = Call ksj::jget_str_to_work(%lidx, K_RSALE_LEAD_ID.len, W_ID, 200)
+End
+$f47_nid2 = CmpLt %id_len 1
+If $f47_nid2
+  _ = Call 40(K_RSALE_LEAD_ID2.off, K_RSALE_LEAD_ID2.len)
+  %id_len = Call ksj::jget_str_to_work(%lidx, K_RSALE_LEAD_ID2.len, W_ID, 200)
+End
+$f47_nid3 = CmpLt %id_len 1
+If $f47_nid3
+  $f47_cf = RegionLoad 11 C_FAILED
+  $f47_cf1 = Add $f47_cf 1
+  _ = RegionStore 11 C_FAILED $f47_cf1
+  Return 0
+End
+_ = RegionStore 11 L_ID %id_len
+
+# 2) Gate G0 check (HARD BLOCK -> 0 HTTP requests to KELVOT!)
+$f47_g0 = Call 46(%lidx, %from_d)
+$f47_blk = CmpEq $f47_g0 0
+If $f47_blk
+  $f47_cb = RegionLoad 11 C_BLOCKED
+  $f47_cb1 = Add $f47_cb 1
+  _ = RegionStore 11 C_BLOCKED $f47_cb1
+  Return 0
+End
+%cat_len = RegionLoad 11 L_CAT
+
+# 3) Extract lead fields
+_ = Call 40(K_COMP_NAME.off, K_COMP_NAME.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_COMP_NAME.len, W_COMP, 400)
+$f47_nc = CmpLt %n 1
+If $f47_nc
+  _ = Call 40(K_COMP.off, K_COMP.len)
+  %n = Call ksj::jget_str_to_work(%lidx, K_COMP.len, W_COMP, 400)
+End
+$f47_nc0 = CmpLt %n 0
+If $f47_nc0
+  %n = 0
+End
+_ = RegionStore 11 L_COMP %n
+
+_ = Call 40(K_CONT_NAME.off, K_CONT_NAME.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_CONT_NAME.len, W_NAME, 400)
+$f47_nn = CmpLt %n 1
+If $f47_nn
+  _ = Call 40(K_NAME.off, K_NAME.len)
+  %n = Call ksj::jget_str_to_work(%lidx, K_NAME.len, W_NAME, 400)
+End
+$f47_nn0 = CmpLt %n 0
+If $f47_nn0
+  %n = 0
+End
+_ = RegionStore 11 L_NAME %n
+
+# Fallback company <-> name if one is empty
+$f47_lc = RegionLoad 11 L_COMP
+$f47_ln = RegionLoad 11 L_NAME
+$f47_fc = CmpEq $f47_lc 0
+$f47_hn = CmpGt $f47_ln 0
+$f47_doc = MaskAnd $f47_fc $f47_hn
+If $f47_doc
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_c1 = CmpLt %i $f47_ln
+      $f47_c2 = MaskNot $f47_c1
+      BrIf $f47_c2 1
+      $f47_cs = Add W_NAME %i
+      $f47_cb2 = RegionLoad u8x1 12 $f47_cs
+      $f47_cd = Add W_COMP %i
+      _ = RegionStore u8x1 12 $f47_cd $f47_cb2
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 L_COMP $f47_ln
+End
+$f47_lc2 = RegionLoad 11 L_COMP
+$f47_fn = CmpEq $f47_ln 0
+$f47_hc2 = CmpGt $f47_lc2 0
+$f47_don = MaskAnd $f47_fn $f47_hc2
+If $f47_don
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_n1 = CmpLt %i $f47_lc2
+      $f47_n2 = MaskNot $f47_n1
+      BrIf $f47_n2 1
+      $f47_ns = Add W_COMP %i
+      $f47_nb2 = RegionLoad u8x1 12 $f47_ns
+      $f47_nd = Add W_NAME %i
+      _ = RegionStore u8x1 12 $f47_nd $f47_nb2
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 L_NAME $f47_lc2
+End
+
+_ = Call 40(K_CONT_EMAIL.off, K_CONT_EMAIL.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_CONT_EMAIL.len, W_EMAIL, 250)
+$f47_ne = CmpLt %n 1
+If $f47_ne
+  _ = Call 40(K_EMAIL.off, K_EMAIL.len)
+  %n = Call ksj::jget_str_to_work(%lidx, K_EMAIL.len, W_EMAIL, 250)
+End
+$f47_ne0 = CmpLt %n 0
+If $f47_ne0
+  %n = 0
+End
+_ = RegionStore 11 L_EMAIL %n
+
+_ = Call 40(K_CONT_PHONE.off, K_CONT_PHONE.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_CONT_PHONE.len, W_PHONE, 128)
+$f47_np = CmpLt %n 1
+If $f47_np
+  _ = Call 40(K_PHONE.off, K_PHONE.len)
+  %n = Call ksj::jget_str_to_work(%lidx, K_PHONE.len, W_PHONE, 128)
+End
+$f47_np0 = CmpLt %n 0
+If $f47_np0
+  %n = 0
+End
+_ = RegionStore 11 L_PHONE %n
+
+_ = Call 40(K_SOURCE.off, K_SOURCE.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_SOURCE.len, W_SRC, 128)
+$f47_nsrc = CmpLt %n 1
+If $f47_nsrc
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_sr1 = CmpLt %i F_DEF_SRC.len
+      $f47_sr2 = MaskNot $f47_sr1
+      BrIf $f47_sr2 1
+      $f47_srs = Add F_DEF_SRC.off %i
+      $f47_srb = ConstDataLoad u8x1 0 $f47_srs
+      $f47_srd = Add W_SRC %i
+      _ = RegionStore u8x1 12 $f47_srd $f47_srb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %n = F_DEF_SRC.len
+End
+_ = RegionStore 11 L_SRC %n
+
+# Score (leadScore / meddicScore / meddic_score / lead_score)
+_ = Call 40(K_LEAD_SCORE.off, K_LEAD_SCORE.len)
+%score = Call ksj::jget_i64_clamp(%lidx, K_LEAD_SCORE.len, -1)
+$f47_sc1 = CmpLt %score 0
+If $f47_sc1
+  _ = Call 40(K_MEDDIC_SCORE.off, K_MEDDIC_SCORE.len)
+  %score = Call ksj::jget_i64_clamp(%lidx, K_MEDDIC_SCORE.len, -1)
+End
+$f47_sc2 = CmpLt %score 0
+If $f47_sc2
+  _ = Call 40(K_MEDDIC_SCORE2.off, K_MEDDIC_SCORE2.len)
+  %score = Call ksj::jget_i64_clamp(%lidx, K_MEDDIC_SCORE2.len, -1)
+End
+$f47_sc3 = CmpLt %score 0
+If $f47_sc3
+  _ = Call 40(K_LEAD_SCORE2.off, K_LEAD_SCORE2.len)
+  %score = Call ksj::jget_i64_clamp(%lidx, K_LEAD_SCORE2.len, -1)
+End
+_ = RegionStore 11 L_SCORE %score
+
+# Tier (explicit "tier" or derived A/B from category or NA)
+_ = Call 40(K_TIER.off, K_TIER.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_TIER.len, W_TIER, 64)
+$f47_nt = CmpLt %n 1
+If $f47_nt
+  # Derive A or B from W_CAT if present, else NA
+  $f47_c78 = Cast u8x1 78
+  _ = RegionStore u8x1 12 W_TIER $f47_c78
+  $f47_t1 = Add W_TIER 1
+  $f47_c65 = Cast u8x1 65
+  _ = RegionStore u8x1 12 $f47_t1 $f47_c65
+  %n = 2
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_ti1 = Add %i 2
+      $f47_ti2 = CmpLt $f47_ti1 %cat_len
+      $f47_ti3 = MaskNot $f47_ti2
+      BrIf $f47_ti3 1
+      $f47_p0 = Add W_CAT %i
+      $f47_b0a = RegionLoad u8x1 12 $f47_p0
+      $f47_b0 = Cast i64x1 $f47_b0a
+      $f47_p1 = Add $f47_p0 1
+      $f47_b1a = RegionLoad u8x1 12 $f47_p1
+      $f47_b1 = Cast i64x1 $f47_b1a
+      $f47_p2 = Add $f47_p0 2
+      $f47_b2a = RegionLoad u8x1 12 $f47_p2
+      $f47_b2 = Cast i64x1 $f47_b2a
+      $f47_da1 = CmpEq $f47_b0 45
+      $f47_da2 = CmpEq $f47_b2 45
+      $f47_da = MaskAnd $f47_da1 $f47_da2
+      If $f47_da
+        $f47_ia1 = CmpEq $f47_b1 65
+        $f47_ia2 = CmpEq $f47_b1 97
+        $f47_ia = MaskOr $f47_ia1 $f47_ia2
+        If $f47_ia
+          $f47_ca = Cast u8x1 65
+          _ = RegionStore u8x1 12 W_TIER $f47_ca
+          %n = 1
+          Br 3
+        End
+        $f47_ib1 = CmpEq $f47_b1 66
+        $f47_ib2 = CmpEq $f47_b1 98
+        $f47_ib = MaskOr $f47_ib1 $f47_ib2
+        If $f47_ib
+          $f47_cb3 = Cast u8x1 66
+          _ = RegionStore u8x1 12 W_TIER $f47_cb3
+          %n = 1
+          Br 3
+        End
+      End
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  # Also handle trailing -A / -B when tier is still NA
+  $f47_still_na = CmpEq %n 2
+  $f47_cl2a = CmpGt %cat_len 2
+  $f47_chk_end = MaskAnd $f47_still_na $f47_cl2a
+  If $f47_chk_end
+    $f47_e2i = Sub %cat_len 2
+    $f47_e1i = Sub %cat_len 1
+    $f47_ep2 = Add W_CAT $f47_e2i
+    $f47_ep1 = Add W_CAT $f47_e1i
+    $f47_eb2a = RegionLoad u8x1 12 $f47_ep2
+    $f47_eb2 = Cast i64x1 $f47_eb2a
+    $f47_eb1a = RegionLoad u8x1 12 $f47_ep1
+    $f47_eb1 = Cast i64x1 $f47_eb1a
+    $f47_edsh = CmpEq $f47_eb2 45
+    If $f47_edsh
+      $f47_ea1 = CmpEq $f47_eb1 65
+      $f47_ea2 = CmpEq $f47_eb1 97
+      $f47_ea = MaskOr $f47_ea1 $f47_ea2
+      If $f47_ea
+        $f47_cea = Cast u8x1 65
+        _ = RegionStore u8x1 12 W_TIER $f47_cea
+        %n = 1
+      End
+      $f47_eb1x = CmpEq $f47_eb1 66
+      $f47_eb2x = CmpEq $f47_eb1 98
+      $f47_eb = MaskOr $f47_eb1x $f47_eb2x
+      If $f47_eb
+        $f47_ceb = Cast u8x1 66
+        _ = RegionStore u8x1 12 W_TIER $f47_ceb
+        %n = 1
+      End
+    End
+  End
+End
+_ = RegionStore 11 L_TIER %n
+
+# Port (explicit "port" or NA)
+_ = Call 40(K_PORT.off, K_PORT.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_PORT.len, W_PORT, 128)
+$f47_npo = CmpLt %n 1
+If $f47_npo
+  $f47_p78 = Cast u8x1 78
+  _ = RegionStore u8x1 12 W_PORT $f47_p78
+  $f47_po1 = Add W_PORT 1
+  $f47_p65 = Cast u8x1 65
+  _ = RegionStore u8x1 12 $f47_po1 $f47_p65
+  %n = 2
+End
+_ = RegionStore 11 L_PORT %n
+
+# Owner / assignedToName
+_ = Call 40(K_ASSIGNED.off, K_ASSIGNED.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_ASSIGNED.len, W_OWNER, 200)
+$f47_no = CmpLt %n 1
+If $f47_no
+  _ = Call 40(K_OWNER.off, K_OWNER.len)
+  %n = Call ksj::jget_str_to_work(%lidx, K_OWNER.len, W_OWNER, 200)
+End
+$f47_no0 = CmpLt %n 0
+If $f47_no0
+  %n = 0
+End
+_ = RegionStore 11 L_OWNER %n
+
+# Original notes / about
+_ = Call 40(K_NOTES.off, K_NOTES.len)
+%n = Call ksj::jget_str_to_work(%lidx, K_NOTES.len, W_ONOTES, 3500)
+$f47_nno = CmpLt %n 1
+If $f47_nno
+  _ = Call 40(K_ABOUT.off, K_ABOUT.len)
+  %n = Call ksj::jget_str_to_work(%lidx, K_ABOUT.len, W_ONOTES, 3500)
+End
+$f47_nno0 = CmpLt %n 0
+If $f47_nno0
+  %n = 0
+End
+_ = RegionStore 11 L_ONOTES %n
+
+# 4) Compose W_FNOTES: [RSALE:#<id>][CAT:<cat>][TIER:<tier>][PORT:<port>] <orig_notes>
+%fn_pos = 0
+%i = 0
+Block
+  Loop proof=0
+    $f47_m1 = CmpLt %i F_RSALE_PFX.len
+    $f47_m2 = MaskNot $f47_m1
+    BrIf $f47_m2 1
+    $f47_ms = Add F_RSALE_PFX.off %i
+    $f47_mb = ConstDataLoad u8x1 0 $f47_ms
+    $f47_md = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md $f47_mb
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_m3 = CmpLt %i %id_len
+    $f47_m4 = MaskNot $f47_m3
+    BrIf $f47_m4 1
+    $f47_ms2 = Add W_ID %i
+    $f47_mb2 = RegionLoad u8x1 12 $f47_ms2
+    $f47_md2 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md2 $f47_mb2
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_m5 = CmpLt %i F_CAT_PFX.len
+    $f47_m6 = MaskNot $f47_m5
+    BrIf $f47_m6 1
+    $f47_ms3 = Add F_CAT_PFX.off %i
+    $f47_mb3 = ConstDataLoad u8x1 0 $f47_ms3
+    $f47_md3 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md3 $f47_mb3
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_m7 = CmpLt %i %cat_len
+    $f47_m8 = MaskNot $f47_m7
+    BrIf $f47_m8 1
+    $f47_ms4 = Add W_CAT %i
+    $f47_mb4 = RegionLoad u8x1 12 $f47_ms4
+    $f47_md4 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md4 $f47_mb4
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_m9 = CmpLt %i F_TIER_PFX.len
+    $f47_m10 = MaskNot $f47_m9
+    BrIf $f47_m10 1
+    $f47_ms5 = Add F_TIER_PFX.off %i
+    $f47_mb5 = ConstDataLoad u8x1 0 $f47_ms5
+    $f47_md5 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md5 $f47_mb5
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f47_tlen = RegionLoad 11 L_TIER
+%i = 0
+Block
+  Loop proof=0
+    $f47_m11 = CmpLt %i $f47_tlen
+    $f47_m12 = MaskNot $f47_m11
+    BrIf $f47_m12 1
+    $f47_ms6 = Add W_TIER %i
+    $f47_mb6 = RegionLoad u8x1 12 $f47_ms6
+    $f47_md6 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md6 $f47_mb6
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_m13 = CmpLt %i F_PORT_PFX.len
+    $f47_m14 = MaskNot $f47_m13
+    BrIf $f47_m14 1
+    $f47_ms7 = Add F_PORT_PFX.off %i
+    $f47_mb7 = ConstDataLoad u8x1 0 $f47_ms7
+    $f47_md7 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md7 $f47_mb7
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f47_polen = RegionLoad 11 L_PORT
+%i = 0
+Block
+  Loop proof=0
+    $f47_m15 = CmpLt %i $f47_polen
+    $f47_m16 = MaskNot $f47_m15
+    BrIf $f47_m16 1
+    $f47_ms8 = Add W_PORT %i
+    $f47_mb8 = RegionLoad u8x1 12 $f47_ms8
+    $f47_md8 = Add W_FNOTES %fn_pos
+    _ = RegionStore u8x1 12 $f47_md8 $f47_mb8
+    %fn_pos = Add %fn_pos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f47_md9 = Add W_FNOTES %fn_pos
+$f47_rb9 = Cast u8x1 93
+_ = RegionStore u8x1 12 $f47_md9 $f47_rb9
+%fn_pos = Add %fn_pos 1
+
+$f47_onl = RegionLoad 11 L_ONOTES
+$f47_hon = CmpGt $f47_onl 0
+If $f47_hon
+  $f47_md10 = Add W_FNOTES %fn_pos
+  $f47_sp = Cast u8x1 32
+  _ = RegionStore u8x1 12 $f47_md10 $f47_sp
+  %fn_pos = Add %fn_pos 1
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_m17 = CmpLt %i $f47_onl
+      $f47_m18 = MaskNot $f47_m17
+      BrIf $f47_m18 1
+      $f47_ms9 = Add W_ONOTES %i
+      $f47_mb9 = RegionLoad u8x1 12 $f47_ms9
+      $f47_md11 = Add W_FNOTES %fn_pos
+      _ = RegionStore u8x1 12 $f47_md11 $f47_mb9
+      %fn_pos = Add %fn_pos 1
+      %i = Add %i 1
+      Br 0
+    End
+  End
+End
+_ = RegionStore 11 L_FNOTES %fn_pos
+
+# 5) Build CreateLeadBody JSON in ksh.req
+%pos = 0
+%pos = Call 37(%pos, F_LEAD_START.off, F_LEAD_START.len)
+$f47_cl = RegionLoad 11 L_COMP
+%pos = Call ksj::req_put_json_work(%pos, W_COMP, $f47_cl)
+%pos = Call 37(%pos, F_CONT_NAME.off, F_CONT_NAME.len)
+$f47_nl = RegionLoad 11 L_NAME
+%pos = Call ksj::req_put_json_work(%pos, W_NAME, $f47_nl)
+
+$f47_el = RegionLoad 11 L_EMAIL
+$f47_he = CmpGt $f47_el 0
+If $f47_he
+  %pos = Call 37(%pos, F_CONT_EMAIL.off, F_CONT_EMAIL.len)
+  %pos = Call ksj::req_put_json_work(%pos, W_EMAIL, $f47_el)
+End
+
+$f47_pl2 = RegionLoad 11 L_PHONE
+$f47_hp = CmpGt $f47_pl2 0
+If $f47_hp
+  %pos = Call 37(%pos, F_CONT_PHONE.off, F_CONT_PHONE.len)
+  %pos = Call ksj::req_put_json_work(%pos, W_PHONE, $f47_pl2)
+End
+
+$f47_sl = RegionLoad 11 L_SRC
+%pos = Call 37(%pos, F_SOURCE.off, F_SOURCE.len)
+%pos = Call ksj::req_put_json_work(%pos, W_SRC, $f47_sl)
+
+$f47_hsc = CmpGt %score -1
+If $f47_hsc
+  %pos = Call 37(%pos, F_LEAD_SCORE.off, F_LEAD_SCORE.len)
+  %pos = Call ksj::req_put_i64(%pos, %score)
+End
+
+$f47_ol = RegionLoad 11 L_OWNER
+$f47_ho = CmpGt $f47_ol 0
+If $f47_ho
+  %pos = Call 37(%pos, F_ASSIGNED.off, F_ASSIGNED.len)
+  %pos = Call ksj::req_put_json_work(%pos, W_OWNER, $f47_ol)
+End
+
+%pos = Call 37(%pos, F_NOTES.off, F_NOTES.len)
+%pos = Call ksj::req_put_json_work(%pos, W_FNOTES, %fn_pos)
+%pos = Call ksj::req_put_ch(%pos, 125)
+
+# 6) Hash canonical payload -> W_HASH[0..32)
+_ = Call ksj::hash_req_to_work(%pos, W_HASH)
+
+# 7) Lookup in SQLite lead_sync_map
+%i = 0
+Block
+  Loop proof=0
+    $f47_r1 = CmpLt %i %id_len
+    $f47_r2 = MaskNot $f47_r1
+    BrIf $f47_r2 1
+    $f47_rs = Add W_ID %i
+    $f47_rb = RegionLoad u8x1 12 $f47_rs
+    $f47_rd = Add B_RSALE_ID %i
+    _ = RegionStore u8x1 4 $f47_rd $f47_rb
+    %i = Add %i 1
+    Br 0
+  End
+End
+%mres = Call kss::get_lead_map(%id_len)
+%dry = RegionLoad 11 P_DRY_RUN
+
+$f47_found = CmpEq %mres 1
+If $f47_found
+  # Compare hash
+  $f47_oh = RegionLoad 5 S_HASH_LEN
+  %same = 0
+  $f47_h32 = CmpEq $f47_oh 32
+  If $f47_h32
+    %same = 1
+    %i = 0
+    Block
+      Loop proof=0
+        $f47_hcp1 = CmpLt %i 32
+        $f47_hcp2 = MaskNot $f47_hcp1
+        BrIf $f47_hcp2 1
+        $f47_ha = Add W_HASH %i
+        $f47_hb = Add B_HASH %i
+        $f47_va0 = RegionLoad u8x1 12 $f47_ha
+        $f47_va = Cast i64x1 $f47_va0
+        $f47_vb0 = RegionLoad u8x1 4 $f47_hb
+        $f47_vb = Cast i64x1 $f47_vb0
+        $f47_eq = CmpEq $f47_va $f47_vb
+        $f47_neq = MaskNot $f47_eq
+        If $f47_neq
+          %same = 0
+          Br 2
+        End
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  End
+  $f47_iss = CmpEq %same 1
+  If $f47_iss
+    $f47_cu = RegionLoad 11 C_UNCHANGED
+    $f47_cu1 = Add $f47_cu 1
+    _ = RegionStore 11 C_UNCHANGED $f47_cu1
+    Return 0
+  End
+
+  # Payload changed -> PUT /api/v1/enterprise/crm/leads/{kelvot_lead_id}
+  $f47_isd = CmpEq %dry 1
+  If $f47_isd
+    $f47_cup = RegionLoad 11 C_UPDATED
+    $f47_cup1 = Add $f47_cup 1
+    _ = RegionStore 11 C_UPDATED $f47_cup1
+    Return 0
+  End
+
+  _ = Call 43(1)
+  %plen = Call 39(0, EP_LEADS.off, EP_LEADS.len)
+  $f47_slp = Add CFG_PATH %plen
+  $f47_slc = Cast u8x1 47
+  _ = RegionStore u8x1 0 $f47_slp $f47_slc
+  %plen = Add %plen 1
+  %klen = RegionLoad 5 S_KELVOT_LEN
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_k1 = CmpLt %i %klen
+      $f47_k2 = MaskNot $f47_k1
+      BrIf $f47_k2 1
+      $f47_ks = Add B_KELVOT_ID %i
+      $f47_kb = RegionLoad u8x1 4 $f47_ks
+      $f47_kd1 = Add CFG_PATH %plen
+      $f47_kd = Add $f47_kd1 %i
+      _ = RegionStore u8x1 0 $f47_kd $f47_kb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %plen = Add %plen %klen
+  %st = Call ksh::request(2, %plen, 2, %pos)
+  $f47_s1 = CmpLt %st 200
+  $f47_s2 = CmpGt %st 299
+  $f47_sbad = MaskOr $f47_s1 $f47_s2
+  If $f47_sbad
+    $f47_cf2 = RegionLoad 11 C_FAILED
+    $f47_cf2n = Add $f47_cf2 1
+    _ = RegionStore 11 C_FAILED $f47_cf2n
+    Return 0
+  End
+
+  # Update SQLite hash & category (preserve kelvot_lead_id and kelvot_opportunity_id)
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_uh1 = CmpLt %i 32
+      $f47_uh2 = MaskNot $f47_uh1
+      BrIf $f47_uh2 1
+      $f47_uhs = Add W_HASH %i
+      $f47_uhb = RegionLoad u8x1 12 $f47_uhs
+      $f47_uhd = Add B_HASH %i
+      _ = RegionStore u8x1 4 $f47_uhd $f47_uhb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f47_uc1 = CmpLt %i %cat_len
+      $f47_uc2 = MaskNot $f47_uc1
+      BrIf $f47_uc2 1
+      $f47_ucs = Add W_CAT %i
+      $f47_ucb = RegionLoad u8x1 12 $f47_ucs
+      $f47_ucd = Add B_CAT %i
+      _ = RegionStore u8x1 4 $f47_ucd $f47_ucb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 5 S_RSALE_LEN %id_len
+  _ = RegionStore 5 S_HASH_LEN 32
+  _ = RegionStore 5 S_CAT_LEN %cat_len
+  _ = Call kss::upsert_lead_map()
+  $f47_cup2 = RegionLoad 11 C_UPDATED
+  $f47_cup2n = Add $f47_cup2 1
+  _ = RegionStore 11 C_UPDATED $f47_cup2n
+  Return 0
+End
+
+# Not found -> POST /api/v1/enterprise/crm/leads
+$f47_isd2 = CmpEq %dry 1
+If $f47_isd2
+  $f47_cc = RegionLoad 11 C_CREATED
+  $f47_cc1 = Add $f47_cc 1
+  _ = RegionStore 11 C_CREATED $f47_cc1
+  Return 0
+End
+
+_ = Call 43(1)
+%plen = Call 39(0, EP_LEADS.off, EP_LEADS.len)
+# Set x-idempotency-key: rsale-lead-<id>-<hash[0..16]>
+%klen = 0
+%i = 0
+Block
+  Loop proof=0
+    $f47_i1 = CmpLt %i F_IDEM_LEAD.len
+    $f47_i2 = MaskNot $f47_i1
+    BrIf $f47_i2 1
+    $f47_is = Add F_IDEM_LEAD.off %i
+    $f47_imb = ConstDataLoad u8x1 0 $f47_is
+    $f47_id = Add CFG_IDEM %klen
+    _ = RegionStore u8x1 0 $f47_id $f47_imb
+    %klen = Add %klen 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_i3 = CmpLt %i %id_len
+    $f47_i4 = MaskNot $f47_i3
+    BrIf $f47_i4 1
+    $f47_is2 = Add W_ID %i
+    $f47_imb2 = RegionLoad u8x1 12 $f47_is2
+    $f47_id2 = Add CFG_IDEM %klen
+    _ = RegionStore u8x1 0 $f47_id2 $f47_imb2
+    %klen = Add %klen 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f47_idd = Add CFG_IDEM %klen
+$f47_dsh = Cast u8x1 45
+_ = RegionStore u8x1 0 $f47_idd $f47_dsh
+%klen = Add %klen 1
+%i = 0
+Block
+  Loop proof=0
+    $f47_i5 = CmpLt %i 16
+    $f47_i6 = MaskNot $f47_i5
+    BrIf $f47_i6 1
+    $f47_is3 = Add W_HASH %i
+    $f47_ib3 = RegionLoad u8x1 12 $f47_is3
+    $f47_id3 = Add CFG_IDEM %klen
+    _ = RegionStore u8x1 0 $f47_id3 $f47_ib3
+    %klen = Add %klen 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 1 M_IDEM_LEN %klen
+
+%st = Call ksh::request(1, %plen, 2, %pos)
+$f47_pst1 = CmpLt %st 200
+$f47_pst2 = CmpGt %st 299
+$f47_pbad = MaskOr $f47_pst1 $f47_pst2
+If $f47_pbad
+  $f47_cf3 = RegionLoad 11 C_FAILED
+  $f47_cf3n = Add $f47_cf3 1
+  _ = RegionStore 11 C_FAILED $f47_cf3n
+  Return 0
+End
+
+# Extract leadId (fallback lead_id, id) from response body
+%n = Call 45(K_LEAD_ID.off, K_LEAD_ID.len, W_EXT_ID)
+$f47_nlid = CmpLt %n 1
+If $f47_nlid
+  %n = Call 45(K_LEAD_ID2.off, K_LEAD_ID2.len, W_EXT_ID)
+End
+$f47_nlid2 = CmpLt %n 1
+If $f47_nlid2
+  $f47_cf4 = RegionLoad 11 C_FAILED
+  $f47_cf4n = Add $f47_cf4 1
+  _ = RegionStore 11 C_FAILED $f47_cf4n
+  Return 0
+End
+
+# Persist mapping immediately into SQLite
+%i = 0
+Block
+  Loop proof=0
+    $f47_sk1 = CmpLt %i %n
+    $f47_sk2 = MaskNot $f47_sk1
+    BrIf $f47_sk2 1
+    $f47_sks = Add W_EXT_ID %i
+    $f47_skb = RegionLoad u8x1 12 $f47_sks
+    $f47_skd = Add B_KELVOT_ID %i
+    _ = RegionStore u8x1 4 $f47_skd $f47_skb
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_sh1 = CmpLt %i 32
+    $f47_sh2 = MaskNot $f47_sh1
+    BrIf $f47_sh2 1
+    $f47_shs = Add W_HASH %i
+    $f47_shb = RegionLoad u8x1 12 $f47_shs
+    $f47_shd = Add B_HASH %i
+    _ = RegionStore u8x1 4 $f47_shd $f47_shb
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f47_sc1b = CmpLt %i %cat_len
+    $f47_sc2b = MaskNot $f47_sc1b
+    BrIf $f47_sc2b 1
+    $f47_scs = Add W_CAT %i
+    $f47_scb = RegionLoad u8x1 12 $f47_scs
+    $f47_scd = Add B_CAT %i
+    _ = RegionStore u8x1 4 $f47_scd $f47_scb
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 5 S_RSALE_LEN %id_len
+_ = RegionStore 5 S_KELVOT_LEN %n
+_ = RegionStore 5 S_OPP_LEN 0
+_ = RegionStore 5 S_HASH_LEN 32
+_ = RegionStore 5 S_CAT_LEN %cat_len
+_ = Call kss::upsert_lead_map()
+
+$f47_cc2 = RegionLoad 11 C_CREATED
+$f47_cc2n = Add $f47_cc2 1
+_ = RegionStore 11 C_CREATED $f47_cc2n
+Return 0
+End 0
+
+# func 48: process_single_activity() -> 0 ok, 1 http/runtime error, 2 validation error
+# Uses kso.cfg fields (O_RSALE_LEAD_ID, O_OPP_ID, O_PARTNER_NAME, O_ACT_TYPE, O_SUMMARY, O_VOC, O_ASSIGNED_TO, O_DUE_DATE, O_ACT_KEY)
+$fn_48 = Func 48
+local %tlen = 0
+local %i = 1
+local %plen = 2
+local %rlen = 3
+local %olen = 4
+local %slen = 5
+local %vlen = 6
+local %alen = 7
+local %dlen = 8
+local %klen = 9
+local %pos = 10
+local %tpos = 11
+local %pfx_len = 12
+local %mtype_len = 13
+local %dry = 14
+local %st = 15
+local %n = 16
+local %hpfx_m = 17
+
+%plen = RegionLoad 11 P_PARTNER_NAME_LEN
+%slen = RegionLoad 11 P_SUMMARY_LEN
+%tlen = RegionLoad 11 P_ACT_TYPE_LEN
+$f48_m1 = CmpLt %plen 1
+$f48_m2 = CmpLt %slen 1
+$f48_m3 = CmpLt %tlen 1
+$f48_m12 = MaskOr $f48_m1 $f48_m2
+$f48_miss = MaskOr $f48_m12 $f48_m3
+If $f48_miss
+  Return 2
+End
+
+# Map activityType via kss::map_activity_type
+%i = 0
+Block
+  Loop proof=0
+    $f48_1 = CmpLt %i %tlen
+    $f48_2 = MaskNot $f48_1
+    BrIf $f48_2 1
+    $f48_ts = Add O_ACT_TYPE %i
+    $f48_tb = RegionLoad u8x1 10 $f48_ts
+    $f48_td = Add B_G0_IN %i
+    _ = RegionStore u8x1 4 $f48_td $f48_tb
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f48_mok = Call kss::map_activity_type(%tlen)
+$f48_mbad = CmpEq $f48_mok 0
+If $f48_mbad
+  Return 2
+End
+%mtype_len = RegionLoad 5 S_ACT_TYPE_LEN
+%pfx_len = RegionLoad 5 S_ACT_PFX_LEN
+
+# Resolve opportunityId from SQLite if not explicitly provided and rsale_lead_id is given
+%rlen = RegionLoad 11 P_RSALE_LEAD_ID_LEN
+%olen = RegionLoad 11 P_OPP_ID_LEN
+$f48_no_opp = CmpEq %olen 0
+$f48_has_rid = CmpGt %rlen 0
+$f48_lkp = MaskAnd $f48_no_opp $f48_has_rid
+If $f48_lkp
+  %i = 0
+  Block
+    Loop proof=0
+      $f48_r1 = CmpLt %i %rlen
+      $f48_r2 = MaskNot $f48_r1
+      BrIf $f48_r2 1
+      $f48_rs = Add O_RSALE_LEAD_ID %i
+      $f48_rb = RegionLoad u8x1 10 $f48_rs
+      $f48_rd = Add B_RSALE_ID %i
+      _ = RegionStore u8x1 4 $f48_rd $f48_rb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f48_gr = Call kss::get_lead_map(%rlen)
+  $f48_gf = CmpEq $f48_gr 1
+  If $f48_gf
+    $f48_sol = RegionLoad 5 S_OPP_LEN
+    $f48_hso = CmpGt $f48_sol 0
+    If $f48_hso
+      %i = 0
+      Block
+        Loop proof=0
+          $f48_o1 = CmpLt %i $f48_sol
+          $f48_o2 = MaskNot $f48_o1
+          BrIf $f48_o2 1
+          $f48_os = Add B_OPP_ID %i
+          $f48_ob = RegionLoad u8x1 4 $f48_os
+          $f48_od = Add O_OPP_ID %i
+          _ = RegionStore u8x1 10 $f48_od $f48_ob
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      %olen = $f48_sol
+      _ = RegionStore 11 P_OPP_ID_LEN %olen
+    End
+  End
+End
+
+# Compose summary into W_TMP1: [<pfx> ][[RSALE:#<id>] ]<summary> (avoid duplicating existing prefixes)
+%tpos = 0
+$f48_hpfx = CmpGt %pfx_len 0
+If $f48_hpfx
+  # Check if O_SUMMARY already starts with B_ACT_PFX
+  %hpfx_m = 0
+  $f48_slg = CmpLt %slen %pfx_len
+  $f48_slge = MaskNot $f48_slg
+  If $f48_slge
+    %hpfx_m = 1
+    %i = 0
+    Block
+      Loop proof=0
+        $f48_ck1 = CmpLt %i %pfx_len
+        $f48_ck2 = MaskNot $f48_ck1
+        BrIf $f48_ck2 1
+        $f48_cks = Add O_SUMMARY %i
+        $f48_ckb = RegionLoad u8x1 10 $f48_cks
+        $f48_ckv = Cast i64x1 $f48_ckb
+        $f48_pk1 = Add B_ACT_PFX %i
+        $f48_pkb = RegionLoad u8x1 4 $f48_pk1
+        $f48_pkv = Cast i64x1 $f48_pkb
+        $f48_pkeq = CmpEq $f48_ckv $f48_pkv
+        $f48_pkne = MaskNot $f48_pkeq
+        If $f48_pkne
+          %hpfx_m = 0
+          Br 2
+        End
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  End
+  $f48_add_pfx = CmpEq %hpfx_m 0
+  If $f48_add_pfx
+    %i = 0
+    Block
+      Loop proof=0
+        $f48_p1 = CmpLt %i %pfx_len
+        $f48_p2 = MaskNot $f48_p1
+        BrIf $f48_p2 1
+        $f48_ps = Add B_ACT_PFX %i
+        $f48_pb = RegionLoad u8x1 4 $f48_ps
+        $f48_pd = Add W_TMP1 %tpos
+        _ = RegionStore u8x1 12 $f48_pd $f48_pb
+        %tpos = Add %tpos 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    $f48_sp1 = Add W_TMP1 %tpos
+    $f48_spc1 = Cast u8x1 32
+    _ = RegionStore u8x1 12 $f48_sp1 $f48_spc1
+    %tpos = Add %tpos 1
+  End
+End
+$f48_hr2 = CmpGt %rlen 0
+If $f48_hr2
+  # Check if O_SUMMARY already contains "[RSALE:#"
+  %n = 0
+  $f48_sr_lim = Sub %slen F_RSALE_PFX.len
+  $f48_sr_lim1 = Add $f48_sr_lim 1
+  %i = 0
+  Block
+    Loop proof=0
+      $f48_sr1 = CmpLt %i $f48_sr_lim1
+      $f48_sr2 = MaskNot $f48_sr1
+      BrIf $f48_sr2 1
+      %hpfx_m = 1
+      %pos = 0
+      Block
+        Loop proof=0
+          $f48_sr3 = CmpLt %pos F_RSALE_PFX.len
+          $f48_sr4 = MaskNot $f48_sr3
+          BrIf $f48_sr4 1
+          $f48_sri1 = Add %i %pos
+          $f48_sri2 = Add O_SUMMARY $f48_sri1
+          $f48_srb1 = RegionLoad u8x1 10 $f48_sri2
+          $f48_srv1 = Cast i64x1 $f48_srb1
+          $f48_sri3 = Add F_RSALE_PFX.off %pos
+          $f48_srb2 = ConstDataLoad u8x1 0 $f48_sri3
+          $f48_srv2 = Cast i64x1 $f48_srb2
+          $f48_sreq = CmpEq $f48_srv1 $f48_srv2
+          $f48_srne = MaskNot $f48_sreq
+          If $f48_srne
+            %hpfx_m = 0
+            Br 2
+          End
+          %pos = Add %pos 1
+          Br 0
+        End
+      End
+      $f48_sfnd = CmpEq %hpfx_m 1
+      If $f48_sfnd
+        %n = 1
+        Br 2
+      End
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f48_add_rs = CmpEq %n 0
+  If $f48_add_rs
+    %i = 0
+    Block
+      Loop proof=0
+        $f48_t1 = CmpLt %i F_RSALE_PFX.len
+        $f48_t2 = MaskNot $f48_t1
+        BrIf $f48_t2 1
+        $f48_ts2 = Add F_RSALE_PFX.off %i
+        $f48_tb2 = ConstDataLoad u8x1 0 $f48_ts2
+        $f48_td2 = Add W_TMP1 %tpos
+        _ = RegionStore u8x1 12 $f48_td2 $f48_tb2
+        %tpos = Add %tpos 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %i = 0
+    Block
+      Loop proof=0
+        $f48_t3 = CmpLt %i %rlen
+        $f48_t4 = MaskNot $f48_t3
+        BrIf $f48_t4 1
+        $f48_ts3 = Add O_RSALE_LEAD_ID %i
+        $f48_tb3 = RegionLoad u8x1 10 $f48_ts3
+        $f48_td3 = Add W_TMP1 %tpos
+        _ = RegionStore u8x1 12 $f48_td3 $f48_tb3
+        %tpos = Add %tpos 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %i = 0
+    Block
+      Loop proof=0
+        $f48_t5 = CmpLt %i F_RSALE_TAG_END.len
+        $f48_t6 = MaskNot $f48_t5
+        BrIf $f48_t6 1
+        $f48_ts4 = Add F_RSALE_TAG_END.off %i
+        $f48_tb4 = ConstDataLoad u8x1 0 $f48_ts4
+        $f48_td4 = Add W_TMP1 %tpos
+        _ = RegionStore u8x1 12 $f48_td4 $f48_tb4
+        %tpos = Add %tpos 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f48_s1 = CmpLt %i %slen
+    $f48_s2 = MaskNot $f48_s1
+    BrIf $f48_s2 1
+    $f48_ss = Add O_SUMMARY %i
+    $f48_sb = RegionLoad u8x1 10 $f48_ss
+    $f48_sd = Add W_TMP1 %tpos
+    _ = RegionStore u8x1 12 $f48_sd $f48_sb
+    %tpos = Add %tpos 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+# Build CreateActivityBody JSON in ksh.req
+# Copy mapped activity_type from kss.buf[B_ACT_TYPE] to W_TMP2 for JSON writing
+%i = 0
+Block
+  Loop proof=0
+    $f48_mt1 = CmpLt %i %mtype_len
+    $f48_mt2 = MaskNot $f48_mt1
+    BrIf $f48_mt2 1
+    $f48_mts = Add B_ACT_TYPE %i
+    $f48_mtb = RegionLoad u8x1 4 $f48_mts
+    $f48_mtd = Add W_TMP2 %i
+    _ = RegionStore u8x1 12 $f48_mtd $f48_mtb
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%pos = 0
+%pos = Call 37(%pos, F_ACT_START.off, F_ACT_START.len)
+%pos = Call ksj::req_put_json_cfg(%pos, O_PARTNER_NAME, %plen)
+$f48_ho = CmpGt %olen 0
+If $f48_ho
+  %pos = Call 37(%pos, F_ACT_OPP.off, F_ACT_OPP.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_OPP_ID, %olen)
+End
+%pos = Call 37(%pos, F_ACT_TYPE.off, F_ACT_TYPE.len)
+%pos = Call ksj::req_put_json_work(%pos, W_TMP2, %mtype_len)
+%pos = Call 37(%pos, F_ACT_SUM.off, F_ACT_SUM.len)
+%pos = Call ksj::req_put_json_work(%pos, W_TMP1, %tpos)
+
+%vlen = RegionLoad 11 P_VOC_LEN
+$f48_hv = CmpGt %vlen 0
+If $f48_hv
+  %pos = Call 37(%pos, F_ACT_OUT.off, F_ACT_OUT.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_VOC, %vlen)
+End
+
+%alen = RegionLoad 11 P_ASSIGNED_TO_LEN
+$f48_ha = CmpGt %alen 0
+If $f48_ha
+  %pos = Call 37(%pos, F_ASSIGNED.off, F_ASSIGNED.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_ASSIGNED_TO, %alen)
+End
+
+%dlen = RegionLoad 11 P_DUE_DATE_LEN
+$f48_hd = CmpGt %dlen 0
+If $f48_hd
+  %pos = Call 37(%pos, F_ACT_DUE.off, F_ACT_DUE.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_DUE_DATE, %dlen)
+End
+%pos = Call ksj::req_put_ch(%pos, 125)
+
+# Activity idempotency key -> W_ACT_KEY & kss.buf[B_ACT_KEY]
+%klen = RegionLoad 11 P_ACT_KEY_LEN
+$f48_hk = CmpGt %klen 0
+If $f48_hk
+  %i = 0
+  Block
+    Loop proof=0
+      $f48_ak1 = CmpLt %i %klen
+      $f48_ak2 = MaskNot $f48_ak1
+      BrIf $f48_ak2 1
+      $f48_aks = Add O_ACT_KEY %i
+      $f48_akb = RegionLoad u8x1 10 $f48_aks
+      $f48_akd = Add B_ACT_KEY %i
+      _ = RegionStore u8x1 4 $f48_akd $f48_akb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+Else
+  _ = Call ksj::hash_req_to_work(%pos, W_HASH)
+  %klen = 0
+  %i = 0
+  Block
+    Loop proof=0
+      $f48_ak3 = CmpLt %i F_IDEM_ACT.len
+      $f48_ak4 = MaskNot $f48_ak3
+      BrIf $f48_ak4 1
+      $f48_aks2 = Add F_IDEM_ACT.off %i
+      $f48_akb2 = ConstDataLoad u8x1 0 $f48_aks2
+      $f48_akd2 = Add B_ACT_KEY %klen
+      _ = RegionStore u8x1 4 $f48_akd2 $f48_akb2
+      %klen = Add %klen 1
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f48_ak5 = CmpLt %i 24
+      $f48_ak6 = MaskNot $f48_ak5
+      BrIf $f48_ak6 1
+      $f48_aks3 = Add W_HASH %i
+      $f48_akb3 = RegionLoad u8x1 12 $f48_aks3
+      $f48_akd3 = Add B_ACT_KEY %klen
+      _ = RegionStore u8x1 4 $f48_akd3 $f48_akb3
+      %klen = Add %klen 1
+      %i = Add %i 1
+      Br 0
+    End
+  End
+End
+
+# Check activity_sync_log dedupe
+$f48_dup = Call kss::has_activity(%klen)
+$f48_isdup = CmpEq $f48_dup 1
+If $f48_isdup
+  $f48_cd = RegionLoad 11 C_SKIPDUP
+  $f48_cd1 = Add $f48_cd 1
+  _ = RegionStore 11 C_SKIPDUP $f48_cd1
+  # Copy existing activity_id to W_ACT_OUT_ID
+  $f48_eal = RegionLoad 5 S_ACT_ID_LEN
+  %i = 0
+  Block
+    Loop proof=0
+      $f48_ea1 = CmpLt %i $f48_eal
+      $f48_ea2 = MaskNot $f48_ea1
+      BrIf $f48_ea2 1
+      $f48_eas = Add B_ACT_ID %i
+      $f48_eab = RegionLoad u8x1 4 $f48_eas
+      $f48_ead = Add W_ACT_OUT_ID %i
+      _ = RegionStore u8x1 12 $f48_ead $f48_eab
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 L_EXT $f48_eal
+  Return 0
+End
+
+%dry = RegionLoad 11 P_DRY_RUN
+$f48_isdry = CmpEq %dry 1
+If $f48_isdry
+  $f48_cl = RegionLoad 11 C_LOGGED
+  $f48_cl1 = Add $f48_cl 1
+  _ = RegionStore 11 C_LOGGED $f48_cl1
+  Return 0
+End
+
+# Send POST /api/v1/enterprise/crm/activities
+$f48_cr = Call 43(1)
+$f48_cr0 = CmpEq $f48_cr 0
+$f48_crb = MaskNot $f48_cr0
+If $f48_crb
+  Return 1
+End
+$f48_ep = Call 39(0, EP_ACTIVITIES.off, EP_ACTIVITIES.len)
+%i = 0
+Block
+  Loop proof=0
+    $f48_ik1 = CmpLt %i %klen
+    $f48_ik2 = MaskNot $f48_ik1
+    BrIf $f48_ik2 1
+    $f48_iks = Add B_ACT_KEY %i
+    $f48_ikb = RegionLoad u8x1 4 $f48_iks
+    $f48_ikd = Add CFG_IDEM %i
+    _ = RegionStore u8x1 0 $f48_ikd $f48_ikb
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 1 M_IDEM_LEN %klen
+
+%st = Call ksh::request(1, $f48_ep, 2, %pos)
+$f48_st1 = CmpLt %st 200
+$f48_st2 = CmpGt %st 299
+$f48_stbad = MaskOr $f48_st1 $f48_st2
+If $f48_stbad
+  $f48_cf = RegionLoad 11 C_FAILED
+  $f48_cf1 = Add $f48_cf 1
+  _ = RegionStore 11 C_FAILED $f48_cf1
+  Return 1
+End
+
+%n = Call 45(K_ACT_ID.off, K_ACT_ID.len, W_ACT_OUT_ID)
+$f48_na1 = CmpLt %n 1
+If $f48_na1
+  %n = Call 45(K_ACT_ID2.off, K_ACT_ID2.len, W_ACT_OUT_ID)
+End
+$f48_na2 = CmpLt %n 0
+If $f48_na2
+  %n = 0
+End
+_ = RegionStore 11 L_EXT %n
+
+# Record in activity_sync_log
+%i = 0
+Block
+  Loop proof=0
+    $f48_ar1 = CmpLt %i %rlen
+    $f48_ar2 = MaskNot $f48_ar1
+    BrIf $f48_ar2 1
+    $f48_ars = Add O_RSALE_LEAD_ID %i
+    $f48_arb = RegionLoad u8x1 10 $f48_ars
+    $f48_ard = Add B_RSALE_ID %i
+    _ = RegionStore u8x1 4 $f48_ard $f48_arb
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f48_aa1 = CmpLt %i %n
+    $f48_aa2 = MaskNot $f48_aa1
+    BrIf $f48_aa2 1
+    $f48_aas = Add W_ACT_OUT_ID %i
+    $f48_aab = RegionLoad u8x1 12 $f48_aas
+    $f48_aad = Add B_ACT_ID %i
+    _ = RegionStore u8x1 4 $f48_aad $f48_aab
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f48_ao1 = CmpLt %i %olen
+    $f48_ao2 = MaskNot $f48_ao1
+    BrIf $f48_ao2 1
+    $f48_aos = Add O_OPP_ID %i
+    $f48_aob = RegionLoad u8x1 10 $f48_aos
+    $f48_aod = Add B_OPP_ID %i
+    _ = RegionStore u8x1 4 $f48_aod $f48_aob
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 5 S_ACT_KEY_LEN %klen
+_ = RegionStore 5 S_RSALE_LEN %rlen
+_ = RegionStore 5 S_ACT_ID_LEN %n
+_ = RegionStore 5 S_OPP_LEN %olen
+_ = RegionStore 5 S_ACT_TYPE_LEN %mtype_len
+_ = Call kss::record_activity()
+
+$f48_cl2 = RegionLoad 11 C_LOGGED
+$f48_cl2n = Add $f48_cl2 1
+_ = RegionStore 11 C_LOGGED $f48_cl2n
+Return 0
+End 0
+
+# func 49: load_activity_obj_to_cfg(obj_idx) -> 0
+$fn_49 = Func 49
+local %oidx = 0
+local %n = 1
+local %i = 2
+
+_ = RegionStore 11 P_RSALE_LEAD_ID_LEN 0
+_ = RegionStore 11 P_OPP_ID_LEN 0
+_ = RegionStore 11 P_PARTNER_NAME_LEN 0
+_ = RegionStore 11 P_ACT_TYPE_LEN 0
+_ = RegionStore 11 P_SUMMARY_LEN 0
+_ = RegionStore 11 P_VOC_LEN 0
+_ = RegionStore 11 P_ASSIGNED_TO_LEN 0
+_ = RegionStore 11 P_DUE_DATE_LEN 0
+_ = RegionStore 11 P_ACT_KEY_LEN 0
+
+_ = Call 40(K_RSALE_LEAD_ID2.off, K_RSALE_LEAD_ID2.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_RSALE_LEAD_ID2.len, W_TMP1, 200)
+$f49_r1 = CmpLt %n 1
+If $f49_r1
+  _ = Call 40(K_RSALE_LEAD_ID.off, K_RSALE_LEAD_ID.len)
+  %n = Call ksj::jget_str_to_work(%oidx, K_RSALE_LEAD_ID.len, W_TMP1, 200)
+End
+$f49_r2 = CmpGt %n 0
+If $f49_r2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_ra = CmpLt %i %n
+      $f49_rb = MaskNot $f49_ra
+      BrIf $f49_rb 1
+      $f49_rs = Add W_TMP1 %i
+      $f49_rc = RegionLoad u8x1 12 $f49_rs
+      $f49_rd = Add O_RSALE_LEAD_ID %i
+      _ = RegionStore u8x1 10 $f49_rd $f49_rc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_RSALE_LEAD_ID_LEN %n
+End
+
+_ = Call 40(K_OPP_ID.off, K_OPP_ID.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_OPP_ID.len, W_TMP1, 200)
+$f49_o1 = CmpLt %n 1
+If $f49_o1
+  _ = Call 40(K_OPP_ID2.off, K_OPP_ID2.len)
+  %n = Call ksj::jget_str_to_work(%oidx, K_OPP_ID2.len, W_TMP1, 200)
+End
+$f49_o2 = CmpGt %n 0
+If $f49_o2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_oa = CmpLt %i %n
+      $f49_ob = MaskNot $f49_oa
+      BrIf $f49_ob 1
+      $f49_os = Add W_TMP1 %i
+      $f49_oc = RegionLoad u8x1 12 $f49_os
+      $f49_od = Add O_OPP_ID %i
+      _ = RegionStore u8x1 10 $f49_od $f49_oc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_OPP_ID_LEN %n
+End
+
+_ = Call 40(K_PARTNER_NAME.off, K_PARTNER_NAME.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_PARTNER_NAME.len, W_TMP1, 400)
+$f49_p1 = CmpLt %n 1
+If $f49_p1
+  _ = Call 40(K_PARTNER_NAME2.off, K_PARTNER_NAME2.len)
+  %n = Call ksj::jget_str_to_work(%oidx, K_PARTNER_NAME2.len, W_TMP1, 400)
+End
+$f49_p2 = CmpGt %n 0
+If $f49_p2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_pa = CmpLt %i %n
+      $f49_pb = MaskNot $f49_pa
+      BrIf $f49_pb 1
+      $f49_ps = Add W_TMP1 %i
+      $f49_pc = RegionLoad u8x1 12 $f49_ps
+      $f49_pd = Add O_PARTNER_NAME %i
+      _ = RegionStore u8x1 10 $f49_pd $f49_pc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_PARTNER_NAME_LEN %n
+End
+
+_ = Call 40(K_TYPE.off, K_TYPE.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_TYPE.len, W_TMP1, 64)
+$f49_t1 = CmpLt %n 1
+If $f49_t1
+  _ = Call 40(K_ACT_TYPE.off, K_ACT_TYPE.len)
+  %n = Call ksj::jget_str_to_work(%oidx, K_ACT_TYPE.len, W_TMP1, 64)
+End
+$f49_t2 = CmpGt %n 0
+If $f49_t2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_ta = CmpLt %i %n
+      $f49_tb = MaskNot $f49_ta
+      BrIf $f49_tb 1
+      $f49_ts = Add W_TMP1 %i
+      $f49_tc = RegionLoad u8x1 12 $f49_ts
+      $f49_td = Add O_ACT_TYPE %i
+      _ = RegionStore u8x1 10 $f49_td $f49_tc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_ACT_TYPE_LEN %n
+End
+
+_ = Call 40(K_SUMMARY.off, K_SUMMARY.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_SUMMARY.len, W_TMP1, 1800)
+$f49_s2 = CmpGt %n 0
+If $f49_s2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_sa = CmpLt %i %n
+      $f49_sb = MaskNot $f49_sa
+      BrIf $f49_sb 1
+      $f49_ss = Add W_TMP1 %i
+      $f49_sc = RegionLoad u8x1 12 $f49_ss
+      $f49_sd = Add O_SUMMARY %i
+      _ = RegionStore u8x1 10 $f49_sd $f49_sc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_SUMMARY_LEN %n
+End
+
+_ = Call 40(K_VOC.off, K_VOC.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_VOC.len, W_TMP1, 4000)
+$f49_v1 = CmpLt %n 1
+If $f49_v1
+  _ = Call 40(K_OUTCOME.off, K_OUTCOME.len)
+  %n = Call ksj::jget_str_to_work(%oidx, K_OUTCOME.len, W_TMP1, 4000)
+End
+$f49_v2 = CmpGt %n 0
+If $f49_v2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_va = CmpLt %i %n
+      $f49_vb = MaskNot $f49_va
+      BrIf $f49_vb 1
+      $f49_vs = Add W_TMP1 %i
+      $f49_vc = RegionLoad u8x1 12 $f49_vs
+      $f49_vd = Add O_VOC %i
+      _ = RegionStore u8x1 10 $f49_vd $f49_vc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_VOC_LEN %n
+End
+
+_ = Call 40(K_ASSIGNED.off, K_ASSIGNED.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_ASSIGNED.len, W_TMP1, 400)
+$f49_a1 = CmpLt %n 1
+If $f49_a1
+  _ = Call 40(K_ASSIGNED_TO.off, K_ASSIGNED_TO.len)
+  %n = Call ksj::jget_str_to_work(%oidx, K_ASSIGNED_TO.len, W_TMP1, 400)
+End
+$f49_a2 = CmpGt %n 0
+If $f49_a2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_aa = CmpLt %i %n
+      $f49_ab = MaskNot $f49_aa
+      BrIf $f49_ab 1
+      $f49_as = Add W_TMP1 %i
+      $f49_ac = RegionLoad u8x1 12 $f49_as
+      $f49_ad = Add O_ASSIGNED_TO %i
+      _ = RegionStore u8x1 10 $f49_ad $f49_ac
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_ASSIGNED_TO_LEN %n
+End
+
+_ = Call 40(K_DUE_DATE.off, K_DUE_DATE.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_DUE_DATE.len, W_TMP1, 64)
+$f49_d2 = CmpGt %n 0
+If $f49_d2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_da = CmpLt %i %n
+      $f49_db = MaskNot $f49_da
+      BrIf $f49_db 1
+      $f49_ds = Add W_TMP1 %i
+      $f49_dc = RegionLoad u8x1 12 $f49_ds
+      $f49_dd = Add O_DUE_DATE %i
+      _ = RegionStore u8x1 10 $f49_dd $f49_dc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_DUE_DATE_LEN %n
+End
+
+_ = Call 40(K_ACT_KEY.off, K_ACT_KEY.len)
+%n = Call ksj::jget_str_to_work(%oidx, K_ACT_KEY.len, W_TMP1, 400)
+$f49_k2 = CmpGt %n 0
+If $f49_k2
+  %i = 0
+  Block
+    Loop proof=0
+      $f49_ka = CmpLt %i %n
+      $f49_kb = MaskNot $f49_ka
+      BrIf $f49_kb 1
+      $f49_ks = Add W_TMP1 %i
+      $f49_kc = RegionLoad u8x1 12 $f49_ks
+      $f49_kd = Add O_ACT_KEY %i
+      _ = RegionStore u8x1 10 $f49_kd $f49_kc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  _ = RegionStore 11 P_ACT_KEY_LEN %n
+End
+
+Return 0
+End 0
+
+# func 50: kso::cmd_sync_leads() -> 0 ok, 1 error, 2 usage
+$fn_50 = Func kso::cmd_sync_leads
+local %rc = 0
+local %inlen = 1
+local %rd = 2
+local %arr = 3
+local %kind = 4
+local %sz = 5
+local %i = 6
+local %elem = 7
+local %page = 8
+local %pos = 9
+local %st = 10
+local %blen = 11
+local %clen = 12
+local %res_obj = 13
+local %dry = 14
+local %failed = 15
+
+# Validate KELVOT URL & API key (unless dry-run)
+%rc = Call 43(1)
+$f50_ub = CmpLt %rc 0
+If $f50_ub
+  _ = Call 42(E_BAD_URL.off, E_BAD_URL.len, %rc)
+  Return 2
+End
+%dry = RegionLoad 11 P_DRY_RUN
+$f50_kl0 = RegionLoad 11 P_KELVOT_KEY_LEN
+$f50_nk1 = CmpEq $f50_kl0 0
+$f50_nd = CmpEq %dry 0
+$f50_nk = MaskAnd $f50_nk1 $f50_nd
+If $f50_nk
+  _ = Call 42(E_NO_KEY.off, E_NO_KEY.len, 0)
+  Return 2
+End
+
+%rc = Call 44()
+$f50_db = CmpLt %rc 0
+If $f50_db
+  _ = Call 42(E_DB_OPEN.off, E_DB_OPEN.len, %rc)
+  Return 1
+End
+
+_ = RegionStore 11 C_CREATED 0
+_ = RegionStore 11 C_UPDATED 0
+_ = RegionStore 11 C_UNCHANGED 0
+_ = RegionStore 11 C_BLOCKED 0
+_ = RegionStore 11 C_FAILED 0
+
+%inlen = RegionLoad 11 P_INPUT_FILE_LEN
+$f50_hf = CmpGt %inlen 0
+If $f50_hf
+  # Read JSON from --input-file
+  %rd = Call ksj::read_file_to_jsrc(O_INPUT_FILE, %inlen)
+  $f50_rf = CmpLt %rd 1
+  If $f50_rf
+    _ = Call kss::close_db()
+    _ = Call 42(E_INPUT_READ.off, E_INPUT_READ.len, %rd)
+    Return 1
+  End
+  $f50_np = Call json::parse(%rd)
+  $f50_pf = CmpLt $f50_np 1
+  If $f50_pf
+    _ = Call kss::close_db()
+    _ = Call 42(E_JSON_PARSE.off, E_JSON_PARSE.len, $f50_np)
+    Return 1
+  End
+  %arr = -1
+  %kind = Call json::node_kind(0)
+  $f50_ia = CmpEq %kind 6
+  If $f50_ia
+    %arr = 0
+  Else
+    $f50_io = CmpEq %kind 7
+    If $f50_io
+      _ = Call 40(K_ITEMS.off, K_ITEMS.len)
+      %arr = Call json::obj_find_key(0, 0, K_ITEMS.len)
+      $f50_ni1 = CmpLt %arr 0
+      If $f50_ni1
+        _ = Call 40(K_LEADS.off, K_LEADS.len)
+        %arr = Call json::obj_find_key(0, 0, K_LEADS.len)
+      End
+      $f50_ni2 = CmpLt %arr 0
+      If $f50_ni2
+        _ = Call 40(K_RESULT.off, K_RESULT.len)
+        %res_obj = Call json::obj_find_key(0, 0, K_RESULT.len)
+        $f50_hr = CmpGt %res_obj -1
+        If $f50_hr
+          _ = Call 40(K_ITEMS.off, K_ITEMS.len)
+          %arr = Call json::obj_find_key(%res_obj, 0, K_ITEMS.len)
+        End
+      End
+    End
+  End
+  $f50_ba = CmpLt %arr 0
+  If $f50_ba
+    _ = Call kss::close_db()
+    _ = Call 42(E_JSON_PARSE.off, E_JSON_PARSE.len, -1)
+    Return 1
+  End
+  %sz = Call json::node_size(%arr)
+  %i = 0
+  Block
+    Loop proof=0
+      $f50_1 = CmpLt %i %sz
+      $f50_2 = MaskNot $f50_1
+      BrIf $f50_2 1
+      %elem = Call json::arr_get(%arr, %i)
+      _ = Call 47(%elem, 0)
+      %i = Add %i 1
+      Br 0
+    End
+  End
+Else
+  # Paginated RSale daemon RPC: POST /v1/rpc leads.page
+  _ = RegionStore 11 L_CURSOR 0
+  %page = 0
+  Block
+    Loop proof=0
+      $f50_p1 = CmpLt %page 50
+      $f50_p2 = MaskNot $f50_p1
+      BrIf $f50_p2 1
+      %rc = Call 43(0)
+      $f50_rb = CmpLt %rc 0
+      If $f50_rb
+        _ = Call kss::close_db()
+        _ = Call 42(E_BAD_URL.off, E_BAD_URL.len, %rc)
+        Return 2
+      End
+      %pos = 0
+      %pos = Call 37(%pos, RPC_LEADS_1.off, RPC_LEADS_1.len)
+      %clen = RegionLoad 11 L_CURSOR
+      $f50_hc = CmpGt %clen 0
+      If $f50_hc
+        %pos = Call 37(%pos, RPC_LEADS_CUR.off, RPC_LEADS_CUR.len)
+        %pos = Call ksj::req_put_json_work(%pos, W_TMP2, %clen)
+      End
+      %pos = Call 37(%pos, RPC_LEADS_END.off, RPC_LEADS_END.len)
+      $f50_ep = Call 39(0, EP_RPC.off, EP_RPC.len)
+      %st = Call ksh::request(1, $f50_ep, 1, %pos)
+      $f50_ok2 = CmpEq %st 200
+      $f50_nok2 = MaskNot $f50_ok2
+      If $f50_nok2
+        _ = Call kss::close_db()
+        _ = Call 42(E_RSALE_RPC.off, E_RSALE_RPC.len, %st)
+        Return 1
+      End
+      %blen = RegionLoad 1 M_BODY_LEN
+      $f50_bcap = CmpGt %blen 500000
+      If $f50_bcap
+        %blen = 500000
+      End
+      %i = 0
+      Block
+        Loop proof=0
+          $f50_cp1 = CmpLt %i %blen
+          $f50_cp2 = MaskNot $f50_cp1
+          BrIf $f50_cp2 1
+          $f50_cb = RegionLoad u8x1 3 %i
+          _ = RegionStore u8x1 6 %i $f50_cb
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      $f50_np2 = Call json::parse(%blen)
+      $f50_pf2 = CmpLt $f50_np2 1
+      If $f50_pf2
+        _ = Call kss::close_db()
+        _ = Call 42(E_JSON_PARSE.off, E_JSON_PARSE.len, $f50_np2)
+        Return 1
+      End
+      _ = Call 40(K_RESULT.off, K_RESULT.len)
+      %res_obj = Call json::obj_find_key(0, 0, K_RESULT.len)
+      $f50_nres = CmpLt %res_obj 0
+      If $f50_nres
+        %res_obj = 0
+      End
+      # Extract nextCursor before iterating
+      _ = Call 40(K_NEXT_CURSOR.off, K_NEXT_CURSOR.len)
+      %clen = Call ksj::jget_str_to_work(%res_obj, K_NEXT_CURSOR.len, W_TMP2, 512)
+      $f50_nc0 = CmpLt %clen 0
+      If $f50_nc0
+        %clen = 0
+      End
+      _ = RegionStore 11 L_CURSOR %clen
+      _ = Call 40(K_ITEMS.off, K_ITEMS.len)
+      %arr = Call json::obj_find_key(%res_obj, 0, K_ITEMS.len)
+      $f50_na = CmpLt %arr 0
+      If $f50_na
+        Br 2
+      End
+      %sz = Call json::node_size(%arr)
+      %i = 0
+      Block
+        Loop proof=0
+          $f50_l1 = CmpLt %i %sz
+          $f50_l2 = MaskNot $f50_l1
+          BrIf $f50_l2 1
+          %elem = Call json::arr_get(%arr, %i)
+          _ = Call 47(%elem, 1)
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      $f50_done = CmpEq %clen 0
+      BrIf $f50_done 1
+      %page = Add %page 1
+      Br 0
+    End
+  End
+End
+
+_ = Call kss::close_db()
+
+%failed = RegionLoad 11 C_FAILED
+%pos = 0
+%pos = Call 38(%pos, O_SYNC_1.off, O_SYNC_1.len)
+$f50_allok = CmpEq %failed 0
+If $f50_allok
+  %pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+Else
+  %pos = Call 38(%pos, F_FALSE.off, F_FALSE.len)
+End
+%pos = Call 38(%pos, O_SYNC_2.off, O_SYNC_2.len)
+$f50_isd = CmpEq %dry 1
+If $f50_isd
+  %pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+Else
+  %pos = Call 38(%pos, F_FALSE.off, F_FALSE.len)
+End
+%pos = Call 38(%pos, O_SYNC_3.off, O_SYNC_3.len)
+$f50_vc = RegionLoad 11 C_CREATED
+%pos = Call ksj::out_put_i64(%pos, $f50_vc)
+%pos = Call 38(%pos, O_SYNC_4.off, O_SYNC_4.len)
+$f50_vu = RegionLoad 11 C_UPDATED
+%pos = Call ksj::out_put_i64(%pos, $f50_vu)
+%pos = Call 38(%pos, O_SYNC_5.off, O_SYNC_5.len)
+$f50_vn = RegionLoad 11 C_UNCHANGED
+%pos = Call ksj::out_put_i64(%pos, $f50_vn)
+%pos = Call 38(%pos, O_SYNC_6.off, O_SYNC_6.len)
+$f50_vb = RegionLoad 11 C_BLOCKED
+%pos = Call ksj::out_put_i64(%pos, $f50_vb)
+%pos = Call 38(%pos, O_SYNC_7.off, O_SYNC_7.len)
+%pos = Call ksj::out_put_i64(%pos, %failed)
+%pos = Call 38(%pos, O_END_NL.off, O_END_NL.len)
+_ = Call ksj::emit_out(1, %pos)
+
+$f50_hf2 = CmpGt %failed 0
+If $f50_hf2
+  Return 1
+End
+Return 0
+End 0
+
+# func 51: kso::cmd_log_activity() -> 0 ok, 1 error, 2 usage
+$fn_51 = Func kso::cmd_log_activity
+local %rc = 0
+local %dry = 1
+local %inlen = 2
+local %rd = 3
+local %kind = 4
+local %sz = 5
+local %i = 6
+local %elem = 7
+local %pos = 8
+local %failed = 9
+local %mt_len = 10
+local %ext_len = 11
+local %opp_len = 12
+
+%rc = Call 43(1)
+$f51_ub = CmpLt %rc 0
+If $f51_ub
+  _ = Call 42(E_BAD_URL.off, E_BAD_URL.len, %rc)
+  Return 2
+End
+%dry = RegionLoad 11 P_DRY_RUN
+$f51_kl0 = RegionLoad 11 P_KELVOT_KEY_LEN
+$f51_nk1 = CmpEq $f51_kl0 0
+$f51_nd = CmpEq %dry 0
+$f51_nk = MaskAnd $f51_nk1 $f51_nd
+If $f51_nk
+  _ = Call 42(E_NO_KEY.off, E_NO_KEY.len, 0)
+  Return 2
+End
+
+%rc = Call 44()
+$f51_db = CmpLt %rc 0
+If $f51_db
+  _ = Call 42(E_DB_OPEN.off, E_DB_OPEN.len, %rc)
+  Return 1
+End
+
+_ = RegionStore 11 C_LOGGED 0
+_ = RegionStore 11 C_SKIPDUP 0
+_ = RegionStore 11 C_FAILED 0
+_ = RegionStore 11 L_EXT 0
+
+%inlen = RegionLoad 11 P_INPUT_FILE_LEN
+$f51_hf = CmpGt %inlen 0
+If $f51_hf
+  %rd = Call ksj::read_file_to_jsrc(O_INPUT_FILE, %inlen)
+  $f51_rf = CmpLt %rd 1
+  If $f51_rf
+    _ = Call kss::close_db()
+    _ = Call 42(E_INPUT_READ.off, E_INPUT_READ.len, %rd)
+    Return 1
+  End
+  $f51_np = Call json::parse(%rd)
+  $f51_pf = CmpLt $f51_np 1
+  If $f51_pf
+    _ = Call kss::close_db()
+    _ = Call 42(E_JSON_PARSE.off, E_JSON_PARSE.len, $f51_np)
+    Return 1
+  End
+  %kind = Call json::node_kind(0)
+  $f51_arr = CmpEq %kind 6
+  If $f51_arr
+    %sz = Call json::node_size(0)
+    %i = 0
+    Block
+      Loop proof=0
+        $f51_1 = CmpLt %i %sz
+        $f51_2 = MaskNot $f51_1
+        BrIf $f51_2 1
+        %elem = Call json::arr_get(0, %i)
+        _ = Call 49(%elem)
+        %rc = Call 48()
+        $f51_e2 = CmpEq %rc 2
+        If $f51_e2
+          _ = Call kss::close_db()
+          _ = Call 42(E_BAD_ACT_TYPE.off, E_BAD_ACT_TYPE.len, 0)
+          Return 2
+        End
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  Else
+    _ = Call 49(0)
+    %rc = Call 48()
+    $f51_e2b = CmpEq %rc 2
+    If $f51_e2b
+      _ = Call kss::close_db()
+      _ = Call 42(E_BAD_ACT_TYPE.off, E_BAD_ACT_TYPE.len, 0)
+      Return 2
+    End
+  End
+Else
+  %rc = Call 48()
+  $f51_e2c = CmpEq %rc 2
+  If $f51_e2c
+    _ = Call kss::close_db()
+    _ = Call 42(E_BAD_ACT_TYPE.off, E_BAD_ACT_TYPE.len, 0)
+    Return 2
+  End
+End
+
+_ = Call kss::close_db()
+
+%failed = RegionLoad 11 C_FAILED
+%mt_len = RegionLoad 5 S_ACT_TYPE_LEN
+%ext_len = RegionLoad 11 L_EXT
+%opp_len = RegionLoad 11 P_OPP_ID_LEN
+
+# Copy B_ACT_TYPE -> W_TMP2 for output JSON
+%i = 0
+Block
+  Loop proof=0
+    $f51_m1 = CmpLt %i %mt_len
+    $f51_m2 = MaskNot $f51_m1
+    BrIf $f51_m2 1
+    $f51_ms = Add B_ACT_TYPE %i
+    $f51_mb = RegionLoad u8x1 4 $f51_ms
+    $f51_md = Add W_TMP2 %i
+    _ = RegionStore u8x1 12 $f51_md $f51_mb
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%pos = 0
+%pos = Call 38(%pos, O_SYNC_1.off, O_SYNC_1.len)
+$f51_ok = CmpEq %failed 0
+If $f51_ok
+  %pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+Else
+  %pos = Call 38(%pos, F_FALSE.off, F_FALSE.len)
+End
+%pos = Call 38(%pos, O_ACT_2.off, O_ACT_2.len)
+$f51_isd = CmpEq %dry 1
+If $f51_isd
+  %pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+Else
+  %pos = Call 38(%pos, F_FALSE.off, F_FALSE.len)
+End
+%pos = Call 38(%pos, O_ACT_3.off, O_ACT_3.len)
+$f51_vl = RegionLoad 11 C_LOGGED
+%pos = Call ksj::out_put_i64(%pos, $f51_vl)
+%pos = Call 38(%pos, O_ACT_4.off, O_ACT_4.len)
+$f51_vd = RegionLoad 11 C_SKIPDUP
+%pos = Call ksj::out_put_i64(%pos, $f51_vd)
+%pos = Call 38(%pos, O_ACT_5.off, O_ACT_5.len)
+%pos = Call ksj::out_put_i64(%pos, %failed)
+%pos = Call 38(%pos, O_ACT_6.off, O_ACT_6.len)
+%pos = Call ksj::out_put_json_work(%pos, W_TMP2, %mt_len)
+%pos = Call 38(%pos, O_ACT_7.off, O_ACT_7.len)
+%pos = Call ksj::out_put_json_work(%pos, W_ACT_OUT_ID, %ext_len)
+%pos = Call 38(%pos, O_ACT_8.off, O_ACT_8.len)
+%pos = Call ksj::out_put_json_cfg(%pos, O_OPP_ID, %opp_len)
+%pos = Call 38(%pos, O_END_NL.off, O_END_NL.len)
+_ = Call ksj::emit_out(1, %pos)
+
+$f51_hf2 = CmpGt %failed 0
+If $f51_hf2
+  Return 1
+End
+Return 0
+End 0
+
+# func 52: kso::cmd_promote_g3() -> 0 ok, 1 error, 2 usage
+$fn_52 = Func kso::cmd_promote_g3
+local %rc = 0
+local %dry = 1
+local %rlen = 2
+local %klen = 3
+local %olen = 4
+local %already = 5
+local %i = 6
+local %pos = 7
+local %plen = 8
+local %st = 9
+local %has_any = 10
+local %tstart = 11
+local %tlen = 12
+local %tpos = 13
+local %tcnt = 14
+local %ch = 15
+local %slen = 16
+local %ik = 17
+local %meddic = 18
+
+%rc = Call 43(1)
+$f52_ub = CmpLt %rc 0
+If $f52_ub
+  _ = Call 42(E_BAD_URL.off, E_BAD_URL.len, %rc)
+  Return 2
+End
+%dry = RegionLoad 11 P_DRY_RUN
+$f52_kl0 = RegionLoad 11 P_KELVOT_KEY_LEN
+$f52_nk1 = CmpEq $f52_kl0 0
+$f52_nd = CmpEq %dry 0
+$f52_nk = MaskAnd $f52_nk1 $f52_nd
+If $f52_nk
+  _ = Call 42(E_NO_KEY.off, E_NO_KEY.len, 0)
+  Return 2
+End
+
+%rlen = RegionLoad 11 P_RSALE_LEAD_ID_LEN
+%klen = RegionLoad 11 P_KELVOT_LEAD_ID_LEN
+$f52_nr = CmpLt %rlen 1
+$f52_nk2 = CmpLt %klen 1
+$f52_noarg = MaskAnd $f52_nr $f52_nk2
+If $f52_noarg
+  _ = Call 42(E_MISSING_ARGS.off, E_MISSING_ARGS.len, 0)
+  Return 2
+End
+
+%rc = Call 44()
+$f52_db = CmpLt %rc 0
+If $f52_db
+  _ = Call 42(E_DB_OPEN.off, E_DB_OPEN.len, %rc)
+  Return 1
+End
+
+# Look up rsale_lead_id in SQLite lead_sync_map
+%already = 0
+%olen = 0
+$f52_hr = CmpGt %rlen 0
+If $f52_hr
+  %i = 0
+  Block
+    Loop proof=0
+      $f52_r1 = CmpLt %i %rlen
+      $f52_r2 = MaskNot $f52_r1
+      BrIf $f52_r2 1
+      $f52_rs = Add O_RSALE_LEAD_ID %i
+      $f52_rb = RegionLoad u8x1 10 $f52_rs
+      $f52_rd = Add B_RSALE_ID %i
+      _ = RegionStore u8x1 4 $f52_rd $f52_rb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f52_mres = Call kss::get_lead_map(%rlen)
+  $f52_found = CmpEq $f52_mres 1
+  If $f52_found
+    $f52_kl = RegionLoad 5 S_KELVOT_LEN
+    $f52_hkl = CmpGt $f52_kl 0
+    If $f52_hkl
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_k1 = CmpLt %i $f52_kl
+          $f52_k2 = MaskNot $f52_k1
+          BrIf $f52_k2 1
+          $f52_ks = Add B_KELVOT_ID %i
+          $f52_kb = RegionLoad u8x1 4 $f52_ks
+          $f52_kd = Add O_KELVOT_LEAD_ID %i
+          _ = RegionStore u8x1 10 $f52_kd $f52_kb
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      %klen = $f52_kl
+      _ = RegionStore 11 P_KELVOT_LEAD_ID_LEN %klen
+    End
+    %olen = RegionLoad 5 S_OPP_LEN
+    $f52_ho = CmpGt %olen 0
+    If $f52_ho
+      %already = 1
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_o1 = CmpLt %i %olen
+          $f52_o2 = MaskNot $f52_o1
+          BrIf $f52_o2 1
+          $f52_os = Add B_OPP_ID %i
+          $f52_ob = RegionLoad u8x1 4 $f52_os
+          $f52_od = Add W_OPP_OUT_ID %i
+          _ = RegionStore u8x1 12 $f52_od $f52_ob
+          %i = Add %i 1
+          Br 0
+        End
+      End
+    End
+  End
+End
+
+$f52_nkl = CmpLt %klen 1
+If $f52_nkl
+  _ = Call kss::close_db()
+  _ = Call 42(E_LEAD_NOT_SYNCED.off, E_LEAD_NOT_SYNCED.len, 0)
+  Return 1
+End
+
+# Fresh promote: Step 1 (/qualify) + Step 2 (/convert)
+$f52_fresh = CmpEq %already 0
+If $f52_fresh
+  # Step 1: POST /api/v1/enterprise/crm/leads/{kelvot_lead_id}/qualify
+  %pos = 0
+  %pos = Call 37(%pos, F_QUAL_START.off, F_QUAL_START.len)
+  %meddic = RegionLoad 11 P_MEDDIC_SCORE
+  $f52_hm = CmpGt %meddic -1
+  If $f52_hm
+    %pos = Call 37(%pos, F_LEAD_SCORE.off, F_LEAD_SCORE.len)
+    %pos = Call ksj::req_put_i64(%pos, %meddic)
+  End
+  $f52_bb = RegionLoad 11 P_BANT_BUDGET
+  $f52_hbb = CmpGt $f52_bb -1
+  If $f52_hbb
+    %pos = Call 37(%pos, F_BANT_B.off, F_BANT_B.len)
+    $f52_bb1 = CmpEq $f52_bb 1
+    If $f52_bb1
+      %pos = Call 37(%pos, F_TRUE.off, F_TRUE.len)
+    Else
+      %pos = Call 37(%pos, F_FALSE.off, F_FALSE.len)
+    End
+  End
+  $f52_ba = RegionLoad 11 P_BANT_AUTH
+  $f52_hba = CmpGt $f52_ba -1
+  If $f52_hba
+    %pos = Call 37(%pos, F_BANT_A.off, F_BANT_A.len)
+    $f52_ba1 = CmpEq $f52_ba 1
+    If $f52_ba1
+      %pos = Call 37(%pos, F_TRUE.off, F_TRUE.len)
+    Else
+      %pos = Call 37(%pos, F_FALSE.off, F_FALSE.len)
+    End
+  End
+  $f52_bn = RegionLoad 11 P_BANT_NEED
+  $f52_hbn = CmpGt $f52_bn -1
+  If $f52_hbn
+    %pos = Call 37(%pos, F_BANT_N.off, F_BANT_N.len)
+    $f52_bn1 = CmpEq $f52_bn 1
+    If $f52_bn1
+      %pos = Call 37(%pos, F_TRUE.off, F_TRUE.len)
+    Else
+      %pos = Call 37(%pos, F_FALSE.off, F_FALSE.len)
+    End
+  End
+  $f52_bt = RegionLoad 11 P_BANT_TIME
+  $f52_hbt = CmpGt $f52_bt -1
+  If $f52_hbt
+    %pos = Call 37(%pos, F_BANT_T.off, F_BANT_T.len)
+    $f52_bt1 = CmpEq $f52_bt 1
+    If $f52_bt1
+      %pos = Call 37(%pos, F_TRUE.off, F_TRUE.len)
+    Else
+      %pos = Call 37(%pos, F_FALSE.off, F_FALSE.len)
+    End
+  End
+  $f52_qnl = RegionLoad 11 P_NOTES_LEN
+  $f52_hqn = CmpGt $f52_qnl 0
+  If $f52_hqn
+    %pos = Call 37(%pos, F_NOTES.off, F_NOTES.len)
+    %pos = Call ksj::req_put_json_cfg(%pos, O_NOTES, $f52_qnl)
+  End
+  %pos = Call ksj::req_put_ch(%pos, 125)
+
+  $f52_nodry1 = CmpEq %dry 0
+  If $f52_nodry1
+    %plen = Call 39(0, EP_LEADS.off, EP_LEADS.len)
+    $f52_s1 = Add CFG_PATH %plen
+    $f52_sc1 = Cast u8x1 47
+    _ = RegionStore u8x1 0 $f52_s1 $f52_sc1
+    %plen = Add %plen 1
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_q1 = CmpLt %i %klen
+        $f52_q2 = MaskNot $f52_q1
+        BrIf $f52_q2 1
+        $f52_qs = Add O_KELVOT_LEAD_ID %i
+        $f52_qb = RegionLoad u8x1 10 $f52_qs
+        $f52_qd1 = Add CFG_PATH %plen
+        $f52_qd = Add $f52_qd1 %i
+        _ = RegionStore u8x1 0 $f52_qd $f52_qb
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %plen = Add %plen %klen
+    %plen = Call 39(%plen, SFX_QUALIFY.off, SFX_QUALIFY.len)
+
+    # Idempotency key: rsale-qualify-<id>
+    %ik = 0
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_iq1 = CmpLt %i F_IDEM_QUAL.len
+        $f52_iq2 = MaskNot $f52_iq1
+        BrIf $f52_iq2 1
+        $f52_iqs = Add F_IDEM_QUAL.off %i
+        $f52_iqb = ConstDataLoad u8x1 0 $f52_iqs
+        $f52_iqd = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_iqd $f52_iqb
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_iq3 = CmpLt %i %rlen
+        $f52_iq4 = MaskNot $f52_iq3
+        BrIf $f52_iq4 1
+        $f52_iqs2 = Add O_RSALE_LEAD_ID %i
+        $f52_iqb2 = RegionLoad u8x1 10 $f52_iqs2
+        $f52_iqd2 = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_iqd2 $f52_iqb2
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    _ = RegionStore 1 M_IDEM_LEN %ik
+
+    %st = Call ksh::request(1, %plen, 2, %pos)
+    $f52_qst1 = CmpLt %st 200
+    $f52_qst2 = CmpGt %st 299
+    $f52_qbad = MaskOr $f52_qst1 $f52_qst2
+    If $f52_qbad
+      _ = Call kss::close_db()
+      _ = Call 42(E_KELVOT_HTTP.off, E_KELVOT_HTTP.len, %st)
+      Return 1
+    End
+  End
+
+  # Step 2: POST /api/v1/enterprise/crm/leads/{kelvot_lead_id}/convert
+  %pos = 0
+  %pos = Call ksj::req_put_ch(%pos, 123)
+  %has_any = 0
+  $f52_tl = RegionLoad 11 P_TITLE_LEN
+  $f52_ht = CmpGt $f52_tl 0
+  If $f52_ht
+    %pos = Call 37(%pos, F_OPP_TITLE.off, F_OPP_TITLE.len)
+    %pos = Call ksj::req_put_json_cfg(%pos, O_TITLE, $f52_tl)
+    %has_any = 1
+  End
+  $f52_rl = RegionLoad 11 P_EXP_REV_LEN
+  $f52_hrv = CmpGt $f52_rl 0
+  If $f52_hrv
+    $f52_c1 = CmpEq %has_any 1
+    If $f52_c1
+      %pos = Call ksj::req_put_ch(%pos, 44)
+    End
+    %pos = Call 37(%pos, F_EXP_REV.off, F_EXP_REV.len)
+    %pos = Call ksj::req_put_cfg(%pos, O_EXP_REV, $f52_rl)
+    %has_any = 1
+  End
+  $f52_cdl = RegionLoad 11 P_CLOSE_DATE_LEN
+  $f52_hcd = CmpGt $f52_cdl 0
+  If $f52_hcd
+    $f52_c2 = CmpEq %has_any 1
+    If $f52_c2
+      %pos = Call ksj::req_put_ch(%pos, 44)
+    End
+    %pos = Call 37(%pos, F_CLOSE_DATE.off, F_CLOSE_DATE.len)
+    %pos = Call ksj::req_put_json_cfg(%pos, O_CLOSE_DATE, $f52_cdl)
+    %has_any = 1
+  End
+  %pos = Call ksj::req_put_ch(%pos, 125)
+
+  $f52_nodry2 = CmpEq %dry 0
+  If $f52_nodry2
+    %plen = Call 39(0, EP_LEADS.off, EP_LEADS.len)
+    $f52_s2 = Add CFG_PATH %plen
+    $f52_sc2 = Cast u8x1 47
+    _ = RegionStore u8x1 0 $f52_s2 $f52_sc2
+    %plen = Add %plen 1
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_v1 = CmpLt %i %klen
+        $f52_v2 = MaskNot $f52_v1
+        BrIf $f52_v2 1
+        $f52_vs = Add O_KELVOT_LEAD_ID %i
+        $f52_vb = RegionLoad u8x1 10 $f52_vs
+        $f52_vd1 = Add CFG_PATH %plen
+        $f52_vd = Add $f52_vd1 %i
+        _ = RegionStore u8x1 0 $f52_vd $f52_vb
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %plen = Add %plen %klen
+    %plen = Call 39(%plen, SFX_CONVERT.off, SFX_CONVERT.len)
+
+    # Idempotency key: rsale-convert-<id>
+    %ik = 0
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_ic1 = CmpLt %i F_IDEM_CONV.len
+        $f52_ic2 = MaskNot $f52_ic1
+        BrIf $f52_ic2 1
+        $f52_ics = Add F_IDEM_CONV.off %i
+        $f52_icb = ConstDataLoad u8x1 0 $f52_ics
+        $f52_icd = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_icd $f52_icb
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_ic3 = CmpLt %i %rlen
+        $f52_ic4 = MaskNot $f52_ic3
+        BrIf $f52_ic4 1
+        $f52_ics2 = Add O_RSALE_LEAD_ID %i
+        $f52_icb2 = RegionLoad u8x1 10 $f52_ics2
+        $f52_icd2 = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_icd2 $f52_icb2
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    _ = RegionStore 1 M_IDEM_LEN %ik
+
+    %st = Call ksh::request(1, %plen, 2, %pos)
+    $f52_cst1 = CmpLt %st 200
+    $f52_cst2 = CmpGt %st 299
+    $f52_cbad = MaskOr $f52_cst1 $f52_cst2
+    If $f52_cbad
+      _ = Call kss::close_db()
+      _ = Call 42(E_KELVOT_HTTP.off, E_KELVOT_HTTP.len, %st)
+      Return 1
+    End
+
+    # Extract opportunity.opportunityId (fallback opportunity_id, fallback id)
+    %olen = Call 45(K_OPP_ID.off, K_OPP_ID.len, W_OPP_OUT_ID)
+    $f52_no1 = CmpLt %olen 1
+    If $f52_no1
+      %olen = Call 45(K_OPP_ID2.off, K_OPP_ID2.len, W_OPP_OUT_ID)
+    End
+    $f52_no2 = CmpLt %olen 1
+    If $f52_no2
+      _ = Call kss::close_db()
+      _ = Call 42(E_CONVERT_PARSE.off, E_CONVERT_PARSE.len, %st)
+      Return 1
+    End
+
+    # Persist kelvot_opportunity_id immediately into SQLite
+    $f52_hr3 = CmpGt %rlen 0
+    If $f52_hr3
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_po1 = CmpLt %i %olen
+          $f52_po2 = MaskNot $f52_po1
+          BrIf $f52_po2 1
+          $f52_pos = Add W_OPP_OUT_ID %i
+          $f52_pob = RegionLoad u8x1 12 $f52_pos
+          $f52_pod = Add B_OPP_ID %i
+          _ = RegionStore u8x1 4 $f52_pod $f52_pob
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      _ = Call kss::set_lead_opp(%rlen, %olen)
+    End
+  End
+End
+
+# Step 3: PUT /api/v1/enterprise/crm/opportunities/{opp_id} for currencyCode, tags, pipelineName, title, expectedRevenue, expectedCloseDate, notes
+%pos = 0
+%pos = Call ksj::req_put_ch(%pos, 123)
+%has_any = 0
+
+$f52_cul = RegionLoad 11 P_CURRENCY_LEN
+$f52_hcu = CmpGt $f52_cul 0
+If $f52_hcu
+  %pos = Call 37(%pos, F_CURR.off, F_CURR.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_CURRENCY, $f52_cul)
+  %has_any = 1
+End
+
+$f52_pil = RegionLoad 11 P_PIPELINE_LEN
+$f52_hpi = CmpGt $f52_pil 0
+If $f52_hpi
+  $f52_cp1 = CmpEq %has_any 1
+  If $f52_cp1
+    %pos = Call ksj::req_put_ch(%pos, 44)
+  End
+  %pos = Call 37(%pos, F_PIPE.off, F_PIPE.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_PIPELINE, $f52_pil)
+  %has_any = 1
+End
+
+$f52_tgl = RegionLoad 11 P_TAGS_LEN
+$f52_htg = CmpGt $f52_tgl 0
+If $f52_htg
+  $f52_ct1 = CmpEq %has_any 1
+  If $f52_ct1
+    %pos = Call ksj::req_put_ch(%pos, 44)
+  End
+  %pos = Call 37(%pos, F_TAGS_OPEN.off, F_TAGS_OPEN.len)
+  %tpos = 0
+  %tcnt = 0
+  Block
+    Loop proof=0
+      $f52_tg1 = CmpLt %tpos $f52_tgl
+      $f52_tg2 = MaskNot $f52_tg1
+      BrIf $f52_tg2 1
+      # Skip leading spaces
+      Block
+        Loop proof=0
+          $f52_ws1 = CmpLt %tpos $f52_tgl
+          $f52_ws2 = MaskNot $f52_ws1
+          BrIf $f52_ws2 1
+          $f52_wsi = Add O_TAGS %tpos
+          $f52_wsb = RegionLoad u8x1 10 $f52_wsi
+          %ch = Cast i64x1 $f52_wsb
+          $f52_isp = CmpEq %ch 32
+          $f52_nsp = MaskNot $f52_isp
+          BrIf $f52_nsp 1
+          %tpos = Add %tpos 1
+          Br 0
+        End
+      End
+      %tstart = %tpos
+      Block
+        Loop proof=0
+          $f52_tg3 = CmpLt %tpos $f52_tgl
+          $f52_tg4 = MaskNot $f52_tg3
+          BrIf $f52_tg4 1
+          $f52_tgi = Add O_TAGS %tpos
+          $f52_tgb = RegionLoad u8x1 10 $f52_tgi
+          %ch = Cast i64x1 $f52_tgb
+          $f52_icm = CmpEq %ch 44
+          BrIf $f52_icm 1
+          %tpos = Add %tpos 1
+          Br 0
+        End
+      End
+      %tlen = Sub %tpos %tstart
+      # Trim trailing spaces
+      Block
+        Loop proof=0
+          $f52_tw1 = CmpGt %tlen 0
+          $f52_tw2 = MaskNot $f52_tw1
+          BrIf $f52_tw2 1
+          $f52_twi1 = Add %tstart %tlen
+          $f52_twi2 = Sub $f52_twi1 1
+          $f52_twi3 = Add O_TAGS $f52_twi2
+          $f52_twb = RegionLoad u8x1 10 $f52_twi3
+          %ch = Cast i64x1 $f52_twb
+          $f52_tsp = CmpEq %ch 32
+          $f52_ntsp = MaskNot $f52_tsp
+          BrIf $f52_ntsp 1
+          %tlen = Sub %tlen 1
+          Br 0
+        End
+      End
+      $f52_gtl = CmpGt %tlen 0
+      If $f52_gtl
+        $f52_gt0 = CmpGt %tcnt 0
+        If $f52_gt0
+          %pos = Call ksj::req_put_ch(%pos, 44)
+        End
+        $f52_tagoff = Add O_TAGS %tstart
+        %pos = Call ksj::req_put_json_cfg(%pos, $f52_tagoff, %tlen)
+        %tcnt = Add %tcnt 1
+      End
+      $f52_skcm = CmpLt %tpos $f52_tgl
+      If $f52_skcm
+        %tpos = Add %tpos 1
+      End
+      Br 0
+    End
+  End
+  %pos = Call ksj::req_put_ch(%pos, 93)
+  %has_any = 1
+End
+
+$f52_tl2 = RegionLoad 11 P_TITLE_LEN
+$f52_ht2 = CmpGt $f52_tl2 0
+If $f52_ht2
+  $f52_ca3 = CmpEq %has_any 1
+  If $f52_ca3
+    %pos = Call ksj::req_put_ch(%pos, 44)
+  End
+  %pos = Call 37(%pos, F_TITLE.off, F_TITLE.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_TITLE, $f52_tl2)
+  %has_any = 1
+End
+
+$f52_rl2 = RegionLoad 11 P_EXP_REV_LEN
+$f52_hr2 = CmpGt $f52_rl2 0
+If $f52_hr2
+  $f52_ca4 = CmpEq %has_any 1
+  If $f52_ca4
+    %pos = Call ksj::req_put_ch(%pos, 44)
+  End
+  %pos = Call 37(%pos, F_EXP_REV.off, F_EXP_REV.len)
+  %pos = Call ksj::req_put_cfg(%pos, O_EXP_REV, $f52_rl2)
+  %has_any = 1
+End
+
+$f52_cdl2 = RegionLoad 11 P_CLOSE_DATE_LEN
+$f52_hcd2 = CmpGt $f52_cdl2 0
+If $f52_hcd2
+  $f52_ca5 = CmpEq %has_any 1
+  If $f52_ca5
+    %pos = Call ksj::req_put_ch(%pos, 44)
+  End
+  %pos = Call 37(%pos, F_CLOSE_DATE.off, F_CLOSE_DATE.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_CLOSE_DATE, $f52_cdl2)
+  %has_any = 1
+End
+
+$f52_nl2 = RegionLoad 11 P_NOTES_LEN
+$f52_hn2 = CmpGt $f52_nl2 0
+If $f52_hn2
+  $f52_ca6 = CmpEq %has_any 1
+  If $f52_ca6
+    %pos = Call ksj::req_put_ch(%pos, 44)
+  End
+  %pos = Call 37(%pos, F_NOTES_K.off, F_NOTES_K.len)
+  %pos = Call ksj::req_put_json_cfg(%pos, O_NOTES, $f52_nl2)
+  %has_any = 1
+End
+%pos = Call ksj::req_put_ch(%pos, 125)
+
+$f52_do_put1 = CmpEq %has_any 1
+$f52_do_put2 = CmpEq %dry 0
+$f52_do_put3 = CmpGt %olen 0
+$f52_dp12 = MaskAnd $f52_do_put1 $f52_do_put2
+$f52_do_put = MaskAnd $f52_dp12 $f52_do_put3
+If $f52_do_put
+  %plen = Call 39(0, EP_OPPS.off, EP_OPPS.len)
+  %i = 0
+  Block
+    Loop proof=0
+      $f52_u1 = CmpLt %i %olen
+      $f52_u2 = MaskNot $f52_u1
+      BrIf $f52_u2 1
+      $f52_us = Add W_OPP_OUT_ID %i
+      $f52_ub2 = RegionLoad u8x1 12 $f52_us
+      $f52_ud1 = Add CFG_PATH %plen
+      $f52_ud = Add $f52_ud1 %i
+      _ = RegionStore u8x1 0 $f52_ud $f52_ub2
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %plen = Add %plen %olen
+  %st = Call ksh::request(2, %plen, 2, %pos)
+  $f52_ust1 = CmpLt %st 200
+  $f52_ust2 = CmpGt %st 299
+  $f52_ubad = MaskOr $f52_ust1 $f52_ust2
+  If $f52_ubad
+    _ = Call kss::close_db()
+    _ = Call 42(E_KELVOT_HTTP.off, E_KELVOT_HTTP.len, %st)
+    Return 1
+  End
+End
+
+# Step 4: Lowercase --stage & POST /api/v1/enterprise/crm/opportunities/{opp_id}/stage
+%slen = RegionLoad 11 P_STAGE_LEN
+$f52_hst = CmpGt %slen 0
+If $f52_hst
+  %i = 0
+  Block
+    Loop proof=0
+      $f52_sl1 = CmpLt %i %slen
+      $f52_sl2 = MaskNot $f52_sl1
+      BrIf $f52_sl2 1
+      $f52_sls = Add O_STAGE %i
+      $f52_slb = RegionLoad u8x1 10 $f52_sls
+      %ch = Cast i64x1 $f52_slb
+      $f52_su1 = CmpLt %ch 65
+      $f52_su2 = MaskNot $f52_su1
+      $f52_su3 = CmpGt %ch 90
+      $f52_su4 = MaskNot $f52_su3
+      $f52_sup = MaskAnd $f52_su2 $f52_su4
+      If $f52_sup
+        %ch = Add %ch 32
+      End
+      $f52_sld = Add W_STAGE_LOW %i
+      $f52_slc = Cast u8x1 %ch
+      _ = RegionStore u8x1 12 $f52_sld $f52_slc
+      %i = Add %i 1
+      Br 0
+    End
+  End
+
+  $f52_ds1 = CmpEq %dry 0
+  $f52_ds2 = CmpGt %olen 0
+  $f52_do_stg = MaskAnd $f52_ds1 $f52_ds2
+  If $f52_do_stg
+    %pos = 0
+    %pos = Call 37(%pos, F_STAGE_START.off, F_STAGE_START.len)
+    %pos = Call ksj::req_put_json_work(%pos, W_STAGE_LOW, %slen)
+    %pos = Call ksj::req_put_ch(%pos, 125)
+
+    %plen = Call 39(0, EP_OPPS.off, EP_OPPS.len)
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_g1 = CmpLt %i %olen
+        $f52_g2 = MaskNot $f52_g1
+        BrIf $f52_g2 1
+        $f52_gs = Add W_OPP_OUT_ID %i
+        $f52_gb = RegionLoad u8x1 12 $f52_gs
+        $f52_gd1 = Add CFG_PATH %plen
+        $f52_gd = Add $f52_gd1 %i
+        _ = RegionStore u8x1 0 $f52_gd $f52_gb
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %plen = Add %plen %olen
+    %plen = Call 39(%plen, SFX_STAGE.off, SFX_STAGE.len)
+
+    # Idempotency key: rsale-stage-<id>-<stage>
+    %ik = 0
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_is1 = CmpLt %i F_IDEM_STAGE.len
+        $f52_is2 = MaskNot $f52_is1
+        BrIf $f52_is2 1
+        $f52_iss = Add F_IDEM_STAGE.off %i
+        $f52_isb = ConstDataLoad u8x1 0 $f52_iss
+        $f52_isd = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_isd $f52_isb
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_is3 = CmpLt %i %rlen
+        $f52_is4 = MaskNot $f52_is3
+        BrIf $f52_is4 1
+        $f52_iss2 = Add O_RSALE_LEAD_ID %i
+        $f52_isb2 = RegionLoad u8x1 10 $f52_iss2
+        $f52_isd2 = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_isd2 $f52_isb2
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    $f52_isd3 = Add CFG_IDEM %ik
+    $f52_dsh2 = Cast u8x1 45
+    _ = RegionStore u8x1 0 $f52_isd3 $f52_dsh2
+    %ik = Add %ik 1
+    %i = 0
+    Block
+      Loop proof=0
+        $f52_is5 = CmpLt %i %slen
+        $f52_is6 = MaskNot $f52_is5
+        BrIf $f52_is6 1
+        $f52_iss3 = Add W_STAGE_LOW %i
+        $f52_isb3 = RegionLoad u8x1 12 $f52_iss3
+        $f52_isd4 = Add CFG_IDEM %ik
+        _ = RegionStore u8x1 0 $f52_isd4 $f52_isb3
+        %ik = Add %ik 1
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    _ = RegionStore 1 M_IDEM_LEN %ik
+
+    %st = Call ksh::request(1, %plen, 2, %pos)
+    $f52_sst1 = CmpLt %st 200
+    $f52_sst2 = CmpGt %st 299
+    $f52_sbad = MaskOr $f52_sst1 $f52_sst2
+    If $f52_sbad
+      _ = Call kss::close_db()
+      _ = Call 42(E_KELVOT_HTTP.off, E_KELVOT_HTTP.len, %st)
+      Return 1
+    End
+  End
+End
+
+_ = Call kss::close_db()
+
+# Emit summary JSON
+%pos = 0
+%pos = Call 38(%pos, O_SYNC_1.off, O_SYNC_1.len)
+%pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+%pos = Call 38(%pos, O_G3_2.off, O_G3_2.len)
+$f52_dr = CmpEq %dry 1
+If $f52_dr
+  %pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+Else
+  %pos = Call 38(%pos, F_FALSE.off, F_FALSE.len)
+End
+%pos = Call 38(%pos, O_G3_3.off, O_G3_3.len)
+$f52_alr = CmpEq %already 1
+If $f52_alr
+  %pos = Call 38(%pos, F_TRUE.off, F_TRUE.len)
+Else
+  %pos = Call 38(%pos, F_FALSE.off, F_FALSE.len)
+End
+%pos = Call 38(%pos, O_G3_4.off, O_G3_4.len)
+%pos = Call ksj::out_put_json_cfg(%pos, O_RSALE_LEAD_ID, %rlen)
+%pos = Call 38(%pos, O_G3_5.off, O_G3_5.len)
+%pos = Call ksj::out_put_json_cfg(%pos, O_KELVOT_LEAD_ID, %klen)
+%pos = Call 38(%pos, O_G3_6.off, O_G3_6.len)
+%pos = Call ksj::out_put_json_work(%pos, W_OPP_OUT_ID, %olen)
+%pos = Call 38(%pos, O_G3_7.off, O_G3_7.len)
+$f52_cul2 = RegionLoad 11 P_CURRENCY_LEN
+%pos = Call ksj::out_put_json_cfg(%pos, O_CURRENCY, $f52_cul2)
+%pos = Call 38(%pos, O_G3_8.off, O_G3_8.len)
+%pos = Call ksj::out_put_json_work(%pos, W_STAGE_LOW, %slen)
+%pos = Call 38(%pos, O_END_NL.off, O_END_NL.len)
+_ = Call ksj::emit_out(1, %pos)
+Return 0
+End 0
+
+# func 53: kso::cmd_check_partners() -> 0 ok, 1 error, 2 usage (STRICTLY READ-ONLY)
+$fn_53 = Func kso::cmd_check_partners
+local %rc = 0
+local %plen = 1
+local %lim_len = 2
+local %srch_len = 3
+local %i = 4
+local %st = 5
+local %blen = 6
+local %arr = 7
+local %kind = 8
+local %sz = 9
+local %total = 10
+local %pos = 11
+local %elem = 12
+local %n = 13
+local %show = 14
+
+%rc = Call 43(1)
+$f53_ub = CmpLt %rc 0
+If $f53_ub
+  _ = Call 42(E_BAD_URL.off, E_BAD_URL.len, %rc)
+  Return 2
+End
+$f53_kl0 = RegionLoad 11 P_KELVOT_KEY_LEN
+$f53_nk = CmpEq $f53_kl0 0
+If $f53_nk
+  _ = Call 42(E_NO_KEY.off, E_NO_KEY.len, 0)
+  Return 2
+End
+
+%plen = Call 39(0, EP_PARTNERS.off, EP_PARTNERS.len)
+%lim_len = RegionLoad 11 P_LIMIT_LEN
+$f53_hl = CmpGt %lim_len 0
+If $f53_hl
+  %i = 0
+  Block
+    Loop proof=0
+      $f53_l1 = CmpLt %i %lim_len
+      $f53_l2 = MaskNot $f53_l1
+      BrIf $f53_l2 1
+      $f53_ls = Add O_LIMIT %i
+      $f53_lb = RegionLoad u8x1 10 $f53_ls
+      $f53_ld1 = Add CFG_PATH %plen
+      $f53_ld = Add $f53_ld1 %i
+      _ = RegionStore u8x1 0 $f53_ld $f53_lb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %plen = Add %plen %lim_len
+Else
+  %plen = Call 39(%plen, DEF_LIMIT.off, DEF_LIMIT.len)
+End
+
+%srch_len = RegionLoad 11 P_SEARCH_LEN
+$f53_hs = CmpGt %srch_len 0
+If $f53_hs
+  %plen = Call 39(%plen, EP_Q_SEARCH.off, EP_Q_SEARCH.len)
+  %plen = Call ksj::url_enc_cfg_to_path(%plen, O_SEARCH, %srch_len)
+End
+
+%st = Call ksh::request(0, %plen, 2, 0)
+$f53_ok2 = CmpEq %st 200
+$f53_nok = MaskNot $f53_ok2
+If $f53_nok
+  _ = Call 42(E_KELVOT_HTTP.off, E_KELVOT_HTTP.len, %st)
+  Return 1
+End
+
+%blen = RegionLoad 1 M_BODY_LEN
+$f53_bcap = CmpGt %blen 500000
+If $f53_bcap
+  %blen = 500000
+End
+%i = 0
+Block
+  Loop proof=0
+    $f53_cp1 = CmpLt %i %blen
+    $f53_cp2 = MaskNot $f53_cp1
+    BrIf $f53_cp2 1
+    $f53_cb = RegionLoad u8x1 3 %i
+    _ = RegionStore u8x1 6 %i $f53_cb
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+$f53_np = Call json::parse(%blen)
+$f53_pf = CmpLt $f53_np 1
+If $f53_pf
+  _ = Call 42(E_JSON_PARSE.off, E_JSON_PARSE.len, 200)
+  Return 1
+End
+
+%arr = -1
+%total = 0
+%kind = Call json::node_kind(0)
+$f53_ia = CmpEq %kind 6
+If $f53_ia
+  %arr = 0
+  %total = Call json::node_size(0)
+Else
+  $f53_io = CmpEq %kind 7
+  If $f53_io
+    _ = Call 40(K_ITEMS.off, K_ITEMS.len)
+    %arr = Call json::obj_find_key(0, 0, K_ITEMS.len)
+    _ = Call 40(K_TOTAL.off, K_TOTAL.len)
+    $f53_tv = Call json::obj_find_key(0, 0, K_TOTAL.len)
+    $f53_ht = CmpGt $f53_tv -1
+    If $f53_ht
+      %total = Call json::read_i64($f53_tv)
+    End
+  End
+End
+
+%sz = 0
+$f53_ha = CmpGt %arr -1
+If $f53_ha
+  %sz = Call json::node_size(%arr)
+  $f53_t0 = CmpEq %total 0
+  If $f53_t0
+    %total = %sz
+  End
+End
+
+%pos = 0
+%pos = Call 38(%pos, O_PART_1.off, O_PART_1.len)
+%pos = Call ksj::out_put_i64(%pos, %total)
+%pos = Call 38(%pos, O_PART_2.off, O_PART_2.len)
+%pos = Call ksj::out_put_i64(%pos, %sz)
+%pos = Call 38(%pos, O_PART_3.off, O_PART_3.len)
+
+%show = %sz
+$f53_cap = CmpGt %show 10
+If $f53_cap
+  %show = 10
+End
+%i = 0
+Block
+  Loop proof=0
+    $f53_i1 = CmpLt %i %show
+    $f53_i2 = MaskNot $f53_i1
+    BrIf $f53_i2 1
+    $f53_gt0 = CmpGt %i 0
+    If $f53_gt0
+      %pos = Call ksj::out_put_ch(%pos, 44)
+    End
+    %elem = Call json::arr_get(%arr, %i)
+    %pos = Call 38(%pos, O_PART_I1.off, O_PART_I1.len)
+    _ = Call 40(K_PARTNER_ID.off, K_PARTNER_ID.len)
+    %n = Call ksj::jget_str_to_work(%elem, K_PARTNER_ID.len, W_TMP1, 128)
+    $f53_np1 = CmpLt %n 1
+    If $f53_np1
+      _ = Call 40(K_PARTNER_ID2.off, K_PARTNER_ID2.len)
+      %n = Call ksj::jget_str_to_work(%elem, K_PARTNER_ID2.len, W_TMP1, 128)
+    End
+    $f53_np2 = CmpLt %n 1
+    If $f53_np2
+      _ = Call 40(K_ID.off, K_ID.len)
+      %n = Call ksj::jget_str_to_work(%elem, K_ID.len, W_TMP1, 128)
+    End
+    $f53_np0 = CmpLt %n 0
+    If $f53_np0
+      %n = 0
+    End
+    %pos = Call ksj::out_put_json_work(%pos, W_TMP1, %n)
+
+    %pos = Call 38(%pos, O_PART_I2.off, O_PART_I2.len)
+    _ = Call 40(K_CODE.off, K_CODE.len)
+    %n = Call ksj::jget_str_to_work(%elem, K_CODE.len, W_TMP1, 128)
+    $f53_nc0 = CmpLt %n 0
+    If $f53_nc0
+      %n = 0
+    End
+    %pos = Call ksj::out_put_json_work(%pos, W_TMP1, %n)
+
+    %pos = Call 38(%pos, O_PART_I3.off, O_PART_I3.len)
+    _ = Call 40(K_NAME.off, K_NAME.len)
+    %n = Call ksj::jget_str_to_work(%elem, K_NAME.len, W_TMP1, 256)
+    $f53_nn0 = CmpLt %n 0
+    If $f53_nn0
+      %n = 0
+    End
+    %pos = Call ksj::out_put_json_work(%pos, W_TMP1, %n)
+    %pos = Call ksj::out_put_ch(%pos, 125)
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%pos = Call 38(%pos, O_PART_END.off, O_PART_END.len)
+_ = Call ksj::emit_out(1, %pos)
+Return 0
+End 0
