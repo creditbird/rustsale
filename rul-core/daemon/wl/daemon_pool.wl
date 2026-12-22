@@ -2044,11 +2044,42 @@ func call_eph_slot(e, op_len, args_len) {
   if (tmo <= 0) { tmo = 60000; }
   let rx_base = PB_EPH_RX + e * PB_SLOT_CAP;
   let deadline = now_ms() + tmo;
+  let pending_aid = 0;
   while (1) {
     let rem = deadline - now_ms();
-    if (rem <= 0) { return -3; }
+    if (rem <= 0) {
+      if (pending_aid > 0) {
+        activate_logged_in_account(ch, pending_aid, e);
+        let s = put_cd(PB_LINE_SCR, J_REQ_1.off, J_REQ_1.len);
+        s = put_i64(s, seq);
+        pb[s] = 44; s += 1; pb[s] = 34; s += 1; pb[s] = 111; s += 1; pb[s] = 107; s += 1;
+        pb[s] = 34; s += 1; pb[s] = 58; s += 1;
+        s = put_cd(s, J_NULL.off, J_NULL.len);
+        pb[s] = 125; s += 1;
+        let slen = s - PB_LINE_SCR;
+        let k = 0;
+        while (k < slen) { rx[k] = pb[PB_LINE_SCR + k]; k += 1; }
+        meta[25] = slen;
+        return slen;
+      }
+      return -3;
+    }
     let llen = read_slot_line(fo, rx_base, eb + 5, rem);
     if (llen < 0) {
+      if (pending_aid > 0) {
+        activate_logged_in_account(ch, pending_aid, e);
+        let s = put_cd(PB_LINE_SCR, J_REQ_1.off, J_REQ_1.len);
+        s = put_i64(s, seq);
+        pb[s] = 44; s += 1; pb[s] = 34; s += 1; pb[s] = 111; s += 1; pb[s] = 107; s += 1;
+        pb[s] = 34; s += 1; pb[s] = 58; s += 1;
+        s = put_cd(s, J_NULL.off, J_NULL.len);
+        pb[s] = 125; s += 1;
+        let slen = s - PB_LINE_SCR;
+        let k = 0;
+        while (k < slen) { rx[k] = pb[PB_LINE_SCR + k]; k += 1; }
+        meta[25] = slen;
+        return slen;
+      }
       stop_eph_slot(e);
       return -3;
     }
@@ -2062,6 +2093,9 @@ func call_eph_slot(e, op_len, args_len) {
         meta[25] = llen;
         // If reply includes attemptId in ok object, sync it onto ephemeral slot
         sync_eph_attempt_from_reply(e, llen);
+        if (pending_aid > 0) {
+          activate_logged_in_account(ch, pending_aid, e);
+        }
         return llen;
       }
     }
@@ -2069,8 +2103,7 @@ func call_eph_slot(e, op_len, args_len) {
       push_event_pb(PB_LINE_SCR, llen);
       let logged_aid = check_eph_login_success(llen);
       if (logged_aid > 0) {
-        activate_logged_in_account(ch, logged_aid, e);
-        return -3;
+        pending_aid = logged_aid;
       }
     }
   }

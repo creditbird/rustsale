@@ -514,6 +514,7 @@ func sup_sched_reconnect(now) {
   if (next_bo > SUP_BO_MAX) { next_bo = SUP_BO_MAX; }
   st64le(SUP_BO, next_bo);
   tdl_log(TDL_E_BACKOFF.off, TDL_E_BACKOFF.len, bo);
+  sup_trim_mem();
   return 0;
 }
 

@@ -7304,12 +7304,19 @@ local %wlen_8_5 = 8
 local %tmo_9_6 = 9
 local %rx_base_10_7 = 10
 local %deadline_11_8 = 11
-local %rem_12_9 = 12
-local %llen_13_10 = 13
-local %id_pos_14_11 = 14
-local %rid_15_12 = 15
-local %i_16_13 = 16
-local %logged_aid_15_14 = 15
+local %pending_aid_12_9 = 12
+local %rem_13_10 = 13
+local %s_14_11 = 14
+local %slen_15_12 = 15
+local %k_16_13 = 16
+local %llen_14_14 = 14
+local %s_15_15 = 15
+local %slen_16_16 = 16
+local %k_17_17 = 17
+local %id_pos_15_18 = 15
+local %rid_16_19 = 16
+local %i_17_20 = 17
+local %logged_aid_16_21 = 16
 $f87_1 = Mul %e_0 16
 $f87_2 = Add 512 $f87_1
 %eb_3_0 = $f87_2
@@ -7355,6 +7362,7 @@ $f87_24 = Add 4194304 $f87_23
 $f87_25 = Call 11()
 $f87_26 = Add $f87_25 %tmo_9_6
 %deadline_11_8 = $f87_26
+%pending_aid_12_9 = 0
 Block
 Loop proof=0
 $f87_27 = CmpEq 1 0
@@ -7364,66 +7372,173 @@ BrIf $f87_29 1
 Block
 $f87_30 = Call 11()
 $f87_31 = Sub %deadline_11_8 $f87_30
-%rem_12_9 = $f87_31
-$f87_33 = CmpGt %rem_12_9 0
+%rem_13_10 = $f87_31
+$f87_33 = CmpGt %rem_13_10 0
 $f87_32 = MaskNot $f87_33
 If $f87_32
-Return -3
-End
-$f87_34 = Add %eb_3_0 5
-$f87_35 = Call 77(%fo_5_2, %rx_base_10_7, $f87_34, %rem_12_9)
-%llen_13_10 = $f87_35
-$f87_36 = CmpLt %llen_13_10 0
-If $f87_36
-$f87_37 = Call 71(%e_0)
-Return -3
-End
-$f87_38 = CmpEq %llen_13_10 0
-If $f87_38
-Return -3
-End
-$f87_39 = Call 52(5555456, %llen_13_10, P_ID_QUOT.off, P_ID_QUOT.len)
-%id_pos_14_11 = $f87_39
-$f87_41 = CmpLt %id_pos_14_11 0
-$f87_40 = MaskNot $f87_41
-If $f87_40
-$f87_42 = Call 53(5555456, %id_pos_14_11, %llen_13_10)
-%rid_15_12 = $f87_42
-$f87_43 = CmpEq %rid_15_12 %seq_7_4
-If $f87_43
-%i_16_13 = 0
+$f87_34 = CmpGt %pending_aid_12_9 0
+If $f87_34
+$f87_35 = Call 74(%ch_6_3, %pending_aid_12_9, %e_0)
+$f87_36 = Call 19(5555456, J_REQ_1.off, J_REQ_1.len)
+%s_14_11 = $f87_36
+$f87_37 = Call 22(%s_14_11, %seq_7_4)
+%s_14_11 = $f87_37
+$f87_38 = Cast u8x1 44
+_ = RegionStore u8x1 11 %s_14_11 $f87_38
+%s_14_11 = Add %s_14_11 1
+$f87_39 = Cast u8x1 34
+_ = RegionStore u8x1 11 %s_14_11 $f87_39
+%s_14_11 = Add %s_14_11 1
+$f87_40 = Cast u8x1 111
+_ = RegionStore u8x1 11 %s_14_11 $f87_40
+%s_14_11 = Add %s_14_11 1
+$f87_41 = Cast u8x1 107
+_ = RegionStore u8x1 11 %s_14_11 $f87_41
+%s_14_11 = Add %s_14_11 1
+$f87_42 = Cast u8x1 34
+_ = RegionStore u8x1 11 %s_14_11 $f87_42
+%s_14_11 = Add %s_14_11 1
+$f87_43 = Cast u8x1 58
+_ = RegionStore u8x1 11 %s_14_11 $f87_43
+%s_14_11 = Add %s_14_11 1
+$f87_44 = Call 19(%s_14_11, J_NULL.off, J_NULL.len)
+%s_14_11 = $f87_44
+$f87_45 = Cast u8x1 125
+_ = RegionStore u8x1 11 %s_14_11 $f87_45
+%s_14_11 = Add %s_14_11 1
+$f87_46 = Sub %s_14_11 5555456
+%slen_15_12 = $f87_46
+%k_16_13 = 0
 Block
 Loop proof=0
-$f87_44 = CmpLt %i_16_13 %llen_13_10
-$f87_45 = MaskNot $f87_44
-BrIf $f87_45 1
+$f87_47 = CmpLt %k_16_13 %slen_15_12
+$f87_48 = MaskNot $f87_47
+BrIf $f87_48 1
 Block
-$f87_46 = Add 5555456 %i_16_13
-$f87_47 = RegionLoad u8x1 11 $f87_46
-$f87_48 = Cast $f87_47
-$f87_49 = Cast u8x1 $f87_48
-_ = RegionStore u8x1 7 %i_16_13 $f87_49
-%i_16_13 = Add %i_16_13 1
+$f87_49 = Add 5555456 %k_16_13
+$f87_50 = RegionLoad u8x1 11 $f87_49
+$f87_51 = Cast $f87_50
+$f87_52 = Cast u8x1 $f87_51
+_ = RegionStore u8x1 7 %k_16_13 $f87_52
+%k_16_13 = Add %k_16_13 1
 End
 Br 0
 End
 End
-_ = RegionStore i64x1 4 25 %llen_13_10
-$f87_50 = Call 88(%e_0, %llen_13_10)
-Return %llen_13_10
+_ = RegionStore i64x1 4 25 %slen_15_12
+Return %slen_15_12
 End
-End
-$f87_51 = Call 52(5555456, %llen_13_10, P_EV_QUOT.off, P_EV_QUOT.len)
-$f87_53 = CmpLt $f87_51 0
-$f87_52 = MaskNot $f87_53
-If $f87_52
-$f87_54 = Call 49(5555456, %llen_13_10)
-$f87_55 = Call 75(%llen_13_10)
-%logged_aid_15_14 = $f87_55
-$f87_56 = CmpGt %logged_aid_15_14 0
-If $f87_56
-$f87_57 = Call 74(%ch_6_3, %logged_aid_15_14, %e_0)
 Return -3
+End
+$f87_53 = Add %eb_3_0 5
+$f87_54 = Call 77(%fo_5_2, %rx_base_10_7, $f87_53, %rem_13_10)
+%llen_14_14 = $f87_54
+$f87_55 = CmpLt %llen_14_14 0
+If $f87_55
+$f87_56 = CmpGt %pending_aid_12_9 0
+If $f87_56
+$f87_57 = Call 74(%ch_6_3, %pending_aid_12_9, %e_0)
+$f87_58 = Call 19(5555456, J_REQ_1.off, J_REQ_1.len)
+%s_15_15 = $f87_58
+$f87_59 = Call 22(%s_15_15, %seq_7_4)
+%s_15_15 = $f87_59
+$f87_60 = Cast u8x1 44
+_ = RegionStore u8x1 11 %s_15_15 $f87_60
+%s_15_15 = Add %s_15_15 1
+$f87_61 = Cast u8x1 34
+_ = RegionStore u8x1 11 %s_15_15 $f87_61
+%s_15_15 = Add %s_15_15 1
+$f87_62 = Cast u8x1 111
+_ = RegionStore u8x1 11 %s_15_15 $f87_62
+%s_15_15 = Add %s_15_15 1
+$f87_63 = Cast u8x1 107
+_ = RegionStore u8x1 11 %s_15_15 $f87_63
+%s_15_15 = Add %s_15_15 1
+$f87_64 = Cast u8x1 34
+_ = RegionStore u8x1 11 %s_15_15 $f87_64
+%s_15_15 = Add %s_15_15 1
+$f87_65 = Cast u8x1 58
+_ = RegionStore u8x1 11 %s_15_15 $f87_65
+%s_15_15 = Add %s_15_15 1
+$f87_66 = Call 19(%s_15_15, J_NULL.off, J_NULL.len)
+%s_15_15 = $f87_66
+$f87_67 = Cast u8x1 125
+_ = RegionStore u8x1 11 %s_15_15 $f87_67
+%s_15_15 = Add %s_15_15 1
+$f87_68 = Sub %s_15_15 5555456
+%slen_16_16 = $f87_68
+%k_17_17 = 0
+Block
+Loop proof=0
+$f87_69 = CmpLt %k_17_17 %slen_16_16
+$f87_70 = MaskNot $f87_69
+BrIf $f87_70 1
+Block
+$f87_71 = Add 5555456 %k_17_17
+$f87_72 = RegionLoad u8x1 11 $f87_71
+$f87_73 = Cast $f87_72
+$f87_74 = Cast u8x1 $f87_73
+_ = RegionStore u8x1 7 %k_17_17 $f87_74
+%k_17_17 = Add %k_17_17 1
+End
+Br 0
+End
+End
+_ = RegionStore i64x1 4 25 %slen_16_16
+Return %slen_16_16
+End
+$f87_75 = Call 71(%e_0)
+Return -3
+End
+$f87_76 = CmpEq %llen_14_14 0
+If $f87_76
+Return -3
+End
+$f87_77 = Call 52(5555456, %llen_14_14, P_ID_QUOT.off, P_ID_QUOT.len)
+%id_pos_15_18 = $f87_77
+$f87_79 = CmpLt %id_pos_15_18 0
+$f87_78 = MaskNot $f87_79
+If $f87_78
+$f87_80 = Call 53(5555456, %id_pos_15_18, %llen_14_14)
+%rid_16_19 = $f87_80
+$f87_81 = CmpEq %rid_16_19 %seq_7_4
+If $f87_81
+%i_17_20 = 0
+Block
+Loop proof=0
+$f87_82 = CmpLt %i_17_20 %llen_14_14
+$f87_83 = MaskNot $f87_82
+BrIf $f87_83 1
+Block
+$f87_84 = Add 5555456 %i_17_20
+$f87_85 = RegionLoad u8x1 11 $f87_84
+$f87_86 = Cast $f87_85
+$f87_87 = Cast u8x1 $f87_86
+_ = RegionStore u8x1 7 %i_17_20 $f87_87
+%i_17_20 = Add %i_17_20 1
+End
+Br 0
+End
+End
+_ = RegionStore i64x1 4 25 %llen_14_14
+$f87_88 = Call 88(%e_0, %llen_14_14)
+$f87_89 = CmpGt %pending_aid_12_9 0
+If $f87_89
+$f87_90 = Call 74(%ch_6_3, %pending_aid_12_9, %e_0)
+End
+Return %llen_14_14
+End
+End
+$f87_91 = Call 52(5555456, %llen_14_14, P_EV_QUOT.off, P_EV_QUOT.len)
+$f87_93 = CmpLt $f87_91 0
+$f87_92 = MaskNot $f87_93
+If $f87_92
+$f87_94 = Call 49(5555456, %llen_14_14)
+$f87_95 = Call 75(%llen_14_14)
+%logged_aid_16_21 = $f87_95
+$f87_96 = CmpGt %logged_aid_16_21 0
+If $f87_96
+%pending_aid_12_9 = %logged_aid_16_21
 End
 End
 End
