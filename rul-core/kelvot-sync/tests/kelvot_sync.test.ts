@@ -11,10 +11,19 @@ const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "../../..");
 const TMP = `/tmp/rs-549-kelvot-sync-test-${process.pid}`;
 const BUILD_DIR = join(TMP, "bin");
-const BIN = join(BUILD_DIR, "rsale-kelvot-sync");
+let BIN = process.env.KELVOT_SYNC_BIN?.trim() || "";
 
 const RSALE_SECRET = "rsale_live_super_secret_token_9f8e7d6c5b4a";
 const KELVOT_SECRET = "kv_live_cb_secret_api_key_1a2b3c4d5e6f";
+
+function rulBuildEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ["RUL_STDLIB_DIR", "RUL_BIN", "RUL_TARGET"] as const) {
+    const val = process.env[key];
+    if (val) out[key] = val;
+  }
+  return out;
+}
 
 function sh(cmd: string[], env: Record<string, string> = {}) {
   const proc = Bun.spawnSync(cmd, {
@@ -24,6 +33,7 @@ function sh(cmd: string[], env: Record<string, string> = {}) {
     env: {
       PATH: process.env.PATH ?? "",
       HOME: TMP,
+      ...rulBuildEnv(),
       ...env,
     },
   });
@@ -318,10 +328,17 @@ function assertNoSecretsInFile(path: string) {
 
 beforeAll(() => {
   mkdirSync(TMP, { recursive: true, mode: 0o700 });
+  if (BIN) {
+    if (!existsSync(BIN)) {
+      throw new Error(`KELVOT_SYNC_BIN does not exist: ${BIN}`);
+    }
+    return;
+  }
   const buildRes = sh([join(ROOT, "scripts/v4/build-rul-kelvot-sync.sh"), BUILD_DIR]);
   if (buildRes.code !== 0) {
     throw new Error(`build-rul-kelvot-sync.sh failed:\n${buildRes.err}\n${buildRes.out}`);
   }
+  BIN = join(BUILD_DIR, "rsale-kelvot-sync");
   expect(existsSync(BIN)).toBe(true);
 });
 
