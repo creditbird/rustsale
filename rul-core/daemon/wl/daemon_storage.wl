@@ -9,6 +9,18 @@ region meta  "dch.meta"    0 i64 128     import;
 region paths "dch.paths"   1 u8  45056   import;
 region buf   "dstore.buf"  2 u8  4194304 export;
 region aux   "dstore.aux"  3 u8  16384   export;
+region jsrc  "json.src"    4 u8  4194304 import;
+region jtape "json.tape"   5 i64 4194304 import;
+region jstk  "json.stack"  6 i64 256     import;
+region jout  "json.out"    7 u8  4194304 import;
+
+import json::node_kind(1)    @jtape;
+import json::node_off(1)     @jtape;
+import json::node_len(1)     @jtape;
+import json::node_size(1)    @jtape;
+import json::obj_find_key(3) @jsrc,jtape,jout;
+import json::arr_get(2)      @jtape;
+import json::unescape_str(2) @jsrc,jtape,jout;
 
 // POSIX libc FFI (all arity <= 6, zero-TOCTOU dirfd + O_NOFOLLOW)
 ffi c_open      "libc.so.6" "open"      (nul, i, i)          -> i32;
@@ -79,6 +91,40 @@ const ST_RAW_DAYS    = 224;
 const ST_MAINT_DIS   = 232;
 const ST_DB_SIZE     = 240;
 
+// P2 (#564) Storage RPC summary & cleanup counters (in buf[256..511])
+const SUM_DB_BYTES   = 256;
+const SUM_WAL_BYTES  = 264;
+const SUM_SHM_BYTES  = 272;
+const SUM_DB_CAT_B   = 280;
+const SUM_DB_CAT_C   = 288;
+const SUM_MEDIA_B    = 296;
+const SUM_MEDIA_C    = 304;
+const SUM_REDL_B     = 312;
+const SUM_REDL_C     = 320;
+const SUM_TH_B       = 328;
+const SUM_TH_C       = 336;
+const SUM_SP_B       = 344;
+const SUM_SP_C       = 352;
+const SUM_ISP_B      = 360;
+const SUM_ISP_C      = 368;
+const SUM_OC_B       = 376;
+const SUM_OC_C       = 384;
+const SUM_EXP_B      = 392;
+const SUM_EXP_C      = 400;
+const SUM_LOG_ALL_B  = 408;
+const SUM_LOG_ALL_C  = 416;
+const SUM_OLDLOG_B   = 424;
+const SUM_OLDLOG_C   = 432;
+const SUM_BAK_B      = 440;
+const SUM_BAK_C      = 448;
+const SUM_AV         = 456;
+const SUM_FTS5       = 464;
+const SUM_CAP        = 472;
+const CLR_FREED      = 480;
+const CLR_FILES      = 488;
+const SUM_TMP_B      = 496;
+const SUM_TMP_C      = 504;
+
 // Scratch buffers in buf
 const P_DB           = 4096;    // 4 KiB: <dataDir>/rustsale.db
 const P_DD           = 8192;    // 4 KiB: <dataDir> NUL-terminated
@@ -90,6 +136,7 @@ const P_NAME         = 28672;   // 4 KiB: dirent name / path scratch
 const P_NAME2        = 32768;   // 4 KiB: secondary name scratch
 const P_ENV          = 36864;   // 4 KiB: env name scratch
 const P_TMP          = 40960;   // 4 KiB: general text scratch
+const P_OUT          = 45056;   // 20 KiB: RPC JSON output payload (45056..65535)
 
 // Hash Set A (32768 slots * 8B = 256 KiB, arena 1 MiB)
 const SA_TAB         = 65536;    // 0x010000 .. 0x04FFFF
@@ -203,16 +250,77 @@ data Q_SET_META_AV  str "INSERT INTO app_metadata (key, value) VALUES ('storage.
 data Q_DLT_CUTOFF   str "SELECT sequence FROM conversation_deltas ORDER BY sequence DESC LIMIT 1 OFFSET ?1;";
 data Q_DLT_PRUNE    str "DELETE FROM conversation_deltas WHERE sequence IN (SELECT sequence FROM conversation_deltas WHERE created_at_ms < ?1 AND created_at_ms < ?2 AND sequence < ?3 ORDER BY sequence ASC LIMIT 5000);";
 data Q_RAW_EXPIRE   str "UPDATE messages SET raw_payload_json = NULL WHERE id IN (SELECT id FROM messages WHERE raw_payload_json IS NOT NULL AND COALESCE(NULLIF(TRIM(ingested_at), ''), NULLIF(TRIM(provider_timestamp), '')) IS NOT NULL AND julianday(COALESCE(NULLIF(TRIM(ingested_at), ''), provider_timestamp)) < julianday('now', '-' || ?1 || ' days') AND COALESCE(LOWER(TRIM(content_type)), '') != 'unsupported' AND NULLIF(TRIM(COALESCE(error_code, '')), '') IS NULL AND COALESCE(LOWER(TRIM(status)), '') != 'failed' ORDER BY id ASC LIMIT 1000);";
-data Q_NORM_MA_V4   str "UPDATE message_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) WHERE instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) != '.';";
-data Q_NORM_MA_RS   str "UPDATE message_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) WHERE instr(TRIM(local_path), '/rsale/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) != '.';";
-data Q_NORM_CSA_V4  str "UPDATE conversation_staged_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) WHERE instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) != '.';";
-data Q_NORM_CSA_RS  str "UPDATE conversation_staged_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) WHERE instr(TRIM(local_path), '/rsale/attachments-spool/') > 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) != '.';";
+data Q_NORM_MA_V4   str "UPDATE message_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) WHERE instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') > 0 AND instr(local_path, char(0)) = 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) != '.';";
+data Q_NORM_MA_RS   str "UPDATE message_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) WHERE instr(TRIM(local_path), '/rsale/attachments-spool/') > 0 AND instr(local_path, char(0)) = 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) != '.';";
+data Q_NORM_CSA_V4  str "UPDATE conversation_staged_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) WHERE instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') > 0 AND instr(local_path, char(0)) = 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rustsale-v4/attachments-spool/') + 31) != '.';";
+data Q_NORM_CSA_RS  str "UPDATE conversation_staged_attachments SET local_path = 'attachments-spool/' || substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) WHERE instr(TRIM(local_path), '/rsale/attachments-spool/') > 0 AND instr(local_path, char(0)) = 0 AND instr(TRIM(local_path), '..') = 0 AND length(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25)) > 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), '/') = 0 AND instr(substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25), char(92)) = 0 AND substr(TRIM(local_path), instr(TRIM(local_path), '/rsale/attachments-spool/') + 25) != '.';";
 data Q_TBL_EXISTS   str "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1;";
 data Q_GMAPS_ACT    str "SELECT id, COALESCE(profile_dir, '') FROM google_maps_scrape_jobs WHERE status IN ('running','paused','blocked','paused_requires_action','paused_limit_reached');";
 data Q_MA_PATHS     str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '';";
 data Q_CSA_PATHS    str "SELECT local_path FROM conversation_staged_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' UNION SELECT thumbnail_path FROM conversation_staged_attachments WHERE thumbnail_path IS NOT NULL AND TRIM(thumbnail_path) != '';";
 data Q_MA_NONEVICT  str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' AND NOT (((LOWER(TRIM(COALESCE(remote_url, ''))) LIKE 'http://%' OR LOWER(TRIM(COALESCE(remote_url, ''))) LIKE 'https://%') AND LOWER(TRIM(COALESCE(remote_url, ''))) NOT LIKE '%whatsapp.net%') OR (json_valid(COALESCE(metadata_json, '')) AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.tg_locator'), '')), '') IS NOT NULL) OR (json_valid(COALESCE(metadata_json, '')) AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.media_key'), '')), '') IS NOT NULL AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.direct_path'), '')), '') IS NOT NULL));";
 data Q_META_LIMIT   str "SELECT TRIM(value) FROM app_metadata WHERE key = 'storage.media_cache_limit_bytes' LIMIT 1;";
+data Q_CREATE_META  str "CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+data Q_SET_LIMIT    str "INSERT INTO app_metadata (key, value) VALUES ('storage.media_cache_limit_bytes', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+data Q_FTS5_CNT     str "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('messages_fts','leads_fts');";
+
+// P2 (#564) Storage RPC dir/file names, JSON keys & serialization fragments
+data S_DB_FILE      str "rustsale.db";
+data S_WAL_FILE     str "rustsale.db-wal";
+data S_SHM_FILE     str "rustsale.db-shm";
+data S_DIR_CATALOG  str "administrative-catalog";
+data S_DIR_WA_SESS  str "whatsapp-sessions";
+data S_DIR_TG_SESS  str "telegram-sessions";
+data S_DIR_ZL_SESS  str "zalo-sessions";
+data S_DIR_SPOOL2   str "attachment-spool";
+
+data K_SCOPES       str "scopes";
+data K_LIMIT_B      str "mediaCacheLimitBytes";
+data SC_THUMBS      str "thumbs";
+data SC_OPENCACHE   str "openCache";
+data SC_SCRAPER     str "scraperProfiles";
+data SC_REDL        str "redownloadableMedia";
+data SC_OLDLOGS     str "oldLogs";
+
+data J_TRUE         str "true";
+data J_FALSE        str "false";
+data J_SUM_1        str "{\"totalBytes\":";
+data J_SUM_2        str ",\"reclaimableBytes\":";
+data J_SUM_3        str ",\"mediaCacheLimitBytes\":";
+data J_SUM_4        str ",\"categories\":{\"database\":{\"bytes\":";
+data J_SUM_FC       str ",\"fileCount\":";
+data J_SUM_5        str "},\"media\":{\"bytes\":";
+data J_SUM_6        str ",\"redownloadableBytes\":";
+data J_SUM_7        str ",\"redownloadableCount\":";
+data J_SUM_8        str "},\"thumbs\":{\"bytes\":";
+data J_SUM_9        str "},\"scraperProfiles\":{\"bytes\":";
+data J_SUM_10       str "},\"otherCache\":{\"bytes\":";
+data J_SUM_11       str "}},\"breakdown\":{\"openCacheBytes\":";
+data J_SUM_12       str ",\"openCacheCount\":";
+data J_SUM_13       str ",\"exportsBytes\":";
+data J_SUM_14       str ",\"exportsCount\":";
+data J_SUM_15       str ",\"oldLogsBytes\":";
+data J_SUM_16       str ",\"oldLogsCount\":";
+data J_SUM_17       str ",\"preBackupsBytes\":";
+data J_SUM_18       str ",\"preBackupsCount\":";
+data J_SUM_19       str ",\"inactiveScraperProfilesBytes\":";
+data J_SUM_20       str ",\"inactiveScraperProfilesCount\":";
+data J_SUM_21       str "},\"dbStats\":{\"dbBytes\":";
+data J_SUM_22       str ",\"walBytes\":";
+data J_SUM_23       str ",\"shmBytes\":";
+data J_SUM_24       str ",\"autoVacuum\":";
+data J_SUM_25       str ",\"fts5Enabled\":";
+data J_SUM_26       str "}}";
+
+data J_CLR_1        str "{\"freedBytes\":";
+data J_CLR_2        str ",\"removedFiles\":";
+data J_CLR_3        str ",\"scopes\":[";
+data J_CLR_4        str "],\"summary\":";
+
+data J_LIM_1        str "{\"mediaCacheLimitBytes\":";
+data J_LIM_2        str ",\"evictedFiles\":";
+data J_LIM_3        str ",\"freedBytes\":";
+data J_LIM_4        str ",\"summary\":";
 data Q_BEGIN_IMM    str "BEGIN IMMEDIATE;";
 data Q_COMMIT       str "COMMIT;";
 data Q_ROLLBACK     str "ROLLBACK;";
@@ -1504,10 +1612,11 @@ export func startup_db_maint(dd_len) {
   if (db_rc != 1) { return 0; }
   let db = b_ld64(ST_DB);
 
+  // Alice N1: prune deltas & expire raw_payload_json BEFORE one-time VACUUM so boot #1 reclaims pages immediately!
   normalize_local_paths(db);
-  migrate_auto_vacuum(dd_len, db);
   prune_conversation_deltas(db);
   expire_raw_payload_json(db);
+  migrate_auto_vacuum(dd_len, db);
   run_wal_vac_opt(db);
 
   db_close_if_open();
@@ -1609,4 +1718,936 @@ export func shutdown_maintenance() {
     db_close_if_open();
   }
   return 0;
+}
+
+// =========================================================================
+// RS #564 (Epic #561 P2): Storage Management RPCs
+//   - storage.summary
+//   - storage.clearCache
+//   - storage.setLimit
+// Results are serialized to dstore.buf[P_OUT .. P_OUT + len) (P_OUT = 45056).
+// Returns > 0 (JSON byte length) on success, -300 on invalid_request, -105 on error.
+// =========================================================================
+
+func out_put_cd(pos, soff, slen) {
+  let i = 0;
+  while (i < slen) {
+    buf[pos + i] = cd[soff + i];
+    i += 1;
+  }
+  return pos + slen;
+}
+
+func out_put_i64(pos, v) {
+  let p = pos;
+  if (v < 0) {
+    buf[p] = 45;
+    p += 1;
+    v = 0 - v;
+  }
+  if (v == 0) {
+    buf[p] = 48;
+    return p + 1;
+  }
+  let start = p;
+  while (v > 0) {
+    buf[p] = 48 + (v % 10);
+    p += 1;
+    v = v / 10;
+  }
+  let lo = start;
+  let hi = p - 1;
+  while (lo < hi) {
+    let t = buf[lo];
+    buf[lo] = buf[hi];
+    buf[hi] = t;
+    lo += 1;
+    hi -= 1;
+  }
+  return p;
+}
+
+func j_find_key(obj, koff, klen) {
+  let i = 0;
+  while (i < klen) {
+    jout[i] = cd[koff + i];
+    i += 1;
+  }
+  return json::obj_find_key(obj, 0, klen);
+}
+
+func jout_eq_cd(len, soff, slen) {
+  if (len != slen) { return 0; }
+  let i = 0;
+  while (i < slen) {
+    if (jout[i] != cd[soff + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func is_rotated_log_name(off, len) {
+  if (len <= S_JSONL_DOT.len + 1) { return 0; }
+  let pos = find_sub_cd(off, len, S_JSONL_DOT.off, S_JSONL_DOT.len);
+  if (pos <= 0 || pos + S_JSONL_DOT.len >= len) { return 0; }
+  return 1;
+}
+
+func is_prebak_name(off, len) {
+  if (len < 10) { return 0; }
+  if (ends_with_cd(off, len, S_BAK_SFX.off, S_BAK_SFX.len) == 0) { return 0; }
+  let pre_pos = find_sub_cd(off, len, S_PRE_MID.off, S_PRE_MID.len);
+  if (pre_pos <= 0 || pre_pos + S_PRE_MID.len >= len - S_BAK_SFX.len) { return 0; }
+  return 1;
+}
+
+func add_stat_slots(b_slot, c_slot, bytes, count) {
+  b_st64(b_slot, b_ld64(b_slot) + bytes);
+  b_st64(c_slot, b_ld64(c_slot) + count);
+  return 0;
+}
+
+// Recursively sums regular file bytes and counts inside dir_fd (O_NOFOLLOW, depth <= 32).
+// Always takes ownership of dir_fd and closes it.
+func sum_dir_rec(dir_fd, b_slot, c_slot, depth) {
+  if (depth > 32) { c_close(dir_fd); return 0; }
+  let dirp = c_fdopendir(dir_fd);
+  if (dirp == 0) { c_close(dir_fd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(dir_fd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    let ftype = a_ld16(A_STATX + 28) & S_IFMT;
+    if (ftype == S_IFREG) {
+      add_stat_slots(b_slot, c_slot, a_ld64(A_STATX + 40), 1);
+    } else if (ftype == S_IFDIR) {
+      let cfd = c_openat(dir_fd, @buf(P_NAME, nlen + 1), O_DIR_NF, 0);
+      if (cfd >= 0) {
+        sum_dir_rec(cfd, b_slot, c_slot, depth + 1);
+      }
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+func sum_sub_dir(dd_fd, soff, slen, b_slot) {
+  put_cd(P_NAME, soff, slen);
+  let fd = c_openat(dd_fd, @buf(P_NAME, slen + 1), O_DIR_NF, 0);
+  if (fd < 0) { return 0; }
+  sum_dir_rec(fd, b_slot, b_slot + 8, 0);
+  return 0;
+}
+
+func sum_logs_rec(dir_fd, depth) {
+  if (depth > 16) { c_close(dir_fd); return 0; }
+  let dirp = c_fdopendir(dir_fd);
+  if (dirp == 0) { c_close(dir_fd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(dir_fd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    let ftype = a_ld16(A_STATX + 28) & S_IFMT;
+    if (ftype == S_IFREG) {
+      let sz = a_ld64(A_STATX + 40);
+      add_stat_slots(SUM_LOG_ALL_B, SUM_LOG_ALL_C, sz, 1);
+      if (depth == 0 && is_rotated_log_name(P_NAME, nlen) == 1) {
+        add_stat_slots(SUM_OLDLOG_B, SUM_OLDLOG_C, sz, 1);
+      }
+    } else if (ftype == S_IFDIR) {
+      let cfd = c_openat(dir_fd, @buf(P_NAME, nlen + 1), O_DIR_NF, 0);
+      if (cfd >= 0) {
+        sum_logs_rec(cfd, depth + 1);
+      }
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+func sum_prebak_root(dd_len) {
+  let fd = c_open(@buf(P_DD, dd_len + 1), O_DIR_NF, 0);
+  if (fd < 0) { return 0; }
+  let dirp = c_fdopendir(fd);
+  if (dirp == 0) { c_close(fd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_prebak_name(P_NAME, nlen) == 0) { continue; }
+    if (c_statx(fd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) == S_IFREG) {
+      add_stat_slots(SUM_BAK_B, SUM_BAK_C, a_ld64(A_STATX + 40), 1);
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+// Loads Set A = all message_attachments basenames,
+// Set B = staged attachments UNION non-redownloadable message_attachments (B1-safe).
+// Returns 1 if ready for safe redownloadable classification, 0 on fail-safe.
+func load_redownloadable_sets(db) {
+  if (db == 0) { return 0; }
+  if (db_table_exists(db, T_MA.off, T_MA.len) != 1) { return 0; }
+  let csa_te = db_table_exists(db, T_CSA.off, T_CSA.len);
+  if (csa_te < 0) { return 0; }
+  set_clear(0);
+  set_clear(1);
+  if (load_paths_into_set(db, Q_MA_PATHS.off, Q_MA_PATHS.len, 0) < 0) { return 0; }
+  if (csa_te == 1) {
+    if (load_paths_into_set(db, Q_CSA_PATHS.off, Q_CSA_PATHS.len, 1) < 0) { return 0; }
+  }
+  if (load_paths_into_set(db, Q_MA_NONEVICT.off, Q_MA_NONEVICT.len, 1) < 0) { return 0; }
+  if (b_ld64(ST_SA_OVF) != 0 || b_ld64(ST_SB_OVF) != 0) { return 0; }
+  return 1;
+}
+
+func sum_spool_one(dd_fd, soff, slen, has_sets) {
+  put_cd(P_NAME, soff, slen);
+  let sfd = c_openat(dd_fd, @buf(P_NAME, slen + 1), O_DIR_NF, 0);
+  if (sfd < 0) { return 0; }
+  let dirp = c_fdopendir(sfd);
+  if (dirp == 0) { c_close(sfd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(sfd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) { continue; }
+    let sz = a_ld64(A_STATX + 40);
+    add_stat_slots(SUM_MEDIA_B, SUM_MEDIA_C, sz, 1);
+    if (has_sets == 1 && set_has(0, P_NAME, nlen) == 1 && set_has(1, P_NAME, nlen) == 0) {
+      add_stat_slots(SUM_REDL_B, SUM_REDL_C, sz, 1);
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+// Loads active google_maps_scrape_jobs ids + profile dirs into Set A. Returns 1 ok, 0 fail-safe.
+func load_active_gmaps_set(db) {
+  if (db == 0) { return 0; }
+  set_clear(0);
+  let te = db_table_exists(db, T_GMAPS.off, T_GMAPS.len);
+  if (te < 0) { return 0; }
+  if (te == 0) { return 1; }
+  let stmt = db_prep_cd(db, Q_GMAPS_ACT.off, Q_GMAPS_ACT.len);
+  if (stmt == 0) { return 0; }
+  let ok = 1;
+  while (1) {
+    let sr = sq_step(stmt);
+    if (sr == SQLITE_DONE) { break; }
+    if (sr != SQLITE_ROW) { ok = 0; break; }
+    let idl = db_col_to_buf(stmt, 0, P_TMP, 512);
+    if (idl > 0) { set_add(0, P_TMP, idl); }
+    let pdl = db_col_to_buf(stmt, 1, P_TMP, 2048);
+    if (pdl > 0) {
+      let seg_l = extract_gmaps_dir(P_TMP, pdl, P_NAME2);
+      if (seg_l > 0) { set_add(0, P_NAME2, seg_l); }
+    }
+  }
+  sq_fin(stmt);
+  if (ok == 0 || b_ld64(ST_SA_OVF) != 0) { return 0; }
+  return 1;
+}
+
+func sum_scraper_profiles(dd_fd, db) {
+  let has_act = load_active_gmaps_set(db);
+  put_cd(P_NAME, S_DIR_GMAPS.off, S_DIR_GMAPS.len);
+  let pfd = c_openat(dd_fd, @buf(P_NAME, S_DIR_GMAPS.len + 1), O_DIR_NF, 0);
+  if (pfd < 0) { return 0; }
+  let dirp = c_fdopendir(pfd);
+  if (dirp == 0) { c_close(pfd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(pfd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    let ftype = a_ld16(A_STATX + 28) & S_IFMT;
+    if (ftype == S_IFREG) {
+      add_stat_slots(SUM_SP_B, SUM_SP_C, a_ld64(A_STATX + 40), 1);
+    } else if (ftype == S_IFDIR) {
+      let is_active = 1;
+      if (has_act == 1 && set_has(0, P_NAME, nlen) == 0) { is_active = 0; }
+      let cfd = c_openat(pfd, @buf(P_NAME, nlen + 1), O_DIR_NF, 0);
+      if (cfd >= 0) {
+        b_st64(SUM_TMP_B, 0);
+        b_st64(SUM_TMP_C, 0);
+        sum_dir_rec(cfd, SUM_TMP_B, SUM_TMP_C, 1);
+        let db_b = b_ld64(SUM_TMP_B);
+        let db_c = b_ld64(SUM_TMP_C);
+        add_stat_slots(SUM_SP_B, SUM_SP_C, db_b, db_c);
+        if (is_active == 0) {
+          add_stat_slots(SUM_ISP_B, SUM_ISP_C, db_b, db_c);
+        }
+      }
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+func stat_dd_reg(dd_fd, soff, slen) {
+  put_cd(P_NAME, soff, slen);
+  if (c_statx(dd_fd, @buf(P_NAME, slen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+    return -1;
+  }
+  if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) { return -1; }
+  return a_ld64(A_STATX + 40);
+}
+
+func compute_summary(dd_len) {
+  // Zero all summary state slots (256..511)
+  let z = 256;
+  while (z < 480) {
+    b_st64(z, 0);
+    z += 8;
+  }
+  b_st64(SUM_CAP, DEFAULT_MEDIA_CAP);
+
+  let p = put_paths(P_DD, 0, dd_len);
+  buf[p] = 0;
+  b_st64(ST_DD_LEN, dd_len);
+
+  let dd_fd = c_open(@buf(P_DD, dd_len + 1), O_DIR_NF, 0);
+  if (dd_fd < 0) { return -1; }
+
+  // 1. Database files: rustsale.db, -wal, -shm + catalog + session dirs
+  let sz = stat_dd_reg(dd_fd, S_DB_FILE.off, S_DB_FILE.len);
+  if (sz >= 0) {
+    b_st64(SUM_DB_BYTES, sz);
+    add_stat_slots(SUM_DB_CAT_B, SUM_DB_CAT_C, sz, 1);
+  }
+  sz = stat_dd_reg(dd_fd, S_WAL_FILE.off, S_WAL_FILE.len);
+  if (sz >= 0) {
+    b_st64(SUM_WAL_BYTES, sz);
+    add_stat_slots(SUM_DB_CAT_B, SUM_DB_CAT_C, sz, 1);
+  }
+  sz = stat_dd_reg(dd_fd, S_SHM_FILE.off, S_SHM_FILE.len);
+  if (sz >= 0) {
+    b_st64(SUM_SHM_BYTES, sz);
+    add_stat_slots(SUM_DB_CAT_B, SUM_DB_CAT_C, sz, 1);
+  }
+  sum_sub_dir(dd_fd, S_DIR_CATALOG.off, S_DIR_CATALOG.len, SUM_DB_CAT_B);
+  sum_sub_dir(dd_fd, S_DIR_WA_SESS.off, S_DIR_WA_SESS.len, SUM_DB_CAT_B);
+  sum_sub_dir(dd_fd, S_DIR_TG_SESS.off, S_DIR_TG_SESS.len, SUM_DB_CAT_B);
+  sum_sub_dir(dd_fd, S_DIR_ZL_SESS.off, S_DIR_ZL_SESS.len, SUM_DB_CAT_B);
+
+  // Open DB if present to query dbStats, mediaCacheLimitBytes, redownloadable sets, active scraper jobs
+  let db_rc = db_open_rw(dd_len);
+  let db = db_rc == 1 ? b_ld64(ST_DB) : 0;
+  if (db != 0) {
+    let av = db_query_i64_cd(db, Q_GET_AV.off, Q_GET_AV.len);
+    if (av >= 0) { b_st64(SUM_AV, av); }
+    let fc = db_query_i64_cd(db, Q_FTS5_CNT.off, Q_FTS5_CNT.len);
+    b_st64(SUM_FTS5, fc == 2 ? 1 : 0);
+    b_st64(SUM_CAP, read_media_cache_limit(db));
+  }
+
+  // 2. Media (attachments-spool/ + attachment-spool/)
+  let has_sets = load_redownloadable_sets(db);
+  sum_spool_one(dd_fd, S_DIR_SPOOL.off, S_DIR_SPOOL.len, has_sets);
+  sum_spool_one(dd_fd, S_DIR_SPOOL2.off, S_DIR_SPOOL2.len, has_sets);
+
+  // 3. Thumbs (thumbs/)
+  sum_sub_dir(dd_fd, S_DIR_THUMBS.off, S_DIR_THUMBS.len, SUM_TH_B);
+
+  // 4. Scraper profiles (google-maps-profiles/)
+  sum_scraper_profiles(dd_fd, db);
+
+  db_close_if_open();
+
+  // 5. Other cache: open-cache/, exports/, logs/, *.pre-*.bak
+  sum_sub_dir(dd_fd, S_DIR_OC.off, S_DIR_OC.len, SUM_OC_B);
+  sum_sub_dir(dd_fd, S_DIR_EXPORTS.off, S_DIR_EXPORTS.len, SUM_EXP_B);
+  put_cd(P_NAME, S_DIR_LOGS.off, S_DIR_LOGS.len);
+  let lfd = c_openat(dd_fd, @buf(P_NAME, S_DIR_LOGS.len + 1), O_DIR_NF, 0);
+  if (lfd >= 0) {
+    sum_logs_rec(lfd, 0);
+  }
+  sum_prebak_root(dd_len);
+
+  c_close(dd_fd);
+  return 0;
+}
+
+func write_summary_json(pos) {
+  let db_b = b_ld64(SUM_DB_CAT_B);
+  let db_c = b_ld64(SUM_DB_CAT_C);
+  let med_b = b_ld64(SUM_MEDIA_B);
+  let med_c = b_ld64(SUM_MEDIA_C);
+  let redl_b = b_ld64(SUM_REDL_B);
+  let redl_c = b_ld64(SUM_REDL_C);
+  let th_b = b_ld64(SUM_TH_B);
+  let th_c = b_ld64(SUM_TH_C);
+  let sp_b = b_ld64(SUM_SP_B);
+  let sp_c = b_ld64(SUM_SP_C);
+  let isp_b = b_ld64(SUM_ISP_B);
+  let isp_c = b_ld64(SUM_ISP_C);
+  let oc_b = b_ld64(SUM_OC_B);
+  let oc_c = b_ld64(SUM_OC_C);
+  let exp_b = b_ld64(SUM_EXP_B);
+  let exp_c = b_ld64(SUM_EXP_C);
+  let log_b = b_ld64(SUM_LOG_ALL_B);
+  let log_c = b_ld64(SUM_LOG_ALL_C);
+  let oldl_b = b_ld64(SUM_OLDLOG_B);
+  let oldl_c = b_ld64(SUM_OLDLOG_C);
+  let bak_b = b_ld64(SUM_BAK_B);
+  let bak_c = b_ld64(SUM_BAK_C);
+
+  let oth_b = oc_b + exp_b + log_b + bak_b;
+  let oth_c = oc_c + exp_c + log_c + bak_c;
+  let total_b = db_b + med_b + th_b + sp_b + oth_b;
+  let reclaim_b = th_b + oc_b + isp_b + redl_b + oldl_b;
+
+  let p = pos;
+  p = out_put_cd(p, J_SUM_1.off, J_SUM_1.len);
+  p = out_put_i64(p, total_b);
+  p = out_put_cd(p, J_SUM_2.off, J_SUM_2.len);
+  p = out_put_i64(p, reclaim_b);
+  p = out_put_cd(p, J_SUM_3.off, J_SUM_3.len);
+  p = out_put_i64(p, b_ld64(SUM_CAP));
+  p = out_put_cd(p, J_SUM_4.off, J_SUM_4.len);
+  p = out_put_i64(p, db_b);
+  p = out_put_cd(p, J_SUM_FC.off, J_SUM_FC.len);
+  p = out_put_i64(p, db_c);
+  p = out_put_cd(p, J_SUM_5.off, J_SUM_5.len);
+  p = out_put_i64(p, med_b);
+  p = out_put_cd(p, J_SUM_FC.off, J_SUM_FC.len);
+  p = out_put_i64(p, med_c);
+  p = out_put_cd(p, J_SUM_6.off, J_SUM_6.len);
+  p = out_put_i64(p, redl_b);
+  p = out_put_cd(p, J_SUM_7.off, J_SUM_7.len);
+  p = out_put_i64(p, redl_c);
+  p = out_put_cd(p, J_SUM_8.off, J_SUM_8.len);
+  p = out_put_i64(p, th_b);
+  p = out_put_cd(p, J_SUM_FC.off, J_SUM_FC.len);
+  p = out_put_i64(p, th_c);
+  p = out_put_cd(p, J_SUM_9.off, J_SUM_9.len);
+  p = out_put_i64(p, sp_b);
+  p = out_put_cd(p, J_SUM_FC.off, J_SUM_FC.len);
+  p = out_put_i64(p, sp_c);
+  p = out_put_cd(p, J_SUM_10.off, J_SUM_10.len);
+  p = out_put_i64(p, oth_b);
+  p = out_put_cd(p, J_SUM_FC.off, J_SUM_FC.len);
+  p = out_put_i64(p, oth_c);
+  p = out_put_cd(p, J_SUM_11.off, J_SUM_11.len);
+  p = out_put_i64(p, oc_b);
+  p = out_put_cd(p, J_SUM_12.off, J_SUM_12.len);
+  p = out_put_i64(p, oc_c);
+  p = out_put_cd(p, J_SUM_13.off, J_SUM_13.len);
+  p = out_put_i64(p, exp_b);
+  p = out_put_cd(p, J_SUM_14.off, J_SUM_14.len);
+  p = out_put_i64(p, exp_c);
+  p = out_put_cd(p, J_SUM_15.off, J_SUM_15.len);
+  p = out_put_i64(p, oldl_b);
+  p = out_put_cd(p, J_SUM_16.off, J_SUM_16.len);
+  p = out_put_i64(p, oldl_c);
+  p = out_put_cd(p, J_SUM_17.off, J_SUM_17.len);
+  p = out_put_i64(p, bak_b);
+  p = out_put_cd(p, J_SUM_18.off, J_SUM_18.len);
+  p = out_put_i64(p, bak_c);
+  p = out_put_cd(p, J_SUM_19.off, J_SUM_19.len);
+  p = out_put_i64(p, isp_b);
+  p = out_put_cd(p, J_SUM_20.off, J_SUM_20.len);
+  p = out_put_i64(p, isp_c);
+  p = out_put_cd(p, J_SUM_21.off, J_SUM_21.len);
+  p = out_put_i64(p, b_ld64(SUM_DB_BYTES));
+  p = out_put_cd(p, J_SUM_22.off, J_SUM_22.len);
+  p = out_put_i64(p, b_ld64(SUM_WAL_BYTES));
+  p = out_put_cd(p, J_SUM_23.off, J_SUM_23.len);
+  p = out_put_i64(p, b_ld64(SUM_SHM_BYTES));
+  p = out_put_cd(p, J_SUM_24.off, J_SUM_24.len);
+  p = out_put_i64(p, b_ld64(SUM_AV));
+  p = out_put_cd(p, J_SUM_25.off, J_SUM_25.len);
+  if (b_ld64(SUM_FTS5) == 1) { p = out_put_cd(p, J_TRUE.off, J_TRUE.len); }
+  else { p = out_put_cd(p, J_FALSE.off, J_FALSE.len); }
+  p = out_put_cd(p, J_SUM_26.off, J_SUM_26.len);
+  return p;
+}
+
+// ---------------- Clear Cache Scope Implementations ----------------
+
+// Recursively removes regular files & empty subdirs (never follows or unlinks symlinks).
+// Takes ownership of dir_fd. Returns remaining entries count.
+func clear_dir_files_rec(dir_fd, depth) {
+  if (depth > 32) { c_close(dir_fd); return 1; }
+  let dirp = c_fdopendir(dir_fd);
+  if (dirp == 0) { c_close(dir_fd); return 1; }
+  let rem = 0;
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(dir_fd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      rem += 1;
+      continue;
+    }
+    let ftype = a_ld16(A_STATX + 28) & S_IFMT;
+    if (ftype == S_IFREG) {
+      let sz = a_ld64(A_STATX + 40);
+      if (c_unlinkat(dir_fd, @buf(P_NAME, nlen + 1), 0) == 0) {
+        add_stat_slots(CLR_FREED, CLR_FILES, sz, 1);
+      } else {
+        rem += 1;
+      }
+    } else if (ftype == S_IFDIR) {
+      let cfd = c_openat(dir_fd, @buf(P_NAME, nlen + 1), O_DIR_NF, 0);
+      if (cfd >= 0) {
+        let crem = clear_dir_files_rec(cfd, depth + 1);
+        if (crem == 0) {
+          let nlen2 = read_dname(de, P_NAME, 1024);
+          if (nlen2 > 0) {
+            if (c_unlinkat(dir_fd, @buf(P_NAME, nlen2 + 1), AT_REMOVEDIR) != 0) { rem += 1; }
+          }
+        } else {
+          rem += 1;
+        }
+      } else {
+        rem += 1;
+      }
+    } else {
+      rem += 1;
+    }
+  }
+  c_closedir(dirp);
+  return rem;
+}
+
+// Like rm_dir_contents, counting unlinked regular files into CLR_FREED / CLR_FILES.
+func rm_dir_contents_counted(dir_fd, depth) {
+  if (depth > 32) { c_close(dir_fd); return -1; }
+  let dirp = c_fdopendir(dir_fd);
+  if (dirp == 0) { c_close(dir_fd); return -1; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(dir_fd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    let ftype = a_ld16(A_STATX + 28) & S_IFMT;
+    if (ftype == S_IFDIR) {
+      let cfd = c_openat(dir_fd, @buf(P_NAME, nlen + 1), O_DIR_NF, 0);
+      if (cfd >= 0) {
+        rm_dir_contents_counted(cfd, depth + 1);
+        let nlen2 = read_dname(de, P_NAME, 1024);
+        if (nlen2 > 0) {
+          c_unlinkat(dir_fd, @buf(P_NAME, nlen2 + 1), AT_REMOVEDIR);
+        }
+      }
+    } else {
+      let sz = ftype == S_IFREG ? a_ld64(A_STATX + 40) : 0;
+      if (c_unlinkat(dir_fd, @buf(P_NAME, nlen + 1), 0) == 0 && ftype == S_IFREG) {
+        add_stat_slots(CLR_FREED, CLR_FILES, sz, 1);
+      }
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+func clear_scope_dir(dd_fd, soff, slen) {
+  put_cd(P_NAME, soff, slen);
+  let fd = c_openat(dd_fd, @buf(P_NAME, slen + 1), O_DIR_NF, 0);
+  if (fd < 0) { return 0; }
+  clear_dir_files_rec(fd, 0);
+  return 0;
+}
+
+func clear_scope_scraper_profiles(dd_fd, db) {
+  if (load_active_gmaps_set(db) != 1) { return 0; }
+  put_cd(P_NAME, S_DIR_GMAPS.off, S_DIR_GMAPS.len);
+  let pfd = c_openat(dd_fd, @buf(P_NAME, S_DIR_GMAPS.len + 1), O_DIR_NF, 0);
+  if (pfd < 0) { return 0; }
+  let dirp = c_fdopendir(pfd);
+  if (dirp == 0) { c_close(pfd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (set_has(0, P_NAME, nlen) == 1) { continue; }
+    if (c_statx(pfd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) == S_IFDIR) {
+      let cfd = c_openat(pfd, @buf(P_NAME, nlen + 1), O_DIR_NF, 0);
+      if (cfd >= 0) {
+        rm_dir_contents_counted(cfd, 1);
+        let nlen2 = read_dname(de, P_NAME, 1024);
+        if (nlen2 > 0) {
+          c_unlinkat(pfd, @buf(P_NAME, nlen2 + 1), AT_REMOVEDIR);
+        }
+      }
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+func clear_scope_old_logs(dd_fd) {
+  put_cd(P_NAME, S_DIR_LOGS.off, S_DIR_LOGS.len);
+  let fd = c_openat(dd_fd, @buf(P_NAME, S_DIR_LOGS.len + 1), O_DIR_NF, 0);
+  if (fd < 0) { return 0; }
+  let dirp = c_fdopendir(fd);
+  if (dirp == 0) { c_close(fd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_rotated_log_name(P_NAME, nlen) == 0) { continue; }
+    if (c_statx(fd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) == S_IFREG) {
+      let sz = a_ld64(A_STATX + 40);
+      if (c_unlinkat(fd, @buf(P_NAME, nlen + 1), 0) == 0) {
+        add_stat_slots(CLR_FREED, CLR_FILES, sz, 1);
+      }
+    }
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
+func clear_redl_in_dir(dd_fd, db, soff, slen) {
+  put_cd(P_NAME, soff, slen);
+  let sfd = c_openat(dd_fd, @buf(P_NAME, slen + 1), O_DIR_NF, 0);
+  if (sfd < 0) { return 0; }
+  fl_clear();
+  let dirp = c_fdopendir(sfd);
+  if (dirp == 0) { c_close(sfd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(sfd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) { continue; }
+    if (set_has(0, P_NAME, nlen) == 1 && set_has(1, P_NAME, nlen) == 0) {
+      fl_add(P_NAME, nlen, a_ld64(A_STATX + 40), a_ld64(A_STATX + 112));
+    }
+  }
+  c_closedir(dirp);
+
+  let cnt = b_ld64(ST_FL_CNT);
+  if (cnt <= 0) { return 0; }
+
+  put_cd(P_NAME, soff, slen);
+  let sfd2 = c_openat(dd_fd, @buf(P_NAME, slen + 1), O_DIR_NF, 0);
+  if (sfd2 < 0) { return 0; }
+  let idx = 0;
+  while (idx < cnt) {
+    let e = FL_TAB + idx * 32;
+    let fsize = b_ld64(e + 16);
+    let packed = b_ld64(e + 24);
+    let noff = FL_STR + (packed >> 16);
+    let nlen = packed & 65535;
+    if (c_statx(sfd2, @buf(noff, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) == 0) {
+      if ((a_ld16(A_STATX + 28) & S_IFMT) == S_IFREG) {
+        // SAFETY INVARIANT: UPDATE message_attachments SET local_path = NULL in txn BEFORE unlinkat!
+        if (db_nullify_local_path(db, noff, nlen) == 0) {
+          if (c_unlinkat(sfd2, @buf(noff, nlen + 1), 0) == 0) {
+            add_stat_slots(CLR_FREED, CLR_FILES, fsize, 1);
+          }
+        }
+      }
+    }
+    idx += 1;
+  }
+  c_close(sfd2);
+  return 0;
+}
+
+func clear_scope_redownloadable_media(dd_fd, db) {
+  if (load_redownloadable_sets(db) != 1) { return 0; }
+  clear_redl_in_dir(dd_fd, db, S_DIR_SPOOL.off, S_DIR_SPOOL.len);
+  clear_redl_in_dir(dd_fd, db, S_DIR_SPOOL2.off, S_DIR_SPOOL2.len);
+  return 0;
+}
+
+// Immediately enforces LRU media cap on attachments-spool/, counting evictedFiles & freedBytes into CLR_*.
+func evict_spool_to_limit(dd_fd, db, cap_bytes) {
+  if (cap_bytes <= 0 || db == 0) { return 0; }
+  if (load_redownloadable_sets(db) != 1) { return 0; }
+
+  put_cd(P_NAME, S_DIR_SPOOL.off, S_DIR_SPOOL.len);
+  let sfd = c_openat(dd_fd, @buf(P_NAME, S_DIR_SPOOL.len + 1), O_DIR_NF, 0);
+  if (sfd < 0) { return 0; }
+  fl_clear();
+  let total_bytes = 0;
+  let dirp = c_fdopendir(sfd);
+  if (dirp == 0) { c_close(sfd); return 0; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(sfd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) { continue; }
+    let fsize = a_ld64(A_STATX + 40);
+    let mtime_s = a_ld64(A_STATX + 112);
+    total_bytes += fsize;
+    if (set_has(0, P_NAME, nlen) == 1 && set_has(1, P_NAME, nlen) == 0) {
+      fl_add(P_NAME, nlen, fsize, mtime_s);
+    }
+  }
+  c_closedir(dirp);
+
+  if (total_bytes <= cap_bytes) { return 0; }
+  fl_sort();
+
+  put_cd(P_NAME, S_DIR_SPOOL.off, S_DIR_SPOOL.len);
+  let sfd2 = c_openat(dd_fd, @buf(P_NAME, S_DIR_SPOOL.len + 1), O_DIR_NF, 0);
+  if (sfd2 < 0) { return 0; }
+  let cnt = b_ld64(ST_FL_CNT);
+  let idx = 0;
+  while (idx < cnt && total_bytes > cap_bytes) {
+    let e = FL_TAB + idx * 32;
+    let fsize = b_ld64(e + 16);
+    let packed = b_ld64(e + 24);
+    let noff = FL_STR + (packed >> 16);
+    let nlen = packed & 65535;
+    if (c_statx(sfd2, @buf(noff, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) == 0) {
+      if ((a_ld16(A_STATX + 28) & S_IFMT) == S_IFREG) {
+        if (db_nullify_local_path(db, noff, nlen) == 0) {
+          if (c_unlinkat(sfd2, @buf(noff, nlen + 1), 0) == 0) {
+            total_bytes -= fsize;
+            add_stat_slots(CLR_FREED, CLR_FILES, fsize, 1);
+          }
+        }
+      }
+    }
+    idx += 1;
+  }
+  c_close(sfd2);
+  return 0;
+}
+
+// ---------------- Exported P2 Storage RPC Handlers ----------------
+
+export func rpc_summary() {
+  if (b_ld64(ST_INIT) == 0) { init(); }
+  let dd_len = meta[20];
+  if (dd_len <= 1 || dd_len > 3800) { return -105; }
+  if (compute_summary(dd_len) < 0) { return -105; }
+  let end = write_summary_json(P_OUT);
+  return end - P_OUT;
+}
+
+func emit_scope_item(pos, first, soff, slen) {
+  let p = pos;
+  if (first == 0) { buf[p] = 44; p += 1; }
+  buf[p] = 34; p += 1;
+  p = out_put_cd(p, soff, slen);
+  buf[p] = 34; p += 1;
+  return p;
+}
+
+export func rpc_clear_cache(args_node) {
+  if (b_ld64(ST_INIT) == 0) { init(); }
+  let dd_len = meta[20];
+  if (dd_len <= 1 || dd_len > 3800) { return -105; }
+
+  // Default scopes when omitted: ["thumbs","openCache","scraperProfiles","oldLogs"] -> mask 1|2|4|16 = 23
+  let mask = 23;
+  if (args_node >= 0) {
+    if (json::node_kind(args_node) != 7) { return -300; }
+    let sn = j_find_key(args_node, K_SCOPES.off, K_SCOPES.len);
+    if (sn >= 0) {
+      if (json::node_kind(sn) != 6) { return -300; }
+      let n = json::node_size(sn);
+      if (n <= 0 || n > 16) { return -300; }
+      mask = 0;
+      let i = 0;
+      while (i < n) {
+        let el = json::arr_get(sn, i);
+        if (el < 0 || json::node_kind(el) != 5) { return -300; }
+        let sl = json::unescape_str(el, 0);
+        if (jout_eq_cd(sl, SC_THUMBS.off, SC_THUMBS.len) == 1) { mask = mask | 1; }
+        else if (jout_eq_cd(sl, SC_OPENCACHE.off, SC_OPENCACHE.len) == 1) { mask = mask | 2; }
+        else if (jout_eq_cd(sl, SC_SCRAPER.off, SC_SCRAPER.len) == 1) { mask = mask | 4; }
+        else if (jout_eq_cd(sl, SC_REDL.off, SC_REDL.len) == 1) { mask = mask | 8; }
+        else if (jout_eq_cd(sl, SC_OLDLOGS.off, SC_OLDLOGS.len) == 1) { mask = mask | 16; }
+        else { return -300; }
+        i += 1;
+      }
+      if (mask == 0) { return -300; }
+    }
+  }
+
+  b_st64(CLR_FREED, 0);
+  b_st64(CLR_FILES, 0);
+  let p = put_paths(P_DD, 0, dd_len);
+  buf[p] = 0;
+  b_st64(ST_DD_LEN, dd_len);
+
+  let dd_fd = c_open(@buf(P_DD, dd_len + 1), O_DIR_NF, 0);
+  if (dd_fd < 0) { return -105; }
+
+  let db_rc = db_open_rw(dd_len);
+  let db = db_rc == 1 ? b_ld64(ST_DB) : 0;
+
+  if ((mask & 1) != 0) { clear_scope_dir(dd_fd, S_DIR_THUMBS.off, S_DIR_THUMBS.len); }
+  if ((mask & 2) != 0) { clear_scope_dir(dd_fd, S_DIR_OC.off, S_DIR_OC.len); }
+  if ((mask & 4) != 0 && db != 0) { clear_scope_scraper_profiles(dd_fd, db); }
+  if ((mask & 8) != 0 && db != 0) { clear_scope_redownloadable_media(dd_fd, db); }
+  if ((mask & 16) != 0) { clear_scope_old_logs(dd_fd); }
+
+  // Always run WAL truncate + incremental_vacuum + optimize after cleanup
+  if (db != 0) {
+    run_wal_vac_opt(db);
+    db_close_if_open();
+  }
+  c_close(dd_fd);
+
+  let freed = b_ld64(CLR_FREED);
+  let files = b_ld64(CLR_FILES);
+  if (compute_summary(dd_len) < 0) { return -105; }
+
+  let o = P_OUT;
+  o = out_put_cd(o, J_CLR_1.off, J_CLR_1.len);
+  o = out_put_i64(o, freed);
+  o = out_put_cd(o, J_CLR_2.off, J_CLR_2.len);
+  o = out_put_i64(o, files);
+  o = out_put_cd(o, J_CLR_3.off, J_CLR_3.len);
+  let first = 1;
+  if ((mask & 1) != 0) { o = emit_scope_item(o, first, SC_THUMBS.off, SC_THUMBS.len); first = 0; }
+  if ((mask & 2) != 0) { o = emit_scope_item(o, first, SC_OPENCACHE.off, SC_OPENCACHE.len); first = 0; }
+  if ((mask & 4) != 0) { o = emit_scope_item(o, first, SC_SCRAPER.off, SC_SCRAPER.len); first = 0; }
+  if ((mask & 8) != 0) { o = emit_scope_item(o, first, SC_REDL.off, SC_REDL.len); first = 0; }
+  if ((mask & 16) != 0) { o = emit_scope_item(o, first, SC_OLDLOGS.off, SC_OLDLOGS.len); first = 0; }
+  o = out_put_cd(o, J_CLR_4.off, J_CLR_4.len);
+  o = write_summary_json(o);
+  buf[o] = 125;
+  o += 1;
+  return o - P_OUT;
+}
+
+func db_persist_media_limit(db, lim) {
+  if (db_exec_cd(db, Q_CREATE_META.off, Q_CREATE_META.len) != SQLITE_OK) { return -1; }
+  if (db_exec_cd(db, Q_BEGIN_IMM.off, Q_BEGIN_IMM.len) != SQLITE_OK) { return -1; }
+  let stmt = db_prep_cd(db, Q_SET_LIMIT.off, Q_SET_LIMIT.len);
+  if (stmt == 0) {
+    db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+    return -1;
+  }
+  let end = out_put_i64(P_BIND1, lim);
+  let vlen = end - P_BIND1;
+  buf[end] = 0;
+  let ok = 1;
+  if (sq_btext(stmt, 1, @buf(P_BIND1, vlen), vlen, -1) != SQLITE_OK) { ok = 0; }
+  if (ok == 1 && sq_step(stmt) != SQLITE_DONE) { ok = 0; }
+  sq_fin(stmt);
+  if (ok == 0) {
+    db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+    return -1;
+  }
+  if (db_exec_cd(db, Q_COMMIT.off, Q_COMMIT.len) != SQLITE_OK) {
+    db_exec_cd(db, Q_ROLLBACK.off, Q_ROLLBACK.len);
+    return -1;
+  }
+  return 0;
+}
+
+export func rpc_set_limit(args_node) {
+  if (b_ld64(ST_INIT) == 0) { init(); }
+  let dd_len = meta[20];
+  if (dd_len <= 1 || dd_len > 3800) { return -105; }
+  if (args_node < 0 || json::node_kind(args_node) != 7) { return -300; }
+
+  let ln = j_find_key(args_node, K_LIMIT_B.off, K_LIMIT_B.len);
+  if (ln < 0 || json::node_kind(ln) != 4) { return -300; }
+  let loff = json::node_off(ln);
+  let llen = json::node_len(ln);
+  // Strict non-negative integer validation: digits only, 1..18 chars (rejects negatives, floats, exponents)
+  if (llen <= 0 || llen > 18) { return -300; }
+  let v = 0;
+  let i = 0;
+  while (i < llen) {
+    let c = jsrc[loff + i];
+    if (c < 48 || c > 57) { return -300; }
+    v = v * 10 + (c - 48);
+    i += 1;
+  }
+  if (v != 0 && v < 1024) { return -300; }
+
+  b_st64(CLR_FREED, 0);
+  b_st64(CLR_FILES, 0);
+  let p = put_paths(P_DD, 0, dd_len);
+  buf[p] = 0;
+  b_st64(ST_DD_LEN, dd_len);
+
+  let db_rc = db_open_rw(dd_len);
+  if (db_rc != 1) { return -105; }
+  let db = b_ld64(ST_DB);
+
+  if (db_persist_media_limit(db, v) != 0) {
+    db_close_if_open();
+    return -105;
+  }
+
+  if (v > 0) {
+    let dd_fd = c_open(@buf(P_DD, dd_len + 1), O_DIR_NF, 0);
+    if (dd_fd >= 0) {
+      evict_spool_to_limit(dd_fd, db, v);
+      c_close(dd_fd);
+    }
+    if (b_ld64(CLR_FILES) > 0) {
+      run_wal_vac_opt(db);
+    }
+  }
+  db_close_if_open();
+
+  let evicted = b_ld64(CLR_FILES);
+  let freed = b_ld64(CLR_FREED);
+  if (compute_summary(dd_len) < 0) { return -105; }
+
+  let o = P_OUT;
+  o = out_put_cd(o, J_LIM_1.off, J_LIM_1.len);
+  o = out_put_i64(o, v);
+  o = out_put_cd(o, J_LIM_2.off, J_LIM_2.len);
+  o = out_put_i64(o, evicted);
+  o = out_put_cd(o, J_LIM_3.off, J_LIM_3.len);
+  o = out_put_i64(o, freed);
+  o = out_put_cd(o, J_LIM_4.off, J_LIM_4.len);
+  o = write_summary_json(o);
+  buf[o] = 125;
+  o += 1;
+  return o - P_OUT;
 }

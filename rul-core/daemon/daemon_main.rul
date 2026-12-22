@@ -173,9 +173,9 @@ func_region_effect func=8 slots=17..=20 pre=owned post=owned
 func_region_effect func=9 slots=17,18 pre=owned post=owned
 func_region_effect func=10 slots=1..=4,17..=22,36,37 pre=owned post=owned
 func_region_effect func=11 slots=1..=4,23..=32 pre=owned post=owned
-func_region_effect func=12 slots=1..=4,10..=32,36,37 pre=owned post=owned
+func_region_effect func=12 slots=1..=4,10..=32,36..=39 pre=owned post=owned
 func_region_effect func=13 slot=23 pre=owned post=owned
-func_region_effect func=14 slots=1..=4,10..=32,36,37 pre=owned post=owned
+func_region_effect func=14 slots=1..=4,10..=32,36..=39 pre=owned post=owned
 func_region_effect func=15 slot=0 pre=owned post=owned
 func_region_effect func=16 slot=34 pre=owned post=owned
 func_region_effect func=17 slot=34 pre=owned post=owned
@@ -187,7 +187,7 @@ func_region_effect func=22 slot=33 pre=owned post=owned
 func_region_effect func=23 slot=33 pre=owned post=owned
 func_region_effect func=24 slot=33 pre=owned post=owned
 func_region_effect func=25 slots=0,24 pre=owned post=owned
-func_region_effect func=26 slots=0..=33,36,37 pre=owned post=owned
+func_region_effect func=26 slots=0..=33,36..=39 pre=owned post=owned
 func_region_effect func=27 slots=0..=39 pre=owned post=owned
 func_region_effect func=28 slots=0,12..=15,17..=20,34 pre=owned post=owned
 func_region_effect func=29 slots=1..=4,17..=22,24..=32,36,37 pre=owned post=owned
