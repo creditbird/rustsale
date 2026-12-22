@@ -410,6 +410,7 @@ data seg 0 {
   E_LEAD_NOT_SYNCED = "LEAD_NOT_SYNCED_IN_STATE_DB"
   E_KELVOT_HTTP = "KELVOT_HTTP_ERROR"
   E_CONVERT_PARSE = "KELVOT_CONVERT_RESPONSE_INVALID"
+  E_INVALID_INPUT = "INVALID_INPUT"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=KSH_CFG_MAX witness=u8:plain
@@ -492,6 +493,10 @@ proof auto rule=func_sig target=50 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=51 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=52 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=53 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=54 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=55 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=56 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=57 lo=2 hi=i64,i64 witness=i64
 
 func_region_effect func=0 slots=0,1 pre=owned post=owned
 func_region_effect func=1 slots=0..=3,14..=19 pre=owned post=owned
@@ -547,6 +552,10 @@ func_region_effect func=50 slots=0..=23 pre=owned post=owned
 func_region_effect func=51 slots=0..=23 pre=owned post=owned
 func_region_effect func=52 slots=0..=23 pre=owned post=owned
 func_region_effect func=53 slots=0..=23 pre=owned post=owned
+func_region_effect func=54 slot=none pre=owned post=owned
+func_region_effect func=55 slots=4,10,12 pre=owned post=owned
+func_region_effect func=56 slots=4,10,12 pre=owned post=owned
+func_region_effect func=57 slot=12 pre=owned post=owned
 
 # func 37: req_put_data(pos, doff, dlen) -> new_pos
 $fn_37 = Func 37
@@ -1120,6 +1129,15 @@ If $f47_nid3
   _ = RegionStore 11 C_FAILED $f47_cf1
   Return 0
 End
+# B1: Reject rsale_lead_id containing any byte <= 0x20 or == 0x7F (prevents CRLF/header injection)
+$f47_idv = Call 56(2, W_ID, %id_len)
+$f47_idb = CmpEq $f47_idv 0
+If $f47_idb
+  $f47_cfi = RegionLoad 11 C_FAILED
+  $f47_cfi1 = Add $f47_cfi 1
+  _ = RegionStore 11 C_FAILED $f47_cfi1
+  Return 0
+End
 _ = RegionStore 11 L_ID %id_len
 
 # 2) Gate G0 check (HARD BLOCK -> 0 HTTP requests to KELVOT!)
@@ -1673,13 +1691,22 @@ If $f47_found
     Return 0
   End
 
+  %klen = RegionLoad 5 S_KELVOT_LEN
+  # B1: Validate kelvot_lead_id read from SQLite before embedding into PUT path
+  $f47_kv = Call 55(0, B_KELVOT_ID, %klen)
+  $f47_kb0 = CmpEq $f47_kv 0
+  If $f47_kb0
+    $f47_cfk = RegionLoad 11 C_FAILED
+    $f47_cfk1 = Add $f47_cfk 1
+    _ = RegionStore 11 C_FAILED $f47_cfk1
+    Return 0
+  End
   _ = Call 43(1)
   %plen = Call 39(0, EP_LEADS.off, EP_LEADS.len)
   $f47_slp = Add CFG_PATH %plen
   $f47_slc = Cast u8x1 47
   _ = RegionStore u8x1 0 $f47_slp $f47_slc
   %plen = Add %plen 1
-  %klen = RegionLoad 5 S_KELVOT_LEN
   %i = 0
   Block
     Loop proof=0
@@ -1834,6 +1861,15 @@ If $f47_nlid2
   _ = RegionStore 11 C_FAILED $f47_cf4n
   Return 0
 End
+# B1: Validate kelvot_lead_id returned by KELVOT before saving to SQLite
+$f47_extv = Call 55(2, W_EXT_ID, %n)
+$f47_extb = CmpEq $f47_extv 0
+If $f47_extb
+  $f47_cf5 = RegionLoad 11 C_FAILED
+  $f47_cf5n = Add $f47_cf5 1
+  _ = RegionStore 11 C_FAILED $f47_cf5n
+  Return 0
+End
 
 # Persist mapping immediately into SQLite
 %i = 0
@@ -1951,6 +1987,34 @@ End
 # Resolve opportunityId from SQLite if not explicitly provided and rsale_lead_id is given
 %rlen = RegionLoad 11 P_RSALE_LEAD_ID_LEN
 %olen = RegionLoad 11 P_OPP_ID_LEN
+%klen = RegionLoad 11 P_ACT_KEY_LEN
+
+# B1: Validate rsale_lead_id, opportunity_id, and explicit activity_key (CLI or JSON input)
+$f48_hrv = CmpGt %rlen 0
+If $f48_hrv
+  $f48_rv = Call 56(1, O_RSALE_LEAD_ID, %rlen)
+  $f48_rb0 = CmpEq $f48_rv 0
+  If $f48_rb0
+    Return 3
+  End
+End
+$f48_hov = CmpGt %olen 0
+If $f48_hov
+  $f48_ov = Call 55(1, O_OPP_ID, %olen)
+  $f48_ob0 = CmpEq $f48_ov 0
+  If $f48_ob0
+    Return 3
+  End
+End
+$f48_hkv = CmpGt %klen 0
+If $f48_hkv
+  $f48_kv = Call 56(1, O_ACT_KEY, %klen)
+  $f48_kb0 = CmpEq $f48_kv 0
+  If $f48_kb0
+    Return 3
+  End
+End
+
 $f48_no_opp = CmpEq %olen 0
 $f48_has_rid = CmpGt %rlen 0
 $f48_lkp = MaskAnd $f48_no_opp $f48_has_rid
@@ -1975,6 +2039,11 @@ If $f48_lkp
     $f48_sol = RegionLoad 5 S_OPP_LEN
     $f48_hso = CmpGt $f48_sol 0
     If $f48_hso
+      $f48_sov = Call 55(0, B_OPP_ID, $f48_sol)
+      $f48_sob = CmpEq $f48_sov 0
+      If $f48_sob
+        Return 3
+      End
       %i = 0
       Block
         Loop proof=0
@@ -2976,6 +3045,12 @@ If $f51_hf
           _ = Call 42(E_BAD_ACT_TYPE.off, E_BAD_ACT_TYPE.len, 0)
           Return 2
         End
+        $f51_e3 = CmpEq %rc 3
+        If $f51_e3
+          _ = Call kss::close_db()
+          _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+          Return 2
+        End
         %i = Add %i 1
         Br 0
       End
@@ -2989,6 +3064,12 @@ If $f51_hf
       _ = Call 42(E_BAD_ACT_TYPE.off, E_BAD_ACT_TYPE.len, 0)
       Return 2
     End
+    $f51_e3b = CmpEq %rc 3
+    If $f51_e3b
+      _ = Call kss::close_db()
+      _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+      Return 2
+    End
   End
 Else
   %rc = Call 48()
@@ -2996,6 +3077,12 @@ Else
   If $f51_e2c
     _ = Call kss::close_db()
     _ = Call 42(E_BAD_ACT_TYPE.off, E_BAD_ACT_TYPE.len, 0)
+    Return 2
+  End
+  $f51_e3c = CmpEq %rc 3
+  If $f51_e3c
+    _ = Call kss::close_db()
+    _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
     Return 2
   End
 End
@@ -3110,6 +3197,60 @@ If $f52_noarg
   Return 2
 End
 
+# B1: Validate rsale_lead_id, kelvot_lead_id, and stage BEFORE opening DB or sending any HTTP request
+$f52_hrv0 = CmpGt %rlen 0
+If $f52_hrv0
+  $f52_rv = Call 56(1, O_RSALE_LEAD_ID, %rlen)
+  $f52_rb0 = CmpEq $f52_rv 0
+  If $f52_rb0
+    _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+    Return 2
+  End
+End
+$f52_hkv = CmpGt %klen 0
+If $f52_hkv
+  $f52_kv = Call 55(1, O_KELVOT_LEAD_ID, %klen)
+  $f52_kb0 = CmpEq $f52_kv 0
+  If $f52_kb0
+    _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+    Return 2
+  End
+End
+%slen = RegionLoad 11 P_STAGE_LEN
+$f52_hst0 = CmpGt %slen 0
+If $f52_hst0
+  %i = 0
+  Block
+    Loop proof=0
+      $f52_sl01 = CmpLt %i %slen
+      $f52_sl02 = MaskNot $f52_sl01
+      BrIf $f52_sl02 1
+      $f52_sls0 = Add O_STAGE %i
+      $f52_slb0 = RegionLoad u8x1 10 $f52_sls0
+      %ch = Cast i64x1 $f52_slb0
+      $f52_su01 = CmpLt %ch 65
+      $f52_su02 = MaskNot $f52_su01
+      $f52_su03 = CmpGt %ch 90
+      $f52_su04 = MaskNot $f52_su03
+      $f52_sup0 = MaskAnd $f52_su02 $f52_su04
+      If $f52_sup0
+        %ch = Add %ch 32
+      End
+      $f52_sld0 = Add W_STAGE_LOW %i
+      $f52_slc0 = Cast u8x1 %ch
+      _ = RegionStore u8x1 12 $f52_sld0 $f52_slc0
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f52_stv = Call 57(W_STAGE_LOW, %slen)
+  $f52_stb = CmpEq $f52_stv 0
+  If $f52_stb
+    _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+    Return 2
+  End
+End
+
 %rc = Call 44()
 $f52_db = CmpLt %rc 0
 If $f52_db
@@ -3142,6 +3283,13 @@ If $f52_hr
     $f52_kl = RegionLoad 5 S_KELVOT_LEN
     $f52_hkl = CmpGt $f52_kl 0
     If $f52_hkl
+      $f52_dbkv = Call 55(0, B_KELVOT_ID, $f52_kl)
+      $f52_dbkb = CmpEq $f52_dbkv 0
+      If $f52_dbkb
+        _ = Call kss::close_db()
+        _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+        Return 2
+      End
       %i = 0
       Block
         Loop proof=0
@@ -3162,6 +3310,13 @@ If $f52_hr
     %olen = RegionLoad 5 S_OPP_LEN
     $f52_ho = CmpGt %olen 0
     If $f52_ho
+      $f52_dbov = Call 55(0, B_OPP_ID, %olen)
+      $f52_dbob = CmpEq $f52_dbov 0
+      If $f52_dbob
+        _ = Call kss::close_db()
+        _ = Call 42(E_INVALID_INPUT.off, E_INVALID_INPUT.len, 0)
+        Return 2
+      End
       %already = 1
       %i = 0
       Block
@@ -3277,7 +3432,7 @@ If $f52_fresh
     %plen = Add %plen %klen
     %plen = Call 39(%plen, SFX_QUALIFY.off, SFX_QUALIFY.len)
 
-    # Idempotency key: rsale-qualify-<id>
+    # Idempotency key: rsale-qualify-<rsale_id or kelvot_lead_id> (N1)
     %ik = 0
     %i = 0
     Block
@@ -3294,19 +3449,38 @@ If $f52_fresh
         Br 0
       End
     End
-    %i = 0
-    Block
-      Loop proof=0
-        $f52_iq3 = CmpLt %i %rlen
-        $f52_iq4 = MaskNot $f52_iq3
-        BrIf $f52_iq4 1
-        $f52_iqs2 = Add O_RSALE_LEAD_ID %i
-        $f52_iqb2 = RegionLoad u8x1 10 $f52_iqs2
-        $f52_iqd2 = Add CFG_IDEM %ik
-        _ = RegionStore u8x1 0 $f52_iqd2 $f52_iqb2
-        %ik = Add %ik 1
-        %i = Add %i 1
-        Br 0
+    $f52_iqhr = CmpGt %rlen 0
+    If $f52_iqhr
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_iq3 = CmpLt %i %rlen
+          $f52_iq4 = MaskNot $f52_iq3
+          BrIf $f52_iq4 1
+          $f52_iqs2 = Add O_RSALE_LEAD_ID %i
+          $f52_iqb2 = RegionLoad u8x1 10 $f52_iqs2
+          $f52_iqd2 = Add CFG_IDEM %ik
+          _ = RegionStore u8x1 0 $f52_iqd2 $f52_iqb2
+          %ik = Add %ik 1
+          %i = Add %i 1
+          Br 0
+        End
+      End
+    Else
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_iq5 = CmpLt %i %klen
+          $f52_iq6 = MaskNot $f52_iq5
+          BrIf $f52_iq6 1
+          $f52_iqs3 = Add O_KELVOT_LEAD_ID %i
+          $f52_iqb3 = RegionLoad u8x1 10 $f52_iqs3
+          $f52_iqd3 = Add CFG_IDEM %ik
+          _ = RegionStore u8x1 0 $f52_iqd3 $f52_iqb3
+          %ik = Add %ik 1
+          %i = Add %i 1
+          Br 0
+        End
       End
     End
     _ = RegionStore 1 M_IDEM_LEN %ik
@@ -3382,7 +3556,7 @@ If $f52_fresh
     %plen = Add %plen %klen
     %plen = Call 39(%plen, SFX_CONVERT.off, SFX_CONVERT.len)
 
-    # Idempotency key: rsale-convert-<id>
+    # Idempotency key: rsale-convert-<rsale_id or kelvot_lead_id> (N1)
     %ik = 0
     %i = 0
     Block
@@ -3399,19 +3573,38 @@ If $f52_fresh
         Br 0
       End
     End
-    %i = 0
-    Block
-      Loop proof=0
-        $f52_ic3 = CmpLt %i %rlen
-        $f52_ic4 = MaskNot $f52_ic3
-        BrIf $f52_ic4 1
-        $f52_ics2 = Add O_RSALE_LEAD_ID %i
-        $f52_icb2 = RegionLoad u8x1 10 $f52_ics2
-        $f52_icd2 = Add CFG_IDEM %ik
-        _ = RegionStore u8x1 0 $f52_icd2 $f52_icb2
-        %ik = Add %ik 1
-        %i = Add %i 1
-        Br 0
+    $f52_ichr = CmpGt %rlen 0
+    If $f52_ichr
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_ic3 = CmpLt %i %rlen
+          $f52_ic4 = MaskNot $f52_ic3
+          BrIf $f52_ic4 1
+          $f52_ics2 = Add O_RSALE_LEAD_ID %i
+          $f52_icb2 = RegionLoad u8x1 10 $f52_ics2
+          $f52_icd2 = Add CFG_IDEM %ik
+          _ = RegionStore u8x1 0 $f52_icd2 $f52_icb2
+          %ik = Add %ik 1
+          %i = Add %i 1
+          Br 0
+        End
+      End
+    Else
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_ic5 = CmpLt %i %klen
+          $f52_ic6 = MaskNot $f52_ic5
+          BrIf $f52_ic6 1
+          $f52_ics3 = Add O_KELVOT_LEAD_ID %i
+          $f52_icb3 = RegionLoad u8x1 10 $f52_ics3
+          $f52_icd3 = Add CFG_IDEM %ik
+          _ = RegionStore u8x1 0 $f52_icd3 $f52_icb3
+          %ik = Add %ik 1
+          %i = Add %i 1
+          Br 0
+        End
       End
     End
     _ = RegionStore 1 M_IDEM_LEN %ik
@@ -3434,6 +3627,14 @@ If $f52_fresh
     End
     $f52_no2 = CmpLt %olen 1
     If $f52_no2
+      _ = Call kss::close_db()
+      _ = Call 42(E_CONVERT_PARSE.off, E_CONVERT_PARSE.len, %st)
+      Return 1
+    End
+    # B1: Validate kelvot_opportunity_id returned by /convert before persisting or using in paths
+    $f52_cov = Call 55(2, W_OPP_OUT_ID, %olen)
+    $f52_cob = CmpEq $f52_cov 0
+    If $f52_cob
       _ = Call kss::close_db()
       _ = Call 42(E_CONVERT_PARSE.off, E_CONVERT_PARSE.len, %st)
       Return 1
@@ -3712,7 +3913,7 @@ If $f52_hst
     %plen = Add %plen %olen
     %plen = Call 39(%plen, SFX_STAGE.off, SFX_STAGE.len)
 
-    # Idempotency key: rsale-stage-<id>-<stage>
+    # Idempotency key: rsale-stage-<rsale_id or kelvot_lead_id>-<stage> (N1)
     %ik = 0
     %i = 0
     Block
@@ -3729,19 +3930,38 @@ If $f52_hst
         Br 0
       End
     End
-    %i = 0
-    Block
-      Loop proof=0
-        $f52_is3 = CmpLt %i %rlen
-        $f52_is4 = MaskNot $f52_is3
-        BrIf $f52_is4 1
-        $f52_iss2 = Add O_RSALE_LEAD_ID %i
-        $f52_isb2 = RegionLoad u8x1 10 $f52_iss2
-        $f52_isd2 = Add CFG_IDEM %ik
-        _ = RegionStore u8x1 0 $f52_isd2 $f52_isb2
-        %ik = Add %ik 1
-        %i = Add %i 1
-        Br 0
+    $f52_ishr = CmpGt %rlen 0
+    If $f52_ishr
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_is3 = CmpLt %i %rlen
+          $f52_is4 = MaskNot $f52_is3
+          BrIf $f52_is4 1
+          $f52_iss2 = Add O_RSALE_LEAD_ID %i
+          $f52_isb2 = RegionLoad u8x1 10 $f52_iss2
+          $f52_isd2 = Add CFG_IDEM %ik
+          _ = RegionStore u8x1 0 $f52_isd2 $f52_isb2
+          %ik = Add %ik 1
+          %i = Add %i 1
+          Br 0
+        End
+      End
+    Else
+      %i = 0
+      Block
+        Loop proof=0
+          $f52_is7 = CmpLt %i %klen
+          $f52_is8 = MaskNot $f52_is7
+          BrIf $f52_is8 1
+          $f52_iss4 = Add O_KELVOT_LEAD_ID %i
+          $f52_isb4 = RegionLoad u8x1 10 $f52_iss4
+          $f52_isd5 = Add CFG_IDEM %ik
+          _ = RegionStore u8x1 0 $f52_isd5 $f52_isb4
+          %ik = Add %ik 1
+          %i = Add %i 1
+          Br 0
+        End
       End
     End
     $f52_isd3 = Add CFG_IDEM %ik
@@ -3830,6 +4050,7 @@ local %pos = 11
 local %elem = 12
 local %n = 13
 local %show = 14
+local %lim_val = 15
 
 %rc = Call 43(1)
 $f53_ub = CmpLt %rc 0
@@ -3939,24 +4160,49 @@ If $f53_ha
   End
 End
 
+# N4: Respect --limit (default 20) instead of hard-capping preview at 10
+%lim_val = 20
+$f53_hl2 = CmpGt %lim_len 0
+If $f53_hl2
+  %lim_val = 0
+  %i = 0
+  Block
+    Loop proof=0
+      $f53_lv1 = CmpLt %i %lim_len
+      $f53_lv2 = MaskNot $f53_lv1
+      BrIf $f53_lv2 1
+      $f53_lvs = Add O_LIMIT %i
+      $f53_lvb = RegionLoad u8x1 10 $f53_lvs
+      $f53_lvc = Cast i64x1 $f53_lvb
+      $f53_lvd = Sub $f53_lvc 48
+      $f53_lvm = Mul %lim_val 10
+      %lim_val = Add $f53_lvm $f53_lvd
+      %i = Add %i 1
+      Br 0
+    End
+  End
+End
+%show = %sz
+$f53_cap = CmpGt %show %lim_val
+If $f53_cap
+  %show = %lim_val
+End
+
 %pos = 0
 %pos = Call 38(%pos, O_PART_1.off, O_PART_1.len)
 %pos = Call ksj::out_put_i64(%pos, %total)
 %pos = Call 38(%pos, O_PART_2.off, O_PART_2.len)
-%pos = Call ksj::out_put_i64(%pos, %sz)
+%pos = Call ksj::out_put_i64(%pos, %show)
 %pos = Call 38(%pos, O_PART_3.off, O_PART_3.len)
 
-%show = %sz
-$f53_cap = CmpGt %show 10
-If $f53_cap
-  %show = 10
-End
 %i = 0
 Block
   Loop proof=0
     $f53_i1 = CmpLt %i %show
     $f53_i2 = MaskNot $f53_i1
     BrIf $f53_i2 1
+    $f53_bf = CmpGt %pos 63500
+    BrIf $f53_bf 1
     $f53_gt0 = CmpGt %i 0
     If $f53_gt0
       %pos = Call ksj::out_put_ch(%pos, 44)
@@ -4007,4 +4253,193 @@ End
 %pos = Call 38(%pos, O_PART_END.off, O_PART_END.len)
 _ = Call ksj::emit_out(1, %pos)
 Return 0
+End 0
+
+# func 54: is_safe_id_byte(ch) -> 1 if [A-Za-z0-9._-], else 0
+$fn_54 = Func 54
+local %ch = 0
+$f54_u1 = CmpLt %ch 65
+$f54_u2 = MaskNot $f54_u1
+$f54_u3 = CmpGt %ch 90
+$f54_u4 = MaskNot $f54_u3
+$f54_az1 = MaskAnd $f54_u2 $f54_u4
+$f54_l1 = CmpLt %ch 97
+$f54_l2 = MaskNot $f54_l1
+$f54_l3 = CmpGt %ch 122
+$f54_l4 = MaskNot $f54_l3
+$f54_az2 = MaskAnd $f54_l2 $f54_l4
+$f54_d1 = CmpLt %ch 48
+$f54_d2 = MaskNot $f54_d1
+$f54_d3 = CmpGt %ch 57
+$f54_d4 = MaskNot $f54_d3
+$f54_dig = MaskAnd $f54_d2 $f54_d4
+$f54_dot = CmpEq %ch 46
+$f54_und = CmpEq %ch 95
+$f54_dsh = CmpEq %ch 45
+$f54_a1 = MaskOr $f54_az1 $f54_az2
+$f54_a2 = MaskOr $f54_dig $f54_dot
+$f54_a3 = MaskOr $f54_und $f54_dsh
+$f54_a12 = MaskOr $f54_a1 $f54_a2
+$f54_ok = MaskOr $f54_a12 $f54_a3
+If $f54_ok
+  Return 1
+End
+Return 0
+End 0
+
+# func 55: validate_safe_id(reg_sel, off, len) -> 1 if [A-Za-z0-9._-]+ with no ".." and not ".", else 0
+# reg_sel: 0 = kss.buf (4), 1 = kso.cfg (10), 2 = kso.work (12)
+$fn_55 = Func 55
+local %rsel = 0
+local %off = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+local %prev_dot = 5
+$f55_z = CmpLt %len 1
+$f55_ov = CmpGt %len 240
+$f55_b = MaskOr $f55_z $f55_ov
+If $f55_b
+  Return 0
+End
+%prev_dot = 0
+%i = 0
+Block
+  Loop proof=0
+    $f55_1 = CmpLt %i %len
+    $f55_2 = MaskNot $f55_1
+    BrIf $f55_2 1
+    $f55_s = Add %off %i
+    $f55_r0 = CmpEq %rsel 0
+    If $f55_r0
+      $f55_b0 = RegionLoad u8x1 4 $f55_s
+      %ch = Cast i64x1 $f55_b0
+    Else
+      $f55_r1 = CmpEq %rsel 1
+      If $f55_r1
+        $f55_b1 = RegionLoad u8x1 10 $f55_s
+        %ch = Cast i64x1 $f55_b1
+      Else
+        $f55_b2 = RegionLoad u8x1 12 $f55_s
+        %ch = Cast i64x1 $f55_b2
+      End
+    End
+    $f55_ok = Call 54(%ch)
+    $f55_nok = CmpEq $f55_ok 0
+    If $f55_nok
+      Return 0
+    End
+    $f55_dot = CmpEq %ch 46
+    If $f55_dot
+      $f55_one = CmpEq %len 1
+      If $f55_one
+        Return 0
+      End
+      $f55_pd = CmpEq %prev_dot 1
+      If $f55_pd
+        Return 0
+      End
+      %prev_dot = 1
+    Else
+      %prev_dot = 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 56: validate_no_ctrl_space(reg_sel, off, len) -> 1 if non-empty and all bytes > 0x20 and != 0x7F, else 0
+# reg_sel: 0 = kss.buf (4), 1 = kso.cfg (10), 2 = kso.work (12)
+$fn_56 = Func 56
+local %rsel = 0
+local %off = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+$f56_z = CmpLt %len 1
+If $f56_z
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f56_1 = CmpLt %i %len
+    $f56_2 = MaskNot $f56_1
+    BrIf $f56_2 1
+    $f56_s = Add %off %i
+    $f56_r0 = CmpEq %rsel 0
+    If $f56_r0
+      $f56_b0 = RegionLoad u8x1 4 $f56_s
+      %ch = Cast i64x1 $f56_b0
+    Else
+      $f56_r1 = CmpEq %rsel 1
+      If $f56_r1
+        $f56_b1 = RegionLoad u8x1 10 $f56_s
+        %ch = Cast i64x1 $f56_b1
+      Else
+        $f56_b2 = RegionLoad u8x1 12 $f56_s
+        %ch = Cast i64x1 $f56_b2
+      End
+    End
+    $f56_gt32 = CmpGt %ch 32
+    $f56_le32 = MaskNot $f56_gt32
+    $f56_del = CmpEq %ch 127
+    $f56_bad = MaskOr $f56_le32 $f56_del
+    If $f56_bad
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 57: validate_stage_work(off, len) -> 1 if kso.work[off..+len) matches [a-z0-9_-]+, else 0
+$fn_57 = Func 57
+local %off = 0
+local %len = 1
+local %i = 2
+local %ch = 3
+$f57_z = CmpLt %len 1
+$f57_ov = CmpGt %len 100
+$f57_b = MaskOr $f57_z $f57_ov
+If $f57_b
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f57_1 = CmpLt %i %len
+    $f57_2 = MaskNot $f57_1
+    BrIf $f57_2 1
+    $f57_s = Add %off %i
+    $f57_rb = RegionLoad u8x1 12 $f57_s
+    %ch = Cast i64x1 $f57_rb
+    $f57_l1 = CmpLt %ch 97
+    $f57_l2 = MaskNot $f57_l1
+    $f57_l3 = CmpGt %ch 122
+    $f57_l4 = MaskNot $f57_l3
+    $f57_az = MaskAnd $f57_l2 $f57_l4
+    $f57_d1 = CmpLt %ch 48
+    $f57_d2 = MaskNot $f57_d1
+    $f57_d3 = CmpGt %ch 57
+    $f57_d4 = MaskNot $f57_d3
+    $f57_dig = MaskAnd $f57_d2 $f57_d4
+    $f57_und = CmpEq %ch 95
+    $f57_dsh = CmpEq %ch 45
+    $f57_a1 = MaskOr $f57_az $f57_dig
+    $f57_a2 = MaskOr $f57_und $f57_dsh
+    $f57_ok = MaskOr $f57_a1 $f57_a2
+    $f57_nok = MaskNot $f57_ok
+    If $f57_nok
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
 End 0

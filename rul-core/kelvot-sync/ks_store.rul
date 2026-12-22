@@ -85,7 +85,9 @@ data seg 0 {
   SQL_INS_ACT = "INSERT OR IGNORE INTO activity_sync_log (activity_key, rsale_lead_id, kelvot_activity_id, kelvot_opportunity_id, activity_type, synced_at) VALUES (?1, ?2, ?3, NULLIF(?4, ''), ?5, datetime('now'));"
 
   G_ARCH = "archive-reject"
+  G_ARCH_U = "archive_reject"
   G_DNC = "do-not-contact"
+  G_DNC_U = "do_not_contact"
   G_RAW = "raw"
   G_MXM = "-x-"
   G_UXU = "_x_"
@@ -792,9 +794,19 @@ $f28_b1 = CmpEq $f28_b1a 1
 If $f28_b1
   Return -1
 End
+$f28_b1ua = Call 16(B_G0_LOW, %n, G_ARCH_U.off, G_ARCH_U.len)
+$f28_b1u = CmpEq $f28_b1ua 1
+If $f28_b1u
+  Return -1
+End
 $f28_b2a = Call 16(B_G0_LOW, %n, G_DNC.off, G_DNC.len)
 $f28_b2 = CmpEq $f28_b2a 1
 If $f28_b2
+  Return -1
+End
+$f28_b2ua = Call 16(B_G0_LOW, %n, G_DNC_U.off, G_DNC_U.len)
+$f28_b2u = CmpEq $f28_b2ua 1
+If $f28_b2u
   Return -1
 End
 $f28_b3a = Call 16(B_G0_LOW, %n, G_RAW.off, G_RAW.len)

@@ -144,6 +144,8 @@ proof auto rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=25 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=26 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=27 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=29 lo=2 hi=i64,i64 witness=i64
 
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
@@ -173,6 +175,8 @@ func_region_effect func=24 slots=4,7 pre=owned post=owned
 func_region_effect func=25 slot=8 pre=owned post=owned
 func_region_effect func=26 slot=8 pre=owned post=owned
 func_region_effect func=27 slot=7 pre=owned post=owned
+func_region_effect func=28 slot=4 pre=owned post=owned
+func_region_effect func=29 slot=4 pre=owned post=owned
 
 # func 11: lower_ascii(ch) -> ch
 $fn_11 = Func 11
@@ -1001,10 +1005,12 @@ Block
     $f21_ch = Cast i64x1 $f21_cb
     $f21_g32 = CmpGt $f21_ch 32
     $f21_le32 = MaskNot $f21_g32
+    $f21_del = CmpEq $f21_ch 127
+    $f21_ctl = MaskOr $f21_le32 $f21_del
     $f21_q = CmpEq $f21_ch 63
     $f21_h = CmpEq $f21_ch 35
     $f21_qh = MaskOr $f21_q $f21_h
-    $f21_bad = MaskOr $f21_le32 $f21_qh
+    $f21_bad = MaskOr $f21_ctl $f21_qh
     If $f21_bad
       Return -1
     End
@@ -1295,6 +1301,82 @@ local %port_len = 23
 
 _ = RegionStore 5 M_STATUS -1
 _ = RegionStore 5 M_BODY_LEN 0
+
+# Defense-in-depth (B1): validate CFG_PATH, CFG_PREFIX, CFG_IDEM, CFG_AUTH before writing or opening a socket.
+$f22_pl1 = CmpLt %path_len 1
+$f22_pl2 = CmpGt %path_len 4096
+$f22_plb = MaskOr $f22_pl1 $f22_pl2
+If $f22_plb
+  _ = RegionStore 5 M_IDEM_LEN 0
+  _ = RegionStore 5 M_STATUS -108
+  Return -108
+End
+$f22_pb1 = Call 28(CFG_PATH, %path_len, 0)
+$f22_pb2 = Call 29(CFG_PATH, %path_len)
+$f22_pb1m = CmpEq $f22_pb1 1
+$f22_pb2m = CmpEq $f22_pb2 1
+$f22_pbad = MaskOr $f22_pb1m $f22_pb2m
+If $f22_pbad
+  _ = RegionStore 5 M_IDEM_LEN 0
+  _ = RegionStore 5 M_STATUS -108
+  Return -108
+End
+
+%pref_len = RegionLoad 5 M_PREFIX_LEN
+$f22_hpf = CmpGt %pref_len 0
+If $f22_hpf
+  $f22_pf1 = Call 28(CFG_PREFIX, %pref_len, 0)
+  $f22_pf2 = Call 29(CFG_PREFIX, %pref_len)
+  $f22_pf1m = CmpEq $f22_pf1 1
+  $f22_pf2m = CmpEq $f22_pf2 1
+  $f22_pfbad = MaskOr $f22_pf1m $f22_pf2m
+  If $f22_pfbad
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+End
+
+%ilen = RegionLoad 5 M_IDEM_LEN
+$f22_ilg0 = CmpGt %ilen 0
+If $f22_ilg0
+  $f22_ilov = CmpGt %ilen 512
+  If $f22_ilov
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+  $f22_ib1 = Call 28(CFG_IDEM, %ilen, 0)
+  $f22_ibad = CmpEq $f22_ib1 1
+  If $f22_ibad
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+End
+
+%alen = RegionLoad 5 M_AUTH_LEN
+$f22_am1 = CmpEq %auth_mode 1
+$f22_am2 = CmpEq %auth_mode 2
+$f22_am = MaskOr $f22_am1 $f22_am2
+$f22_alg0 = CmpGt %alen 0
+$f22_achk = MaskAnd $f22_am $f22_alg0
+If $f22_achk
+  $f22_alov = CmpGt %alen 2048
+  If $f22_alov
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+  $f22_ab1 = Call 28(CFG_AUTH, %alen, 1)
+  $f22_abad = CmpEq $f22_ab1 1
+  If $f22_abad
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+End
+
 %pos = 0
 $f22_m0 = CmpEq %method 0
 If $f22_m0
@@ -1416,6 +1498,16 @@ If $f22_cpb
   %pos = Add %pos %body_len
 End
 
+# N4: TLS plaintext buffer (tls.plain) is 64 KiB (65536 bytes) — reject oversized TLS requests before connect/copy.
+$f22_tlim1 = CmpEq %is_tls 1
+$f22_tlim2 = CmpGt %pos 65536
+$f22_tlim = MaskAnd $f22_tlim1 $f22_tlim2
+If $f22_tlim
+  _ = Call 27(%pos)
+  _ = RegionStore 5 M_STATUS -107
+  Return -107
+End
+
 %fd = Call 18()
 $f22_cf = CmpLt %fd 0
 If $f22_cf
@@ -1501,52 +1593,57 @@ If $f22_tls
 
   $f22_hok = CmpEq %hs_ok 1
   If $f22_hok
-    %i = 0
-    Block
-      Loop proof=0
-        $f22_cp1 = CmpLt %i %pos
-        $f22_cp2 = MaskNot $f22_cp1
-        BrIf $f22_cp2 1
-        $f22_tb = RegionLoad u8x1 7 %i
-        _ = RegionStore u8x1 2 %i $f22_tb
-        %i = Add %i 1
-        Br 0
-      End
-    End
-    %sent = 0
-    Block
-      Loop proof=0
-        $f22_w1 = CmpLt %sent %pos
-        $f22_w2 = MaskNot $f22_w1
-        BrIf $f22_w2 1
-        $f22_wrem = Sub %pos %sent
-        %n = Call tls::write_plain(%sess, %sent, $f22_wrem)
-        $f22_fl2 = Call 17(%sess, %fd)
-        $f22_fl20 = CmpEq $f22_fl2 0
-        $f22_fl2b = MaskNot $f22_fl20
-        If $f22_fl2b
-          %err = -103
-          Br 2
+    $f22_tov = CmpGt %pos 65536
+    If $f22_tov
+      %err = -107
+    Else
+      %i = 0
+      Block
+        Loop proof=0
+          $f22_cp1 = CmpLt %i %pos
+          $f22_cp2 = MaskNot $f22_cp1
+          BrIf $f22_cp2 1
+          $f22_tb = RegionLoad u8x1 7 %i
+          _ = RegionStore u8x1 2 %i $f22_tb
+          %i = Add %i 1
+          Br 0
         End
-        $f22_wn = CmpLt %n 0
-        If $f22_wn
-          %err = -103
-          Br 2
-        End
-        %sent = Add %sent %n
-        Br 0
       End
-    End
-    %i = 0
-    Block
-      Loop proof=0
-        $f22_zp1 = CmpLt %i %pos
-        $f22_zp2 = MaskNot $f22_zp1
-        BrIf $f22_zp2 1
-        $f22_zpl = Cast u8x1 0
-        _ = RegionStore u8x1 2 %i $f22_zpl
-        %i = Add %i 1
-        Br 0
+      %sent = 0
+      Block
+        Loop proof=0
+          $f22_w1 = CmpLt %sent %pos
+          $f22_w2 = MaskNot $f22_w1
+          BrIf $f22_w2 1
+          $f22_wrem = Sub %pos %sent
+          %n = Call tls::write_plain(%sess, %sent, $f22_wrem)
+          $f22_fl2 = Call 17(%sess, %fd)
+          $f22_fl20 = CmpEq $f22_fl2 0
+          $f22_fl2b = MaskNot $f22_fl20
+          If $f22_fl2b
+            %err = -103
+            Br 2
+          End
+          $f22_wn = CmpLt %n 0
+          If $f22_wn
+            %err = -103
+            Br 2
+          End
+          %sent = Add %sent %n
+          Br 0
+        End
+      End
+      %i = 0
+      Block
+        Loop proof=0
+          $f22_zp1 = CmpLt %i %pos
+          $f22_zp2 = MaskNot $f22_zp1
+          BrIf $f22_zp2 1
+          $f22_zpl = Cast u8x1 0
+          _ = RegionStore u8x1 2 %i $f22_zpl
+          %i = Add %i 1
+          Br 0
+        End
       End
     End
   End
@@ -1784,6 +1881,82 @@ Block
     BrIf $f27_2 1
     $f27_z = Cast u8x1 0
     _ = RegionStore u8x1 7 %i $f27_z
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 28: cfg_has_bad_hdr_bytes(cfg_off, len, allow_space) -> 1 if bad byte found, 0 if clean
+# allow_space == 0: rejects <= 0x20 (32) or == 0x7F (127)
+# allow_space == 1: rejects <  0x20 (32) or == 0x7F (127)
+$fn_28 = Func 28
+local %coff = 0
+local %len = 1
+local %allow_sp = 2
+local %i = 3
+local %ch = 4
+%i = 0
+Block
+  Loop proof=0
+    $f28_1 = CmpLt %i %len
+    $f28_2 = MaskNot $f28_1
+    BrIf $f28_2 1
+    $f28_s = Add %coff %i
+    $f28_b = RegionLoad u8x1 4 $f28_s
+    %ch = Cast i64x1 $f28_b
+    $f28_del = CmpEq %ch 127
+    If $f28_del
+      Return 1
+    End
+    $f28_as = CmpEq %allow_sp 1
+    If $f28_as
+      $f28_lt32 = CmpLt %ch 32
+      If $f28_lt32
+        Return 1
+      End
+    Else
+      $f28_gt32 = CmpGt %ch 32
+      $f28_le32 = MaskNot $f28_gt32
+      If $f28_le32
+        Return 1
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 29: cfg_has_dotdot(cfg_off, len) -> 1 if ksh.cfg[cfg_off..+len) contains "..", 0 if clean
+$fn_29 = Func 29
+local %coff = 0
+local %len = 1
+local %i = 2
+local %prev_dot = 3
+local %ch = 4
+%prev_dot = 0
+%i = 0
+Block
+  Loop proof=0
+    $f29_1 = CmpLt %i %len
+    $f29_2 = MaskNot $f29_1
+    BrIf $f29_2 1
+    $f29_s = Add %coff %i
+    $f29_b = RegionLoad u8x1 4 $f29_s
+    %ch = Cast i64x1 $f29_b
+    $f29_dot = CmpEq %ch 46
+    If $f29_dot
+      $f29_p = CmpEq %prev_dot 1
+      If $f29_p
+        Return 1
+      End
+      %prev_dot = 1
+    Else
+      %prev_dot = 0
+    End
     %i = Add %i 1
     Br 0
   End

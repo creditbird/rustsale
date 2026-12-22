@@ -112,16 +112,23 @@ function startMockKelvot(expectedApiKey: string) {
         return Response.json({ error: "bad user-agent" }, { status: 400 });
       }
 
-      // GET /api/v1/partners (also exercises chunked streaming when search=chunked)
+      // GET /api/v1/partners (also exercises chunked streaming when search=chunked and >10 items when search=many)
       if (req.method === "GET" && url.pathname === "/api/v1/partners") {
         const search = (url.searchParams.get("search") ?? "").toLowerCase();
-        const all = [
-          { partnerId: "p-1111", code: "CUST-001", name: "Acme Drayage Logistics" },
-          { partnerId: "p-2222", code: "CUST-002", name: "Saigon Port Freight JSC" },
-          { partnerId: "p-3333", code: "CUST-003", name: "Pacific Intermodal Corp" },
-        ];
+        const all =
+          search === "many"
+            ? Array.from({ length: 18 }, (_, i) => ({
+                partnerId: `p-${1001 + i}`,
+                code: `CUST-${String(i + 1).padStart(3, "0")}`,
+                name: `Drayage Partner ${i + 1}`,
+              }))
+            : [
+                { partnerId: "p-1111", code: "CUST-001", name: "Acme Drayage Logistics" },
+                { partnerId: "p-2222", code: "CUST-002", name: "Saigon Port Freight JSC" },
+                { partnerId: "p-3333", code: "CUST-003", name: "Pacific Intermodal Corp" },
+              ];
         const filtered =
-          search && search !== "chunked"
+          search && search !== "chunked" && search !== "many"
             ? all.filter((p) => p.name.toLowerCase().includes(search))
             : all;
         const limit = Number(url.searchParams.get("page_size") ?? "20");
@@ -1053,6 +1060,400 @@ describe("check-partners read-only & chunked HTTP", () => {
       expect(badRev.code).toBe(2);
       assertNoSecretsInOutput(badRev.out + badRev.err);
       assertNoSecretsInFile(dbPath);
+    } finally {
+      kv.stop();
+    }
+  });
+});
+
+describe("Security regression tests (B1 CRLF/path traversal, B2 RFC 8259 revenue, N1-N4)", () => {
+  function startRawWireCapture() {
+    const rawRequests: string[] = [];
+    const listener = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data(socket, data) {
+          rawRequests.push(Buffer.from(data).toString("latin1"));
+          socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+          socket.end();
+        },
+      },
+    });
+    return {
+      url: `http://127.0.0.1:${listener.port}`,
+      rawRequests,
+      stop: () => listener.stop(true),
+    };
+  }
+
+  test("B1: blocks CRLF injection in sync-leads JSON id (0 bytes sent to wire)", async () => {
+    const wire = startRawWireCapture();
+    const dbPath = join(TMP, "sec_lead_crlf.sqlite");
+    const inputPath = join(TMP, "sec_lead_crlf.json");
+    writeFileSync(
+      inputPath,
+      JSON.stringify([
+        {
+          id: "201\r\nX-Injected-Lead: PWNED",
+          company: "Evil Co",
+          name: "Attacker",
+          category: "CB-CONT-HCM-A-HOT",
+        },
+      ]),
+    );
+    try {
+      const res = await runCli(
+        ["sync-leads", "--kelvot-url", wire.url, "--state-db", dbPath, "--input-file", inputPath],
+        { KELVOT_CB_API_KEY: KELVOT_SECRET },
+      );
+      expect(res.code).toBe(1);
+      const parsed = JSON.parse(res.out);
+      expect(parsed).toMatchObject({ ok: false, created: 0, updated: 0, failed: 1 });
+      expect(wire.rawRequests.length).toBe(0);
+    } finally {
+      wire.stop();
+    }
+  });
+
+  test("B1: blocks CRLF in log-activity --activity-key, --rsale-lead-id, --opportunity-id and JSON input", async () => {
+    const wire = startRawWireCapture();
+    const dbPath = join(TMP, "sec_act_crlf.sqlite");
+    const env = { KELVOT_CB_API_KEY: KELVOT_SECRET };
+    const badJsonFile = join(TMP, "sec_act_crlf.json");
+    writeFileSync(
+      badJsonFile,
+      JSON.stringify([
+        {
+          rsaleLeadId: "201",
+          partnerName: "Acme Co",
+          type: "call",
+          summary: "Test",
+          activityKey: "act-1\r\nX-Injected-Json: PWNED",
+        },
+      ]),
+    );
+    const badOppJsonFile = join(TMP, "sec_act_opp_bad.json");
+    writeFileSync(
+      badOppJsonFile,
+      JSON.stringify({
+        rsaleLeadId: "201",
+        opportunityId: "../evil",
+        partnerName: "Acme Co",
+        type: "call",
+        summary: "Test",
+      }),
+    );
+
+    try {
+      const cliKey = await runCli(
+        [
+          "log-activity",
+          "--kelvot-url", wire.url,
+          "--state-db", dbPath,
+          "--partner-name", "Acme Co",
+          "--type", "call",
+          "--summary", "Test",
+          "--activity-key", "act-1\r\nX-Injected-Cli: PWNED",
+        ],
+        env,
+      );
+      expect(cliKey.code).toBe(2);
+
+      const cliRid = await runCli(
+        [
+          "log-activity",
+          "--kelvot-url", wire.url,
+          "--state-db", dbPath,
+          "--rsale-lead-id", "201\r\nX-Bad: 1",
+          "--partner-name", "Acme Co",
+          "--type", "call",
+          "--summary", "Test",
+        ],
+        env,
+      );
+      expect(cliRid.code).toBe(2);
+
+      const jsonKey = await runCli(
+        ["log-activity", "--kelvot-url", wire.url, "--state-db", dbPath, "--input-file", badJsonFile],
+        env,
+      );
+      expect(jsonKey.code).toBe(2);
+
+      const jsonOpp = await runCli(
+        ["log-activity", "--kelvot-url", wire.url, "--state-db", dbPath, "--input-file", badOppJsonFile],
+        env,
+      );
+      expect(jsonOpp.code).toBe(2);
+
+      expect(wire.rawRequests.length).toBe(0);
+    } finally {
+      wire.stop();
+    }
+  });
+
+  test("B1: blocks path traversal & CRLF in promote-g3 (--kelvot-lead-id, --rsale-lead-id, --stage, and poisoned SQLite)", async () => {
+    const wire = startRawWireCapture();
+    const dbPath = join(TMP, "sec_g3_crlf.sqlite");
+    const env = { KELVOT_CB_API_KEY: KELVOT_SECRET };
+
+    try {
+      // 1) Malicious --kelvot-lead-id with path traversal + CRLF request-line injection
+      const r1 = await runCli(
+        [
+          "promote-g3",
+          "--kelvot-url", wire.url,
+          "--state-db", dbPath,
+          "--kelvot-lead-id", "../evil HTTP/1.1\r\nX-Path-Inject: PWNED\r\nX-Drop:",
+        ],
+        env,
+      );
+      expect(r1.code).toBe(2);
+
+      // 2) Path traversal variants on --kelvot-lead-id
+      for (const badId of ["..", ".", "a/../b", "kv/lead", "kv\\lead", "kv..lead"]) {
+        const rx = await runCli(
+          ["promote-g3", "--kelvot-url", wire.url, "--state-db", dbPath, "--kelvot-lead-id", badId],
+          env,
+        );
+        expect(rx.code).toBe(2);
+      }
+
+      // 3) Malicious --rsale-lead-id with CRLF
+      const r2 = await runCli(
+        [
+          "promote-g3",
+          "--kelvot-url", wire.url,
+          "--state-db", dbPath,
+          "--rsale-lead-id", "501\r\nX-Injected-Rid: PWNED",
+          "--kelvot-lead-id", "kv-lead-1",
+        ],
+        env,
+      );
+      expect(r2.code).toBe(2);
+
+      // 4) Malicious --stage with CRLF or path chars
+      for (const badStage of ["proposition\r\nX-Stage-Inject: PWNED", "won/evil", "won 1"]) {
+        const r3 = await runCli(
+          [
+            "promote-g3",
+            "--kelvot-url", wire.url,
+            "--state-db", dbPath,
+            "--kelvot-lead-id", "kv-lead-1",
+            "--stage", badStage,
+          ],
+          env,
+        );
+        expect(r3.code).toBe(2);
+      }
+
+      // 5) Poisoned SQLite lead_sync_map entry containing traversal/CRLF must also be rejected before wire
+      const db = new Database(dbPath);
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS lead_sync_map (
+          rsale_lead_id TEXT PRIMARY KEY,
+          kelvot_lead_id TEXT NOT NULL,
+          kelvot_opportunity_id TEXT,
+          last_payload_hash TEXT,
+          rsale_category TEXT,
+          synced_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT OR REPLACE INTO lead_sync_map (rsale_lead_id, kelvot_lead_id, kelvot_opportunity_id, last_payload_hash, rsale_category)
+        VALUES ('999', '../pwned\r\nX-Db: 1', NULL, '00000000000000000000000000000000', 'CB-CONT-HCM-A-HOT');
+      `);
+      db.close();
+
+      const rDbG3 = await runCli(
+        ["promote-g3", "--kelvot-url", wire.url, "--state-db", dbPath, "--rsale-lead-id", "999"],
+        env,
+      );
+      expect(rDbG3.code).toBe(2);
+
+      const syncPoisonIn = join(TMP, "sec_db_poison.json");
+      writeFileSync(
+        syncPoisonIn,
+        JSON.stringify([{ id: "999", company: "New Co", name: "User", category: "CB-CONT-HCM-A-HOT" }]),
+      );
+      const rDbSync = await runCli(
+        ["sync-leads", "--kelvot-url", wire.url, "--state-db", dbPath, "--input-file", syncPoisonIn],
+        env,
+      );
+      expect(rDbSync.code).toBe(1);
+      expect(JSON.parse(rDbSync.out)).toMatchObject({ ok: false, updated: 0, failed: 1 });
+
+      expect(wire.rawRequests.length).toBe(0);
+    } finally {
+      wire.stop();
+    }
+  });
+
+  test("B1: rejects control chars (CR/LF) inside API key / token files and env vars (rc=2, 0 requests)", async () => {
+    const wire = startRawWireCapture();
+    const badKeyFile = join(TMP, "bad_kelvot.key");
+    const badTokFile = join(TMP, "bad_rsale.tok");
+    writeFileSync(badKeyFile, "kv_a\r\nX-Injected: 1\n", { mode: 0o600 });
+    writeFileSync(badTokFile, "tok_a\nX-Injected-Tok: 1\n", { mode: 0o600 });
+
+    try {
+      // Env var with embedded CRLF
+      const rEnv = await runCli(
+        ["check-partners", "--kelvot-url", wire.url],
+        { KELVOT_CB_API_KEY: "kv_a\r\nX-Injected: 1" },
+      );
+      expect(rEnv.code).toBe(2);
+      expect(rEnv.out + rEnv.err).not.toContain("kv_a");
+
+      // Key file with embedded CRLF
+      const rFile = await runCli([
+        "check-partners",
+        "--kelvot-url", wire.url,
+        "--kelvot-api-key-file", badKeyFile,
+      ]);
+      expect(rFile.code).toBe(2);
+      expect(rFile.out + rFile.err).not.toContain("kv_a");
+
+      // RSale token file via env RSALE_TOKEN_FILE with embedded LF
+      const rTokEnvFile = await runCli(
+        ["check-partners", "--kelvot-url", wire.url],
+        { KELVOT_CB_API_KEY: KELVOT_SECRET, RSALE_TOKEN_FILE: badTokFile },
+      );
+      expect(rTokEnvFile.code).toBe(2);
+      expect(rTokEnvFile.out + rTokEnvFile.err).not.toContain("tok_a");
+
+      // RSale token CLI file with embedded LF
+      const rTokCliFile = await runCli(
+        ["check-partners", "--kelvot-url", wire.url, "--rsale-token-file", badTokFile],
+        { KELVOT_CB_API_KEY: KELVOT_SECRET },
+      );
+      expect(rTokCliFile.code).toBe(2);
+      expect(rTokCliFile.out + rTokCliFile.err).not.toContain("tok_a");
+
+      expect(wire.rawRequests.length).toBe(0);
+    } finally {
+      wire.stop();
+    }
+  });
+
+  test("B2: --expected-revenue enforces strict RFC 8259 non-negative JSON number", async () => {
+    const kv = startMockKelvot(KELVOT_SECRET);
+    const dbPath = join(TMP, "sec_rev.sqlite");
+    const env = { KELVOT_CB_API_KEY: KELVOT_SECRET };
+
+    try {
+      // Negative vectors: MUST all be rejected with exit code 2 and 0 HTTP requests
+      for (const bad of [".5", "5.", "0.", "007", "01.5", "-1", "1e5", "1E5", "1.2.3", " 5", "5 "]) {
+        const res = await runCli(
+          [
+            "promote-g3",
+            "--kelvot-url", kv.url,
+            "--state-db", dbPath,
+            "--kelvot-lead-id", "kv-lead-rev",
+            "--expected-revenue", bad,
+          ],
+          env,
+        );
+        expect(res.code).toBe(2);
+      }
+      expect(kv.calls.length).toBe(0);
+
+      // Positive vectors: 0, 0.5, 3500, 3500.25 MUST pass and emit valid RFC 8259 JSON
+      for (const good of ["0", "0.5", "3500", "3500.25"]) {
+        kv.clear();
+        const res = await runCli(
+          [
+            "promote-g3",
+            "--kelvot-url", kv.url,
+            "--state-db", dbPath,
+            "--kelvot-lead-id", "kv-lead-rev",
+            "--expected-revenue", good,
+          ],
+          env,
+        );
+        expect(res.code).toBe(0);
+        const convCall = kv.calls.find((c) => c.path.endsWith("/convert"));
+        expect(convCall).toBeDefined();
+        expect(typeof convCall!.body).toBe("object");
+        expect(convCall!.body.expectedRevenue).toBe(Number(good));
+      }
+    } finally {
+      kv.stop();
+    }
+  });
+
+  test("N1, N2, N3, N4: idempotency fallback, slot clamps, Gate G0 underscore blocks, and check-partners --limit 15", async () => {
+    const kv = startMockKelvot(KELVOT_SECRET);
+    const dbPath = join(TMP, "sec_n14.sqlite");
+    const env = { KELVOT_CB_API_KEY: KELVOT_SECRET };
+
+    try {
+      // N1: promote-g3 with ONLY --kelvot-lead-id uses kelvot_lead_id in x-idempotency-key
+      const g3 = await runCli(
+        [
+          "promote-g3",
+          "--kelvot-url", kv.url,
+          "--state-db", dbPath,
+          "--kelvot-lead-id", "kv-only-77",
+          "--stage", "Negotiation",
+        ],
+        env,
+      );
+      expect(g3.code).toBe(0);
+      expect(kv.calls[0].headers["x-idempotency-key"]).toBe("rsale-qualify-kv-only-77");
+      expect(kv.calls[1].headers["x-idempotency-key"]).toBe("rsale-convert-kv-only-77");
+      expect(kv.calls[2].headers["x-idempotency-key"]).toBe("rsale-stage-kv-only-77-negotiation");
+
+      // N2: oversized env secret (>2048B) & oversized --kelvot-api-key-file= path (>4096B) cleanly exit 2 without crash
+      const bigKeyRes = await runCli(
+        ["check-partners", "--kelvot-url", kv.url],
+        { KELVOT_CB_API_KEY: "k".repeat(3000) },
+      );
+      expect(bigKeyRes.code).toBe(2);
+
+      const bigFileArgRes = await runCli([
+        "check-partners",
+        "--kelvot-url", kv.url,
+        `--kelvot-api-key-file=/tmp/${"a".repeat(4500)}`,
+      ]);
+      expect(bigFileArgRes.code).toBe(2);
+
+      // N3: Gate G0 blocks ARCHIVE_REJECT and DO_NOT_CONTACT (underscore variants) with 0 HTTP calls
+      kv.clear();
+      const uInput = join(TMP, "g0_underscore.json");
+      writeFileSync(
+        uInput,
+        JSON.stringify([
+          { id: 701, company: "Arc U", name: "U1", category: "CB-CONT-ARCHIVE_REJECT" },
+          { id: 702, company: "Dnc U", name: "U2", category: "CB-CONT-DO_NOT_CONTACT" },
+          { id: 703, company: "Arc Raw", name: "U3", category: "ARCHIVE_REJECT" },
+          { id: 704, company: "Dnc Raw", name: "U4", category: "DO_NOT_CONTACT" },
+          { id: 705, company: "Mixed U", name: "U5", categories: ["CB-CONT-HCM-A-HOT", "DO_NOT_CONTACT"] },
+        ]),
+      );
+      const uRes = await runCli(
+        ["sync-leads", "--kelvot-url", kv.url, "--state-db", dbPath, "--input-file", uInput],
+        env,
+      );
+      expect(uRes.code).toBe(0);
+      expect(JSON.parse(uRes.out)).toMatchObject({
+        ok: true,
+        created: 0,
+        skipped_blocked: 5,
+        failed: 0,
+      });
+      expect(kv.calls.length).toBe(0);
+
+      // N4: check-partners respects --limit 15 (does not truncate to 10)
+      const p15 = await runCli(
+        ["check-partners", "--kelvot-url", kv.url, "--search", "many", "--limit", "15"],
+        env,
+      );
+      expect(p15.code).toBe(0);
+      const p15Json = JSON.parse(p15.out);
+      expect(p15Json.total).toBe(18);
+      expect(p15Json.returned).toBe(15);
+      expect(p15Json.partners.length).toBe(15);
+      expect(p15Json.partners[14].partnerId).toBe("p-1015");
     } finally {
       kv.stop();
     }

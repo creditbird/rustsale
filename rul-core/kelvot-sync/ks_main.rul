@@ -99,6 +99,8 @@ const MM_CMD = 0       # 0=none, 1=sync-leads, 2=log-activity, 3=promote-g3, 4=c
 const MM_KFILE_LEN = 1
 const MM_RFILE_LEN = 2
 const MM_VAL_LEN = 3
+const MM_BAD_KKEY = 4
+const MM_BAD_RTOK = 5
 
 const TLS_SLOTS_WORDS = 256
 const TLS_BUF_MAX = 1048576
@@ -231,6 +233,7 @@ data seg 0 {
   MSG_BAD_CMD = "{\"ok\":false,\"error\":\"UNKNOWN_OR_MISSING_SUBCOMMAND\"}\n"
   MSG_BAD_ARG = "{\"ok\":false,\"error\":\"INVALID_OR_MISSING_FLAG_VALUE\"}\n"
   MSG_KEY_FILE_ERR = "{\"ok\":false,\"error\":\"CREDENTIAL_FILE_UNREADABLE\"}\n"
+  MSG_BAD_CRED = "{\"ok\":false,\"error\":\"INVALID_CREDENTIAL_CHARACTERS\"}\n"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=KSH_CFG_MAX witness=u8:plain
@@ -281,6 +284,10 @@ proof auto rule=func_sig target=17 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=19 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=21 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=22 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=24 lo=1 hi=i64 witness=i64
 
 func_region_effect func=0 slots=0,1,10..=17 pre=owned post=owned
 func_region_effect func=1 slots=0,1,10,15 pre=owned post=owned
@@ -303,6 +310,10 @@ func_region_effect func=17 slots=4,5,8 pre=owned post=owned
 func_region_effect func=18 slot=8 pre=owned post=owned
 func_region_effect func=19 slot=8 pre=owned post=owned
 func_region_effect func=20 slots=0..=25 pre=owned post=owned
+func_region_effect func=21 slot=8 pre=owned post=owned
+func_region_effect func=22 slot=8 pre=owned post=owned
+func_region_effect func=23 slot=8 pre=owned post=owned
+func_region_effect func=24 slot=8 pre=owned post=owned
 
 # func 10: write_msg(fd, doff, dlen) -> 0
 $fn_10 = Func 10
@@ -455,7 +466,7 @@ _ = RegionStore 5 %oidx %vlen
 Return 0
 End 0
 
-# func 14: env_to_cfg_trimmed(doff, dlen, cfg_off, opt_idx) -> len >= 0 if set, -1 if unset
+# func 14: env_to_cfg_trimmed(doff, dlen, cfg_off, opt_idx) -> len >= 0 if set, -1 if unset/empty, -3 if control char / oversized secret
 $fn_14 = Func 14
 local %doff = 0
 local %dlen = 1
@@ -467,6 +478,8 @@ local %len = 6
 local %s = 7
 local %e = 8
 local %ch = 9
+local %orig_len = 10
+local %maxl = 11
 
 %i = 0
 Block
@@ -495,10 +508,11 @@ If $f14_null
   Return -1
 End
 %len = FfiCall 1 %ptr
-$f14_cap = CmpGt %len 3900
+$f14_cap = CmpGt %len 8000
 If $f14_cap
-  %len = 3900
+  %len = 8000
 End
+%orig_len = %len
 $f14_g0 = CmpGt %len 0
 If $f14_g0
   $f14_mb = FfiBuf 8 ptr_mut M_VAL %len
@@ -554,7 +568,88 @@ End
 %len = Sub %e %s
 $f14_em = CmpLt %len 1
 If $f14_em
+  %i = 0
+  Block
+    Loop proof=0
+      $f14_ze1 = CmpLt %i %orig_len
+      $f14_ze2 = MaskNot $f14_ze1
+      BrIf $f14_ze2 1
+      $f14_zed = Add M_VAL %i
+      $f14_ze0 = Cast u8x1 0
+      _ = RegionStore u8x1 8 $f14_zed $f14_ze0
+      %i = Add %i 1
+      Br 0
+    End
+  End
   Return -1
+End
+
+# B1: Reject any control character (< 0x20 or == 0x7F, incl. CR/LF/NUL/tab) remaining after trim
+%i = 0
+Block
+  Loop proof=0
+    $f14_k1 = CmpLt %i %len
+    $f14_k2 = MaskNot $f14_k1
+    BrIf $f14_k2 1
+    $f14_ki1 = Add %s %i
+    $f14_ki2 = Add M_VAL $f14_ki1
+    $f14_kb = RegionLoad u8x1 8 $f14_ki2
+    %ch = Cast i64x1 $f14_kb
+    $f14_lt32 = CmpLt %ch 32
+    $f14_del = CmpEq %ch 127
+    $f14_badc = MaskOr $f14_lt32 $f14_del
+    If $f14_badc
+      %i = 0
+      Block
+        Loop proof=0
+          $f14_zb1 = CmpLt %i %orig_len
+          $f14_zb2 = MaskNot $f14_zb1
+          BrIf $f14_zb2 1
+          $f14_zbd = Add M_VAL %i
+          $f14_zb0 = Cast u8x1 0
+          _ = RegionStore u8x1 8 $f14_zbd $f14_zb0
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      _ = RegionStore 5 %oidx 0
+      Return -3
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+# N2: Clamp strictly to target slot capacity (O_STATE_DB=4096B -> 3840; all other slots=2048B -> 2040)
+$f14_isdb = CmpEq %coff O_STATE_DB
+If $f14_isdb
+  %maxl = 3840
+Else
+  %maxl = 2040
+End
+$f14_ov = CmpGt %len %maxl
+If $f14_ov
+  $f14_isk = CmpEq %coff O_KELVOT_KEY
+  $f14_ist = CmpEq %coff O_RSALE_TOK
+  $f14_issec = MaskOr $f14_isk $f14_ist
+  If $f14_issec
+    %i = 0
+    Block
+      Loop proof=0
+        $f14_zo1 = CmpLt %i %orig_len
+        $f14_zo2 = MaskNot $f14_zo1
+        BrIf $f14_zo2 1
+        $f14_zod = Add M_VAL %i
+        $f14_zo0 = Cast u8x1 0
+        _ = RegionStore u8x1 8 $f14_zod $f14_zo0
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    _ = RegionStore 5 %oidx 0
+    Return -3
+  End
+  %len = %maxl
 End
 
 %i = 0
@@ -568,6 +663,19 @@ Block
     $f14_cb = RegionLoad u8x1 8 $f14_si3
     $f14_cd = Add %coff %i
     _ = RegionStore u8x1 4 $f14_cd $f14_cb
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f14_zf1 = CmpLt %i %orig_len
+    $f14_zf2 = MaskNot $f14_zf1
+    BrIf $f14_zf2 1
+    $f14_zfd = Add M_VAL %i
+    $f14_zf0 = Cast u8x1 0
+    _ = RegionStore u8x1 8 $f14_zfd $f14_zf0
     %i = Add %i 1
     Br 0
   End
@@ -599,7 +707,7 @@ End
 Return %dlen
 End 0
 
-# func 16: read_secret_file(path_off_in_ksm, path_len, dst_cfg_off, dst_opt_idx) -> len >= 0 or <0 error
+# func 16: read_secret_file(path_off_in_ksm, path_len, dst_cfg_off, dst_opt_idx) -> len >= 1, -1 empty/bad path, -2 unreadable, -3 control char / oversized
 $fn_16 = Func 16
 local %poff = 0
 local %plen = 1
@@ -612,6 +720,7 @@ local %s = 7
 local %e = 8
 local %ch = 9
 local %i = 10
+local %bad = 11
 
 $f16_bad = CmpLt %plen 1
 If $f16_bad
@@ -634,10 +743,10 @@ End
 %tot = 0
 Block
   Loop proof=0
-    $f16_1 = CmpLt %tot 2040
+    $f16_1 = CmpLt %tot 4096
     $f16_2 = MaskNot $f16_1
     BrIf $f16_2 1
-    $f16_rem = Sub 2040 %tot
+    $f16_rem = Sub 4096 %tot
     $f16_dst = Add M_FBUF %tot
     %n = SysRead %fd 8 $f16_dst $f16_rem
     $f16_g = CmpGt %n 0
@@ -696,19 +805,57 @@ Block
   End
 End
 %n = Sub %e %s
-%i = 0
-Block
-  Loop proof=0
-    $f16_c1 = CmpLt %i %n
-    $f16_c2 = MaskNot $f16_c1
-    BrIf $f16_c2 1
-    $f16_si2 = Add %s %i
-    $f16_si3 = Add M_FBUF $f16_si2
-    $f16_cb = RegionLoad u8x1 8 $f16_si3
-    $f16_cd = Add %coff %i
-    _ = RegionStore u8x1 4 $f16_cd $f16_cb
-    %i = Add %i 1
-    Br 0
+
+# B1: Reject empty, oversized (>2040), or any control char (< 0x20 or == 0x7F, incl. CR/LF) inside trimmed secret
+%bad = 0
+$f16_em = CmpLt %n 1
+If $f16_em
+  %bad = -1
+Else
+  $f16_ov = CmpGt %n 2040
+  If $f16_ov
+    %bad = -3
+  Else
+    %i = 0
+    Block
+      Loop proof=0
+        $f16_k1 = CmpLt %i %n
+        $f16_k2 = MaskNot $f16_k1
+        BrIf $f16_k2 1
+        $f16_ki1 = Add %s %i
+        $f16_ki2 = Add M_FBUF $f16_ki1
+        $f16_kb = RegionLoad u8x1 8 $f16_ki2
+        %ch = Cast i64x1 $f16_kb
+        $f16_lt32 = CmpLt %ch 32
+        $f16_del = CmpEq %ch 127
+        $f16_ctl = MaskOr $f16_lt32 $f16_del
+        If $f16_ctl
+          %bad = -3
+          Br 2
+        End
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  End
+End
+
+$f16_okc = CmpEq %bad 0
+If $f16_okc
+  %i = 0
+  Block
+    Loop proof=0
+      $f16_c1 = CmpLt %i %n
+      $f16_c2 = MaskNot $f16_c1
+      BrIf $f16_c2 1
+      $f16_si2 = Add %s %i
+      $f16_si3 = Add M_FBUF $f16_si2
+      $f16_cb = RegionLoad u8x1 8 $f16_si3
+      $f16_cd = Add %coff %i
+      _ = RegionStore u8x1 4 $f16_cd $f16_cb
+      %i = Add %i 1
+      Br 0
+    End
   End
 End
 # Immediately zero M_FBUF
@@ -724,6 +871,11 @@ Block
     %i = Add %i 1
     Br 0
   End
+End
+$f16_isbad = CmpLt %bad 0
+If $f16_isbad
+  _ = RegionStore 5 %oidx 0
+  Return %bad
 End
 _ = RegionStore 5 %oidx %n
 Return %n
@@ -867,6 +1019,8 @@ _ = Call ksj::init()
 _ = RegionStore 9 MM_CMD 0
 _ = RegionStore 9 MM_KFILE_LEN 0
 _ = RegionStore 9 MM_RFILE_LEN 0
+_ = RegionStore 9 MM_BAD_KKEY 0
+_ = RegionStore 9 MM_BAD_RTOK 0
 
 # 1) Load defaults
 $f20_ku = Call 15(DEF_KELVOT_URL.off, DEF_KELVOT_URL.len, O_KELVOT_URL)
@@ -902,22 +1056,50 @@ _ = Call 14(E_STATE_DB.off, E_STATE_DB.len, O_STATE_DB, P_STATE_DB_LEN)
 
 # KELVOT API key from env: KELVOT_CB_API_KEY -> KELVOT_API_KEY
 $f20_ek1 = Call 14(E_KELVOT_KEY.off, E_KELVOT_KEY.len, O_KELVOT_KEY, P_KELVOT_KEY_LEN)
-$f20_ek1n = CmpLt $f20_ek1 1
-If $f20_ek1n
-  _ = Call 14(E_KELVOT_KEY2.off, E_KELVOT_KEY2.len, O_KELVOT_KEY, P_KELVOT_KEY_LEN)
+$f20_ek1b = CmpEq $f20_ek1 -3
+If $f20_ek1b
+  _ = RegionStore 9 MM_BAD_KKEY 1
+Else
+  $f20_ek1n = CmpLt $f20_ek1 1
+  If $f20_ek1n
+    $f20_ek2 = Call 14(E_KELVOT_KEY2.off, E_KELVOT_KEY2.len, O_KELVOT_KEY, P_KELVOT_KEY_LEN)
+    $f20_ek2b = CmpEq $f20_ek2 -3
+    If $f20_ek2b
+      _ = RegionStore 9 MM_BAD_KKEY 1
+    End
+  End
 End
 
 # RSale token from env: RSALE_TOKEN_FILE -> RUSTSALE_TOKEN_FILE -> RSALE_TOKEN -> RUSTSALE_LOCAL_API_TOKEN
 $f20_et1 = Call 17(E_RSALE_TFILE.off, E_RSALE_TFILE.len, O_RSALE_TOK)
-$f20_et1n = CmpLt $f20_et1 1
-If $f20_et1n
-  $f20_et2 = Call 17(E_LEGACY_TFILE.off, E_LEGACY_TFILE.len, O_RSALE_TOK)
-  $f20_et2n = CmpLt $f20_et2 1
-  If $f20_et2n
-    $f20_et3 = Call 14(E_RSALE_TOK.off, E_RSALE_TOK.len, O_RSALE_TOK, P_RSALE_TOK_LEN)
-    $f20_et3n = CmpLt $f20_et3 1
-    If $f20_et3n
-      _ = Call 14(E_LEGACY_TOK.off, E_LEGACY_TOK.len, O_RSALE_TOK, P_RSALE_TOK_LEN)
+$f20_et1b = CmpEq $f20_et1 -3
+If $f20_et1b
+  _ = RegionStore 9 MM_BAD_RTOK 1
+Else
+  $f20_et1n = CmpLt $f20_et1 1
+  If $f20_et1n
+    $f20_et2 = Call 17(E_LEGACY_TFILE.off, E_LEGACY_TFILE.len, O_RSALE_TOK)
+    $f20_et2b = CmpEq $f20_et2 -3
+    If $f20_et2b
+      _ = RegionStore 9 MM_BAD_RTOK 1
+    Else
+      $f20_et2n = CmpLt $f20_et2 1
+      If $f20_et2n
+        $f20_et3 = Call 14(E_RSALE_TOK.off, E_RSALE_TOK.len, O_RSALE_TOK, P_RSALE_TOK_LEN)
+        $f20_et3b = CmpEq $f20_et3 -3
+        If $f20_et3b
+          _ = RegionStore 9 MM_BAD_RTOK 1
+        Else
+          $f20_et3n = CmpLt $f20_et3 1
+          If $f20_et3n
+            $f20_et4 = Call 14(E_LEGACY_TOK.off, E_LEGACY_TOK.len, O_RSALE_TOK, P_RSALE_TOK_LEN)
+            $f20_et4b = CmpEq $f20_et4 -3
+            If $f20_et4b
+              _ = RegionStore 9 MM_BAD_RTOK 1
+            End
+          End
+        End
+      End
     End
   End
 End
@@ -1108,6 +1290,10 @@ Block
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
         End
+        $f20_kfcap = CmpGt %vlen 3900
+        If $f20_kfcap
+          %vlen = 3900
+        End
         %j = 0
         Block
           Loop proof=0
@@ -1147,6 +1333,10 @@ Block
           %vlen = SysArgv %i 8 M_VAL 3900
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
+        End
+        $f20_rfcap = CmpGt %vlen 3900
+        If $f20_rfcap
+          %vlen = 3900
         End
         %j = 0
         Block
@@ -1240,6 +1430,14 @@ Block
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
         End
+        $f20_ridv = Call 22(%vlen)
+        $f20_ridb = CmpEq $f20_ridv 0
+        If $f20_ridb
+          _ = Call 10(2, MSG_BAD_ARG.off, MSG_BAD_ARG.len)
+          _ = Call ksj::zero_secrets()
+          _ = Call 19()
+          SysExit 2
+        End
         _ = Call 13(%vlen, O_RSALE_LEAD_ID, P_RSALE_LEAD_ID_LEN, 240)
         %matched = 1
       End
@@ -1266,6 +1464,14 @@ Block
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
         End
+        $f20_kidv = Call 21(%vlen)
+        $f20_kidb = CmpEq $f20_kidv 0
+        If $f20_kidb
+          _ = Call 10(2, MSG_BAD_ARG.off, MSG_BAD_ARG.len)
+          _ = Call ksj::zero_secrets()
+          _ = Call 19()
+          SysExit 2
+        End
         _ = Call 13(%vlen, O_KELVOT_LEAD_ID, P_KELVOT_LEAD_ID_LEN, 240)
         %matched = 1
       End
@@ -1291,6 +1497,14 @@ Block
           %vlen = SysArgv %i 8 M_VAL 240
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
+        End
+        $f20_oidv = Call 21(%vlen)
+        $f20_oidb = CmpEq $f20_oidv 0
+        If $f20_oidb
+          _ = Call 10(2, MSG_BAD_ARG.off, MSG_BAD_ARG.len)
+          _ = Call ksj::zero_secrets()
+          _ = Call 19()
+          SysExit 2
         End
         _ = Call 13(%vlen, O_OPP_ID, P_OPP_ID_LEN, 240)
         %matched = 1
@@ -1478,6 +1692,14 @@ Block
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
         End
+        $f20_akv = Call 22(%vlen)
+        $f20_akb = CmpEq $f20_akv 0
+        If $f20_akb
+          _ = Call 10(2, MSG_BAD_ARG.off, MSG_BAD_ARG.len)
+          _ = Call ksj::zero_secrets()
+          _ = Call 19()
+          SysExit 2
+        End
         _ = Call 13(%vlen, O_ACT_KEY, P_ACT_KEY_LEN, 480)
         %matched = 1
       End
@@ -1530,47 +1752,9 @@ Block
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
         End
-        # Strictly validate decimal number [0-9]+(.[0-9]+)? to prevent JSON injection
-        %rv_ok = 1
-        %rv_dots = 0
-        %rv_digs = 0
-        $f20_rv_z = CmpLt %vlen 1
-        If $f20_rv_z
-          %rv_ok = 0
-        End
-        %j = 0
-        Block
-          Loop proof=0
-            $f20_rv1 = CmpLt %j %vlen
-            $f20_rv2 = MaskNot $f20_rv1
-            BrIf $f20_rv2 1
-            $f20_rvs = Add M_VAL %j
-            $f20_rvb = RegionLoad u8x1 8 $f20_rvs
-            $f20_rvc = Cast i64x1 $f20_rvb
-            $f20_rv_l0 = CmpLt $f20_rvc 48
-            $f20_rv_ge0 = MaskNot $f20_rv_l0
-            $f20_rv_g9 = CmpGt $f20_rvc 57
-            $f20_rv_le9 = MaskNot $f20_rv_g9
-            $f20_rv_d = MaskAnd $f20_rv_ge0 $f20_rv_le9
-            If $f20_rv_d
-              %rv_digs = Add %rv_digs 1
-            Else
-              $f20_rv_pt = CmpEq $f20_rvc 46
-              If $f20_rv_pt
-                %rv_dots = Add %rv_dots 1
-              Else
-                %rv_ok = 0
-              End
-            End
-            %j = Add %j 1
-            Br 0
-          End
-        End
-        $f20_rv_b1 = CmpEq %rv_ok 0
-        $f20_rv_b2 = CmpGt %rv_dots 1
-        $f20_rv_b3 = CmpLt %rv_digs 1
-        $f20_rv_b12 = MaskOr $f20_rv_b1 $f20_rv_b2
-        $f20_rv_bad = MaskOr $f20_rv_b12 $f20_rv_b3
+        # B2: Strictly validate non-negative RFC 8259 JSON number: ^(0|[1-9][0-9]*)(\.[0-9]+)?$
+        %rv_ok = Call 24(%vlen)
+        $f20_rv_bad = CmpEq %rv_ok 0
         If $f20_rv_bad
           _ = Call 10(2, MSG_BAD_ARG.off, MSG_BAD_ARG.len)
           _ = Call ksj::zero_secrets()
@@ -1719,6 +1903,14 @@ Block
         Else
           %vlen = RegionLoad 9 MM_VAL_LEN
         End
+        $f20_stgv = Call 23(%vlen)
+        $f20_stgb = CmpEq $f20_stgv 0
+        If $f20_stgb
+          _ = Call 10(2, MSG_BAD_ARG.off, MSG_BAD_ARG.len)
+          _ = Call ksj::zero_secrets()
+          _ = Call 19()
+          SysExit 2
+        End
         _ = Call 13(%vlen, O_STAGE, P_STAGE_LEN, 100)
         %matched = 1
       End
@@ -1855,6 +2047,13 @@ $f20_kfl = RegionLoad 9 MM_KFILE_LEN
 $f20_hkf = CmpGt $f20_kfl 0
 If $f20_hkf
   $f20_kr = Call 16(M_KFILE, $f20_kfl, O_KELVOT_KEY, P_KELVOT_KEY_LEN)
+  $f20_kctl = CmpEq $f20_kr -3
+  If $f20_kctl
+    _ = Call 10(2, MSG_BAD_CRED.off, MSG_BAD_CRED.len)
+    _ = Call ksj::zero_secrets()
+    _ = Call 19()
+    SysExit 2
+  End
   $f20_kbad = CmpLt $f20_kr 1
   If $f20_kbad
     _ = Call 10(2, MSG_KEY_FILE_ERR.off, MSG_KEY_FILE_ERR.len)
@@ -1862,12 +2061,20 @@ If $f20_hkf
     _ = Call 19()
     SysExit 2
   End
+  _ = RegionStore 9 MM_BAD_KKEY 0
 End
 
 $f20_rfl = RegionLoad 9 MM_RFILE_LEN
 $f20_hrf = CmpGt $f20_rfl 0
 If $f20_hrf
   $f20_rr = Call 16(M_RFILE, $f20_rfl, O_RSALE_TOK, P_RSALE_TOK_LEN)
+  $f20_rctl = CmpEq $f20_rr -3
+  If $f20_rctl
+    _ = Call 10(2, MSG_BAD_CRED.off, MSG_BAD_CRED.len)
+    _ = Call ksj::zero_secrets()
+    _ = Call 19()
+    SysExit 2
+  End
   $f20_rbad = CmpLt $f20_rr 1
   If $f20_rbad
     _ = Call 10(2, MSG_KEY_FILE_ERR.off, MSG_KEY_FILE_ERR.len)
@@ -1875,6 +2082,20 @@ If $f20_hrf
     _ = Call 19()
     SysExit 2
   End
+  _ = RegionStore 9 MM_BAD_RTOK 0
+End
+
+# B1: Reject if active env secret contained control chars (<0x20 or 0x7F)
+$f20_bk = RegionLoad 9 MM_BAD_KKEY
+$f20_br = RegionLoad 9 MM_BAD_RTOK
+$f20_bke = CmpEq $f20_bk 1
+$f20_bre = CmpEq $f20_br 1
+$f20_bany = MaskOr $f20_bke $f20_bre
+If $f20_bany
+  _ = Call 10(2, MSG_BAD_CRED.off, MSG_BAD_CRED.len)
+  _ = Call ksj::zero_secrets()
+  _ = Call 19()
+  SysExit 2
 End
 
 # 5) Dispatch subcommand
@@ -1909,5 +2130,250 @@ _ = Call ksh::cleanup()
 _ = Call ksj::zero_secrets()
 _ = Call 19()
 SysExit %rc
+End 0
+
+# func 21: is_safe_id_val(vlen) -> 1 if M_VAL[0..vlen) matches [A-Za-z0-9._-]+ with no ".." and not ".", else 0
+$fn_21 = Func 21
+local %vlen = 0
+local %i = 1
+local %ch = 2
+local %prev_dot = 3
+$f21_z = CmpLt %vlen 1
+$f21_ov = CmpGt %vlen 240
+$f21_b = MaskOr $f21_z $f21_ov
+If $f21_b
+  Return 0
+End
+$f21_one = CmpEq %vlen 1
+If $f21_one
+  $f21_b0 = RegionLoad u8x1 8 M_VAL
+  $f21_c0 = Cast i64x1 $f21_b0
+  $f21_d0 = CmpEq $f21_c0 46
+  If $f21_d0
+    Return 0
+  End
+End
+%prev_dot = 0
+%i = 0
+Block
+  Loop proof=0
+    $f21_1 = CmpLt %i %vlen
+    $f21_2 = MaskNot $f21_1
+    BrIf $f21_2 1
+    $f21_s = Add M_VAL %i
+    $f21_rb = RegionLoad u8x1 8 $f21_s
+    %ch = Cast i64x1 $f21_rb
+    $f21_u1 = CmpLt %ch 65
+    $f21_u2 = MaskNot $f21_u1
+    $f21_u3 = CmpGt %ch 90
+    $f21_u4 = MaskNot $f21_u3
+    $f21_az1 = MaskAnd $f21_u2 $f21_u4
+    $f21_l1 = CmpLt %ch 97
+    $f21_l2 = MaskNot $f21_l1
+    $f21_l3 = CmpGt %ch 122
+    $f21_l4 = MaskNot $f21_l3
+    $f21_az2 = MaskAnd $f21_l2 $f21_l4
+    $f21_d1 = CmpLt %ch 48
+    $f21_d2 = MaskNot $f21_d1
+    $f21_d3 = CmpGt %ch 57
+    $f21_d4 = MaskNot $f21_d3
+    $f21_dig = MaskAnd $f21_d2 $f21_d4
+    $f21_dot = CmpEq %ch 46
+    $f21_und = CmpEq %ch 95
+    $f21_dsh = CmpEq %ch 45
+    $f21_a1 = MaskOr $f21_az1 $f21_az2
+    $f21_a2 = MaskOr $f21_dig $f21_dot
+    $f21_a3 = MaskOr $f21_und $f21_dsh
+    $f21_a12 = MaskOr $f21_a1 $f21_a2
+    $f21_ok = MaskOr $f21_a12 $f21_a3
+    $f21_nok = MaskNot $f21_ok
+    If $f21_nok
+      Return 0
+    End
+    If $f21_dot
+      $f21_pd = CmpEq %prev_dot 1
+      If $f21_pd
+        Return 0
+      End
+      %prev_dot = 1
+    Else
+      %prev_dot = 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 22: is_no_ctrl_space_val(vlen) -> 1 if M_VAL[0..vlen) non-empty and all bytes > 0x20 and != 0x7F
+$fn_22 = Func 22
+local %vlen = 0
+local %i = 1
+local %ch = 2
+$f22_z = CmpLt %vlen 1
+If $f22_z
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f22_1 = CmpLt %i %vlen
+    $f22_2 = MaskNot $f22_1
+    BrIf $f22_2 1
+    $f22_s = Add M_VAL %i
+    $f22_rb = RegionLoad u8x1 8 $f22_s
+    %ch = Cast i64x1 $f22_rb
+    $f22_gt32 = CmpGt %ch 32
+    $f22_le32 = MaskNot $f22_gt32
+    $f22_del = CmpEq %ch 127
+    $f22_bad = MaskOr $f22_le32 $f22_del
+    If $f22_bad
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 23: is_safe_stage_val(vlen) -> 1 if M_VAL[0..vlen) matches [A-Za-z0-9_-]+ (so [a-z0-9_-]+ after lowercase)
+$fn_23 = Func 23
+local %vlen = 0
+local %i = 1
+local %ch = 2
+$f23_z = CmpLt %vlen 1
+$f23_ov = CmpGt %vlen 100
+$f23_b = MaskOr $f23_z $f23_ov
+If $f23_b
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f23_1 = CmpLt %i %vlen
+    $f23_2 = MaskNot $f23_1
+    BrIf $f23_2 1
+    $f23_s = Add M_VAL %i
+    $f23_rb = RegionLoad u8x1 8 $f23_s
+    %ch = Cast i64x1 $f23_rb
+    $f23_u1 = CmpLt %ch 65
+    $f23_u2 = MaskNot $f23_u1
+    $f23_u3 = CmpGt %ch 90
+    $f23_u4 = MaskNot $f23_u3
+    $f23_up = MaskAnd $f23_u2 $f23_u4
+    If $f23_up
+      %ch = Add %ch 32
+    End
+    $f23_l1 = CmpLt %ch 97
+    $f23_l2 = MaskNot $f23_l1
+    $f23_l3 = CmpGt %ch 122
+    $f23_l4 = MaskNot $f23_l3
+    $f23_az = MaskAnd $f23_l2 $f23_l4
+    $f23_d1 = CmpLt %ch 48
+    $f23_d2 = MaskNot $f23_d1
+    $f23_d3 = CmpGt %ch 57
+    $f23_d4 = MaskNot $f23_d3
+    $f23_dig = MaskAnd $f23_d2 $f23_d4
+    $f23_und = CmpEq %ch 95
+    $f23_dsh = CmpEq %ch 45
+    $f23_a1 = MaskOr $f23_az $f23_dig
+    $f23_a2 = MaskOr $f23_und $f23_dsh
+    $f23_ok = MaskOr $f23_a1 $f23_a2
+    $f23_nok = MaskNot $f23_ok
+    If $f23_nok
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 24: is_valid_rfc8259_nonneg(vlen) -> 1 if M_VAL[0..vlen) matches ^(0|[1-9][0-9]*)(\.[0-9]+)?$, else 0
+$fn_24 = Func 24
+local %vlen = 0
+local %j = 1
+local %ch = 2
+$f24_z = CmpLt %vlen 1
+$f24_ov = CmpGt %vlen 64
+$f24_b = MaskOr $f24_z $f24_ov
+If $f24_b
+  Return 0
+End
+$f24_b0 = RegionLoad u8x1 8 M_VAL
+%ch = Cast i64x1 $f24_b0
+$f24_is0 = CmpEq %ch 48
+If $f24_is0
+  %j = 1
+  $f24_e0 = CmpEq %j %vlen
+  If $f24_e0
+    Return 1
+  End
+Else
+  $f24_lt1 = CmpLt %ch 49
+  $f24_gt9 = CmpGt %ch 57
+  $f24_bad0 = MaskOr $f24_lt1 $f24_gt9
+  If $f24_bad0
+    Return 0
+  End
+  %j = 1
+  Block
+    Loop proof=0
+      $f24_l1 = CmpLt %j %vlen
+      $f24_l2 = MaskNot $f24_l1
+      BrIf $f24_l2 1
+      $f24_si = Add M_VAL %j
+      $f24_sb = RegionLoad u8x1 8 $f24_si
+      %ch = Cast i64x1 $f24_sb
+      $f24_d1 = CmpLt %ch 48
+      $f24_d2 = CmpGt %ch 57
+      $f24_nd = MaskOr $f24_d1 $f24_d2
+      BrIf $f24_nd 1
+      %j = Add %j 1
+      Br 0
+    End
+  End
+  $f24_e1 = CmpEq %j %vlen
+  If $f24_e1
+    Return 1
+  End
+End
+# Remaining suffix must be \.[0-9]+
+$f24_pi = Add M_VAL %j
+$f24_pb = RegionLoad u8x1 8 $f24_pi
+%ch = Cast i64x1 $f24_pb
+$f24_dot = CmpEq %ch 46
+$f24_ndot = MaskNot $f24_dot
+If $f24_ndot
+  Return 0
+End
+%j = Add %j 1
+$f24_end = CmpLt %j %vlen
+$f24_nend = MaskNot $f24_end
+If $f24_nend
+  Return 0
+End
+Block
+  Loop proof=0
+    $f24_f1 = CmpLt %j %vlen
+    $f24_f2 = MaskNot $f24_f1
+    BrIf $f24_f2 1
+    $f24_fi = Add M_VAL %j
+    $f24_fb = RegionLoad u8x1 8 $f24_fi
+    %ch = Cast i64x1 $f24_fb
+    $f24_fd1 = CmpLt %ch 48
+    $f24_fd2 = CmpGt %ch 57
+    $f24_fnd = MaskOr $f24_fd1 $f24_fd2
+    If $f24_fnd
+      Return 0
+    End
+    %j = Add %j 1
+    Br 0
+  End
+End
+Return 1
 End 0
 output $fn_20
