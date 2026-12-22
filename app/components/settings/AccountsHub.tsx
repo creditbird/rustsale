@@ -18,10 +18,26 @@ import {
   POPUP_ITEM,
   POPUP_MOTION,
   PRESS_SCALE,
+  Switch,
   Tabs,
+  Textarea,
 } from "../../ui";
 import type { BadgeTone } from "../../ui/Badge";
-import { ConversationNetwork, Conversations, Facebook, Templates, Zalo } from "../../stores/coreBridge";
+import { ConversationNetwork, Conversations, Email, Facebook, Templates, Zalo } from "../../stores/coreBridge";
+import {
+  EMAIL_PROVIDER_PRESETS,
+  EMAIL_SECURITIES,
+  detectEmailPreset,
+  emailAccountToManaged,
+  loadEmailAccountsWithFallback,
+  normalizeEmailTestResult,
+  presetById,
+  validateEmailAccountForm,
+  type EmailAccountItem,
+  type EmailProviderPresetId,
+  type EmailSecurity,
+  type EmailTestConnectionResult,
+} from "../../stores/emailAccounts";
 import { subscribeCoreEvents } from "../../stores/coreEventSource";
 import { importDataDir, startCore } from "../../stores/core";
 import {
@@ -65,17 +81,6 @@ interface ZaloAccount {
   lastError: string | null;
 }
 
-interface SmtpAccount {
-  id: number;
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  from_email: string;
-  from_name: string;
-  security: string;
-}
-
 interface FacebookAccount {
   channelAccountId: number;
   pageId: string;
@@ -116,7 +121,6 @@ interface DirectChatAccountRow {
 
 type ZaloVerifyResult = { is_valid?: boolean; error_message?: string | null; runtime_status?: string | null };
 
-const SECURITY = ["STARTTLS", "TLS", "NONE"] as const;
 const QR_MAX_AUTO_REFRESH = 3;
 const QR_LOGIN_FAILED = "Không đăng nhập được Zalo. Thử lại.";
 const QR_REFRESHING = "Mã QR cũ đã hết hạn, đang tạo mã mới…";
@@ -227,7 +231,8 @@ export function AccountsHub() {
   const waConnected = signal<WhatsAppAccount[]>([]);
   const directRows = signal<DirectChatAccountRow[]>([]);
   const fbRows = signal<FacebookAccount[]>([]);
-  const smtpRows = signal<SmtpAccount[]>([]);
+  const emailRows = signal<EmailAccountItem[]>([]);
+  const emailUsingLegacyFallback = signal(false);
 
   // Shared Wave 2 modals (rename/color, safety/proxy, post-login quick setup)
   const editingMeta = signal<ManagedAccount | null>(null);
@@ -260,9 +265,10 @@ export function AccountsHub() {
   const waAttemptId = signal<string | null>(null);
   const removingWa = signal<WhatsAppAccount | null>(null);
 
-  // ---- SMTP add/edit & remove state ----
+  // ---- Email (SMTP + IMAP 2-way) add/edit & remove state ----
   const smtpFormOpen = signal(false);
   const smtpEditingId = signal<number | null>(null);
+  const emailPreset = signal<EmailProviderPresetId>("custom");
   const smtpName = signal("");
   const smtpHost = signal("");
   const smtpPort = signal("587");
@@ -270,12 +276,19 @@ export function AccountsHub() {
   const smtpPass = signal("");
   const smtpFromEmail = signal("");
   const smtpFromName = signal("");
-  const smtpSec = signal<string>("STARTTLS");
+  const smtpSec = signal<EmailSecurity>("STARTTLS");
+  const emailImapEnabled = signal(false);
+  const emailImapHost = signal("");
+  const emailImapPort = signal("993");
+  const emailImapSec = signal<EmailSecurity>("TLS");
+  const emailImapUser = signal("");
+  const emailSyncFolders = signal("INBOX");
+  const emailSignature = signal("");
   const smtpFormError = signal<string | null>(null);
   const smtpSaving = signal(false);
   const smtpTesting = signal(false);
-  const smtpTestResult = signal<string | null>(null);
-  const removingSmtp = signal<SmtpAccount | null>(null);
+  const emailTestResult = signal<EmailTestConnectionResult | null>(null);
+  const removingEmail = signal<EmailAccountItem | null>(null);
 
   // ---- Facebook add & remove state ----
   const fbFormOpen = signal(false);
@@ -340,8 +353,9 @@ export function AccountsHub() {
       return all.filter((a) => !seenIds.has(a.id));
     }
     if (ch === "email") {
-      const seenEmails = new Set(smtpRows().map((s) => `email:${s.from_email.toLowerCase()}`));
-      return all.filter((a) => !seenEmails.has(a.providerAccountKey.toLowerCase()));
+      const seenEmails = new Set(emailRows().map((e) => `email:${e.fromEmail.toLowerCase()}`));
+      const seenIds = new Set(emailRows().map((e) => e.channelAccountId).filter((id) => id > 0));
+      return all.filter((a) => !seenIds.has(a.id) && !seenEmails.has(a.providerAccountKey.toLowerCase()));
     }
     const seenFb = new Set(fbRows().map((f) => f.channelAccountId));
     return all.filter((a) => !seenFb.has(a.id));
@@ -398,17 +412,11 @@ export function AccountsHub() {
     });
   };
 
-  const smtpManagedOf = (s: SmtpAccount): ManagedAccount => {
-    const found = managedByKey().byChanKey.get(`email:email:${s.from_email.toLowerCase()}`);
-    if (found) return found;
-    return synthAccount({
-      id: 0,
-      channel: "email",
-      providerAccountKey: s.from_email,
-      displayName: s.name,
-      connectionStatus: "connected",
-      status: "running",
-    });
+  const emailManagedOf = (e: EmailAccountItem): ManagedAccount => {
+    const found =
+      (e.channelAccountId > 0 ? managedByKey().byId.get(e.channelAccountId) : undefined) ??
+      managedByKey().byChanKey.get(`email:email:${e.fromEmail.toLowerCase()}`);
+    return emailAccountToManaged(e, found);
   };
 
   const tgManagedOf = (t: DirectChatAccountRow): ManagedAccount => {
@@ -435,7 +443,7 @@ export function AccountsHub() {
       extraManagedForChannel("whatsapp").length +
       tgDirectRows().length +
       extraManagedForChannel("telegram").length +
-      smtpRows().length +
+      emailRows().length +
       extraManagedForChannel("email").length +
       fbRows().length +
       extraManagedForChannel("messenger").length
@@ -456,12 +464,15 @@ export function AccountsHub() {
   const loadAll = async () => {
     try {
       await startCore();
-      const [z, wa, direct, fb, smtp] = await Promise.all([
+      const [z, wa, direct, fb, emailLoaded] = await Promise.all([
         (Zalo.accounts() as Promise<ZaloAccount[]>).catch(() => [] as ZaloAccount[]),
         (ConversationNetwork.whatsappAccounts() as Promise<WhatsAppAccount[]>).catch(() => [] as WhatsAppAccount[]),
         (Conversations.directChatAccounts() as Promise<DirectChatAccountRow[]>).catch(() => [] as DirectChatAccountRow[]),
         (Facebook.accounts() as Promise<FacebookAccount[]>).catch(() => [] as FacebookAccount[]),
-        (Templates.smtpAccounts() as Promise<SmtpAccount[]>).catch(() => [] as SmtpAccount[]),
+        loadEmailAccountsWithFallback({ includeDisabled: false }).catch(() => ({
+          items: [] as EmailAccountItem[],
+          usedFallback: true,
+        })),
         loadManagedAccounts({ includeDisabled: false }).catch(() => []),
       ]);
       if (disposed) return;
@@ -469,7 +480,8 @@ export function AccountsHub() {
       waConnected.set(Array.isArray(wa) ? wa : []);
       directRows.set(Array.isArray(direct) ? direct : []);
       fbRows.set(Array.isArray(fb) ? fb : []);
-      smtpRows.set(Array.isArray(smtp) ? smtp.filter((r) => typeof r.id === "number") : []);
+      emailRows.set(emailLoaded.items);
+      emailUsingLegacyFallback.set(emailLoaded.usedFallback);
       ready.set(true);
       failed.set(false);
     } catch (e) {
@@ -724,30 +736,77 @@ export function AccountsHub() {
     await loadAll();
   };
 
-  // ---- SMTP actions ----
+  // ---- Email (SMTP + IMAP 2-way) actions ----
 
-  const openSmtpForm = (account?: SmtpAccount) => {
-    smtpEditingId.set(account?.id ?? null);
-    smtpName.set(account?.name ?? "");
-    smtpHost.set(account?.host ?? "");
-    smtpPort.set(String(account?.port ?? 587));
-    smtpUser.set(account?.username ?? "");
+  const clearEmailSecret = () => {
     smtpPass.set("");
-    smtpFromEmail.set(account?.from_email ?? "");
-    smtpFromName.set(account?.from_name ?? "");
-    smtpSec.set(account?.security ?? "STARTTLS");
+  };
+
+  const closeSmtpForm = () => {
+    clearEmailSecret();
+    smtpFormOpen.set(false);
     smtpFormError.set(null);
-    smtpTestResult.set(null);
+    emailTestResult.set(null);
+  };
+
+  const applyEmailPreset = (id: EmailProviderPresetId) => {
+    const p = presetById(id);
+    emailPreset.set(id);
+    emailTestResult.set(null);
+    smtpFormError.set(null);
+    if (id !== "custom") {
+      smtpHost.set(p.smtpHost);
+      smtpPort.set(String(p.smtpPort));
+      smtpSec.set(p.smtpSecurity);
+      emailImapEnabled.set(p.imapEnabled);
+      emailImapHost.set(p.imapHost);
+      emailImapPort.set(String(p.imapPort));
+      emailImapSec.set(p.imapSecurity);
+      if (emailSyncFolders().trim() === "") emailSyncFolders.set("INBOX");
+    }
+  };
+
+  const openSmtpForm = (account?: EmailAccountItem) => {
+    clearEmailSecret();
+    smtpEditingId.set(account?.id ?? null);
+    emailPreset.set(account ? detectEmailPreset(account.smtpHost, account.imapHost) : "custom");
+    smtpName.set(account?.name ?? "");
+    smtpHost.set(account?.smtpHost ?? "");
+    smtpPort.set(String(account?.smtpPort ?? 587));
+    smtpUser.set(account?.smtpUsername ?? "");
+    smtpFromEmail.set(account?.fromEmail ?? "");
+    smtpFromName.set(account?.fromName ?? "");
+    smtpSec.set(account?.smtpSecurity ?? "STARTTLS");
+    emailImapEnabled.set(account?.imapEnabled ?? false);
+    emailImapHost.set(account?.imapHost ?? "");
+    emailImapPort.set(String(account?.imapPort ?? 993));
+    emailImapSec.set(account?.imapSecurity ?? "TLS");
+    emailImapUser.set(account?.imapUsername ?? "");
+    emailSyncFolders.set((account?.syncFolders?.length ? account.syncFolders : ["INBOX"]).join(", "));
+    emailSignature.set(account?.signatureText ?? "");
+    smtpFormError.set(null);
+    emailTestResult.set(null);
     smtpFormOpen.set(true);
+  };
+
+  const parsedSyncFolders = (): string[] => {
+    const list = emailSyncFolders()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return list.length > 0 ? list : ["INBOX"];
   };
 
   const submitSmtp = async () => {
     if (smtpSaving()) return;
-    const problem = validateSmtp({
+    const problem = validateEmailAccountForm({
       name: smtpName(),
-      host: smtpHost(),
-      port: smtpPort(),
+      smtpHost: smtpHost(),
+      smtpPort: smtpPort(),
       fromEmail: smtpFromEmail(),
+      imapEnabled: emailImapEnabled(),
+      imapHost: emailImapHost(),
+      imapPort: emailImapPort(),
     });
     if (problem) {
       smtpFormError.set(problem);
@@ -755,27 +814,70 @@ export function AccountsHub() {
     }
     smtpFormError.set(null);
     smtpSaving.set(true);
-    const server: Record<string, unknown> = {
+    const typedPassword = smtpPass();
+    // Security: scrub password out of reactive UI state immediately on submit.
+    clearEmailSecret();
+    const editingId = smtpEditingId();
+    const fromEmailVal = smtpFromEmail().trim();
+    const smtpUserVal = smtpUser().trim() || fromEmailVal;
+    const imapUserVal = emailImapUser().trim() || smtpUserVal;
+    const savePayload: Record<string, unknown> = {
+      ...(editingId !== null ? { id: editingId } : {}),
       name: smtpName().trim(),
-      host: smtpHost().trim(),
-      port: Number(smtpPort()),
-      username: smtpUser().trim(),
-      password: smtpPass(),
-      from_email: smtpFromEmail().trim(),
-      from_name: smtpFromName().trim(),
-      security: smtpSec(),
-      created_at: new Date().toISOString(),
+      authType: "app_password",
+      fromEmail: fromEmailVal,
+      fromName: smtpFromName().trim(),
+      smtpHost: smtpHost().trim(),
+      smtpPort: Number(smtpPort()),
+      smtpSecurity: smtpSec(),
+      smtpUsername: smtpUserVal,
+      ...(typedPassword !== "" ? { password: typedPassword } : {}),
+      imapEnabled: emailImapEnabled(),
+      imapHost: emailImapEnabled() ? emailImapHost().trim() : "",
+      imapPort: Number(emailImapPort()) || 993,
+      imapSecurity: emailImapSec(),
+      imapUsername: emailImapEnabled() ? imapUserVal : "",
+      syncFolders: parsedSyncFolders(),
+      signatureText: emailSignature(),
     };
-    if (smtpEditingId() !== null) server.id = smtpEditingId();
     try {
-      await Templates.saveSmtpServer(server);
-      smtpFormOpen.set(false);
+      const legacyServer: Record<string, unknown> = {
+        name: smtpName().trim(),
+        host: smtpHost().trim(),
+        port: Number(smtpPort()),
+        username: smtpUserVal,
+        password: typedPassword,
+        from_email: fromEmailVal,
+        from_name: smtpFromName().trim(),
+        security: smtpSec(),
+        created_at: new Date().toISOString(),
+      };
+      if (editingId !== null) legacyServer.id = editingId;
+      if (emailUsingLegacyFallback() && !emailImapEnabled()) {
+        await Templates.saveSmtpServer(legacyServer);
+      } else {
+        try {
+          await Email.save(savePayload);
+        } catch (primaryErr) {
+          const code = (primaryErr as { code?: unknown } | null)?.code;
+          const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+          const canFallback =
+            emailUsingLegacyFallback() ||
+            code === "unsupported_op" ||
+            code === "unavailable" ||
+            /no worker handler|unsupported|not found/iu.test(msg);
+          if (!canFallback) throw primaryErr;
+          await Templates.saveSmtpServer(legacyServer);
+        }
+      }
+      closeSmtpForm();
       notify("Đã lưu tài khoản email", "success");
       await loadAll();
     } catch (e) {
       const f = report(e, { retry: () => { void submitSmtp(); } });
       if (f.action === "fix") smtpFormError.set(f.message);
     } finally {
+      clearEmailSecret();
       if (!disposed) smtpSaving.set(false);
     }
   };
@@ -791,30 +893,149 @@ export function AccountsHub() {
       smtpFormError.set("Cổng SMTP phải trong khoảng 1–65535.");
       return;
     }
+    if (emailImapEnabled()) {
+      if (emailImapHost().trim() === "") {
+        smtpFormError.set("Cần nhập IMAP host khi bật nhận email.");
+        return;
+      }
+      const imapPortValue = Number(emailImapPort());
+      if (!Number.isInteger(imapPortValue) || imapPortValue < 1 || imapPortValue > 65535) {
+        smtpFormError.set("Cổng IMAP phải trong khoảng 1–65535.");
+        return;
+      }
+    }
     smtpFormError.set(null);
     smtpTesting.set(true);
-    smtpTestResult.set(null);
+    emailTestResult.set(null);
+    const fromEmailVal = smtpFromEmail().trim();
+    const smtpUserVal = smtpUser().trim() || fromEmailVal;
+    const imapUserVal = emailImapUser().trim() || smtpUserVal;
+    const payload: Record<string, unknown> = {
+      ...(smtpEditingId() !== null ? { id: smtpEditingId() } : {}),
+      smtpHost: smtpHost().trim(),
+      smtpPort: portValue,
+      smtpSecurity: smtpSec(),
+      smtpUsername: smtpUserVal,
+      ...(smtpPass() !== "" ? { password: smtpPass() } : {}),
+      ...(fromEmailVal !== "" ? { fromEmail: fromEmailVal } : {}),
+      imapEnabled: emailImapEnabled(),
+      imapHost: emailImapEnabled() ? emailImapHost().trim() : "",
+      imapPort: Number(emailImapPort()) || 993,
+      imapSecurity: emailImapSec(),
+      imapUsername: emailImapEnabled() ? imapUserVal : "",
+    };
     try {
-      await Templates.testSmtpConnection(smtpHost().trim(), portValue);
-      smtpTestResult.set(`Kết nối được ${smtpHost().trim()}:${portValue}.`);
-      notify("Kết nối SMTP thành công", "success");
+      let res: EmailTestConnectionResult;
+      if (emailUsingLegacyFallback() && !emailImapEnabled()) {
+        await Templates.testSmtpConnection(smtpHost().trim(), portValue);
+        res = {
+          ok: true,
+          smtp: { ok: true, message: `Kết nối được ${smtpHost().trim()}:${portValue}.` },
+          imap: { ok: true, skipped: true, message: "Chưa bật IMAP" },
+          message: `Kết nối được ${smtpHost().trim()}:${portValue}.`,
+        };
+      } else {
+        try {
+          const raw = await Email.testConnection(payload);
+          res = normalizeEmailTestResult(raw);
+        } catch (primaryErr) {
+          const code = (primaryErr as { code?: unknown } | null)?.code;
+          if (code !== "unsupported_op" && code !== "unavailable") throw primaryErr;
+          await Templates.testSmtpConnection(smtpHost().trim(), portValue);
+          res = {
+            ok: true,
+            smtp: { ok: true, message: `Kết nối được ${smtpHost().trim()}:${portValue}.` },
+            imap: { ok: true, skipped: true, message: "Chưa bật IMAP" },
+            message: `Kết nối được ${smtpHost().trim()}:${portValue}.`,
+          };
+        }
+      }
+      if (disposed) return;
+      emailTestResult.set(res);
+      notify(res.ok ? "Kiểm tra SMTP & IMAP thành công" : res.message, res.ok ? "success" : "warning");
     } catch (e) {
-      smtpTestResult.set("Không kết nối được tới SMTP.");
+      if (!disposed) {
+        emailTestResult.set({
+          ok: false,
+          smtp: { ok: false, message: "Không kết nối được tới SMTP." },
+          imap: emailImapEnabled()
+            ? { ok: false, skipped: false, message: "Không kiểm tra được IMAP." }
+            : { ok: true, skipped: true, message: "Chưa bật IMAP" },
+          message: "Không kết nối được máy chủ email.",
+        });
+      }
       report(e, { retry: () => { void testSmtp(); } });
     } finally {
       if (!disposed) smtpTesting.set(false);
     }
   };
 
+  const syncEmailAccountNow = async (acc: EmailAccountItem) => {
+    if (busy()) return;
+    busy.set(true);
+    try {
+      const res = (await Email.syncNow(
+        acc.channelAccountId > 0 ? { channelAccountId: acc.channelAccountId } : {},
+      )) as { fetchedMessages?: number } | null;
+      const fetched = typeof res?.fetchedMessages === "number" ? res.fetchedMessages : 0;
+      notify(
+        fetched > 0 ? `Đã đồng bộ ${fetched} email mới.` : "Đã đồng bộ hộp thư email.",
+        "success",
+      );
+      await loadAll();
+    } catch (e) {
+      report(e, { retry: () => { void syncEmailAccountNow(acc); } });
+    } finally {
+      if (!disposed) busy.set(false);
+    }
+  };
+
+  const verifyEmailAccount = async (acc: EmailAccountItem) => {
+    if (busy()) return;
+    busy.set(true);
+    try {
+      const raw = await Email.testConnection({
+        id: acc.id,
+        smtpHost: acc.smtpHost,
+        smtpPort: acc.smtpPort,
+        smtpSecurity: acc.smtpSecurity,
+        smtpUsername: acc.smtpUsername,
+        fromEmail: acc.fromEmail,
+        imapEnabled: acc.imapEnabled,
+        imapHost: acc.imapHost,
+        imapPort: acc.imapPort,
+        imapSecurity: acc.imapSecurity,
+        imapUsername: acc.imapUsername,
+      });
+      const res = normalizeEmailTestResult(raw);
+      notify(res.ok ? "Kết nối SMTP & IMAP bình thường" : res.message, res.ok ? "success" : "warning");
+      await loadAll();
+    } catch (e) {
+      report(e, { retry: () => { void verifyEmailAccount(acc); } });
+    } finally {
+      if (!disposed) busy.set(false);
+    }
+  };
+
   const confirmRemoveSmtp = async () => {
-    const account = removingSmtp();
-    removingSmtp.set(null);
+    const account = removingEmail();
+    removingEmail.set(null);
     if (!account) return;
     try {
-      await Templates.deleteSmtpServer(account.id);
-      notify("Đã xoá tài khoản email (100% lịch sử hội thoại & khách hàng được giữ nguyên)", "success");
+      if (emailUsingLegacyFallback() && account.channelAccountId === 0) {
+        await Templates.deleteSmtpServer(account.legacySmtpServerId ?? account.id);
+      } else {
+        try {
+          await Email.delete({ id: account.id });
+        } catch (primaryErr) {
+          const code = (primaryErr as { code?: unknown } | null)?.code;
+          if (code !== "unsupported_op" && code !== "unavailable") throw primaryErr;
+          await Templates.deleteSmtpServer(account.legacySmtpServerId ?? account.id);
+        }
+      }
+      notify("Đã gỡ tài khoản email (100% lịch sử hội thoại & khách hàng được giữ nguyên)", "success");
     } catch (e) {
-      report(e, { retry: () => { removingSmtp.set(account); } });
+      report(e, { retry: () => { removingEmail.set(account); } });
     }
     await loadAll();
   };
@@ -1097,7 +1318,7 @@ export function AccountsHub() {
     const t = tab();
     if (t === "zalo") return { title: "Tài khoản Zalo", hint: "Đăng nhập nhiều tài khoản Zalo độc lập (0 downtime khi thêm tài khoản mới)." };
     if (t === "whatsapp") return { title: "Tài khoản WhatsApp", hint: "Quét mã QR để thêm nhiều tài khoản WhatsApp song song." };
-    if (t === "email") return { title: "Tài khoản email", hint: "Mật khẩu đã lưu không hiện lại trên màn này." };
+    if (t === "email") return { title: "Tài khoản email", hint: "Hỗ trợ gửi SMTP và nhận 2 chiều vào Hộp thư qua IMAP. Mật khẩu mã hóa không hiển thị lại." };
     if (t === "facebook") return { title: "Trang Facebook", hint: "Kết nối bằng Page ID và access token; RSale kiểm tra token với Meta." };
     return { title: "Tài khoản kênh", hint: "Quản lý tập trung tất cả tài khoản Zalo, WhatsApp, Telegram, Email và Facebook." };
   });
@@ -1113,7 +1334,7 @@ export function AccountsHub() {
     if (t === "all") return totalAccountsCount() > 0;
     if (t === "zalo") return zaloRows().length > 0 || extraManagedForChannel("zalo").length > 0;
     if (t === "whatsapp") return waConnected().length > 0 || waReauthRows().length > 0 || extraManagedForChannel("whatsapp").length > 0;
-    if (t === "email") return smtpRows().length > 0 || extraManagedForChannel("email").length > 0;
+    if (t === "email") return emailRows().length > 0 || extraManagedForChannel("email").length > 0;
     if (t === "facebook") return fbRows().length > 0 || extraManagedForChannel("messenger").length > 0;
     return true;
   });
@@ -1498,32 +1719,41 @@ export function AccountsHub() {
             </View>
           </If>
 
-          {/* Email / SMTP accounts */}
-          <If when={showEmail() && (smtpRows().length > 0 || extraManagedForChannel("email").length > 0)}>
-            <View class="gap-2">
-              <Each of={smtpRows()} key={(a) => String(a.id)}>
+          {/* Email (SMTP + IMAP 2-way) accounts */}
+          <If when={showEmail() && (emailRows().length > 0 || extraManagedForChannel("email").length > 0)}>
+            <View testID="settings-email-list" class="gap-2">
+              <Each of={emailRows()} key={(a) => String(a.id)}>
                 {(a) => {
-                  const managed = () => smtpManagedOf(a());
+                  const managed = () => emailManagedOf(a());
+                  const domId = () => a().legacySmtpServerId ?? a().id;
+                  const sub = () => {
+                    const parts = [a().fromEmail, `${a().smtpHost}:${a().smtpPort} (${a().smtpSecurity})`];
+                    if (a().imapEnabled && a().imapHost) parts.push(`IMAP ${a().imapHost}:${a().imapPort}`);
+                    return parts.filter(Boolean).join(" · ");
+                  };
                   return (
                     <AccountCard
                       account={managed}
-                      cardTestID={`settings-smtp-${a().id}`}
-                      editTestID={`settings-smtp-edit-${a().id}`}
-                      deleteTestID={`settings-smtp-del-${a().id}`}
-                      subtitle={() => `${a().host}:${a().port} · ${a().from_email}`}
-                      extraBadge={() => ({ label: a().security, tone: "neutral" })}
+                      cardTestID={`settings-smtp-${domId()}`}
+                      editTestID={`settings-smtp-edit-${domId()}`}
+                      deleteTestID={`settings-smtp-del-${domId()}`}
+                      subtitle={sub}
+                      extraBadge={() =>
+                        a().imapEnabled
+                          ? { label: "IMAP 2 chiều", tone: "success" }
+                          : { label: `SMTP · ${a().smtpSecurity}`, tone: "neutral" }
+                      }
+                      errorText={() => localizeChannelError(a().lastError)}
                       supportsDaemonMeta={managed().id > 0}
                       busy={busy}
                       onTogglePause={() => { void handleTogglePause(managed()); }}
-                      onVerify={() => {
-                        if (managed().id > 0) void handleCheckHealth(managed());
-                        else openSmtpForm(a());
-                      }}
+                      onVerify={() => { void verifyEmailAccount(a()); }}
                       onEditMeta={() => editingMeta.set(managed())}
                       onSetDefault={() => { void handleSetDefault(managed()); }}
                       onEditSafety={() => editingSafety.set(managed())}
                       onEditChannelConfig={() => openSmtpForm(a())}
-                      onRemove={() => removingSmtp.set(a())}
+                      onSyncNow={a().imapEnabled ? () => { void syncEmailAccountNow(a()); } : undefined}
+                      onRemove={() => removingEmail.set(a())}
                     />
                   );
                 }}
@@ -1683,59 +1913,338 @@ export function AccountsHub() {
         </View>
       </Modal>
 
-      {/* ---- SMTP Modals ---- */}
+      {/* ---- Email (SMTP + IMAP 2-way) Modals ---- */}
       <Modal
+        testID="settings-email-modal"
         open={smtpFormOpen()}
         title={smtpEditingId() === null ? "Thêm tài khoản email" : "Sửa tài khoản email"}
-        onClose={() => smtpFormOpen.set(false)}
-        class="m-auto max-h-full w-[560px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+        onClose={closeSmtpForm}
+        class="m-auto h-[660px] max-h-full w-[600px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
       >
-        <View class="gap-3">
-          <Input testID="settings-smtp-name" value={smtpName()} placeholder="Tên tài khoản (vd: SMTP chính)" onValue={(v) => smtpName.set(v)} />
-          <View class="flex-row gap-2">
-            <View class="flex-1"><Input testID="settings-smtp-host" value={smtpHost()} placeholder="smtp.example.com" onValue={(v) => smtpHost.set(v)} /></View>
-            <View class="w-[120px]"><Input testID="settings-smtp-port" value={smtpPort()} placeholder="587" onValue={(v) => smtpPort.set(v)} /></View>
-          </View>
-          <View class="flex-row gap-2">
-            <View class="flex-1"><Input testID="settings-smtp-username" value={smtpUser()} placeholder="Username" onValue={(v) => smtpUser.set(v)} /></View>
-            <View class="flex-1">
-              <Input testID="settings-smtp-password" masked value={smtpPass()} placeholder={smtpEditingId() === null ? "Mật khẩu" : "Để trống giữ mật khẩu cũ"} onValue={(v) => smtpPass.set(v)} />
+        <View class="min-h-0 flex-1 gap-3">
+          <Scroll class="min-h-0 flex-1">
+            <View class="gap-3.5 pr-1">
+              {/* 1-tap Provider Presets */}
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-ink-secondary">Chọn nhanh nhà cung cấp</Text>
+                <View testID="settings-email-presets" class="flex-row flex-wrap gap-1.5">
+                  <Each of={EMAIL_PROVIDER_PRESETS} key={(p) => p.id}>
+                    {(p) => (
+                      <BaseButton
+                        testID={`settings-email-preset-${p().id}`}
+                        accessibilityLabel={p().label}
+                        selected={emailPreset() === p().id}
+                        onPress={() => applyEmailPreset(p().id)}
+                        class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out motion-reduce:transition-none ${FOCUS} ${
+                          emailPreset() === p().id
+                            ? "border-accent bg-accent/15"
+                            : "border-edge bg-inset hover:border-hairline hover:bg-ink/6"
+                        }`}
+                      >
+                        <Icon
+                          name="mail"
+                          size={13}
+                          class={emailPreset() === p().id ? "tint-accent-text" : "tint-ink-secondary"}
+                        />
+                        <Text
+                          class={`text-xs font-medium ${
+                            emailPreset() === p().id ? "text-accent-text" : "text-ink"
+                          }`}
+                        >
+                          {p().label}
+                        </Text>
+                      </BaseButton>
+                    )}
+                  </Each>
+                </View>
+                <If when={presetById(emailPreset()).hint !== null}>
+                  <View
+                    testID="settings-email-preset-hint"
+                    class="flex-row items-center gap-1.5 rounded-[8px] border border-accent/25 bg-accent/10 px-2.5 py-1.5"
+                  >
+                    <Icon name="info" size={14} class="shrink-0 tint-accent-text" />
+                    <Text class="min-w-0 flex-1 text-xs text-accent-text">
+                      {presetById(emailPreset()).hint ?? ""}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+
+              {/* Account identity & credentials */}
+              <View class="gap-2">
+                <Text class="text-xs font-medium text-ink-secondary">Thông tin hộp thư</Text>
+                <Input
+                  testID="settings-smtp-name"
+                  value={smtpName()}
+                  placeholder="Tên hiển thị tài khoản (vd: Sales Chính)"
+                  onValue={(v) => smtpName.set(v)}
+                />
+                <View class="flex-row gap-2">
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="settings-smtp-from-name"
+                      value={smtpFromName()}
+                      placeholder="Tên người gửi"
+                      onValue={(v) => smtpFromName.set(v)}
+                    />
+                  </View>
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="settings-smtp-from-email"
+                      value={smtpFromEmail()}
+                      placeholder="Email người gửi (vd: sales@congty.com)"
+                      onValue={(v) => smtpFromEmail.set(v)}
+                    />
+                  </View>
+                </View>
+                <View class="flex-row gap-2">
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="settings-smtp-username"
+                      value={smtpUser()}
+                      placeholder="Username (mặc định theo Email)"
+                      onValue={(v) => smtpUser.set(v)}
+                    />
+                  </View>
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="settings-smtp-password"
+                      masked
+                      value={smtpPass()}
+                      placeholder={
+                        smtpEditingId() === null
+                          ? "Mật khẩu / App Password"
+                          : "Để trống để giữ mật khẩu hiện tại"
+                      }
+                      onValue={(v) => smtpPass.set(v)}
+                    />
+                  </View>
+                </View>
+              </View>
+
+              {/* SMTP Outbound Configuration */}
+              <View class="gap-2 rounded-[10px] border border-edge bg-inset/50 p-3">
+                <Text class="text-xs font-semibold text-ink">Máy chủ gửi (SMTP)</Text>
+                <View class="flex-row gap-2">
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="settings-smtp-host"
+                      value={smtpHost()}
+                      placeholder="smtp.example.com"
+                      onValue={(v) => smtpHost.set(v)}
+                    />
+                  </View>
+                  <View class="w-[110px]">
+                    <Input
+                      testID="settings-smtp-port"
+                      value={smtpPort()}
+                      placeholder="587"
+                      onValue={(v) => smtpPort.set(v)}
+                    />
+                  </View>
+                </View>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  <Text class="mr-1 text-xs text-ink-secondary">Bảo mật:</Text>
+                  <Each of={EMAIL_SECURITIES} key={(s) => s}>
+                    {(s) => (
+                      <Chip
+                        testID={`settings-smtp-sec-${s()}`}
+                        label={s() === "NONE" ? "Không mã hoá" : s()}
+                        selected={smtpSec() === s()}
+                        onPress={() => smtpSec.set(s())}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </View>
+
+              {/* IMAP 2-way Inbound Switch & Config */}
+              <View class="gap-2.5 rounded-[10px] border border-edge bg-inset/50 p-3">
+                <Switch
+                  testID="settings-email-imap-switch"
+                  checked={emailImapEnabled()}
+                  label="Nhận email vào Hộp thư (IMAP)"
+                  hint="Tự động đồng bộ email đến và ghép luồng ngay trong Hộp thư hợp nhất."
+                  onChange={(next) => {
+                    emailImapEnabled.set(next);
+                    if (next && emailImapHost().trim() === "") {
+                      const p = presetById(emailPreset());
+                      if (p.imapHost !== "") {
+                        emailImapHost.set(p.imapHost);
+                        emailImapPort.set(String(p.imapPort));
+                        emailImapSec.set(p.imapSecurity);
+                      }
+                    }
+                  }}
+                />
+                <If when={emailImapEnabled()}>
+                  <View testID="settings-email-imap-section" class="gap-2 pt-1">
+                    <View class="flex-row gap-2">
+                      <View class="min-w-0 flex-1">
+                        <Input
+                          testID="settings-email-imap-host"
+                          value={emailImapHost()}
+                          placeholder="imap.example.com"
+                          onValue={(v) => emailImapHost.set(v)}
+                        />
+                      </View>
+                      <View class="w-[110px]">
+                        <Input
+                          testID="settings-email-imap-port"
+                          value={emailImapPort()}
+                          placeholder="993"
+                          onValue={(v) => emailImapPort.set(v)}
+                        />
+                      </View>
+                    </View>
+                    <View class="flex-row flex-wrap items-center gap-1.5">
+                      <Text class="mr-1 text-xs text-ink-secondary">Bảo mật IMAP:</Text>
+                      <Each of={EMAIL_SECURITIES} key={(s) => `imap-${s}`}>
+                        {(s) => (
+                          <Chip
+                            testID={`settings-email-imap-sec-${s()}`}
+                            label={s() === "NONE" ? "Không mã hoá" : s()}
+                            selected={emailImapSec() === s()}
+                            onPress={() => emailImapSec.set(s())}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                    <View class="flex-row gap-2">
+                      <View class="min-w-0 flex-1">
+                        <Input
+                          testID="settings-email-imap-username"
+                          value={emailImapUser()}
+                          placeholder="IMAP username (mặc định theo Email/SMTP)"
+                          onValue={(v) => emailImapUser.set(v)}
+                        />
+                      </View>
+                      <View class="w-[150px]">
+                        <Input
+                          testID="settings-email-imap-folders"
+                          value={emailSyncFolders()}
+                          placeholder="INBOX"
+                          onValue={(v) => emailSyncFolders.set(v)}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                </If>
+              </View>
+
+              {/* Signature */}
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-ink-secondary">Chữ ký email</Text>
+                <Textarea
+                  testID="settings-email-signature"
+                  value={emailSignature()}
+                  placeholder="Chữ ký tự động gắn cuối mỗi email gửi đi (không bắt buộc)"
+                  onValue={(v) => emailSignature.set(v)}
+                  class="min-h-[64px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
+                />
+              </View>
             </View>
-          </View>
-          <View class="flex-row gap-2">
-            <View class="flex-1"><Input testID="settings-smtp-from-name" value={smtpFromName()} placeholder="Tên người gửi" onValue={(v) => smtpFromName.set(v)} /></View>
-            <View class="flex-1"><Input testID="settings-smtp-from-email" value={smtpFromEmail()} placeholder="Email người gửi" onValue={(v) => smtpFromEmail.set(v)} /></View>
-          </View>
-          <View class="flex-row gap-2">
-            <Each of={SECURITY} key={(s) => s}>
-              {(s) => (
-                <Chip testID={`settings-smtp-sec-${s()}`} label={s() === "NONE" ? "Không mã hoá" : s()} selected={smtpSec() === s()} onPress={() => smtpSec.set(s())} />
-              )}
-            </Each>
-          </View>
+          </Scroll>
+
+          {/* Pinned Validation Error & Structured SMTP/IMAP Test Result (always visible above footer without scrolling) */}
           <If when={smtpFormError() !== null}>
-            <Text testID="settings-smtp-error" class="text-[13px] text-danger">{smtpFormError() ?? ""}</Text>
+            <Text testID="settings-smtp-error" class="shrink-0 text-[13px] text-danger">
+              {smtpFormError() ?? ""}
+            </Text>
           </If>
-          <If when={smtpTestResult() !== null}>
-            <Text testID="settings-smtp-test-result" class="text-[13px] text-ink-secondary">{smtpTestResult() ?? ""}</Text>
+
+          <If when={emailTestResult() !== null}>
+            <View
+              testID="settings-smtp-test-result"
+              class={`shrink-0 gap-1 rounded-[10px] border px-3 py-2 ${
+                emailTestResult()?.ok
+                  ? "border-success/35 bg-success/10"
+                  : "border-danger/35 bg-danger/10"
+              }`}
+            >
+              <View testID="settings-email-test-smtp" class="flex-row items-center gap-1.5">
+                <Icon
+                  name={emailTestResult()?.smtp.ok ? "circle-check" : "circle-alert"}
+                  size={14}
+                  class={emailTestResult()?.smtp.ok ? "shrink-0 tint-success" : "shrink-0 tint-danger"}
+                />
+                <Text
+                  class={`min-w-0 flex-1 truncate text-xs font-medium ${
+                    emailTestResult()?.smtp.ok ? "text-success" : "text-danger"
+                  }`}
+                >
+                  {`SMTP: ${emailTestResult()?.smtp.message ?? ""}${
+                    emailTestResult()?.smtp.replyCode ? ` (mã ${emailTestResult()?.smtp.replyCode})` : ""
+                  }`}
+                </Text>
+              </View>
+              <View testID="settings-email-test-imap" class="flex-row items-center gap-1.5">
+                <Icon
+                  name={
+                    emailTestResult()?.imap.skipped
+                      ? "info"
+                      : emailTestResult()?.imap.ok
+                        ? "circle-check"
+                        : "circle-alert"
+                  }
+                  size={14}
+                  class={
+                    emailTestResult()?.imap.skipped
+                      ? "shrink-0 tint-warning"
+                      : emailTestResult()?.imap.ok
+                        ? "shrink-0 tint-success"
+                        : "shrink-0 tint-danger"
+                  }
+                />
+                <Text
+                  class={`min-w-0 flex-1 truncate text-xs font-medium ${
+                    emailTestResult()?.imap.skipped
+                      ? "text-warning"
+                      : emailTestResult()?.imap.ok
+                        ? "text-success"
+                        : "text-danger"
+                  }`}
+                >
+                  {`IMAP: ${emailTestResult()?.imap.message ?? ""}${
+                    typeof emailTestResult()?.imap.mailboxCount === "number" && !emailTestResult()?.imap.skipped
+                      ? ` (${emailTestResult()?.imap.mailboxCount} hộp thư)`
+                      : ""
+                  }`}
+                </Text>
+              </View>
+            </View>
           </If>
-          <View class="flex-row items-center justify-between gap-2">
-            <Button testID="settings-smtp-test" size="sm" label="Kiểm tra kết nối" disabled={smtpTesting()} onPress={() => { void testSmtp(); }} />
+
+          {/* Footer actions */}
+          <View class="shrink-0 flex-row items-center justify-between gap-2 border-t border-edge pt-3">
+            <Button
+              testID="settings-smtp-test"
+              size="sm"
+              label={smtpTesting() ? "Đang kiểm tra…" : "Kiểm tra SMTP & IMAP"}
+              disabled={smtpTesting() || smtpSaving()}
+              onPress={() => { void testSmtp(); }}
+            />
             <View class="flex-row gap-2">
-              <Button label="Huỷ" onPress={() => smtpFormOpen.set(false)} />
-              <Button testID="settings-smtp-save" variant="primary" label="Lưu" disabled={smtpSaving()} onPress={() => { void submitSmtp(); }} />
+              <Button testID="settings-smtp-cancel" label="Huỷ" onPress={closeSmtpForm} />
+              <Button
+                testID="settings-smtp-save"
+                variant="primary"
+                label={smtpSaving() ? "Đang lưu…" : "Lưu"}
+                disabled={smtpSaving()}
+                onPress={() => { void submitSmtp(); }}
+              />
             </View>
           </View>
         </View>
       </Modal>
 
-      <Modal open={removingSmtp() !== null} title="Gỡ tài khoản email?" onClose={() => removingSmtp.set(null)}>
+      <Modal open={removingEmail() !== null} title="Gỡ tài khoản email?" onClose={() => removingEmail.set(null)}>
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">
-            {`“${removingSmtp()?.name ?? ""}” sẽ bị gỡ khỏi danh sách gửi. 100% lịch sử hội thoại & khách hàng được giữ nguyên.`}
+            {`“${removingEmail()?.name ?? ""}” (${removingEmail()?.fromEmail ?? ""}) sẽ bị gỡ khỏi danh sách gửi/nhận. 100% lịch sử hội thoại & khách hàng được giữ nguyên.`}
           </Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" autoFocus onPress={() => removingSmtp.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removingEmail.set(null)} />
             <Button testID="settings-smtp-confirm-del" variant="destructive" label="Gỡ" onPress={() => { void confirmRemoveSmtp(); }} />
           </View>
         </View>

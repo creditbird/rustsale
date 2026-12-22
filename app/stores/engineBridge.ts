@@ -176,6 +176,8 @@ export interface EngineBridgeOptions {
   mediaCall?: RulSidecarCall;
   /** Override the `rsale-daemon` direct RPC caller (`accounts.*`, RS #570). */
   daemonCall?: EngineCall;
+  /** Override the `rsale-daemon` Email RPC caller (`email.*`, RS #571). */
+  emailCall?: EngineCall;
   /** Async fallback lookup for outbox channel resolution on cache miss. */
   resolveOutboxChannel?: OutboxChannelResolver;
   /**
@@ -297,7 +299,16 @@ export const ACCOUNTS_BRIDGE_KEYS: readonly string[] = [
   "Accounts.health",
 ];
 
-/** All engine + zalo-worker + telegram-worker + daemon accounts bridged `Module.command` keys (#322 + #370 + #499 + #570). */
+/** RS #571 (Wave 3): 2-way multi-account Email RPCs on `rsale-daemon` (`email.*`). */
+export const EMAIL_BRIDGE_KEYS: readonly string[] = [
+  "Email.list",
+  "Email.save",
+  "Email.delete",
+  "Email.testConnection",
+  "Email.syncNow",
+];
+
+/** All engine + zalo-worker + telegram-worker + daemon accounts + email bridged `Module.command` keys (#322 + #370 + #499 + #570 + #571). */
 export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_OUTBOX_KEYS,
   ...ZALO_WORKER_KEYS,
@@ -308,6 +319,7 @@ export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_IMPORT_KEYS,
   ...ENGINE_UTIL_KEYS,
   ...ACCOUNTS_BRIDGE_KEYS,
+  ...EMAIL_BRIDGE_KEYS,
 ];
 
 /** Map from `Module.command` to the exact NDJSON op name on `rsale-wa-worker` / `rsale-zalo-worker`. */
@@ -383,6 +395,12 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "Accounts.pause": "accounts.pause",
   "Accounts.resume": "accounts.resume",
   "Accounts.health": "accounts.health",
+  // RS #571: 2-way multi-account Email RPCs on rsale-daemon
+  "Email.list": "email.list",
+  "Email.save": "email.save",
+  "Email.delete": "email.delete",
+  "Email.testConnection": "email.testConnection",
+  "Email.syncNow": "email.syncNow",
 };
 
 /** Exact NDJSON op names handled by `rsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
@@ -889,11 +907,18 @@ function defaultSidecarCaller(kind: "util" | "scraper" | "media", live: RulSidec
 }
 
 const liveDaemonAccountsCaller: EngineCall = (op, args, o) => callDesktopDaemon("daemon", op, args, o);
+const liveDaemonEmailCaller: EngineCall = (op, args, o) => callDesktopDaemon("email", op, args, o);
 
 function defaultDaemonAccountsCaller(): EngineCall {
   if (hasDesktopDaemonCallerOverride() || hasDesktopDaemonFactoryOverride()) return liveDaemonAccountsCaller;
   if (hasEngineCallerOverride()) return callEngine;
   return liveDaemonAccountsCaller;
+}
+
+function defaultDaemonEmailCaller(): EngineCall {
+  if (hasDesktopDaemonCallerOverride() || hasDesktopDaemonFactoryOverride()) return liveDaemonEmailCaller;
+  if (hasEngineCallerOverride()) return callEngine;
+  return liveDaemonEmailCaller;
 }
 
 export function engineHandlers(
@@ -932,8 +957,16 @@ export function engineHandlers(
     if (call !== callEngine) return call;
     return defaultDaemonAccountsCaller();
   };
+  const resolveDaemonEmail = (): EngineCall => {
+    if (options.emailCall !== undefined) return options.emailCall;
+    if (options.daemonCall !== undefined) return options.daemonCall;
+    if (call !== callEngine) return call;
+    return defaultDaemonEmailCaller();
+  };
   const invokeDaemonAccounts = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveDaemonAccounts(), op, args, opts);
+  const invokeDaemonEmail = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveDaemonEmail(), op, args, opts);
   const invokeZalo = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveZalo(), op, args, opts);
   const invokeTelegram = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
@@ -1224,6 +1257,20 @@ export function engineHandlers(
       const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
       return invokeDaemonAccounts("accounts.health", args);
     },
+
+    // ---- RS #571: 2-way multi-account Email RPCs on `rsale-daemon` (`email.*`) ----
+    "Email.list": ([opts]) => invokeDaemonEmail("email.list", compact(asRecord(opts))),
+    "Email.save": ([opts]) => invokeDaemonEmail("email.save", compact(asRecord(opts))),
+    "Email.delete": ([opts]) => {
+      const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
+      return invokeDaemonEmail("email.delete", args);
+    },
+    "Email.testConnection": ([opts]) =>
+      invokeDaemonEmail("email.testConnection", compact(asRecord(opts)), { timeoutMs: 60_000 }),
+    "Email.syncNow": ([opts]) => {
+      const args = typeof opts === "number" ? { channelAccountId: opts } : compact(asRecord(opts));
+      return invokeDaemonEmail("email.syncNow", args, { timeoutMs: 60_000 });
+    },
   };
 }
 
@@ -1342,4 +1389,13 @@ export const EngineImportLeads = {
 
 export const EngineUtil = {
   hardwareId: () => dispatch("Util.hardwareId", []),
+};
+
+export const EngineEmailAccounts = {
+  list: (opts?: Record<string, unknown>) => dispatch("Email.list", [opts ?? {}]),
+  save: (opts: Record<string, unknown>) => dispatch("Email.save", [opts]),
+  delete: (opts: number | { id: number }) => dispatch("Email.delete", [typeof opts === "number" ? { id: opts } : opts]),
+  testConnection: (opts: Record<string, unknown>) => dispatch("Email.testConnection", [opts]),
+  syncNow: (opts?: number | { channelAccountId?: number }) =>
+    dispatch("Email.syncNow", [typeof opts === "number" ? { channelAccountId: opts } : (opts ?? {})]),
 };

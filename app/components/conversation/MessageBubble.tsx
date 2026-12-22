@@ -26,6 +26,7 @@ import {
   needsLocalThumbnail,
   normalizeReactionEmoji,
   outboundStatusKind,
+  parseEmailMessageMeta,
   QUICK_REACTIONS,
   reactionIconToCode,
   recalledImageAttachments,
@@ -1048,6 +1049,7 @@ export function MessageBubble(props: MessageBubbleProps) {
     return style;
   };
   const statusKind = () => outboundStatusKind(r());
+  const emailMeta = () => (channel() === "email" ? parseEmailMessageMeta(r()) : null);
   const senderName = () => (r().senderDisplayName ?? "").trim();
   const showAvatarColumn = () => !out() && props.isGroup();
   const senderSeed = () => {
@@ -1168,6 +1170,51 @@ export function MessageBubble(props: MessageBubbleProps) {
         style={clusterCorners()}
         class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-menu"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
       >
+        {/* RS #571: Compact email_thread header parsed safely from messages.content_json (0 per-row signals) */}
+        <If when={!recalled() && emailMeta() !== null}>
+          <View
+            testID={`msg-email-header-${r().id}`}
+            class={`mb-1.5 gap-0.5 border-b pb-1.5 ${out() ? "border-bubble-user-ink/15" : "border-edge"}`}
+          >
+            <If when={emailMeta()?.subject !== null}>
+              <View class="flex-row items-center gap-1.5">
+                <Icon
+                  name="mail"
+                  size={12}
+                  class={out() ? "shrink-0 tint-bubble-user-ink/80" : "shrink-0 tint-accent-text"}
+                />
+                <Text
+                  testID={`msg-email-subject-${r().id}`}
+                  class={`min-w-0 flex-1 text-xs font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}
+                >
+                  {emailMeta()?.subject ?? ""}
+                </Text>
+              </View>
+            </If>
+            <If when={emailMeta()?.from !== null || emailMeta()?.to !== null}>
+              <Text
+                testID={`msg-email-meta-${r().id}`}
+                class={`truncate text-[11px] ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
+              >
+                {[
+                  emailMeta()?.from ? `Từ: ${emailMeta()!.from}` : null,
+                  emailMeta()?.to ? `Đến: ${emailMeta()!.to}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+            </If>
+            <If when={emailMeta()?.cc !== null}>
+              <Text
+                testID={`msg-email-cc-${r().id}`}
+                class={`truncate text-[11px] ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
+              >
+                {`CC: ${emailMeta()?.cc ?? ""}`}
+              </Text>
+            </If>
+          </View>
+        </If>
+
         {/* Reply quote: the sender name opens the member profile card (group chats); the frame/snippet jumps to the original message */}
         <If when={!recalled() && replyObj() !== null}>
           <View
