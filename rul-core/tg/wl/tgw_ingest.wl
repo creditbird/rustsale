@@ -18,8 +18,8 @@ data QT_MA str "UPDATE tg_in SET nowiso = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 // Message B: message upsert + attachment upsert.
 data QT_MB str "INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, content_json, raw_payload_json, provider_timestamp, ingested_at, status, sent_at, edited_at, reply_to_message_id, reply_sender_identity_id) SELECT cid, CASE WHEN fl & 1 THEN NULL ELSE sid END, CASE WHEN fl & 1 THEN 'outbound' ELSE 'inbound' END, pmid, COALESCE(NULLIF(ctype, ''), 'text'), COALESCE(txt, ''), '{}', '{}', iso, nowiso, CASE WHEN fl & 1 THEN 'sent' ELSE 'received' END, CASE WHEN fl & 1 THEN iso ELSE NULL END, eiso, rto, rsid FROM tg_in WHERE cid IS NOT NULL AND pmid IS NOT NULL AND pmid <> '' ON CONFLICT(conversation_id, provider_message_id) WHERE provider_message_id IS NOT NULL DO UPDATE SET provider_timestamp = COALESCE(messages.provider_timestamp, excluded.provider_timestamp), text_content = CASE WHEN excluded.edited_at IS NOT NULL OR excluded.text_content <> '' THEN excluded.text_content ELSE messages.text_content END, edited_at = COALESCE(excluded.edited_at, messages.edited_at), reply_to_message_id = COALESCE(messages.reply_to_message_id, excluded.reply_to_message_id), reply_sender_identity_id = COALESCE(messages.reply_sender_identity_id, excluded.reply_sender_identity_id); UPDATE tg_in SET mid = (SELECT m.id FROM messages m WHERE m.conversation_id = tg_in.cid AND m.provider_message_id = tg_in.pmid LIMIT 1) WHERE cid IS NOT NULL; UPDATE message_attachments SET file_name = COALESCE((SELECT fname FROM tg_in), file_name), mime_type = COALESCE((SELECT mime FROM tg_in), mime_type), size_bytes = COALESCE((SELECT NULLIF(fsize, 0) FROM tg_in), size_bytes), local_path = COALESCE((SELECT lpath FROM tg_in), local_path), metadata_json = json_patch(COALESCE(NULLIF(metadata_json, ''), '{}'), COALESCE((SELECT meta FROM tg_in), '{}')) WHERE message_id = (SELECT mid FROM tg_in WHERE atype IS NOT NULL AND atype <> '') AND attachment_type = (SELECT atype FROM tg_in); INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, metadata_json, created_at) SELECT mid, atype, fname, mime, NULLIF(fsize, 0), lpath, COALESCE(meta, '{}'), nowiso FROM tg_in WHERE atype IS NOT NULL AND atype <> '' AND mid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id = tg_in.mid AND a.attachment_type = tg_in.atype);";
 
-// Message C: conversation_deltas row + camelCase payload_json (exact ConversationMessageDeltaEvent shape).
-data QT_DELTA str "UPDATE tg_in SET lead_id = COALESCE(lead_id, (SELECT ci.lead_id FROM channel_identities ci JOIN conversation_participants cp ON cp.identity_id = ci.id WHERE cp.conversation_id = tg_in.cid AND ci.lead_id IS NOT NULL LIMIT 1)); INSERT INTO conversation_deltas (conversation_id, lead_id, channel, message_id, event_type, payload_json, created_at_ms) SELECT cid, lead_id, 'telegram', mid, 'message', '{}', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM tg_in WHERE mid IS NOT NULL AND cid IS NOT NULL ON CONFLICT(message_id, event_type) DO UPDATE SET created_at_ms = excluded.created_at_ms; UPDATE tg_in SET seq = (SELECT d.sequence FROM conversation_deltas d WHERE d.message_id = tg_in.mid AND d.event_type = 'message') WHERE mid IS NOT NULL; UPDATE conversation_deltas SET payload_json = (SELECT json_object('sequence', w.seq, 'conversationId', w.cid, 'leadId', w.lead_id, 'channel', 'telegram', 'message', json_object('id', m.id, 'providerMessageId', m.provider_message_id, 'conversationId', m.conversation_id, 'channelAccountId', c.channel_account_id, 'channel', 'telegram', 'accountDisplayName', ca.display_name, 'senderIdentityId', m.sender_identity_id, 'senderExternalId', ci.external_id, 'senderDisplayName', ci.display_name, 'senderAvatarUrl', NULLIF(TRIM(ci.avatar_url), ''), 'direction', m.direction, 'contentType', m.content_type, 'textContent', m.text_content, 'content', json('{}'), 'occurredAt', COALESCE(m.provider_timestamp, m.ingested_at), 'status', m.status, 'removedAt', m.removed_at, 'errorMessage', m.error_message, 'replyToMessageId', m.reply_to_message_id, 'attachments', json(COALESCE((SELECT json_group_array(json_object('id', a.id, 'mediaType', a.attachment_type, 'mimeType', a.mime_type, 'fileName', a.file_name, 'sizeBytes', a.size_bytes, 'remoteUrl', a.remote_url, 'thumbnailUrl', a.thumbnail_url, 'localPath', NULLIF(TRIM(a.local_path), ''), 'width', json_extract(a.metadata_json, '$.width'), 'height', json_extract(a.metadata_json, '$.height'), 'durationSeconds', json_extract(a.metadata_json, '$.duration'))) FROM message_attachments a WHERE a.message_id = m.id), '[]')), 'replyTarget', NULL, 'reactions', json('[]'), 'batchIndex', m.batch_index, 'sendBatch', NULL, 'mentions', json('[]')), 'emittedAtMs', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) FROM tg_in w JOIN messages m ON m.id = w.mid JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts ca ON ca.id = c.channel_account_id LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id) WHERE sequence = (SELECT seq FROM tg_in WHERE seq IS NOT NULL);";
+// Message C: conversation_deltas row + camelCase payload_json (exact ConversationMessageDeltaEvent shape + top-level channelAccountId).
+data QT_DELTA str "UPDATE tg_in SET lead_id = COALESCE(lead_id, (SELECT ci.lead_id FROM channel_identities ci JOIN conversation_participants cp ON cp.identity_id = ci.id WHERE cp.conversation_id = tg_in.cid AND ci.lead_id IS NOT NULL LIMIT 1)); INSERT INTO conversation_deltas (conversation_id, lead_id, channel, message_id, event_type, payload_json, created_at_ms) SELECT cid, lead_id, 'telegram', mid, 'message', '{}', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) FROM tg_in WHERE mid IS NOT NULL AND cid IS NOT NULL ON CONFLICT(message_id, event_type) DO UPDATE SET created_at_ms = excluded.created_at_ms; UPDATE tg_in SET seq = (SELECT d.sequence FROM conversation_deltas d WHERE d.message_id = tg_in.mid AND d.event_type = 'message') WHERE mid IS NOT NULL; UPDATE conversation_deltas SET payload_json = (SELECT json_object('sequence', w.seq, 'conversationId', w.cid, 'channelAccountId', c.channel_account_id, 'leadId', w.lead_id, 'channel', 'telegram', 'message', json_object('id', m.id, 'providerMessageId', m.provider_message_id, 'conversationId', m.conversation_id, 'channelAccountId', c.channel_account_id, 'channel', 'telegram', 'accountDisplayName', ca.display_name, 'senderIdentityId', m.sender_identity_id, 'senderExternalId', ci.external_id, 'senderDisplayName', ci.display_name, 'senderAvatarUrl', NULLIF(TRIM(ci.avatar_url), ''), 'direction', m.direction, 'contentType', m.content_type, 'textContent', m.text_content, 'content', json('{}'), 'occurredAt', COALESCE(m.provider_timestamp, m.ingested_at), 'status', m.status, 'removedAt', m.removed_at, 'errorMessage', m.error_message, 'replyToMessageId', m.reply_to_message_id, 'attachments', json(COALESCE((SELECT json_group_array(json_object('id', a.id, 'mediaType', a.attachment_type, 'mimeType', a.mime_type, 'fileName', a.file_name, 'sizeBytes', a.size_bytes, 'remoteUrl', a.remote_url, 'thumbnailUrl', a.thumbnail_url, 'localPath', NULLIF(TRIM(a.local_path), ''), 'width', json_extract(a.metadata_json, '$.width'), 'height', json_extract(a.metadata_json, '$.height'), 'durationSeconds', json_extract(a.metadata_json, '$.duration'))) FROM message_attachments a WHERE a.message_id = m.id), '[]')), 'replyTarget', NULL, 'reactions', json('[]'), 'batchIndex', m.batch_index, 'sendBatch', NULL, 'mentions', json('[]')), 'emittedAtMs', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) FROM tg_in w JOIN messages m ON m.id = w.mid JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts ca ON ca.id = c.channel_account_id LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id) WHERE sequence = (SELECT seq FROM tg_in WHERE seq IS NOT NULL);";
 
 // Delete/recall message by provider_message_id (preserve original text_content for CRM audit/history).
 data QT_DEL str "UPDATE tg_in SET nowiso = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'); UPDATE tg_in SET mid = (SELECT m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = tg_in.acct AND (tg_in.chat IS NULL OR tg_in.chat = '' OR c.external_thread_id = tg_in.chat) AND m.provider_message_id = tg_in.pmid LIMIT 1); UPDATE tg_in SET cid = (SELECT conversation_id FROM messages WHERE id = tg_in.mid) WHERE mid IS NOT NULL; UPDATE messages SET status = 'removed', removed_at = COALESCE(removed_at, (SELECT nowiso FROM tg_in)) WHERE id = (SELECT mid FROM tg_in);";
@@ -33,6 +33,7 @@ data QT_NLK str "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND nam
 
 data XT_DELTA str "{\"event\":\"conversation-message-delta\",\"data\":";
 data XT_INV1 str "{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":";
+data XT_INV_ACC str ",\"channelAccountId\":";
 data XT_INV2 str ",\"channel\":\"telegram\",\"reason\":\"";
 data XT_INV3 str "\"}}";
 data XT_R_MSG str "message";
@@ -52,13 +53,23 @@ func exec_script(o, n) {
   return 0;
 }
 
-func tg_emit_inv(cid, rd, rn) {
+func tg_emit_inv_acc(cid, acc, rd, rn) {
   let p = ap_cd(L_EVT, XT_INV1.off, XT_INV1.len);
   p = ap_i(p, cid);
+  if (acc > 0) {
+    p = ap_cd(p, XT_INV_ACC.off, XT_INV_ACC.len);
+    p = ap_i(p, acc);
+  }
   p = ap_cd(p, XT_INV2.off, XT_INV2.len);
   p = ap_cd(p, rd, rn);
   p = ap_cd(p, XT_INV3.off, XT_INV3.len);
   return emit_line(L_EVT, p - L_EVT);
+}
+
+func tg_emit_inv(cid, rd, rn) {
+  let acc = ld64le(SUP_ACC);
+  if (acc <= 0) { acc = ld64le(ST_PIN_ACC); }
+  return tg_emit_inv_acc(cid, acc, rd, rn);
 }
 
 func tg_emit_delta() {
@@ -184,7 +195,7 @@ export func db_ingest_msg(emit_ev) {
   st64le(IN_OUT_MID, mid);
   if (emit_ev != 0 && mid > 0) {
     tg_emit_delta();
-    tg_emit_inv(cid, XT_R_MSG.off, XT_R_MSG.len);
+    tg_emit_inv_acc(cid, ld64le(IN_ACC), XT_R_MSG.off, XT_R_MSG.len);
   }
   return 0;
 }
@@ -198,7 +209,7 @@ export func db_ingest_del() {
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   let ids = L_TMP2 + 3500;
   tg_in_ids(ids);
-  if (ld64le(ids + 8) > 0) { tg_emit_inv(ld64le(ids), XT_R_MSG.off, XT_R_MSG.len); }
+  if (ld64le(ids + 8) > 0) { tg_emit_inv_acc(ld64le(ids), ld64le(IN_ACC), XT_R_MSG.off, XT_R_MSG.len); }
   return 0;
 }
 
@@ -211,9 +222,10 @@ export func db_ingest_read_out() {
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   let ids = L_TMP2 + 3500;
   tg_in_ids(ids);
-  if (ld64le(ids) > 0) { tg_emit_inv(ld64le(ids), XT_R_RCPT.off, XT_R_RCPT.len); }
+  if (ld64le(ids) > 0) { tg_emit_inv_acc(ld64le(ids), ld64le(IN_ACC), XT_R_RCPT.off, XT_R_RCPT.len); }
   return 0;
 }
 
 export func db_emit_hist_inv() { return tg_emit_inv(0, XT_R_HIST.off, XT_R_HIST.len); }
 export func db_emit_acct_inv() { return tg_emit_inv(0, XT_R_ACCT.off, XT_R_ACCT.len); }
+export func db_emit_acct_inv_acc(acc) { return tg_emit_inv_acc(0, acc, XT_R_ACCT.off, XT_R_ACCT.len); }

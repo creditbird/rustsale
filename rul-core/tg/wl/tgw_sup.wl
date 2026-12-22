@@ -59,6 +59,111 @@ data S_M_TGS str "application/x-tgsticker";
 data S_M_PDF str "application/pdf";
 data S_INV_ERR str "session_invalid";
 
+// RS #569: PII-safe diagnostic log (0 message text, 0 phone/token/password; only stage words + acc + numeric codes).
+data TDL_ENV_MAX_RS str "RSALE_TG_LOG_MAX";
+data TDL_ENV_MAX str "RUSTSALE_TG_LOG_MAX";
+data TDL_SUF str "/logs/tg-worker.log";
+data TDL_PFX str "/logs/tg-";
+data TDL_EXT str ".log";
+data TDL_ROT1 str ".1";
+data TDL_T str "t=";
+data TDL_EVK str " ev=";
+data TDL_ACC str " acc=";
+data TDL_RC str " rc=";
+data TDL_E_ONLINE str "online";
+data TDL_E_BACKOFF str "backoff";
+data TDL_E_OBOK str "outbox_ok";
+data TDL_E_OBERR str "outbox_err";
+data TDL_E_AUTH str "auth_fatal";
+
+const TDL_DEF_MAX = 2097152;
+const TDL_MIN_MAX = 4096;
+const TDL_CEIL_MAX = 8388608;
+
+func tdl_open(trunc) {
+  let fl = 0xA0441;
+  if (trunc != 0) { fl = 0xA0641; }
+  let fd = i32s(c_open(@mem(L_DLP, ld64le(DL_PL) + 1), fl, 0x180));
+  if (fd < 0) { st64le(DL_FD, -1); return -1; }
+  let sz = c_lseek(fd, 0, 2);
+  if (sz < 0) { sz = 0; }
+  st64le(DL_SIZE, sz);
+  st64le(DL_FD, fd);
+  return fd;
+}
+func tdl_init() {
+  st64le(DL_INIT, 2);
+  let dd = ld64le(ST_DDLEN);
+  if (dd <= 0 || dd > 900) { return 0; }
+  cpy(L_DLP, L_DATA_DIR, dd);
+  let pin = ld64le(ST_PIN_ACC);
+  let q = L_DLP + dd;
+  if (pin > 0) {
+    q = ap_cd(q, TDL_PFX.off, TDL_PFX.len);
+    q = ap_i(q, pin);
+    q = ap_cd(q, TDL_EXT.off, TDL_EXT.len);
+  } else {
+    q = ap_cd(q, TDL_SUF.off, TDL_SUF.len);
+  }
+  mem[q] = 0;
+  let pl = q - L_DLP;
+  st64le(DL_PL, pl);
+  cpy(L_DLP1, L_DLP, pl);
+  let r = ap_cd(L_DLP1 + pl, TDL_ROT1.off, TDL_ROT1.len);
+  mem[r] = 0;
+  let mx = TDL_DEF_MAX;
+  let en = env_get(TDL_ENV_MAX_RS.off, TDL_ENV_MAX_RS.len, C_TXT, 16);
+  if (en <= 0) { en = env_get(TDL_ENV_MAX.off, TDL_ENV_MAX.len, C_TXT, 16); }
+  if (en > 0) {
+    let v = js_int(C_TXT, en);
+    if (v >= 0) { mx = v; }
+  }
+  if (mx < TDL_MIN_MAX) { mx = TDL_MIN_MAX; }
+  if (mx > TDL_CEIL_MAX) { mx = TDL_CEIL_MAX; }
+  st64le(DL_MAX, mx);
+  if (tdl_open(0) < 0) { return 0; }
+  st64le(DL_INIT, 1);
+  return 1;
+}
+func tdl_log(ev_o, ev_n, rc_val) {
+  if (ld64le(ST_LOGIN_ONLY) != 0) { return 0; }
+  let st = ld64le(DL_INIT);
+  if (st == 0) { tdl_init(); st = ld64le(DL_INIT); }
+  if (st != 1) { return 0; }
+  let p = ap_cd(L_DLG, TDL_T.off, TDL_T.len);
+  p = ap_i(p, sys_clock(0) / 1000000);
+  p = ap_cd(p, TDL_EVK.off, TDL_EVK.len);
+  p = ap_cd(p, ev_o, ev_n);
+  let acc = ld64le(ST_PIN_ACC);
+  if (acc <= 0) { acc = ld64le(SUP_ACC); }
+  if (acc > 0) {
+    p = ap_cd(p, TDL_ACC.off, TDL_ACC.len);
+    p = ap_i(p, acc);
+  }
+  p = ap_cd(p, TDL_RC.off, TDL_RC.len);
+  p = ap_i(p, rc_val);
+  mem[p] = 10;
+  let len = p - L_DLG + 1;
+  if (ld64le(DL_SIZE) + len > ld64le(DL_MAX)) {
+    let fd0 = ld64le(DL_FD);
+    if (fd0 >= 0) { c_close(fd0); }
+    c_rename(@mem(L_DLP, ld64le(DL_PL) + 1), @mem(L_DLP1, ld64le(DL_PL) + 3));
+    tdl_open(1);
+  }
+  let fd = ld64le(DL_FD);
+  if (fd < 0) { fd = tdl_open(0); }
+  if (fd < 0) { return 0; }
+  let w = c_write_f(fd, @mem(L_DLG, len), len);
+  if (w > 0) { st64le(DL_SIZE, ld64le(DL_SIZE) + w); }
+  return 1;
+}
+func sup_jitter_ms() {
+  let a = ld64le(ST_PIN_ACC);
+  if (a <= 0) { a = ld64le(SUP_ACC); }
+  if (a <= 0) { return 200; }
+  return 100 + (((a * 73 + ld64le(ST_PID)) & 0x7FFFFFFF) % 201);
+}
+
 const SUP_BO_MIN    = 1000;
 const SUP_BO_MAX    = 60000;
 const SUP_CHUNK     = 524288;    // 512 KiB download chunk (matches tg_api::ap_file_chunk max)
@@ -408,6 +513,7 @@ func sup_sched_reconnect(now) {
   let next_bo = bo * 2;
   if (next_bo > SUP_BO_MAX) { next_bo = SUP_BO_MAX; }
   st64le(SUP_BO, next_bo);
+  tdl_log(TDL_E_BACKOFF.off, TDL_E_BACKOFF.len, bo);
   return 0;
 }
 
@@ -416,6 +522,7 @@ func sup_check_rpc_fatal(r, now) {
     let acc = ld64le(SUP_ACC);
     let eo = L_WC + 2048;
     let el = ap_cd(eo, S_INV_ERR.off, S_INV_ERR.len) - eo;
+    tdl_log(TDL_E_AUTH.off, TDL_E_AUTH.len, r);
     // Never delete the session file on AUTH_KEY_DUPLICATED / fatal auth error
     sup_stop();
     if (acc > 0) { tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el)); }
@@ -521,7 +628,8 @@ func sup_connect_and_sync(now) {
   st64le(SUP_PH, 1);
   st64le(SUP_BO, SUP_BO_MIN);
   st64le(SUP_PING, ok_now + 30000);
-  st64le(SUP_OBNEXT, ok_now + 100);
+  st64le(SUP_OBNEXT, ok_now + sup_jitter_ms());
+  tdl_log(TDL_E_ONLINE.off, TDL_E_ONLINE.len, 0);
   sup_trim_mem();
   return 0;
 }
@@ -699,6 +807,8 @@ func sup_cd_sp(dst, o, n) { ap_cd(dst, o, n); return sp_mk(dst, n); }
 func sup_ob_step(now) {
   let acc = ld64le(SUP_ACC);
   if (acc <= 0 || now < ld64le(SUP_FLOOD)) { return 0; }
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0 && acc != pin) { return 0; }
   if (tgw_db_bridge::db_ob_peek(acc) != 1) { return 0; }
   if (tgw_db_bridge::db_ob_claim(acc) != 1) { return 0; }
 
@@ -727,11 +837,13 @@ func sup_ob_step(now) {
   if (res >= 0) {
     let p = ap_i(L_WC + 1024, res);
     tgw_db_bridge::db_ob_complete(sp_mk(L_WC + 1024, p - (L_WC + 1024)));
+    tdl_log(TDL_E_OBOK.off, TDL_E_OBOK.len, 0);
     // Drain any update events produced during send
     sup_drain_events(1);
     sup_trim_mem();
     return 1;
   }
+  tdl_log(TDL_E_OBERR.off, TDL_E_OBERR.len, res);
 
   // Handle send errors
   if (res == E_RPC) {
@@ -1164,7 +1276,7 @@ func sup_tick(now) {
     }
   }
   if (now >= ld64le(SUP_OBNEXT)) {
-    st64le(SUP_OBNEXT, now + 200);
+    st64le(SUP_OBNEXT, now + sup_jitter_ms());
     sup_ob_step(now);
   }
   return 1;

@@ -123,7 +123,7 @@ func sup_connect() {
 }
 
 func sup_zero_state() {
-  st64le(SUP_PH, 0); st64le(SUP_ACC, 0); st64le(SUP_USER, 0); st64le(SUP_DEV, 0); st64le(SUP_LID, 0);
+  st64le(SUP_PH, 0); st64le(SUP_ACC, 0); st64le(ST_CUR_ACC, 0); st64le(SUP_USER, 0); st64le(SUP_DEV, 0); st64le(SUP_LID, 0);
   st64le(SUP_UPL, 0); st64le(SUP_FNL, 0);
   return 0;
 }
@@ -303,6 +303,7 @@ func sup_boot(now) {
   cpy(SUP_FN, L_TMP2 + 2064, fl);
   st64le(SUP_FNL, fl);
   st64le(SUP_ACC, acc);
+  st64le(ST_CUR_ACC, acc);
   if (sup_load_keys() < 0) { sup_stop(); return 0; }
   return sup_go_online(now);
 }

@@ -1225,6 +1225,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
         channel: "zalo",
         reason: "profile",
         messageId: null,
+        channelAccountId: 1,
       },
     });
 
@@ -1700,6 +1701,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
         channel: "zalo",
         reason: "profile",
         messageId: null,
+        channelAccountId: 1,
       },
     });
   });
@@ -1751,6 +1753,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
         channel: "zalo",
         reason: "profile",
         messageId: null,
+        channelAccountId: 1,
       },
     });
   });

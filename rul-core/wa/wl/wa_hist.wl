@@ -14,6 +14,7 @@ data HE_DONE str "done\",\"syncType\":";
 data HE_CONV str ",\"conversations\":";
 data HE_MSG str ",\"messages\":";
 data HE_SKIP str ",\"skipped\":";
+data HE_CHACC str ",\"channelAccountId\":";
 data HE_END str "}}";
 data HG_GET str "GET ";
 data HG_CL str "content-length:";
@@ -29,6 +30,9 @@ func hs_ev_err(code) {
   let p = ap_cd(L_RPL, HE_HEAD.off, HE_HEAD.len);
   p = ap_cd(p, HE_ERR.off, HE_ERR.len);
   p = ap_i(p, code);
+  let acc = ld64le(SUP_ACC);
+  if (acc <= 0) { acc = ld64le(ST_PIN_ACC); }
+  if (acc > 0) { p = ap_cd(p, HE_CHACC.off, HE_CHACC.len); p = ap_i(p, acc); }
   p = ap_cd(p, HE_END.off, HE_END.len);
   return wa_db_bridge::emit_line(L_RPL, p - L_RPL);
 }
@@ -43,6 +47,9 @@ func hs_ev_done() {
   p = ap_i(p, ld64le(HS_NMSG));
   p = ap_cd(p, HE_SKIP.off, HE_SKIP.len);
   p = ap_i(p, ld64le(HS_NSKIP));
+  let acc = ld64le(SUP_ACC);
+  if (acc <= 0) { acc = ld64le(ST_PIN_ACC); }
+  if (acc > 0) { p = ap_cd(p, HE_CHACC.off, HE_CHACC.len); p = ap_i(p, acc); }
   p = ap_cd(p, HE_END.off, HE_END.len);
   return wa_db_bridge::emit_line(L_RPL, p - L_RPL);
 }

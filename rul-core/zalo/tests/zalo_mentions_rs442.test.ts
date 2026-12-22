@@ -507,7 +507,7 @@ describe("RS #442 Zalo: conversationNetwork.enrichZaloMember", () => {
       await waitUntil(() => w.profileEvents().length >= 1, 4000);
       expect(w.profileEvents()[0]).toEqual({
         event: "conversation-invalidated",
-        data: { conversationId: 31, leadId: null, channel: "zalo", reason: "profile", messageId: null },
+        data: { conversationId: 31, leadId: null, channel: "zalo", reason: "profile", messageId: null, channelAccountId: 1 },
       });
       const evBefore = w.profileEvents().length;
       const r2 = await w.rpc(OP, { conversationId: 31, externalId: NEW_UID });

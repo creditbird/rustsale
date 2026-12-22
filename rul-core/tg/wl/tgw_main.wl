@@ -31,6 +31,8 @@ ffi c_close "libc.so.6" "close" (i) -> i32;
 ffi c_flock "libc.so.6" "flock" (i, i) -> i32;
 ffi c_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
 ffi c_chmod "libc.so.6" "chmod" (nul, i) -> i32;
+ffi c_fchmod "libc.so.6" "fchmod" (i, i) -> i32;
+ffi c_getpid "libc.so.6" "getpid" () -> i32;
 ffi c_umask "libc.so.6" "umask" (i) -> i32;
 ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
@@ -45,11 +47,20 @@ data F_SD str "--secrets-dir";
 data F_STDIO str "--stdio";
 data F_VER1 str "--version";
 data F_VER2 str "-V";
+data F_ACC str "--account-id";
+data F_LOGIN str "--login-only";
+data F_ATT str "--attempt-id";
 data F_EQ_DD str "--data-dir=";
 data F_EQ_SS str "--secret-store=";
 data F_EQ_SD str "--secrets-dir=";
+data F_EQ_ACC str "--account-id=";
+data F_EQ_ATT str "--attempt-id=";
+data ENV_DD_RS str "RSALE_DATA_DIR";
 data ENV_DD str "RUSTSALE_DATA_DIR";
 data N_LOCK str "/tg-worker.lock";
+data N_LOCKS str "/locks";
+data N_LOCK_PFX str "/locks/tg-";
+data N_LOCK_EXT str ".lock";
 data N_SESS str "/telegram-sessions";
 data N_DB str "/rustsale.db";
 data N_LOGS str "/logs";
@@ -58,10 +69,10 @@ data N_LEGACY str "com.rustsale.crm";
 data N_LEGACY_V4 str "com.rustsale.crm.v4";
 data N_DOTDOT str "..";
 data L_VER str "rsale-tg-worker 0.1.0\n";
-data L_USAGE str "rsale-tg-worker: usage: rsale-tg-worker --data-dir <absolute path> [--secret-store <v>] [--secrets-dir <dir>]\n";
+data L_USAGE str "rsale-tg-worker: usage: rsale-tg-worker --data-dir <absolute path> [--account-id <N> | --login-only] [--attempt-id <id>] [--secret-store <v>] [--secrets-dir <dir>]\n";
 data L_BADDIR str "rsale-tg-worker: data directory is not usable\n";
-data L_BUSY str "rsale-tg-worker: another instance already holds tg-worker.lock\n";
-data L_IO str "rsale-tg-worker: cannot open tg-worker.lock\n";
+data L_BUSY str "rsale-tg-worker: another instance already holds lockfile\n";
+data L_IO str "rsale-tg-worker: cannot open lockfile\n";
 data L_INT str "rsale-tg-worker: internal error\n";
 
 include "tgw_prelude.wl";
@@ -123,6 +134,32 @@ func has_dotdot(o, n) {
   return 0;
 }
 
+// Strict positive decimal integer (> 0, <= 15 digits); returns value or -1.
+func parse_pos_int(o, n) {
+  if (n <= 0 || n > 15) { return -1; }
+  let v = 0; let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    if (c < 48 || c > 57) { return -1; }
+    v = v * 10 + (c - 48);
+    i += 1;
+  }
+  if (v <= 0) { return -1; }
+  return v;
+}
+// Safe attempt id: [A-Za-z0-9._-]{1,64}, no "..".
+func valid_attempt_id(o, n) {
+  if (n <= 0 || n > 64) { return 0; }
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45;
+    if (!ok) { return 0; }
+    if (c == 46 && i + 1 < n && mem[o + i + 1] == 46) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
 // ---------- argv ----------
 func arg_at(i) {
   let n = sys_argv(i, mem, A_BUF, A_MAX + 1);
@@ -132,6 +169,7 @@ func arg_at(i) {
 }
 // On success the data dir is stored at L_DATA_DIR and its length returned. Exits 64 on usage errors.
 func parse_args() {
+  zero(ST_PIN_ACC, 256);
   let argc = sys_argc();
   let dd = -1;
   let i = 0;
@@ -145,32 +183,53 @@ func parse_args() {
       c_exit(0);
     }
     if (n == F_STDIO.len && pfx(A_BUF, n, F_STDIO.off, F_STDIO.len)) { i += 1; continue; }
+    if (n == F_LOGIN.len && pfx(A_BUF, n, F_LOGIN.off, F_LOGIN.len)) { st64le(ST_LOGIN_ONLY, 1); i += 1; continue; }
     let kind = 0; let eq = 0;
     if (n == F_DD.len && pfx(A_BUF, n, F_DD.off, F_DD.len)) { kind = 1; }
     else if (n == F_SS.len && pfx(A_BUF, n, F_SS.off, F_SS.len)) { kind = 2; }
     else if (n == F_SD.len && pfx(A_BUF, n, F_SD.off, F_SD.len)) { kind = 3; }
+    else if (n == F_ACC.len && pfx(A_BUF, n, F_ACC.off, F_ACC.len)) { kind = 4; }
+    else if (n == F_ATT.len && pfx(A_BUF, n, F_ATT.off, F_ATT.len)) { kind = 5; }
     else if (pfx(A_BUF, n, F_EQ_DD.off, F_EQ_DD.len)) { kind = 1; eq = F_EQ_DD.len; }
     else if (pfx(A_BUF, n, F_EQ_SS.off, F_EQ_SS.len)) { kind = 2; eq = F_EQ_SS.len; }
     else if (pfx(A_BUF, n, F_EQ_SD.off, F_EQ_SD.len)) { kind = 3; eq = F_EQ_SD.len; }
+    else if (pfx(A_BUF, n, F_EQ_ACC.off, F_EQ_ACC.len)) { kind = 4; eq = F_EQ_ACC.len; }
+    else if (pfx(A_BUF, n, F_EQ_ATT.off, F_EQ_ATT.len)) { kind = 5; eq = F_EQ_ATT.len; }
     if (kind == 0) { die(64, L_USAGE.off, L_USAGE.len); }
-    let vl = 0;
+    let vl = 0; let vo = A_BUF;
     if (eq > 0) {
       vl = n - eq;
-      if (kind == 1) { cpy(L_DATA_DIR, A_BUF + eq, vl); }
+      vo = A_BUF + eq;
     } else {
       i += 1;
       if (i >= argc) { die(64, L_USAGE.off, L_USAGE.len); }
       vl = arg_at(i);
       if (vl < 0) { die(64, L_USAGE.off, L_USAGE.len); }
-      if (kind == 1) { cpy(L_DATA_DIR, A_BUF, vl); }
+      vo = A_BUF;
     }
-    if (kind == 1) { dd = vl; }
+    if (kind == 1) { cpy(L_DATA_DIR, vo, vl); dd = vl; }
+    else if (kind == 4) {
+      let acc = parse_pos_int(vo, vl);
+      if (acc <= 0) { die(64, L_USAGE.off, L_USAGE.len); }
+      st64le(ST_PIN_ACC, acc);
+    } else if (kind == 5) {
+      if (!valid_attempt_id(vo, vl)) { die(64, L_USAGE.off, L_USAGE.len); }
+      cpy(L_CLI_ATT, vo, vl);
+      mem[L_CLI_ATT + vl] = 0;
+      st64le(ST_CLI_ATTLEN, vl);
+    }
     i += 1;
   }
+  if (ld64le(ST_PIN_ACC) > 0 && ld64le(ST_LOGIN_ONLY) != 0) { die(64, L_USAGE.off, L_USAGE.len); }
   if (dd < 0) {
-    ap_cd(L_ENV, ENV_DD.off, ENV_DD.len);
-    mem[L_ENV + ENV_DD.len] = 0;
-    let ptr = c_getenv(@mem(L_ENV, ENV_DD.len + 1));
+    ap_cd(L_ENV, ENV_DD_RS.off, ENV_DD_RS.len);
+    mem[L_ENV + ENV_DD_RS.len] = 0;
+    let ptr = c_getenv(@mem(L_ENV, ENV_DD_RS.len + 1));
+    if (ptr == 0) {
+      ap_cd(L_ENV, ENV_DD.off, ENV_DD.len);
+      mem[L_ENV + ENV_DD.len] = 0;
+      ptr = c_getenv(@mem(L_ENV, ENV_DD.len + 1));
+    }
     if (ptr != 0) {
       let en = c_strlen(ptr);
       if (en > 0 && en <= A_MAX) { c_memcpy(@mem(L_DATA_DIR, en), ptr, en); dd = en; }
@@ -248,11 +307,29 @@ export func main() {
   if (dfd < 0) { die(78, L_BADDIR.off, L_BADDIR.len); }
   c_close(dfd);
 
-  // exclusive, non-blocking lock on <data>/engine.lock (kept for the process lifetime)
-  let ln = join(L_TMP1, dd, N_LOCK.off, N_LOCK.len);
-  let lfd = i32s(c_open(@mem(L_TMP1, ln + 1), 0x80042, 0x180));   // O_RDWR|O_CREAT|O_CLOEXEC, 0600
-  if (lfd < 0) { die(74, L_IO.off, L_IO.len); }
-  if (i32s(c_flock(lfd, 6)) != 0) { die(75, L_BUSY.off, L_BUSY.len); }
+  st64le(ST_PID, i32s(c_getpid()));
+  st64le(ST_DDLEN, dd);
+  let pin = ld64le(ST_PIN_ACC);
+  let lo = ld64le(ST_LOGIN_ONLY);
+  // RS #569 lock isolation: --login-only acquires NO lock; --account-id N locks <data>/locks/tg-<N>.lock; legacy locks <data>/tg-worker.lock.
+  if (lo == 0) {
+    let ln = 0;
+    if (pin > 0) {
+      ensure_dir(dd, N_LOCKS.off, N_LOCKS.len);
+      cpy(L_TMP1, L_DATA_DIR, dd);
+      let lp = ap_cd(L_TMP1 + dd, N_LOCK_PFX.off, N_LOCK_PFX.len);
+      lp = ap_i(lp, pin);
+      lp = ap_cd(lp, N_LOCK_EXT.off, N_LOCK_EXT.len);
+      mem[lp] = 0;
+      ln = lp - L_TMP1;
+    } else {
+      ln = join(L_TMP1, dd, N_LOCK.off, N_LOCK.len);
+    }
+    let lfd = i32s(c_open(@mem(L_TMP1, ln + 1), 0xA0042, 0x180));   // O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW, 0600
+    if (lfd < 0) { die(74, L_IO.off, L_IO.len); }
+    c_fchmod(lfd, 0x180);
+    if (i32s(c_flock(lfd, 6)) != 0) { die(75, L_BUSY.off, L_BUSY.len); }
+  }
 
   // harden + layout
   c_chmod(@mem(L_DATA_DIR, dd + 1), 0x1C0);
@@ -268,13 +345,14 @@ export func main() {
   let fill = 0; let over = 0; let active = 0;
   while (1) {
     active = tgw_ops::tick(now_ms());
+    if (ld64le(ST_EXIT_NOW) != 0) { break; }
     st32le(L_POLL, 0); mem[L_POLL + 4] = 1; mem[L_POLL + 5] = 0; mem[L_POLL + 6] = 0; mem[L_POLL + 7] = 0;
     let nfds = tgw_ops::poll_fill(L_POLL);
     let tmo = active == 2 ? 10 : (active ? 50 : 200);
     let rc = i32s(c_poll(@mem(L_POLL, 64), nfds, tmo));
     if (rc > 0 && (mem[L_POLL + 6] & 0x19) != 0) {
       let st = pump_stdin(fill, over);
-      if (st < 0) { break; }
+      if (st < 0 || ld64le(ST_EXIT_NOW) != 0) { break; }
       fill = st >> 1; over = st & 1;
     }
   }

@@ -30,8 +30,10 @@ data S_FAILED str "failed";
 data QO_AUTH_CA str "UPDATE channel_accounts SET connection_status = 'invalid', last_error = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND channel = 'whatsapp';";
 data QO_AUTH_WS str "UPDATE whatsapp_sessions SET is_valid = 0, last_error = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel_account_id = ?1;";
 data QO_SUPP str "INSERT OR IGNORE INTO contact_suppression_list (channel, phone_or_email, reason, source, created_at) VALUES ('whatsapp', ?1, 'invalid_number', 'dispatch_error', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));";
-data QO_DUK_MSG str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after application restart; manual retry required.' WHERE id IN (SELECT message_id FROM message_outbox_jobs WHERE status = 'running');";
-data QO_DUK_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after application restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running';";
+data QO_DUK_MSG str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after application restart; manual retry required.' WHERE id IN (SELECT oj.message_id FROM message_outbox_jobs oj JOIN channel_accounts ca ON ca.id = oj.channel_account_id WHERE oj.status = 'running' AND ca.channel = 'whatsapp');";
+data QO_DUK_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after application restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id IN (SELECT id FROM channel_accounts WHERE channel = 'whatsapp');";
+data QO_DUK_MSG_ACC str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after application restart; manual retry required.' WHERE id IN (SELECT message_id FROM message_outbox_jobs WHERE status = 'running' AND channel_account_id = ?1);";
+data QO_DUK_JOB_ACC str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after application restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id = ?1;";
 
 data XO_R_ACCT str "account_status";
 data S_E_AUTH str "provider_auth";
@@ -304,17 +306,25 @@ export func db_ob_auth_invalid(acc, err) {
   }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
-  ing_emit_inv(0, XO_R_ACCT.off, XO_R_ACCT.len);
+  ing_emit_inv_acc(0, acc, XO_R_ACCT.off, XO_R_ACCT.len);
   return 0;
 }
 
 // Boot recovery: jobs left 'running' by a previous process may or may not have reached WhatsApp -> never auto-resend. 0 / <0
+// RS #569: strictly scoped to channel_account_id = N when --account-id N is set (never touches other running workers!).
 export func db_ob_recover() {
   if (db_open() < 0) { return WADB_ERR_SQL; }
   ing_settle();
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
-  let r = exec_cd(QO_DUK_MSG.off, QO_DUK_MSG.len);
-  if (r >= 0) { r = exec_cd(QO_DUK_JOB.off, QO_DUK_JOB.len); }
+  let pin = ld64le(ST_PIN_ACC);
+  let r = 0;
+  if (pin > 0) {
+    r = ob_run_i(QO_DUK_MSG_ACC.off, QO_DUK_MSG_ACC.len, pin);
+    if (r >= 0) { r = ob_run_i(QO_DUK_JOB_ACC.off, QO_DUK_JOB_ACC.len, pin); }
+  } else {
+    r = exec_cd(QO_DUK_MSG.off, QO_DUK_MSG.len);
+    if (r >= 0) { r = exec_cd(QO_DUK_JOB.off, QO_DUK_JOB.len); }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   return 0;
