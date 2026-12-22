@@ -103,6 +103,15 @@ ffi c_realpath "libc.so.6" "realpath" (nul, mut) -> i64;
 ffi c_readlink "libc.so.6" "readlink" (ro, mut, i) -> i64;
 ffi c_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi c_madvise "libc.so.6" "madvise" (mut, i, i) -> i32;
+ffi c_socket "libc.so.6" "socket" (i, i, i) -> i32;
+ffi c_setsockopt "libc.so.6" "setsockopt" (i, i, i, ro, i) -> i32;
+ffi c_bind "libc.so.6" "bind" (i, ro, i) -> i32;
+ffi c_listen "libc.so.6" "listen" (i, i) -> i32;
+ffi c_accept4 "libc.so.6" "accept4" (i, mut, mut, i) -> i32;
+ffi c_getsockname "libc.so.6" "getsockname" (i, mut, mut) -> i32;
+ffi c_send "libc.so.6" "send" (i, ro, i, i) -> i64;
+ffi c_recv "libc.so.6" "recv" (i, mut, i, i) -> i64;
+ffi c_errno_loc "libc.so.6" "__errno_location" () -> i64;
 
 data R_ID0 str "{\"id\":";
 data R_OK_NULL str ",\"ok\":null}";
@@ -141,6 +150,7 @@ data S_OP_ACCTS2 str "telegram.accounts";
 data S_OP_SYNC str "telegram.syncNow";
 data S_OP_DL str "telegram.downloadMedia";
 data S_OP_DL_CN str "conversationNetwork.downloadAttachment";
+data S_OP_STREAM str "telegram.streamMedia";
 data S_OP_STATUS str "telegram.status";
 data K_ACC1 str "channelAccountId";
 data K_ACC2 str "channel_account_id";
@@ -167,7 +177,7 @@ data T_DL_FAIL str "Không tải được tệp đính kèm từ Telegram.";
 data T_DL_NOATT str "Không tìm thấy tệp đính kèm Telegram trong cơ sở dữ liệu.";
 data T_DL_NOLOC str "Thiếu thông tin vị trí tệp Telegram để tải xuống.";
 data T_DL_NOTHUMB str "Tệp này không có ảnh thu nhỏ.";
-data T_DL_BIG str "Tệp vượt quá giới hạn 100 MiB của RSale.";
+data T_DL_BIG str "Tệp vượt quá giới hạn 500 MiB của RSale.";
 data T_DL_TMO str "Hết thời gian chờ khi tải tệp từ Telegram. Vui lòng thử lại.";
 data T_DL_DC str "Lỗi kết nối tới máy chủ dữ liệu (DC) của Telegram. Vui lòng thử lại.";
 data T_DL_DCAUTH str "Không xác thực được phiên tải tệp trên máy chủ dữ liệu (DC) của Telegram. Vui lòng thử lại.";
@@ -930,10 +940,12 @@ func qr_tick(now) {
   return 0;
 }
 include "tgw_sup.wl";
+include "tgw_stream.wl";
 
 export func tick(now) {
   let ph = ld64le(ST_PHASE);
   if (ph == PH_IDLE) { return sup_tick(now); }
+  stm_tick(now);
   if (now > ld64le(ST_DEADLINE)) { emit_err(T_TTL.off, T_TTL.len, sp_mk(RS_TTL.off, RS_TTL.len), 1); return 0; }
   let act = ld64le(ST_ACT);
   if (act != A_NONE) {
@@ -953,7 +965,9 @@ export func tg_fd() {
   if (ld64le(ST_PHASE) == PH_IDLE && ld64le(SUP_PH) != 1) { return -1; }
   return net_fd();
 }
+export func poll_fill(base_off) { return stm_poll_fill(base_off); }
 export func shutdown() {
+  stm_shutdown();
   if (ld64le(ST_PHASE) != PH_IDLE) { lg_cleanup(0); }
   if (ld64le(SUP_PH) != 0) { sup_stop(); }
   tgw_db_bridge::db_close();
@@ -1458,6 +1472,7 @@ export func handle_line(off, len) {
   if (eq_cd(op_o, op_l, S_OP_ACCTS1.off, S_OP_ACCTS1.len) || eq_cd(op_o, op_l, S_OP_ACCTS2.off, S_OP_ACCTS2.len)) { return op_accounts(id_o, id_l); }
   if (eq_cd(op_o, op_l, S_OP_SYNC.off, S_OP_SYNC.len)) { return op_sync_now(id_o, id_l); }
   if (eq_cd(op_o, op_l, S_OP_DL.off, S_OP_DL.len) || eq_cd(op_o, op_l, S_OP_DL_CN.off, S_OP_DL_CN.len)) { return op_download_media(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
+  if (eq_cd(op_o, op_l, S_OP_STREAM.off, S_OP_STREAM.len)) { return op_stream_media(id_o, id_l, sp_mk(op_o, op_l), sp_mk(ar_o, ar_l)); }
   if (eq_cd(op_o, op_l, S_OP_STATUS.off, S_OP_STATUS.len)) { return op_status(id_o, id_l); }
   return reply_code(id_o, id_l, ERR_UNSUPPORTED, sp_mk(M_UNSUPPORTED.off, M_UNSUPPORTED.len));
 }

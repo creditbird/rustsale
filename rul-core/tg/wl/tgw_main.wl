@@ -20,7 +20,7 @@ import tgw_ops::set_paths(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::handle_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::line_too_long(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::tick(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::tg_fd(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tgw_ops::poll_fill(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import tgw_ops::shutdown(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
@@ -269,13 +269,9 @@ export func main() {
   while (1) {
     active = tgw_ops::tick(now_ms());
     st32le(L_POLL, 0); mem[L_POLL + 4] = 1; mem[L_POLL + 5] = 0; mem[L_POLL + 6] = 0; mem[L_POLL + 7] = 0;
-    let nfds = 1;
-    let tfd = tgw_ops::tg_fd();
-    if (tfd >= 0) {
-      st32le(L_POLL + 8, tfd); mem[L_POLL + 12] = 1; mem[L_POLL + 13] = 0; mem[L_POLL + 14] = 0; mem[L_POLL + 15] = 0;
-      nfds = 2;
-    }
-    let rc = i32s(c_poll(@mem(L_POLL, 16), nfds, active ? 50 : 200));
+    let nfds = tgw_ops::poll_fill(L_POLL);
+    let tmo = active == 2 ? 10 : (active ? 50 : 200);
+    let rc = i32s(c_poll(@mem(L_POLL, 64), nfds, tmo));
     if (rc > 0 && (mem[L_POLL + 6] & 0x19) != 0) {
       let st = pump_stdin(fill, over);
       if (st < 0) { break; }

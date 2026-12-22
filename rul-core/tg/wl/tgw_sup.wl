@@ -59,11 +59,12 @@ data S_M_TGS str "application/x-tgsticker";
 data S_M_PDF str "application/pdf";
 data S_INV_ERR str "session_invalid";
 
-const SUP_BO_MIN   = 1000;
-const SUP_BO_MAX   = 60000;
-const SUP_CHUNK    = 524288;    // 512 KiB download chunk (matches tg_api::ap_file_chunk max, 200 chunks = 100 MiB)
-const SUP_UP_CHUNK = 65536;     // 64 KiB upload chunk (fits L_FBUF = 64 KiB, divides 524288 & 1048576)
-const SUP_MAX_SZ   = 104857600; // 100 MiB
+const SUP_BO_MIN    = 1000;
+const SUP_BO_MAX    = 60000;
+const SUP_CHUNK     = 524288;    // 512 KiB download chunk (matches tg_api::ap_file_chunk max)
+const SUP_UP_CHUNK  = 65536;     // 64 KiB upload chunk (fits L_FBUF = 64 KiB, divides 524288 & 1048576)
+const SUP_UP_MAX_SZ = 104857600; // 100 MiB outbound upload cap (matches J_TG_CAPS)
+const SUP_MAX_SZ    = 524288000; // 500 MiB inbound download cap (streaming directly to disk keeps RSS < 20 MiB)
 const SUP_ERR_CFG   = -2001;
 const SUP_ERR_SESS  = -2002;
 const SUP_ERR_FATAL = -2003;
@@ -387,6 +388,7 @@ func sup_close_conn() {
 }
 
 func sup_stop() {
+  stm_reset_sessions();
   sup_close_conn();
   st64le(SUP_PH, 0);
   st64le(SUP_ACC, 0);
@@ -638,7 +640,7 @@ func sup_send_media_job(did, rto) {
   if ((mode & 0xF000) != 0x8000) { c_close(fd); return -1001; }
   let fsize = ld64le(stbuf + 48);
   if (fsize <= 0) { c_close(fd); return -1003; }
-  if (fsize > SUP_MAX_SZ) { c_close(fd); return -1004; }
+  if (fsize > SUP_UP_MAX_SZ) { c_close(fd); return -1004; }
 
   // Random 64-bit file_id
   rand(L_WC + 512, 8, 0, 0);
@@ -968,6 +970,9 @@ func sup_download_media(att_id, is_thumb) {
     }
   }
 
+  // RS #552: fail fast (< 1 ms, 0 RPCs) when DB size_bytes already exceeds SUP_MAX_SZ (500 MiB) for full downloads.
+  if (is_thumb == 0 && ld64le(OB_ASIZE) > SUP_MAX_SZ) { return -1004; }
+
   let refreshed = 0;
   let loc_buf = L_WC + 2048;
   let loc_sp = is_thumb ? ld64le(OB_ATT_TLOC) : ld64le(OB_ATT_LOC);
@@ -977,6 +982,10 @@ func sup_download_media(att_id, is_thumb) {
     refreshed = 1;
     let rr0 = sup_refresh_att_loc(att_id);
     if (rr0 > 0) {
+      if (is_thumb == 0 && ld64le(OB_ASIZE) > SUP_MAX_SZ) {
+        ap_go_home(0, 0, 0, 0);
+        return -1004;
+      }
       loc_sp = is_thumb ? ld64le(OB_ATT_TLOC) : ld64le(OB_ATT_LOC);
       loc_len = sup_decode_loc(loc_sp, loc_buf);
     }
@@ -1119,10 +1128,12 @@ func sup_download_media(att_id, is_thumb) {
 func sup_tick(now) {
   let ph = ld64le(SUP_PH);
   if (ph == 0) {
+    stm_tick(now);
     if (ld64le(SUP_WANT) == 1) { sup_boot(now); }
     return ld64le(SUP_PH) == 1 ? 1 : 0;
   }
   if (ph == 2) {
+    stm_tick(now);
     if (now >= ld64le(SUP_NEXT)) {
       let r = sup_connect_and_sync(now);
       if (r < 0 && r != SUP_ERR_CFG && r != SUP_ERR_SESS && r != SUP_ERR_FATAL && ld64le(SUP_ACC) > 0 && ld64le(SUP_PH) != 0) {
@@ -1131,7 +1142,9 @@ func sup_tick(now) {
     }
     return 0;
   }
-  // ph == 1: online
+  // ph == 1: online. Serve active HTTP Range streams cooperatively before supervisor poll.
+  let sa = stm_tick(now);
+  if (sa > 0) { return 2; }
   if (ld64le(SUP_RESYNC) == 1) {
     st64le(SUP_RESYNC, 0);
     sup_sync_dialogs(1);

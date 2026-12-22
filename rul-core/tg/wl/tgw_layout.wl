@@ -35,6 +35,12 @@ const L_REC      = 0x00200000;   // 64 KiB tg_api record scratch (ap_ev_pop / de
 const L_FBUF     = 0x00210000;   // 64 KiB media chunk upload/download buffer (65536 B divides 524288)
 const WS         = 0x00220000;   // tg_client workspace (size 0x8F0000 -> 0x00B10000)
 const WS_API     = 0x00B10000;   // tg_api workspace (size 0x540000 -> 0x01050000)
+const L_STRM_ST    = 0x01050000; // 4 KiB: HTTP Range loopback server state
+const L_STRM_ENT   = 0x01051000; // 16 KiB: 16 stream registry entries x 1024 B
+const L_STRM_CONN  = 0x01055000; // 32 KiB: 4 concurrent HTTP client slots x 8192 B
+const L_STRM_CMETA = 0x0105D000; // 4 KiB: 6 LRU chunk cache descriptors x 64 B
+const L_STRM_CDATA = 0x01060000; // 3 MiB: 6 x 512 KiB chunk cache (..0x0135FFFF)
+const STRM_MEM_END = 0x01360000; // total tgm.mem extent once streaming is active
 
 // ---- shared DB / path / supervisor state words ----
 const ST_DBLEN   = 0x00108108;   // length of the path at L_DB_PATH (0 = none)
