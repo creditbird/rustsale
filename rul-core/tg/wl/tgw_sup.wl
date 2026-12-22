@@ -1031,34 +1031,26 @@ func sup_safe_cached_file(po, pl) {
   while (i < pl) { if (mem[po + i] == 0) { return -2; } i += 1; }
   if (sup_path_has_dotdot(po, pl)) { return -2; }
   let nl = pl;
-  let is_rel = 0;
+  let mdl = ld64le(ST_MDLEN);
   if (mem[po] != 47) {
     nl = sup_rebase_spool(po, pl, L_TMP1, 1);
     if (nl <= 0) { return -2; }
-    is_rel = 1;
-  } else {
+  } else if (mdl > 1 && pl > mdl + 1 && ceq(po, L_MEDIA_DIR, mdl) && mem[po + mdl] == 47) {
     cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+  } else {
+    let rl = sup_rebase_spool(po, pl, L_TMP1, 0);
+    if (rl < 0) { return -2; }
+    if (rl > 0) {
+      nl = rl;
+    } else {
+      cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+    }
   }
   if (sup_is_symlink(L_TMP1, nl) == 1) { return -2; }
   let fd = i32s(c_open(@mem(L_TMP1, nl + 1), 0xA0800, 0));   // O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK
   if (fd < 0) {
     if (tgw_db_bridge::fs_exists(L_TMP1, nl) == 1) { return -2; }
-    if (is_rel == 0) {
-      let nl2 = sup_rebase_spool(po, pl, L_TMP1, 0);
-      if (nl2 > 0) {
-        nl = nl2;
-        if (sup_is_symlink(L_TMP1, nl) == 1) { return -2; }
-        fd = i32s(c_open(@mem(L_TMP1, nl + 1), 0xA0800, 0));
-        if (fd < 0) {
-          if (tgw_db_bridge::fs_exists(L_TMP1, nl) == 1) { return -2; }
-          return -1;
-        }
-      } else {
-        return -1;
-      }
-    } else {
-      return -1;
-    }
+    return -1;
   }
   zaux(0, 160);
   let rc = i32s(c_fstat(fd, @aux(0, 160)));

@@ -487,16 +487,22 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
 
     try {
       const db = initStorageSchema(join(dataDir, "rustsale.db"));
-      // 6 files x 8192 B = 49152 B; set cap = 34000 B -> must evict 2 files (16384 B) to drop to 32768 B <= 34000 B
-      db.query("INSERT INTO app_metadata (key, value) VALUES ('storage.media_cache_limit_bytes', '34000')").run();
+      // 11 files x 8192 B = 90112 B; cap = "  66000 \n" (tests N3 whitespace trim!) -> must evict 3 evictable files
+      // (24576 B) to drop to 65536 B <= 66000 B while preserving all 7 non-evictable files + 1 newest file.
+      db.query("INSERT INTO app_metadata (key, value) VALUES ('storage.media_cache_limit_bytes', '  66000 \n')").run();
 
       const files: Array<{ name: string; age: number }> = [
-        { name: "f-staged.bin", age: 6 * 3600 },       // OLDEST, staged -> NON-EVICTABLE
-        { name: "f-localonly.bin", age: 5.5 * 3600 },  // local-only -> NON-EVICTABLE
-        { name: "f-shared-dedup.bin", age: 5.2 * 3600 }, // shared by 1 remote + 1 local-only -> NON-EVICTABLE!
-        { name: "f-evict-1-http.bin", age: 5 * 3600 }, // re-downloadable HTTP -> EVICT #1
-        { name: "f-evict-2-tg.bin", age: 4 * 3600 },   // re-downloadable TG locator -> EVICT #2
-        { name: "f-keep-newest.bin", age: 1 * 3600 },  // re-downloadable but newest -> KEPT (under cap after 2 evictions)
+        { name: "f-staged.bin", age: 7.0 * 3600 },            // OLDEST, staged -> NON-EVICTABLE
+        { name: "f-localonly.bin", age: 6.8 * 3600 },         // local-only -> NON-EVICTABLE
+        { name: "f-shared-dedup.bin", age: 6.6 * 3600 },      // shared by 1 remote + 1 local-only -> NON-EVICTABLE!
+        { name: "wa-only-direct-path.bin", age: 6.4 * 3600 }, // B1: WA direct_path without media_key -> NON-EVICTABLE!
+        { name: "wa-only-media-key.bin", age: 6.2 * 3600 },   // B1: WA media_key without direct_path -> NON-EVICTABLE!
+        { name: "wa-mmg-url-no-key.bin", age: 6.0 * 3600 },   // B1: *.whatsapp.net remote_url without keys -> NON-EVICTABLE!
+        { name: "non-http-remote.bin", age: 5.8 * 3600 },     // B1: non-http(s) remote_url (file://) -> NON-EVICTABLE!
+        { name: "f-evict-1-http.bin", age: 5.0 * 3600 },      // re-downloadable HTTP -> EVICT #1
+        { name: "f-evict-2-tg.bin", age: 4.5 * 3600 },        // re-downloadable TG locator -> EVICT #2
+        { name: "f-evict-3-wa-full.bin", age: 4.0 * 3600 },   // re-downloadable WA (both media_key + direct_path) -> EVICT #3
+        { name: "f-keep-newest.bin", age: 1.0 * 3600 },       // re-downloadable but newest -> KEPT (under cap after 3 evictions)
       ];
       for (const f of files) {
         const p = join(spool, f.name);
@@ -526,6 +532,23 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
       db.query(
         "INSERT INTO message_attachments (id, local_path, remote_url, metadata_json) VALUES (206, 'attachments-spool/f-keep-newest.bin', 'https://example.com/newest', '{}')",
       ).run();
+      // B1 regression rows: incomplete WA descriptors, mmg.whatsapp.net without keys, non-http(s) remote_url -> NEVER evict
+      db.query(
+        "INSERT INTO message_attachments (id, local_path, remote_url, metadata_json) VALUES (207, 'attachments-spool/wa-only-direct-path.bin', NULL, '{\"direct_path\":\"/v/t62.7118-24/12345\"}')",
+      ).run();
+      db.query(
+        "INSERT INTO message_attachments (id, local_path, remote_url, metadata_json) VALUES (208, 'attachments-spool/wa-only-media-key.bin', NULL, '{\"media_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}')",
+      ).run();
+      db.query(
+        "INSERT INTO message_attachments (id, local_path, remote_url, metadata_json) VALUES (209, 'attachments-spool/wa-mmg-url-no-key.bin', 'https://mmg.whatsapp.net/o1/v/t62.7118-24/99999', '{}')",
+      ).run();
+      db.query(
+        "INSERT INTO message_attachments (id, local_path, remote_url, metadata_json) VALUES (210, 'attachments-spool/non-http-remote.bin', 'file:///tmp/local-only.bin', '{}')",
+      ).run();
+      // Complete WA row (both media_key AND direct_path) -> IS evictable
+      db.query(
+        "INSERT INTO message_attachments (id, local_path, remote_url, metadata_json) VALUES (211, 'attachments-spool/f-evict-3-wa-full.bin', 'https://mmg.whatsapp.net/o1/v/t62.7118-24/ok', '{\"media_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"direct_path\":\"/v/t62.7118-24/ok\"}')",
+      ).run();
       db.close();
 
       await runDaemonStartupGc({ daemonBin, workerBin, dataDir });
@@ -533,22 +556,32 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
       // Evicted files removed on disk
       expect(existsSync(join(spool, "f-evict-1-http.bin"))).toBe(false);
       expect(existsSync(join(spool, "f-evict-2-tg.bin"))).toBe(false);
-      // Protected + newest files preserved on disk
+      expect(existsSync(join(spool, "f-evict-3-wa-full.bin"))).toBe(false);
+      // Protected (staged, local-only, shared, B1 incomplete WA / mmg / non-http) + newest files preserved on disk
       expect(existsSync(join(spool, "f-staged.bin"))).toBe(true);
       expect(existsSync(join(spool, "f-localonly.bin"))).toBe(true);
       expect(existsSync(join(spool, "f-shared-dedup.bin"))).toBe(true);
+      expect(existsSync(join(spool, "wa-only-direct-path.bin"))).toBe(true);
+      expect(existsSync(join(spool, "wa-only-media-key.bin"))).toBe(true);
+      expect(existsSync(join(spool, "wa-mmg-url-no-key.bin"))).toBe(true);
+      expect(existsSync(join(spool, "non-http-remote.bin"))).toBe(true);
       expect(existsSync(join(spool, "f-keep-newest.bin"))).toBe(true);
 
-      // SQLite local_path updated to NULL ONLY for evicted rows (204, 205)
+      // SQLite local_path updated to NULL ONLY for evicted rows (204, 205, 211)
       const dbAfter = new Database(join(dataDir, "rustsale.db"), { readonly: true });
       const lp = (id: number) =>
         (dbAfter.query("SELECT local_path FROM message_attachments WHERE id = ?").get(id) as { local_path: string | null }).local_path;
       expect(lp(204)).toBeNull();
       expect(lp(205)).toBeNull();
+      expect(lp(211)).toBeNull();
       expect(lp(201)).toBe("attachments-spool/f-localonly.bin");
       expect(lp(202)).toBe("attachments-spool/f-shared-dedup.bin");
       expect(lp(203)).toBe("attachments-spool/f-shared-dedup.bin");
       expect(lp(206)).toBe("attachments-spool/f-keep-newest.bin");
+      expect(lp(207)).toBe("attachments-spool/wa-only-direct-path.bin");
+      expect(lp(208)).toBe("attachments-spool/wa-only-media-key.bin");
+      expect(lp(209)).toBe("attachments-spool/wa-mmg-url-no-key.bin");
+      expect(lp(210)).toBe("attachments-spool/non-http-remote.bin");
       dbAfter.close();
 
       // Re-download evicted row 204 smoothly via real rsale-media-worker

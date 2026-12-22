@@ -9427,13 +9427,15 @@ local %po_0 = 0
 local %pl_1 = 1
 local %i_2_0 = 2
 local %nl_3_1 = 3
-local %is_rel_4_2 = 4
-local %fd_5_3 = 5
-local %nl2_6_4 = 6
-local %rc_6_5 = 6
-local %mode_7_6 = 7
-local %sz_8_7 = 8
-local %tl_9_8 = 9
+local %mdl_4_2 = 4
+local %t_5_3 = 5
+local %t_6_4 = 6
+local %rl_7_5 = 7
+local %fd_5_6 = 5
+local %rc_6_7 = 6
+local %mode_7_8 = 7
+local %sz_8_9 = 8
+local %tl_9_10 = 9
 $f205_2 = CmpGt %po_0 0
 $f205_1 = MaskNot $f205_2
 $f205_4 = CmpGt %pl_1 1
@@ -9470,136 +9472,141 @@ If $f205_16
 Return -2
 End
 %nl_3_1 = %pl_1
-%is_rel_4_2 = 0
-$f205_17 = RegionLoad u8x1 0 %po_0
-$f205_18 = Cast $f205_17
-$f205_20 = CmpEq $f205_18 47
-$f205_19 = MaskNot $f205_20
-If $f205_19
-$f205_21 = Call 196(%po_0, %pl_1, 1060864, 1)
-%nl_3_1 = $f205_21
-$f205_23 = CmpGt %nl_3_1 0
-$f205_22 = MaskNot $f205_23
-If $f205_22
+$f205_17 = Call 82(1081632)
+%mdl_4_2 = $f205_17
+$f205_18 = RegionLoad u8x1 0 %po_0
+$f205_19 = Cast $f205_18
+$f205_21 = CmpEq $f205_19 47
+$f205_20 = MaskNot $f205_21
+If $f205_20
+$f205_22 = Call 196(%po_0, %pl_1, 1060864, 1)
+%nl_3_1 = $f205_22
+$f205_24 = CmpGt %nl_3_1 0
+$f205_23 = MaskNot $f205_24
+If $f205_23
 Return -2
 End
-%is_rel_4_2 = 1
 Else
-$f205_24 = Call 89(1060864, %po_0, %pl_1)
-$f205_25 = Add 1060864 %pl_1
-$f205_26 = Cast u8x1 0
-_ = RegionStore u8x1 0 $f205_25 $f205_26
-End
-$f205_27 = Call 204(1060864, %nl_3_1)
-$f205_28 = CmpEq $f205_27 1
+%t_5_3 = 0
+%t_6_4 = 0
+$f205_25 = CmpGt %mdl_4_2 1
+$f205_26 = Add %mdl_4_2 1
+$f205_27 = CmpGt %pl_1 $f205_26
+$f205_28 = MaskAnd $f205_25 $f205_27
 If $f205_28
+$f205_29 = Call 92(%po_0, 1077504, %mdl_4_2)
+$f205_30 = CmpEq $f205_29 0
+$f205_31 = MaskNot $f205_30
+If $f205_31
+%t_6_4 = 1
+End
+End
+$f205_32 = CmpEq %t_6_4 1
+If $f205_32
+$f205_33 = Add %po_0 %mdl_4_2
+$f205_34 = RegionLoad u8x1 0 $f205_33
+$f205_35 = Cast $f205_34
+$f205_36 = CmpEq $f205_35 47
+If $f205_36
+%t_5_3 = 1
+End
+End
+$f205_37 = CmpEq %t_5_3 1
+If $f205_37
+$f205_38 = Call 89(1060864, %po_0, %pl_1)
+$f205_39 = Add 1060864 %pl_1
+$f205_40 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f205_39 $f205_40
+Else
+$f205_41 = Call 196(%po_0, %pl_1, 1060864, 0)
+%rl_7_5 = $f205_41
+$f205_42 = CmpLt %rl_7_5 0
+If $f205_42
 Return -2
 End
-$f205_29 = ConstI64 i64x1 const_i64=1060864
-$f205_30 = Add %nl_3_1 1
-$f205_31 = ConstI64 i64x1 const_i64=657408
-$f205_32 = ConstI64 i64x1 const_i64=0
-RegionLease u8x1 0
-$f205_33 = FfiBuf i64x1 a=0 b=ptr_ro c=$f205_29 d=$f205_30
-$f205_34 = FfiCall i64x1 a=3 b=$f205_33 c=$f205_31 d=$f205_32
-RegionEndLease u8x1 0
-$f205_35 = Shl $f205_34 32
-$f205_36 = ShrS $f205_35 32
-$f205_37 = Call 116($f205_36)
-%fd_5_3 = $f205_37
-$f205_38 = CmpLt %fd_5_3 0
-If $f205_38
-$f205_39 = Call 47(1060864, %nl_3_1)
-$f205_40 = CmpEq $f205_39 1
-If $f205_40
-Return -2
-End
-$f205_41 = CmpEq %is_rel_4_2 0
-If $f205_41
-$f205_42 = Call 196(%po_0, %pl_1, 1060864, 0)
-%nl2_6_4 = $f205_42
-$f205_43 = CmpGt %nl2_6_4 0
+$f205_43 = CmpGt %rl_7_5 0
 If $f205_43
-%nl_3_1 = %nl2_6_4
-$f205_44 = Call 204(1060864, %nl_3_1)
-$f205_45 = CmpEq $f205_44 1
-If $f205_45
+%nl_3_1 = %rl_7_5
+Else
+$f205_44 = Call 89(1060864, %po_0, %pl_1)
+$f205_45 = Add 1060864 %pl_1
+$f205_46 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f205_45 $f205_46
+End
+End
+End
+$f205_47 = Call 204(1060864, %nl_3_1)
+$f205_48 = CmpEq $f205_47 1
+If $f205_48
 Return -2
 End
-$f205_46 = ConstI64 i64x1 const_i64=1060864
-$f205_47 = Add %nl_3_1 1
-$f205_48 = ConstI64 i64x1 const_i64=657408
-$f205_49 = ConstI64 i64x1 const_i64=0
+$f205_49 = ConstI64 i64x1 const_i64=1060864
+$f205_50 = Add %nl_3_1 1
+$f205_51 = ConstI64 i64x1 const_i64=657408
+$f205_52 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 0
-$f205_50 = FfiBuf i64x1 a=0 b=ptr_ro c=$f205_46 d=$f205_47
-$f205_51 = FfiCall i64x1 a=3 b=$f205_50 c=$f205_48 d=$f205_49
+$f205_53 = FfiBuf i64x1 a=0 b=ptr_ro c=$f205_49 d=$f205_50
+$f205_54 = FfiCall i64x1 a=3 b=$f205_53 c=$f205_51 d=$f205_52
 RegionEndLease u8x1 0
-$f205_52 = Shl $f205_51 32
-$f205_53 = ShrS $f205_52 32
-$f205_54 = Call 116($f205_53)
-%fd_5_3 = $f205_54
-$f205_55 = CmpLt %fd_5_3 0
-If $f205_55
-$f205_56 = Call 47(1060864, %nl_3_1)
-$f205_57 = CmpEq $f205_56 1
-If $f205_57
+$f205_55 = Shl $f205_54 32
+$f205_56 = ShrS $f205_55 32
+$f205_57 = Call 116($f205_56)
+%fd_5_6 = $f205_57
+$f205_58 = CmpLt %fd_5_6 0
+If $f205_58
+$f205_59 = Call 47(1060864, %nl_3_1)
+$f205_60 = CmpEq $f205_59 1
+If $f205_60
 Return -2
 End
 Return -1
 End
-Else
-Return -1
+$f205_61 = Call 98(0, 160)
+$f205_62 = Add %fd_5_6 0
+$f205_63 = ConstI64 i64x1 const_i64=0
+$f205_64 = ConstI64 i64x1 const_i64=160
+$f205_65 = FfiBuf i64x1 a=2 b=ptr_mut c=$f205_63 d=$f205_64
+$f205_66 = FfiCall i64x1 a=11 b=$f205_62 c=$f205_65 d=none
+$f205_67 = Shl $f205_66 32
+$f205_68 = ShrS $f205_67 32
+$f205_69 = Call 116($f205_68)
+%rc_6_7 = $f205_69
+%mode_7_8 = 0
+%sz_8_9 = -1
+$f205_70 = CmpEq %rc_6_7 0
+If $f205_70
+$f205_71 = Call 95(1286144, 0, 160)
+$f205_72 = Call 81(1286168)
+%mode_7_8 = $f205_72
+$f205_73 = Call 82(1286192)
+%sz_8_9 = $f205_73
 End
-Else
-Return -1
-End
-End
-$f205_58 = Call 98(0, 160)
-$f205_59 = Add %fd_5_3 0
-$f205_60 = ConstI64 i64x1 const_i64=0
-$f205_61 = ConstI64 i64x1 const_i64=160
-$f205_62 = FfiBuf i64x1 a=2 b=ptr_mut c=$f205_60 d=$f205_61
-$f205_63 = FfiCall i64x1 a=11 b=$f205_59 c=$f205_62 d=none
-$f205_64 = Shl $f205_63 32
-$f205_65 = ShrS $f205_64 32
-$f205_66 = Call 116($f205_65)
-%rc_6_5 = $f205_66
-%mode_7_6 = 0
-%sz_8_7 = -1
-$f205_67 = CmpEq %rc_6_5 0
-If $f205_67
-$f205_68 = Call 95(1286144, 0, 160)
-$f205_69 = Call 81(1286168)
-%mode_7_6 = $f205_69
-$f205_70 = Call 82(1286192)
-%sz_8_7 = $f205_70
-End
-$f205_71 = Call 98(0, 160)
-$f205_72 = Add %fd_5_3 0
-$f205_73 = FfiCall i64x1 a=4 b=$f205_72 c=none d=none
-$f205_74 = Shl $f205_73 32
-$f205_75 = ShrS $f205_74 32
-$f205_77 = CmpEq %rc_6_5 0
-$f205_76 = MaskNot $f205_77
-$f205_78 = BitAnd %mode_7_6 61440
-$f205_80 = CmpEq $f205_78 32768
+$f205_74 = Call 98(0, 160)
+$f205_75 = Add %fd_5_6 0
+$f205_76 = FfiCall i64x1 a=4 b=$f205_75 c=none d=none
+$f205_77 = Shl $f205_76 32
+$f205_78 = ShrS $f205_77 32
+$f205_80 = CmpEq %rc_6_7 0
 $f205_79 = MaskNot $f205_80
-$f205_81 = MaskOr $f205_76 $f205_79
-If $f205_81
+$f205_81 = BitAnd %mode_7_8 61440
+$f205_83 = CmpEq $f205_81 32768
+$f205_82 = MaskNot $f205_83
+$f205_84 = MaskOr $f205_79 $f205_82
+If $f205_84
 Return -2
 End
-$f205_82 = Call 197(1060864, %nl_3_1, 1282048)
-%tl_9_8 = $f205_82
-$f205_83 = CmpLt %tl_9_8 0
-If $f205_83
+$f205_85 = Call 197(1060864, %nl_3_1, 1282048)
+%tl_9_10 = $f205_85
+$f205_86 = CmpLt %tl_9_10 0
+If $f205_86
 Return -2
 End
-$f205_84 = Call 89(1060864, 1282048, %tl_9_8)
-$f205_85 = Add 1060864 %tl_9_8
-$f205_86 = Cast u8x1 0
-_ = RegionStore u8x1 0 $f205_85 $f205_86
-$f205_87 = Call 87(1282040, %tl_9_8)
-Return %sz_8_7
+$f205_87 = Call 89(1060864, 1282048, %tl_9_10)
+$f205_88 = Add 1060864 %tl_9_10
+$f205_89 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f205_88 $f205_89
+$f205_90 = Call 87(1282040, %tl_9_10)
+Return %sz_8_9
 End 0
 
 # func 206: sup_safe_cached_thumb

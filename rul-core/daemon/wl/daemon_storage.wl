@@ -169,8 +169,8 @@ data Q_TBL_EXISTS   str "SELECT 1 FROM sqlite_master WHERE type='table' AND name
 data Q_GMAPS_ACT    str "SELECT id, COALESCE(profile_dir, '') FROM google_maps_scrape_jobs WHERE status IN ('running','paused','blocked','paused_requires_action','paused_limit_reached');";
 data Q_MA_PATHS     str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '';";
 data Q_CSA_PATHS    str "SELECT local_path FROM conversation_staged_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' UNION SELECT thumbnail_path FROM conversation_staged_attachments WHERE thumbnail_path IS NOT NULL AND TRIM(thumbnail_path) != '';";
-data Q_MA_NONEVICT  str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' AND NULLIF(TRIM(COALESCE(remote_url, '')), '') IS NULL AND (NOT json_valid(COALESCE(metadata_json, '')) OR (NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.tg_locator'), '')), '') IS NULL AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.media_key'), '')), '') IS NULL AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.direct_path'), '')), '') IS NULL));";
-data Q_META_LIMIT   str "SELECT value FROM app_metadata WHERE key = 'storage.media_cache_limit_bytes' LIMIT 1;";
+data Q_MA_NONEVICT  str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' AND NOT (((LOWER(TRIM(COALESCE(remote_url, ''))) LIKE 'http://%' OR LOWER(TRIM(COALESCE(remote_url, ''))) LIKE 'https://%') AND LOWER(TRIM(COALESCE(remote_url, ''))) NOT LIKE '%whatsapp.net%') OR (json_valid(COALESCE(metadata_json, '')) AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.tg_locator'), '')), '') IS NOT NULL) OR (json_valid(COALESCE(metadata_json, '')) AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.media_key'), '')), '') IS NOT NULL AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.direct_path'), '')), '') IS NOT NULL));";
+data Q_META_LIMIT   str "SELECT TRIM(value) FROM app_metadata WHERE key = 'storage.media_cache_limit_bytes' LIMIT 1;";
 data Q_BEGIN_IMM    str "BEGIN IMMEDIATE;";
 data Q_COMMIT       str "COMMIT;";
 data Q_ROLLBACK     str "ROLLBACK;";
@@ -582,7 +582,7 @@ func read_dname(de, dst, cap) {
 // Recursively removes directory entry `name` (buf[P_NAME..P_NAME+nlen]) inside parent_fd.
 // Never follows symlinks: symlinks inside an orphan directory are unlinked directly (target untouched).
 func rm_dir_contents(dir_fd, depth) {
-  if (depth > 32) { return -1; }
+  if (depth > 32) { c_close(dir_fd); return -1; }
   let dirp = c_fdopendir(dir_fd);
   if (dirp == 0) {
     c_close(dir_fd);
@@ -845,8 +845,11 @@ func read_media_cache_limit(db) {
   let res = DEFAULT_MEDIA_CAP;
   if (sr == SQLITE_ROW) {
     let n = db_col_to_buf(stmt, 0, P_TMP, 64);
-    if (n > 0) {
-      let parsed = parse_u64_buf(P_TMP, n);
+    let s = 0;
+    while (s < n && buf[P_TMP + s] <= 32) { s += 1; }
+    while (n > s && buf[P_TMP + n - 1] <= 32) { n -= 1; }
+    if (n > s) {
+      let parsed = parse_u64_buf(P_TMP + s, n - s);
       if (parsed == 0 || parsed >= 1024) {
         res = parsed;
       }
@@ -1079,7 +1082,7 @@ func gc_thumbs_lru(dd_fd) {
 
 // Recursively sweeps regular files older than ttl_sec inside dir_fd (O_NOFOLLOW), removing empty child dirs.
 func gc_dir_ttl_rec(dir_fd, ttl_sec, depth) {
-  if (depth > 16) { return 0; }
+  if (depth > 16) { c_close(dir_fd); return 1; }
   let now = b_ld64(ST_NOW);
   let dirp = c_fdopendir(dir_fd);
   if (dirp == 0) { c_close(dir_fd); return 0; }

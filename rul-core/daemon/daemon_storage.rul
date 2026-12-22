@@ -74,8 +74,8 @@ data seg 0 {
   Q_GMAPS_ACT = hex "53454c4543542069642c20434f414c455343452870726f66696c655f6469722c202727292046524f4d20676f6f676c655f6d6170735f7363726170655f6a6f62732057484552452073746174757320494e20282772756e6e696e67272c27706175736564272c27626c6f636b6564272c277061757365645f72657175697265735f616374696f6e272c277061757365645f6c696d69745f7265616368656427293b"
   Q_MA_PATHS = hex "53454c454354206c6f63616c5f706174682046524f4d206d6573736167655f6174746163686d656e7473205748455245206c6f63616c5f70617468204953204e4f54204e554c4c20414e44205452494d286c6f63616c5f706174682920213d2027273b"
   Q_CSA_PATHS = hex "53454c454354206c6f63616c5f706174682046524f4d20636f6e766572736174696f6e5f7374616765645f6174746163686d656e7473205748455245206c6f63616c5f70617468204953204e4f54204e554c4c20414e44205452494d286c6f63616c5f706174682920213d20272720554e494f4e2053454c454354207468756d626e61696c5f706174682046524f4d20636f6e766572736174696f6e5f7374616765645f6174746163686d656e7473205748455245207468756d626e61696c5f70617468204953204e4f54204e554c4c20414e44205452494d287468756d626e61696c5f706174682920213d2027273b"
-  Q_MA_NONEVICT = hex "53454c454354206c6f63616c5f706174682046524f4d206d6573736167655f6174746163686d656e7473205748455245206c6f63616c5f70617468204953204e4f54204e554c4c20414e44205452494d286c6f63616c5f706174682920213d20272720414e44204e554c4c4946285452494d28434f414c455343452872656d6f74655f75726c2c20272729292c20272729204953204e554c4c20414e4420284e4f54206a736f6e5f76616c696428434f414c45534345286d657461646174615f6a736f6e2c2027272929204f5220284e554c4c4946285452494d28434f414c45534345286a736f6e5f65787472616374286d657461646174615f6a736f6e2c2027242e74675f6c6f6361746f7227292c20272729292c20272729204953204e554c4c20414e44204e554c4c4946285452494d28434f414c45534345286a736f6e5f65787472616374286d657461646174615f6a736f6e2c2027242e6d656469615f6b657927292c20272729292c20272729204953204e554c4c20414e44204e554c4c4946285452494d28434f414c45534345286a736f6e5f65787472616374286d657461646174615f6a736f6e2c2027242e6469726563745f7061746827292c20272729292c20272729204953204e554c4c29293b"
-  Q_META_LIMIT = hex "53454c4543542076616c75652046524f4d206170705f6d65746164617461205748455245206b6579203d202773746f726167652e6d656469615f63616368655f6c696d69745f627974657327204c494d495420313b"
+  Q_MA_NONEVICT = hex "53454c454354206c6f63616c5f706174682046524f4d206d6573736167655f6174746163686d656e7473205748455245206c6f63616c5f70617468204953204e4f54204e554c4c20414e44205452494d286c6f63616c5f706174682920213d20272720414e44204e4f54202828284c4f574552285452494d28434f414c455343452872656d6f74655f75726c2c202727292929204c494b452027687474703a2f2f2527204f52204c4f574552285452494d28434f414c455343452872656d6f74655f75726c2c202727292929204c494b45202768747470733a2f2f25272920414e44204c4f574552285452494d28434f414c455343452872656d6f74655f75726c2c202727292929204e4f54204c494b4520272577686174736170702e6e6574252729204f5220286a736f6e5f76616c696428434f414c45534345286d657461646174615f6a736f6e2c202727292920414e44204e554c4c4946285452494d28434f414c45534345286a736f6e5f65787472616374286d657461646174615f6a736f6e2c2027242e74675f6c6f6361746f7227292c20272729292c20272729204953204e4f54204e554c4c29204f5220286a736f6e5f76616c696428434f414c45534345286d657461646174615f6a736f6e2c202727292920414e44204e554c4c4946285452494d28434f414c45534345286a736f6e5f65787472616374286d657461646174615f6a736f6e2c2027242e6d656469615f6b657927292c20272729292c20272729204953204e4f54204e554c4c20414e44204e554c4c4946285452494d28434f414c45534345286a736f6e5f65787472616374286d657461646174615f6a736f6e2c2027242e6469726563745f7061746827292c20272729292c20272729204953204e4f54204e554c4c29293b"
+  Q_META_LIMIT = hex "53454c454354205452494d2876616c7565292046524f4d206170705f6d65746164617461205748455245206b6579203d202773746f726167652e6d656469615f63616368655f6c696d69745f627974657327204c494d495420313b"
   Q_BEGIN_IMM = hex "424547494e20494d4d4544494154453b"
   Q_COMMIT = hex "434f4d4d49543b"
   Q_ROLLBACK = hex "524f4c4c4241434b3b"
@@ -1866,124 +1866,128 @@ local %cfd_6_4 = 6
 local %nlen2_7_5 = 7
 $f32_1 = CmpGt %depth_1 32
 If $f32_1
+$f32_2 = Add %dir_fd_0 0
+$f32_3 = FfiCall i64x1 a=2 b=$f32_2 c=none d=none
+$f32_4 = Shl $f32_3 32
+$f32_5 = ShrS $f32_4 32
 Return -1
 End
-$f32_2 = Add %dir_fd_0 0
-$f32_3 = FfiCall i64x1 a=7 b=$f32_2 c=none d=none
-%dirp_2_0 = $f32_3
-$f32_4 = CmpEq %dirp_2_0 0
-If $f32_4
-$f32_5 = Add %dir_fd_0 0
-$f32_6 = FfiCall i64x1 a=2 b=$f32_5 c=none d=none
-$f32_7 = Shl $f32_6 32
-$f32_8 = ShrS $f32_7 32
+$f32_6 = Add %dir_fd_0 0
+$f32_7 = FfiCall i64x1 a=7 b=$f32_6 c=none d=none
+%dirp_2_0 = $f32_7
+$f32_8 = CmpEq %dirp_2_0 0
+If $f32_8
+$f32_9 = Add %dir_fd_0 0
+$f32_10 = FfiCall i64x1 a=2 b=$f32_9 c=none d=none
+$f32_11 = Shl $f32_10 32
+$f32_12 = ShrS $f32_11 32
 Return -1
 End
 Block
 Loop proof=0
-$f32_9 = CmpEq 1 0
-$f32_10 = MaskNot $f32_9
-$f32_11 = MaskNot $f32_10
-BrIf $f32_11 1
+$f32_13 = CmpEq 1 0
+$f32_14 = MaskNot $f32_13
+$f32_15 = MaskNot $f32_14
+BrIf $f32_15 1
 Block
-$f32_12 = Add %dirp_2_0 0
-$f32_13 = FfiCall i64x1 a=8 b=$f32_12 c=none d=none
-%de_3_1 = $f32_13
-$f32_14 = CmpEq %de_3_1 0
-If $f32_14
+$f32_16 = Add %dirp_2_0 0
+$f32_17 = FfiCall i64x1 a=8 b=$f32_16 c=none d=none
+%de_3_1 = $f32_17
+$f32_18 = CmpEq %de_3_1 0
+If $f32_18
 Br 3
 End
-$f32_15 = Call 31(%de_3_1, 28672, 1024)
-%nlen_4_2 = $f32_15
-$f32_17 = CmpGt %nlen_4_2 0
-$f32_16 = MaskNot $f32_17
-If $f32_16
+$f32_19 = Call 31(%de_3_1, 28672, 1024)
+%nlen_4_2 = $f32_19
+$f32_21 = CmpGt %nlen_4_2 0
+$f32_20 = MaskNot $f32_21
+If $f32_20
 Br 1
 End
-$f32_18 = Call 14(28672, %nlen_4_2)
-$f32_19 = CmpEq $f32_18 1
-If $f32_19
+$f32_22 = Call 14(28672, %nlen_4_2)
+$f32_23 = CmpEq $f32_22 1
+If $f32_23
 Br 1
 End
-$f32_20 = Add %dir_fd_0 0
-$f32_21 = ConstI64 i64x1 const_i64=28672
-$f32_22 = Add %nlen_4_2 1
-$f32_23 = ConstI64 i64x1 const_i64=256
-$f32_24 = ConstI64 i64x1 const_i64=609
-$f32_25 = ConstI64 i64x1 const_i64=0
-$f32_26 = ConstI64 i64x1 const_i64=256
+$f32_24 = Add %dir_fd_0 0
+$f32_25 = ConstI64 i64x1 const_i64=28672
+$f32_26 = Add %nlen_4_2 1
+$f32_27 = ConstI64 i64x1 const_i64=256
+$f32_28 = ConstI64 i64x1 const_i64=609
+$f32_29 = ConstI64 i64x1 const_i64=0
+$f32_30 = ConstI64 i64x1 const_i64=256
 RegionLease u8x1 2
-$f32_27 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_21 d=$f32_22
-$f32_28 = FfiBuf i64x1 a=3 b=ptr_mut c=$f32_25 d=$f32_26
-_ = CallArg i64x1 proof=1 a=$f32_24 b=$f32_28 c=none
-$f32_29 = FfiCall i64x1 a=3 b=$f32_20 c=$f32_27 d=$f32_23
+$f32_31 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_25 d=$f32_26
+$f32_32 = FfiBuf i64x1 a=3 b=ptr_mut c=$f32_29 d=$f32_30
+_ = CallArg i64x1 proof=1 a=$f32_28 b=$f32_32 c=none
+$f32_33 = FfiCall i64x1 a=3 b=$f32_24 c=$f32_31 d=$f32_27
 RegionEndLease u8x1 2
-$f32_30 = Shl $f32_29 32
-$f32_31 = ShrS $f32_30 32
-$f32_33 = CmpEq $f32_31 0
-$f32_32 = MaskNot $f32_33
-If $f32_32
-Br 1
-End
-$f32_34 = Call 4(28)
-$f32_35 = BitAnd $f32_34 61440
-%ftype_5_3 = $f32_35
-$f32_36 = CmpEq %ftype_5_3 16384
+$f32_34 = Shl $f32_33 32
+$f32_35 = ShrS $f32_34 32
+$f32_37 = CmpEq $f32_35 0
+$f32_36 = MaskNot $f32_37
 If $f32_36
-$f32_37 = Add %dir_fd_0 0
-$f32_38 = ConstI64 i64x1 const_i64=28672
-$f32_39 = Add %nlen_4_2 1
-$f32_40 = ConstI64 i64x1 const_i64=720896
-$f32_41 = ConstI64 i64x1 const_i64=0
+Br 1
+End
+$f32_38 = Call 4(28)
+$f32_39 = BitAnd $f32_38 61440
+%ftype_5_3 = $f32_39
+$f32_40 = CmpEq %ftype_5_3 16384
+If $f32_40
+$f32_41 = Add %dir_fd_0 0
+$f32_42 = ConstI64 i64x1 const_i64=28672
+$f32_43 = Add %nlen_4_2 1
+$f32_44 = ConstI64 i64x1 const_i64=720896
+$f32_45 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 2
-$f32_42 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_38 d=$f32_39
-_ = CallArg i64x1 proof=1 a=$f32_41 b=none c=none
-$f32_43 = FfiCall i64x1 a=1 b=$f32_37 c=$f32_42 d=$f32_40
+$f32_46 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_42 d=$f32_43
+_ = CallArg i64x1 proof=1 a=$f32_45 b=none c=none
+$f32_47 = FfiCall i64x1 a=1 b=$f32_41 c=$f32_46 d=$f32_44
 RegionEndLease u8x1 2
-$f32_44 = Shl $f32_43 32
-$f32_45 = ShrS $f32_44 32
-%cfd_6_4 = $f32_45
-$f32_47 = CmpLt %cfd_6_4 0
-$f32_46 = MaskNot $f32_47
-If $f32_46
-$f32_48 = Add %depth_1 1
-$f32_49 = Call 32(%cfd_6_4, $f32_48)
-$f32_50 = Call 31(%de_3_1, 28672, 1024)
-%nlen2_7_5 = $f32_50
-$f32_51 = CmpGt %nlen2_7_5 0
-If $f32_51
-$f32_52 = Add %dir_fd_0 0
-$f32_53 = ConstI64 i64x1 const_i64=28672
-$f32_54 = Add %nlen2_7_5 1
-$f32_55 = ConstI64 i64x1 const_i64=512
+$f32_48 = Shl $f32_47 32
+$f32_49 = ShrS $f32_48 32
+%cfd_6_4 = $f32_49
+$f32_51 = CmpLt %cfd_6_4 0
+$f32_50 = MaskNot $f32_51
+If $f32_50
+$f32_52 = Add %depth_1 1
+$f32_53 = Call 32(%cfd_6_4, $f32_52)
+$f32_54 = Call 31(%de_3_1, 28672, 1024)
+%nlen2_7_5 = $f32_54
+$f32_55 = CmpGt %nlen2_7_5 0
+If $f32_55
+$f32_56 = Add %dir_fd_0 0
+$f32_57 = ConstI64 i64x1 const_i64=28672
+$f32_58 = Add %nlen2_7_5 1
+$f32_59 = ConstI64 i64x1 const_i64=512
 RegionLease u8x1 2
-$f32_56 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_53 d=$f32_54
-$f32_57 = FfiCall i64x1 a=4 b=$f32_52 c=$f32_56 d=$f32_55
+$f32_60 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_57 d=$f32_58
+$f32_61 = FfiCall i64x1 a=4 b=$f32_56 c=$f32_60 d=$f32_59
 RegionEndLease u8x1 2
-$f32_58 = Shl $f32_57 32
-$f32_59 = ShrS $f32_58 32
+$f32_62 = Shl $f32_61 32
+$f32_63 = ShrS $f32_62 32
 End
 End
 Else
-$f32_60 = Add %dir_fd_0 0
-$f32_61 = ConstI64 i64x1 const_i64=28672
-$f32_62 = Add %nlen_4_2 1
-$f32_63 = ConstI64 i64x1 const_i64=0
+$f32_64 = Add %dir_fd_0 0
+$f32_65 = ConstI64 i64x1 const_i64=28672
+$f32_66 = Add %nlen_4_2 1
+$f32_67 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 2
-$f32_64 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_61 d=$f32_62
-$f32_65 = FfiCall i64x1 a=4 b=$f32_60 c=$f32_64 d=$f32_63
+$f32_68 = FfiBuf i64x1 a=2 b=ptr_nul c=$f32_65 d=$f32_66
+$f32_69 = FfiCall i64x1 a=4 b=$f32_64 c=$f32_68 d=$f32_67
 RegionEndLease u8x1 2
-$f32_66 = Shl $f32_65 32
-$f32_67 = ShrS $f32_66 32
+$f32_70 = Shl $f32_69 32
+$f32_71 = ShrS $f32_70 32
 End
 End
 Br 0
 End
 End
-$f32_68 = Add %dirp_2_0 0
-$f32_69 = FfiCall i64x1 a=9 b=$f32_68 c=none d=none
-$f32_70 = Shl $f32_69 32
-$f32_71 = ShrS $f32_70 32
+$f32_72 = Add %dirp_2_0 0
+$f32_73 = FfiCall i64x1 a=9 b=$f32_72 c=none d=none
+$f32_74 = Shl $f32_73 32
+$f32_75 = ShrS $f32_74 32
 Return 0
 End 0
 
@@ -2770,7 +2774,10 @@ local %stmt_2_1 = 2
 local %sr_3_2 = 3
 local %res_4_3 = 4
 local %n_5_4 = 5
-local %parsed_6_5 = 6
+local %s_6_5 = 6
+local %t_7_6 = 7
+local %t_8_7 = 8
+local %parsed_9_8 = 9
 $f40_1 = Call 29(%db_0, T_META.off, T_META.len)
 %te_1_0 = $f40_1
 $f40_3 = CmpEq %te_1_0 1
@@ -2794,23 +2801,73 @@ $f40_10 = CmpEq %sr_3_2 100
 If $f40_10
 $f40_11 = Call 28(%stmt_2_1, 0, 40960, 64)
 %n_5_4 = $f40_11
-$f40_12 = CmpGt %n_5_4 0
+%s_6_5 = 0
+Block
+Loop proof=0
+%t_7_6 = 0
+$f40_12 = CmpLt %s_6_5 %n_5_4
 If $f40_12
-$f40_13 = Call 15(40960, %n_5_4)
-%parsed_6_5 = $f40_13
-$f40_14 = CmpEq %parsed_6_5 0
-$f40_16 = CmpLt %parsed_6_5 1024
-$f40_15 = MaskNot $f40_16
-$f40_17 = MaskOr $f40_14 $f40_15
-If $f40_17
-%res_4_3 = %parsed_6_5
+$f40_13 = Add 40960 %s_6_5
+$f40_14 = RegionLoad u8x1 2 $f40_13
+$f40_15 = Cast $f40_14
+$f40_17 = CmpGt $f40_15 32
+$f40_16 = MaskNot $f40_17
+If $f40_16
+%t_7_6 = 1
+End
+End
+$f40_18 = CmpEq %t_7_6 1
+$f40_19 = MaskNot $f40_18
+BrIf $f40_19 1
+Block
+%s_6_5 = Add %s_6_5 1
+End
+Br 0
+End
+End
+Block
+Loop proof=0
+%t_8_7 = 0
+$f40_20 = CmpGt %n_5_4 %s_6_5
+If $f40_20
+$f40_21 = Add 40960 %n_5_4
+$f40_22 = Sub $f40_21 1
+$f40_23 = RegionLoad u8x1 2 $f40_22
+$f40_24 = Cast $f40_23
+$f40_26 = CmpGt $f40_24 32
+$f40_25 = MaskNot $f40_26
+If $f40_25
+%t_8_7 = 1
+End
+End
+$f40_27 = CmpEq %t_8_7 1
+$f40_28 = MaskNot $f40_27
+BrIf $f40_28 1
+Block
+%n_5_4 = Sub %n_5_4 1
+End
+Br 0
+End
+End
+$f40_29 = CmpGt %n_5_4 %s_6_5
+If $f40_29
+$f40_30 = Add 40960 %s_6_5
+$f40_31 = Sub %n_5_4 %s_6_5
+$f40_32 = Call 15($f40_30, $f40_31)
+%parsed_9_8 = $f40_32
+$f40_33 = CmpEq %parsed_9_8 0
+$f40_35 = CmpLt %parsed_9_8 1024
+$f40_34 = MaskNot $f40_35
+$f40_36 = MaskOr $f40_33 $f40_34
+If $f40_36
+%res_4_3 = %parsed_9_8
 End
 End
 End
-$f40_18 = Add %stmt_2_1 0
-$f40_19 = FfiCall i64x1 a=24 b=$f40_18 c=none d=none
-$f40_20 = Shl $f40_19 32
-$f40_21 = ShrS $f40_20 32
+$f40_37 = Add %stmt_2_1 0
+$f40_38 = FfiCall i64x1 a=24 b=$f40_37 c=none d=none
+$f40_39 = Shl $f40_38 32
+$f40_40 = ShrS $f40_39 32
 Return %res_4_3
 End 0
 
@@ -3684,138 +3741,142 @@ local %child_rem_10_8 = 10
 local %nlen2_11_9 = 11
 $f44_1 = CmpGt %depth_2 16
 If $f44_1
-Return 0
+$f44_2 = Add %dir_fd_0 0
+$f44_3 = FfiCall i64x1 a=2 b=$f44_2 c=none d=none
+$f44_4 = Shl $f44_3 32
+$f44_5 = ShrS $f44_4 32
+Return 1
 End
-$f44_2 = Call 3(176)
-%now_3_0 = $f44_2
-$f44_3 = Add %dir_fd_0 0
-$f44_4 = FfiCall i64x1 a=7 b=$f44_3 c=none d=none
-%dirp_4_1 = $f44_4
-$f44_5 = CmpEq %dirp_4_1 0
-If $f44_5
-$f44_6 = Add %dir_fd_0 0
-$f44_7 = FfiCall i64x1 a=2 b=$f44_6 c=none d=none
-$f44_8 = Shl $f44_7 32
-$f44_9 = ShrS $f44_8 32
+$f44_6 = Call 3(176)
+%now_3_0 = $f44_6
+$f44_7 = Add %dir_fd_0 0
+$f44_8 = FfiCall i64x1 a=7 b=$f44_7 c=none d=none
+%dirp_4_1 = $f44_8
+$f44_9 = CmpEq %dirp_4_1 0
+If $f44_9
+$f44_10 = Add %dir_fd_0 0
+$f44_11 = FfiCall i64x1 a=2 b=$f44_10 c=none d=none
+$f44_12 = Shl $f44_11 32
+$f44_13 = ShrS $f44_12 32
 Return 0
 End
 %remaining_5_2 = 0
 Block
 Loop proof=0
-$f44_10 = CmpEq 1 0
-$f44_11 = MaskNot $f44_10
-$f44_12 = MaskNot $f44_11
-BrIf $f44_12 1
+$f44_14 = CmpEq 1 0
+$f44_15 = MaskNot $f44_14
+$f44_16 = MaskNot $f44_15
+BrIf $f44_16 1
 Block
-$f44_13 = Add %dirp_4_1 0
-$f44_14 = FfiCall i64x1 a=8 b=$f44_13 c=none d=none
-%de_6_3 = $f44_14
-$f44_15 = CmpEq %de_6_3 0
-If $f44_15
+$f44_17 = Add %dirp_4_1 0
+$f44_18 = FfiCall i64x1 a=8 b=$f44_17 c=none d=none
+%de_6_3 = $f44_18
+$f44_19 = CmpEq %de_6_3 0
+If $f44_19
 Br 3
 End
-$f44_16 = Call 31(%de_6_3, 28672, 1024)
-%nlen_7_4 = $f44_16
-$f44_18 = CmpGt %nlen_7_4 0
-$f44_17 = MaskNot $f44_18
-If $f44_17
+$f44_20 = Call 31(%de_6_3, 28672, 1024)
+%nlen_7_4 = $f44_20
+$f44_22 = CmpGt %nlen_7_4 0
+$f44_21 = MaskNot $f44_22
+If $f44_21
 Br 1
 End
-$f44_19 = Call 14(28672, %nlen_7_4)
-$f44_20 = CmpEq $f44_19 1
-If $f44_20
+$f44_23 = Call 14(28672, %nlen_7_4)
+$f44_24 = CmpEq $f44_23 1
+If $f44_24
 Br 1
 End
-$f44_21 = Add %dir_fd_0 0
-$f44_22 = ConstI64 i64x1 const_i64=28672
-$f44_23 = Add %nlen_7_4 1
-$f44_24 = ConstI64 i64x1 const_i64=256
-$f44_25 = ConstI64 i64x1 const_i64=609
-$f44_26 = ConstI64 i64x1 const_i64=0
-$f44_27 = ConstI64 i64x1 const_i64=256
+$f44_25 = Add %dir_fd_0 0
+$f44_26 = ConstI64 i64x1 const_i64=28672
+$f44_27 = Add %nlen_7_4 1
+$f44_28 = ConstI64 i64x1 const_i64=256
+$f44_29 = ConstI64 i64x1 const_i64=609
+$f44_30 = ConstI64 i64x1 const_i64=0
+$f44_31 = ConstI64 i64x1 const_i64=256
 RegionLease u8x1 2
-$f44_28 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_22 d=$f44_23
-$f44_29 = FfiBuf i64x1 a=3 b=ptr_mut c=$f44_26 d=$f44_27
-_ = CallArg i64x1 proof=1 a=$f44_25 b=$f44_29 c=none
-$f44_30 = FfiCall i64x1 a=3 b=$f44_21 c=$f44_28 d=$f44_24
+$f44_32 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_26 d=$f44_27
+$f44_33 = FfiBuf i64x1 a=3 b=ptr_mut c=$f44_30 d=$f44_31
+_ = CallArg i64x1 proof=1 a=$f44_29 b=$f44_33 c=none
+$f44_34 = FfiCall i64x1 a=3 b=$f44_25 c=$f44_32 d=$f44_28
 RegionEndLease u8x1 2
-$f44_31 = Shl $f44_30 32
-$f44_32 = ShrS $f44_31 32
-$f44_34 = CmpEq $f44_32 0
-$f44_33 = MaskNot $f44_34
-If $f44_33
-%remaining_5_2 = Add %remaining_5_2 1
-Br 1
-End
-$f44_35 = Call 4(28)
-$f44_36 = BitAnd $f44_35 61440
-%ftype_8_5 = $f44_36
-$f44_37 = CmpEq %ftype_8_5 32768
+$f44_35 = Shl $f44_34 32
+$f44_36 = ShrS $f44_35 32
+$f44_38 = CmpEq $f44_36 0
+$f44_37 = MaskNot $f44_38
 If $f44_37
-$f44_38 = Call 6(112)
-%mtime_s_9_6 = $f44_38
-$f44_39 = Sub %now_3_0 %mtime_s_9_6
-$f44_40 = CmpGt $f44_39 %ttl_sec_1
-If $f44_40
-$f44_41 = Add %dir_fd_0 0
-$f44_42 = ConstI64 i64x1 const_i64=28672
-$f44_43 = Add %nlen_7_4 1
-$f44_44 = ConstI64 i64x1 const_i64=0
+%remaining_5_2 = Add %remaining_5_2 1
+Br 1
+End
+$f44_39 = Call 4(28)
+$f44_40 = BitAnd $f44_39 61440
+%ftype_8_5 = $f44_40
+$f44_41 = CmpEq %ftype_8_5 32768
+If $f44_41
+$f44_42 = Call 6(112)
+%mtime_s_9_6 = $f44_42
+$f44_43 = Sub %now_3_0 %mtime_s_9_6
+$f44_44 = CmpGt $f44_43 %ttl_sec_1
+If $f44_44
+$f44_45 = Add %dir_fd_0 0
+$f44_46 = ConstI64 i64x1 const_i64=28672
+$f44_47 = Add %nlen_7_4 1
+$f44_48 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 2
-$f44_45 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_42 d=$f44_43
-$f44_46 = FfiCall i64x1 a=4 b=$f44_41 c=$f44_45 d=$f44_44
+$f44_49 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_46 d=$f44_47
+$f44_50 = FfiCall i64x1 a=4 b=$f44_45 c=$f44_49 d=$f44_48
 RegionEndLease u8x1 2
-$f44_47 = Shl $f44_46 32
-$f44_48 = ShrS $f44_47 32
-$f44_50 = CmpEq $f44_48 0
-$f44_49 = MaskNot $f44_50
-If $f44_49
+$f44_51 = Shl $f44_50 32
+$f44_52 = ShrS $f44_51 32
+$f44_54 = CmpEq $f44_52 0
+$f44_53 = MaskNot $f44_54
+If $f44_53
 %remaining_5_2 = Add %remaining_5_2 1
 End
 Else
 %remaining_5_2 = Add %remaining_5_2 1
 End
 Else
-$f44_51 = CmpEq %ftype_8_5 16384
-If $f44_51
-$f44_52 = Add %dir_fd_0 0
-$f44_53 = ConstI64 i64x1 const_i64=28672
-$f44_54 = Add %nlen_7_4 1
-$f44_55 = ConstI64 i64x1 const_i64=720896
-$f44_56 = ConstI64 i64x1 const_i64=0
+$f44_55 = CmpEq %ftype_8_5 16384
+If $f44_55
+$f44_56 = Add %dir_fd_0 0
+$f44_57 = ConstI64 i64x1 const_i64=28672
+$f44_58 = Add %nlen_7_4 1
+$f44_59 = ConstI64 i64x1 const_i64=720896
+$f44_60 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 2
-$f44_57 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_53 d=$f44_54
-_ = CallArg i64x1 proof=1 a=$f44_56 b=none c=none
-$f44_58 = FfiCall i64x1 a=1 b=$f44_52 c=$f44_57 d=$f44_55
+$f44_61 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_57 d=$f44_58
+_ = CallArg i64x1 proof=1 a=$f44_60 b=none c=none
+$f44_62 = FfiCall i64x1 a=1 b=$f44_56 c=$f44_61 d=$f44_59
 RegionEndLease u8x1 2
-$f44_59 = Shl $f44_58 32
-$f44_60 = ShrS $f44_59 32
-%cfd_9_7 = $f44_60
-$f44_62 = CmpLt %cfd_9_7 0
-$f44_61 = MaskNot $f44_62
-If $f44_61
-$f44_63 = Add %depth_2 1
-$f44_64 = Call 44(%cfd_9_7, %ttl_sec_1, $f44_63)
-%child_rem_10_8 = $f44_64
-$f44_65 = CmpEq %child_rem_10_8 0
+$f44_63 = Shl $f44_62 32
+$f44_64 = ShrS $f44_63 32
+%cfd_9_7 = $f44_64
+$f44_66 = CmpLt %cfd_9_7 0
+$f44_65 = MaskNot $f44_66
 If $f44_65
-$f44_66 = Call 31(%de_6_3, 28672, 1024)
-%nlen2_11_9 = $f44_66
-$f44_67 = CmpGt %nlen2_11_9 0
-If $f44_67
-$f44_68 = Add %dir_fd_0 0
-$f44_69 = ConstI64 i64x1 const_i64=28672
-$f44_70 = Add %nlen2_11_9 1
-$f44_71 = ConstI64 i64x1 const_i64=512
+$f44_67 = Add %depth_2 1
+$f44_68 = Call 44(%cfd_9_7, %ttl_sec_1, $f44_67)
+%child_rem_10_8 = $f44_68
+$f44_69 = CmpEq %child_rem_10_8 0
+If $f44_69
+$f44_70 = Call 31(%de_6_3, 28672, 1024)
+%nlen2_11_9 = $f44_70
+$f44_71 = CmpGt %nlen2_11_9 0
+If $f44_71
+$f44_72 = Add %dir_fd_0 0
+$f44_73 = ConstI64 i64x1 const_i64=28672
+$f44_74 = Add %nlen2_11_9 1
+$f44_75 = ConstI64 i64x1 const_i64=512
 RegionLease u8x1 2
-$f44_72 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_69 d=$f44_70
-$f44_73 = FfiCall i64x1 a=4 b=$f44_68 c=$f44_72 d=$f44_71
+$f44_76 = FfiBuf i64x1 a=2 b=ptr_nul c=$f44_73 d=$f44_74
+$f44_77 = FfiCall i64x1 a=4 b=$f44_72 c=$f44_76 d=$f44_75
 RegionEndLease u8x1 2
-$f44_74 = Shl $f44_73 32
-$f44_75 = ShrS $f44_74 32
-$f44_77 = CmpEq $f44_75 0
-$f44_76 = MaskNot $f44_77
-If $f44_76
+$f44_78 = Shl $f44_77 32
+$f44_79 = ShrS $f44_78 32
+$f44_81 = CmpEq $f44_79 0
+$f44_80 = MaskNot $f44_81
+If $f44_80
 %remaining_5_2 = Add %remaining_5_2 1
 End
 End
@@ -3833,10 +3894,10 @@ End
 Br 0
 End
 End
-$f44_78 = Add %dirp_4_1 0
-$f44_79 = FfiCall i64x1 a=9 b=$f44_78 c=none d=none
-$f44_80 = Shl $f44_79 32
-$f44_81 = ShrS $f44_80 32
+$f44_82 = Add %dirp_4_1 0
+$f44_83 = FfiCall i64x1 a=9 b=$f44_82 c=none d=none
+$f44_84 = Shl $f44_83 32
+$f44_85 = ShrS $f44_84 32
 Return %remaining_5_2
 End 0
 
