@@ -316,6 +316,7 @@ describe("RS #542 rsale-media-worker: HTTP redirects, per-hop SSRF, 100 MiB stre
     port = (server.address() as { port: number }).port;
 
     db = new Database(join(dataDir, "rustsale.db"));
+    db.exec("PRAGMA busy_timeout = 5000;");
     db.exec(`
       CREATE TABLE message_attachments (
         id INTEGER PRIMARY KEY,

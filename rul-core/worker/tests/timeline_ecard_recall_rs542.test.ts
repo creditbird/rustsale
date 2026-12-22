@@ -98,6 +98,7 @@ describe("RS #542 rsale-rul-worker: timeline recalled content + inboxPage chat.e
     const opened = await worker.call("db.open", { path: "rsale.db" });
     h = Number(opened?.h ?? opened);
     const db = new Database(dbPath);
+    db.exec("PRAGMA busy_timeout = 5000;");
     const now = "2026-12-22T02:00:00.000Z";
 
     const accZalo = Number(
