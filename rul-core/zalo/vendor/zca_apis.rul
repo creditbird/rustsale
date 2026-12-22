@@ -3493,10 +3493,86 @@ End $f111_rc_2
 # func 113: op_find_user
 $fn_113 = Func 71
 local %pl = 0
+local %i = 1
+local %nl = 2
 $f113_pi = Call 51(S_232.off, S_232.len, S_233.off, S_233.len)
 %pl = Call 52($f113_pi, JSON_OUT_VAL)
 $f113_pb = CmpLt %pl 1
 If $f113_pb
+  Return ZCA_ERR_INVALID_ARG
+End
+# RS #555: sanitize phone (+, spaces, tabs, -, (, ), .) in-place in JSON_OUT_VAL
+%i = 0
+%nl = 0
+Block
+  Loop
+    $f113_lt = CmpLt %i %pl
+    $f113_dn = MaskNot $f113_lt
+    BrIf $f113_dn 1
+    $f113_sp = Add JSON_OUT_VAL %i
+    $f113_cb = RegionLoad u8x1 3 $f113_sp
+    $f113_ci = Cast $f113_cb
+    $f113_s1 = CmpEq $f113_ci 43
+    $f113_s2 = CmpEq $f113_ci 32
+    $f113_s3 = CmpEq $f113_ci 9
+    $f113_s4 = CmpEq $f113_ci 45
+    $f113_s5 = CmpEq $f113_ci 40
+    $f113_s6 = CmpEq $f113_ci 41
+    $f113_s7 = CmpEq $f113_ci 46
+    $f113_sa = MaskOr $f113_s1 $f113_s2
+    $f113_sb = MaskOr $f113_s3 $f113_s4
+    $f113_sc = MaskOr $f113_s5 $f113_s6
+    $f113_sab = MaskOr $f113_sa $f113_sb
+    $f113_scd = MaskOr $f113_sc $f113_s7
+    $f113_sk = MaskOr $f113_sab $f113_scd
+    $f113_keep = MaskNot $f113_sk
+    If $f113_keep
+      $f113_dp = Add JSON_OUT_VAL %nl
+      RegionStore u8x1 3 $f113_dp $f113_cb
+      %nl = Add %nl 1
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%pl = %nl
+$f113_pb2 = CmpLt %pl 1
+If $f113_pb2
+  Return ZCA_ERR_INVALID_ARG
+End
+# Strip leading "00" international dialing prefix
+$f113_ge2 = CmpGt %pl 1
+If $f113_ge2
+  $f113_b0 = RegionLoad u8x1 3 JSON_OUT_VAL
+  $f113_i0 = Cast $f113_b0
+  $f113_p1 = Add JSON_OUT_VAL 1
+  $f113_b1 = RegionLoad u8x1 3 $f113_p1
+  $f113_i1 = Cast $f113_b1
+  $f113_z0 = CmpEq $f113_i0 48
+  $f113_z1 = CmpEq $f113_i1 48
+  $f113_zz = MaskAnd $f113_z0 $f113_z1
+  If $f113_zz
+    %nl = Sub %pl 2
+    %i = 0
+    Block
+      Loop
+        $f113_zlt = CmpLt %i %nl
+        $f113_zdn = MaskNot $f113_zlt
+        BrIf $f113_zdn 1
+        $f113_zs0 = Add %i 2
+        $f113_zs = Add JSON_OUT_VAL $f113_zs0
+        $f113_zb = RegionLoad u8x1 3 $f113_zs
+        $f113_zd = Add JSON_OUT_VAL %i
+        RegionStore u8x1 3 $f113_zd $f113_zb
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    %pl = %nl
+  End
+End
+$f113_pb3 = CmpLt %pl 1
+If $f113_pb3
   Return ZCA_ERR_INVALID_ARG
 End
 $f113_c0 = RegionLoad u8x1 3 JSON_OUT_VAL

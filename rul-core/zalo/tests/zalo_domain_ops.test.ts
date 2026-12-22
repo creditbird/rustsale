@@ -417,6 +417,25 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
           if (phone.endsWith("999999999")) {
             return Response.json({ error_code: 216, error_message: "User not found", data: "" });
           }
+          // RS #555: simulate Zalo error codes (216/219 search disabled/not found, 212 invalid, 114 rate limit, HTTP 500, empty data)
+          if (phone === "84978798216") {
+            return Response.json({ error_code: 216, error_message: "User not found or search disabled", data: "" });
+          }
+          if (phone === "84978798219") {
+            return Response.json({ error_code: 219, error_message: "Search by phone blocked", data: "" });
+          }
+          if (phone === "84978798212") {
+            return Response.json({ error_code: 212, error_message: "Invalid phone number", data: "" });
+          }
+          if (phone === "84978798114") {
+            return Response.json({ error_code: 114, error_message: "Rate limited", data: "" });
+          }
+          if (phone === "84978798500") {
+            return new Response("upstream error", { status: 500 });
+          }
+          if (phone === "84978798000") {
+            return encodeZaloResp(null);
+          }
           // Return UTF-16 surrogate pair escape \uD83D\uDE80 (🚀) in display_name to verify GA-M1!
           const uid = phone.endsWith("901234567") ? "uid_901" : `uid_0${phone.replace(/^84/, "")}`;
           const rawJson = `{"uid":"${uid}","display_name":"Khach \\uD83D\\uDE80 ${phone}","avatar":"https://avatar.mock.zalo.local/u.jpg"}`;
@@ -1728,5 +1747,109 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
         messageId: null,
       },
     });
+  });
+
+  test("18. RS #555 Bug B: startDirect phone formats (0xxx, +84xxx, 84xxx, formatted), raw UID, and explicit error_code mapping (216/219 -> -312, 212 -> -311, 114/500 -> -314)", async () => {
+    // 1. All VN phone formats normalize to clean 84xxxxxxxxx for /api/friend/profile/get
+    for (const [rawPhone, expectedParam, expectedUid] of [
+      ["0908887771", "84908887771", "uid_0908887771"],
+      ["+84908887772", "84908887772", "uid_0908887772"],
+      ["84908887773", "84908887773", "uid_0908887773"],
+      ["+84 908-887.774", "84908887774", "uid_0908887774"],
+    ] as const) {
+      calls.length = 0;
+      const { reply } = await worker.rpc("conversationNetwork.startDirect", {
+        phoneOrExternalId: rawPhone,
+        displayName: "RS555 Zalo Lead",
+      });
+      expect(reply.err).toBeUndefined();
+      expect(reply.ok.externalThreadId).toBe(expectedUid);
+      expect(reply.ok.channelAccountId).toBe(1);
+      expect(calls.map((c) => c.path)).toEqual(["/api/friend/profile/get"]);
+      expect(calls[0]!.params.phone).toBe(expectedParam);
+    }
+
+    // 2. Raw 19-digit Zalo UID skips find_user
+    calls.length = 0;
+    const rawUidRes = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "5123456789012345678",
+      displayName: "Raw UID User",
+    });
+    expect(rawUidRes.reply.err).toBeUndefined();
+    expect(rawUidRes.reply.ok.externalThreadId).toBe("5123456789012345678");
+    expect(calls).toHaveLength(0);
+
+    // 3. Zalo error_code 216 & 219 -> -312 not_found: zalo_user_not_found_or_search_disabled
+    const e216 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0978798216",
+    });
+    expect(e216.reply.err?.code).toBe(-312);
+    expect(e216.reply.err?.message).toContain("zalo_user_not_found_or_search_disabled");
+    expect(e216.reply.err?.message).toContain("216");
+
+    const e219 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "+84978798219",
+    });
+    expect(e219.reply.err?.code).toBe(-312);
+    expect(e219.reply.err?.message).toContain("zalo_user_not_found_or_search_disabled");
+    expect(e219.reply.err?.message).toContain("219");
+
+    // 4. Zalo error_code 212 -> -311 invalid_request
+    const e212 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "84978798212",
+    });
+    expect(e212.reply.err?.code).toBe(-311);
+    expect(e212.reply.err?.message).toContain("212");
+
+    // 5. Empty/null data -> -312 (never silently falls through with phone as UID!)
+    const eNull = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0978798000",
+    });
+    expect(eNull.reply.err?.code).toBe(-312);
+    expect(eNull.reply.err?.message).toContain("zalo_user_not_found_or_search_disabled");
+
+    // 6. Zalo error_code 114 (rate limit) & HTTP 500 -> -314 with explicit diagnostic codes
+    const e114 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0978798114",
+    });
+    expect(e114.reply.err?.code).toBe(-314);
+    expect(e114.reply.err?.message).toContain("114");
+
+    const e500 = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0978798500",
+    });
+    expect(e500.reply.err?.code).toBe(-314);
+    expect(e500.reply.err?.message).toContain("500");
+
+    // 7. RS #555 QA B1: non-phone alphanumeric strings ("097879849a", "uid_alice") must NOT infinite-loop
+    //    and control characters (< 32, e.g. \r\n) must be rejected immediately with -311
+    for (const nonPhone of ["097879849a", "uid_alice"]) {
+      calls.length = 0;
+      const res = await worker.rpc("conversationNetwork.startDirect", {
+        channelAccountId: 1,
+        phoneOrExternalId: nonPhone,
+        displayName: "NonPhone QA B1",
+      });
+      expect(res.reply.err).toBeUndefined();
+      expect(res.reply.ok.externalThreadId).toBe(nonPhone);
+      expect(calls).toHaveLength(0);
+    }
+
+    for (const ctrlBad of ["0978798497\r\n", "uid_alice\n", "0909\t123456"]) {
+      calls.length = 0;
+      const res = await worker.rpc("conversationNetwork.startDirect", {
+        channelAccountId: 1,
+        phoneOrExternalId: ctrlBad,
+      });
+      expect(res.reply.err?.code).toBe(-311);
+      expect(calls).toHaveLength(0);
+    }
   });
 });

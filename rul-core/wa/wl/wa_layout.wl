@@ -127,6 +127,7 @@ const OB_ERRB2   = 0x00700900;   // 256 B error text (prefixed)
 const OB_CDNB    = 0x00700A00;   // 128 B CDN base url (env)
 const OB_PW      = 0x00700A80;   // 16 B protobuf writer ctx (outer)
 const OB_PW2     = 0x00700A90;   // 16 B protobuf writer ctx (nested)
+const OB_NTH     = 0x00700B00;   // 128 B in-memory normalized thread jid (RS #555 defense-in-depth)
 const OB_INFO    = 0x00700C00;   // 64 B hkdf info
 const OB_TOK     = 0x00700C40;   // 64 B url token
 const OB_MCAUTH  = 0x00700100;   // 256 B
@@ -180,6 +181,9 @@ const MD_CTH     = 0x00700D80;   // 128 B thread jid the cached device list belo
 const MD_SKB     = 0x00700E00;   // 128 B own SenderKeyDistributionMessage of the current group
 const MD_KEYB    = 0x00700E80;   // 192 B composite sender-key store keys
 const MD_SENT    = 0x00700F40;   // 128 B one byte per device: 1 = got our SKDM in the stanza being built
+const MD_NO_WA   = 0x00700FC0;   // RS #555: 1 = usync reported recipient not on WhatsApp (contact type="out" or error 404)
+const MD_US_ZERO = 0x00700FC8;   // RS #555: 1 = usync result had 0 devices for 1:1 recipient
+const MD_PK_404  = 0x00700FD0;   // RS #555: 1 = prekey fetch returned <error code="404"> for a 1:1 recipient device
 const MD_ESZ     = 64;           // device entry: +0 jid length, +8 flags (1 own, 2 session, 4 bundle), +16 jid (<= 47 B)
 const MD_MAX     = 128;
 const MD_DEV     = 0x00794000;   // 128 x 64 B device entries

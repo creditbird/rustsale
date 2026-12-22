@@ -17,6 +17,8 @@ test("WhatsApp login errors are never shown as the generic English-hiding senten
 
 const SEND = [
   ["group, broadcast and newsletter sending is not supported", "Chưa hỗ trợ gửi tin vào nhóm"],
+  ["not_on_whatsapp: recipient phone number is not registered on WhatsApp", "chưa đăng ký WhatsApp"],
+  ["invalid recipient phone or jid", "không hợp lệ"],
   ["recipient has no usable prekey bundle", "người nhận chưa sẵn sàng"],
   ["connection lost before the server acknowledged the message", "Tin có thể đã đến"],
   ["connection lost", "Mất kết nối tới WhatsApp"],
