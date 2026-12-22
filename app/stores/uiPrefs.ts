@@ -7,11 +7,14 @@ import { signal, Storage } from "nsh";
 
 const KEY_SIDEBAR = "rs.ui.sidebarCollapsed";
 const KEY_PATTERN = "rs.ui.chatPattern";
+export const KEY_SHOW_RECALLED_ORIGINAL = "rs.ui.showRecalledOriginal";
 
 /** The sidebar is the 64px icon rail. */
 export const sidebarCollapsed = signal(false);
 /** The chat area shows the doodle pattern (at most 4% ink) instead of a flat colour. */
 export const chatPattern = signal(true);
+/** RS #543: show preserved original content of recalled messages (italic + strikethrough) for CRM auditing; default on. */
+export const showRecalledOriginal = signal(true);
 /** Sum of unread messages over every conversation (the Hội thoại badge). */
 export const inboxUnreadTotal = signal(0);
 
@@ -37,9 +40,14 @@ async function write(key: string, value: boolean): Promise<void> {
 export async function loadUiPrefs(): Promise<void> {
   if (loaded) return;
   loaded = true;
-  const [side, pattern] = await Promise.all([read(KEY_SIDEBAR), read(KEY_PATTERN)]);
+  const [side, pattern, recalled] = await Promise.all([
+    read(KEY_SIDEBAR),
+    read(KEY_PATTERN),
+    read(KEY_SHOW_RECALLED_ORIGINAL),
+  ]);
   if (side !== null) sidebarCollapsed.set(side === "1");
   if (pattern !== null) chatPattern.set(pattern !== "0");
+  if (recalled !== null) showRecalledOriginal.set(recalled !== "0" && recalled !== "false");
 }
 
 export function setSidebarCollapsed(next: boolean): void {
@@ -50,6 +58,19 @@ export function setSidebarCollapsed(next: boolean): void {
 export function setChatPattern(next: boolean): void {
   chatPattern.set(next);
   void write(KEY_PATTERN, next);
+}
+
+export function setShowRecalledOriginal(next: boolean): void {
+  showRecalledOriginal.set(next);
+  void write(KEY_SHOW_RECALLED_ORIGINAL, next);
+}
+
+/** Tests only: resets in-memory state and allows `loadUiPrefs()` to re-read `Storage`. */
+export function resetUiPrefsForTests(): void {
+  loaded = false;
+  sidebarCollapsed.set(false);
+  chatPattern.set(true);
+  showRecalledOriginal.set(true);
 }
 
 /** A badge text: `99+` over 99, empty for zero. */

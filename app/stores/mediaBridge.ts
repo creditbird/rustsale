@@ -68,13 +68,14 @@ export function mediaHandlers(
         typeof knownMimeType === "string" ? knownMimeType : null,
         typeof channel === "string" ? channel : null,
       ),
-    // RS #454: `[attachmentId, localPath?, { maxEdge?, url? }?]` -> `{ dataUrl: file://<dataDir>/thumbs/…, width, … }` or `null`.
+    // RS #454 / #543: `[attachmentId, localPath?, { maxEdge?, url?, channel? }?]` -> `{ dataUrl: file://…, width, … }` or `null`.
     "ConversationNetwork.attachmentThumbnail": async ([attachmentId, localPath, options]) => {
       const o = typeof options === "object" && options !== null ? (options as Record<string, unknown>) : {};
       return attachmentThumbnail(attachmentId as number, await dataDir(), deps, {
         localPath: typeof localPath === "string" ? localPath : null,
         url: typeof o.url === "string" ? o.url : null,
         maxEdge: typeof o.maxEdge === "number" ? o.maxEdge : undefined,
+        channel: typeof o.channel === "string" ? o.channel : null,
       });
     },
     "ConversationNetwork.downloadAttachment": async ([attachmentId, channel]) =>

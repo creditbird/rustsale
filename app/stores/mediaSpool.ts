@@ -618,18 +618,21 @@ export interface TelegramMediaRecord {
 }
 
 /**
- * RS #499 (M4): downloads a Telegram attachment via `rsale-tg-worker` (`telegram.downloadMedia`) directly into
- * `<dataDir>/attachments-spool/tg_att_<id>.<ext>`. 0 media bytes enter QuickJS; only the path comes back and is
- * validated with `resolveContainedFile` inside `<dataDir>/attachments-spool`.
+ * RS #499 (M4) / #543: downloads a Telegram attachment via `rsale-tg-worker` (`telegram.downloadMedia`) directly into
+ * `<dataDir>/attachments-spool/tg_att_<id>.<ext>` (or `tg_thumb_<id>.<jpg|webp>` when `variant === "thumb"`).
+ * 0 media bytes enter QuickJS; only the path comes back and is validated with `resolveContainedFile` inside
+ * `<dataDir>/attachments-spool`.
  */
 export async function downloadTelegramMedia(
   attachmentId: number,
   deps: MediaDeps = realMediaDeps(),
+  variant?: "full" | "thumb",
 ): Promise<TelegramMediaRecord> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
     throw new GapError("invalid_request", "attachment id must be a positive integer");
   }
-  const raw = await (deps.tgEngine ?? deps.engine).call("telegram.downloadMedia", { attachmentId });
+  const args: Record<string, unknown> = variant === "thumb" ? { attachmentId, variant: "thumb" } : { attachmentId };
+  const raw = await (deps.tgEngine ?? deps.engine).call("telegram.downloadMedia", args);
   const r = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   if (typeof r.localPath !== "string" || r.localPath === "") {
     throw new GapError("not_found", "Tệp Telegram chưa có bản tải về.", true);
@@ -724,14 +727,21 @@ const IMAGE_EXT_MIME: Readonly<Record<string, string>> = {
   heif: "image/heif",
   bmp: "image/bmp",
   avif: "image/avif",
+  webm: "video/webm",
 };
 
 const VALID_BITMAP_IMAGE_MIME = /^image\/[a-z0-9.+-]+$/u;
 
+/** EBML header signature (`1A 45 DF A3`) used by WebM video stickers (RS #543). */
+function sniffWebmMagic(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
 /**
  * Lightweight MIME inference for validated local spool files served via `file://` (without reading bytes into JS).
  * Rejects explicit non-image extensions (`.txt`, `.pdf`, `.exe`, `.sh`, `.html`, `.svg`, ...) and non-image MIME types;
- * accepts known raster image extensions and opaque spool names (`.dat` or extensionless, defaulting to `image/jpeg`).
+ * accepts known raster image extensions, Telegram `.webm` (`video/webm`) video stickers (RS #543), and opaque spool
+ * names (`.dat` or extensionless, defaulting to `image/jpeg`).
  */
 export function inferSpoolImageMime(localPath: string, knownMimeType?: string | null): string | null {
   const slash = Math.max(localPath.lastIndexOf("/"), localPath.lastIndexOf("\\"));
@@ -748,6 +758,9 @@ export function inferSpoolImageMime(localPath: string, knownMimeType?: string | 
   if (typeof knownMimeType === "string") {
     const clean = (knownMimeType.split(";")[0] ?? "").trim().toLowerCase();
     if (clean !== "" && clean !== "application/octet-stream") {
+      if (clean === "video/webm") {
+        return ext === "webm" || isOpaqueSpoolExt ? "video/webm" : null;
+      }
       if (clean === "image/svg+xml" || clean.includes("svg") || !VALID_BITMAP_IMAGE_MIME.test(clean)) {
         return null;
       }
@@ -1037,7 +1050,7 @@ async function readImageUnder(
     throw failure(e);
   }
   if (bytes.length > limit) throw new GapError("invalid_request", "Ảnh quá lớn để hiển thị.");
-  const mime = sniffImageMime(bytes);
+  const mime = sniffImageMime(bytes) ?? (allowBlob && sniffWebmMagic(bytes) ? "video/webm" : null);
   if (mime === null) throw new GapError("invalid_request", "Tệp không phải ảnh được hỗ trợ.");
   if (
     allowBlob &&
@@ -1170,14 +1183,52 @@ export interface ThumbnailOptions {
   url?: string | null;
   /** Longest edge, 16..320 (default 320). */
   maxEdge?: number;
+  /** RS #543: channel hint (`"telegram"` routes thumbnail fetches to `telegram.downloadMedia({ variant: "thumb" })`). */
+  channel?: string | null;
 }
 
 /**
- * RS #454: asks the media worker (`conversationNetwork.attachmentThumbnail`) for a <=320px thumbnail of attachment
- * `attachmentId` and returns it as a validated `file://` URL. The worker writes the file; the shell only checks that it
- * is a regular file named `<sha256>_<edge>.jpg|png` directly inside `<dataDir>/thumbs` (no symlink, no traversal) and
- * hands the URL to `<Image>`: 0 image bytes are read into QuickJS. Any worker, stub or contract failure answers `null`,
- * so the screens fall back to the old path (the headless fake engine and an old worker keep working).
+ * RS #543: asks `rsale-tg-worker` (`telegram.downloadMedia({ attachmentId, variant: "thumb" })`) for the lightweight
+ * MTProto thumbnail (`tg_thumb_<id>.<jpg|webp>`) written directly into `<dataDir>/attachments-spool` and returns it as
+ * a validated `file://` URL (0 image bytes enter QuickJS on desktop). Any worker failure, unsupported old worker, or
+ * thumb-less media returns `null` so bubbles fall back cleanly.
+ */
+export async function telegramAttachmentThumbnail(
+  attachmentId: number,
+  dataDir: string,
+  deps: MediaDeps = realMediaDeps(),
+): Promise<ThumbnailImage | null> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
+    throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  let record: TelegramMediaRecord;
+  try {
+    record = await downloadTelegramMedia(attachmentId, deps, "thumb");
+  } catch {
+    return null;
+  }
+  try {
+    const img = await readImageUnder(record.localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true, record.mimeType);
+    if (!img.mimeType.startsWith("image/")) return null;
+    return {
+      dataUrl: img.dataUrl,
+      mimeType: img.mimeType,
+      width: 0,
+      height: 0,
+      bytes: img.sizeBytes,
+      cached: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * RS #454 / #543: asks the media worker (`conversationNetwork.attachmentThumbnail`) for a <=320px thumbnail of
+ * attachment `attachmentId` and returns it as a validated `file://` URL. For Telegram attachments (`opts.channel`),
+ * asks `rsale-tg-worker` for `variant: "thumb"` first (covers videos, `.webm`/`.tgs` stickers, and photos without a
+ * local copy), falling back to `conversationNetwork.attachmentThumbnail` only when a local raster file is present.
+ * Any worker, stub or contract failure answers `null`, so the screens fall back cleanly.
  */
 export async function attachmentThumbnail(
   attachmentId: number,
@@ -1187,6 +1238,14 @@ export async function attachmentThumbnail(
 ): Promise<ThumbnailImage | null> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
     throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  if (isTelegramMediaChannel(opts.channel)) {
+    const tgThumb = await telegramAttachmentThumbnail(attachmentId, dataDir, deps);
+    if (tgThumb !== null) return tgThumb;
+    const lp = typeof opts.localPath === "string" ? opts.localPath.trim() : "";
+    if (lp === "") return null;
+    const inferred = inferSpoolImageMime(lp);
+    if (inferred === null || !inferred.startsWith("image/")) return null;
   }
   const edge =
     typeof opts.maxEdge === "number" && Number.isFinite(opts.maxEdge)

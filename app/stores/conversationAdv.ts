@@ -625,7 +625,17 @@ export function channelFilterTooltip(
   return `Đang ẩn ${name} — bấm để hiển thị thêm`;
 }
 
-// ---- Media & sticker helpers (RS #124) ----
+// ---- Media & sticker helpers (RS #124 / #543) ----
+
+const ZALO_HTTP_MEDIA_RE = /^http:\/\/((?:[a-z0-9-]+\.)+(?:zdn|zadn)\.vn)(?=[/?#]|$)/i;
+
+/**
+ * RS #543: safely upgrades Zalo CDN/avatar URLs (`http://*.zdn.vn` and `http://*.zadn.vn`) to `https://`
+ * so `app/nsh.json` HTTPS-only network allowlist does not block Zalo avatars or ecard assets.
+ */
+export function upgradeZaloMediaUrl(url: string): string {
+  return ZALO_HTTP_MEDIA_RE.test(url) ? `https://${url.slice(7)}` : url;
+}
 
 export function safeMediaUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -636,7 +646,7 @@ export function safeMediaUrl(url: string | null | undefined): string | null {
     trimmed.startsWith("http://") ||
     trimmed.startsWith("data:image/")
   ) {
-    return trimmed;
+    return upgradeZaloMediaUrl(trimmed);
   }
   return null;
 }
@@ -699,6 +709,32 @@ export function isLinkShadowAttachment(
 
 export function isStickerAttachment(att: Pick<ConversationAttachment, "mediaType">): boolean {
   return (att.mediaType ?? "").trim().toLowerCase() === "sticker";
+}
+
+/** RS #543: true when a sticker attachment is a Telegram WebM video sticker (`video/webm` or `.webm`). */
+export function isWebmStickerAttachment(
+  att: Pick<ConversationAttachment, "mimeType" | "fileName" | "localPath" | "remoteUrl"> | null | undefined,
+): boolean {
+  if (!att) return false;
+  const mime = (att.mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mime === "video/webm") return true;
+  for (const candidate of [att.fileName, att.localPath, att.remoteUrl]) {
+    if (typeof candidate === "string" && /\.webm(?:[?#]|$)/i.test(candidate.trim())) return true;
+  }
+  return false;
+}
+
+/** RS #543: true when a sticker attachment is a Telegram animated Lottie `.tgs` sticker (`application/x-tgsticker` or `.tgs`). */
+export function isTgsStickerAttachment(
+  att: Pick<ConversationAttachment, "mimeType" | "fileName" | "localPath" | "remoteUrl"> | null | undefined,
+): boolean {
+  if (!att) return false;
+  const mime = (att.mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mime === "application/x-tgsticker") return true;
+  for (const candidate of [att.fileName, att.localPath, att.remoteUrl]) {
+    if (typeof candidate === "string" && /\.tgs(?:[?#]|$)/i.test(candidate.trim())) return true;
+  }
+  return false;
 }
 
 export function isStickerMessage(m: Pick<TimelineMessage, "contentType" | "attachments">): boolean {
@@ -915,6 +951,12 @@ export function messageImageAttachments(m: TimelineMessage): ConversationAttachm
   if (real.length > 0) return real;
   const fb = fallbackImageAttachment(m);
   return fb ? [fb] : [];
+}
+
+/** RS #543: image attachments of a recalled message when "show recalled original" is turned on. */
+export function recalledImageAttachments(m: TimelineMessage): ConversationAttachment[] {
+  if (!isRecalledMessage(m) || isStickerMessage(m)) return [];
+  return (m.attachments ?? []).filter((a) => isImageAttachment(a));
 }
 
 function isCoalesceableImageOnlyMessage(m: TimelineMessage): boolean {

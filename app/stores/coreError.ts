@@ -9,6 +9,7 @@ import { WorkerError } from "../worker/errors";
 /** An error as the screens read it: `code` is one of the native codes (`failure()` in `core.ts`). */
 export class CoreError extends Error {
   readonly code: string;
+  userMessage?: boolean;
   constructor(code: string, message: string) {
     super(message);
     this.name = "CoreError";

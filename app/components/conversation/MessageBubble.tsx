@@ -1,11 +1,12 @@
-import { effect, Image, reduceMotion, signal, Text, View } from "nsh";
+import { effect, Image, reduceMotion, signal, Text, Video, View } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { BLUR_BAR, BLUR_FLOAT, FOCUS, GLASS_SURFACE, Icon, IconButton, POPUP_FROM, POPUP_MOTION, PRESS, Tooltip } from "../../ui";
+import { BLUR_BAR, BLUR_FLOAT, FOCUS, GLASS_SURFACE, Icon, IconButton, POPUP_FROM, POPUP_MOTION, PRESS, PRESS_SCALE, Tooltip } from "../../ui";
 import {
   bodyOf,
   hhmm,
   isRecalledMessage,
+  recalledOriginalText,
   type ConversationAttachment,
   type ConversationReplyTarget,
   type TimelineMessage,
@@ -19,12 +20,15 @@ import {
   isStickerAttachment,
   isStickerMessage,
   isTextOrLinkAttachment,
+  isTgsStickerAttachment,
+  isWebmStickerAttachment,
   messageImageAttachments,
   needsLocalThumbnail,
   normalizeReactionEmoji,
   outboundStatusKind,
   QUICK_REACTIONS,
   reactionIconToCode,
+  recalledImageAttachments,
   resolveStickerUrl,
   safeMediaUrl,
   type AttachmentMediaPayload,
@@ -32,7 +36,8 @@ import {
   type TimelineMessageWithSender,
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
-import { MAX_RESOLVED_MEDIA } from "../../stores/mediaSpool";
+import { isTelegramMediaChannel, MAX_RESOLVED_MEDIA } from "../../stores/mediaSpool";
+import { showRecalledOriginal as showRecalledOriginalPref } from "../../stores/uiPrefs";
 import { localizeSendError } from "../../stores/channelAccountStatus";
 import { formatEmoticons } from "../../stores/emoticons";
 import { extractMessageMentions } from "../../stores/mentions";
@@ -40,11 +45,13 @@ import {
   canReactMessage,
   extractMessageLinkCard,
   extractZaloCallInfo,
+  extractZaloEcard,
   openExternalUrl,
   shortenDisplayUrl,
   tokenizeTextWithLinksAndMentions,
   type ExtractedCallInfo,
   type ExtractedLinkCard,
+  type ExtractedZaloEcard,
   type InlineMessageToken,
 } from "../../stores/linkParser";
 import { isVideoAttachment } from "../../stores/videoAttachment";
@@ -52,6 +59,30 @@ import { ChannelBadge } from "./ChannelBadge";
 import { VideoBubble } from "./VideoBubble";
 import { AvatarCircle, SenderAvatar } from "./ConversationAvatar";
 import type { GroupMemberProfileTarget } from "./GroupMemberProfileModal";
+
+// Module-level failed-media registries (recycle-safe: zero per-row signals inside `<List>`).
+const failedStickerMediaUrls = signal<ReadonlySet<string>>(new Set());
+const failedEcardBannerUrls = signal<ReadonlySet<string>>(new Set());
+
+function markStickerMediaFailed(url: string): void {
+  if (url === "" || failedStickerMediaUrls().has(url)) return;
+  const next = new Set(failedStickerMediaUrls());
+  next.add(url);
+  failedStickerMediaUrls.set(next);
+}
+
+function markEcardBannerFailed(url: string): void {
+  if (url === "" || failedEcardBannerUrls().has(url)) return;
+  const next = new Set(failedEcardBannerUrls());
+  next.add(url);
+  failedEcardBannerUrls.set(next);
+}
+
+/** Tests only: forgets failed sticker/ecard URLs. */
+export function resetMessageBubbleMediaErrorsForTests(): void {
+  failedStickerMediaUrls.set(new Set());
+  failedEcardBannerUrls.set(new Set());
+}
 
 export interface MessageBubbleProps {
   row: () => TimelineMessage;
@@ -109,6 +140,13 @@ export interface MessageBubbleProps {
   onReactionActorsKeyChange?: (key: string | null) => void;
   /** RS #426: retry a failed outbound message; when set, the red "Lỗi gửi" status shows a "Thử lại" button. */
   onRetryMessage?: (m: TimelineMessage) => void;
+  /** RS #543: conversation avatar/title fallback for `ZaloEcardBubble` when the ecard has no avatar URL. */
+  fallbackAvatarUrl?: () => string | null;
+  fallbackConversationTitle?: () => string;
+  /** RS #543: quick "Gửi lời chúc" action on `ZaloEcardBubble` (prefills birthday wish & focuses composer). */
+  onSendBirthdayWish?: (ecard: ExtractedZaloEcard) => void;
+  /** RS #543: optional override for `rs.ui.showRecalledOriginal` (defaults to `showRecalledOriginal` from `uiPrefs`). */
+  showRecalledOriginal?: () => boolean;
 }
 
 function InlineImageAttachment(props: {
@@ -374,55 +412,162 @@ function ImageCollageGrid(props: {
 
 function StickerContent(props: {
   message: () => TimelineMessage;
+  channel?: () => string;
   out: () => boolean;
   resolvedMedia: () => Record<number, AttachmentMediaPayload>;
   ensureAttachmentMedia: (att: ConversationAttachment) => void;
+  resolvedThumbs?: () => Record<number, { dataUrl: string }>;
+  thumbFailedIds?: () => Set<number>;
+  ensureAttachmentThumb?: (attachmentId: number, localPath?: string | null) => void;
 }) {
   const fetchedUrl = signal<string | null>(null);
-  const decodeError = signal(false);
-  let requested = false;
+  let lastMsgId = props.message().id;
+  let requestedZalo = false;
+  let requestedMediaAttId: number | null = null;
+  let requestedThumbAttId: number | null = null;
 
   const info = () => extractStickerInfo(props.message());
+  const stickerAtt = (): ConversationAttachment | null => {
+    const atts = props.message().attachments ?? [];
+    return atts.find((a) => isStickerAttachment(a)) ?? atts[0] ?? null;
+  };
+  const isTg = () => isTelegramMediaChannel(props.channel?.() ?? props.message().channel);
+  const isTgs = () => isTgsStickerAttachment(stickerAtt());
+  const isWebm = () => {
+    const att = stickerAtt();
+    if (isWebmStickerAttachment(att)) return true;
+    const cached = att && att.id > 0 ? props.resolvedMedia()[att.id] : undefined;
+    return cached?.mimeType?.toLowerCase() === "video/webm";
+  };
 
   effect(() => {
-    const cur = info();
-    if (cur.url || fetchedUrl() || requested) return;
-    if (cur.attachmentId && cur.attachmentId > 0 && !props.resolvedMedia()[cur.attachmentId]) {
-      const att = (props.message().attachments ?? []).find((a) => a.id === cur.attachmentId);
-      if (att) props.ensureAttachmentMedia(att);
+    const msg = props.message();
+    if (msg.id !== lastMsgId) {
+      lastMsgId = msg.id;
+      requestedZalo = false;
+      requestedMediaAttId = null;
+      requestedThumbAttId = null;
+      fetchedUrl.set(null);
     }
-    const convId = props.message().conversationId;
-    if (cur.stickerId && convId) {
-      requested = true;
+    const cur = info();
+    const att = stickerAtt();
+
+    // RS #543: Telegram animated `.tgs` stickers load static thumbnail via `variant: "thumb"`.
+    if (isTgs()) {
+      if (
+        att &&
+        att.id > 0 &&
+        props.ensureAttachmentThumb !== undefined &&
+        !props.resolvedThumbs?.()[att.id] &&
+        !props.thumbFailedIds?.().has(att.id) &&
+        requestedThumbAttId !== att.id
+      ) {
+        requestedThumbAttId = att.id;
+        props.ensureAttachmentThumb(att.id, att.localPath ?? null);
+      }
+      return;
+    }
+
+    // RS #543: Telegram `.webm` video stickers load `.webm` for inline `<Video muted repeat>` plus thumb poster/fallback.
+    if (isWebm()) {
+      if (att && att.id > 0) {
+        if (!props.resolvedMedia()[att.id] && requestedMediaAttId !== att.id) {
+          requestedMediaAttId = att.id;
+          props.ensureAttachmentMedia(att);
+        }
+        if (
+          isTg() &&
+          props.ensureAttachmentThumb !== undefined &&
+          !props.resolvedThumbs?.()[att.id] &&
+          !props.thumbFailedIds?.().has(att.id) &&
+          requestedThumbAttId !== att.id
+        ) {
+          requestedThumbAttId = att.id;
+          props.ensureAttachmentThumb(att.id, att.localPath ?? null);
+        }
+      }
+      return;
+    }
+
+    if (cur.url || fetchedUrl()) return;
+    if (cur.attachmentId && cur.attachmentId > 0 && !props.resolvedMedia()[cur.attachmentId] && requestedMediaAttId !== cur.attachmentId) {
+      if (att) {
+        requestedMediaAttId = cur.attachmentId;
+        props.ensureAttachmentMedia(att);
+      }
+    }
+    const convId = msg.conversationId;
+    if (cur.stickerId && convId && !requestedZalo) {
+      requestedZalo = true;
       void (ConversationNetwork.stickerDetail(convId, cur.stickerId) as Promise<ZaloStickerRef | null>)
         .then((res) => {
           const safe = resolveStickerUrl(res);
-          if (safe) fetchedUrl.set(safe);
+          if (safe && msg.id === lastMsgId) fetchedUrl.set(safe);
         })
         .catch(() => {});
     }
   });
 
-  const resolvedSrc = () => {
-    const cur = info();
-    if (cur.attachmentId && props.resolvedMedia()[cur.attachmentId]?.dataUrl) {
-      return props.resolvedMedia()[cur.attachmentId].dataUrl;
+  const thumbSrc = () => {
+    const att = stickerAtt();
+    if (!att || att.id <= 0) return null;
+    const raw = props.resolvedThumbs?.()[att.id]?.dataUrl ?? null;
+    return raw && !failedStickerMediaUrls().has(raw) ? raw : null;
+  };
+
+  const webmVideoSrc = () => {
+    if (!isWebm()) return null;
+    const att = stickerAtt();
+    if (!att || att.id <= 0) return null;
+    const cached = props.resolvedMedia()[att.id]?.dataUrl ?? null;
+    return cached && !failedStickerMediaUrls().has(cached) ? cached : null;
+  };
+
+  const resolvedImageSrc = () => {
+    if (isTgs()) {
+      const t = thumbSrc();
+      if (t !== null) return t;
+      const curUrl = info().url;
+      return curUrl && !/\.tgs(?:[?#]|$)/i.test(curUrl) && !failedStickerMediaUrls().has(curUrl) ? curUrl : null;
     }
-    return cur.url ?? fetchedUrl();
+    if (isWebm()) {
+      return thumbSrc();
+    }
+    const cur = info();
+    const candidate =
+      (cur.attachmentId && props.resolvedMedia()[cur.attachmentId]?.dataUrl) ||
+      cur.url ||
+      fetchedUrl() ||
+      thumbSrc();
+    return candidate && !failedStickerMediaUrls().has(candidate) ? candidate : null;
   };
 
   return (
     <View class="mt-0.5">
-      <If when={resolvedSrc() !== null && !decodeError()}>
-        <Image
-          testID={`msg-sticker-${props.message().id}`}
-          src={resolvedSrc() ?? ""}
+      <If when={webmVideoSrc() !== null}>
+        <Video
+          testID={`msg-sticker-video-${props.message().id}`}
+          src={webmVideoSrc() ?? ""}
+          poster={thumbSrc() ?? undefined}
+          muted
+          repeat
+          paused={false}
+          controls={false}
           style={{ width: 120, height: 120, objectFit: "contain" }}
           class="rounded-[8px]"
-          onError={() => decodeError.set(true)}
+          onError={() => markStickerMediaFailed(webmVideoSrc() ?? "")}
         />
       </If>
-      <If when={resolvedSrc() === null || decodeError()}>
+      <If when={webmVideoSrc() === null && resolvedImageSrc() !== null}>
+        <Image
+          testID={`msg-sticker-${props.message().id}`}
+          src={resolvedImageSrc() ?? ""}
+          style={{ width: 120, height: 120, objectFit: "contain" }}
+          class="rounded-[8px]"
+          onError={() => markStickerMediaFailed(resolvedImageSrc() ?? "")}
+        />
+      </If>
+      <If when={webmVideoSrc() === null && resolvedImageSrc() === null}>
         <View
           testID={`msg-sticker-fallback-${props.message().id}`}
           class={`select-none self-start rounded-[8px] px-2.5 py-1 ${props.out() ? "bg-bubble-user-ink/15" : "bg-inset"}`}
@@ -616,6 +761,82 @@ function ZaloCallCard(props: {
   );
 }
 
+/**
+ * RS #543: Atelier-styled Zalo birthday / greeting ecard (`chat.ecard`) rendered cleanly with its banner image,
+ * round avatar (upgraded to HTTPS, falling back to conversation avatar or initials), title, `notifyTxt` description,
+ * and quick "Gửi lời chúc" action — never a raw web LinkCard or repeated customer text.
+ */
+function ZaloEcardBubble(props: {
+  messageId: () => number;
+  ecard: () => ExtractedZaloEcard;
+  fallbackAvatarUrl?: () => string | null;
+  fallbackName?: () => string;
+  onSendWish?: (ecard: ExtractedZaloEcard) => void;
+}) {
+  const bannerSrc = () => {
+    const u = props.ecard().bannerUrl;
+    return u !== null && !failedEcardBannerUrls().has(u) ? u : null;
+  };
+  const subtitle = () => {
+    const e = props.ecard();
+    const primary = e.notifyText;
+    if (primary !== null && primary !== e.title) return primary;
+    const desc = e.description;
+    if (desc !== null && desc !== e.title && desc.toLowerCase() !== "hãy gửi lời chúc tốt đẹp!") return desc;
+    return null;
+  };
+  const avatarUrl = () => props.ecard().avatarUrl ?? props.fallbackAvatarUrl?.() ?? null;
+  const avatarName = () => props.fallbackName?.()?.trim() || props.ecard().title;
+
+  return (
+    <View
+      testID={`msg-ecard-${props.messageId()}`}
+      class="w-[288px] max-w-full overflow-hidden rounded-[14px] border border-edge bg-card"
+    >
+      <If when={bannerSrc() !== null}>
+        <Image
+          testID={`msg-ecard-banner-${props.messageId()}`}
+          src={bannerSrc() ?? ""}
+          style={{ width: 288, height: 136, objectFit: "cover" }}
+          onError={() => markEcardBannerFailed(bannerSrc() ?? "")}
+        />
+      </If>
+      <View class="gap-2.5 p-3">
+        <View class="flex-row items-center gap-2.5">
+          <AvatarCircle
+            testID={`msg-ecard-avatar-${props.messageId()}`}
+            size={40}
+            name={avatarName()}
+            url={avatarUrl()}
+            seed={props.ecard().title}
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text testID={`msg-ecard-title-${props.messageId()}`} class="text-[13px] font-semibold leading-[1.35] text-ink">
+              {props.ecard().title}
+            </Text>
+            <If when={subtitle() !== null}>
+              <Text testID={`msg-ecard-desc-${props.messageId()}`} class="text-xs leading-[1.4] text-ink-secondary">
+                {subtitle() ?? ""}
+              </Text>
+            </If>
+          </View>
+        </View>
+        <If when={props.onSendWish !== undefined}>
+          <Base
+            testID={`msg-ecard-wish-${props.messageId()}`}
+            accessibilityLabel="Gửi lời chúc"
+            onPress={() => props.onSendWish?.(props.ecard())}
+            class={`h-8 w-full flex-row items-center justify-center gap-1.5 rounded-[8px] bg-accent px-3 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out hover:bg-accent/90 active:bg-accent/80 ${PRESS_SCALE} ${FOCUS}`}
+          >
+            <Icon name="sparkles" size={14} class="tint-accent-ink" />
+            <Text class="select-none text-xs font-medium text-accent-ink">Gửi lời chúc</Text>
+          </Base>
+        </If>
+      </View>
+    </View>
+  );
+}
+
 function replySnippet(target: ConversationReplyTarget): string {
   const txt = target.textContent?.trim();
   if (txt) return formatEmoticons(txt);
@@ -666,21 +887,49 @@ export function MessageBubble(props: MessageBubbleProps) {
     return typeof id === "number" && Number.isFinite(id) && id > 0 ? id : null;
   };
   const sticker = () => !recalled() && isStickerMessage(r());
-  const callInfo = (): ExtractedCallInfo | null => (recalled() ? null : extractZaloCallInfo(r()));
-  const linkCard = (): ExtractedLinkCard | null => (recalled() ? null : extractMessageLinkCard(r()));
+  const ecard = (): ExtractedZaloEcard | null => (recalled() ? null : extractZaloEcard(r()));
+  const callInfo = (): ExtractedCallInfo | null => (recalled() || ecard() !== null ? null : extractZaloCallInfo(r()));
+  const linkCard = (): ExtractedLinkCard | null => (recalled() || ecard() !== null ? null : extractMessageLinkCard(r()));
+  // RS #543: recalled original content (text and/or media) shown when `rs.ui.showRecalledOriginal` is enabled.
+  const recalledText = () => (recalled() ? recalledOriginalText(r()) : "");
+  const recalledIsSticker = () => recalled() && isStickerMessage(r());
+  const recalledImgs = (): CollageImageEntry[] =>
+    recalled() && !recalledIsSticker()
+      ? recalledImageAttachments(r()).map((att) => ({ messageId: r().id, att, occurredAt: r().occurredAt }))
+      : [];
+  const recalledVideos = () =>
+    !recalled() || recalledIsSticker() || props.onOpenVideo === undefined
+      ? []
+      : (r().attachments ?? []).filter((a) => isVideoAttachment(a) && !isTextOrLinkAttachment(a));
+  const recalledFiles = () =>
+    !recalled() || recalledIsSticker()
+      ? []
+      : (r().attachments ?? []).filter(
+          (a) =>
+            !isImageAttachment(a) &&
+            !isStickerAttachment(a) &&
+            !isTextOrLinkAttachment(a) &&
+            !(props.onOpenVideo !== undefined && isVideoAttachment(a)),
+        );
+  const hasRecalledMedia = () =>
+    recalledIsSticker() || recalledImgs().length > 0 || recalledVideos().length > 0 || recalledFiles().length > 0;
+  const showRecalledOriginal = () =>
+    props.showRecalledOriginal !== undefined ? props.showRecalledOriginal() : showRecalledOriginalPref();
+  const showRecalledContent = () =>
+    recalled() && showRecalledOriginal() && (recalledText() !== "" || hasRecalledMedia());
   // #446: `messageImageAttachments` falls back to `content.href/thumb` for a photo row that has no image attachment.
   const imageEntries = (): CollageImageEntry[] => {
-    if (recalled() || sticker()) return [];
+    if (recalled() || sticker() || ecard() !== null) return [];
     if (props.collageImages) return props.collageImages();
     return messageImageAttachments(r()).map((att) => ({ messageId: r().id, att, occurredAt: r().occurredAt }));
   };
   // RS #526: a video is a preview + play button + viewer (never a file card) as soon as the screen can open the viewer.
   const videoAtts = () =>
-    recalled() || sticker() || props.onOpenVideo === undefined
+    recalled() || sticker() || ecard() !== null || props.onOpenVideo === undefined
       ? []
       : (r().attachments ?? []).filter((a) => isVideoAttachment(a) && !isTextOrLinkAttachment(a));
   const fileAtts = () =>
-    recalled() || sticker()
+    recalled() || sticker() || ecard() !== null
       ? []
       : (r().attachments ?? []).filter(
           (a) =>
@@ -692,6 +941,7 @@ export function MessageBubble(props: MessageBubbleProps) {
         );
   const hasRenderedMedia = () =>
     sticker() ||
+    ecard() !== null ||
     imageEntries().length > 0 ||
     videoAtts().length > 0 ||
     fileAtts().length > 0 ||
@@ -833,6 +1083,26 @@ export function MessageBubble(props: MessageBubbleProps) {
       testID={`msg-row-${r().id}`}
       class={`group/msg px-4 ${continuation() ? "pt-0.5 pb-0.5" : "pt-2.5 pb-0.5"}`}
     >
+     {/* RS #543: Centered Atelier card for Zalo birthday/greeting ecards (`chat.ecard`). */}
+     <If when={ecard() !== null}>
+       <View class="items-center py-1">
+         <View
+           testID={`msg-bubble-${r().id}`}
+           class={`items-center gap-1 rounded-[16px] ${props.isHighlighted() ? "border-2 border-focus p-0.5" : ""}`}
+         >
+           <ZaloEcardBubble
+             messageId={() => r().id}
+             ecard={() => ecard()!}
+             fallbackAvatarUrl={props.fallbackAvatarUrl}
+             fallbackName={props.fallbackConversationTitle}
+             onSendWish={props.onSendBirthdayWish}
+           />
+           <Text class="select-none text-[11px] tabular-nums text-ink-tertiary">{footerTime()}</Text>
+         </View>
+       </View>
+     </If>
+
+     <If when={ecard() === null}>
      <View class={`flex-row gap-2 ${out() ? "justify-end" : "justify-start"}`}>
       {/* Left column of incoming group messages: sender avatar once per cluster, else a 28px spacer so bubbles align */}
       <If when={showAvatarColumn()}>
@@ -911,8 +1181,8 @@ export function MessageBubble(props: MessageBubbleProps) {
           </View>
         </If>
 
-        {/* Recalled notice */}
-        <If when={recalled()}>
+        {/* Recalled notice / RS #543 italic + strikethrough original content */}
+        <If when={recalled() && !showRecalledContent()}>
           <Text
             testID={`msg-recalled-${r().id}`}
             class={`select-none text-[13px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
@@ -920,14 +1190,102 @@ export function MessageBubble(props: MessageBubbleProps) {
             Tin nhắn đã được thu hồi
           </Text>
         </If>
+        <If when={showRecalledContent()}>
+          <View testID={`msg-recalled-${r().id}`} class="gap-1">
+            <View testID={`msg-recalled-badge-${r().id}`} class="select-none flex-row items-center gap-1">
+              <Icon name="rotate-ccw" size={11} class={out() ? "tint-bubble-user-ink/65" : "tint-ink-tertiary"} />
+              <Text class={`select-none text-[11px] font-medium italic ${out() ? "text-bubble-user-ink/70" : "text-ink-tertiary"}`}>
+                Đã thu hồi
+              </Text>
+            </View>
+            <If when={hasRecalledMedia()}>
+              <View testID={`msg-recalled-media-${r().id}`} class="opacity-60">
+                <If when={recalledIsSticker()}>
+                  <StickerContent
+                    message={r}
+                    channel={channel}
+                    out={out}
+                    resolvedMedia={props.resolvedMedia}
+                    ensureAttachmentMedia={props.ensureAttachmentMedia}
+                    resolvedThumbs={props.resolvedThumbs}
+                    thumbFailedIds={props.thumbFailedIds}
+                    ensureAttachmentThumb={props.ensureAttachmentThumb}
+                  />
+                </If>
+                <If when={recalledImgs().length > 0}>
+                  <ImageCollageGrid
+                    bubbleId={() => r().id}
+                    entries={recalledImgs}
+                    out={out}
+                    resolvedMedia={props.resolvedMedia}
+                    mediaFailedIds={props.mediaFailedIds}
+                    ensureAttachmentMedia={props.ensureAttachmentMedia}
+                    resolvedThumbs={props.resolvedThumbs}
+                    thumbFailedIds={props.thumbFailedIds}
+                    ensureAttachmentThumb={props.ensureAttachmentThumb}
+                    onRetry={props.onRetryAttachmentMedia}
+                    onOpen={props.onOpenGallery}
+                  />
+                </If>
+                <If when={recalledVideos().length > 0}>
+                  <View class="gap-1.5">
+                    <Each of={recalledVideos()} key={(a) => String(a.id)}>
+                      {(att) => (
+                        <VideoBubble
+                          att={att}
+                          content={() => r().content}
+                          out={out}
+                          resolvedThumbs={props.resolvedThumbs}
+                          thumbFailedIds={props.thumbFailedIds}
+                          ensureAttachmentThumb={props.ensureAttachmentThumb}
+                          isTelegram={() => isTelegramMediaChannel(channel())}
+                          onOpen={(a) => props.onOpenVideo?.(r().id, a)}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </If>
+                <If when={recalledFiles().length > 0}>
+                  <View class="gap-1.5">
+                    <Each of={recalledFiles()} key={(a) => String(a.id)}>
+                      {(att) => (
+                        <FileAttachmentCard
+                          att={att}
+                          out={out}
+                          onOpen={props.onOpenAttachmentFile}
+                          onSave={props.onSaveAttachment}
+                          onOpenFolder={props.onOpenAttachmentFolder}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            </If>
+            <If when={recalledText() !== ""}>
+              <View selectable>
+                <Text
+                  testID={`msg-recalled-text-${r().id}`}
+                  class={`text-[13px] leading-[1.45] italic line-through ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}
+                >
+                  {formatEmoticons(recalledText())}
+                </Text>
+              </View>
+            </If>
+          </View>
+        </If>
 
         {/* Sticker */}
         <If when={sticker()}>
           <StickerContent
             message={r}
+            channel={channel}
             out={out}
             resolvedMedia={props.resolvedMedia}
             ensureAttachmentMedia={props.ensureAttachmentMedia}
+            resolvedThumbs={props.resolvedThumbs}
+            thumbFailedIds={props.thumbFailedIds}
+            ensureAttachmentThumb={props.ensureAttachmentThumb}
           />
         </If>
 
@@ -948,7 +1306,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           />
         </If>
 
-        {/* RS #526: video previews (thumbnail, play button, duration, size) */}
+        {/* RS #526 / #543: video previews (thumbnail / Telegram variant="thumb", play button, duration, size) */}
         <If when={videoAtts().length > 0}>
           <View class="gap-1.5">
             <Each of={videoAtts()} key={(a) => String(a.id)}>
@@ -957,6 +1315,10 @@ export function MessageBubble(props: MessageBubbleProps) {
                   att={att}
                   content={() => r().content}
                   out={out}
+                  resolvedThumbs={props.resolvedThumbs}
+                  thumbFailedIds={props.thumbFailedIds}
+                  ensureAttachmentThumb={props.ensureAttachmentThumb}
+                  isTelegram={() => isTelegramMediaChannel(channel())}
                   onOpen={(a) => props.onOpenVideo?.(r().id, a)}
                 />
               )}
@@ -1382,6 +1744,7 @@ export function MessageBubble(props: MessageBubbleProps) {
       </If>
       </View>
      </View>
+     </If>
     </View>
   );
 }

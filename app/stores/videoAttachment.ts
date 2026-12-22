@@ -20,6 +20,7 @@ type VideoLike = Pick<ConversationAttachment, "mediaType" | "mimeType"> & {
  */
 export function isVideoAttachment(att: VideoLike): boolean {
   const kinds = [att.mediaType, att.attachmentType, att.attachment_type].map((v) => (v ?? "").trim().toLowerCase());
+  if (kinds.includes("sticker")) return false;
   if (kinds.includes("video")) return true;
   return (att.mimeType ?? "").trim().toLowerCase().startsWith("video/");
 }

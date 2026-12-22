@@ -1,34 +1,77 @@
-import { Image, signal, Text, View } from "nsh";
+import { effect, Image, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { FOCUS, Icon } from "../../ui";
 import type { ConversationAttachment } from "../../stores/format";
 import { formatBytes, safeMediaUrl } from "../../stores/conversationAdv";
 import { formatDuration, videoBubbleBox, videoMetaOf } from "../../stores/videoAttachment";
 
+const failedVideoPosterUrls = signal<ReadonlySet<string>>(new Set());
+
+function markVideoPosterFailed(url: string): void {
+  if (url === "" || failedVideoPosterUrls().has(url)) return;
+  const next = new Set(failedVideoPosterUrls());
+  next.add(url);
+  failedVideoPosterUrls.set(next);
+}
+
+/** Tests only: forgets failed video poster URLs. */
+export function resetFailedVideoPosters(): void {
+  failedVideoPosterUrls.set(new Set());
+}
+
 export interface VideoBubbleProps {
   att: () => ConversationAttachment;
   /** The message `content` (parsed `content_json`): the duration/size/dimensions fallback when the attachment row has none. */
   content: () => Record<string, unknown> | null | undefined;
   out: () => boolean;
+  /** RS #543: resolved thumbnails (e.g. Telegram `variant: "thumb"` `file://` URL) when `att.thumbnailUrl` is empty. */
+  resolvedThumbs?: () => Record<number, { dataUrl: string }>;
+  thumbFailedIds?: () => Set<number>;
+  ensureAttachmentThumb?: (attachmentId: number, localPath?: string | null) => void;
+  /** RS #543: true for Telegram videos so an empty `thumbnailUrl` lazily requests `variant: "thumb"`. */
+  isTelegram?: () => boolean;
   onOpen: (att: ConversationAttachment) => void;
 }
 
 /**
- * RS #526: a video message in the timeline, the same for Zalo, WhatsApp, Messenger and (once ingested) Telegram: a
- * fixed-size preview (its own thumbnail when the channel sent one, else a quiet placeholder), a round play button, the
- * duration and the size. A press opens the in-app viewer. The box is fixed from the video's own aspect ratio, so the row
- * height never changes while the thumbnail loads; the thumbnail is the channel's small preview, never the video URL.
+ * RS #526 / #543: a video message in the timeline, the same for Zalo, WhatsApp, Messenger and Telegram: a
+ * fixed-size preview (its own thumbnail when the channel sent one, or Telegram's `variant: "thumb"` when fetched,
+ * else a quiet placeholder), a round play button, the duration and the size. A press opens the in-app viewer.
+ * The box is fixed from the video's own aspect ratio, so the row height never changes while the thumbnail loads;
+ * no per-row signals are created inside virtualized `<List>` cells.
  */
 export function VideoBubble(props: VideoBubbleProps) {
-  const posterError = signal(false);
+  let requestedThumbAttId: number | null = null;
   const meta = () => videoMetaOf(props.att(), props.content());
   const box = () => videoBubbleBox(meta());
-  const poster = () => {
+  const directThumb = () => {
     const a = props.att();
     const thumb = safeMediaUrl(a.thumbnailUrl);
     // A `thumbnailUrl` equal to the video URL is not a preview: never hand a video to `<Image>`.
     if (thumb === null || thumb === (a.remoteUrl ?? "").trim()) return null;
-    return posterError() ? null : thumb;
+    return thumb;
+  };
+  const resolvedThumb = () => {
+    const url = props.resolvedThumbs?.()[props.att().id]?.dataUrl ?? null;
+    return typeof url === "string" && url !== "" ? url : null;
+  };
+
+  effect(() => {
+    const a = props.att();
+    if (a.id <= 0 || props.ensureAttachmentThumb === undefined) return;
+    if (directThumb() !== null) return;
+    if (!props.isTelegram?.()) return;
+    if (resolvedThumb() !== null) return;
+    if (props.thumbFailedIds?.().has(a.id)) return;
+    if (requestedThumbAttId === a.id) return;
+    requestedThumbAttId = a.id;
+    props.ensureAttachmentThumb(a.id, a.localPath ?? null);
+  });
+
+  const poster = () => {
+    const candidate = directThumb() ?? resolvedThumb();
+    if (candidate === null || failedVideoPosterUrls().has(candidate)) return null;
+    return candidate;
   };
   const duration = () => formatDuration(meta().durationSeconds);
   const size = () => {
@@ -57,7 +100,7 @@ export function VideoBubble(props: VideoBubbleProps) {
             src={poster() ?? ""}
             style={{ width: box().width, height: box().height, objectFit: "cover" }}
             class="rounded-[12px]"
-            onError={() => posterError.set(true)}
+            onError={() => markVideoPosterFailed(poster() ?? "")}
           />
         </If>
         <If when={poster() === null}>

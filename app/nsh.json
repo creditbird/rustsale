@@ -48,6 +48,24 @@
           ]
         },
         {
+          "host": "*.dlfl.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.mdchat.me",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
           "host": "*.fbcdn.net",
           "schemes": [
             "https"
