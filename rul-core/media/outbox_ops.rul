@@ -115,7 +115,7 @@ ffi 9 lib="libc.so.6" sym="getpid" params=none ret=i64 worker_safe=true
 ffi 10 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64 worker_safe=true
 ffi 11 lib="libc.so.6" sym="time" params=i64 ret=i64 worker_safe=true
 ffi 12 lib="libc.so.6" sym="gmtime_r" params=ptr_ro,ptr_mut ret=i64 worker_safe=true
-data seg 0 "graph.facebook.com443/v26.0/me/messageshttps://http://80AuthorizationBearer Content-Typeapplication/json                    whatsappmessengeremailconnectedHUMAN_AGENTsentqueuedfailedcompletedpendingstagedclaimedexpirednonessltlsstarttlsdirectemail_threadjob-batch-textattachmentRSale Message   conversationIdconversation_idchannelAccountIdchannel_account_idreplyToMessageIdreply_to_message_idclientBatchIdclient_batch_idpartsmessageTagmessage_tagtypestagedAttachmentIdstaged_attachment_idphoneOrExternalIdphone_or_external_iddisplayNamedisplay_nameinitialMessageinitial_messageclientOperationIdclient_operation_idsourceMessageIdsource_message_idtargetConversationIdstarget_conversation_idsmessageIdsmessage_idsmemberscategory_idscategoryIdsnew_category_namenewCategoryNameskip_existingskipExistingidentity_ididentityIdexternal_idexternalIdphoneSELECT cc.id, cc.channel_account_id, cc.external_thread_id, ca.channel, ca.enabled, ca.connection_status, COALESCE(ca.display_name,''), ca.provider_account_key FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE cc.id = ?1 LIMIT 1SELECT id, channel, enabled, connection_status, COALESCE(display_name,''), provider_account_key FROM channel_accounts WHERE id = ?1 LIMIT 1SELECT id FROM channel_conversations WHERE channel_account_id = ?1 AND external_thread_id = ?2 AND kind = ?3 LIMIT 1INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5, ?5)INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, ingested_at, status, reply_to_message_id) VALUES (?1, 'outbound', ?2, ?3, '{}', ?4, 'queued', ?5)INSERT INTO message_outbox_jobs (id, message_id, channel_account_id, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?1, ?2, ?3, 'pending', 0, ?4, ?4, ?4)UPDATE channel_conversations SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2UPDATE messages SET status = 'sent', sent_at = ?1 WHERE id = ?2UPDATE message_outbox_jobs SET status = 'completed', completed_at = ?1, updated_at = ?1 WHERE id = ?2UPDATE messages SET status = 'failed', error_message = ?1 WHERE id = ?2UPDATE message_outbox_jobs SET status = 'failed', last_error = ?1, updated_at = ?2 WHERE id = ?3SELECT page_id, access_token_encrypted FROM facebook_page_tokens WHERE channel_account_id = ?1 AND token_status = 'valid' LIMIT 1SELECT host, port, username, password, from_email, security FROM smtp_servers ORDER BY id ASC LIMIT 1SELECT media_type, mime_type, file_name, file_size_bytes, local_path, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 LIMIT 1UPDATE conversation_staged_attachments SET status = 'claimed', claimed_at = ?1 WHERE staged_attachment_id = ?2INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, metadata_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '{}', ?7)INSERT OR REPLACE INTO message_send_batches (id, conversation_id, channel_account_id, client_batch_id, reply_to_message_id, part_count, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)SELECT m.id, m.conversation_id, cc.channel_account_id, COALESCE(m.text_content,''), m.content_type FROM messages m JOIN channel_conversations cc ON cc.id = m.conversation_id WHERE m.id = ?1 LIMIT 1INSERT OR REPLACE INTO message_forward_operations (client_operation_id, source_message_id, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)INSERT OR REPLACE INTO message_forward_targets (client_operation_id, target_conversation_id, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)SELECT reaction, SUM(count), MAX(CASE WHEN actor_external_id = COALESCE((SELECT ca.self_external_id FROM messages m JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE m.id = ?1), '') THEN 1 ELSE 0 END) FROM message_reactions WHERE message_id = ?1 AND removed_at IS NULL GROUP BY reaction ORDER BY reaction ASCINSERT OR IGNORE INTO categories (name) VALUES (?1)SELECT id FROM categories WHERE name = ?1 LIMIT 1SELECT lead_id FROM channel_identities WHERE id = ?1 AND lead_id IS NOT NULL LIMIT 1SELECT id FROM leads WHERE zalo_uid = ?1 LIMIT 1SELECT id FROM leads WHERE phone = ?1 AND phone != '' LIMIT 1INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone, zalo_uid, currency) VALUES (?1, '', 'NEW', 0.0, ?2, '', '', ?3, ?4, 'VND')UPDATE leads SET name = ?1, last_activity = ?2 WHERE id = ?3UPDATE channel_identities SET lead_id = ?1 WHERE id = ?2INSERT OR IGNORE INTO lead_categories (lead_id, category_id) VALUES (?1, ?2)invalid argumentsid is out of rangeconversation or account not foundchannel account does not own conversationchannel account is disconnectedunsupported message_tag: only HUMAN_AGENT is acceptedstaged attachment already claimedstaged attachment expiredtoo many forward targets (max 20)forward target account mismatchdatabase errormessenger graph api send failedsmtp send failed{\"recipient\":{\"id\":\"\"},\"message\":{\"text\":\"\"}}\"},\"messaging_type\":\"MESSAGE_TAG\",\"tag\":\"HUMAN_AGENT\"}{\"id\":,\"conversationId\":,\"channelAccountId\":,\"channel\":\"\",\"direction\":\"outbound\",\"contentType\":\"\",\"textContent\":\"\",\"content\":{},\"occurredAt\":\"\",\"status\":\"\",\"attachments\":[],\"reactions\":[]}{\"batchId\":\"\",\"clientBatchId\":\"\",\"messages\":[{\"clientOperationId\":\"\",\"sourceMessageId\":,\"status\":\"\",\"targets\":[{\"targetConversationId\":,\"clientBatchId\":\"fwd-\",\"errorCode\":null,\"errorMessage\":null}{\"reactionIcon\":\"\",\"count\":,\"includesMe\":,\"actors\":[]}truefalse{\"imported_count\":,\"updated_count\":,\"skipped_count\":,\"assigned_category_ids\":[ssl_tlsssl/tlsattachment unreadable, invalid path or too large"
+data seg 0 "graph.facebook.com443/v26.0/me/messageshttps://http://80AuthorizationBearer Content-Typeapplication/json                    whatsappmessengeremailconnectedHUMAN_AGENTsentqueuedfailedcompletedpendingstagedclaimedexpirednonessltlsstarttlsdirectemail_threadjob-batch-textattachmentRSale Message   conversationIdconversation_idchannelAccountIdchannel_account_idreplyToMessageIdreply_to_message_idclientBatchIdclient_batch_idpartsmessageTagmessage_tagtypestagedAttachmentIdstaged_attachment_idphoneOrExternalIdphone_or_external_iddisplayNamedisplay_nameinitialMessageinitial_messageclientOperationIdclient_operation_idsourceMessageIdsource_message_idtargetConversationIdstarget_conversation_idsmessageIdsmessage_idsmemberscategory_idscategoryIdsnew_category_namenewCategoryNameskip_existingskipExistingidentity_ididentityIdexternal_idexternalIdphoneSELECT cc.id, cc.channel_account_id, cc.external_thread_id, ca.channel, ca.enabled, ca.connection_status, COALESCE(ca.display_name,''), ca.provider_account_key FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE cc.id = ?1 LIMIT 1SELECT id, channel, enabled, connection_status, COALESCE(display_name,''), provider_account_key FROM channel_accounts WHERE id = ?1 LIMIT 1SELECT id FROM channel_conversations WHERE channel_account_id = ?1 AND external_thread_id = ?2 AND kind = ?3 LIMIT 1INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5, ?5)INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, ingested_at, status, reply_to_message_id) VALUES (?1, 'outbound', ?2, ?3, '{}', ?4, 'queued', ?5)INSERT INTO message_outbox_jobs (id, message_id, channel_account_id, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?1, ?2, ?3, 'pending', 0, ?4, ?4, ?4)UPDATE channel_conversations SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2UPDATE messages SET status = 'sent', sent_at = ?1 WHERE id = ?2UPDATE message_outbox_jobs SET status = 'completed', completed_at = ?1, updated_at = ?1 WHERE id = ?2UPDATE messages SET status = 'failed', error_message = ?1 WHERE id = ?2UPDATE message_outbox_jobs SET status = 'failed', last_error = ?1, updated_at = ?2 WHERE id = ?3SELECT page_id, access_token_encrypted FROM facebook_page_tokens WHERE channel_account_id = ?1 AND token_status = 'valid' LIMIT 1SELECT host, port, username, password, from_email, security FROM smtp_servers ORDER BY id ASC LIMIT 1SELECT media_type, mime_type, file_name, file_size_bytes, local_path, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 LIMIT 1UPDATE conversation_staged_attachments SET status = 'claimed', claimed_at = ?1 WHERE staged_attachment_id = ?2INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, metadata_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '{}', ?7)INSERT OR REPLACE INTO message_send_batches (id, conversation_id, channel_account_id, client_batch_id, reply_to_message_id, part_count, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)SELECT m.id, m.conversation_id, cc.channel_account_id, COALESCE(m.text_content,''), m.content_type FROM messages m JOIN channel_conversations cc ON cc.id = m.conversation_id WHERE m.id = ?1 LIMIT 1INSERT OR REPLACE INTO message_forward_operations (client_operation_id, source_message_id, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)INSERT OR REPLACE INTO message_forward_targets (client_operation_id, target_conversation_id, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)SELECT reaction, SUM(count), MAX(CASE WHEN actor_external_id = COALESCE((SELECT ca.self_external_id FROM messages m JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE m.id = ?1), '') THEN 1 ELSE 0 END) FROM message_reactions WHERE message_id = ?1 AND removed_at IS NULL GROUP BY reaction ORDER BY reaction ASCINSERT OR IGNORE INTO categories (name) VALUES (?1)SELECT id FROM categories WHERE name = ?1 LIMIT 1SELECT lead_id FROM channel_identities WHERE id = ?1 AND lead_id IS NOT NULL LIMIT 1SELECT id FROM leads WHERE zalo_uid = ?1 LIMIT 1SELECT id FROM leads WHERE phone = ?1 AND phone != '' LIMIT 1INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone, zalo_uid, currency) VALUES (?1, '', 'NEW', 0.0, ?2, '', '', ?3, ?4, 'VND')UPDATE leads SET name = ?1, last_activity = ?2 WHERE id = ?3UPDATE channel_identities SET lead_id = ?1 WHERE id = ?2INSERT OR IGNORE INTO lead_categories (lead_id, category_id) VALUES (?1, ?2)invalid argumentsid is out of rangeconversation or account not foundchannel account does not own conversationchannel account is disconnectedunsupported message_tag: only HUMAN_AGENT is acceptedstaged attachment already claimedstaged attachment expiredtoo many forward targets (max 20)forward target account mismatchdatabase errormessenger graph api send failedsmtp send failed{\"recipient\":{\"id\":\"\"},\"message\":{\"text\":\"\"}}\"},\"messaging_type\":\"MESSAGE_TAG\",\"tag\":\"HUMAN_AGENT\"}{\"id\":,\"conversationId\":,\"channelAccountId\":,\"channel\":\"\",\"direction\":\"outbound\",\"contentType\":\"\",\"textContent\":\"\",\"content\":{},\"occurredAt\":\"\",\"status\":\"\",\"attachments\":[],\"reactions\":[]}{\"batchId\":\"\",\"clientBatchId\":\"\",\"messages\":[{\"clientOperationId\":\"\",\"sourceMessageId\":,\"status\":\"\",\"targets\":[{\"targetConversationId\":,\"clientBatchId\":\"fwd-\",\"errorCode\":null,\"errorMessage\":null}{\"reactionIcon\":\"\",\"count\":,\"includesMe\":,\"actors\":[]}truefalse{\"imported_count\":,\"updated_count\":,\"skipped_count\":,\"assigned_category_ids\":[ssl_tlsssl/tlsattachment unreadable, invalid path or too large@s.whatsapp.net@c.us@lid@g.usSELECT id, channel, enabled, connection_status, COALESCE(display_name,''), provider_account_key FROM channel_accounts WHERE channel = ?1 AND COALESCE(enabled, 1) = 1 AND connection_status = 'connected' ORDER BY id ASC LIMIT 1SELECT 1 FROM channel_accounts WHERE channel = ?1 LIMIT 1INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, created_at, updated_at) VALUES ((SELECT CASE WHEN COUNT(*) = 1 THEN MIN(x.id) END FROM (SELECT id, CASE WHEN substr(d,1,2)='00' THEN substr(d,3) WHEN substr(d,1,1)='0' AND length(d)=10 THEN '84'||substr(d,2) ELSE d END AS dn FROM (SELECT id, REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(phone),' ',''),'+',''),'-',''),'.',''),'(',''),')','') AS d FROM leads WHERE phone IS NOT NULL)) x WHERE x.dn = ?2), 'whatsapp', ?1, 'phone', ?2, ?2, ?3, CASE WHEN EXISTS (SELECT 1 FROM leads l WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(l.phone),' ',''),'+',''),'-',''),'.',''),'(',''),')','') IN (?2, '+' || ?2, CASE WHEN substr(?2,1,2)='84' THEN '0' || substr(?2,3) ELSE '' END)) THEN 'phone_match' ELSE 'unlinked' END, ?4, ?4) ON CONFLICT(channel, channel_account_id, identity_namespace, external_id) WHERE channel_account_id IS NOT NULL DO UPDATE SET display_name = COALESCE(NULLIF(excluded.display_name, ''), channel_identities.display_name), updated_at = excluded.updated_atINSERT OR IGNORE INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) SELECT ?1, i.id, 'member', ?4 FROM channel_identities i WHERE i.channel = 'whatsapp' AND i.channel_account_id = ?2 AND i.identity_namespace = 'phone' AND i.external_id = ?3 LIMIT 1invalid whatsapp phone or jid{\"id\":0,\"conversationId\":,\"channelAccountId\":,\"channel\":\"\",\"externalThreadId\":\"\",\"status\":\"created\"}INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, created_at, updated_at) VALUES ((SELECT CASE WHEN COUNT(*) = 1 THEN MIN(x.id) END FROM (SELECT id, CASE WHEN substr(d,1,2)='00' THEN substr(d,3) WHEN substr(d,1,1)='0' AND length(d)=10 THEN '84'||substr(d,2) ELSE d END AS dn FROM (SELECT id, REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(phone),' ',''),'+',''),'-',''),'.',''),'(',''),')','') AS d FROM leads WHERE phone IS NOT NULL)) x WHERE x.dn = ?2), 'whatsapp', ?1, 'phone', ?2, ?2, ?3, CASE WHEN (SELECT COUNT(*) FROM (SELECT CASE WHEN substr(d,1,2)='00' THEN substr(d,3) WHEN substr(d,1,1)='0' AND length(d)=10 THEN '84'||substr(d,2) ELSE d END AS dn FROM (SELECT REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(phone),' ',''),'+',''),'-',''),'.',''),'(',''),')','') AS d FROM leads WHERE phone IS NOT NULL)) x WHERE x.dn = ?2) = 1 THEN 'phone_match' ELSE 'unlinked' END, ?4, ?4) ON CONFLICT(channel, channel_account_id, identity_namespace, external_id) WHERE channel_account_id IS NOT NULL DO UPDATE SET display_name = COALESCE(NULLIF(excluded.display_name, ''), channel_identities.display_name), updated_at = excluded.updated_at"
 proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
@@ -232,6 +232,7 @@ proof 114 rule=func_sig target=72 lo=0 hi=0 witness=i64
 proof 115 rule=func_sig target=73 lo=2 hi=i64,i64 witness=i64
 proof 116 rule=func_sig target=74 lo=1 hi=i64 witness=i64
 proof 117 rule=func_sig target=75 lo=2 hi=i64,i64 witness=i64
+proof 118 rule=func_sig target=76 lo=3 hi=i64,i64,i64 witness=i64
 func_region_effect func=0 slot=3 pre=owned post=owned
 func_region_effect func=1 slot=3 pre=owned post=owned
 func_region_effect func=2 slots=2,3,5 pre=owned post=owned
@@ -308,6 +309,7 @@ func_region_effect func=72 slots=13,38,39 pre=owned post=owned
 func_region_effect func=73 slots=12,37..=39 pre=owned post=owned
 func_region_effect func=74 slots=23,24,27,37..=39 pre=owned post=owned
 func_region_effect func=75 slots=15..=18,38,39 pre=owned post=owned
+func_region_effect func=76 slots=32,34 pre=owned post=owned
 # func 43: set_err(i64, i64, i64) -> i64
 Func 43
 %3 = 0
@@ -3860,9 +3862,20 @@ $0 = ConstI64 0
 %17 = $0
 %18 = $0
 %19 = $0
+%20 = $0
+%21 = $0
+%22 = $0
+%23 = $0
+%24 = $0
+%25 = $0
+%26 = $0
+%27 = $0
+%28 = $0
+%29 = $0
 Call 65()
 $1 = LocalGet 0
 RegionStore 34 15 0
+RegionStore 34 20 0
 %1 = Call 48($1, 323, 16)
 $2 = CmpLt %1 0
 If $2
@@ -3883,15 +3896,43 @@ $5 = CmpLt %4 0
 If $5
 %4 = Call 48($1, 536, 12)
 End
-$6 = CmpLt %1 0
-$7 = CmpLt %2 0
-$8 = CmpLt %3 0
-$9 = MaskOr $7 $8
-$10 = MaskOr $6 $9
-If $10
+# Also look up optional "channel" (seg0 off 323 len 7) for account auto-resolution
+%21 = Call 48($1, 323, 7)
+$6 = CmpLt %2 0
+If $6
 $11 = Call 43(-100, 4739, 17)
 Return $11
 End
+# Validate phoneOrExternalId
+%22 = Call 49(%2, 2048, 512)
+$19 = CmpGt %22 0
+$20 = MaskNot $19
+If $20
+$24 = Call 43(-311, 4739, 17)
+Return $24
+End
+# Read optional initialMessage (if key present, must be non-empty)
+%24 = 0
+%23 = 0
+$im_pres = CmpLt %3 0
+$im_has = MaskNot $im_pres
+If $im_has
+%24 = 1
+%23 = Call 49(%3, 4096, 16000)
+$im_ok = CmpGt %23 0
+$im_bad = MaskNot $im_ok
+If $im_bad
+$im_err = Call 43(-311, 4739, 17)
+Return $im_err
+End
+End
+# Read optional displayName into 28672
+%5 = Call 49(%4, 28672, 256)
+# Resolve channelAccountId: either explicit > 0, or auto-resolve from channel
+%20 = 0
+$has_aid = CmpLt %1 0
+$aid_pres = MaskNot $has_aid
+If $aid_pres
 $12 = Call 4(%1)
 $13 = CmpLt $12 0
 $14 = CmpGt $12 9007199254740992
@@ -3900,43 +3941,10 @@ If $15
 $16 = Call 43(-100, 4756, 18)
 Return $16
 End
-$17 = Call 49(%2, 2048, 512)
-$18 = Call 49(%3, 4096, 16000)
-$19 = CmpGt $17 0
-$20 = MaskNot $19
-$21 = CmpGt $18 0
-$22 = MaskNot $21
-$23 = MaskOr $20 $22
-If $23
-$24 = Call 43(-311, 4739, 17)
-Return $24
+%20 = $12
 End
-%5 = Call 49(%4, 28672, 256)
-$25 = CmpGt %5 0
-$26 = MaskNot $25
-If $26
-$27 = ConstI64 2048
-$28 = ConstI64 28672
-%6 = 0
-Block
-Loop
-$29 = LocalGet 6
-$30 = CmpLt $29 $17
-$31 = MaskNot $30
-BrIf $31 1
-$32 = Add $27 $29
-$33 = RegionLoad u8x1 32 $32
-$34 = Cast $33
-$35 = Add $28 $29
-$36 = Cast u8x1 $34
-RegionStore u8x1 32 $35 $36
-%6 = Add $29 1
-Br 0
-End
-End
-Add $28 $17
-%5 = $17
-End
+$use_id = CmpGt %20 0
+If $use_id
 $37 = Call 47(15, 1116, 139)
 $38 = CmpEq $37 0
 $39 = MaskNot $38
@@ -3944,7 +3952,7 @@ If $39
 $40 = Call 43(-312, 4774, 33)
 Return $40
 End
-Call 25(15, 1, $12)
+Call 25(15, 1, %20)
 $41 = Call 27(15)
 $42 = CmpEq $41 100
 $43 = MaskNot $42
@@ -3953,53 +3961,147 @@ Call 28(15)
 $44 = Call 43(-312, 4774, 33)
 Return $44
 End
-$45 = Call 29(15, 1)
-$46 = ConstI64 0
-$47 = ConstI64 3072
+%26 = Call 29(15, 1)
 %7 = 0
 Block
 Loop
 $48 = LocalGet 7
-$49 = CmpLt $48 $45
+$49 = CmpLt $48 %26
 $50 = MaskNot $49
 BrIf $50 1
-$51 = Add $46 $48
-$52 = RegionLoad u8x1 17 $51
-$53 = Cast $52
-$54 = Add $47 $48
-$55 = Cast u8x1 $53
-RegionStore u8x1 32 $54 $55
+$52 = RegionLoad u8x1 17 $48
+$54 = Add 3072 $48
+RegionStore u8x1 32 $54 $52
 %7 = Add $48 1
 Br 0
 End
 End
-Add $47 $45
-$56 = Call 30(15, 2)
-$57 = Call 29(15, 3)
-$58 = ConstI64 0
-$59 = ConstI64 24576
+%27 = Call 30(15, 2)
+%28 = Call 29(15, 3)
 %8 = 0
 Block
 Loop
 $60 = LocalGet 8
-$61 = CmpLt $60 $57
+$61 = CmpLt $60 %28
 $62 = MaskNot $61
 BrIf $62 1
-$63 = Add $58 $60
-$64 = RegionLoad u8x1 17 $63
-$65 = Cast $64
-$66 = Add $59 $60
-$67 = Cast u8x1 $65
-RegionStore u8x1 32 $66 $67
+$64 = RegionLoad u8x1 17 $60
+$66 = Add 24576 $60
+RegionStore u8x1 32 $66 $64
 %8 = Add $60 1
 Br 0
 End
 End
-Add $59 $57
 Call 28(15)
+Else
+# Auto-resolve connected enabled account by "channel"
+$ch_miss = CmpLt %21 0
+If $ch_miss
+$e_noaid = Call 43(-100, 4739, 17)
+Return $e_noaid
+End
+$ch_len = Call 49(%21, 3072, 64)
+$ch_ok = CmpGt $ch_len 0
+$ch_bad = MaskNot $ch_ok
+If $ch_bad
+$e_noch = Call 43(-100, 4739, 17)
+Return $e_noch
+End
+$rc_ch = Call 47(15, 5830, 225)
+$rc_ch_ok = CmpEq $rc_ch 0
+$rc_ch_bad = MaskNot $rc_ch_ok
+If $rc_ch_bad
+$e_chsql = Call 43(-312, 4774, 33)
+Return $e_chsql
+End
+%7 = 0
+Block
+Loop
+$c7 = LocalGet 7
+$c7lt = CmpLt $c7 $ch_len
+$c7dn = MaskNot $c7lt
+BrIf $c7dn 1
+$c7s = Add 3072 $c7
+$c7b = RegionLoad u8x1 32 $c7s
+RegionStore u8x1 17 $c7 $c7b
+%7 = Add $c7 1
+Br 0
+End
+End
+Call 24(15, 1, $ch_len)
+$st_ch = Call 27(15)
+$st_ch_row = CmpEq $st_ch 100
+$st_ch_miss = MaskNot $st_ch_row
+If $st_ch_miss
+Call 28(15)
+# Distinguish disconnected vs no account for this channel
+$rc_ex = Call 47(15, 6055, 57)
+$rc_ex_ok = CmpEq $rc_ex 0
+If $rc_ex_ok
+%7 = 0
+Block
+Loop
+$e7 = LocalGet 7
+$e7lt = CmpLt $e7 $ch_len
+$e7dn = MaskNot $e7lt
+BrIf $e7dn 1
+$e7s = Add 3072 $e7
+$e7b = RegionLoad u8x1 32 $e7s
+RegionStore u8x1 17 $e7 $e7b
+%7 = Add $e7 1
+Br 0
+End
+End
+Call 24(15, 1, $ch_len)
+$st_ex = Call 27(15)
+Call 28(15)
+$ex_row = CmpEq $st_ex 100
+If $ex_row
+$e_disc = Call 43(-301, 4848, 31)
+Return $e_disc
+End
+End
+$e_nf = Call 43(-312, 4774, 33)
+Return $e_nf
+End
+%20 = Call 30(15, 0)
+%26 = Call 29(15, 1)
+%7 = 0
+Block
+Loop
+$r7 = LocalGet 7
+$r7lt = CmpLt $r7 %26
+$r7dn = MaskNot $r7lt
+BrIf $r7dn 1
+$r7b = RegionLoad u8x1 17 $r7
+$r7d = Add 3072 $r7
+RegionStore u8x1 32 $r7d $r7b
+%7 = Add $r7 1
+Br 0
+End
+End
+%27 = Call 30(15, 2)
+%28 = Call 29(15, 3)
+%8 = 0
+Block
+Loop
+$r8 = LocalGet 8
+$r8lt = CmpLt $r8 %28
+$r8dn = MaskNot $r8lt
+BrIf $r8dn 1
+$r8b = RegionLoad u8x1 17 $r8
+$r8d = Add 24576 $r8
+RegionStore u8x1 32 $r8d $r8b
+%8 = Add $r8 1
+Br 0
+End
+End
+Call 28(15)
+End
+# Check account enabled & connection_status == "connected"
 $68 = ConstI64 24576
 %9 = 0
-$69 = CmpEq $57 9
+$69 = CmpEq %28 9
 If $69
 %9 = 1
 %10 = 0
@@ -4027,14 +4129,70 @@ End
 End
 End
 $81 = LocalGet 9
-$82 = CmpEq $56 0
+$82 = CmpEq %27 0
 $83 = CmpEq $81 0
 $84 = MaskOr $82 $83
 If $84
 $85 = Call 43(-301, 4848, 31)
 Return $85
 End
-$86 = Call 50(3072, $45)
+$86 = Call 50(3072, %26)
+# RS #555: Normalize WhatsApp phoneOrExternalId -> <digits>@s.whatsapp.net (or keep valid @lid/@g.us)
+%25 = 0
+$is_wa = CmpEq $86 1
+If $is_wa
+$nlen = Call 76(2048, %22, 26000)
+$nbad = CmpLt $nlen 1
+If $nbad
+$e_wa = Call 43(-311, 7541, 29)
+Return $e_wa
+End
+%22 = $nlen
+%25 = RegionLoad 34 20
+End
+# Default displayName if missing: "+<digits>" for WA phone, else external_thread_id
+$25 = CmpGt %5 0
+$26 = MaskNot $25
+If $26
+$has_dig = CmpGt %25 0
+If $has_dig
+$pl_b = Cast u8x1 43
+RegionStore u8x1 32 28672 $pl_b
+%6 = 0
+Block
+Loop
+$d6 = LocalGet 6
+$d6lt = CmpLt $d6 %25
+$d6dn = MaskNot $d6lt
+BrIf $d6dn 1
+$d6s = Add 26000 $d6
+$d6b = RegionLoad u8x1 32 $d6s
+$d6d = Add 28673 $d6
+RegionStore u8x1 32 $d6d $d6b
+%6 = Add $d6 1
+Br 0
+End
+End
+%5 = Add %25 1
+Else
+%6 = 0
+Block
+Loop
+$29 = LocalGet 6
+$30 = CmpLt $29 %22
+$31 = MaskNot $30
+BrIf $31 1
+$32 = Add 2048 $29
+$33 = RegionLoad u8x1 32 $32
+$35 = Add 28672 $29
+RegionStore u8x1 32 $35 $33
+%6 = Add $29 1
+Br 0
+End
+End
+%5 = %22
+End
+End
 %11 = 236
 %12 = 6
 $87 = CmpEq $86 3
@@ -4046,28 +4204,22 @@ End
 $88 = Call 47(15, 1255, 116)
 $89 = CmpEq $88 0
 If $89
-Call 25(15, 1, $12)
-$90 = ConstI64 2048
-$91 = ConstI64 0
+Call 25(15, 1, %20)
 %14 = 0
 Block
 Loop
 $92 = LocalGet 14
-$93 = CmpLt $92 $17
+$93 = CmpLt $92 %22
 $94 = MaskNot $93
 BrIf $94 1
-$95 = Add $90 $92
+$95 = Add 2048 $92
 $96 = RegionLoad u8x1 32 $95
-$97 = Cast $96
-$98 = Add $91 $92
-$99 = Cast u8x1 $97
-RegionStore u8x1 17 $98 $99
+RegionStore u8x1 17 $92 $96
 %14 = Add $92 1
 Br 0
 End
 End
-Add $91 $17
-Call 24(15, 2, $17)
+Call 24(15, 2, %22)
 %15 = 0
 Block
 Loop
@@ -4077,9 +4229,7 @@ $102 = MaskNot $101
 BrIf $102 1
 $103 = Add %11 $100
 $104 = ConstDataLoad u8x1 0 $103
-$105 = Cast $104
-$106 = Cast u8x1 $105
-RegionStore u8x1 17 $100 $106
+RegionStore u8x1 17 $100 $104
 %15 = Add $100 1
 Br 0
 End
@@ -4098,28 +4248,22 @@ If $110
 $111 = Call 47(15, 1371, 182)
 $112 = CmpEq $111 0
 If $112
-Call 25(15, 1, $12)
-$113 = ConstI64 2048
-$114 = ConstI64 0
+Call 25(15, 1, %20)
 %16 = 0
 Block
 Loop
 $115 = LocalGet 16
-$116 = CmpLt $115 $17
+$116 = CmpLt $115 %22
 $117 = MaskNot $116
 BrIf $117 1
-$118 = Add $113 $115
+$118 = Add 2048 $115
 $119 = RegionLoad u8x1 32 $118
-$120 = Cast $119
-$121 = Add $114 $115
-$122 = Cast u8x1 $120
-RegionStore u8x1 17 $121 $122
+RegionStore u8x1 17 $115 $119
 %16 = Add $115 1
 Br 0
 End
 End
-Add $114 $17
-Call 24(15, 2, $17)
+Call 24(15, 2, %22)
 %17 = 0
 Block
 Loop
@@ -4129,16 +4273,12 @@ $125 = MaskNot $124
 BrIf $125 1
 $126 = Add %11 $123
 $127 = ConstDataLoad u8x1 0 $126
-$128 = Cast $127
-$129 = Cast u8x1 $128
-RegionStore u8x1 17 $123 $129
+RegionStore u8x1 17 $123 $127
 %17 = Add $123 1
 Br 0
 End
 End
 Call 24(15, 3, %12)
-$130 = ConstI64 28672
-$131 = ConstI64 0
 $132 = LocalGet 5
 %18 = 0
 Block
@@ -4147,19 +4287,14 @@ $133 = LocalGet 18
 $134 = CmpLt $133 $132
 $135 = MaskNot $134
 BrIf $135 1
-$136 = Add $130 $133
+$136 = Add 28672 $133
 $137 = RegionLoad u8x1 32 $136
-$138 = Cast $137
-$139 = Add $131 $133
-$140 = Cast u8x1 $138
-RegionStore u8x1 17 $139 $140
+RegionStore u8x1 17 $133 $137
 %18 = Add $133 1
 Br 0
 End
 End
-Add $131 $132
 Call 24(15, 4, %5)
-$141 = ConstI64 0
 %19 = 0
 Block
 Loop
@@ -4169,15 +4304,11 @@ $144 = MaskNot $143
 BrIf $144 1
 $145 = Add 250100 $142
 $146 = RegionLoad u8x1 32 $145
-$147 = Cast $146
-$148 = Add $141 $142
-$149 = Cast u8x1 $147
-RegionStore u8x1 17 $148 $149
+RegionStore u8x1 17 $142 $146
 %19 = Add $142 1
 Br 0
 End
 End
-Add $141 20
 Call 24(15, 5, 20)
 Call 27(15)
 Call 28(15)
@@ -4185,21 +4316,133 @@ $150 = RegionLoad 15 0
 %13 = FfiCall 10 $150
 End
 End
+# RS #555: Best-effort upsert channel_identities (phone) + conversation_participants for WhatsApp direct
+$wa_id_go = CmpGt %25 0
+$cid_pos = CmpGt %13 0
+$do_id = MaskAnd $wa_id_go $cid_pos
+If $do_id
+$rc_id = Call 47(15, 7670, 1249)
+$rc_id_ok = CmpEq $rc_id 0
+If $rc_id_ok
+Call 25(15, 1, %20)
+%16 = 0
+Block
+Loop
+$i16 = LocalGet 16
+$i16lt = CmpLt $i16 %25
+$i16dn = MaskNot $i16lt
+BrIf $i16dn 1
+$i16s = Add 26000 $i16
+$i16b = RegionLoad u8x1 32 $i16s
+RegionStore u8x1 17 $i16 $i16b
+%16 = Add $i16 1
+Br 0
+End
+End
+Call 24(15, 2, %25)
+%18 = 0
+Block
+Loop
+$n18 = LocalGet 18
+$n18lt = CmpLt $n18 %5
+$n18dn = MaskNot $n18lt
+BrIf $n18dn 1
+$n18s = Add 28672 $n18
+$n18b = RegionLoad u8x1 32 $n18s
+RegionStore u8x1 17 $n18 $n18b
+%18 = Add $n18 1
+Br 0
+End
+End
+Call 24(15, 3, %5)
+%19 = 0
+Block
+Loop
+$t19 = LocalGet 19
+$t19lt = CmpLt $t19 20
+$t19dn = MaskNot $t19lt
+BrIf $t19dn 1
+$t19s = Add 250100 $t19
+$t19b = RegionLoad u8x1 32 $t19s
+RegionStore u8x1 17 $t19 $t19b
+%19 = Add $t19 1
+Br 0
+End
+End
+Call 24(15, 4, 20)
+Call 27(15)
+Call 28(15)
+End
+$rc_pt = Call 47(15, 7253, 288)
+$rc_pt_ok = CmpEq $rc_pt 0
+If $rc_pt_ok
+Call 25(15, 1, %13)
+Call 25(15, 2, %20)
+%16 = 0
+Block
+Loop
+$p16 = LocalGet 16
+$p16lt = CmpLt $p16 %25
+$p16dn = MaskNot $p16lt
+BrIf $p16dn 1
+$p16s = Add 26000 $p16
+$p16b = RegionLoad u8x1 32 $p16s
+RegionStore u8x1 17 $p16 $p16b
+%16 = Add $p16 1
+Br 0
+End
+End
+Call 24(15, 3, %25)
+%19 = 0
+Block
+Loop
+$pt19 = LocalGet 19
+$pt19lt = CmpLt $pt19 20
+$pt19dn = MaskNot $pt19lt
+BrIf $pt19dn 1
+$pt19s = Add 250100 $pt19
+$pt19b = RegionLoad u8x1 32 $pt19s
+RegionStore u8x1 17 $pt19 $pt19b
+%19 = Add $pt19 1
+Br 0
+End
+End
+Call 24(15, 4, 20)
+Call 27(15)
+Call 28(15)
+End
+End
 RegionStore 34 8 %13
-RegionStore 34 9 $12
-RegionStore 34 11 $17
-RegionStore 34 12 $45
+RegionStore 34 9 %20
+RegionStore 34 11 %22
+RegionStore 34 12 %26
 RegionStore 34 10 $86
-$151 = Call 54(%13, $12, 4096, $18)
+$has_im2 = CmpEq %24 1
+If $has_im2
+$151 = Call 54(%13, %20, 4096, %23)
 $152 = CmpGt $151 0
 $153 = MaskNot $152
 If $153
 $154 = Call 43(-109, 5054, 14)
 Return $154
 End
-$155 = Call 55(0, $151, 4096, $18)
+$155 = Call 55(0, $151, 4096, %23)
 RegionStore 34 1 0
 RegionStore 34 2 $155
+Return 0
+End
+# No initialMessage: return conversation metadata JSON
+%29 = Call 44(0, 7570, 25)
+%29 = Call 46(%29, %13)
+%29 = Call 44(%29, 7595, 20)
+%29 = Call 46(%29, %20)
+%29 = Call 44(%29, 7615, 12)
+%29 = Call 45(%29, 3072, %26)
+%29 = Call 44(%29, 7627, 22)
+%29 = Call 45(%29, 2048, %22)
+%29 = Call 44(%29, 7649, 21)
+RegionStore 34 1 0
+RegionStore 34 2 %29
 End 0
 # func 62: obox::op_forward_message(i64) -> i64
 Func 62
@@ -5694,4 +5937,307 @@ Br 0
 End
 End
 $16 = End 1
-output 8401
+# func 76: norm_wa_jid(i64, i64, i64) -> i64
+Func 76
+$src = LocalGet 0
+$slen = LocalGet 1
+$ddst = LocalGet 2
+RegionStore 34 20 0
+%3 = 0
+%4 = $slen
+# Trim leading ASCII whitespace
+Block
+Loop
+$lt3 = CmpLt %3 %4
+$dn3 = MaskNot $lt3
+BrIf $dn3 1
+$p3 = Add $src %3
+$b3 = RegionLoad u8x1 32 $p3
+$c3 = Cast $b3
+$ws3a = CmpEq $c3 32
+$ws3b = CmpEq $c3 9
+$ws3c = CmpEq $c3 10
+$ws3d = CmpEq $c3 13
+$ws3ab = MaskOr $ws3a $ws3b
+$ws3cd = MaskOr $ws3c $ws3d
+$ws3 = MaskOr $ws3ab $ws3cd
+$nws3 = MaskNot $ws3
+BrIf $nws3 1
+%3 = Add %3 1
+Br 0
+End
+End
+# Trim trailing ASCII whitespace
+Block
+Loop
+$lt4 = CmpLt %3 %4
+$dn4 = MaskNot $lt4
+BrIf $dn4 1
+$p4m = Sub %4 1
+$p4 = Add $src $p4m
+$b4 = RegionLoad u8x1 32 $p4
+$c4 = Cast $b4
+$ws4a = CmpEq $c4 32
+$ws4b = CmpEq $c4 9
+$ws4c = CmpEq $c4 10
+$ws4d = CmpEq $c4 13
+$ws4ab = MaskOr $ws4a $ws4b
+$ws4cd = MaskOr $ws4c $ws4d
+$ws4 = MaskOr $ws4ab $ws4cd
+$nws4 = MaskNot $ws4
+BrIf $nws4 1
+%4 = Sub %4 1
+Br 0
+End
+End
+$tlen = Sub %4 %3
+$tok = CmpGt $tlen 0
+$tbad = MaskNot $tok
+If $tbad
+Return -1
+End
+# Find first '@' in [src+%3 .. src+%4)
+%5 = -1
+%6 = %3
+Block
+Loop
+$lt6 = CmpLt %6 %4
+$dn6 = MaskNot $lt6
+BrIf $dn6 1
+$p6 = Add $src %6
+$b6 = RegionLoad u8x1 32 $p6
+$c6 = Cast $b6
+$isat = CmpEq $c6 64
+If $isat
+%5 = %6
+Br 2
+End
+%6 = Add %6 1
+Br 0
+End
+End
+# %7 = end of phone part (either %4 or %5)
+%7 = %4
+$has_at = CmpLt %5 0
+$no_at = MaskNot $has_at
+If $no_at
+$loc_len = Sub %5 %3
+$loc_ok = CmpGt $loc_len 0
+$loc_bad = MaskNot $loc_ok
+If $loc_bad
+Return -1
+End
+$suf_off = Add $src %5
+$suf_len = Sub %4 %5
+$is_lid = Call 66($suf_off, $suf_len, 5821, 4)
+$is_gus = Call 66($suf_off, $suf_len, 5825, 5)
+$keep_raw = BitOr $is_lid $is_gus
+$k_yes = CmpEq $keep_raw 1
+If $k_yes
+%8 = %3
+Block
+Loop
+$v8lt = CmpLt %8 %5
+$v8dn = MaskNot $v8lt
+BrIf $v8dn 1
+$v8p = Add $src %8
+$v8b = RegionLoad u8x1 32 $v8p
+$v8c = Cast $v8b
+$v8ge0 = CmpLt $v8c 48
+$v8nge0 = MaskNot $v8ge0
+$v8le9 = CmpGt $v8c 57
+$v8nle9 = MaskNot $v8le9
+$v8dig = MaskAnd $v8nge0 $v8nle9
+$v8col = CmpEq $v8c 58
+$v8dsh = CmpEq $v8c 45
+$v8ok1 = MaskOr $v8dig $v8col
+$v8ok = MaskOr $v8ok1 $v8dsh
+$v8bad = MaskNot $v8ok
+If $v8bad
+Return -1
+End
+%8 = Add %8 1
+Br 0
+End
+End
+$shift = CmpGt %3 0
+If $shift
+%8 = 0
+Block
+Loop
+$k8lt = CmpLt %8 $tlen
+$k8dn = MaskNot $k8lt
+BrIf $k8dn 1
+$k8s0 = Add %3 %8
+$k8s = Add $src $k8s0
+$k8b = RegionLoad u8x1 32 $k8s
+$k8d = Add $src %8
+RegionStore u8x1 32 $k8d $k8b
+%8 = Add %8 1
+Br 0
+End
+End
+End
+Return $tlen
+End
+$is_swa = Call 66($suf_off, $suf_len, 5801, 15)
+$is_cus = Call 66($suf_off, $suf_len, 5816, 5)
+$is_pn = BitOr $is_swa $is_cus
+$pn_ok = CmpEq $is_pn 1
+$pn_bad = MaskNot $pn_ok
+If $pn_bad
+Return -1
+End
+%7 = %5
+End
+# Extract digits from [src+%3 .. src+%7) into ddst (max 32)
+%8 = %3
+%9 = 0
+Block
+Loop
+$lt8 = CmpLt %8 %7
+$dn8 = MaskNot $lt8
+BrIf $dn8 1
+$p8 = Add $src %8
+$b8 = RegionLoad u8x1 32 $p8
+$c8 = Cast $b8
+# Skip +, space, tab, -, (, ), .
+$sk1 = CmpEq $c8 43
+$sk2 = CmpEq $c8 32
+$sk3 = CmpEq $c8 9
+$sk4 = CmpEq $c8 45
+$sk5 = CmpEq $c8 40
+$sk6 = CmpEq $c8 41
+$sk7 = CmpEq $c8 46
+$ska = MaskOr $sk1 $sk2
+$skb = MaskOr $sk3 $sk4
+$skc = MaskOr $sk5 $sk6
+$skab = MaskOr $ska $skb
+$skcd = MaskOr $skc $sk7
+$skip = MaskOr $skab $skcd
+If $skip
+%8 = Add %8 1
+Br 1
+End
+$ge0 = CmpLt $c8 48
+$nge0 = MaskNot $ge0
+$le9 = CmpGt $c8 57
+$nle9 = MaskNot $le9
+$isd = MaskAnd $nge0 $nle9
+$notd = MaskNot $isd
+If $notd
+Return -1
+End
+$ov = CmpLt %9 32
+$ov_bad = MaskNot $ov
+If $ov_bad
+Return -1
+End
+$dpos = Add $ddst %9
+RegionStore u8x1 32 $dpos $b8
+%9 = Add %9 1
+%8 = Add %8 1
+Br 0
+End
+End
+# Strip leading "00" (international dialing prefix)
+$ge2 = CmpGt %9 1
+If $ge2
+$d0b = RegionLoad u8x1 32 $ddst
+$d0 = Cast $d0b
+$d1p = Add $ddst 1
+$d1b = RegionLoad u8x1 32 $d1p
+$d1 = Cast $d1b
+$z0 = CmpEq $d0 48
+$z1 = CmpEq $d1 48
+$zz = MaskAnd $z0 $z1
+If $zz
+$nl = Sub %9 2
+%8 = 0
+Block
+Loop
+$s8lt = CmpLt %8 $nl
+$s8dn = MaskNot $s8lt
+BrIf $s8dn 1
+$s8s0 = Add %8 2
+$s8s = Add $ddst $s8s0
+$s8b = RegionLoad u8x1 32 $s8s
+$s8d = Add $ddst %8
+RegionStore u8x1 32 $s8d $s8b
+%8 = Add %8 1
+Br 0
+End
+End
+%9 = $nl
+End
+End
+# VN domestic 10-digit starting with '0' -> '84' + rest (11 digits)
+$is10 = CmpEq %9 10
+If $is10
+$v0b = RegionLoad u8x1 32 $ddst
+$v0 = Cast $v0b
+$vis0 = CmpEq $v0 48
+If $vis0
+%8 = 9
+Block
+Loop
+$vlt = CmpGt %8 0
+$vdn = MaskNot $vlt
+BrIf $vdn 1
+$vs = Add $ddst %8
+$vb = RegionLoad u8x1 32 $vs
+$vd0 = Add %8 1
+$vd = Add $ddst $vd0
+RegionStore u8x1 32 $vd $vb
+%8 = Sub %8 1
+Br 0
+End
+End
+$b8ch = Cast u8x1 56
+$b4ch = Cast u8x1 52
+RegionStore u8x1 32 $ddst $b8ch
+$dd1 = Add $ddst 1
+RegionStore u8x1 32 $dd1 $b4ch
+%9 = 11
+End
+End
+# Validate 7 <= dlen <= 15
+$lt7 = CmpLt %9 7
+$gt15 = CmpGt %9 15
+$bad_len = MaskOr $lt7 $gt15
+If $bad_len
+Return -1
+End
+RegionStore 34 20 %9
+# Write digits + "@s.whatsapp.net" back to src
+%8 = 0
+Block
+Loop
+$w8lt = CmpLt %8 %9
+$w8dn = MaskNot $w8lt
+BrIf $w8dn 1
+$w8s = Add $ddst %8
+$w8b = RegionLoad u8x1 32 $w8s
+$w8d = Add $src %8
+RegionStore u8x1 32 $w8d $w8b
+%8 = Add %8 1
+Br 0
+End
+End
+%8 = 0
+Block
+Loop
+$a8lt = CmpLt %8 15
+$a8dn = MaskNot $a8lt
+BrIf $a8dn 1
+$a8s = Add 5801 %8
+$a8b = ConstDataLoad u8x1 0 $a8s
+$a8d0 = Add %9 %8
+$a8d = Add $src $a8d0
+RegionStore u8x1 32 $a8d $a8b
+%8 = Add %8 1
+Br 0
+End
+End
+$out_len = Add %9 15
+End $out_len

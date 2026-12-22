@@ -280,6 +280,8 @@ proof 122 rule=func_sig target=103 lo=0 hi=0 witness=i64
 proof 123 rule=func_sig target=104 lo=0 hi=0 witness=i64
 proof 124 rule=func_sig target=zdom::init lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zdom::trim_scratch lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=150 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=151 lo=3 hi=i64,i64,i64 witness=i64
 proof 125 rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=107 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=108 lo=0 hi=0 witness=i64
@@ -472,6 +474,8 @@ func_region_effect func=145 slot=0 pre=owned post=owned
 func_region_effect func=146 slots=0,1,30 pre=owned post=owned
 func_region_effect func=147 slots=0,1,30 pre=owned post=owned
 func_region_effect func=148 slots=0..=32 pre=owned post=owned
+func_region_effect func=150 slots=0,1 pre=owned post=owned
+func_region_effect func=151 slots=0,1 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -847,6 +851,16 @@ data seg 0 {
   S_369 = "audio"
   S_370 = "file"
   S_371 = "forward_source_unsupported: only text can be forwarded by this op; media goes through stageFromAttachment + sendMessage"
+  S_372 = "not_found: zalo_user_not_found_or_search_disabled"
+  S_373 = "not_found: zalo_user_not_found_or_search_disabled (zalo error_code="
+  S_374 = "invalid_request: invalid Zalo phone number (zalo error_code="
+  S_375 = "provider_failure: Zalo API error (error_code="
+  S_376 = ", http="
+  S_377 = ")"
+  S_378 = "provider_failure: Zalo network error (rc=-15)"
+  S_379 = "provider_failure: Zalo HTTP error (http="
+  S_380 = "provider_failure: Zalo API call failed (rc="
+  S_381 = "provider_failure: Zalo API rate limited (zalo error_code="
 }
 
 # func 15: pack_span
@@ -2497,12 +2511,37 @@ $f86_ok = CmpGt $f86_rc -1
 If $f86_ok
   Return $f86_rc
 End
+$f86_http = RegionLoad i64x1 14 0
+$f86_zerr = RegionLoad i64x1 14 1
 $f86_is_a = CmpEq $f86_rc -10
-If $f86_is_a
+$f86_is_9 = CmpEq $f86_rc -9
+$f86_is_102 = CmpEq $f86_zerr 102
+$f86_auth9 = MaskAnd $f86_is_9 $f86_is_102
+$f86_any_a = MaskOr $f86_is_a $f86_auth9
+If $f86_any_a
   $f86_e1 = Call 16(ERR_PROVIDER_AUTH, S_1.off, S_1.len)
   Return $f86_e1
 End
-$f86_e2 = Call 16(ERR_PROVIDER_FAILURE, S_2.off, S_2.len)
+If $f86_is_9
+  $f86_is_114 = CmpEq $f86_zerr 114
+  If $f86_is_114
+    $f86_e114 = Call 150(ERR_PROVIDER_FAILURE, S_381.off, S_381.len, $f86_zerr)
+    Return $f86_e114
+  End
+  $f86_e9 = Call 151(ERR_PROVIDER_FAILURE, $f86_zerr, $f86_http)
+  Return $f86_e9
+End
+$f86_is_15 = CmpEq $f86_rc -15
+If $f86_is_15
+  $f86_e15 = Call 16(ERR_PROVIDER_FAILURE, S_378.off, S_378.len)
+  Return $f86_e15
+End
+$f86_is_8 = CmpEq $f86_rc -8
+If $f86_is_8
+  $f86_e8 = Call 150(ERR_PROVIDER_FAILURE, S_379.off, S_379.len, $f86_http)
+  Return $f86_e8
+End
+$f86_e2 = Call 150(ERR_PROVIDER_FAILURE, S_380.off, S_380.len, $f86_rc)
 End $f86_e2
 
 # func 87: load_acc
@@ -3607,6 +3646,12 @@ local %mid = 6
 local %stmt = 7
 local %is_ph = 8
 local %cid = 9
+local %pi = 10
+local %dcnt = 11
+local %all_ph = 12
+local %has_pl = 13
+local %d0 = 14
+local %d1 = 15
 $f96_ai = Call 74(S_12.off, S_12.len, S_34.off, S_34.len)
 %acc_id = Call 76($f96_ai, 0)
 $f96_pi = Call 74(S_101.off, S_101.len, S_102.off, S_102.len)
@@ -3615,6 +3660,25 @@ $f96_rb = CmpLt %raw_l 1
 If $f96_rb
   $f96_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f96_e
+End
+# RS #555 QA B1: reject ASCII control characters (< 32, e.g. \r, \n, \0) in phoneOrExternalId
+%pi = 0
+Block
+  Loop
+    $f96_clt = CmpLt %pi %raw_l
+    $f96_cdn = MaskNot $f96_clt
+    BrIf $f96_cdn 1
+    $f96_cp = Add COL_A %pi
+    $f96_cb = RegionLoad u8x1 0 $f96_cp
+    $f96_cc = Cast $f96_cb
+    $f96_ctl = CmpLt $f96_cc 32
+    If $f96_ctl
+      $f96_ectl = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
+      Return $f96_ectl
+    End
+    %pi = Add %pi 1
+    Br 0
+  End
 End
 $f96_di = Call 74(S_103.off, S_103.len, S_104.off, S_104.len)
 %dn_l = Call 75($f96_di, COL_B)
@@ -3634,22 +3698,114 @@ If $f96_ab
   Return %acc_id
 End
 RegionStore i64x1 1 18 %acc_id
-$f96_c0 = RegionLoad u8x1 0 COL_A
-$f96_c0i = Cast $f96_c0
-$f96_is0 = CmpEq $f96_c0i 48
-$f96_isp = CmpEq $f96_c0i 43
-$f96_p_pre = MaskOr $f96_is0 $f96_isp
-$f96_le15 = CmpLt %raw_l 16
-$f96_do_fu = MaskAnd $f96_p_pre $f96_le15
+# RS #555: detect & sanitize phone formats (0xxx, +84xxx, 84xxx, with spaces/-/()/.) vs raw Zalo UID
+%pi = 0
+%dcnt = 0
+%all_ph = 1
+%has_pl = 0
+%d0 = 0
+%d1 = 0
+Block
+  Loop
+    $f96_plt = CmpLt %pi %raw_l
+    $f96_pdn = MaskNot $f96_plt
+    BrIf $f96_pdn 1
+    $f96_pp = Add COL_A %pi
+    $f96_pb = RegionLoad u8x1 0 $f96_pp
+    $f96_pc = Cast $f96_pb
+    $f96_ge0 = CmpLt $f96_pc 48
+    $f96_nge0 = MaskNot $f96_ge0
+    $f96_le9 = CmpGt $f96_pc 57
+    $f96_nle9 = MaskNot $f96_le9
+    $f96_isd = MaskAnd $f96_nge0 $f96_nle9
+    If $f96_isd
+      $f96_room = CmpLt %dcnt 32
+      If $f96_room
+        $f96_dp = Add COL_C %dcnt
+        RegionStore u8x1 0 $f96_dp $f96_pb
+      End
+      $f96_eq0 = CmpEq %dcnt 0
+      If $f96_eq0
+        %d0 = $f96_pc
+      End
+      $f96_eq1 = CmpEq %dcnt 1
+      If $f96_eq1
+        %d1 = $f96_pc
+      End
+      %dcnt = Add %dcnt 1
+    Else
+      $f96_s1 = CmpEq $f96_pc 43
+      If $f96_s1
+        %has_pl = 1
+      End
+      $f96_s2 = CmpEq $f96_pc 32
+      $f96_s3 = CmpEq $f96_pc 9
+      $f96_s4 = CmpEq $f96_pc 45
+      $f96_s5 = CmpEq $f96_pc 40
+      $f96_s6 = CmpEq $f96_pc 41
+      $f96_s7 = CmpEq $f96_pc 46
+      $f96_ps_a = MaskOr $f96_s1 $f96_s2
+      $f96_ps_b = MaskOr $f96_s3 $f96_s4
+      $f96_ps_c = MaskOr $f96_s5 $f96_s6
+      $f96_ps_ab = MaskOr $f96_ps_a $f96_ps_b
+      $f96_ps_cd = MaskOr $f96_ps_c $f96_s7
+      $f96_sep = MaskOr $f96_ps_ab $f96_ps_cd
+      $f96_nsep = MaskNot $f96_sep
+      If $f96_nsep
+        %all_ph = 0
+        Br 3
+      End
+    End
+    %pi = Add %pi 1
+    Br 0
+  End
+End
+$f96_ap_ok = CmpEq %all_ph 1
+$f96_ge7 = CmpGt %dcnt 6
+$f96_le15 = CmpLt %dcnt 16
+$f96_r715 = MaskAnd $f96_ge7 $f96_le15
+$f96_pl_ok = CmpEq %has_pl 1
+$f96_c_pl = MaskAnd $f96_pl_ok $f96_r715
+$f96_d0_0 = CmpEq %d0 48
+$f96_ge9 = CmpGt %dcnt 8
+$f96_r915 = MaskAnd $f96_ge9 $f96_le15
+$f96_c_0 = MaskAnd $f96_d0_0 $f96_r915
+$f96_d0_8 = CmpEq %d0 56
+$f96_d1_4 = CmpEq %d1 52
+$f96_is84 = MaskAnd $f96_d0_8 $f96_d1_4
+$f96_ge10 = CmpGt %dcnt 9
+$f96_le12 = CmpLt %dcnt 13
+$f96_r1012 = MaskAnd $f96_ge10 $f96_le12
+$f96_c_84 = MaskAnd $f96_is84 $f96_r1012
+$f96_c_any1 = MaskOr $f96_c_pl $f96_c_0
+$f96_c_any = MaskOr $f96_c_any1 $f96_c_84
+$f96_do_fu = MaskAnd $f96_ap_ok $f96_c_any
 %uid_l = %raw_l
 If $f96_do_fu
   _ = Call 44()
   _ = Call 49(S_107.off, S_107.len)
-  _ = Call 52(COL_A, %raw_l)
+  _ = Call 52(COL_C, %dcnt)
   $f96_fl = Call 56()
   $f96_frc = Call 86(S_109.off, S_109.len, $f96_fl)
   $f96_fb = CmpLt $f96_frc 0
   If $f96_fb
+    $f96_rawrc = RegionLoad i64x1 1 52
+    $f96_zerr = RegionLoad i64x1 14 1
+    $f96_is9 = CmpEq $f96_rawrc -9
+    If $f96_is9
+      $f96_e216 = CmpEq $f96_zerr 216
+      $f96_e219 = CmpEq $f96_zerr 219
+      $f96_is_nf = MaskOr $f96_e216 $f96_e219
+      If $f96_is_nf
+        $f96_enf2 = Call 150(ERR_NOT_FOUND, S_373.off, S_373.len, $f96_zerr)
+        Return $f96_enf2
+      End
+      $f96_e212 = CmpEq $f96_zerr 212
+      If $f96_e212
+        $f96_einv = Call 150(ERR_INVALID_REQUEST, S_374.off, S_374.len, $f96_zerr)
+        Return $f96_einv
+      End
+    End
     Return $f96_frc
   End
   $f96_nc = Call 71($f96_frc)
@@ -3661,7 +3817,7 @@ If $f96_do_fu
     If $f96_uok
       %uid_l = $f96_ul
     Else
-      $f96_enf = Call 16(ERR_NOT_FOUND, S_4.off, S_4.len)
+      $f96_enf = Call 16(ERR_NOT_FOUND, S_372.off, S_372.len)
       Return $f96_enf
     End
     $f96_need_dn = CmpEq %dn_l 0
@@ -3680,6 +3836,9 @@ If $f96_do_fu
         End
       End
     End
+  Else
+    $f96_enf3 = Call 16(ERR_NOT_FOUND, S_372.off, S_372.len)
+    Return $f96_enf3
   End
 End
 %stmt = Call 78(S_110.off, S_110.len)
@@ -8917,5 +9076,36 @@ If $f149_g24
   _ = RegionNew u8x1 24 4096
 End
 End 0
+
+# func 150: set_err_num(code, pre_so, pre_sl, val) -> code
+$fn_150 = Func 150
+local %code = 0
+local %pre_so = 1
+local %pre_sl = 2
+local %val = 3
+RegionStore i64x1 1 4 0
+_ = Call 35(%pre_so, %pre_sl)
+_ = Call 37(%val)
+_ = Call 35(S_377.off, S_377.len)
+$f150_l = RegionLoad i64x1 1 4
+RegionStore i64x1 1 0 %code
+RegionStore i64x1 1 1 $f150_l
+End %code
+
+# func 151: set_err_api(code, api_err, http_st) -> code
+$fn_151 = Func 151
+local %code = 0
+local %api_err = 1
+local %http_st = 2
+RegionStore i64x1 1 4 0
+_ = Call 35(S_375.off, S_375.len)
+_ = Call 37(%api_err)
+_ = Call 35(S_376.off, S_376.len)
+_ = Call 37(%http_st)
+_ = Call 35(S_377.off, S_377.len)
+$f151_l = RegionLoad i64x1 1 4
+RegionStore i64x1 1 0 %code
+RegionStore i64x1 1 1 $f151_l
+End %code
 
 output $fn_106

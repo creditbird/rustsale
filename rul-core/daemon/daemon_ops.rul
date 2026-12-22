@@ -62,7 +62,7 @@ export func dops::handle_v1_rpc 41
 export func dops::check_origin 42
 export func dops::handle_mcp 45
 export func dops::run_campaign_tick 58
-data seg 0 "targetopargsdaemonworkerengineokerridlimitbeforetextreplyTochannelAccountIdpathscaptionattachment_idsince_seqprefixnamephonecategory_idlead_idtitlestagevaluecurrencydecisionrejectstatusREJECTEDitemsunreadCountlocalPathmimeTypestagedAttachmentIdeventdatadaemon.statusdaemon.eventsdaemon.inboxUnreaddaemon.readTimelinedaemon.markReaddaemon.sendMessagedaemon.sendImagedaemon.readAttachmentdaemon.leadUpsertdaemon.dealUpsertdaemon.runCampaignTickai.reviewProposalconversations.inboxTopconversations.timelineconversations.markReadconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentzalo.accountsconversationNetwork.whatsappAccountsfacebook.accountsleads.pageleads.addleadsMore.updatecategories.addLeadsdeals.createdeals.updateStageai.proposalsai.editProposalinboxtimelinereadcrm_writesendwrite:campaignsrecover_stale_secondsclaimedexecution_idaccount_iddispatch_opdispatch_argsskippedcancelledfailed\"err\":timeoutrate503429delivery_unknowndisconnectedengine call failed{\"ok\":true,\"result\":{\"claimed\":,\"sent\":,\"skipped\":,\"cancelled\":,\"failed\":,\"next_scheduled\":}}{\"ok\":true,\"result\":{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"rpc_code\":-100,\"message\":\"invalid request\"}}{\"ok\":false,\"error\":{\"code\":\"UNSUPPORTED_OP\",\"rpc_code\":-104,\"message\":\"unsupported operation\"}}{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"insufficient scope\",\"required_scope\":\"\"}}{\"ok\":false,\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"rate limit exceeded\",\"retry_after_sec\":{\"ok\":false,\"error\":{\"code\":\"PATH_NOT_ALLOWED\",\"message\":\"image path not allowed or symlink rejected\"}}{\"ok\":false,\"error\":{\"code\":\"INVALID_IMAGE\",\"message\":\"invalid or unsupported image\"}}{\"ok\":false,\"error\":{\"code\":\"IMAGE_TOO_LARGE\",\"message\":\"image exceeds 10 MiB or 24 MP limit\"}}{\"ok\":false,\"error\":{\"code\":\"ATTACHMENT_TOO_LARGE\",\"message\":\"attachment exceeds 8 MiB limit\"}}{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"resource not found\"}}{\"ok\":false,\"error\":{\"code\":\"CHILD_UNAVAILABLE\",\"rpc_code\":-105,\"message\":\"worker or engine unavailable\"}}{\"ok\":false,\"error\":{\"code\":\"RPC_ERROR\",\"rpc_code\":-100,\"message\":\"{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"conversation channel account not found\"}}{}[]/attachment-spoolimage/jpegimage/pngimage/webp{\"ok\":true,\"result\":{\"ok\":true,\"worker_alive\":,\"engine_alive\":,\"data_dir\":\"\",\"uptime_sec\":,\"accounts\":{\"zalo\":,\"whatsapp\":,\"facebook\":}}}truefalse{\"ok\":true,\"result\":{\"events\":[],\"latest_seq\":{\"seq\":,{\"ok\":true,\"result\":{\"items\":[],\"total\":{\"limit\":{\"conversationId\":,\"limit\":,\"before\":{\"attachmentId\":,\"channelAccountId\":,\"text\":,\"replyToMessageId\":,\"paths\":[],\"fileNames\":[,\"clientBatchId\":\"p3-\",\"parts\":[{\"clientPartId\":\"p-\",\"type\":\"attachment\",\"stagedAttachmentId\":\"\"}{\"stagedAttachmentId\":\"{\"ok\":true,\"result\":{\"attachment_id\":,\"mime_type\":\"\",\"data_base64\":\"\",\"byte_length\":{\"query\":{\"search\":},\"limit\":20}{\"id\":{\"leadIds\":[],\"categoryId\":}{\"ok\":true,\"result\":{\"id\":,\"action\":\"created\"}},\"action\":\"updated\"}}{\"leadId\":,\"title\":,\"value\":,\"stage\":,\"stage\":\"NEW\",\"currency\":,\"stage\":\"QUALIFIED\"conv:lead:deal:att:methodparamsprotocolVersionargumentsinitializepingtools/listtools/call2025-06-182025-03-262024-11-05localhost127.0.0.1[::1]inbox_unreadread_timelineread_attachmentmark_readsend_messagesend_imageleads_searchlead_upsertdeal_upsertai_proposalsqueryownercursoractionproposal_idedited_textlistapproveedit{\"jsonrpc\":\"2.0\",\"id\":,\"result\":,\"error\":{\"code\":,\"message\":\"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"invalid request\"}}method not foundunknown tool{\"protocolVersion\":\"\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rustsale-daemon\",\"version\":\"0.1.0\"}}{\"tools\":[{\"name\":\"inbox_unread\",\"description\":\"List chats with unread messages, newest first.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}},{\"name\":\"read_timeline\",\"description\":\"Read messages of a chat, oldest first; pass nextCursor as before for older messages.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"before\":{\"type\":\"string\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"read_attachment\",\"description\":\"Read one image attachment by id and return it as a standard MCP image block.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"attachment_id\":{\"type\":\"integer\",\"description\":\"attachment id from read_timeline atts\"}},\"required\":[\"attachment_id\"],\"additionalProperties\":false}},{\"name\":\"mark_read\",\"description\":\"Mark a conversation as read.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"send_message\",\"description\":\"Send a text reply to a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4000},\"replyTo\":{\"type\":\"integer\"}},\"required\":[\"id\",\"text\"],\"additionalProperties\":false}},{\"name\":\"send_image\",\"description\":\"Send 1-20 local image files (jpg, png, webp, max 10 MiB / 24 MP each, inside allowed directories) to a conversation, with an optional caption.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"paths\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":20,\"items\":{\"type\":\"string\"},\"description\":\"absolute file paths without .. or NUL\"},\"caption\":{\"type\":\"string\",\"maxLength\":4000}},\"required\":[\"id\",\"paths\"],\"additionalProperties\":false}},{\"name\":\"leads_search\",\"description\":\"Search and paginate CRM leads.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"owner\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"cursor\":{\"type\":\"string\"}},\"additionalProperties\":false}},{\"name\":\"lead_upsert\",\"description\":\"Create or update a CRM lead.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\",\"minLength\":1},\"company\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"value\":{\"type\":\"number\"},\"currency\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"category_id\":{\"type\":\"integer\"}},\"required\":[\"name\"],\"additionalProperties\":false}},{\"name\":\"deal_upsert\",\"description\":\"Create or update a CRM deal.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"lead_id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"minLength\":1},\"value\":{\"type\":\"number\"},\"stage\":{\"type\":\"string\"},\"currency\":{\"type\":\"string\"},\"notes\":{\"type\":\"string\"}},\"required\":[\"lead_id\",\"title\"],\"additionalProperties\":false}},{\"name\":\"ai_proposals\",\"description\":\"List, edit, reject, or approve AI action proposals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"approve\",\"reject\",\"edit\"]},\"proposal_id\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"},\"edited_text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8000},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}}]}{\"content\":[{\"type\":\"text\",\"text\":\"\"}],\"isError\":false}}\"}],\"isError\":true}}{\"content\":[{\"type\":\"image\",\"data\":\"\",\"mimeType\":\"{\"target\":\"daemon\",\"op\":\"{\"target\":\"worker\",\"op\":\"\",\"args\":{\"query\":{\"search\":\"status\":\"owner\":\"limit\":\"cursor\":\"proposal_id\":\"content\":,\"status\":\"APPROVED\",\"decision\":\"approve\",\"reviewer\":\"mcp\"},\"status\":\"REJECTED\",\"decision\":\"reject\",\"reviewer\":\"mcp\"}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"invalid tool arguments\"}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"paths must be 1..=20 absolute paths without .. or NUL\"}resulterror0123456789abcdefconversationNetwork.startDirectai.leadEvidenceContexttemplates.createFolderconversationActions.createQuickTemplateconversationActions.contactTimelinegoogleMaps.deleteJobcategories.forLeadconversationActions.deleteQuickTemplateconversations.directChatAccountsconversationActions.pinnedMessagesleadsMore.outreachPageconversationActions.unlinkLeadcategories.deletecategories.removeLeadstemplates.createTemplateleadsMore.addActivitycampaigns.unifiedCampaignStepsconversationActions.quickTemplatesfacebook.commentAutomationsgoogleMaps.listJobstemplates.updateTemplatefacebook.publishPostNowconversationActions.identityTimelinecampaigns.updateOutreachTemplatecampaigns.populateWhatsappCampaignRecipientsleadsMore.deleteleads.updatezalo.verifySessiondeals.deletefacebook.pageHealthcatalog.loadCountrycampaigns.startZaloOutreachfacebook.scheduledPoststemplates.folderscampaigns.startUnifiedCampaignleads.ownerscampaigns.unifiedCampaignsconversationActions.messageReactionsdeals.pagelicense.statustemplates.createEmailTemplategoogleMaps.getJobgoogleMapsMore.presetProvincesleadsMore.recentActivitiesleads.updateStatustemplates.smtpAccountsengine.infocampaigns.outreachTemplatesconversationActions.pinMessagetemplates.updateEmailTemplateconversationNetwork.forwardMessagegoogleMaps.createJobcampaigns.resumeWhatsappCampaignimportLeads.previewleadsMore.activitiestemplates.deleteFoldergoogleMapsMore.areascampaigns.deleteWhatsappCampaigncampaigns.resumeUnifiedCampaignconversationActions.linkIdentityconversationActions.updateQuickTemplateleads.gettemplates.listcampaigns.whatsappCampaignRecipientscampaigns.whatsappCampaigndb.infotemplates.saveSmtpServercampaigns.saveUnifiedCampaignleadsMore.listconversationNetwork.groupMembersconversationNetwork.startWhatsappQrgoogleMaps.resumeJobcampaigns.cancelWhatsappCampaignconversationNetwork.cancelWhatsappQrcategories.listconversationActions.relinkLeadfacebook.commentLogsconversations.inboxPagecampaigns.createWhatsappCampaignzalo.deleteSessioncampaigns.deleteOutreachTemplategoogleMaps.cancelJobgoogleMapsMore.searchAreasleadsMore.outreachIdszalo.startQrLogincampaigns.deleteUnifiedCampaigngoogleMapsMore.countryStatuscampaigns.whatsappCampaignsleads.createfacebook.schedulePostcategories.creategoogleMaps.resultsPagecampaigns.updateWhatsappCampaigngoogleMaps.pauseJobcampaigns.startWhatsappCampaignconversationActions.unpinMessagegoogleMaps.runtimeStatusconversationNetwork.disconnectWhatsappAccounttemplates.deleteTemplatecategories.leadscampaigns.unifiedCampaignAnalyticsconversationActions.deleteConversationcampaigns.createOutreachTemplatezalo.reconnecttemplates.emailTemplatestemplates.deleteEmailTemplatecampaigns.enrollLeadsIntoCampaigncampaigns.pauseWhatsappCampaigncampaigns.pauseUnifiedCampaigngoogleMapsMore.countriesdeals.listconversationNetwork.setReactioncampaigns.sendEmailOutreachconversationActions.unlinkIdentityimportLeads.commitconversationNetwork.recallMessagezalozalo.infozalo.statusconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestlicenseutilscrapermedialicense.planslicense.paymentStatuslicense.refreshlicense.signInlicense.registerlicense.signOutlicense.revokeDevicelicense.createPaymentlicense.cancelPaymentlicense.stopPaymentPollinglicense.stopPollingutil.hardwareIdimportLeads.inspectFileimportLeads.executeimportLeads.discardFiletemplates.testSmtpConnectionfacebook.discoverPagesfacebook.saveAccountgoogleMapsMore.prepareRuntimegoogleMapsMore.retryFailedUnitsgoogleMapsMore.retryEmailEnrichmentgoogleMapsMore.planGridgoogleMapsMore.resolveBoundsgoogleMapsMore.geocodeBboxconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationNetwork.whatsappQrImagemedia.infowaconversationActions.setConversationMutedconversations.markUnreadtemplates.deleteSmtpServerdashboard.summarysettings.languagesettings.currencysettings.notificationssettings.traysettings.setLanguagesettings.updateCurrencysettings.updateNotificationssettings.setCloseToTraysettings.setDoNotDisturb\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rsale-daemon\",\"version\":\"0.1.0\"}}conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountstelegram.accountstelegram.statustelegram.syncNowtelegram.migrateDbtelegram.downloadMedia,\"telegram\":"
+data seg 0 "targetopargsdaemonworkerengineokerridlimitbeforetextreplyTochannelAccountIdpathscaptionattachment_idsince_seqprefixnamephonecategory_idlead_idtitlestagevaluecurrencydecisionrejectstatusREJECTEDitemsunreadCountlocalPathmimeTypestagedAttachmentIdeventdatadaemon.statusdaemon.eventsdaemon.inboxUnreaddaemon.readTimelinedaemon.markReaddaemon.sendMessagedaemon.sendImagedaemon.readAttachmentdaemon.leadUpsertdaemon.dealUpsertdaemon.runCampaignTickai.reviewProposalconversations.inboxTopconversations.timelineconversations.markReadconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentzalo.accountsconversationNetwork.whatsappAccountsfacebook.accountsleads.pageleads.addleadsMore.updatecategories.addLeadsdeals.createdeals.updateStageai.proposalsai.editProposalinboxtimelinereadcrm_writesendwrite:campaignsrecover_stale_secondsclaimedexecution_idaccount_iddispatch_opdispatch_argsskippedcancelledfailed\"err\":timeoutrate503429delivery_unknowndisconnectedengine call failed{\"ok\":true,\"result\":{\"claimed\":,\"sent\":,\"skipped\":,\"cancelled\":,\"failed\":,\"next_scheduled\":}}{\"ok\":true,\"result\":{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"rpc_code\":-100,\"message\":\"invalid request\"}}{\"ok\":false,\"error\":{\"code\":\"UNSUPPORTED_OP\",\"rpc_code\":-104,\"message\":\"unsupported operation\"}}{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"insufficient scope\",\"required_scope\":\"\"}}{\"ok\":false,\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"rate limit exceeded\",\"retry_after_sec\":{\"ok\":false,\"error\":{\"code\":\"PATH_NOT_ALLOWED\",\"message\":\"image path not allowed or symlink rejected\"}}{\"ok\":false,\"error\":{\"code\":\"INVALID_IMAGE\",\"message\":\"invalid or unsupported image\"}}{\"ok\":false,\"error\":{\"code\":\"IMAGE_TOO_LARGE\",\"message\":\"image exceeds 10 MiB or 24 MP limit\"}}{\"ok\":false,\"error\":{\"code\":\"ATTACHMENT_TOO_LARGE\",\"message\":\"attachment exceeds 8 MiB limit\"}}{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"resource not found\"}}{\"ok\":false,\"error\":{\"code\":\"CHILD_UNAVAILABLE\",\"rpc_code\":-105,\"message\":\"worker or engine unavailable\"}}{\"ok\":false,\"error\":{\"code\":\"RPC_ERROR\",\"rpc_code\":-100,\"message\":\"{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"conversation channel account not found\"}}{}[]/attachment-spoolimage/jpegimage/pngimage/webp{\"ok\":true,\"result\":{\"ok\":true,\"worker_alive\":,\"engine_alive\":,\"data_dir\":\"\",\"uptime_sec\":,\"accounts\":{\"zalo\":,\"whatsapp\":,\"facebook\":}}}truefalse{\"ok\":true,\"result\":{\"events\":[],\"latest_seq\":{\"seq\":,{\"ok\":true,\"result\":{\"items\":[],\"total\":{\"limit\":{\"conversationId\":,\"limit\":,\"before\":{\"attachmentId\":,\"channelAccountId\":,\"text\":,\"replyToMessageId\":,\"paths\":[],\"fileNames\":[,\"clientBatchId\":\"p3-\",\"parts\":[{\"clientPartId\":\"p-\",\"type\":\"attachment\",\"stagedAttachmentId\":\"\"}{\"stagedAttachmentId\":\"{\"ok\":true,\"result\":{\"attachment_id\":,\"mime_type\":\"\",\"data_base64\":\"\",\"byte_length\":{\"query\":{\"search\":},\"limit\":20}{\"id\":{\"leadIds\":[],\"categoryId\":}{\"ok\":true,\"result\":{\"id\":,\"action\":\"created\"}},\"action\":\"updated\"}}{\"leadId\":,\"title\":,\"value\":,\"stage\":,\"stage\":\"NEW\",\"currency\":,\"stage\":\"QUALIFIED\"conv:lead:deal:att:methodparamsprotocolVersionargumentsinitializepingtools/listtools/call2025-06-182025-03-262024-11-05localhost127.0.0.1[::1]inbox_unreadread_timelineread_attachmentmark_readsend_messagesend_imageleads_searchlead_upsertdeal_upsertai_proposalsqueryownercursoractionproposal_idedited_textlistapproveedit{\"jsonrpc\":\"2.0\",\"id\":,\"result\":,\"error\":{\"code\":,\"message\":\"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"invalid request\"}}method not foundunknown tool{\"protocolVersion\":\"\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rustsale-daemon\",\"version\":\"0.1.0\"}}{\"tools\":[{\"name\":\"inbox_unread\",\"description\":\"List chats with unread messages, newest first.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}},{\"name\":\"read_timeline\",\"description\":\"Read messages of a chat, oldest first; pass nextCursor as before for older messages.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"before\":{\"type\":\"string\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"read_attachment\",\"description\":\"Read one image attachment by id and return it as a standard MCP image block.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"attachment_id\":{\"type\":\"integer\",\"description\":\"attachment id from read_timeline atts\"}},\"required\":[\"attachment_id\"],\"additionalProperties\":false}},{\"name\":\"mark_read\",\"description\":\"Mark a conversation as read.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"send_message\",\"description\":\"Send a text reply to a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4000},\"replyTo\":{\"type\":\"integer\"}},\"required\":[\"id\",\"text\"],\"additionalProperties\":false}},{\"name\":\"send_image\",\"description\":\"Send 1-20 local image files (jpg, png, webp, max 10 MiB / 24 MP each, inside allowed directories) to a conversation, with an optional caption.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"paths\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":20,\"items\":{\"type\":\"string\"},\"description\":\"absolute file paths without .. or NUL\"},\"caption\":{\"type\":\"string\",\"maxLength\":4000}},\"required\":[\"id\",\"paths\"],\"additionalProperties\":false}},{\"name\":\"leads_search\",\"description\":\"Search and paginate CRM leads.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"owner\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"cursor\":{\"type\":\"string\"}},\"additionalProperties\":false}},{\"name\":\"lead_upsert\",\"description\":\"Create or update a CRM lead.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\",\"minLength\":1},\"company\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"value\":{\"type\":\"number\"},\"currency\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"category_id\":{\"type\":\"integer\"}},\"required\":[\"name\"],\"additionalProperties\":false}},{\"name\":\"deal_upsert\",\"description\":\"Create or update a CRM deal.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"lead_id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"minLength\":1},\"value\":{\"type\":\"number\"},\"stage\":{\"type\":\"string\"},\"currency\":{\"type\":\"string\"},\"notes\":{\"type\":\"string\"}},\"required\":[\"lead_id\",\"title\"],\"additionalProperties\":false}},{\"name\":\"ai_proposals\",\"description\":\"List, edit, reject, or approve AI action proposals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"approve\",\"reject\",\"edit\"]},\"proposal_id\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"},\"edited_text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8000},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}}]}{\"content\":[{\"type\":\"text\",\"text\":\"\"}],\"isError\":false}}\"}],\"isError\":true}}{\"content\":[{\"type\":\"image\",\"data\":\"\",\"mimeType\":\"{\"target\":\"daemon\",\"op\":\"{\"target\":\"worker\",\"op\":\"\",\"args\":{\"query\":{\"search\":\"status\":\"owner\":\"limit\":\"cursor\":\"proposal_id\":\"content\":,\"status\":\"APPROVED\",\"decision\":\"approve\",\"reviewer\":\"mcp\"},\"status\":\"REJECTED\",\"decision\":\"reject\",\"reviewer\":\"mcp\"}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"invalid tool arguments\"}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"paths must be 1..=20 absolute paths without .. or NUL\"}resulterror0123456789abcdefconversationNetwork.startDirectai.leadEvidenceContexttemplates.createFolderconversationActions.createQuickTemplateconversationActions.contactTimelinegoogleMaps.deleteJobcategories.forLeadconversationActions.deleteQuickTemplateconversations.directChatAccountsconversationActions.pinnedMessagesleadsMore.outreachPageconversationActions.unlinkLeadcategories.deletecategories.removeLeadstemplates.createTemplateleadsMore.addActivitycampaigns.unifiedCampaignStepsconversationActions.quickTemplatesfacebook.commentAutomationsgoogleMaps.listJobstemplates.updateTemplatefacebook.publishPostNowconversationActions.identityTimelinecampaigns.updateOutreachTemplatecampaigns.populateWhatsappCampaignRecipientsleadsMore.deleteleads.updatezalo.verifySessiondeals.deletefacebook.pageHealthcatalog.loadCountrycampaigns.startZaloOutreachfacebook.scheduledPoststemplates.folderscampaigns.startUnifiedCampaignleads.ownerscampaigns.unifiedCampaignsconversationActions.messageReactionsdeals.pagelicense.statustemplates.createEmailTemplategoogleMaps.getJobgoogleMapsMore.presetProvincesleadsMore.recentActivitiesleads.updateStatustemplates.smtpAccountsengine.infocampaigns.outreachTemplatesconversationActions.pinMessagetemplates.updateEmailTemplateconversationNetwork.forwardMessagegoogleMaps.createJobcampaigns.resumeWhatsappCampaignimportLeads.previewleadsMore.activitiestemplates.deleteFoldergoogleMapsMore.areascampaigns.deleteWhatsappCampaigncampaigns.resumeUnifiedCampaignconversationActions.linkIdentityconversationActions.updateQuickTemplateleads.gettemplates.listcampaigns.whatsappCampaignRecipientscampaigns.whatsappCampaigndb.infotemplates.saveSmtpServercampaigns.saveUnifiedCampaignleadsMore.listconversationNetwork.groupMembersconversationNetwork.startWhatsappQrgoogleMaps.resumeJobcampaigns.cancelWhatsappCampaignconversationNetwork.cancelWhatsappQrcategories.listconversationActions.relinkLeadfacebook.commentLogsconversations.inboxPagecampaigns.createWhatsappCampaignzalo.deleteSessioncampaigns.deleteOutreachTemplategoogleMaps.cancelJobgoogleMapsMore.searchAreasleadsMore.outreachIdszalo.startQrLogincampaigns.deleteUnifiedCampaigngoogleMapsMore.countryStatuscampaigns.whatsappCampaignsleads.createfacebook.schedulePostcategories.creategoogleMaps.resultsPagecampaigns.updateWhatsappCampaigngoogleMaps.pauseJobcampaigns.startWhatsappCampaignconversationActions.unpinMessagegoogleMaps.runtimeStatusconversationNetwork.disconnectWhatsappAccounttemplates.deleteTemplatecategories.leadscampaigns.unifiedCampaignAnalyticsconversationActions.deleteConversationcampaigns.createOutreachTemplatezalo.reconnecttemplates.emailTemplatestemplates.deleteEmailTemplatecampaigns.enrollLeadsIntoCampaigncampaigns.pauseWhatsappCampaigncampaigns.pauseUnifiedCampaigngoogleMapsMore.countriesdeals.listconversationNetwork.setReactioncampaigns.sendEmailOutreachconversationActions.unlinkIdentityimportLeads.commitconversationNetwork.recallMessagezalozalo.infozalo.statusconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestlicenseutilscrapermedialicense.planslicense.paymentStatuslicense.refreshlicense.signInlicense.registerlicense.signOutlicense.revokeDevicelicense.createPaymentlicense.cancelPaymentlicense.stopPaymentPollinglicense.stopPollingutil.hardwareIdimportLeads.inspectFileimportLeads.executeimportLeads.discardFiletemplates.testSmtpConnectionfacebook.discoverPagesfacebook.saveAccountgoogleMapsMore.prepareRuntimegoogleMapsMore.retryFailedUnitsgoogleMapsMore.retryEmailEnrichmentgoogleMapsMore.planGridgoogleMapsMore.resolveBoundsgoogleMapsMore.geocodeBboxconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationNetwork.whatsappQrImagemedia.infowaconversationActions.setConversationMutedconversations.markUnreadtemplates.deleteSmtpServerdashboard.summarysettings.languagesettings.currencysettings.notificationssettings.traysettings.setLanguagesettings.updateCurrencysettings.updateNotificationssettings.setCloseToTraysettings.setDoNotDisturb\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rsale-daemon\",\"version\":\"0.1.0\"}}conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountstelegram.accountstelegram.statustelegram.syncNowtelegram.migrateDbtelegram.downloadMedia,\"telegram\":Query returned no rows{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"lead payload exceeds 130000 byte limit\"}}"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
@@ -155,6 +155,8 @@ proof 90 rule=func_sig target=56 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 91 rule=func_sig target=57 lo=3 hi=i64,i64,i64 witness=i64
 proof 92 rule=func_sig target=58 lo=1 hi=i64 witness=i64
 proof 93 rule=func_sig target=59 lo=1 hi=i64 witness=i64
+proof 94 rule=func_sig target=60 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 95 rule=func_sig target=61 lo=3 hi=i64,i64,i64 witness=i64
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slots=0..=2 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -215,6 +217,8 @@ func_region_effect func=56 slots=22..=24,28 pre=owned post=owned
 func_region_effect func=57 slot=19 pre=owned post=owned
 func_region_effect func=58 slots=0..=3,16..=28,30,31 pre=owned post=owned
 func_region_effect func=59 slots=16,19 pre=owned post=owned
+func_region_effect func=60 slots=0,1,3,18 pre=owned post=owned
+func_region_effect func=61 slots=0..=3,18,30 pre=owned post=owned
 # func 20: find_key(i64, i64, i64) -> i64
 Func 20
 %3 = 0
@@ -3742,6 +3746,11 @@ Return $2
 End
 $3 = Call 3($0)
 $4 = Call 4($0)
+$ov_in = CmpGt $4 130000
+If $ov_in
+$e413_0 = Call 24(413, 12496, 100)
+Return $e413_0
+End
 $5 = ConstI64 131072
 %2 = $3
 %3 = $5
@@ -3850,67 +3859,78 @@ End
 $56 = CmpGt %8 0
 If $56
 $57 = LocalGet 8
-Call 46(0, 791, 16)
-$58 = CmpEq %9 1
-If $58
-$59 = ConstI64 131072
-$60 = ConstI64 256
-%17 = $59
-%18 = $60
-%19 = $4
+# RS #555: Fetch existing lead via leads.get and merge only provided fields so partial CLI updates never wipe existing columns
+Call 46(0, 9411, 9)
+%20 = Call 46(256, 2950, 6)
+%20 = Call 47(%20, $57)
+$rb_c = Cast u8x1 125
+RegionStore u8x1 18 %20 $rb_c
+%20 = Add %20 1
+$g_alen = Sub %20 256
+$g_rlen = Call 15(9, $g_alen, 1)
+$g_neg = CmpLt $g_rlen 0
+If $g_neg
+Call 14(8, 17, 4, 0)
+$g_e502 = Call 24(502, 2024, 106)
+Return $g_e502
+End
+$g_big = CmpGt $g_rlen 524288
+If $g_big
+Call 14(8, 17, 4, 0)
+$g_e413 = Call 24(413, 12496, 100)
+Return $g_e413
+End
+$g_st = Call 28($g_rlen)
+$g_ok200 = CmpEq $g_st 200
+$g_not200 = MaskNot $g_ok200
+If $g_not200
+Call 14(8, 17, 4, 0)
+$g_norow = Call 57($g_rlen, 12474, 22)
+$g_isnf = CmpEq $g_norow 1
+If $g_isnf
+$g_e404 = Call 24(404, 1952, 72)
+Return $g_e404
+End
+Return $g_st
+End
+$ok_nd = Call 20(0, 30, 2)
+$ok_miss = CmpLt $ok_nd 0
+If $ok_miss
+Call 14(8, 17, 4, 0)
+$g_e404b = Call 24(404, 1952, 72)
+Return $g_e404b
+End
+$ok_off = Call 3($ok_nd)
+$ok_len = Call 4($ok_nd)
+$r30_len = RegionLen 30
+$r30_lt = CmpLt $r30_len $ok_len
+If $r30_lt
+$r30_d = Sub $ok_len $r30_len
+$r30_g = Add $r30_d 65536
+RegionGrow 30 $r30_g
+End
 %16 = 0
 Block
 Loop
-$61 = LocalGet 16
-$62 = CmpLt $61 %19
-$63 = MaskNot $62
-BrIf $63 1
-$64 = Add %18 $61
-$65 = Add %17 $61
-$66 = RegionLoad u8x1 18 $65
-$67 = Cast $66
-$68 = Cast u8x1 $67
-RegionStore u8x1 18 $64 $68
-%16 = Add $61 1
+$c16 = LocalGet 16
+$c16lt = CmpLt $c16 $ok_len
+$c16dn = MaskNot $c16lt
+BrIf $c16dn 1
+$c16s = Add $ok_off $c16
+$c16b = RegionLoad u8x1 0 $c16s
+RegionStore u8x1 30 $c16 $c16b
+%16 = Add $c16 1
 Br 0
 End
 End
-%15 = $4
-Else
-%20 = Call 46(256, 2950, 6)
-%20 = Call 47(%20, $57)
-$69 = LocalGet 20
-$70 = Cast u8x1 44
-RegionStore u8x1 18 $69 $70
-%20 = Add %20 1
-$71 = ConstI64 131073
-$72 = LocalGet 20
-$73 = Sub $4 1
-%22 = $71
-%23 = $72
-%24 = $73
-%21 = 0
-Block
-Loop
-$74 = LocalGet 21
-$75 = CmpLt $74 %24
-$76 = MaskNot $75
-BrIf $76 1
-$77 = Add %23 $74
-$78 = Add %22 $74
-$79 = RegionLoad u8x1 18 $78
-$80 = Cast $79
-$81 = Cast u8x1 $80
-RegionStore u8x1 18 $77 $81
-%21 = Add $74 1
-Br 0
+%15 = Call 61($57, $4, $ok_len)
+$m_fail = CmpLt %15 0
+If $m_fail
+Call 14(8, 17, 4, 0)
+$e413_1 = Call 24(413, 12496, 100)
+Return $e413_1
 End
-End
-$82 = LocalGet 20
-$83 = Sub $4 1
-%20 = Add $82 $83
-%15 = Sub %20 256
-End
+Call 46(0, 791, 16)
 $84 = Call 15(16, %15, 1)
 $85 = Call 28($84)
 $86 = CmpEq $85 200
@@ -7968,4 +7988,388 @@ End
 RegionStore 31 0 %41
 RegionStore 31 1 200
 End 200
+# func 60: emit_json_field_from_jsrc(tx_pos, key_off, key_len, obj_node) -> new_tx_pos | -1
+Func 60
+$pos = LocalGet 0
+$koff = LocalGet 1
+$klen = LocalGet 2
+$obj = LocalGet 3
+$nd = Call 20($obj, $koff, $klen)
+$miss = CmpLt $nd 0
+If $miss
+Return -1
+End
+$kind = Call 2($nd)
+$isnull = CmpEq $kind 1
+If $isnull
+Return -1
+End
+$vo = Call 3($nd)
+$vl = Call 4($nd)
+# Skip empty currency string so leadsMore.update COALESCE keeps existing currency/VND
+$is_cur_o = CmpEq $koff 157
+$is_cur_l = CmpEq $klen 8
+$is_cur = MaskAnd $is_cur_o $is_cur_l
+$is_str = CmpEq $kind 5
+$is_emp = CmpEq $vl 0
+$cur_emp1 = MaskAnd $is_cur $is_str
+$cur_emp = MaskAnd $cur_emp1 $is_emp
+If $cur_emp
+Return -1
+End
+%4 = $vo
+%5 = $vl
+If $is_str
+%4 = Sub $vo 1
+%5 = Add $vl 2
+End
+# Bounds check dch.tx (keep well under 131000 so stash at 131072 is untouched)
+$need = Add $pos $klen
+$need2 = Add $need %5
+$need3 = Add $need2 6
+$ov = CmpGt $need3 130000
+If $ov
+Return -2
+End
+%6 = $pos
+$c_comma = Cast u8x1 44
+$c_quote = Cast u8x1 34
+$c_colon = Cast u8x1 58
+RegionStore u8x1 18 %6 $c_comma
+%6 = Add %6 1
+RegionStore u8x1 18 %6 $c_quote
+%6 = Add %6 1
+%7 = 0
+Block
+Loop
+$klt = CmpLt %7 $klen
+$kdn = MaskNot $klt
+BrIf $kdn 1
+$ks = Add $koff %7
+$kb = ConstDataLoad u8x1 0 $ks
+RegionStore u8x1 18 %6 $kb
+%6 = Add %6 1
+%7 = Add %7 1
+Br 0
+End
+End
+RegionStore u8x1 18 %6 $c_quote
+%6 = Add %6 1
+RegionStore u8x1 18 %6 $c_colon
+%6 = Add %6 1
+%7 = 0
+Block
+Loop
+$vlt = CmpLt %7 %5
+$vdn = MaskNot $vlt
+BrIf $vdn 1
+$vs = Add %4 %7
+$vb = RegionLoad u8x1 0 $vs
+RegionStore u8x1 18 %6 $vb
+%6 = Add %6 1
+%7 = Add %7 1
+Br 0
+End
+End
+End %6
+# func 61: build_merged_lead_update(lead_id, in_len, ok_len) -> payload_len
+Func 61
+$lid = LocalGet 0
+$inlen = LocalGet 1
+$oklen = LocalGet 2
+%3 = Call 46(256, 2950, 6)
+%3 = Call 47(%3, $lid)
+%4 = 0
+# Pass 1: parse incoming args from dch.tx[131072..131072+in_len)
+$r0a = RegionLen 0
+$r0a_lt = CmpLt $r0a $inlen
+If $r0a_lt
+$r0a_d = Sub $inlen $r0a
+$r0a_g = Add $r0a_d 65536
+RegionGrow 0 $r0a_g
+End
+%5 = 0
+Block
+Loop
+$i5lt = CmpLt %5 $inlen
+$i5dn = MaskNot $i5lt
+BrIf $i5dn 1
+$i5s = Add 131072 %5
+$i5b = RegionLoad u8x1 18 $i5s
+RegionStore u8x1 0 %5 $i5b
+%5 = Add %5 1
+Br 0
+End
+End
+$pn1 = Call 1($inlen)
+$pn1_ok = CmpGt $pn1 0
+$pn1_bad = MaskNot $pn1_ok
+If $pn1_bad
+Return -1
+End
+If $pn1_ok
+$p1_0 = Call 60(%3, 115, 4, 0)
+$p1_ov_0 = CmpEq $p1_0 -2
+If $p1_ov_0
+Return -1
+End
+$p1_ok_0 = CmpGt $p1_0 0
+If $p1_ok_0
+%3 = $p1_0
+%4 = BitOr %4 1
+End
+$p1_1 = Call 60(%3, 6233, 7, 0)
+$p1_ov_1 = CmpEq $p1_1 -2
+If $p1_ov_1
+Return -1
+End
+$p1_ok_1 = CmpGt $p1_1 0
+If $p1_ok_1
+%3 = $p1_1
+%4 = BitOr %4 2
+End
+$p1_2 = Call 60(%3, 179, 6, 0)
+$p1_ov_2 = CmpEq $p1_2 -2
+If $p1_ov_2
+Return -1
+End
+$p1_ok_2 = CmpGt $p1_2 0
+If $p1_ok_2
+%3 = $p1_2
+%4 = BitOr %4 4
+End
+$p1_3 = Call 60(%3, 3399, 5, 0)
+$p1_ov_3 = CmpEq $p1_3 -2
+If $p1_ov_3
+Return -1
+End
+$p1_ok_3 = CmpGt $p1_3 0
+If $p1_ok_3
+%3 = $p1_3
+%4 = BitOr %4 8
+End
+$p1_4 = Call 60(%3, 6287, 5, 0)
+$p1_ov_4 = CmpEq $p1_4 -2
+If $p1_ov_4
+Return -1
+End
+$p1_ok_4 = CmpGt $p1_4 0
+If $p1_ok_4
+%3 = $p1_4
+%4 = BitOr %4 16
+End
+$p1_5 = Call 60(%3, 119, 5, 0)
+$p1_ov_5 = CmpEq $p1_5 -2
+If $p1_ov_5
+Return -1
+End
+$p1_ok_5 = CmpGt $p1_5 0
+If $p1_ok_5
+%3 = $p1_5
+%4 = BitOr %4 32
+End
+$p1_6 = Call 60(%3, 152, 5, 0)
+$p1_ov_6 = CmpEq $p1_6 -2
+If $p1_ov_6
+Return -1
+End
+$p1_ok_6 = CmpGt $p1_6 0
+If $p1_ok_6
+%3 = $p1_6
+%4 = BitOr %4 64
+End
+$p1_7 = Call 60(%3, 6423, 5, 0)
+$p1_ov_7 = CmpEq $p1_7 -2
+If $p1_ov_7
+Return -1
+End
+$p1_ok_7 = CmpGt $p1_7 0
+If $p1_ok_7
+%3 = $p1_7
+%4 = BitOr %4 128
+End
+$p1_8 = Call 60(%3, 6313, 7, 0)
+$p1_ov_8 = CmpEq $p1_8 -2
+If $p1_ov_8
+Return -1
+End
+$p1_ok_8 = CmpGt $p1_8 0
+If $p1_ok_8
+%3 = $p1_8
+%4 = BitOr %4 256
+End
+$p1_9 = Call 60(%3, 157, 8, 0)
+$p1_ov_9 = CmpEq $p1_9 -2
+If $p1_ov_9
+Return -1
+End
+$p1_ok_9 = CmpGt $p1_9 0
+If $p1_ok_9
+%3 = $p1_9
+%4 = BitOr %4 512
+End
+End
+# Pass 2: parse existing lead ok object from dops.resp[0..ok_len) and emit omitted fields
+$r0b = RegionLen 0
+$r0b_lt = CmpLt $r0b $oklen
+If $r0b_lt
+$r0b_d = Sub $oklen $r0b
+$r0b_g = Add $r0b_d 65536
+RegionGrow 0 $r0b_g
+End
+%5 = 0
+Block
+Loop
+$o5lt = CmpLt %5 $oklen
+$o5dn = MaskNot $o5lt
+BrIf $o5dn 1
+$o5b = RegionLoad u8x1 30 %5
+RegionStore u8x1 0 %5 $o5b
+%5 = Add %5 1
+Br 0
+End
+End
+$pn2 = Call 1($oklen)
+$pn2_ok = CmpGt $pn2 0
+$pn2_bad = MaskNot $pn2_ok
+If $pn2_bad
+Return -1
+End
+If $pn2_ok
+$p2_m_0 = BitAnd %4 1
+$p2_z_0 = CmpEq $p2_m_0 0
+If $p2_z_0
+$p2_0 = Call 60(%3, 115, 4, 0)
+$p2_ov_0 = CmpEq $p2_0 -2
+If $p2_ov_0
+Return -1
+End
+$p2_ok_0 = CmpGt $p2_0 0
+If $p2_ok_0
+%3 = $p2_0
+End
+End
+$p2_m_1 = BitAnd %4 2
+$p2_z_1 = CmpEq $p2_m_1 0
+If $p2_z_1
+$p2_1 = Call 60(%3, 6233, 7, 0)
+$p2_ov_1 = CmpEq $p2_1 -2
+If $p2_ov_1
+Return -1
+End
+$p2_ok_1 = CmpGt $p2_1 0
+If $p2_ok_1
+%3 = $p2_1
+End
+End
+$p2_m_2 = BitAnd %4 4
+$p2_z_2 = CmpEq $p2_m_2 0
+If $p2_z_2
+$p2_2 = Call 60(%3, 179, 6, 0)
+$p2_ov_2 = CmpEq $p2_2 -2
+If $p2_ov_2
+Return -1
+End
+$p2_ok_2 = CmpGt $p2_2 0
+If $p2_ok_2
+%3 = $p2_2
+End
+End
+$p2_m_3 = BitAnd %4 8
+$p2_z_3 = CmpEq $p2_m_3 0
+If $p2_z_3
+$p2_3 = Call 60(%3, 3399, 5, 0)
+$p2_ov_3 = CmpEq $p2_3 -2
+If $p2_ov_3
+Return -1
+End
+$p2_ok_3 = CmpGt $p2_3 0
+If $p2_ok_3
+%3 = $p2_3
+End
+End
+$p2_m_4 = BitAnd %4 16
+$p2_z_4 = CmpEq $p2_m_4 0
+If $p2_z_4
+$p2_4 = Call 60(%3, 6287, 5, 0)
+$p2_ov_4 = CmpEq $p2_4 -2
+If $p2_ov_4
+Return -1
+End
+$p2_ok_4 = CmpGt $p2_4 0
+If $p2_ok_4
+%3 = $p2_4
+End
+End
+$p2_m_5 = BitAnd %4 32
+$p2_z_5 = CmpEq $p2_m_5 0
+If $p2_z_5
+$p2_5 = Call 60(%3, 119, 5, 0)
+$p2_ov_5 = CmpEq $p2_5 -2
+If $p2_ov_5
+Return -1
+End
+$p2_ok_5 = CmpGt $p2_5 0
+If $p2_ok_5
+%3 = $p2_5
+End
+End
+$p2_m_6 = BitAnd %4 64
+$p2_z_6 = CmpEq $p2_m_6 0
+If $p2_z_6
+$p2_6 = Call 60(%3, 152, 5, 0)
+$p2_ov_6 = CmpEq $p2_6 -2
+If $p2_ov_6
+Return -1
+End
+$p2_ok_6 = CmpGt $p2_6 0
+If $p2_ok_6
+%3 = $p2_6
+End
+End
+$p2_m_7 = BitAnd %4 128
+$p2_z_7 = CmpEq $p2_m_7 0
+If $p2_z_7
+$p2_7 = Call 60(%3, 6423, 5, 0)
+$p2_ov_7 = CmpEq $p2_7 -2
+If $p2_ov_7
+Return -1
+End
+$p2_ok_7 = CmpGt $p2_7 0
+If $p2_ok_7
+%3 = $p2_7
+End
+End
+$p2_m_8 = BitAnd %4 256
+$p2_z_8 = CmpEq $p2_m_8 0
+If $p2_z_8
+$p2_8 = Call 60(%3, 6313, 7, 0)
+$p2_ov_8 = CmpEq $p2_8 -2
+If $p2_ov_8
+Return -1
+End
+$p2_ok_8 = CmpGt $p2_8 0
+If $p2_ok_8
+%3 = $p2_8
+End
+End
+$p2_m_9 = BitAnd %4 512
+$p2_z_9 = CmpEq $p2_m_9 0
+If $p2_z_9
+$p2_9 = Call 60(%3, 157, 8, 0)
+$p2_ov_9 = CmpEq $p2_9 -2
+If $p2_ov_9
+Return -1
+End
+$p2_ok_9 = CmpGt $p2_9 0
+If $p2_ok_9
+%3 = $p2_9
+End
+End
+End
+$rb_end = Cast u8x1 125
+RegionStore u8x1 18 %3 $rb_end
+%3 = Add %3 1
+$res_len = Sub %3 256
+End $res_len
 output $f40
