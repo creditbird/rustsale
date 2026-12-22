@@ -14,7 +14,7 @@ import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, openContainingFolder, realDeps, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
 import { BACKUP_CHANNELS, BACKUP_SAY, asCount, formatBackupDate, formatBytes, normalizeChannels, normalizeSummary, pickAndStageBackup, realBackupStageDeps } from "../stores/backupRestore";
-import { chatPattern, setChatPattern } from "../stores/uiPrefs";
+import { chatPattern, setChatPattern, setShowRecalledOriginal, showRecalledOriginal } from "../stores/uiPrefs";
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
 import { TelegramAccounts } from "../components/settings/TelegramAccounts";
@@ -765,6 +765,10 @@ function GeneralSettings() {
           label={t("settings.chat.pattern")}
           onChange={setChatPattern} />
         <Text class="text-xs text-ink-secondary">{t("settings.chat.patternHint")}</Text>
+        <Checkbox testID="settings-show-recalled-original" checked={showRecalledOriginal()}
+          label={t("settings.chat.showRecalledOriginal")}
+          onChange={setShowRecalledOriginal} />
+        <Text class="text-xs text-ink-secondary">{t("settings.chat.showRecalledOriginalHint")}</Text>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
