@@ -1827,5 +1827,29 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     });
     expect(e500.reply.err?.code).toBe(-314);
     expect(e500.reply.err?.message).toContain("500");
+
+    // 7. RS #555 QA B1: non-phone alphanumeric strings ("097879849a", "uid_alice") must NOT infinite-loop
+    //    and control characters (< 32, e.g. \r\n) must be rejected immediately with -311
+    for (const nonPhone of ["097879849a", "uid_alice"]) {
+      calls.length = 0;
+      const res = await worker.rpc("conversationNetwork.startDirect", {
+        channelAccountId: 1,
+        phoneOrExternalId: nonPhone,
+        displayName: "NonPhone QA B1",
+      });
+      expect(res.reply.err).toBeUndefined();
+      expect(res.reply.ok.externalThreadId).toBe(nonPhone);
+      expect(calls).toHaveLength(0);
+    }
+
+    for (const ctrlBad of ["0978798497\r\n", "uid_alice\n", "0909\t123456"]) {
+      calls.length = 0;
+      const res = await worker.rpc("conversationNetwork.startDirect", {
+        channelAccountId: 1,
+        phoneOrExternalId: ctrlBad,
+      });
+      expect(res.reply.err?.code).toBe(-311);
+      expect(calls).toHaveLength(0);
+    }
   });
 });

@@ -2059,10 +2059,10 @@ func ob_send(now) {
   if (pbl > al) { zero(OB_PB + al, pbl - al); }
   let rnp = np - ld64le(MD_OWNUC);
   if (grp == 0 && rnp <= 0) {
-    if (ld64le(MD_NO_WA) != 0 || ld64le(MD_PK_404) != 0 || ld64le(MD_US_ZERO) != 0) {
+    if (ld64le(MD_NO_WA) != 0 || ld64le(MD_PK_404) != 0) {
       return sd_abort(2, OE_NOWA.off, OE_NOWA.len);
     }
-    return sd_abort(2, OE_PKE.off, OE_PKE.len);
+    return sd_abort(1, OE_PKE.off, OE_PKE.len);
   }
   st64le(MD_ANYPK, 0);
   let dir = 0;

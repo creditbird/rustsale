@@ -742,6 +742,73 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     expect(uMissing.status).toBe(404);
     expect(uMissing.json.error.code).toBe("NOT_FOUND");
 
+    // 4c. RS #555 QA B3: Lead whose `about` contains "Query returned no rows" must NOT trigger false 404 on subsequent partial updates
+    const uNoRowsText = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: { id: fullId, about: "User saw SQLite msg: Query returned no rows" },
+    });
+    expect(uNoRowsText.status).toBe(200);
+    const uAfterNoRows = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: { id: fullId, status: "Negotiation" },
+    });
+    expect(uAfterNoRows.status).toBe(200);
+    const gB3 = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "leads.get",
+      args: { id: fullId },
+    });
+    expect(gB3.status).toBe(200);
+    expect(gB3.json.result).toMatchObject({
+      id: fullId,
+      name: "Trần Thị B",
+      phone: "0988776655",
+      email: "b@creditbird.vn",
+      company: "Logistics Corp",
+      address: "123 Lê Lợi, Q1",
+      status: "Negotiation",
+      value: 55000000,
+      currency: "VND",
+      owner: "Elsu",
+      about: "User saw SQLite msg: Query returned no rows",
+    });
+
+    // 4d. RS #555 QA B2: Oversized leadUpsert payloads (Pass 2 overflow 129650B, Pass 1 overflow 135000B,
+    //     and 400000B that previously crashed daemon exit 71) must return 413 PAYLOAD_TOO_LARGE,
+    //     keep daemon alive, and preserve 100% of existing lead columns.
+    for (const bigLen of [129_650, 135_000, 400_000]) {
+      const uBig = await postRpc(daemon!.baseUrl, TOK_CRM, {
+        target: "daemon",
+        op: "daemon.leadUpsert",
+        args: { id: fullId, about: "X".repeat(bigLen) },
+      });
+      expect(uBig.status).toBe(413);
+      expect(uBig.json.error?.code).toBe("PAYLOAD_TOO_LARGE");
+    }
+    const hz = await fetch(`${daemon!.baseUrl}/healthz`);
+    expect(hz.status).toBe(200);
+    const gB2 = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "leads.get",
+      args: { id: fullId },
+    });
+    expect(gB2.status).toBe(200);
+    expect(gB2.json.result).toMatchObject({
+      id: fullId,
+      name: "Trần Thị B",
+      phone: "0988776655",
+      email: "b@creditbird.vn",
+      company: "Logistics Corp",
+      address: "123 Lê Lợi, Q1",
+      status: "Negotiation",
+      value: 55000000,
+      currency: "VND",
+      owner: "Elsu",
+      about: "User saw SQLite msg: Query returned no rows",
+    });
+
     // 5. daemon.dealUpsert create -> updateStage
     const dCreate = await postRpc(daemon!.baseUrl, TOK_CRM, {
       target: "daemon",

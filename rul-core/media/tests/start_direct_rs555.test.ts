@@ -233,7 +233,22 @@ describe("RS #555 Bug A: outbox_ops startDirect WhatsApp JID normalization & cha
     expect(swa.err).toBeUndefined();
     expect(swa.ok.externalThreadId).toBe("84912345678@s.whatsapp.net");
 
-    for (const bad of ["abc", "123", "+12345678901234567890", "user@example.com", "   "]) {
+    // RS #555 QA N2: valid @lid (with ':') and @g.us (with '-') accepted; junk/CRLF local parts rejected with -311
+    const lidColon = await worker.call("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "555000:1@lid",
+    });
+    expect(lidColon.err).toBeUndefined();
+    expect(lidColon.ok.externalThreadId).toBe("555000:1@lid");
+
+    const gusValid = await worker.call("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "120363000-123@g.us",
+    });
+    expect(gusValid.err).toBeUndefined();
+    expect(gusValid.ok.externalThreadId).toBe("120363000-123@g.us");
+
+    for (const bad of ["abc", "123", "+12345678901234567890", "user@example.com", "   ", "bad\r\n@lid", "abc@g.us", "123 456@lid"]) {
       const res = await worker.call("conversationNetwork.startDirect", {
         channelAccountId: 1,
         phoneOrExternalId: bad,
@@ -241,6 +256,28 @@ describe("RS #555 Bug A: outbox_ops startDirect WhatsApp JID normalization & cha
       });
       expect(res.err?.code).toBe(-311);
     }
+  });
+
+  test("RS #555 QA N1: duplicate leads sharing a phone keep lead_id=NULL and link_source='unlinked'", async () => {
+    const now = "2026-12-22T00:00:00Z";
+    db.exec(`
+      INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency)
+      VALUES
+        (101, 'Dup Lead A', 'Co A', 'NEW', 0, '${now}', '', '', '0933222111', 'VND'),
+        (102, 'Dup Lead B', 'Co B', 'NEW', 0, '${now}', '', '', '+84933222111', 'VND');
+    `);
+    const res = await worker.call("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "+84933222111",
+    });
+    expect(res.err).toBeUndefined();
+    const ident = db
+      .query(
+        "SELECT lead_id, link_source FROM channel_identities WHERE channel='whatsapp' AND channel_account_id=1 AND external_id='84933222111'",
+      )
+      .get() as { lead_id: number | null; link_source: string };
+    expect(ident.lead_id).toBeNull();
+    expect(ident.link_source).toBe("unlinked");
   });
 
   test("channel auto-resolution returns -301 for disconnected channel and -312 for unconfigured channel", async () => {

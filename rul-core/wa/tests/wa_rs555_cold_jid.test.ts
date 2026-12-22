@@ -264,4 +264,44 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
       await rig.stop();
     }
   }, T);
+
+  test("5. RS #555 QA B4: usync 0 devices + transient prekey <error code='500'/> must NOT mark not_on_whatsapp and must NOT suppress", async () => {
+    if (skip()) return;
+    const rig = await makeRig("pk-500-no-supp", { autoRespondPreKey: false });
+    try {
+      const target = "971554288903@s.whatsapp.net";
+      rig.edge.usyncDevices.set(target, []);
+      const mid = enqueue(rig, target, "Transient prekey 500");
+      await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "prekey fetch request");
+      const pkReq = rig.edge.preKeyFetchRequests[0]!;
+      rig.conn.sendNode({
+        tag: "iq",
+        attrs: { id: pkReq.iqId, from: "s.whatsapp.net", type: "result" },
+        content: [
+          {
+            tag: "list",
+            attrs: {},
+            content: [
+              {
+                tag: "user",
+                attrs: { jid: target },
+                content: [{ tag: "error", attrs: { code: "500", text: "internal-server-error" } }],
+              },
+            ],
+          },
+        ],
+      });
+      await pollUntil(() => jobState(rig, mid).status === "failed", 15000, 50, "job fails prekey 500");
+      const err = jobState(rig, mid).last_error ?? "";
+      expect(err).toContain("no usable prekey bundle");
+      expect(err).not.toContain("not_on_whatsapp");
+      expect(rig.edge.outboundMessages.length).toBe(0);
+      const supp = rig.db
+        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971554288903'")
+        .get() as { reason: string } | null;
+      expect(supp).toBeNull();
+    } finally {
+      await rig.stop();
+    }
+  }, T);
 });

@@ -3661,6 +3661,25 @@ If $f96_rb
   $f96_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f96_e
 End
+# RS #555 QA B1: reject ASCII control characters (< 32, e.g. \r, \n, \0) in phoneOrExternalId
+%pi = 0
+Block
+  Loop
+    $f96_clt = CmpLt %pi %raw_l
+    $f96_cdn = MaskNot $f96_clt
+    BrIf $f96_cdn 1
+    $f96_cp = Add COL_A %pi
+    $f96_cb = RegionLoad u8x1 0 $f96_cp
+    $f96_cc = Cast $f96_cb
+    $f96_ctl = CmpLt $f96_cc 32
+    If $f96_ctl
+      $f96_ectl = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
+      Return $f96_ectl
+    End
+    %pi = Add %pi 1
+    Br 0
+  End
+End
 $f96_di = Call 74(S_103.off, S_103.len, S_104.off, S_104.len)
 %dn_l = Call 75($f96_di, COL_B)
 $f96_dneg = CmpLt %dn_l 0
@@ -3734,7 +3753,7 @@ Block
       $f96_nsep = MaskNot $f96_sep
       If $f96_nsep
         %all_ph = 0
-        Br 2
+        Br 3
       End
     End
     %pi = Add %pi 1
