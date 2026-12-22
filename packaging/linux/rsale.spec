@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-53
+- RS #561 (P0 #562 PR #573, P1 #563 PR #575, P2 #564 PR #567/#577): pure-Rul Storage Management (GC, SHA-256 dedup, relative spool paths, LRU cap & TTL, SQLite auto_vacuum=INCREMENTAL, delta/raw_payload pruning, FTS5 search, storage.* RPCs & Settings UI); RS #565 (PR #566): bundle pure-Rul rsale-kelvot-sync; RS #569: Wave 1 Multi-Account dynamic pool & RPCs (0 Rust)
+
 * Tue Dec 22 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-52
 - RS #559 (PR #560): resolve WhatsApp cold-JID prekey failures (ob_pke), add 0-PII diagnostics & handle Zalo error_code=122 (zalo_stranger_search_blocked); includes RS #552 (0.1.0-51) Telegram msgs_ack timeout fix & HTTP Range streaming up to 2 GiB (0 Rust)
 
