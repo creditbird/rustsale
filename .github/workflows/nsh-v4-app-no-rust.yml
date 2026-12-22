@@ -95,7 +95,7 @@ jobs:
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
-      - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media, wa; linux x86_64, 0 GUI libs)
+      - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media, wa, email; linux x86_64, 0 GUI libs)
         if: steps.has.outputs.worker == 'true'
         run: |
           set -euo pipefail
@@ -136,6 +136,32 @@ jobs:
             case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-wa-worker\"*) ;; *) exit 1 ;; esac
             wa_in="${WA[1]}"; exec {wa_in}>&-
             wait "$WA_PID"
+          fi
+          if [ -x scripts/v4/build-rul-email-worker.sh ]; then
+            bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-email-worker.sh "$RUNNER_TEMP/email-worker" | tail -n 1)"
+            test -x "$bin"
+            if ldd "$bin" | grep "not found"; then echo "rsale-email-worker has missing libs" >&2; exit 1; fi
+            if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-email-worker links GUI libs" >&2; exit 1; fi
+            ver="$("$bin" --version)"
+            echo "$ver" | tee -a "$GITHUB_STEP_SUMMARY"
+            case "$ver" in "rsale-email-worker 0.1.0"*) ;; *) echo "unexpected email-worker --version: $ver" >&2; exit 1 ;; esac
+            d_em="$(mktemp -d)"
+            trap 'rm -rf "${d:-}" "$d_em"' EXIT
+            reply="$(printf '{"id":"em-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d_em")"
+            case "$reply" in *pong*) ;; *) echo "unexpected email-worker ping reply: $reply" >&2; exit 1 ;; esac
+            coproc EM { "$bin" --data-dir "$d_em"; }
+            printf '{"id":"info-1","op":"engine.info"}\n' >&"${EM[1]}"
+            IFS= read -r -t 10 info_reply <&"${EM[0]}"
+            echo "email-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+            case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-email-worker\"*) ;; *) exit 1 ;; esac
+            rc_lock=0; "$bin" --data-dir "$d_em" </dev/null >/dev/null 2>&1 || rc_lock=$?
+            [ "$rc_lock" = 75 ]
+            em_in="${EM[1]}"; exec {em_in}>&-
+            wait "$EM_PID"
+            rc_missing=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+            [ "$rc_missing" = 64 ]
+            rc_nodir=0; "$bin" --data-dir "$d_em/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+            [ "$rc_nodir" = 78 ]
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.has.outputs.worker == 'true'

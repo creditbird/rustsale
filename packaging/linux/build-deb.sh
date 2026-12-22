@@ -31,6 +31,7 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rsale-rul-worker" \
     "$SRC/rsale-wa-worker" \
     "$SRC/rsale-tg-worker" \
+    "$SRC/rsale-email-worker" \
     "$SRC/rsale-daemon" \
     "$SRC/rsale-mcp" \
     "$SRC/rsale-cli" \
