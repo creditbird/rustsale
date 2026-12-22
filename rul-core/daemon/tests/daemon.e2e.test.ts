@@ -653,6 +653,94 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     expect(lp.status).toBe(200);
     expect(lp.json.result.items.length).toBe(1);
     expect(lp.json.result.items[0].name).toBe("Nguyễn Văn A (Updated By ID)");
+    // RS #555: phone-match + explicit id updates must preserve omitted fields like company ("CreditBird")
+    expect(lp.json.result.items[0].company).toBe("CreditBird");
+
+    // 4b. RS #555 Bug C: Partial updates (--id + --about only, or --id + --status + --owner only) succeed without --name and NEVER wipe existing columns
+    const cFull = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: {
+        name: "Trần Thị B",
+        phone: "0988776655",
+        email: "b@creditbird.vn",
+        company: "Logistics Corp",
+        address: "123 Lê Lợi, Q1",
+        status: "Contacted",
+        value: 55000000,
+        currency: "VND",
+        about: "Initial note",
+      },
+    });
+    expect(cFull.status).toBe(200);
+    const fullId = cFull.json.result.id;
+
+    // Update ONLY `about` (no name/phone/company/status/value)
+    const uAbout = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: {
+        id: fullId,
+        about: 'Updated note with "quotes" & Tiếng Việt',
+      },
+    });
+    expect(uAbout.status).toBe(200);
+    expect(uAbout.json.result).toEqual({ id: fullId, action: "updated" });
+
+    const g1 = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "leads.get",
+      args: { id: fullId },
+    });
+    expect(g1.status).toBe(200);
+    expect(g1.json.result).toMatchObject({
+      id: fullId,
+      name: "Trần Thị B",
+      phone: "0988776655",
+      email: "b@creditbird.vn",
+      company: "Logistics Corp",
+      address: "123 Lê Lợi, Q1",
+      status: "Contacted",
+      value: 55000000,
+      currency: "VND",
+      about: 'Updated note with "quotes" & Tiếng Việt',
+    });
+
+    // Update ONLY `status` and `owner` -> preserves `about`, `name`, `phone`, etc.
+    const uStatus = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: {
+        id: fullId,
+        status: "Won",
+        owner: "Elsu",
+      },
+    });
+    expect(uStatus.status).toBe(200);
+    const g2 = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "leads.get",
+      args: { id: fullId },
+    });
+    expect(g2.status).toBe(200);
+    expect(g2.json.result).toMatchObject({
+      id: fullId,
+      name: "Trần Thị B",
+      phone: "0988776655",
+      company: "Logistics Corp",
+      status: "Won",
+      owner: "Elsu",
+      about: 'Updated note with "quotes" & Tiếng Việt',
+    });
+
+    // Non-existent lead id returns 404 NOT_FOUND
+    const uMissing = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: { id: 999999, about: "ghost" },
+    });
+    expect(uMissing.status).toBe(404);
+    expect(uMissing.json.error.code).toBe("NOT_FOUND");
 
     // 5. daemon.dealUpsert create -> updateStage
     const dCreate = await postRpc(daemon!.baseUrl, TOK_CRM, {

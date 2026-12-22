@@ -67,6 +67,8 @@ data OE_MCF str "media_conn request failed";
 data OE_MCI str "invalid media_conn response";
 data OE_PKF str "prekey request failed";
 data OE_PKE str "recipient has no usable prekey bundle";
+data OE_NOWA str "not_on_whatsapp: recipient phone number is not registered on WhatsApp";
+data OE_BADJID str "invalid recipient phone or jid";
 data OE_FOPEN str "cannot read attachment file";
 data OE_FBIG str "attachment too large";
 data OE_FEMPTY str "attachment is empty";
@@ -109,6 +111,9 @@ data U_INTER str "interactive";
 data U_GROUP str "group";
 data U_ADDRM str "addressing_mode";
 data U_LIDM str "lid";
+data U_CONTACT str "contact";
+data U_OUT str "out";
+data U_CODE str "code";
 data O_MJ_DP hex "7b226469726563745f70617468223a";
 data O_MJ_MK hex "2c226d656469615f6b6579223a22";
 data O_MJ_SH hex "222c2266696c655f736861323536223a22";
@@ -1285,7 +1290,77 @@ func ob_wipe(pl, sl) {
 // got ours yet + one <enc type="skmsg"/>. Device lists come from usync (cached 120 s per chat), group members from w:g2 metadata.
 func md_job_reset() {
   st64le(MD_OK, 0); st64le(MD_BF, 0); st64le(MD_GOK, 0); st64le(MD_FALL, 0); st64le(MD_ANYPK, 0); st64le(MD_OWNUC, 0);
+  st64le(MD_NO_WA, 0); st64le(MD_US_ZERO, 0); st64le(MD_PK_404, 0);
   return 0;
+}
+
+// RS #555: Defense-in-depth in-memory JID normalizer for legacy/raw external_thread_id values (e.g. "+971554288900" or "0909411668").
+// Leaves @lid, @g.us, @broadcast, @newsletter untouched; normalizes raw phones or @s.whatsapp.net/@c.us to <digits>@s.whatsapp.net in OB_NTH.
+// Returns normalized span, or 0 if invalid.
+func ob_norm_thread(th) {
+  let o = sp_off(th);
+  let n = sp_len(th);
+  let s = 0;
+  let e = n;
+  while (s < e) {
+    let ch = mem[o + s];
+    if (ch != 32 && ch != 9 && ch != 10 && ch != 13) { break; }
+    s += 1;
+  }
+  while (s < e) {
+    let ch = mem[o + e - 1];
+    if (ch != 32 && ch != 9 && ch != 10 && ch != 13) { break; }
+    e -= 1;
+  }
+  if (e <= s) { return 0; }
+  let at = 0 - 1;
+  let i = s;
+  while (i < e) {
+    if (mem[o + i] == 64) { at = i; break; }
+    i += 1;
+  }
+  let pe = e;
+  if (at >= 0) {
+    let sl = e - at;
+    if (at <= s) { return 0; }
+    let is_swa = eq_mem_cd(o + at, sl, X_SWAJ.off, X_SWAJ.len);
+    let is_cus = eq_mem_cd(o + at, sl, X_CUS.off, X_CUS.len);
+    if (is_swa == 0 && is_cus == 0) { return th; }
+    pe = at;
+  }
+  // Extract pure digits into OB_NTH (skip +, space, tab, -, (, ), .)
+  let d = 0;
+  i = s;
+  while (i < pe) {
+    let ch = mem[o + i];
+    if (ch == 43 || ch == 32 || ch == 9 || ch == 45 || ch == 40 || ch == 41 || ch == 46) {
+      i += 1;
+    } else if (ch >= 48 && ch <= 57) {
+      if (d >= 32) { return 0; }
+      mem[OB_NTH + d] = ch;
+      d += 1;
+      i += 1;
+    } else {
+      return 0;
+    }
+  }
+  // Strip leading "00"
+  if (d >= 2 && mem[OB_NTH] == 48 && mem[OB_NTH + 1] == 48) {
+    let k = 0;
+    while (k + 2 < d) { mem[OB_NTH + k] = mem[OB_NTH + k + 2]; k += 1; }
+    d -= 2;
+  }
+  // VN domestic 10-digit starting with '0' -> '84' + 9 digits
+  if (d == 10 && mem[OB_NTH] == 48) {
+    let k = 9;
+    while (k > 0) { mem[OB_NTH + k + 1] = mem[OB_NTH + k]; k -= 1; }
+    mem[OB_NTH] = 56;
+    mem[OB_NTH + 1] = 52;
+    d = 11;
+  }
+  if (d < 7 || d > 15) { return 0; }
+  ap_cd(OB_NTH + d, X_SWAJ.off, X_SWAJ.len);
+  return sp_mk(OB_NTH, d + X_SWAJ.len);
 }
 
 func md_is_group(th) { return jid_is(sp_off(th), sp_len(th), X_GJ.off, X_GJ.len); }
@@ -1359,7 +1434,28 @@ func md_parse_usync(n) {
   while (i < c) {
     if (tp_is_tag(q, O_USER.off, O_USER.len)) {
       let jv = tp_attr(q, O_JID.off, O_JID.len);
+      let is_own_u = 0;
+      if (jv >= 0 && is_own_jid(sp_off(jv), sp_len(jv)) != 0) { is_own_u = 1; }
+      if (is_own_u == 0) {
+        let ct = tp_child(q, U_CONTACT.off, U_CONTACT.len);
+        if (ct >= 0) {
+          let cty = tp_attr(ct, T_TYPE.off, T_TYPE.len);
+          if (cty >= 0 && eq_mem_cd(sp_off(cty), sp_len(cty), U_OUT.off, U_OUT.len) != 0) { st64le(MD_NO_WA, 1); }
+        }
+        let ue = tp_child(q, O_ERROR.off, O_ERROR.len);
+        if (ue >= 0) {
+          let uc = tp_attr(ue, U_CODE.off, U_CODE.len);
+          if (uc >= 0 && js_int(sp_off(uc), sp_len(uc)) == 404) { st64le(MD_NO_WA, 1); }
+        }
+      }
       let dv = tp_child(q, U_DEVICES.off, U_DEVICES.len);
+      if (is_own_u == 0 && dv >= 0) {
+        let de = tp_child(dv, O_ERROR.off, O_ERROR.len);
+        if (de >= 0) {
+          let dc2 = tp_attr(de, U_CODE.off, U_CODE.len);
+          if (dc2 >= 0 && js_int(sp_off(dc2), sp_len(dc2)) == 404) { st64le(MD_NO_WA, 1); }
+        }
+      }
       if (jv >= 0 && dv >= 0) {
         let dl = tp_child(dv, U_DEVLIST.off, U_DEVLIST.len);
         if (dl >= 0) {
@@ -1414,10 +1510,16 @@ func md_list_done(th, grp) {
       if ((ld64le(MD_DEV + i * 64 + 8) & 1) == 0) { other += 1; }
       i += 1;
     }
-    if (other == 0) { md_dev_add(sp_off(th), sp_len(th), 0); md_flag_own(th, grp); }
+    if (other == 0) {
+      if (ld64le(MD_NO_WA) == 0) {
+        if (ld64le(MD_FALL) == 0) { st64le(MD_US_ZERO, 1); }
+        md_dev_add(sp_off(th), sp_len(th), 0);
+        md_flag_own(th, grp);
+      }
+    }
   }
   st64le(MD_OK, 1);
-  if (sp_len(th) <= 120 && ld64le(MD_FALL) == 0) {
+  if (sp_len(th) <= 120 && ld64le(MD_FALL) == 0 && ld64le(MD_NO_WA) == 0 && ld64le(MD_US_ZERO) == 0) {
     cpy(MD_CTH, sp_off(th), sp_len(th));
     st64le(MD_CTL, sp_len(th));
     st64le(MD_CEXP, now_ms() + 120000);
@@ -1560,10 +1662,15 @@ func md_send_pk(now) {
   return 0;
 }
 
-// one <user jid><registration/><identity/><skey>..</skey><key>..</key></user> -> OB_BNDL. 0 / -1
+// one <user jid><registration/><identity/><skey>..</skey><key>..</key></user> -> OB_BNDL. 0 / -1 / -2 (404 not found)
 func ob_parse_user(u) {
   zero(OB_BNDL, 256);
-  if (tp_child(u, O_ERROR.off, O_ERROR.len) >= 0) { return 0 - 1; }
+  let errn = tp_child(u, O_ERROR.off, O_ERROR.len);
+  if (errn >= 0) {
+    let ec = tp_attr(errn, U_CODE.off, U_CODE.len);
+    if (ec >= 0 && js_int(sp_off(ec), sp_len(ec)) == 404) { return 0 - 2; }
+    return 0 - 1;
+  }
   let rg = ob_leaf(u, T_REGISTRATION.off, T_REGISTRATION.len, 4);
   let idn = ob_leaf(u, T_IDENTITY.off, T_IDENTITY.len, 32);
   let sk = tp_child(u, T_SKEY.off, T_SKEY.len);
@@ -1607,8 +1714,12 @@ func md_parse_bundles(n) {
           let e = MD_DEV + k * 64;
           if (ld64le(e) == sp_len(jv) && ceq(e + 16, sp_off(jv), sp_len(jv)) != 0) {
             let f = ld64le(e + 8);
-            if (ob_parse_user(q) >= 0) { cpy(MD_BND + k * 256, OB_BNDL, 256); st64le(e + 8, f | 4); }
-            else { st64le(e + 8, f | 8); }
+            let pr = ob_parse_user(q);
+            if (pr >= 0) { cpy(MD_BND + k * 256, OB_BNDL, 256); st64le(e + 8, f | 4); }
+            else {
+              if (pr == 0 - 2 && (f & 1) == 0) { st64le(MD_PK_404, 1); }
+              st64le(e + 8, f | 8);
+            }
             break;
           }
           k += 1;
@@ -1946,7 +2057,13 @@ func ob_send(now) {
     if (al <= 0) { return sd_abort(0, OE_PAD.off, OE_PAD.len); }
   }
   if (pbl > al) { zero(OB_PB + al, pbl - al); }
-  if (grp == 0 && np == 0) { return sd_abort(2, OE_PKE.off, OE_PKE.len); }
+  let rnp = np - ld64le(MD_OWNUC);
+  if (grp == 0 && rnp <= 0) {
+    if (ld64le(MD_NO_WA) != 0 || ld64le(MD_PK_404) != 0 || ld64le(MD_US_ZERO) != 0) {
+      return sd_abort(2, OE_NOWA.off, OE_NOWA.len);
+    }
+    return sd_abort(2, OE_PKE.off, OE_PKE.len);
+  }
   st64le(MD_ANYPK, 0);
   let dir = 0;
   if (grp == 0 && np == 1 && ld64le(MD_OWNUC) == 0) { dir = 1; }
@@ -2019,6 +2136,9 @@ func ob_run(now) {
   if (jid_is(sp_off(th), sp_len(th), X_BC.off, X_BC.len) || jid_is(sp_off(th), sp_len(th), X_NL.off, X_NL.len)) {
     return ob_fail(1, OE_UNSUP.off, OE_UNSUP.len);
   }
+  th = ob_norm_thread(th);
+  if (th == 0) { return ob_fail(2, OE_BADJID.off, OE_BADJID.len); }
+  st64le(OB_THREAD, th);
   let kind = ld64le(OB_MKIND);
   if (kind != 9) {
     kind = ob_mkind();

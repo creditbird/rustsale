@@ -39,6 +39,8 @@ const ERROR_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ["could not generate device keys", "Không tạo được khóa thiết bị WhatsApp. Thử lại."],
   ["connection to whatsapp failed", "Không kết nối được tới WhatsApp. Kiểm tra mạng rồi thử lại."],
   ["group, broadcast and newsletter sending is not supported", "Chưa hỗ trợ gửi tin vào nhóm, danh sách phát hoặc kênh WhatsApp. Hãy gửi từ điện thoại."],
+  ["not_on_whatsapp", "Số điện thoại này chưa đăng ký WhatsApp."],
+  ["invalid recipient phone or jid", "Số điện thoại hoặc định danh người nhận WhatsApp không hợp lệ."],
   ["recipient has no usable prekey bundle", "Không gửi được: người nhận chưa sẵn sàng nhận tin mã hóa. Thử lại sau."],
   ["connection lost before the server acknowledged the message", "Mất kết nối trước khi WhatsApp xác nhận. Tin có thể đã đến, hãy kiểm tra trên điện thoại trước khi gửi lại."],
   ["message rejected by server", "WhatsApp từ chối tin nhắn này."],

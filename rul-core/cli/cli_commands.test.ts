@@ -258,6 +258,18 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
       op: "daemon.leadUpsert",
       args: { id: 12, status: "Won", value: 0 },
     });
+    // RS #555: leads update accepts --about and --owner without requiring --name
+    expect(runRpc("leads", "update", "--id", "12", "--about", "Follow up Q1", "--owner", "Elsu")).toEqual({
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: { id: 12, about: "Follow up Q1", owner: "Elsu" },
+    });
+    // RS #555: chat start works with --channel + --phone (+ optional --text) without forcing --name or --channel-account-id
+    expect(runRpc("chat", "start", "--channel", "whatsapp", "--phone", "+971554288900", "--text", "Hi")).toEqual({
+      target: "engine",
+      op: "conversationNetwork.startDirect",
+      args: { phoneOrExternalId: "+971554288900", initialMessage: "Hi", channel: "whatsapp" },
+    });
     expect(runRpc("leads", "delete", "--id", "12")).toEqual({
       target: "worker",
       op: "leadsMore.delete",
