@@ -218,6 +218,17 @@ for await (const chunk of Bun.stdin.stream()) {
         writeLine({ event: String(opArgs.emitEvent), data: { fromPid: process.pid, channel: ch } });
       }
 
+      // B2 regression trigger: emit a push event whose nested message.id & textContent contain exact RPC id
+      if (opArgs && opArgs.emitNestedIdCollision) {
+        writeLine({
+          event: "conversation-message-delta",
+          data: {
+            conversationId: 5,
+            message: { id: id, textContent: "\\"id\\":" + String(id) },
+          },
+        });
+      }
+
       // Login flows
       if (op === "zalo.startQrLogin" || op === "conversationNetwork.startWhatsappQr" || op === "conversationNetwork.startTelegramQr" || op === "conversationNetwork.startTelegramPhone") {
         const effAttempt = attemptId || String(opArgs.attemptId || "att-mock");
@@ -1123,6 +1134,360 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
     await Bun.sleep(100);
     for (const p of allPids) {
       expect(isPidAlive(p)).toBe(false);
+    }
+  });
+
+  test("6. QA B1 regression: invalid attemptId ('../evil', '', non-string, '--flag') rejected with -100/400 BEFORE spawn, never poisons bin_mode into legacy lock", async () => {
+    const dir = join(rootTmp, "t6-b1-attempt-id");
+    mkdirSync(dir, { recursive: true });
+    const dbPath = initBaseDb(workerBin, realTgBin, dir);
+    const nowIso = new Date().toISOString();
+    const tokWrite = "tok-rs569-b1-write";
+    writeFileSync(
+      join(dir, "local-api-clients.json"),
+      JSON.stringify([{ name: "b1-bot", sha256: sha256Hex(tokWrite), scopes: ["read", "crm_write"] }]),
+      { mode: 0o600 },
+    );
+
+    // Seed 2 paused TG accounts so TG starts cold (0 workers spawned at boot -> bin_mode[3] == 0)
+    let tg1Id = 0;
+    let tg2Id = 0;
+    {
+      const db = new Database(dbPath);
+      db.run(
+        `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+         VALUES ('telegram', 'tg-b1-1', 'TG B1 One', 1, 'disconnected', ?, ?),
+                ('telegram', 'tg-b1-2', 'TG B1 Two', 1, 'disconnected', ?, ?)`,
+        [nowIso, nowIso, nowIso, nowIso],
+      );
+      const rows = db.query("SELECT id FROM channel_accounts ORDER BY id ASC").all() as any[];
+      tg1Id = Number(rows[0].id);
+      tg2Id = Number(rows[1].id);
+      db.close();
+    }
+
+    // Boot once to run migration, pause both accounts, then cold-boot fresh daemon
+    {
+      const db = new Database(dbPath);
+      db.run("ALTER TABLE channel_accounts ADD COLUMN paused_at TEXT");
+      db.run("UPDATE channel_accounts SET paused_at = ?", [nowIso]);
+      db.close();
+    }
+    // Remove legacy lock created by initBaseDb's one-shot telegram.migrateDb helper
+    rmSync(join(dir, "tg-worker.lock"), { force: true });
+    expect(existsSync(join(dir, "tg-worker.lock"))).toBe(false);
+
+    const d = new NdjsonProc(
+      [
+        daemonBin,
+        "--desktop",
+        "--data-dir",
+        dir,
+        "--secret-store",
+        "env",
+        "--port",
+        "0",
+        "--worker-bin",
+        workerBin,
+        "--wa-worker-bin",
+        mockWa,
+        "--zalo-worker-bin",
+        mockZalo,
+        "--tg-worker-bin",
+        realTgBin,
+      ],
+      { stderrPath: join(rootTmp, "t6-b1.err") },
+    );
+
+    try {
+      const ev0 = await d.waitFor((m) => m.event === "daemon-channel-state");
+      expect(ev0.data.tg).toBe("stopped");
+      const baseUrl = `http://127.0.0.1:${ev0.data.httpPort}`;
+
+      // Invalid attemptIds via Desktop NDJSON (both untargeted smart_call and explicit target:"tg")
+      for (const bad of ["../evil", "", "--data-dir", "foo..bar", "a/b", ".hidden", "x".repeat(65), 12345 as any]) {
+        const rDesk = await d.rpc({
+          id: `b1-d-${String(bad).slice(0, 8)}`,
+          target: "tg",
+          op: "conversationNetwork.startTelegramQr",
+          args: { attemptId: bad },
+        });
+        expect(rDesk.err?.code).toBe(-100);
+      }
+
+      // Invalid attemptId via HTTP POST /v1/rpc -> MUST return HTTP 400 BAD_REQUEST (-100)
+      const rHttp = await fetch(`${baseUrl}/v1/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokWrite}` },
+        body: JSON.stringify({
+          target: "tg",
+          op: "conversationNetwork.startTelegramQr",
+          args: { attemptId: "../evil" },
+        }),
+      });
+      expect(rHttp.status).toBe(400);
+      const rHttpJson = (await rHttp.json()) as any;
+      expect(rHttpJson.ok).toBe(false);
+      expect(rHttpJson.error?.rpc_code).toBe(-100);
+
+      // Zero TG worker spawned & zero legacy tg-worker.lock created!
+      expect(existsSync(join(dir, "tg-worker.lock"))).toBe(false);
+      expect(listChildren(d.proc.pid).filter((c) => c.cmdline.includes("rsale-tg-worker")).length).toBe(0);
+
+      // Now resume BOTH real TG accounts -> MUST run 2 distinct multi-account PIDs (bin_mode was NOT poisoned!)
+      const res1 = await d.rpc({ id: "b1-res1", op: "accounts.resume", args: { id: tg1Id } });
+      expect(res1.ok.workerRunning).toBe(true);
+      expect(res1.ok.workerPid).toBeGreaterThan(0);
+
+      const res2 = await d.rpc({ id: "b1-res2", op: "accounts.resume", args: { id: tg2Id } });
+      expect(res2.ok.workerRunning).toBe(true);
+      expect(res2.ok.workerPid).toBeGreaterThan(0);
+      expect(res2.ok.workerPid).not.toBe(res1.ok.workerPid);
+
+      // Issue a real RPC to each resumed TG worker so startup + lock acquisition completes deterministically
+      const tgPing1 = await d.rpc({ id: "b1-tg1", target: "tg", op: "telegram.accounts", args: { channelAccountId: tg1Id } });
+      expect(tgPing1.ok).toBeTruthy();
+      const tgPing2 = await d.rpc({ id: "b1-tg2", target: "tg", op: "telegram.accounts", args: { channelAccountId: tg2Id } });
+      expect(tgPing2.ok).toBeTruthy();
+
+      expect(existsSync(join(dir, "tg-worker.lock"))).toBe(false);
+      expect(existsSync(join(dir, `locks/tg-${tg1Id}.lock`))).toBe(true);
+      expect(existsSync(join(dir, `locks/tg-${tg2Id}.lock`))).toBe(true);
+    } finally {
+      await d.stop();
+    }
+  });
+
+  test("7. QA B2 regression: push event containing nested message.id & '\"id\":10' never hijacks in-flight RPC reply or desyncs pipe (pool + ephemeral)", async () => {
+    const dir = join(rootTmp, "t7-b2-nested-id");
+    mkdirSync(dir, { recursive: true });
+    const dbPath = initBaseDb(workerBin, realTgBin, dir);
+    const nowIso = new Date().toISOString();
+
+    let accId = 0;
+    {
+      const db = new Database(dbPath);
+      db.run(
+        `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+         VALUES ('zalo', 'zl-b2', 'Zalo B2', 1, 'connected', ?, ?)`,
+        [nowIso, nowIso],
+      );
+      accId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+      db.close();
+    }
+
+    const d = new NdjsonProc(
+      [
+        daemonBin,
+        "--desktop",
+        "--data-dir",
+        dir,
+        "--secret-store",
+        "env",
+        "--port",
+        "0",
+        "--worker-bin",
+        workerBin,
+        "--wa-worker-bin",
+        mockWa,
+        "--zalo-worker-bin",
+        mockZalo,
+        "--tg-worker-bin",
+        mockTg,
+      ],
+      { stderrPath: join(rootTmp, "t7-b2.err") },
+    );
+
+    try {
+      await d.waitFor((m) => m.event === "daemon-channel-state");
+
+      // Pool slot first RPC has seq=10 -> worker emits conversation-message-delta with message.id=10 & textContent='"id":10' right before reply {"id":10,"ok":...}
+      const rPool = await d.rpc({
+        id: "b2-pool-1",
+        op: "zalo.status",
+        args: { channelAccountId: accId, emitNestedIdCollision: true },
+      });
+      expect(rPool.err).toBeUndefined();
+      expect(rPool.ok.op).toBe("zalo.status");
+      expect(rPool.ok.accountId).toBe(accId);
+
+      // The push event MUST have been forwarded intact with channelAccountId!
+      const pushedPool = await d.waitFor(
+        (m) =>
+          m.event === "conversation-message-delta" &&
+          m.channelAccountId === accId &&
+          m.data?.message?.id === 10 &&
+          m.data?.message?.textContent === '"id":10',
+        2000,
+      );
+      expect(pushedPool.data.conversationId).toBe(5);
+
+      // Follow-up RPC on same pool slot proves zero pipe desync
+      const rPool2 = await d.rpc({
+        id: "b2-pool-2",
+        op: "zalo.info",
+        args: { channelAccountId: accId },
+      });
+      expect(rPool2.ok.op).toBe("zalo.info");
+
+      // Same B2 test on ephemeral login slot (first RPC seq=10)
+      const rEph = await d.rpc({
+        id: "b2-eph-1",
+        op: "zalo.startQrLogin",
+        args: { attemptId: "att-b2-eph", emitNestedIdCollision: true },
+      });
+      expect(rEph.err).toBeUndefined();
+      expect(rEph.ok.loginOnly).toBe(true);
+      expect(rEph.ok.attemptId).toBe("att-b2-eph");
+      const pushedEph = await d.waitFor(
+        (m) => m.event === "conversation-message-delta" && m.data?.message?.id === 10 && m.channelAccountId === undefined,
+        2000,
+      );
+      expect(pushedEph.data.message.textContent).toBe('"id":10');
+    } finally {
+      await d.stop();
+    }
+  });
+
+  test("8. QA B3 + N1 regression: proxyUrl userinfo masked as '***@' in accounts.list/health (read/inbox tokens), raw creds preserved for worker; empty-host proxy & control-char label rejected 400", async () => {
+    const dir = join(rootTmp, "t8-b3-n1-proxy");
+    mkdirSync(dir, { recursive: true });
+    const dbPath = initBaseDb(workerBin, realTgBin, dir);
+    const nowIso = new Date().toISOString();
+
+    const tokRead = "tok-rs569-b3-read";
+    const tokInbox = "tok-rs569-b3-inbox";
+    const tokCrm = "tok-rs569-b3-crm";
+    writeFileSync(
+      join(dir, "local-api-clients.json"),
+      JSON.stringify([
+        { name: "b3-read", sha256: sha256Hex(tokRead), scopes: ["read"] },
+        { name: "b3-inbox", sha256: sha256Hex(tokInbox), scopes: ["inbox"] },
+        { name: "b3-crm", sha256: sha256Hex(tokCrm), scopes: ["read", "crm_write"] },
+      ]),
+      { mode: 0o600 },
+    );
+
+    let accId = 0;
+    {
+      const db = new Database(dbPath);
+      db.run(
+        `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+         VALUES ('zalo', 'zl-b3', 'Zalo B3', 1, 'connected', ?, ?)`,
+        [nowIso, nowIso],
+      );
+      accId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+      db.close();
+    }
+
+    const d = new NdjsonProc(
+      [
+        daemonBin,
+        "--desktop",
+        "--data-dir",
+        dir,
+        "--secret-store",
+        "env",
+        "--port",
+        "0",
+        "--worker-bin",
+        workerBin,
+        "--wa-worker-bin",
+        mockWa,
+        "--zalo-worker-bin",
+        mockZalo,
+        "--tg-worker-bin",
+        mockTg,
+      ],
+      { stderrPath: join(rootTmp, "t8-b3-n1.err") },
+    );
+
+    try {
+      const ev0 = await d.waitFor((m) => m.event === "daemon-channel-state");
+      const baseUrl = `http://127.0.0.1:${ev0.data.httpPort}`;
+
+      const httpRpc = async (tok: string, body: unknown) => {
+        const r = await fetch(`${baseUrl}/v1/rpc`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+          body: JSON.stringify(body),
+        });
+        const text = await r.text();
+        return { status: r.status, text, json: JSON.parse(text) };
+      };
+
+      // N1: empty-host proxyUrls MUST be rejected 400
+      for (const badProxy of ["http://", "https://", "socks5://", "socks5h://", "http:///path", "socks5://user:pass@", "http://:8080", "http://[]"]) {
+        const res = await httpRpc(tokCrm, {
+          target: "daemon",
+          op: "accounts.updateMeta",
+          args: { id: accId, proxyUrl: badProxy },
+        });
+        expect(res.status).toBe(400);
+      }
+
+      // N1: label containing NUL (\u0000) or control char (\n) MUST be rejected 400
+      for (const badLabel of ["Sales\u0000Injected", "Line1\nLine2", "Tab\tBad"]) {
+        const res = await httpRpc(tokCrm, {
+          target: "daemon",
+          op: "accounts.updateMeta",
+          args: { id: accId, label: badLabel },
+        });
+        expect(res.status).toBe(400);
+      }
+
+      // B3: set proxyUrl with credentials -> response, accounts.list & accounts.health MUST mask userinfo!
+      const secretProxy = "socks5://alice:SuperSecret99@127.0.0.1:1080";
+      const maskedProxy = "socks5://***@127.0.0.1:1080";
+      const upd = await httpRpc(tokCrm, {
+        target: "daemon",
+        op: "accounts.updateMeta",
+        args: { id: accId, proxyUrl: secretProxy, label: "Sales Proxy" },
+      });
+      expect(upd.status).toBe(200);
+      expect(upd.json.result.proxyUrl).toBe(maskedProxy);
+      expect(upd.text).not.toContain("SuperSecret99");
+      expect(upd.text).not.toContain("alice:");
+
+      // Verify read & inbox tokens see masked proxyUrl in BOTH accounts.list and accounts.health
+      for (const tok of [tokRead, tokInbox]) {
+        const listRes = await httpRpc(tok, { target: "daemon", op: "accounts.list", args: {} });
+        expect(listRes.status).toBe(200);
+        expect(listRes.json.result[0].proxyUrl).toBe(maskedProxy);
+        expect(listRes.text).not.toContain("SuperSecret99");
+
+        const healthRes = await httpRpc(tok, { target: "daemon", op: "accounts.health", args: {} });
+        expect(healthRes.status).toBe(200);
+        expect(healthRes.json.result.accounts[0].proxyUrl).toBe(maskedProxy);
+        expect(healthRes.text).not.toContain("SuperSecret99");
+      }
+
+      // Desktop NDJSON also masks proxyUrl
+      const dList = await d.rpc({ id: "b3-dlist", op: "accounts.list", args: {} });
+      expect(dList.ok[0].proxyUrl).toBe(maskedProxy);
+
+      // DB still holds raw credential & respawned worker receives full RSALE_PROXY_URL!
+      {
+        const db = new Database(dbPath, { readonly: true });
+        const row = db.query("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(accId) as any;
+        expect(row.proxy_url).toBe(secretProxy);
+        db.close();
+      }
+      await d.rpc({ id: "b3-pause", op: "accounts.pause", args: { id: accId } });
+      await d.rpc({ id: "b3-resume", op: "accounts.resume", args: { id: accId } });
+      const wStatus = await d.rpc({ id: "b3-wstat", op: "zalo.status", args: { channelAccountId: accId } });
+      expect(wStatus.ok.proxyUrl).toBe(secretProxy);
+
+      // Proxy URL without '@' remains unchanged
+      const updNoAuth = await httpRpc(tokCrm, {
+        target: "daemon",
+        op: "accounts.updateMeta",
+        args: { id: accId, proxyUrl: "socks5://127.0.0.1:1080" },
+      });
+      expect(updNoAuth.status).toBe(200);
+      expect(updNoAuth.json.result.proxyUrl).toBe("socks5://127.0.0.1:1080");
+    } finally {
+      await d.stop();
     }
   });
 });

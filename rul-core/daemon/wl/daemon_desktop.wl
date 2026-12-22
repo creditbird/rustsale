@@ -168,6 +168,7 @@ data M_WA_STOP     str "rsale-wa-worker is stopped";
 data M_ZALO_STOP   str "rsale-zalo-worker is stopped";
 data M_TG_STOP     str "rsale-tg-worker is stopped";
 data M_CH_UNAVAIL  str "channel worker unavailable";
+data M_BAD_ATT     str "invalid attemptId";
 data M_LINE_LONG   str "NDJSON line exceeds 1 MiB limit";
 
 data J_INFO_1      str ",\"ok\":{\"mode\":\"primary\",\"httpPort\":";
@@ -1174,6 +1175,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     if (meta[13] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_WA_MISS.off, M_WA_MISS.len)); }
     if (meta[112] == 1) { return reply_err(reply_fd, id_len, -105, sp(M_WA_STOP.off, M_WA_STOP.len)); }
     let rlen = dpool::channel_call(1, op_len, args_len);
+    if (rlen == -100) {
+      return reply_err(reply_fd, id_len, -100, sp(M_BAD_ATT.off, M_BAD_ATT.len));
+    }
     if (rlen <= 0) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1186,6 +1190,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     if (meta[55] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_ZALO_MISS.off, M_ZALO_MISS.len)); }
     if (meta[113] == 1) { return reply_err(reply_fd, id_len, -105, sp(M_ZALO_STOP.off, M_ZALO_STOP.len)); }
     let rlen = dpool::channel_call(2, op_len, args_len);
+    if (rlen == -100) {
+      return reply_err(reply_fd, id_len, -100, sp(M_BAD_ATT.off, M_BAD_ATT.len));
+    }
     if (rlen <= 0) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1198,6 +1205,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     if (meta[103] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_TG_MISS.off, M_TG_MISS.len)); }
     if (meta[114] == 1) { return reply_err(reply_fd, id_len, -105, sp(M_TG_STOP.off, M_TG_STOP.len)); }
     let rlen = dpool::channel_call(3, op_len, args_len);
+    if (rlen == -100) {
+      return reply_err(reply_fd, id_len, -100, sp(M_BAD_ATT.off, M_BAD_ATT.len));
+    }
     if (rlen <= 0) {
       check_channel_state_changes();
       return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
@@ -1209,6 +1219,9 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
 
   // tgt == 0 (no target): route via Smart RPC Router
   let rlen = dpool::smart_call(op_len, args_len);
+  if (rlen == -100) {
+    return reply_err(reply_fd, id_len, -100, sp(M_BAD_ATT.off, M_BAD_ATT.len));
+  }
   if (rlen <= 0) {
     check_channel_state_changes();
     return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));

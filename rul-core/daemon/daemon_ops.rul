@@ -589,6 +589,11 @@ End $15
 # func 28: unwrap_child_reply_to_resp(i64) -> i64
 Func 28
 $0 = LocalGet 0
+$bad_att = CmpEq $0 -100
+If $bad_att
+$bad_r = Call 24(400, 1205, 87)
+Return $bad_r
+End
 $1 = CmpGt $0 0
 $2 = MaskNot $1
 If $2

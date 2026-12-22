@@ -125,6 +125,7 @@ data seg 0 {
   M_ZALO_STOP = hex "7273616c652d7a616c6f2d776f726b65722069732073746f70706564"
   M_TG_STOP = hex "7273616c652d74672d776f726b65722069732073746f70706564"
   M_CH_UNAVAIL = hex "6368616e6e656c20776f726b657220756e617661696c61626c65"
+  M_BAD_ATT = hex "696e76616c696420617474656d70744964"
   M_LINE_LONG = hex "4e444a534f4e206c696e6520657863656564732031204d6942206c696d6974"
   J_INFO_1 = hex "2c226f6b223a7b226d6f6465223a227072696d617279222c2268747470506f7274223a"
   J_INFO_2 = hex "2c22687474704c697374656e696e67223a"
@@ -4176,94 +4177,118 @@ Return $f70_141
 End
 $f70_142 = Call 20(1, %op_len_9_10, %args_len_13_16)
 %rlen_17_25 = $f70_142
-$f70_144 = CmpGt %rlen_17_25 0
-$f70_143 = MaskNot $f70_144
+$f70_143 = CmpEq %rlen_17_25 -100
 If $f70_143
-$f70_145 = Call 49()
-$f70_146 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
-$f70_147 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_146)
-Return $f70_147
+$f70_144 = Call 63(M_BAD_ATT.off, M_BAD_ATT.len)
+$f70_145 = Call 62(%reply_fd_0, %id_len_3_0, -100, $f70_144)
+Return $f70_145
 End
-$f70_148 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_25)
-%wrc_18_26 = $f70_148
-$f70_149 = Call 49()
+$f70_147 = CmpGt %rlen_17_25 0
+$f70_146 = MaskNot $f70_147
+If $f70_146
+$f70_148 = Call 49()
+$f70_149 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
+$f70_150 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_149)
+Return $f70_150
+End
+$f70_151 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_25)
+%wrc_18_26 = $f70_151
+$f70_152 = Call 49()
 Return %wrc_18_26
 End
-$f70_150 = CmpEq %tgt_10_11 2
-If $f70_150
-$f70_151 = RegionLoad i64x1 4 55
-$f70_152 = CmpEq $f70_151 0
-If $f70_152
-$f70_153 = Call 63(M_ZALO_MISS.off, M_ZALO_MISS.len)
-$f70_154 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_153)
-Return $f70_154
+$f70_153 = CmpEq %tgt_10_11 2
+If $f70_153
+$f70_154 = RegionLoad i64x1 4 55
+$f70_155 = CmpEq $f70_154 0
+If $f70_155
+$f70_156 = Call 63(M_ZALO_MISS.off, M_ZALO_MISS.len)
+$f70_157 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_156)
+Return $f70_157
 End
-$f70_155 = RegionLoad i64x1 4 113
-$f70_156 = CmpEq $f70_155 1
-If $f70_156
-$f70_157 = Call 63(M_ZALO_STOP.off, M_ZALO_STOP.len)
-$f70_158 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_157)
-Return $f70_158
+$f70_158 = RegionLoad i64x1 4 113
+$f70_159 = CmpEq $f70_158 1
+If $f70_159
+$f70_160 = Call 63(M_ZALO_STOP.off, M_ZALO_STOP.len)
+$f70_161 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_160)
+Return $f70_161
 End
-$f70_159 = Call 20(2, %op_len_9_10, %args_len_13_16)
-%rlen_17_27 = $f70_159
-$f70_161 = CmpGt %rlen_17_27 0
-$f70_160 = MaskNot $f70_161
-If $f70_160
-$f70_162 = Call 49()
-$f70_163 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
-$f70_164 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_163)
-Return $f70_164
+$f70_162 = Call 20(2, %op_len_9_10, %args_len_13_16)
+%rlen_17_27 = $f70_162
+$f70_163 = CmpEq %rlen_17_27 -100
+If $f70_163
+$f70_164 = Call 63(M_BAD_ATT.off, M_BAD_ATT.len)
+$f70_165 = Call 62(%reply_fd_0, %id_len_3_0, -100, $f70_164)
+Return $f70_165
 End
-$f70_165 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_27)
-%wrc_18_28 = $f70_165
-$f70_166 = Call 49()
+$f70_167 = CmpGt %rlen_17_27 0
+$f70_166 = MaskNot $f70_167
+If $f70_166
+$f70_168 = Call 49()
+$f70_169 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
+$f70_170 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_169)
+Return $f70_170
+End
+$f70_171 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_27)
+%wrc_18_28 = $f70_171
+$f70_172 = Call 49()
 Return %wrc_18_28
 End
-$f70_167 = CmpEq %tgt_10_11 3
-If $f70_167
-$f70_168 = RegionLoad i64x1 4 103
-$f70_169 = CmpEq $f70_168 0
-If $f70_169
-$f70_170 = Call 63(M_TG_MISS.off, M_TG_MISS.len)
-$f70_171 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_170)
-Return $f70_171
-End
-$f70_172 = RegionLoad i64x1 4 114
-$f70_173 = CmpEq $f70_172 1
+$f70_173 = CmpEq %tgt_10_11 3
 If $f70_173
-$f70_174 = Call 63(M_TG_STOP.off, M_TG_STOP.len)
-$f70_175 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_174)
-Return $f70_175
+$f70_174 = RegionLoad i64x1 4 103
+$f70_175 = CmpEq $f70_174 0
+If $f70_175
+$f70_176 = Call 63(M_TG_MISS.off, M_TG_MISS.len)
+$f70_177 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_176)
+Return $f70_177
 End
-$f70_176 = Call 20(3, %op_len_9_10, %args_len_13_16)
-%rlen_17_29 = $f70_176
-$f70_178 = CmpGt %rlen_17_29 0
-$f70_177 = MaskNot $f70_178
-If $f70_177
-$f70_179 = Call 49()
-$f70_180 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
+$f70_178 = RegionLoad i64x1 4 114
+$f70_179 = CmpEq $f70_178 1
+If $f70_179
+$f70_180 = Call 63(M_TG_STOP.off, M_TG_STOP.len)
 $f70_181 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_180)
 Return $f70_181
 End
-$f70_182 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_29)
-%wrc_18_30 = $f70_182
-$f70_183 = Call 49()
+$f70_182 = Call 20(3, %op_len_9_10, %args_len_13_16)
+%rlen_17_29 = $f70_182
+$f70_183 = CmpEq %rlen_17_29 -100
+If $f70_183
+$f70_184 = Call 63(M_BAD_ATT.off, M_BAD_ATT.len)
+$f70_185 = Call 62(%reply_fd_0, %id_len_3_0, -100, $f70_184)
+Return $f70_185
+End
+$f70_187 = CmpGt %rlen_17_29 0
+$f70_186 = MaskNot $f70_187
+If $f70_186
+$f70_188 = Call 49()
+$f70_189 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
+$f70_190 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_189)
+Return $f70_190
+End
+$f70_191 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_29)
+%wrc_18_30 = $f70_191
+$f70_192 = Call 49()
 Return %wrc_18_30
 End
-$f70_184 = Call 21(%op_len_9_10, %args_len_13_16)
-%rlen_17_31 = $f70_184
-$f70_186 = CmpGt %rlen_17_31 0
-$f70_185 = MaskNot $f70_186
-If $f70_185
-$f70_187 = Call 49()
-$f70_188 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
-$f70_189 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_188)
-Return $f70_189
+$f70_193 = Call 21(%op_len_9_10, %args_len_13_16)
+%rlen_17_31 = $f70_193
+$f70_194 = CmpEq %rlen_17_31 -100
+If $f70_194
+$f70_195 = Call 63(M_BAD_ATT.off, M_BAD_ATT.len)
+$f70_196 = Call 62(%reply_fd_0, %id_len_3_0, -100, $f70_195)
+Return $f70_196
 End
-$f70_190 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_31)
-%wrc_18_32 = $f70_190
-$f70_191 = Call 49()
+$f70_198 = CmpGt %rlen_17_31 0
+$f70_197 = MaskNot $f70_198
+If $f70_197
+$f70_199 = Call 49()
+$f70_200 = Call 63(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len)
+$f70_201 = Call 62(%reply_fd_0, %id_len_3_0, -105, $f70_200)
+Return $f70_201
+End
+$f70_202 = Call 67(%reply_fd_0, %id_len_3_0, %rlen_17_31)
+%wrc_18_32 = $f70_202
+$f70_203 = Call 49()
 Return %wrc_18_32
 End 0
 

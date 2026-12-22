@@ -1786,6 +1786,26 @@ func read_slot_line(fd, rx_base, fill_idx, timeout_ms) {
   return -1;
 }
 
+// Classify worker NDJSON line in PB_LINE_SCR[0..llen] using top-level JSON keys.
+// Returns: 2 = push event (top-level "event" present), 1 = RPC reply matching expected_seq (top-level numeric "id" == expected_seq and no "event"), 0 = other/invalid.
+func classify_worker_line(llen, expected_seq) {
+  if (llen <= 0 || llen > PB_SLOT_CAP) { return 0; }
+  ensure_jsrc(llen);
+  let i = 0;
+  while (i < llen) { jsrc[i] = pb[PB_LINE_SCR + i]; i += 1; }
+  if (json::parse(llen) <= 0 || json::node_kind(0) != 7) { return 0; }
+  // Top-level "event" ALWAYS wins (prevents nested "id":N inside message payload from hijacking RPC reply)
+  let evn = find_key(0, K_EVENT.off, K_EVENT.len);
+  if (evn >= 0) { return 2; }
+  if (expected_seq >= 0) {
+    let idn = find_key(0, K_ID.off, K_ID.len);
+    if (idn >= 0 && json::node_kind(idn) == 4) {
+      if (json::read_i64(idn) == expected_seq) { return 1; }
+    }
+  }
+  return 0;
+}
+
 // Non-blocking drain of all ready lines from pool slot s.
 export func drain_pool_slot(s) {
   if (s < 0 || s >= MAX_SLOTS) { return 0; }
@@ -1803,7 +1823,7 @@ export func drain_pool_slot(s) {
       break;
     }
     if (llen == 0) { break; }
-    if (pb_find_cd(PB_LINE_SCR, llen, P_EV_QUOT.off, P_EV_QUOT.len) >= 0) {
+    if (classify_worker_line(llen, -1) == 2) {
       forward_worker_event(llen, aid);
       cnt += 1;
     }
@@ -1828,7 +1848,7 @@ export func drain_eph_slot(e) {
       break;
     }
     if (llen == 0) { break; }
-    if (pb_find_cd(PB_LINE_SCR, llen, P_EV_QUOT.off, P_EV_QUOT.len) >= 0) {
+    if (classify_worker_line(llen, -1) == 2) {
       push_event_pb(PB_LINE_SCR, llen);
       cnt += 1;
       let logged_aid = check_eph_login_success(llen);
@@ -2007,18 +2027,14 @@ func call_pool_slot(s, op_len, args_len) {
       return -3;
     }
     if (llen == 0) { return -3; }
-    let id_pos = pb_find_cd(PB_LINE_SCR, llen, P_ID_QUOT.off, P_ID_QUOT.len);
-    if (id_pos >= 0) {
-      let rid = pb_parse_uint(PB_LINE_SCR, id_pos, llen);
-      if (rid == seq) {
-        let i = 0;
-        while (i < llen) { rx[i] = pb[PB_LINE_SCR + i]; i += 1; }
-        meta[25] = llen;
-        return llen;
-      }
-    }
-    if (pb_find_cd(PB_LINE_SCR, llen, P_EV_QUOT.off, P_EV_QUOT.len) >= 0) {
+    let kind = classify_worker_line(llen, seq);
+    if (kind == 2) {
       forward_worker_event(llen, aid);
+    } else if (kind == 1) {
+      let i = 0;
+      while (i < llen) { rx[i] = pb[PB_LINE_SCR + i]; i += 1; }
+      meta[25] = llen;
+      return llen;
     }
   }
   return -3;
@@ -2084,27 +2100,23 @@ func call_eph_slot(e, op_len, args_len) {
       return -3;
     }
     if (llen == 0) { return -3; }
-    let id_pos = pb_find_cd(PB_LINE_SCR, llen, P_ID_QUOT.off, P_ID_QUOT.len);
-    if (id_pos >= 0) {
-      let rid = pb_parse_uint(PB_LINE_SCR, id_pos, llen);
-      if (rid == seq) {
-        let i = 0;
-        while (i < llen) { rx[i] = pb[PB_LINE_SCR + i]; i += 1; }
-        meta[25] = llen;
-        // If reply includes attemptId in ok object, sync it onto ephemeral slot
-        sync_eph_attempt_from_reply(e, llen);
-        if (pending_aid > 0) {
-          activate_logged_in_account(ch, pending_aid, e);
-        }
-        return llen;
-      }
-    }
-    if (pb_find_cd(PB_LINE_SCR, llen, P_EV_QUOT.off, P_EV_QUOT.len) >= 0) {
+    let kind = classify_worker_line(llen, seq);
+    if (kind == 2) {
       push_event_pb(PB_LINE_SCR, llen);
       let logged_aid = check_eph_login_success(llen);
       if (logged_aid > 0) {
         pending_aid = logged_aid;
       }
+    } else if (kind == 1) {
+      let i = 0;
+      while (i < llen) { rx[i] = pb[PB_LINE_SCR + i]; i += 1; }
+      meta[25] = llen;
+      // If reply includes attemptId in ok object, sync it onto ephemeral slot
+      sync_eph_attempt_from_reply(e, llen);
+      if (pending_aid > 0) {
+        activate_logged_in_account(ch, pending_aid, e);
+      }
+      return llen;
     }
   }
   return -3;
@@ -2326,16 +2338,53 @@ func classify_login_op(op_len) {
   return 0;
 }
 
+// Validate attemptId: len 1..64, [A-Za-z0-9._-], no "..", no leading '.' or '-', no trailing '.'.
+func is_valid_attempt_id(off, len) {
+  if (len < 1 || len > 64) { return 0; }
+  let c0 = pb[off];
+  if (c0 == 46 || c0 == 45) { return 0; }
+  if (pb[off + len - 1] == 46) { return 0; }
+  let i = 0;
+  while (i < len) {
+    let c = pb[off + i];
+    let ok = ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45) ? 1 : 0;
+    if (ok == 0) { return 0; }
+    if (c == 46 && i + 1 < len && pb[off + i + 1] == 46) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+// Extract and validate optional attemptId / attempt_id from args in tx[256..256+args_len].
+// Returns: 0 if omitted, >0 (valid len written to dst) if valid, -100 if present and invalid.
+func extract_attempt_id_checked(args_len, dst) {
+  if (args_len <= 0 || args_len > 260000) { return 0; }
+  ensure_jsrc(args_len);
+  let i = 0;
+  while (i < args_len) { jsrc[i] = tx[256 + i]; i += 1; }
+  if (json::parse(args_len) <= 0 || json::node_kind(0) != 7) { return 0; }
+  let kn = find_key(0, K_ATMT_ID.off, K_ATMT_ID.len);
+  if (kn < 0) { kn = find_key(0, K_ATMT_ID_S.off, K_ATMT_ID_S.len); }
+  if (kn < 0) { return 0; }
+  if (json::node_kind(kn) != 5) { return -100; }
+  let ul = json::unescape_str(kn, 0);
+  if (ul < 1 || ul > 64) { return -100; }
+  i = 0;
+  while (i < ul) { pb[dst + i] = jout[i]; i += 1; }
+  pb[dst + ul] = 0;
+  if (is_valid_attempt_id(dst, ul) == 0) { return -100; }
+  return ul;
+}
+
 func handle_login_op(lcls, op_len, args_len) {
   let ch = (lcls >> 4) & 15;
   let kind = lcls & 15;
-  if (ch_bin_avail(ch) == 0) { return -1; }
 
-  // Extract optional attemptId from args
-  let att_len = tx_extract_str_key(args_len, K_ATMT_ID.off, K_ATMT_ID.len, M_TMP4);
-  if (att_len == 0) {
-    att_len = tx_extract_str_key(args_len, K_ATMT_ID_S.off, K_ATMT_ID_S.len, M_TMP4);
-  }
+  // B1: Strictly validate attemptId BEFORE spawning any worker or mutating bin_mode!
+  let att_len = extract_attempt_id_checked(args_len, M_TMP4);
+  if (att_len == -100) { return -100; }
+
+  if (ch_bin_avail(ch) == 0) { return -1; }
 
   // Legacy binary fallback: route to regular pool slot if binary is known legacy (mode == 2)
   if (get_bin_mode(ch) == 2) {
@@ -2651,19 +2700,90 @@ func is_valid_color(off, len) {
 
 func is_valid_proxy(off, len) {
   if (len <= 0 || len > 512) { return 0; }
-  let ok_pfx = 0;
-  if (pb_starts_cd(off, len, S_P_HTTP.off, S_P_HTTP.len) == 1) { ok_pfx = 1; }
-  else if (pb_starts_cd(off, len, S_P_HTTPS.off, S_P_HTTPS.len) == 1) { ok_pfx = 1; }
-  else if (pb_starts_cd(off, len, S_P_SOCKS5.off, S_P_SOCKS5.len) == 1) { ok_pfx = 1; }
-  else if (pb_starts_cd(off, len, S_P_SOCKS5H.off, S_P_SOCKS5H.len) == 1) { ok_pfx = 1; }
-  if (ok_pfx == 0) { return 0; }
+  let pfx_len = 0;
+  if (pb_starts_cd(off, len, S_P_HTTP.off, S_P_HTTP.len) == 1) { pfx_len = 7; }
+  else if (pb_starts_cd(off, len, S_P_HTTPS.off, S_P_HTTPS.len) == 1) { pfx_len = 8; }
+  else if (pb_starts_cd(off, len, S_P_SOCKS5.off, S_P_SOCKS5.len) == 1) { pfx_len = 9; }
+  else if (pb_starts_cd(off, len, S_P_SOCKS5H.off, S_P_SOCKS5H.len) == 1) { pfx_len = 10; }
+  if (pfx_len == 0) { return 0; }
   let i = 0;
   while (i < len) {
     let c = pb[off + i];
     if (c < 33 || c == 127) { return 0; }
     i += 1;
   }
+  // N1: Require a non-empty host in authority (after "://" and after last '@' if userinfo present)
+  let auth_end = pfx_len;
+  while (auth_end < len) {
+    let c = pb[off + auth_end];
+    if (c == 47 || c == 63 || c == 35) { break; }
+    auth_end += 1;
+  }
+  if (auth_end <= pfx_len) { return 0; }
+  let at_pos = -1;
+  let j = pfx_len;
+  while (j < auth_end) {
+    if (pb[off + j] == 64) { at_pos = j; }
+    j += 1;
+  }
+  let host_start = at_pos >= pfx_len ? (at_pos + 1) : pfx_len;
+  if (host_start >= auth_end) { return 0; }
+  let hc0 = pb[off + host_start];
+  if (hc0 == 58) { return 0; } // empty host before ':port'
+  if (hc0 == 91) {
+    // IPv6 literal [addr]: require closing ']' with at least 1 char inside
+    let k = host_start + 1;
+    let found_rb = 0;
+    while (k < auth_end) {
+      if (pb[off + k] == 93) {
+        if (k > host_start + 1) { found_rb = 1; }
+        break;
+      }
+      k += 1;
+    }
+    if (found_rb == 0) { return 0; }
+  }
   return 1;
+}
+
+// B3: Mask userinfo in proxyUrl authority (scheme://user:pass@host -> scheme://***@host) for RPC output.
+func append_masked_proxy_url(p, stmt, col) {
+  let n = read_col_str(stmt, col, M_TMP1, 2048);
+  if (n < 0) { return put_cd(p, J_NULL.off, J_NULL.len); }
+  // Find "://"
+  let auth_start = -1;
+  let i = 0;
+  while (i + 2 < n) {
+    if (pb[M_TMP1 + i] == 58 && pb[M_TMP1 + i + 1] == 47 && pb[M_TMP1 + i + 2] == 47) {
+      auth_start = i + 3;
+      break;
+    }
+    i += 1;
+  }
+  let at_pos = -1;
+  if (auth_start >= 0) {
+    let auth_end = auth_start;
+    while (auth_end < n) {
+      let c = pb[M_TMP1 + auth_end];
+      if (c == 47 || c == 63 || c == 35) { break; }
+      auth_end += 1;
+    }
+    let j = auth_start;
+    while (j < auth_end) {
+      if (pb[M_TMP1 + j] == 64) { at_pos = j; }
+      j += 1;
+    }
+  }
+  pb[p] = 34; p += 1;
+  if (auth_start >= 0 && at_pos >= auth_start) {
+    p = put_json_esc_pb(p, M_TMP1, auth_start);
+    pb[p] = 42; pb[p + 1] = 42; pb[p + 2] = 42; pb[p + 3] = 64; p += 4;
+    p = put_json_esc_pb(p, M_TMP1 + at_pos + 1, n - (at_pos + 1));
+  } else {
+    p = put_json_esc_pb(p, M_TMP1, n);
+  }
+  pb[p] = 34; p += 1;
+  return p;
 }
 
 func append_nullable_json_str(p, stmt, col) {
@@ -2742,7 +2862,7 @@ func format_account_row(p, stmt, mode) {
   p = put_cd(p, J_A_PAUSED.off, J_A_PAUSED.len);
   p = append_nullable_json_str(p, stmt, 8);
   p = put_cd(p, J_A_PROXY.off, J_A_PROXY.len);
-  p = append_nullable_json_str(p, stmt, 9);
+  p = append_masked_proxy_url(p, stmt, 9);
   p = put_cd(p, J_A_RATE.off, J_A_RATE.len);
   p = append_json_str_col(p, stmt, 10);
   p = put_cd(p, J_A_HEALTH.off, J_A_HEALTH.len);
@@ -2951,7 +3071,13 @@ func op_accounts_update_meta(args_len) {
     } else if (lk == 5) {
       let ll = json::unescape_str(ln, 0);
       if (ll < 0 || ll > 128) { return set_acc_err(400, -100, E_BAD_REQ.off, E_BAD_REQ.len); }
-      i = 0; while (i < ll) { pb[store_p + i] = jout[i]; i += 1; }
+      i = 0;
+      while (i < ll) {
+        let lc = jout[i];
+        if (lc < 32 || lc == 127) { return set_acc_err(400, -100, E_BAD_REQ.off, E_BAD_REQ.len); }
+        pb[store_p + i] = lc;
+        i += 1;
+      }
       pb[store_p + ll] = 0;
       pm[PM_TMP_LABEL] = 1; pm[PM_TMP_LABEL + 1] = 0;
       pm[PM_TMP_LABEL + 2] = store_p; pm[PM_TMP_LABEL + 3] = ll;
