@@ -5,22 +5,28 @@
 import { expect, test } from "nsh/test";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore } from "./test/testCore";
+import { registerRulPort, resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import {
   ACCOUNT_COLOR_ALLOWLIST,
   ACCOUNT_COLOR_SPECS,
   PICKABLE_ACCOUNT_COLORS,
   accountColorSpec,
   accountFullLabel,
+  accountHealthById,
   accountNickname,
   channelAccountCounts,
   deriveAccountVisualStatus,
   formatDailyQuota,
   isMultiAccountChannel,
+  loadManagedAccounts,
+  managedAccounts,
   maskProxyUrl,
+  normalizeHealthItem,
   parseAccountStatusChanged,
   parseRatePolicy,
   patchAccountsWithStatusEvent,
   pickDefaultDirectAccount,
+  refreshAccountHealth,
   resetAccountsStoreForTests,
   serializeRatePolicy,
   validateProxyUrl,
@@ -33,7 +39,7 @@ import {
   toggleTwoLevelAccount,
   toggleTwoLevelPlatform,
 } from "./stores/inboxFilter";
-import { inboxCounts, isDefaultInboxQuery, pageInbox, parseInboxQuery, type InboxRow } from "./stores/inboxPage";
+import { inboxAccountUnreadCounts, inboxCounts, isDefaultInboxQuery, pageInbox, parseInboxQuery, type InboxRow } from "./stores/inboxPage";
 import { resetInboxChannelsForTests } from "./stores/inboxFilterSession";
 import {
   canFilterConversationTargets,
@@ -224,12 +230,98 @@ test("RS #570 unit: 2-level inbox filter toggles, union paging by accountIds & u
   const unionPage = pageInbox(rows, q, null, 50);
   expect(unionPage.items.map((r) => r.key)).toEqual(["lead:1", "lead:3"]);
 
-  // Counts compute per-account unread (`byAccount`) and respect `accountIds` filter
+  // B2 parity: inboxCounts() keeps exact { unread, waiting, byChannel, present } shape matching rsale-rul-worker;
+  // per-account unread counts live in the dedicated inboxAccountUnreadCounts() helper.
   const allCounts = inboxCounts(rows);
-  expect(allCounts.byAccount).toEqual({ 11: 1, 12: 1, 21: 1 });
+  expect(Object.keys(allCounts).sort()).toEqual(["byChannel", "present", "unread", "waiting"]);
+  expect(inboxAccountUnreadCounts(rows)).toEqual({ 11: 1, 12: 1, 21: 1 });
   const narrowedCounts = inboxCounts(rows, null, undefined, [11]);
   expect(narrowedCounts.unread).toBe(1);
-  expect(narrowedCounts.byAccount).toEqual({ 11: 1 });
+  expect(Object.keys(narrowedCounts).sort()).toEqual(["byChannel", "present", "unread", "waiting"]);
+  expect(inboxAccountUnreadCounts(rows, null, undefined, [11])).toEqual({ 11: 1 });
+});
+
+test("RS #570 unit (B3): refreshAccountHealth parses real rsale-daemon { poolMax, activeCount, ephemeralCount, accounts } & backoffUntilMs", async () => {
+  resetAccountsStoreForTests();
+  const baseAcc: ManagedAccount = {
+    id: 11,
+    channel: "zalo",
+    providerAccountKey: "zalo_personal",
+    displayName: "Minh Cá Nhân",
+    label: "Cá nhân",
+    colorTag: "blue",
+    isDefault: true,
+    enabled: true,
+    pausedAt: null,
+    proxyUrl: null,
+    ratePolicyJson: '{"dailyCap":50}',
+    healthJson: "{}",
+    connectionStatus: "connected",
+    workerRunning: true,
+    workerPid: 1101,
+    todayOutbound: 5,
+    todayColdOutbound: 0,
+    todayFailed: 0,
+    status: "running",
+  };
+  let healthReply: Record<string, unknown> = {
+    poolMax: 32,
+    activeCount: 1,
+    ephemeralCount: 0,
+    accounts: [
+      {
+        ...baseAcc,
+        channelAccountId: 11,
+        state: "running",
+        pid: 4321,
+        restartCount: 2,
+        backoffUntilMs: 1766451234000,
+        todayOutbound: 27,
+        todayColdOutbound: 4,
+        todayFailed: 1,
+        lastSentAt: "2026-12-23T01:20:00Z",
+      },
+    ],
+  };
+
+  resetRoute();
+  setRouteAllForTests(true);
+  registerRulPort({
+    async call(module, command) {
+      const k = `${module}.${command}`;
+      if (k === "Accounts.list") return [baseAcc];
+      if (k === "Accounts.health") return healthReply;
+      return null;
+    },
+  });
+
+  await loadManagedAccounts();
+  const loaded = await refreshAccountHealth();
+  expect(loaded).toHaveLength(1);
+  expect(loaded[0].channelAccountId).toBe(11);
+  expect(loaded[0].todayOutbound).toBe(27);
+  expect(loaded[0].backoffUntilMs).toBe(1766451234000);
+  expect(loaded[0].backoffMs).toBe(1766451234000);
+  expect(accountHealthById()[11]?.todayOutbound).toBe(27);
+  expect(accountHealthById()[11]?.backoffUntilMs).toBe(1766451234000);
+  expect(managedAccounts()[0]?.todayOutbound).toBe(27);
+
+  // Also verify normalizeHealthItem accepts snake_case & legacy backoffMs fallback
+  const snake = normalizeHealthItem({ id: 12, channel: "zalo", backoff_until_ms: 99999, today_outbound: 9 });
+  expect(snake?.backoffUntilMs).toBe(99999);
+  expect(snake?.todayOutbound).toBe(9);
+
+  // Fallback for legacy `{ items: [...] }` shape still works
+  healthReply = {
+    activeWorkers: 1,
+    ephemeralLogins: 0,
+    items: [{ ...baseAcc, channelAccountId: 11, backoffMs: 5000, todayOutbound: 31 }],
+  };
+  const legacy = await refreshAccountHealth(11);
+  expect(legacy[0]?.todayOutbound).toBe(31);
+  expect(legacy[0]?.backoffUntilMs).toBe(5000);
+  expect(managedAccounts()[0]?.todayOutbound).toBe(31);
+  resetRoute();
 });
 
 // =============================================================================
@@ -375,9 +467,18 @@ test("RS #570 UI: Unified Accounts Hub — tabs, +Menu, Pause/Resume, Check, Ren
       "Accounts.health": (opts: unknown) => {
         healthCalls.push((opts ?? {}) as Record<string, unknown>);
         return {
-          activeWorkers: accounts.filter((a) => a.workerRunning).length,
-          ephemeralLogins: 0,
-          items: accounts.map((a) => ({ ...a, channelAccountId: a.id, state: a.status, pid: a.workerPid, restartCount: 0, backoffMs: 0, lastSentAt: null })),
+          poolMax: 32,
+          activeCount: accounts.filter((a) => a.workerRunning).length,
+          ephemeralCount: 0,
+          accounts: accounts.map((a) => ({
+            ...a,
+            channelAccountId: a.id,
+            state: a.status,
+            pid: a.workerPid,
+            restartCount: 0,
+            backoffUntilMs: 0,
+            lastSentAt: null,
+          })),
         };
       },
       "Accounts.updateMeta": (req: unknown) => {
@@ -603,7 +704,12 @@ test("RS #570 UI: Inbox 2-level Popover, Progressive Disclosure pill, Header mul
     height: 820,
     overrides: {
       "Accounts.list": () => accounts,
-      "Accounts.health": () => ({ activeWorkers: 2, ephemeralLogins: 0, items: accounts }),
+      "Accounts.health": () => ({
+        poolMax: 32,
+        activeCount: 2,
+        ephemeralCount: 0,
+        accounts: accounts.map((a) => ({ ...a, channelAccountId: a.id, state: a.status, pid: a.workerPid, restartCount: 0, backoffUntilMs: 0, lastSentAt: null })),
+      }),
       "Conversations.directChatAccounts": () =>
         accounts.map((a) => ({ id: a.id, channel: a.channel, displayName: a.displayName, connectionStatus: a.connectionStatus })),
       "Conversations.inboxPage": (rawQuery: unknown, cursor: unknown, limit: unknown) =>

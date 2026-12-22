@@ -7,6 +7,7 @@ import { inboxUnreadTotal } from "../stores/uiPrefs";
 import { Badge, Button, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, POPUP, POPUP_FROM, POPUP_ITEM, POPUP_MOTION, BLUR_FLOAT, PRESS, PRESS_SCALE, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { configuredChannels, EMPTY_COUNTS, inboxQuery, isFiltered, toggleTwoLevelAccount, toggleTwoLevelPlatform, visibleChannels, type DirectChatAccount, type InboxCounts, type InboxTab } from "../stores/inboxFilter";
+import { inboxAccountUnreadCounts, type InboxRow } from "../stores/inboxPage";
 import { loadInboxChannels, sessionAccountIds, sessionAllPlatforms, sessionChannels, sessionTab, setInboxChannels } from "../stores/inboxFilterSession";
 import { type FilterableChannelId } from "../stores/channelRegistry";
 import {
@@ -1291,21 +1292,10 @@ export function ConversationScreen() {
     visibleChannels([...channels(), ...rowChannels(), ...counts().present, ...configured()])
       .filter((c): c is { id: FilterableChannelId; label: string } => c.id !== "all"),
   );
-  /** RS #570: per-account unread counts (prefers `counts().byAccount` from whole inbox, falls back to loaded rows). */
-  const accountUnreadMap = computed<Record<number, number>>(() => {
-    const fromCounts = counts().byAccount;
-    if (fromCounts && Object.keys(fromCounts).length > 0) return fromCounts;
-    const out: Record<number, number> = {};
-    for (const r of inbox.items()) {
-      if (r.unreadCount <= 0) continue;
-      const seen = new Set<number>();
-      for (const t of r.replyTargets ?? []) {
-        if (t.channelAccountId > 0) seen.add(t.channelAccountId);
-      }
-      for (const id of seen) out[id] = (out[id] ?? 0) + 1;
-    }
-    return out;
-  });
+  /** RS #570: per-account unread counts via dedicated helper (keeps `inboxCounts()` shape identical to `rsale-rul-worker`). */
+  const accountUnreadMap = computed<Record<number, number>>(() =>
+    inboxAccountUnreadCounts(inbox.items() as unknown as InboxRow[], heldReadKey()),
+  );
   /** RS #570: accounts grouped by normalized channel id for the 2-level `InboxChannelFilter` popover. */
   const filterAccountsByChannel = computed<Record<string, AccountFilterOption[]>>(() => {
     const unreadByAcc = accountUnreadMap();

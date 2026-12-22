@@ -68,12 +68,10 @@ export interface InboxCounts {
   unread: number;
   waiting: number;
   byChannel: Record<string, number>;
-  /** RS #570: unread conversation count per `channelAccountId`. */
-  byAccount?: Record<number, number>;
   present: string[];
 }
 
-export const EMPTY_COUNTS: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, byAccount: {}, present: [] };
+export const EMPTY_COUNTS: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
 
 /**
  * RS #488: channels the user has set up, whatever their link state: any direct-chat account (Zalo / WhatsApp, even

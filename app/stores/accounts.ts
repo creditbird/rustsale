@@ -133,14 +133,19 @@ export interface AccountHealthItem extends ManagedAccount {
   state: string;
   pid: number;
   restartCount: number;
+  backoffUntilMs: number;
   backoffMs: number;
   lastSentAt: string | null;
 }
 
 export interface AccountHealthResponse {
-  activeWorkers: number;
-  ephemeralLogins: number;
-  items: AccountHealthItem[];
+  poolMax?: number;
+  activeCount?: number;
+  ephemeralCount?: number;
+  accounts?: AccountHealthItem[];
+  activeWorkers?: number;
+  ephemeralLogins?: number;
+  items?: AccountHealthItem[];
 }
 
 export interface AccountStatusChangedEvent {
@@ -425,13 +430,15 @@ export function normalizeHealthItem(raw: unknown): AccountHealthItem | null {
   const base = normalizeManagedAccount(raw);
   if (base === null) return null;
   const r = asRecord(raw);
+  const backoffUntilMs = asInt(r.backoffUntilMs ?? r.backoff_until_ms ?? r.backoffMs ?? r.backoff_ms, 0);
   return {
     ...base,
     channelAccountId: asInt(r.channelAccountId ?? r.channel_account_id, base.id),
     state: asStr(r.state ?? r.status, base.status),
     pid: asInt(r.pid ?? r.workerPid ?? r.worker_pid, base.workerPid),
     restartCount: asInt(r.restartCount ?? r.restart_count, 0),
-    backoffMs: asInt(r.backoffMs ?? r.backoff_ms, 0),
+    backoffUntilMs,
+    backoffMs: backoffUntilMs,
     lastSentAt: asNullableStr(r.lastSentAt ?? r.last_sent_at),
   };
 }
@@ -623,7 +630,13 @@ export async function loadManagedAccounts(opts: { channel?: string; includeDisab
 export async function refreshAccountHealth(id?: number): Promise<AccountHealthItem[]> {
   const raw = await Accounts.health(id !== undefined ? { id } : {});
   const obj = asRecord(raw);
-  const rawItems = Array.isArray(obj.items) ? obj.items : Array.isArray(raw) ? raw : [];
+  const rawItems = Array.isArray(obj.accounts)
+    ? obj.accounts
+    : Array.isArray(obj.items)
+      ? obj.items
+      : Array.isArray(raw)
+        ? raw
+        : [];
   const items = rawItems.map(normalizeHealthItem).filter((x): x is AccountHealthItem => x !== null);
   const nextMap: Record<number, AccountHealthItem> = { ...accountHealthById() };
   for (const it of items) nextMap[it.id] = it;

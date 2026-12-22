@@ -1882,13 +1882,13 @@ class TestCoreState {
               state: status,
               pid: running ? 1000 + id : 0,
               restartCount: 0,
-              backoffMs: 0,
+              backoffUntilMs: 0,
               lastSentAt: null,
             };
           })
           .filter((a) => (filterCh === null || a.channel === filterCh) && (filterId === null || a.id === filterId));
         if (key === "Accounts.health") {
-          return { activeWorkers: items.filter((i) => i.workerRunning).length, ephemeralLogins: 0, items };
+          return { poolMax: 32, activeCount: items.filter((i) => i.workerRunning).length, ephemeralCount: 0, accounts: items };
         }
         return items;
       }

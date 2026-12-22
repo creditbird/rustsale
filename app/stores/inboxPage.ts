@@ -432,8 +432,7 @@ export function inboxCounts(
   channels?: readonly InboxChannelId[],
   accountIds?: readonly number[],
 ): InboxCounts {
-  const byAccount: Record<number, number> = {};
-  const out: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, byAccount, present: [] };
+  const out: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
   const present = new Set<string>();
   const chans = channels === undefined || channels.length === 0 ? null : new Set<string>(channels);
   const accs = accountIds === undefined || accountIds.length === 0 ? null : new Set<number>(accountIds);
@@ -444,29 +443,60 @@ export function inboxCounts(
     if (isWaitingReply(r)) out.waiting += 1;
     const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as Record<string, unknown>[]) : [];
     const unreadKeys = new Set<string>();
-    const unreadAccountIds = new Set<number>();
-    const unreadChannels = new Set<string>();
     for (const b of r.channels ?? []) {
       const ch = normalizeChannel(b.channel);
       present.add(ch);
       if (r.unreadCount > 0) unreadKeys.add(ch);
+    }
+    for (const t of targets) {
+      if (typeof t.channel === "string") present.add(normalizeChannel(t.channel));
+    }
+    for (const k of unreadKeys) out.byChannel[k] = (out.byChannel[k] ?? 0) + 1;
+  }
+  out.present = [...present].sort();
+  return out;
+}
+
+/**
+ * RS #570: unread conversation count per `channelAccountId`, kept separate from `inboxCounts()` so `inboxCounts()`
+ * preserves 100% shape parity (`{ unread, waiting, byChannel, present }`) with `rsale-rul-worker`.
+ */
+export function inboxAccountUnreadCounts(
+  rows: readonly InboxRow[],
+  readKey?: string | null,
+  channels?: readonly InboxChannelId[],
+  accountIds?: readonly number[],
+): Record<number, number> {
+  const byAccount: Record<number, number> = {};
+  const chans = channels === undefined || channels.length === 0 ? null : new Set<string>(channels);
+  const accs = accountIds === undefined || accountIds.length === 0 ? null : new Set<number>(accountIds);
+  for (const row of rows) {
+    if (!inScope(row, chans, accs)) continue;
+    const r = row.key === readKey && row.unreadCount !== 0 ? { ...row, unreadCount: 0 } : row;
+    if (r.unreadCount <= 0) continue;
+    const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as Record<string, unknown>[]) : [];
+    const unreadAccountIds = new Set<number>();
+    const unreadChannels = new Set<string>();
+    const directAid = r.channelAccountId ?? r.channel_account_id;
+    for (const b of r.channels ?? []) {
+      const ch = normalizeChannel(b.channel);
       if (typeof b.unreadCount === "number" && b.unreadCount > 0) unreadChannels.add(ch);
       const bAid = b.channelAccountId ?? b.channel_account_id;
-      if (r.unreadCount > 0 && typeof bAid === "number" && Number.isInteger(bAid) && bAid > 0) {
+      if (typeof bAid === "number" && Number.isInteger(bAid) && bAid > 0) {
         if (typeof b.unreadCount !== "number" || b.unreadCount > 0) unreadAccountIds.add(bAid);
       }
     }
     for (const t of targets) {
-      if (typeof t.channel === "string") present.add(normalizeChannel(t.channel));
       const tAid = t.channelAccountId ?? t.channel_account_id;
-      if (r.unreadCount > 0 && typeof tAid === "number" && Number.isInteger(tAid) && tAid > 0) {
+      if (typeof tAid === "number" && Number.isInteger(tAid) && tAid > 0) {
         const tCh = typeof t.channel === "string" ? normalizeChannel(t.channel) : "";
         if (unreadChannels.size === 0 || unreadChannels.has(tCh)) unreadAccountIds.add(tAid);
       }
     }
-    for (const k of unreadKeys) out.byChannel[k] = (out.byChannel[k] ?? 0) + 1;
+    if (unreadAccountIds.size === 0 && typeof directAid === "number" && Number.isInteger(directAid) && directAid > 0) {
+      unreadAccountIds.add(directAid);
+    }
     for (const aid of unreadAccountIds) byAccount[aid] = (byAccount[aid] ?? 0) + 1;
   }
-  out.present = [...present].sort();
-  return out;
+  return byAccount;
 }
