@@ -245,7 +245,8 @@ function InlineImageAttachment(props: {
   };
   const fullSrc = () => cached()?.dataUrl ?? directRemoteUrl();
   const src = () => (thumbMode() ? thumbFile() : useThumb() ? thumbUrl() : fullSrc());
-  const failed = () => imgDecodeError() || (!src() && props.mediaFailedIds().has(props.att().id));
+  const unfetchable = () => !src() && props.att().id <= 0;
+  const failed = () => imgDecodeError() || unfetchable() || (!src() && props.mediaFailedIds().has(props.att().id));
   const loading = () => !src() && !failed();
   const extraCount = () => props.moreCount?.() ?? 0;
 
@@ -303,17 +304,19 @@ function InlineImageAttachment(props: {
               Không tải được ảnh
             </Text>
           </View>
-          <Base
-            testID={`msg-img-retry-${props.att().id}`}
-            accessibilityLabel="Thử tải lại ảnh"
-            onPress={() => {
-              imgDecodeError.set(false);
-              props.onRetry(props.att());
-            }}
-            class={`rounded-[6px] px-2 py-1 cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
-          >
-            <Text class={`select-none text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
-          </Base>
+          <If when={props.att().id > 0 || src() !== null}>
+            <Base
+              testID={`msg-img-retry-${props.att().id}`}
+              accessibilityLabel="Thử tải lại ảnh"
+              onPress={() => {
+                imgDecodeError.set(false);
+                props.onRetry(props.att());
+              }}
+              class={`rounded-[6px] px-2 py-1 cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
+            >
+              <Text class={`select-none text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
+            </Base>
+          </If>
         </View>
       </If>
 

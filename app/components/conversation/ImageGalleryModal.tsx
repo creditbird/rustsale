@@ -278,9 +278,13 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     const cur = current();
     return cur !== null && cur.src !== "";
   };
+  const isUnfetchable = () => {
+    const cur = current();
+    return cur !== null && cur.src === "" && (typeof cur.attachmentId !== "number" || cur.attachmentId <= 0);
+  };
   const isLoading = () => {
     const cur = current();
-    return cur !== null && cur.src === "" && activeFetchError() === null;
+    return cur !== null && cur.src === "" && !isUnfetchable() && activeFetchError() === null;
   };
 
   // The fit box is the whole stage minus a small margin; before the first layout it is the 1280x800 fallback.
@@ -873,7 +877,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             </View>
           </If>
 
-          <If when={current() === null || activeFetchError() !== null || (isLoaded() && imageError())}>
+          <If when={current() === null || isUnfetchable() || activeFetchError() !== null || (isLoaded() && imageError())}>
             <View testID="gallery-image-error" class="max-w-[420px] items-center gap-2 px-5 py-8">
               <Icon name="image" size={28} class="tint-lightbox-ink-muted" />
               <Text class="select-none text-center text-[13px] leading-[1.45] text-lightbox-ink-muted">

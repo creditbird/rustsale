@@ -1016,3 +1016,124 @@ test("RS #554 (UI): WhatsApp decryption failure (expired link) shows real Vietna
   expect(app.requests().filter((r) => r.url.includes("mmg.whatsapp.net"))).toEqual([]);
   app.dispose();
 });
+
+test("RS #554 (UI regression): synthetic id<=0 WhatsApp encrypted fallback image shows error immediately (no infinite loading, no retry button, 0 mmg.whatsapp.net requests)", async () => {
+  resetMessageBubbleMediaErrorsForTests();
+  const rig = makeUiRig();
+  const encFallback = "https://mmg.whatsapp.net/v/t62/photo.enc";
+  const encThumb = "https://mmg.whatsapp.net/v/t62/thumb.jpg";
+
+  rig.directAccounts = [
+    { id: 35, channel: "whatsapp", accountKey: "wa-35", displayName: "WA Fallback", connectionStatus: "connected" },
+  ];
+  rig.inboxRows = [
+    {
+      key: "lead:5542",
+      kind: "customer",
+      leadId: 5542,
+      conversationId: 9556,
+      identityId: 8556,
+      title: "Khách WA Synthetic Fallback",
+      lastMessagePreview: "[Hình ảnh]",
+      lastMessageAt: "2026-12-22T06:50:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "whatsapp", messageCount: 2, unreadCount: 0 }],
+      replyTargets: [
+        {
+          conversationId: 9556,
+          channelAccountId: 35,
+          channel: "whatsapp",
+          accountDisplayName: "WA Fallback",
+          conversationKind: "direct",
+          lastMessageAt: "2026-12-22T06:50:00Z",
+        },
+      ],
+    },
+  ];
+  rig.timelinesByLead[5542] = [
+    {
+      id: 55421,
+      conversationId: 9556,
+      channel: "whatsapp",
+      direction: "inbound",
+      contentType: "image",
+      textContent: null,
+      content: { href: encFallback, thumb: encThumb },
+      occurredAt: "2026-12-22T06:49:00Z",
+      status: "received",
+      attachments: [],
+    },
+    {
+      id: 55422,
+      conversationId: 9556,
+      channel: "whatsapp",
+      direction: "inbound",
+      contentType: "image",
+      textContent: null,
+      occurredAt: "2026-12-22T06:50:00Z",
+      status: "received",
+      attachments: [
+        {
+          id: 95561,
+          mediaType: "image",
+          mimeType: "image/png",
+          fileName: "ok.png",
+          thumbnailUrl: TINY_PNG_DATA_URL,
+          remoteUrl: TINY_PNG_DATA_URL,
+          localPath: null,
+        },
+      ],
+    },
+  ];
+
+  const app = await openUiRig(rig);
+  await app.failImages("https://mmg.whatsapp.net/*");
+  await app.waitFor("id:inbox-lead:5542", { timeout: 8000 });
+  await app.press("id:inbox-lead:5542");
+
+  // Synthetic fallback attachment id is `-55421`: must show error right away, never hang on loading, and hide Retry.
+  await app.waitFor("id:msg-img-error--55421", { timeout: 4000 });
+  expect(app.shows("id:msg-img-loading--55421")).toBe(false);
+  expect(app.shows("id:msg-img-retry--55421")).toBe(false);
+  expect(rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadWhatsappMedia")).toEqual([]);
+  expect(rig.engineCalls.filter((c) => c.op === "conversationNetwork.downloadAttachment")).toEqual([]);
+  expect(app.requests().filter((r) => r.url.includes("mmg.whatsapp.net"))).toEqual([]);
+
+  // Open the valid image in Lightbox and navigate to the synthetic WA fallback slide -> gallery-image-error immediately.
+  await app.waitFor("id:msg-img-95561", { timeout: 4000 });
+  await app.press("id:msg-img-95561");
+  await app.waitFor("id:image-gallery-modal", { timeout: 4000 });
+  await app.press("id:gallery-prev-btn");
+  await app.waitFor("id:gallery-image-error", { timeout: 4000 });
+  expect(app.shows("id:gallery-image-loading")).toBe(false);
+  expect(hasText(app, "Không thể hiển thị ảnh này.")).toBe(true);
+  await app.press("id:gallery-close-btn");
+  app.dispose();
+});
+
+test("RS #554 (UI regression): ImageGalleryModal with src '' and attachmentId null or <=0 shows error immediately without infinite loading", async () => {
+  const app = await open("./harness/GalleryUnfetchableTestApp.tsx", { width: 1280, height: 800 });
+  await app.waitFor("id:image-gallery-modal", { timeout: 4000 });
+
+  // Slide 0: src: "", attachmentId: null -> immediate error, never loading, no onEnsureMedia call
+  await app.waitFor("id:gallery-image-error", { timeout: 4000 });
+  expect(app.shows("id:gallery-image-loading")).toBe(false);
+  expect(hasText(app, "Không thể hiển thị ảnh này.")).toBe(true);
+  expect(hasText(app, "ensured:9003")).toBe(false);
+
+  // Slide 1: src: "", attachmentId: -9002 (synthetic <= 0) -> immediate error, never loading, no onEnsureMedia call
+  await app.press("id:gallery-next-btn");
+  await app.waitFor("id:gallery-image-error", { timeout: 4000 });
+  expect(app.shows("id:gallery-image-loading")).toBe(false);
+  expect(hasText(app, "Không thể hiển thị ảnh này.")).toBe(true);
+  expect(hasText(app, "ensured:9003")).toBe(false);
+
+  // Slide 2: src: "", attachmentId: 9003 (> 0) -> fetchable, shows loading and invokes onEnsureMedia(9003)
+  await app.press("id:gallery-next-btn");
+  await app.waitFor("id:gallery-image-loading", { timeout: 4000 });
+  expect(app.shows("id:gallery-image-error")).toBe(false);
+  await app.waitUntil(() => hasText(app, "ensured:9003"), { timeout: 4000 });
+
+  await app.press("id:gallery-close-btn");
+  app.dispose();
+});
