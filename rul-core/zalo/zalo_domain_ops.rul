@@ -304,7 +304,7 @@ proof auto rule=func_sig target=zdom::count_group_messages lo=1 hi=i64 witness=i
 proof auto rule=func_sig target=zdom::reset_empty_group_sync lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=125 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=129 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=129 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=130 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=131 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=132 lo=2 hi=i64,i64 witness=i64
@@ -785,6 +785,8 @@ data seg 0 {
   S_303 = "isFiltered"
   S_304 = hex "2c226c6561644964223a6e756c6c2c226368616e6e656c223a227a616c6f222c22726561736f6e223a2270726f66696c65222c226d6573736167654964223a6e756c6c7d7d"
   S_305 = "null"
+  S_CHACC_KV = ",\"channelAccountId\":"
+  S_CLOSE2 = "}}"
   S_307 = "SELECT COUNT(*) + COALESCE(SUM(CASE WHEN display_name IS NOT NULL AND TRIM(display_name) != '' THEN 1 ELSE 0 END), 0) + COALESCE(SUM(CASE WHEN avatar_url IS NOT NULL AND TRIM(avatar_url) != '' THEN 1 ELSE 0 END), 0) FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid'"
   S_306 = "SELECT CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN 1 ELSE 0 END, CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN 1 ELSE 0 END, COALESCE((SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = channel_identities.channel_account_id AND c.kind = 'direct' AND c.external_thread_id = channel_identities.external_id LIMIT 1), 0) FROM channel_identities WHERE id = ?1 AND channel = 'zalo' AND channel_account_id = ?2"
   S_308 = "INSERT OR IGNORE INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) SELECT m.id, p.actor_external_id, p.reaction, 1, p.occurred_at, NULL FROM pending_message_reactions p JOIN channel_conversations c ON c.id = ?1 JOIN messages m ON m.conversation_id = c.id AND ((?2 <> '' AND m.provider_message_id = ?2) OR (?3 <> '' AND m.provider_client_message_id = ?3)) WHERE p.removed = 0 AND p.channel_account_id = c.channel_account_id AND ((?2 <> '' AND p.provider_message_id = ?2) OR (?3 <> '' AND p.provider_client_message_id = ?3 AND p.external_thread_id = c.external_thread_id)) AND NOT EXISTS (SELECT 1 FROM pending_message_reactions q WHERE q.channel_account_id = p.channel_account_id AND q.actor_external_id = p.actor_external_id AND q.id > p.id AND ((?2 <> '' AND q.provider_message_id = ?2) OR (?3 <> '' AND q.provider_client_message_id = ?3 AND q.external_thread_id = c.external_thread_id)))"
@@ -2552,6 +2554,22 @@ End $f86_e2
 # func 87: load_acc
 $fn_87 = Func 87
 local %acc_id = 0
+$f87_pin = RegionLoad i64x1 32 80
+$f87_hasp = CmpGt $f87_pin 0
+If $f87_hasp
+  $f87_reqp = CmpGt %acc_id 0
+  $f87_eqp = CmpEq %acc_id $f87_pin
+  $f87_neqp = MaskNot $f87_eqp
+  $f87_mismatch = MaskAnd $f87_reqp $f87_neqp
+  If $f87_mismatch
+    $f87_em = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
+    Return $f87_em
+  End
+  $f87_req0 = CmpLt %acc_id 1
+  If $f87_req0
+    %acc_id = Add $f87_pin 0
+  End
+End
 $f87_r = Call zdb::load_account_into_zcactx(%acc_id)
 $f87_bad = CmpLt $f87_r 1
 If $f87_bad
@@ -4883,7 +4901,7 @@ _ = Call 142(%conv_id, %acc_id, %tid_l)
 _ = Call 147(S_352.off, S_352.len, %conv_id, %acc_id)
 _ = Call 147(S_353.off, S_353.len, %conv_id, %acc_id)
 %n_hyd = Call 143(%conv_id, %acc_id)
-_ = Call 129(%conv_id)
+_ = Call 129(%conv_id, %acc_id)
 _ = Call 31()
 _ = Call 36(S_162.off, S_162.len)
 %total_cnt = 0
@@ -4972,6 +4990,7 @@ local %uid_l = 10
 local %stmt = 11
 local %ok_flag = 12
 local %f104_ci = 13
+local %f104_aok = 14
 $f104_ti = Call 74(S_189.off, S_189.len, S_190.off, S_190.len)
 %tpl_id = Call 76($f104_ti, 0)
 $f104_imi = Call 73(S_188.off, S_188.len)
@@ -5083,7 +5102,21 @@ Block
     End
     $f104_ctx_sp = Call 15(0, $f104_il2)
     $f104_acc_r = Call zdb::load_imei_into_zcactx($f104_ctx_sp)
-    $f104_acc_ok = CmpGt $f104_acc_r 0
+    %f104_aok = 0
+    $f104_apos = CmpGt $f104_acc_r 0
+    If $f104_apos
+      %f104_aok = 1
+    End
+    $f104_pin = RegionLoad i64x1 32 80
+    $f104_hasp = CmpGt $f104_pin 0
+    If $f104_hasp
+      $f104_peq = CmpEq $f104_acc_r $f104_pin
+      $f104_pneq = MaskNot $f104_peq
+      If $f104_pneq
+        %f104_aok = 0
+      End
+    End
+    $f104_acc_ok = CmpEq %f104_aok 1
     If $f104_acc_ok
       %stmt = Call 78(S_204.off, S_204.len)
       _ = Call 79(%stmt, 1, %lid)
@@ -5874,7 +5907,7 @@ If $f108_not_soft
       $f108_did_av = MaskAnd $f108_did_any $f108_ok_upd
       If $f108_did_av
         %updated = Add %updated 1
-        _ = Call 129(%cid_v)
+        _ = Call 129(%cid_v, %acc_id)
       End
       %i = Add %i 1
       Br 0
@@ -5987,6 +6020,7 @@ local %old_out = 29
 local %filt = 30
 local %mi = 31
 local %mn_len = 32
+local %ev_acc = 33
 RegionStore i64x1 1 40 0
 RegionStore i64x1 1 41 0
 RegionStore i64x1 1 44 0
@@ -6379,7 +6413,23 @@ If $f110_ev
   RegionStore i64x1 1 6 EV_SCR
   _ = Call 61(S_269.off, S_269.len)
   _ = Call 63(%conv_id)
-  _ = Call 61(S_270.off, S_270.len)
+  $f110_s270n = Sub S_270.len 2
+  _ = Call 61(S_270.off, $f110_s270n)
+  %ev_acc = RegionLoad i64x1 1 18
+  $f110_acc0 = CmpLt %ev_acc 1
+  If $f110_acc0
+    %ev_acc = RegionLoad i64x1 32 8
+  End
+  $f110_acc0b = CmpLt %ev_acc 1
+  If $f110_acc0b
+    %ev_acc = RegionLoad i64x1 32 80
+  End
+  $f110_accp = CmpGt %ev_acc 0
+  If $f110_accp
+    _ = Call 61(S_CHACC_KV.off, S_CHACC_KV.len)
+    _ = Call 63(%ev_acc)
+  End
+  _ = Call 61(S_CLOSE2.off, S_CLOSE2.len)
   _ = Call 59(10)
   $f110_ec = RegionLoad i64x1 1 6
   $f110_el = Sub $f110_ec EV_SCR
@@ -7097,7 +7147,7 @@ End
 %c1 = Call 130(%acc)
 $f120_grew = CmpGt %c1 %c0
 If $f120_grew
-  _ = Call 129(0)
+  _ = Call 129(0, %acc)
 End
 $f120_full = CmpGt %n 99
 $f120_more = CmpLt %page 50
@@ -7114,10 +7164,27 @@ End 0
 # func 121: bf_emit(conv_id) -> 0   (conversation-invalidated event, reason "backfill")
 $fn_121 = Func 121
 local %conv_id = 0
+local %ev_acc = 1
 RegionStore i64x1 1 6 EV_SCR
 _ = Call 61(S_269.off, S_269.len)
 _ = Call 63(%conv_id)
-_ = Call 61(S_282.off, S_282.len)
+$f121_s282n = Sub S_282.len 2
+_ = Call 61(S_282.off, $f121_s282n)
+%ev_acc = RegionLoad i64x1 1 53
+$f121_acc0 = CmpLt %ev_acc 1
+If $f121_acc0
+  %ev_acc = RegionLoad i64x1 32 8
+End
+$f121_acc0b = CmpLt %ev_acc 1
+If $f121_acc0b
+  %ev_acc = RegionLoad i64x1 32 80
+End
+$f121_accp = CmpGt %ev_acc 0
+If $f121_accp
+  _ = Call 61(S_CHACC_KV.off, S_CHACC_KV.len)
+  _ = Call 63(%ev_acc)
+End
+_ = Call 61(S_CLOSE2.off, S_CLOSE2.len)
 _ = Call 59(10)
 $f121_ec = RegionLoad i64x1 1 6
 $f121_el = Sub $f121_ec EV_SCR
@@ -7355,9 +7422,11 @@ If $f128_ok
 End
 End 0
 
-# func 129: emit_profile_inv(conv_id) -> 0   (RS #437: conversation-invalidated event, reason "profile"; conversationId null when conv_id < 1)
+# func 129: emit_profile_inv(conv_id, acc_id) -> 0   (RS #437 / RS #569: conversation-invalidated event, reason "profile"; conversationId null when conv_id < 1)
 $fn_129 = Func 129
 local %conv_id = 0
+local %acc_id = 1
+local %ev_acc = 2
 RegionStore i64x1 1 6 EV_SCR
 _ = Call 61(S_269.off, S_269.len)
 $f129_has = CmpGt %conv_id 0
@@ -7366,7 +7435,23 @@ If $f129_has
 Else
   _ = Call 61(S_305.off, S_305.len)
 End
-_ = Call 61(S_304.off, S_304.len)
+$f129_s304n = Sub S_304.len 2
+_ = Call 61(S_304.off, $f129_s304n)
+%ev_acc = %acc_id
+$f129_acc0 = CmpLt %ev_acc 1
+If $f129_acc0
+  %ev_acc = RegionLoad i64x1 32 80
+End
+$f129_acc0b = CmpLt %ev_acc 1
+If $f129_acc0b
+  %ev_acc = RegionLoad i64x1 32 8
+End
+$f129_accp = CmpGt %ev_acc 0
+If $f129_accp
+  _ = Call 61(S_CHACC_KV.off, S_CHACC_KV.len)
+  _ = Call 63(%ev_acc)
+End
+_ = Call 61(S_CLOSE2.off, S_CLOSE2.len)
 _ = Call 59(10)
 $f129_ec = RegionLoad i64x1 1 6
 $f129_el = Sub $f129_ec EV_SCR
@@ -8977,7 +9062,7 @@ If $f148_updm
     End
     _ = Call 82(%stmt)
   End
-  _ = Call 129(%cid_v)
+  _ = Call 129(%cid_v, %acc_id)
 End
 _ = Call 31()
 _ = Call 36(S_358.off, S_358.len)

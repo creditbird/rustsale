@@ -16,6 +16,13 @@ const ST_DB_LEN  = 0x00405010;
 const ST_INIT    = 0x00405018;
 const ST_DB_OPEN = 0x00405020;
 const ST_REAUTH  = 0x00405028;   // accounts re-auth'd at boot
+const ST_PIN_ACC = 0x00405030;   // RS #569: --account-id <N> (0 = legacy)
+const ST_LOGIN_ONLY = 0x00405038; // RS #569: 1 when --login-only
+const ST_EXIT_NOW = 0x00405040;  // RS #569: 1 when --login-only completed login and should exit 0
+const ST_CLI_ATTLEN = 0x00405048; // RS #569: length of --attempt-id (0..64)
+const ST_PID     = 0x00405050;   // RS #569: cached getpid() for outbox jitter
+const ST_CUR_ACC = 0x00405058;   // RS #569: mirror of active SUP_ACC for db_bridge event emitters
+const L_CLI_ATT  = 0x00405080;   // RS #569: 64 B CLI --attempt-id bytes
 const L_ACCT     = 0x00406000;   // 64 rows x 512 B (id, fnlen, fn[256], keylen, key[200])
 const ACCT_ROW   = 512;
 const ACCT_MAX   = 64;

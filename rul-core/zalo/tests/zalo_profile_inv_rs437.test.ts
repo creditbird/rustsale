@@ -397,7 +397,7 @@ describe("RS #437 Zalo: tên/ảnh hồ sơ 1:1 + conversation-invalidated(profi
       expect(evs).toHaveLength(1);
       expect(evs[0]).toEqual({
         event: "conversation-invalidated",
-        data: { conversationId: conv.id, leadId: null, channel: "zalo", reason: "profile", messageId: null },
+        data: { conversationId: conv.id, leadId: null, channel: "zalo", reason: "profile", messageId: null, channelAccountId: 1 },
       });
       const idn2 = readDb<any>(dbPath, `SELECT display_name, avatar_url FROM channel_identities WHERE external_id='${CLOUD_UID}'`)[0];
       expect(idn2.display_name).toBe(CLOUD_NAME);
@@ -522,7 +522,7 @@ describe("RS #437 Zalo: tên/ảnh hồ sơ 1:1 + conversation-invalidated(profi
       await sleep(600);
       const evs = w.profileEvents();
       expect(evs).toHaveLength(1);
-      expect(evs[0].data).toEqual({ conversationId: null, leadId: null, channel: "zalo", reason: "profile", messageId: null });
+      expect(evs[0].data).toEqual({ conversationId: null, leadId: null, channel: "zalo", reason: "profile", messageId: null, channelAccountId: 1 });
     } finally {
       await w.close();
       mock.stop();

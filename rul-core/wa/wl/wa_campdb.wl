@@ -21,6 +21,7 @@ data QE_CID str "SELECT m.conversation_id FROM whatsapp_campaign_recipients r JO
 data QC_OK str "SELECT 1 FROM whatsapp_outreach_campaigns WHERE id = ?1 AND status IN ('draft', 'paused', 'queued') AND json_array_length(assigned_account_ids_json) > 0;";
 data QC_START str "UPDATE whatsapp_outreach_campaigns SET status = 'queued', started_at = COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status IN ('draft', 'paused', 'queued');";
 data QC_REC str "UPDATE whatsapp_campaign_recipients SET status = 'pending', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND message_id IS NULL AND outbox_job_id IS NULL AND campaign_id IN (SELECT id FROM whatsapp_outreach_campaigns WHERE status IN ('running', 'queued', 'pausing'));";
+data QC_REC_ACC str "UPDATE whatsapp_campaign_recipients SET status = 'pending', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND message_id IS NULL AND outbox_job_id IS NULL AND assigned_channel_account_id = ?1 AND campaign_id IN (SELECT id FROM whatsapp_outreach_campaigns WHERE status IN ('running', 'queued', 'pausing'));";
 
 func cp_run_i(q_o, q_n, a) { return ob_run_i(q_o, q_n, a); }
 // two integer parameters ?1 ?2
@@ -67,7 +68,10 @@ export func db_camp_recover() {
   if (db_open() < 0) { return WADB_ERR_SQL; }
   ing_settle();
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
-  let r = exec_cd(QC_REC.off, QC_REC.len);
+  let pin = ld64le(ST_PIN_ACC);
+  let r = 0;
+  if (pin > 0) { r = cp_run_i(QC_REC_ACC.off, QC_REC_ACC.len, pin); }
+  else { r = exec_cd(QC_REC.off, QC_REC.len); }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   return 0;

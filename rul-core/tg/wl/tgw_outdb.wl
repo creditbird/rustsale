@@ -19,6 +19,8 @@ data QO_BAT1 str "UPDATE message_send_batches SET status = (SELECT CASE WHEN t.t
 data QO_BAT2 str "UPDATE message_send_batches SET completed_at = CASE WHEN status IN ('sent', 'failed', 'partial') THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END WHERE id = ?1;";
 data QO_DUK_MSG str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after restart; manual retry required.' WHERE id IN (SELECT oj.message_id FROM message_outbox_jobs oj JOIN channel_accounts ca ON ca.id = oj.channel_account_id WHERE oj.status = 'running' AND ca.channel = 'telegram');";
 data QO_DUK_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id IN (SELECT id FROM channel_accounts WHERE channel = 'telegram');";
+data QO_DUK_MSG_ACC str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after restart; manual retry required.' WHERE id IN (SELECT oj.message_id FROM message_outbox_jobs oj JOIN channel_accounts ca ON ca.id = oj.channel_account_id WHERE oj.status = 'running' AND oj.channel_account_id = ?1 AND ca.channel = 'telegram');";
+data QO_DUK_JOB_ACC str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id = ?1;";
 data QO_ATT_GET str "SELECT a.id, a.attachment_type, a.mime_type, a.file_name, a.local_path, json_extract(a.metadata_json, '$.tg_locator'), json_extract(a.metadata_json, '$.tg_thumb_locator'), cc.external_thread_id, m.provider_message_id, COALESCE(a.size_bytes, 0) FROM message_attachments a JOIN messages m ON m.id = a.message_id JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE a.id = ?1 AND ca.channel = 'telegram' LIMIT 1;";
 data QO_ATT_LP str "UPDATE message_attachments SET local_path = ?2 WHERE id = ?1;";
 
@@ -73,12 +75,20 @@ func ob_batch_recalc() {
   return r;
 }
 
-// Recover stale 'running' Telegram outbox jobs on boot (never touches other channels).
+// Recover stale 'running' Telegram outbox jobs on boot.
+// RS #569: strictly scoped to channel_account_id = N when --account-id N is set (never touches other running workers!).
 export func db_ob_recover() {
   if (db_open() < 0) { return TGDB_ERR_SQL; }
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return TGDB_ERR_SQL; }
-  let r = exec_cd(QO_DUK_MSG.off, QO_DUK_MSG.len);
-  if (r >= 0) { r = exec_cd(QO_DUK_JOB.off, QO_DUK_JOB.len); }
+  let pin = ld64le(ST_PIN_ACC);
+  let r = 0;
+  if (pin > 0) {
+    r = ob_run_i(QO_DUK_MSG_ACC.off, QO_DUK_MSG_ACC.len, pin);
+    if (r >= 0) { r = ob_run_i(QO_DUK_JOB_ACC.off, QO_DUK_JOB_ACC.len, pin); }
+  } else {
+    r = exec_cd(QO_DUK_MSG.off, QO_DUK_MSG.len);
+    if (r >= 0) { r = exec_cd(QO_DUK_JOB.off, QO_DUK_JOB.len); }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   return 0;
@@ -86,6 +96,8 @@ export func db_ob_recover() {
 
 // Read-only check for runnable Telegram outbox job: 1 found / 0 none / <0 error.
 export func db_ob_peek(acc) {
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0 && acc != pin) { return 0; }
   if (db_open() < 0) { return TGDB_ERR_SQL; }
   if (prep_cd(QO_PEEK.off, QO_PEEK.len, 1) < 0) { return TGDB_ERR_SQL; }
   let r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : TGDB_ERR_SQL;
@@ -102,6 +114,8 @@ export func db_ob_peek(acc) {
 
 // Claims the oldest runnable job for `acc`, populating L_OB_REC / L_OB_STR. 1 claimed / 0 none / <0 error.
 export func db_ob_claim(acc) {
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0 && acc != pin) { return 0; }
   if (db_open() < 0) { return TGDB_ERR_SQL; }
   zero(L_OB_REC, 0xA8);
   st64le(OB_SP, L_OB_STR);
@@ -163,7 +177,7 @@ export func db_ob_complete(pmid_sp) {
   if (r >= 0) { r = ob_run_i(QO_CCONV.off, QO_CCONV.len, ld64le(OB_CID)); }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
-  tg_emit_inv(ld64le(OB_CID), XT_R_MSG.off, XT_R_MSG.len);
+  tg_emit_inv_acc(ld64le(OB_CID), ld64le(OB_ACC), XT_R_MSG.off, XT_R_MSG.len);
   return 0;
 }
 
@@ -199,7 +213,7 @@ export func db_ob_fail(code_sp, err_sp) {
   if (r >= 0) { r = ob_batch_recalc(); }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
-  tg_emit_inv(ld64le(OB_CID), XT_R_MSG.off, XT_R_MSG.len);
+  tg_emit_inv_acc(ld64le(OB_CID), ld64le(OB_ACC), XT_R_MSG.off, XT_R_MSG.len);
   return 0;
 }
 

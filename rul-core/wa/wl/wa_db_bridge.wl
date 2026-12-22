@@ -42,6 +42,7 @@ data Q_BEGIN str "BEGIN IMMEDIATE;";
 data Q_COMMIT str "COMMIT;";
 data Q_ROLLBACK str "ROLLBACK;";
 data Q_ACCTS str "SELECT ca.id, ca.provider_account_key, ws.session_db_filename FROM channel_accounts ca JOIN whatsapp_sessions ws ON ws.channel_account_id = ca.id WHERE ca.channel = 'whatsapp' AND ca.enabled = 1 AND ws.is_valid = 1 ORDER BY ca.id LIMIT 64;";
+data Q_ACCTS_ACC str "SELECT ca.id, ca.provider_account_key, ws.session_db_filename FROM channel_accounts ca JOIN whatsapp_sessions ws ON ws.channel_account_id = ca.id WHERE ca.id = ?1 AND ca.channel = 'whatsapp' AND ca.enabled = 1 AND ws.is_valid = 1 LIMIT 1;";
 data Q_CAPS str "UPDATE channel_accounts SET capabilities_json = ?1 WHERE channel = 'whatsapp' AND (capabilities_json IS NULL OR capabilities_json = '' OR capabilities_json = '{}');";
 data Q_REAUTH_CA str "UPDATE channel_accounts SET connection_status = 'disconnected', last_error = ?1 WHERE id = ?2;";
 data Q_REAUTH_WS str "UPDATE whatsapp_sessions SET is_valid = 0, last_error = 'legacy_store_v1_reauth_required' WHERE channel_account_id = ?1;";
@@ -58,6 +59,7 @@ data Q_SEL_FN str "SELECT session_db_filename FROM whatsapp_sessions WHERE chann
 data Q_DIS_CA str "UPDATE channel_accounts SET connection_status = 'disconnected', enabled = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND channel = 'whatsapp';";
 data Q_DIS_WS str "UPDATE whatsapp_sessions SET is_valid = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel_account_id = ?1;";
 data Q_PICK str "SELECT ca.id, ws.session_db_filename FROM channel_accounts ca JOIN whatsapp_sessions ws ON ws.channel_account_id = ca.id WHERE ca.channel = 'whatsapp' AND ca.enabled = 1 AND ca.connection_status IN ('connected','synced') AND ws.is_valid = 1 ORDER BY ca.id DESC LIMIT 1;";
+data Q_PICK_ACC str "SELECT ca.id, ws.session_db_filename FROM channel_accounts ca JOIN whatsapp_sessions ws ON ws.channel_account_id = ca.id WHERE ca.id = ?1 AND ca.channel = 'whatsapp' AND ca.enabled = 1 AND ca.connection_status IN ('connected','synced') AND ws.is_valid = 1 LIMIT 1;";
 data Q_LO_CA str "UPDATE channel_accounts SET connection_status = 'disconnected', last_error = 'logged_out', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND channel = 'whatsapp';";
 data Q_LO_WS str "UPDATE whatsapp_sessions SET is_valid = 0, last_error = 'logged_out', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel_account_id = ?1;";
 data S_DB_EXT str ".db";
@@ -196,7 +198,13 @@ export func patch_capabilities() {
 // Read enabled+valid WhatsApp accounts into L_ACCT rows; returns row count (0..64) or <0.
 func load_accounts() {
   if (db_open() < 0) { return WADB_ERR_SQL; }
-  if (prep_cd(Q_ACCTS.off, Q_ACCTS.len, 1) < 0) { return WADB_ERR_SQL; }
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0) {
+    if (prep_cd(Q_ACCTS_ACC.off, Q_ACCTS_ACC.len, 1) < 0) { return WADB_ERR_SQL; }
+    if (sqlitx::bind_int64(1, 1, pin) != SQLITE_OK) { sqlitx::finalize(1); return WADB_ERR_SQL; }
+  } else {
+    if (prep_cd(Q_ACCTS.off, Q_ACCTS.len, 1) < 0) { return WADB_ERR_SQL; }
+  }
   let n = 0;
   while (n < ACCT_MAX) {
     let sr = sqlitx::step(1);
@@ -256,9 +264,7 @@ func reauth_account(acct_id, fn_off, fn_len) {
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { return WADB_ERR_SQL; }
 
-  let el = E_INV_HEAD.len;
-  cd2mem(L_EVT, E_INV_HEAD.off, el);
-  emit_line(L_EVT, el);
+  ing_emit_inv_acc(0, acct_id, XO_R_ACCT.off, XO_R_ACCT.len);
   return 0;
 }
 
@@ -414,7 +420,13 @@ export func fs_rename(a_span, b_span) {
 // out (wam.mem): +0 account id, +8 filename length, +16 filename bytes (<= 255). Returns account id, 0 when none, <0 on error.
 export func db_pick_account(out) {
   if (db_open() < 0) { return WADB_ERR_SQL; }
-  if (prep_cd(Q_PICK.off, Q_PICK.len, 1) < 0) { return WADB_ERR_SQL; }
+  let pin = ld64le(ST_PIN_ACC);
+  if (pin > 0) {
+    if (prep_cd(Q_PICK_ACC.off, Q_PICK_ACC.len, 1) < 0) { return WADB_ERR_SQL; }
+    if (sqlitx::bind_int64(1, 1, pin) != SQLITE_OK) { sqlitx::finalize(1); return WADB_ERR_SQL; }
+  } else {
+    if (prep_cd(Q_PICK.off, Q_PICK.len, 1) < 0) { return WADB_ERR_SQL; }
+  }
   let id = 0;
   if (sqlitx::step(1) == SQLITE_ROW) {
     let fl = 0;
@@ -445,9 +457,7 @@ export func db_logged_out(acct_id) {
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   ax_purge_rows(acct_id);
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { return WADB_ERR_SQL; }
-  let el = E_INV_HEAD.len;
-  cd2mem(L_EVT, E_INV_HEAD.off, el);
-  emit_line(L_EVT, el);
+  ing_emit_inv_acc(0, acct_id, XO_R_ACCT.off, XO_R_ACCT.len);
   return 0;
 }
 

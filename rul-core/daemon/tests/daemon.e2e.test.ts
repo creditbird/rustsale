@@ -1615,6 +1615,8 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
       dataDir: waEnvDataDir,
       omitEngineBin: true,
       env: {
+        RSALE_WA_WORKER_BIN: "",
+        RSALE_ENGINE_BIN: "",
         RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
         RUSTSALE_ENGINE_BIN: spyEngine.bin,
         RUSTSALE_WA_WORKER_BIN: spyWaWorker.bin,
