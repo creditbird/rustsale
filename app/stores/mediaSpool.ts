@@ -32,7 +32,7 @@ import { pathToFileURL } from "url";
 import { mapEngineError } from "./engineBridge";
 import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
 import { callEngine } from "./engineOps";
-import { callTelegramMediaWorker } from "./telegramOps";
+import { callTelegramMediaWorker, TELEGRAM_STREAM_CALL_TIMEOUT_MS } from "./telegramOps";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -117,7 +117,7 @@ export interface MediaFs extends GapFs {
 
 /** One call to the engine: `op` is `module.command`, `args` its named arguments. */
 export interface EngineCaller {
-  call(op: string, args?: Record<string, unknown>): Promise<unknown>;
+  call(op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<unknown>;
 }
 
 export interface MediaDeps {
@@ -205,8 +205,8 @@ export function realMediaDeps(): MediaDeps {
     },
     // RS #529: downloading + decrypting WhatsApp media takes a CDN round trip (up to ~45 s in the worker).
     waEngine: { call: (op, args) => callEngine(op, args ?? {}, { timeoutMs: WA_MEDIA_CALL_TIMEOUT_MS }) },
-    // RS #499 (M4): Telegram MTProto media downloads run inside `rsale-tg-worker` (writes directly into attachments-spool).
-    tgEngine: { call: (op, args) => callTelegramMediaWorker(op, args) },
+    // RS #499 (M4) / #553: Telegram MTProto media ops run inside `rsale-tg-worker` (downloads into attachments-spool or opens loopback stream).
+    tgEngine: { call: (op, args, opts) => callTelegramMediaWorker(op, args, opts) },
     preferFileUrl: true,
     preferBlobUrl: true,
     ensureWorkerReady: () => ensureMediaWorkerReady(),
@@ -585,6 +585,9 @@ export async function downloadAttachment(
   channel?: string | null,
 ): Promise<unknown> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
+  if (isWhatsappMediaChannel(channel)) {
+    return downloadWhatsappMedia(attachmentId, deps);
+  }
   if (isTelegramMediaChannel(channel)) {
     return downloadTelegramMedia(attachmentId, deps);
   }
@@ -606,6 +609,55 @@ export async function stageFromAttachment(conversationId: number, attachmentId: 
 export function isTelegramMediaChannel(channel: string | null | undefined): boolean {
   const ch = (channel ?? "").trim().toLowerCase();
   return ch === "telegram" || ch === "tg";
+}
+
+/** RS #554: true when `channel` identifies WhatsApp (`"whatsapp"` or `"wa"`). */
+export function isWhatsappMediaChannel(channel: string | null | undefined): boolean {
+  const ch = (channel ?? "").trim().toLowerCase();
+  return ch === "whatsapp" || ch === "wa";
+}
+
+/** RS #553: max Telegram video size (500 MiB) allowed for full local download when saving/opening externally from stream mode. */
+export const TELEGRAM_MAX_LOCAL_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+
+const TELEGRAM_STREAM_URL_RE = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/tg-stream\/[0-9a-f]{64}\/\d+\.[a-z0-9]{1,8}$/u;
+
+/**
+ * RS #553: strictly validates a loopback HTTP Range stream URL emitted by `rsale-tg-worker` (`telegram.streamMedia`).
+ * Accepts ONLY `http://127.0.0.1:<port>/tg-stream/<64-lower-hex>/<digits>.<1..8-lower-alnum>` with `1 <= port <= 65535`
+ * (no leading zero, no `..`, `@`, `%`, `?`, `#`, or `\\`). Any deviation returns `null`.
+ */
+export function validateTelegramStreamUrl(url: string): string | null {
+  if (typeof url !== "string" || url === "") return null;
+  if (
+    url.includes("..") ||
+    url.includes("@") ||
+    url.includes("%") ||
+    url.includes("?") ||
+    url.includes("#") ||
+    url.includes("\\")
+  ) {
+    return null;
+  }
+  const m = TELEGRAM_STREAM_URL_RE.exec(url);
+  if (m === null) return null;
+  const portStr = m[1] ?? "";
+  if (portStr === "" || portStr.startsWith("0")) return null;
+  const port = Number(portStr);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return url;
+}
+
+const UNSUPPORTED_STREAM_OP_RE = /(?:unknown\s+op|unsupported(?:\s+op)?|unhandled\s+(?:engine\s+)?op|not\s+implemented|op\s+not\s+supported)/iu;
+
+/** True when an older `rsale-tg-worker` (or test rig) does not yet implement `telegram.streamMedia`. */
+function isUnsupportedTelegramStreamOpError(e: unknown): boolean {
+  if (e === null || typeof e !== "object") return false;
+  const err = e as { code?: unknown; message?: unknown; userMessage?: unknown };
+  if (err.userMessage === true) return false;
+  if (err.code === -104 || err.code === "unsupported_op") return true;
+  if (typeof err.message === "string" && UNSUPPORTED_STREAM_OP_RE.test(err.message)) return true;
+  return false;
 }
 
 /** RS #499 (M4): reply from `rsale-tg-worker` `telegram.downloadMedia` (written into `<dataDir>/attachments-spool`). */
@@ -1089,9 +1141,11 @@ export async function attachmentMediaDataUrl(
       if (e instanceof GapError && e.code === DATA_FOLDER_DENIED) throw e;
     }
   }
-  const record = (isTelegramMediaChannel(channel)
-    ? await downloadTelegramMedia(attachmentId, deps)
-    : await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
+  const record = (isWhatsappMediaChannel(channel)
+    ? await downloadWhatsappMedia(attachmentId, deps)
+    : isTelegramMediaChannel(channel)
+      ? await downloadTelegramMedia(attachmentId, deps)
+      : await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
   const localPath = record?.localPath;
   if (typeof localPath !== "string" || localPath === "") throw new GapError("not_found", "attachment has no local media payload available");
   const effectiveMime =
@@ -1163,6 +1217,128 @@ export async function attachmentVideoFile(
   }
   const mime = typeof record?.mimeType === "string" && record.mimeType.trim() !== "" ? record.mimeType : null;
   return inspect(localPath, mime);
+}
+
+/** RS #553: resolved Telegram video source — either a validated spool `file://` copy or a loopback HTTP Range stream. */
+export interface TelegramVideoSource {
+  /** Validated `file://<dataDir>/attachments-spool/...` or `http://127.0.0.1:<port>/tg-stream/<64hex>/<id>.<ext>`. */
+  fileUrl: string;
+  /** Validated spool path when `isStream === false`, or `null` in streaming mode. */
+  localPath: string | null;
+  isStream: boolean;
+  mimeType: string | null;
+  fileName: string | null;
+  sizeBytes: number;
+}
+
+/**
+ * RS #553: resolves a Telegram video (up to 2 GiB) for `VideoViewerModal`:
+ *  1. If `knownLocalPath` is already a valid regular file inside `attachments-spool`, returns `file://...` with 0 RPC.
+ *  2. Calls `telegram.streamMedia({ attachmentId })` (30 s timeout):
+ *     - `mode: "file"` -> validates containment via `resolveContainedFile` + `lstat` -> returns `file://...` (`isStream: false`).
+ *     - `mode: "stream"` -> strictly validates `streamUrl` via `validateTelegramStreamUrl` (hard-rejects any malformed/off-origin URL!) -> returns `{ fileUrl: streamUrl, localPath: null, isStream: true }`.
+ *  3. If an older worker reports unsupported op (`-104` / `unsupported` / `unknown op`) or returns `null`/`undefined`,
+ *     automatically falls back to `downloadTelegramMedia` for 100% backward compatibility.
+ *  4. Preserves Vietnamese `CoreError` (`userMessage: true`) errors intact for display in `VideoViewerModal`.
+ */
+export async function streamTelegramVideo(
+  attachmentId: number,
+  dataDir: string,
+  deps: MediaDeps = realMediaDeps(),
+  knownLocalPath?: string | null,
+): Promise<TelegramVideoSource> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
+    throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  const root = spoolDir(dataDir);
+  const inspect = async (
+    candidate: string,
+    mimeType: string | null,
+    fileName: string | null,
+  ): Promise<TelegramVideoSource> => {
+    const path = await resolveContainedFile(candidate, root, deps.fs);
+    let stat: MediaFsStat;
+    try {
+      stat = await deps.fs.lstat(path);
+    } catch (e) {
+      throw failure(e);
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new GapError("invalid_request", "attachment path must point to a regular file");
+    }
+    if (stat.size <= 0) throw new GapError("invalid_request", "Tệp video trống.", true);
+    return {
+      fileUrl: pathToFileURL(path).href,
+      localPath: path,
+      isStream: false,
+      mimeType,
+      fileName,
+      sizeBytes: stat.size,
+    };
+  };
+
+  if (typeof knownLocalPath === "string" && knownLocalPath.trim() !== "") {
+    try {
+      return await inspect(knownLocalPath.trim(), null, null);
+    } catch (e) {
+      if (e instanceof GapError && e.code === DATA_FOLDER_DENIED) throw e;
+    }
+  }
+
+  let raw: unknown;
+  let fallback = false;
+  try {
+    raw = await (deps.tgEngine ?? deps.engine).call(
+      "telegram.streamMedia",
+      { attachmentId },
+      { timeoutMs: TELEGRAM_STREAM_CALL_TIMEOUT_MS },
+    );
+  } catch (e) {
+    if (isUnsupportedTelegramStreamOpError(e)) {
+      fallback = true;
+    } else {
+      throw e;
+    }
+  }
+
+  if (!fallback && (raw === null || raw === undefined)) {
+    fallback = true;
+  }
+
+  if (fallback) {
+    const rec = await downloadTelegramMedia(attachmentId, deps);
+    return inspect(rec.localPath, rec.mimeType, rec.fileName);
+  }
+
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new GapError("invalid_request", "Phản hồi phát trực tuyến video Telegram không hợp lệ.", true);
+  }
+  const r = raw as Record<string, unknown>;
+  const mimeType = typeof r.mimeType === "string" && r.mimeType.trim() !== "" ? r.mimeType : null;
+  const fileName = typeof r.fileName === "string" && r.fileName.trim() !== "" ? r.fileName : null;
+  const sizeBytes = typeof r.sizeBytes === "number" && Number.isFinite(r.sizeBytes) && r.sizeBytes > 0 ? r.sizeBytes : 0;
+
+  if (r.mode === "file") {
+    if (typeof r.localPath !== "string" || r.localPath === "") {
+      throw new GapError("not_found", "Video chưa có bản tải về để phát.", true);
+    }
+    return inspect(r.localPath, mimeType, fileName);
+  }
+  if (r.mode === "stream") {
+    const streamUrl = typeof r.streamUrl === "string" ? validateTelegramStreamUrl(r.streamUrl) : null;
+    if (streamUrl === null) {
+      throw new GapError("invalid_request", "Liên kết phát trực tuyến video Telegram không hợp lệ.", true);
+    }
+    return {
+      fileUrl: streamUrl,
+      localPath: null,
+      isStream: true,
+      mimeType,
+      fileName,
+      sizeBytes,
+    };
+  }
+  throw new GapError("invalid_request", "Phản hồi phát trực tuyến video Telegram không hợp lệ.", true);
 }
 
 /** RS #454: what `attachmentThumbnail` answers: the validated `file://` URL of a <=320px thumbnail and its size. */
@@ -1238,6 +1414,11 @@ export async function attachmentThumbnail(
 ): Promise<ThumbnailImage | null> {
   if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
     throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  if (isWhatsappMediaChannel(opts.channel)) {
+    // RS #554: un-decrypted WhatsApp media (`*.whatsapp.net`) is E2E ciphertext and must never be sent to rsale-media-worker.
+    const lp = typeof opts.localPath === "string" ? opts.localPath.trim() : "";
+    if (lp === "") return null;
   }
   if (isTelegramMediaChannel(opts.channel)) {
     const tgThumb = await telegramAttachmentThumbnail(attachmentId, dataDir, deps);

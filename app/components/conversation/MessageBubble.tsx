@@ -37,6 +37,7 @@ import {
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
 import { isTelegramMediaChannel, MAX_RESOLVED_MEDIA } from "../../stores/mediaSpool";
+import { isWhatsappMediaAttachment, isWhatsappMediaUrl } from "../../stores/videoAttachment";
 import { showRecalledOriginal as showRecalledOriginalPref } from "../../stores/uiPrefs";
 import { localizeSendError } from "../../stores/channelAccountStatus";
 import { formatEmoticons } from "../../stores/emoticons";
@@ -152,6 +153,7 @@ export interface MessageBubbleProps {
 function InlineImageAttachment(props: {
   messageId: () => number;
   att: () => ConversationAttachment;
+  channel?: () => string | undefined;
   out: () => boolean;
   resolvedMedia: () => Record<number, AttachmentMediaPayload>;
   mediaFailedIds: () => Set<number>;
@@ -180,17 +182,24 @@ function InlineImageAttachment(props: {
   // work, and the bound keeps a window of >8 visible photos from ping-ponging.
   const MAX_MEDIA_REREQUESTS = 6;
   let rerequests = 0;
-  const thumbUrl = () => safeMediaUrl(props.att().thumbnailUrl);
+  const thumbUrl = () => {
+    const raw = safeMediaUrl(props.att().thumbnailUrl);
+    return isWhatsappMediaUrl(raw) ? null : raw;
+  };
   const useThumb = () => thumbUrl() !== null && !thumbDecodeError();
 
-  // RS #454: when the attachment's `thumbnailUrl` is empty or IS the original (`remoteUrl`), the bubble never decodes
+  // RS #454 / #554: when the attachment's `thumbnailUrl` is empty or IS the original (`remoteUrl`), the bubble never decodes
   // that full-size image as a preview: it asks the worker for a <=320px `file://` thumbnail, shows the standard-size
   // placeholder meanwhile, and only falls back to the old path when the worker cannot make one (or the file fails to decode).
+  // Un-decrypted WhatsApp media (`*.whatsapp.net`) skips `attachmentThumbnail` and decrypts via `ensureAttachmentMedia`.
   const thumbFileError = signal(false);
   const thumbFile = () => props.resolvedThumbs?.()[props.att().id]?.dataUrl ?? null;
   const thumbFailed = () => props.thumbFailedIds?.().has(props.att().id) ?? false;
   const thumbMode = () =>
-    props.ensureAttachmentThumb !== undefined && needsLocalThumbnail(props.att()) && !thumbFailed() && !thumbFileError();
+    props.ensureAttachmentThumb !== undefined &&
+    needsLocalThumbnail(props.att(), props.channel?.()) &&
+    !thumbFailed() &&
+    !thumbFileError();
 
   effect(() => {
     const a = props.att();
@@ -230,9 +239,14 @@ function InlineImageAttachment(props: {
   const height = props.height ?? 165;
   const radius = props.roundedClass ?? "rounded-[12px]";
   const cached = () => props.resolvedMedia()[props.att().id] ?? null;
-  const fullSrc = () => cached()?.dataUrl ?? safeMediaUrl(props.att().remoteUrl);
+  const directRemoteUrl = () => {
+    const raw = safeMediaUrl(props.att().remoteUrl);
+    return isWhatsappMediaUrl(raw) ? null : raw;
+  };
+  const fullSrc = () => cached()?.dataUrl ?? directRemoteUrl();
   const src = () => (thumbMode() ? thumbFile() : useThumb() ? thumbUrl() : fullSrc());
-  const failed = () => imgDecodeError() || (!src() && props.mediaFailedIds().has(props.att().id));
+  const unfetchable = () => !src() && props.att().id <= 0;
+  const failed = () => imgDecodeError() || unfetchable() || (!src() && props.mediaFailedIds().has(props.att().id));
   const loading = () => !src() && !failed();
   const extraCount = () => props.moreCount?.() ?? 0;
 
@@ -290,17 +304,19 @@ function InlineImageAttachment(props: {
               Không tải được ảnh
             </Text>
           </View>
-          <Base
-            testID={`msg-img-retry-${props.att().id}`}
-            accessibilityLabel="Thử tải lại ảnh"
-            onPress={() => {
-              imgDecodeError.set(false);
-              props.onRetry(props.att());
-            }}
-            class={`rounded-[6px] px-2 py-1 cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
-          >
-            <Text class={`select-none text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
-          </Base>
+          <If when={props.att().id > 0 || src() !== null}>
+            <Base
+              testID={`msg-img-retry-${props.att().id}`}
+              accessibilityLabel="Thử tải lại ảnh"
+              onPress={() => {
+                imgDecodeError.set(false);
+                props.onRetry(props.att());
+              }}
+              class={`rounded-[6px] px-2 py-1 cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
+            >
+              <Text class={`select-none text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
+            </Base>
+          </If>
         </View>
       </If>
 
@@ -324,6 +340,7 @@ function InlineImageAttachment(props: {
 function ImageCollageGrid(props: {
   bubbleId: () => number;
   entries: () => CollageImageEntry[];
+  channel?: () => string | undefined;
   out: () => boolean;
   resolvedMedia: () => Record<number, AttachmentMediaPayload>;
   mediaFailedIds: () => Set<number>;
@@ -341,6 +358,7 @@ function ImageCollageGrid(props: {
     <InlineImageAttachment
       messageId={() => entryAt(idx).messageId}
       att={() => entryAt(idx).att}
+      channel={props.channel}
       out={props.out}
       resolvedMedia={props.resolvedMedia}
       mediaFailedIds={props.mediaFailedIds}
@@ -365,6 +383,7 @@ function ImageCollageGrid(props: {
         <InlineImageAttachment
           messageId={() => entryAt(0).messageId}
           att={() => entryAt(0).att}
+          channel={props.channel}
           out={props.out}
           resolvedMedia={props.resolvedMedia}
           mediaFailedIds={props.mediaFailedIds}
@@ -489,6 +508,13 @@ function StickerContent(props: {
       return;
     }
 
+    const isWaSticker = isWhatsappMediaAttachment(att, props.channel?.() ?? msg.channel);
+    if (isWaSticker && att && att.id > 0 && !props.resolvedMedia()[att.id] && requestedMediaAttId !== att.id) {
+      requestedMediaAttId = att.id;
+      props.ensureAttachmentMedia(att);
+      return;
+    }
+
     if (cur.url || fetchedUrl()) return;
     if (cur.attachmentId && cur.attachmentId > 0 && !props.resolvedMedia()[cur.attachmentId] && requestedMediaAttId !== cur.attachmentId) {
       if (att) {
@@ -534,11 +560,12 @@ function StickerContent(props: {
       return thumbSrc();
     }
     const cur = info();
-    const candidate =
+    const rawCandidate =
       (cur.attachmentId && props.resolvedMedia()[cur.attachmentId]?.dataUrl) ||
       cur.url ||
       fetchedUrl() ||
       thumbSrc();
+    const candidate = rawCandidate && !isWhatsappMediaUrl(rawCandidate) ? rawCandidate : null;
     return candidate && !failedStickerMediaUrls().has(candidate) ? candidate : null;
   };
 
@@ -1216,6 +1243,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                   <ImageCollageGrid
                     bubbleId={() => r().id}
                     entries={recalledImgs}
+                    channel={() => r().channel}
                     out={out}
                     resolvedMedia={props.resolvedMedia}
                     mediaFailedIds={props.mediaFailedIds}
@@ -1294,6 +1322,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           <ImageCollageGrid
             bubbleId={() => r().id}
             entries={imageEntries}
+            channel={() => r().channel}
             out={out}
             resolvedMedia={props.resolvedMedia}
             mediaFailedIds={props.mediaFailedIds}

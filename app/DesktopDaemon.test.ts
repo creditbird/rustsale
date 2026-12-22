@@ -102,6 +102,7 @@ class FakeDaemonChild implements ChildLike {
   readonly requests: DaemonWireReq[] = [];
   readonly pings: string[] = [];
   quotaFull = false;
+  silentPings = false;
   ended = false;
   killed = false;
   private h = new Map<string, ((p: never) => void)[]>();
@@ -120,7 +121,9 @@ class FakeDaemonChild implements ChildLike {
     const m = /"id":"(sup-\d+)"/u.exec(data);
     if (m !== null && data.includes('"ping"')) {
       this.pings.push(m[1]!);
-      this.out(`{"id":"${m[1]}","ok":"pong"}`);
+      if (!this.silentPings) {
+        this.out(`{"id":"${m[1]}","ok":"pong"}`);
+      }
       return;
     }
     const req = JSON.parse(data) as DaemonWireReq;
@@ -730,5 +733,117 @@ test("legacy overrides (useEngineCaller, useZaloWorkerCaller, useTelegramWorkerC
     useZaloWorkerFactory(null);
     useTelegramWorkerFactory(null);
     useDesktopDaemonCaller(null);
+  }
+});
+
+// =============================================================================
+// 6. RS #553: Long-RPC ping deferral (never kill daemon during valid 180s download,
+//    while still detecting genuine idle or post-deadline stalls)
+// =============================================================================
+
+test("RS #553: DesktopDaemonClient defers watchdog pings while a 180s long RPC is in-flight past 75s, then resumes normal pinging", async () => {
+  const clock = new Clock();
+  const events: string[] = [];
+  let child: FakeDaemonChild | null = null;
+
+  const client = new DesktopDaemonClient({
+    dataDir: "/tmp/rs-553-long-rpc",
+    timers: clock,
+    pingIntervalMs: 60_000,
+    pingTimeoutMs: 15_000,
+    onEvent: (e) => events.push(e.type),
+    spawn: (cmd, args) => {
+      child = new FakeDaemonChild(2553, cmd, args);
+      return child;
+    },
+  });
+
+  try {
+    client.start();
+    expect(client.state).toBe("running");
+    expect(child!.pings).toEqual(["sup-1"]);
+
+    // Simulate rsale-daemon blocked waiting on rsale-tg-worker for a 180s download (cannot answer pings meanwhile)
+    child!.silentPings = true;
+    const downloadPromise = client.callTarget("tg", "telegram.downloadMedia", { attachmentId: 99 }, { timeoutMs: 180_000 });
+
+    // Advance well past pingIntervalMs (60s) + pingTimeoutMs (15s) = 75s -> up to 130s!
+    clock.advance(130_000);
+    expect(child!.killed).toBe(false);
+    expect(client.state).toBe("running");
+    expect(events).not.toContain("stall");
+    expect(child!.pings).toEqual(["sup-1"]); // ping was deferred instead of sent & timed out
+
+    // Even a screen nudge during an active long RPC must not send a ping that would kill the daemon
+    expect(client.nudge()).toBe(false);
+    clock.advance(20_000); // t = 150s (30s left on 180s deadline)
+    expect(child!.killed).toBe(false);
+    expect(events).not.toContain("stall");
+
+    // Download completes at t = 150s
+    child!.silentPings = false;
+    child!.out(JSON.stringify({ id: 1, ok: { localPath: "/tmp/rs-553-long-rpc/attachments-spool/tg_att_99.mp4" } }));
+    expect(await downloadPromise).toEqual({ localPath: "/tmp/rs-553-long-rpc/attachments-spool/tg_att_99.mp4" });
+
+    // Once idle again, a genuine stall MUST still be detected and killed at 60s + 15s = 75s
+    child!.silentPings = true;
+    clock.advance(60_000);
+    expect(child!.pings.length).toBe(2);
+    expect(child!.killed).toBe(false);
+    clock.advance(15_000);
+    expect(events).toContain("stall");
+    expect(child!.killed).toBe(true);
+  } finally {
+    await client.stop();
+  }
+});
+
+test("RS #553: DesktopDaemonClient still kills daemon when a 180s long RPC genuinely hangs past its deadline, and defers an already-in-flight ping", async () => {
+  const clock = new Clock();
+  const events: string[] = [];
+  const kids: FakeDaemonChild[] = [];
+
+  const client = new DesktopDaemonClient({
+    dataDir: "/tmp/rs-553-long-hang",
+    timers: clock,
+    pingIntervalMs: 60_000,
+    pingTimeoutMs: 15_000,
+    maxRestarts: 0,
+    autoRecover: false,
+    onEvent: (e) => events.push(e.type),
+    spawn: (cmd, args) => {
+      const c = new FakeDaemonChild(2600 + kids.length, cmd, args);
+      kids.push(c);
+      return c;
+    },
+  });
+
+  try {
+    client.start();
+    const child = kids[0]!;
+    child.silentPings = true;
+
+    // Ping fires at t=60s while idle; at t=65s (before pingTimeoutMs=15s expires) a 180s RPC starts
+    clock.advance(60_000);
+    expect(child.pings).toEqual(["sup-1", "sup-2"]);
+    clock.advance(5_000);
+    const hangingRpc = client.callTarget("tg", "telegram.downloadMedia", { attachmentId: 100 }, { timeoutMs: 180_000 });
+
+    // At t=75s (15s after sup-2), the ping timeout sees the active 180s RPC (deadline t=245s) and defers instead of killing!
+    clock.advance(15_000);
+    expect(child.killed).toBe(false);
+    expect(events).not.toContain("stall");
+
+    // Advance to t=244s (1s before the 180s RPC expires): still alive!
+    clock.advance(164_000);
+    expect(child.killed).toBe(false);
+
+    // At t=245s (deadline reached), the RPC rejects with TIMEOUT and the watchdog catches the stall and kills the hung daemon
+    clock.advance(1_000);
+    await expect(hangingRpc).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(events).toContain("stall");
+    expect(child.killed).toBe(true);
+  } finally {
+    await client.stop();
   }
 });
