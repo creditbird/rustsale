@@ -549,7 +549,7 @@ data seg 0 {
   S_67 = "upload_attachment"
   S_68 = "custom"
   S_69 = "SELECT COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), COALESCE(m.text_content,''), COALESCE(ci.external_id,'') FROM messages m LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id WHERE m.id = ?1 AND m.conversation_id = ?2"
-  S_70 = "SELECT local_path, file_name, media_type, mime_type, file_size_bytes, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 AND conversation_id = ?2"
+  S_70 = "SELECT CASE WHEN TRIM(local_path) LIKE 'attachments-spool/%' AND instr(substr(TRIM(local_path), 19), '/') = 0 AND instr(TRIM(local_path), '..') = 0 THEN (SELECT rtrim(file, replace(file, '/', '')) FROM pragma_database_list WHERE name = 'main') || TRIM(local_path) ELSE local_path END, file_name, media_type, mime_type, file_size_bytes, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 AND conversation_id = ?2"
   S_71 = "UPDATE conversation_staged_attachments SET status = 'claimed', claimed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE staged_attachment_id = ?1"
   S_72 = "INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%SZ','now'))"
   S_73 = "claimed"

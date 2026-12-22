@@ -190,11 +190,12 @@ describe("RS #529 downloadWhatsappMedia: decryption", () => {
     const before = cdn.hits.length;
     const r = await call({ attachmentId: v.id });
     expect(r.err).toBeUndefined();
-    const expectPath = path.join(dataDir, "attachments-spool", `wa-media-${v.id}.mp4`);
+    const hashHex = crypto.createHash("sha256").update(plain).digest("hex");
+    const expectPath = path.join(dataDir, "attachments-spool", `${hashHex}.mp4`);
     expect(r.ok).toEqual({ localPath: expectPath, mimeType: "video/mp4", sizeBytes: plain.length });
     expect(Buffer.compare(fs.readFileSync(expectPath), plain)).toBe(0);
     expect(fs.statSync(expectPath).mode & 0o777).toBe(0o600);
-    expect(localPathOf(v.id)).toBe(expectPath);
+    expect(localPathOf(v.id)).toBe(`attachments-spool/${hashHex}.mp4`);
     expect(spoolFiles().some((f) => f.endsWith(".part"))).toBe(false);
     // the request: GET to the media host only, with the Origin header, never anything else
     const h = cdn.hits.slice(before);
@@ -218,7 +219,9 @@ describe("RS #529 downloadWhatsappMedia: decryption", () => {
       const v = valid(plain, kind, { mime, type });
       const r = await call({ attachmentId: v.id });
       expect(r.err).toBeUndefined();
-      expect(r.ok.localPath).toBe(path.join(dataDir, "attachments-spool", `wa-media-${v.id}.${ext}`));
+      const hashHex = crypto.createHash("sha256").update(plain).digest("hex");
+      expect(r.ok.localPath).toBe(path.join(dataDir, "attachments-spool", `${hashHex}.${ext}`));
+      expect(localPathOf(v.id)).toBe(`attachments-spool/${hashHex}.${ext}`);
       expect(Buffer.compare(fs.readFileSync(r.ok.localPath), plain)).toBe(0);
     }
   }, T);
@@ -243,19 +246,23 @@ describe("RS #529 downloadWhatsappMedia: decryption", () => {
     expect(Buffer.compare(fs.readFileSync(r.ok.localPath), plain)).toBe(0);
   }, T);
 
-  test("re-download of the same attachment replaces the file atomically; a symlink at the final path is replaced, its target untouched", async () => {
+  test("re-download dedups content-addressed file; a symlink at the final sha256 path is refused (O_NOFOLLOW), its target untouched", async () => {
     if (skip()) return;
     const plain = crypto.randomBytes(4096);
     const v = valid(plain, "video");
+    const hashHex = crypto.createHash("sha256").update(plain).digest("hex");
     const victim = path.join(tmp, "victim.txt");
     fs.writeFileSync(victim, "do not touch");
     fs.mkdirSync(path.join(dataDir, "attachments-spool"), { recursive: true, mode: 0o700 });
-    const fin = path.join(dataDir, "attachments-spool", `wa-media-${v.id}.mp4`);
+    const fin = path.join(dataDir, "attachments-spool", `${hashHex}.mp4`);
     fs.symlinkSync(victim, fin);
+    const rBad = await call({ attachmentId: v.id });
+    expect(String(rBad.err)).toContain("wa_media:io");
+    expect(fs.readFileSync(victim, "utf8")).toBe("do not touch");
+    fs.unlinkSync(fin);
     const r = await call({ attachmentId: v.id });
     expect(r.ok.localPath).toBe(fin);
     expect(fs.lstatSync(fin).isSymbolicLink()).toBe(false);
-    expect(fs.readFileSync(victim, "utf8")).toBe("do not touch");
     expect(Buffer.compare(fs.readFileSync(fin), plain)).toBe(0);
     const r2 = await call({ attachmentId: v.id });
     expect(r2.ok.localPath).toBe(fin);

@@ -40,6 +40,16 @@ data S_ME str "me";
 data S_SELF str "self";
 data S_DL_PFX str "/tg_att_";
 data S_TH_PFX str "/tg_thumb_";
+data S_TH_DIR str "/thumbs";
+data S_REL_SP str "attachments-spool/";
+data S_LEG_V4 str "/rustsale-v4/attachments-spool/";
+data S_LEG_RS str "/rsale/attachments-spool/";
+data S_LEG_CV4 str "/com.rustsale.crm.v4/attachments-spool/";
+data S_DL_TMP_PFX str "/.tg-tmp-";
+data S_TH_TMP_PFX str "/.tg_thumb_";
+data S_ENV_THMAX str "RSALE_GC_THUMBS_MAX_FILES";
+data S_ENV_THMAX_L str "RUSTSALE_GC_THUMBS_MAX_FILES";
+data S_SHA256_K hex "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2";
 data S_DL_TMP str ".tmp";
 data S_EXT_JPG str ".jpg";
 data S_EXT_PNG str ".png";
@@ -708,10 +718,70 @@ func sup_realpath(src, n, dst) {
   return k;
 }
 
-// Containment check (mirrors wa_outbox.wl ob_spool_check): absolute, no NUL / ".." segment, and realpath strictly inside
-// realpath(<dataDir>/attachments-spool). Writes canonical path to rpt_dst; returns resolved length or -1.
+func sup_plain_base_ok(po, pl) {
+  if (pl <= 0 || pl > 255) { return 0; }
+  if (pl == 1 && mem[po] == 46) { return 0; }
+  if (pl == 2 && mem[po] == 46 && mem[po + 1] == 46) { return 0; }
+  let i = 0;
+  while (i < pl) {
+    let c = mem[po + i];
+    if (c == 0 || c == 47 || c == 92) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func sup_find_cd(po, pl, d, dn) {
+  if (dn <= 0 || pl < dn) { return -1; }
+  let i = 0;
+  while (i + dn <= pl) {
+    let j = 0; let ok = 1;
+    while (j < dn) { if (mem[po + i + j] != cd[d + j]) { ok = 0; break; } j += 1; }
+    if (ok) { return i; }
+    i += 1;
+  }
+  return -1;
+}
+
+// Rewrites relative attachments-spool/<base> (only_rel=1) or legacy absolute spool path (only_rel=0)
+// from (po, pl) into out_dst as <L_MEDIA_DIR>/<base>\0. Returns new len, 0 if not matching pattern, or -1 if invalid.
+func sup_rebase_spool(po, pl, out_dst, only_rel) {
+  let mdl = ld64le(ST_MDLEN);
+  if (mdl <= 1 || mdl > 3500) { return -1; }
+  let bo = -1; let bl = 0;
+  if (only_rel) {
+    if (pl <= S_REL_SP.len || !eq_cd(po, S_REL_SP.len, S_REL_SP.off, S_REL_SP.len)) { return 0; }
+    bo = S_REL_SP.len; bl = pl - bo;
+  } else {
+    let pos = sup_find_cd(po, pl, S_LEG_V4.off, S_LEG_V4.len);
+    if (pos >= 0) { bo = pos + S_LEG_V4.len; bl = pl - bo; }
+    if (bo < 0) {
+      pos = sup_find_cd(po, pl, S_LEG_RS.off, S_LEG_RS.len);
+      if (pos >= 0) { bo = pos + S_LEG_RS.len; bl = pl - bo; }
+    }
+    if (bo < 0) {
+      pos = sup_find_cd(po, pl, S_LEG_CV4.off, S_LEG_CV4.len);
+      if (pos >= 0) { bo = pos + S_LEG_CV4.len; bl = pl - bo; }
+    }
+    if (bo < 0) { return 0; }
+  }
+  if (!sup_plain_base_ok(po + bo, bl)) { return -1; }
+  if (mdl + 1 + bl > 3800) { return -1; }
+  let scratch = L_WC + 28672;
+  cpy(scratch, po + bo, bl);
+  cpy(out_dst, L_MEDIA_DIR, mdl);
+  mem[out_dst + mdl] = 47;
+  cpy(out_dst + mdl + 1, scratch, bl);
+  let nl = mdl + 1 + bl;
+  mem[out_dst + nl] = 0;
+  return nl;
+}
+
+// Containment check (mirrors wa_outbox.wl ob_spool_check): accepts relative attachments-spool/<name>,
+// current absolute <dataDir>/attachments-spool/<name>, or legacy /rustsale-v4|/rsale|/com.rustsale.crm.v4/attachments-spool/<name>.
+// No NUL / ".." segment, and realpath strictly inside realpath(<dataDir>/attachments-spool). Writes canonical path to rpt_dst.
 func sup_spool_check(po, pl, rpt_dst) {
-  if (po == 0 || pl <= 1 || pl > 3800 || mem[po] != 47) { return -1; }
+  if (po == 0 || pl <= 1 || pl > 3800) { return -1; }
   let i = 0;
   while (i < pl) {
     if (mem[po + i] == 0) { return -1; }
@@ -723,8 +793,51 @@ func sup_spool_check(po, pl, rpt_dst) {
   let rps = L_WC + 32768;
   let sl = sup_realpath(L_MEDIA_DIR, mdl, rps);
   if (sl <= 1) { return -1; }
-  cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
-  let tl = sup_realpath(L_TMP1, pl, rpt_dst);
+  let nl = pl;
+  if (mem[po] != 47) {
+    nl = sup_rebase_spool(po, pl, L_TMP1, 1);
+    if (nl <= 0) { return -1; }
+  } else {
+    cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+  }
+  let tl = sup_realpath(L_TMP1, nl, rpt_dst);
+  if (tl > sl + 1 && mem[rpt_dst + sl] == 47 && ceq(rpt_dst, rps, sl)) {
+    return tl;
+  }
+  let nl2 = sup_rebase_spool(po, pl, L_TMP1, 0);
+  if (nl2 <= 0) { return -1; }
+  tl = sup_realpath(L_TMP1, nl2, rpt_dst);
+  if (tl <= sl + 1) { return -1; }
+  if (mem[rpt_dst + sl] != 47) { return -1; }
+  if (!ceq(rpt_dst, rps, sl)) { return -1; }
+  return tl;
+}
+
+func sup_thumbs_dir(dst) {
+  let mdl = ld64le(ST_MDLEN);
+  let dd = mdl - 18;
+  if (dd <= 0 || dd > 3500) { return -1; }
+  cpy(dst, L_DATA_DIR, dd);
+  let p = ap_cd(dst + dd, S_TH_DIR.off, S_TH_DIR.len);
+  let n = p - dst;
+  mem[dst + n] = 0;
+  c_mkdir(@mem(dst, n + 1), 0x1C0);
+  return n;
+}
+
+func sup_thumbs_check(po, pl, rpt_dst) {
+  if (po == 0 || pl <= 1 || pl > 3800 || mem[po] != 47) { return -1; }
+  let i = 0;
+  while (i < pl) { if (mem[po + i] == 0) { return -1; } i += 1; }
+  if (sup_path_has_dotdot(po, pl)) { return -1; }
+  let tdir = L_WC + 24576;
+  let tdl = sup_thumbs_dir(tdir);
+  if (tdl <= 1) { return -1; }
+  let rps = L_WC + 32768;
+  let sl = sup_realpath(tdir, tdl, rps);
+  if (sl <= 1) { return -1; }
+  cpy(L_TMP2, po, pl); mem[L_TMP2 + pl] = 0;
+  let tl = sup_realpath(L_TMP2, pl, rpt_dst);
   if (tl <= sl + 1) { return -1; }
   if (mem[rpt_dst + sl] != 47) { return -1; }
   if (!ceq(rpt_dst, rps, sl)) { return -1; }
@@ -909,12 +1022,60 @@ func sup_is_symlink(po, pl) {
 }
 
 // Verifies a cached file path is <= 3800 B, not a symlink, regular file, and strictly inside attachments-spool.
-// Returns file size (>= 0) on safe hit, -1 when absent (cache miss), or -2 when unsafe (symlink / outside spool / non-regular / too long).
+// Accepts relative attachments-spool/<name>, current absolute spool path, or legacy /rustsale-v4|/rsale|/com.rustsale.crm.v4 spool paths.
+// On hit (>= 0), writes canonical resolved path into L_TMP1 and its length to L_WC + 36856.
+// Returns file size (>= 0) on safe hit, -1 when absent (cache miss), or -2 when unsafe.
 func sup_safe_cached_file(po, pl) {
+  if (po <= 0 || pl <= 1 || pl > 3800) { return -2; }
+  let i = 0;
+  while (i < pl) { if (mem[po + i] == 0) { return -2; } i += 1; }
+  if (sup_path_has_dotdot(po, pl)) { return -2; }
+  let nl = pl;
+  let mdl = ld64le(ST_MDLEN);
+  if (mem[po] != 47) {
+    nl = sup_rebase_spool(po, pl, L_TMP1, 1);
+    if (nl <= 0) { return -2; }
+  } else if (mdl > 1 && pl > mdl + 1 && ceq(po, L_MEDIA_DIR, mdl) && mem[po + mdl] == 47) {
+    cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+  } else {
+    let rl = sup_rebase_spool(po, pl, L_TMP1, 0);
+    if (rl < 0) { return -2; }
+    if (rl > 0) {
+      nl = rl;
+    } else {
+      cpy(L_TMP1, po, pl); mem[L_TMP1 + pl] = 0;
+    }
+  }
+  if (sup_is_symlink(L_TMP1, nl) == 1) { return -2; }
+  let fd = i32s(c_open(@mem(L_TMP1, nl + 1), 0xA0800, 0));   // O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK
+  if (fd < 0) {
+    if (tgw_db_bridge::fs_exists(L_TMP1, nl) == 1) { return -2; }
+    return -1;
+  }
+  zaux(0, 160);
+  let rc = i32s(c_fstat(fd, @aux(0, 160)));
+  let mode = 0; let sz = -1;
+  if (rc == 0) {
+    aux2mem(L_WC + 40960, 0, 160);
+    mode = ld32le(L_WC + 40960 + 24);
+    sz = ld64le(L_WC + 40960 + 48);
+  }
+  zaux(0, 160);
+  c_close(fd);
+  if (rc != 0 || (mode & 0xF000) != 0x8000) { return -2; }
+  let tl = sup_spool_check(L_TMP1, nl, L_WC + 36864);
+  if (tl < 0) { return -2; }
+  cpy(L_TMP1, L_WC + 36864, tl);
+  mem[L_TMP1 + tl] = 0;
+  st64le(L_WC + 36856, tl);
+  return sz;
+}
+
+func sup_safe_cached_thumb(po, pl) {
   if (po <= 0 || pl <= 1 || pl > 3800) { return -2; }
   if (sup_is_symlink(po, pl) == 1) { return -2; }
   mem[po + pl] = 0;
-  let fd = i32s(c_open(@mem(po, pl + 1), 0xA0800, 0));   // O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK
+  let fd = i32s(c_open(@mem(po, pl + 1), 0xA0800, 0));
   if (fd < 0) {
     if (tgw_db_bridge::fs_exists(po, pl) == 1) { return -2; }
     return -1;
@@ -930,8 +1091,219 @@ func sup_safe_cached_file(po, pl) {
   zaux(0, 160);
   c_close(fd);
   if (rc != 0 || (mode & 0xF000) != 0x8000) { return -2; }
-  if (sup_spool_check(po, pl, L_WC + 36864) < 0) { return -2; }
+  if (sup_thumbs_check(po, pl, L_WC + 36864) < 0) { return -2; }
   return sz;
+}
+
+// ---- pure-Rul streaming FIPS 180-4 SHA-256 over temp file (handles up to 500 MiB in 64 KiB chunks) ----
+const TG_SH_ST  = 0x00135800; // 32 B: H0..H7 (8 x u32)
+const TG_SH_W   = 0x00135840; // 256 B: W[0..63] (64 x u32)
+const TG_SH_BLK = 0x00135940; // 64 B: partial block
+
+func tg_rotr32(x, n) {
+  let u = x & 0xFFFFFFFF;
+  return ((u >> n) | (u << (32 - n))) & 0xFFFFFFFF;
+}
+func tg_ld32be(o) {
+  return ((mem[o] & 255) << 24) | ((mem[o + 1] & 255) << 16) | ((mem[o + 2] & 255) << 8) | (mem[o + 3] & 255);
+}
+func tg_cd32be(o) {
+  return ((cd[o] & 255) << 24) | ((cd[o + 1] & 255) << 16) | ((cd[o + 2] & 255) << 8) | (cd[o + 3] & 255);
+}
+func tg_sha_init() {
+  st32le(TG_SH_ST + 0, 0x6a09e667); st32le(TG_SH_ST + 4, 0xbb67ae85);
+  st32le(TG_SH_ST + 8, 0x3c6ef372); st32le(TG_SH_ST + 12, 0xa54ff53a);
+  st32le(TG_SH_ST + 16, 0x510e527f); st32le(TG_SH_ST + 20, 0x9b05688c);
+  st32le(TG_SH_ST + 24, 0x1f83d9ab); st32le(TG_SH_ST + 28, 0x5be0cd19);
+  return 0;
+}
+func tg_sha_block(bo) {
+  let i = 0;
+  while (i < 16) { st32le(TG_SH_W + i * 4, tg_ld32be(bo + i * 4)); i += 1; }
+  while (i < 64) {
+    let w15 = ld32le(TG_SH_W + (i - 15) * 4) & 0xFFFFFFFF;
+    let w2 = ld32le(TG_SH_W + (i - 2) * 4) & 0xFFFFFFFF;
+    let s0 = tg_rotr32(w15, 7) ^ tg_rotr32(w15, 18) ^ (w15 >> 3);
+    let s1 = tg_rotr32(w2, 17) ^ tg_rotr32(w2, 19) ^ (w2 >> 10);
+    let wv = (ld32le(TG_SH_W + (i - 16) * 4) + s0 + ld32le(TG_SH_W + (i - 7) * 4) + s1) & 0xFFFFFFFF;
+    st32le(TG_SH_W + i * 4, wv);
+    i += 1;
+  }
+  let a = ld32le(TG_SH_ST + 0) & 0xFFFFFFFF; let b = ld32le(TG_SH_ST + 4) & 0xFFFFFFFF;
+  let c = ld32le(TG_SH_ST + 8) & 0xFFFFFFFF; let d = ld32le(TG_SH_ST + 12) & 0xFFFFFFFF;
+  let e = ld32le(TG_SH_ST + 16) & 0xFFFFFFFF; let f = ld32le(TG_SH_ST + 20) & 0xFFFFFFFF;
+  let g = ld32le(TG_SH_ST + 24) & 0xFFFFFFFF; let h = ld32le(TG_SH_ST + 28) & 0xFFFFFFFF;
+  i = 0;
+  while (i < 64) {
+    let S1 = tg_rotr32(e, 6) ^ tg_rotr32(e, 11) ^ tg_rotr32(e, 25);
+    let ch = (e & f) ^ ((e ^ 0xFFFFFFFF) & g);
+    let t1 = (h + S1 + ch + tg_cd32be(S_SHA256_K.off + i * 4) + (ld32le(TG_SH_W + i * 4) & 0xFFFFFFFF)) & 0xFFFFFFFF;
+    let S0 = tg_rotr32(a, 2) ^ tg_rotr32(a, 13) ^ tg_rotr32(a, 22);
+    let maj = (a & b) ^ (a & c) ^ (b & c);
+    let t2 = (S0 + maj) & 0xFFFFFFFF;
+    h = g; g = f; f = e; e = (d + t1) & 0xFFFFFFFF;
+    d = c; c = b; b = a; a = (t1 + t2) & 0xFFFFFFFF;
+    i += 1;
+  }
+  st32le(TG_SH_ST + 0, (ld32le(TG_SH_ST + 0) + a) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 4, (ld32le(TG_SH_ST + 4) + b) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 8, (ld32le(TG_SH_ST + 8) + c) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 12, (ld32le(TG_SH_ST + 12) + d) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 16, (ld32le(TG_SH_ST + 16) + e) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 20, (ld32le(TG_SH_ST + 20) + f) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 24, (ld32le(TG_SH_ST + 24) + g) & 0xFFFFFFFF);
+  st32le(TG_SH_ST + 28, (ld32le(TG_SH_ST + 28) + h) & 0xFFFFFFFF);
+  return 0;
+}
+// Computes SHA-256 of regular file at mem[po..po+pl), writing 64 lowercase hex chars to mem[hex_dst..). 0 ok, -1 err.
+func sup_sha256_file(po, pl, hex_dst) {
+  mem[po + pl] = 0;
+  let fd = i32s(c_open(@mem(po, pl + 1), 0xA0000, 0));
+  if (fd < 0) { return -1; }
+  tg_sha_init();
+  let total = 0; let blen = 0;
+  while (1) {
+    let r = c_read(fd, @mem(L_FBUF, 65536), 65536);
+    if (r < 0) { c_close(fd); return -1; }
+    if (r == 0) { break; }
+    total += r;
+    let p = 0;
+    if (blen > 0) {
+      let need = 64 - blen;
+      if (r < need) { cpy(TG_SH_BLK + blen, L_FBUF, r); blen += r; p = r; }
+      else { cpy(TG_SH_BLK + blen, L_FBUF, need); tg_sha_block(TG_SH_BLK); blen = 0; p = need; }
+    }
+    while (p + 64 <= r) { tg_sha_block(L_FBUF + p); p += 64; }
+    if (p < r) { blen = r - p; cpy(TG_SH_BLK, L_FBUF + p, blen); }
+  }
+  c_close(fd);
+  mem[TG_SH_BLK + blen] = 0x80; blen += 1;
+  if (blen > 56) {
+    while (blen < 64) { mem[TG_SH_BLK + blen] = 0; blen += 1; }
+    tg_sha_block(TG_SH_BLK);
+    blen = 0;
+  }
+  while (blen < 56) { mem[TG_SH_BLK + blen] = 0; blen += 1; }
+  let bits = total * 8;
+  let k = 0;
+  while (k < 8) { mem[TG_SH_BLK + 56 + k] = (bits >> ((7 - k) * 8)) & 255; k += 1; }
+  tg_sha_block(TG_SH_BLK);
+  let i = 0;
+  while (i < 8) {
+    let w = ld32le(TG_SH_ST + i * 4) & 0xFFFFFFFF;
+    let j = 0;
+    while (j < 8) {
+      let nib = (w >> ((7 - j) * 4)) & 15;
+      mem[hex_dst + i * 8 + j] = cd[HEX_L.off + nib];
+      j += 1;
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+func sup_thumbs_max_files() {
+  ap_cd(L_ENV, S_ENV_THMAX.off, S_ENV_THMAX.len);
+  mem[L_ENV + S_ENV_THMAX.len] = 0;
+  let ptr = c_getenv(@mem(L_ENV, S_ENV_THMAX.len + 1));
+  if (ptr == 0) {
+    ap_cd(L_ENV, S_ENV_THMAX_L.off, S_ENV_THMAX_L.len);
+    mem[L_ENV + S_ENV_THMAX_L.len] = 0;
+    ptr = c_getenv(@mem(L_ENV, S_ENV_THMAX_L.len + 1));
+  }
+  if (ptr == 0) { return 500; }
+  let n = c_strlen(ptr);
+  if (n <= 0 || n > 16) { return 500; }
+  c_memcpy(@mem(L_ENV, n), ptr, n);
+  let v = sup_parse_i64(L_ENV, n);
+  if (v < 1 || v > 50000) { return 500; }
+  return v;
+}
+
+// Enforces hard LRU file cap (default 500) in <dataDir>/thumbs/ using AT_SYMLINK_NOFOLLOW statx + unlinkat.
+func sup_evict_thumbs_lru() {
+  let maxf = sup_thumbs_max_files();
+  let tdir = L_WC + 24576;
+  let tdl = sup_thumbs_dir(tdir);
+  if (tdl <= 1) { return 0; }
+  // O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC = 0xB0000
+  let dfd = i32s(c_open(@mem(tdir, tdl + 1), 0xB0000, 0));
+  if (dfd < 0) { return 0; }
+  let pass = 0;
+  while (pass < 16) {
+    let dirp = c_opendir(@mem(tdir, tdl + 1));
+    if (dirp == 0) { break; }
+    let total = 0;
+    let kept = 0;
+    // L_FBUF stores up to 64 oldest candidates, 264 B each: +0 mtime(i64), +8 name(<=255 B, NUL-term)
+    while (1) {
+      let ent = c_readdir(dirp);
+      if (ent == 0) { break; }
+      let nlen = c_strlen(ent + 19);
+      if (nlen <= 0 || nlen > 250) { continue; }
+      c_memcpy(@mem(L_TMP2, nlen), ent + 19, nlen);
+      mem[L_TMP2 + nlen] = 0;
+      if (nlen == 1 && mem[L_TMP2] == 46) { continue; }
+      if (nlen == 2 && mem[L_TMP2] == 46 && mem[L_TMP2 + 1] == 46) { continue; }
+      zaux(0, 256);
+      // AT_SYMLINK_NOFOLLOW=256, STATX_TYPE|STATX_SIZE|STATX_ATIME|STATX_MTIME=609
+      if (i32s(c_statx(dfd, @mem(L_TMP2, nlen + 1), 256, 609, @aux(0, 256))) != 0) { continue; }
+      let mode = (aux[28] & 255) | ((aux[29] & 255) << 8);
+      if ((mode & 0xF000) != 0x8000) { continue; }
+      aux2mem(L_WC + 40960, 112, 8);
+      let mtime = ld64le(L_WC + 40960);
+      total += 1;
+      if (kept < 64) {
+        let slot = L_FBUF + kept * 264;
+        st64le(slot, mtime);
+        cpy(slot + 8, L_TMP2, nlen + 1);
+        kept += 1;
+      } else {
+        // Replace newest entry in buffer if this file is older
+        let max_i = 0; let max_mt = ld64le(L_FBUF);
+        let k = 1;
+        while (k < 64) {
+          let mt = ld64le(L_FBUF + k * 264);
+          if (mt > max_mt) { max_mt = mt; max_i = k; }
+          k += 1;
+        }
+        if (mtime < max_mt) {
+          let slot = L_FBUF + max_i * 264;
+          st64le(slot, mtime);
+          cpy(slot + 8, L_TMP2, nlen + 1);
+        }
+      }
+    }
+    c_closedir(dirp);
+    if (total <= maxf) { break; }
+    let need = total - maxf;
+    if (need > kept) { need = kept; }
+    // Selection-unlink `need` oldest entries from L_FBUF
+    let u = 0;
+    while (u < need) {
+      let min_i = -1; let min_mt = 0x7FFFFFFFFFFFFFFF;
+      let k = 0;
+      while (k < kept) {
+        let slot = L_FBUF + k * 264;
+        if (mem[slot + 8] != 0) {
+          let mt = ld64le(slot);
+          if (min_i < 0 || mt < min_mt) { min_mt = mt; min_i = k; }
+        }
+        k += 1;
+      }
+      if (min_i < 0) { break; }
+      let slot = L_FBUF + min_i * 264;
+      let nl = 0;
+      while (nl < 255 && mem[slot + 8 + nl] != 0) { nl += 1; }
+      if (nl > 0) { c_unlinkat(dfd, @mem(slot + 8, nl + 1), 0); }
+      mem[slot + 8] = 0;
+      u += 1;
+    }
+    if (total - need <= maxf) { break; }
+    pass += 1;
+  }
+  c_close(dfd);
+  return 0;
 }
 
 // Creates temp file safely with O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW (0xA00C1, mode 0600).
@@ -1027,9 +1399,9 @@ func sup_refresh_att_loc(att_id) {
 }
 
 func sup_build_thumb_path(att_id, is_webp) {
-  let mdl = ld64le(ST_MDLEN);
-  cpy(L_TMP1, L_MEDIA_DIR, mdl);
-  let p = ap_cd(L_TMP1 + mdl, S_TH_PFX.off, S_TH_PFX.len);
+  let tdl = sup_thumbs_dir(L_TMP1);
+  if (tdl <= 1) { return 0; }
+  let p = ap_cd(L_TMP1 + tdl, S_TH_PFX.off, S_TH_PFX.len);
   p = ap_i(p, att_id);
   if (is_webp) { p = ap_cd(p, S_EXT_WEBP.off, S_EXT_WEBP.len); }
   else { p = ap_cd(p, S_EXT_JPG.off, S_EXT_JPG.len); }
@@ -1047,7 +1419,7 @@ func sup_download_media(att_id, is_thumb) {
   let mdl = ld64le(ST_MDLEN);
   if (mdl <= 0 || mdl > 3600) { return -1014; }
 
-  // Cache hit check (rejects symlinks, non-regular files, >3800 B paths, and anything outside attachments-spool)
+  // Cache hit check (rejects symlinks, non-regular files, >3800 B paths, and anything outside spool/thumbs)
   if (is_thumb == 0) {
     let cur_p = ld64le(OB_APATH);
     if (cur_p != 0 && sp_len(cur_p) > 0) {
@@ -1055,16 +1427,18 @@ func sup_download_media(att_id, is_thumb) {
       let st = sup_safe_cached_file(sp_off(cur_p), cl);
       if (st == -2) { return -1015; }
       if (st >= 0) {
+        let rl = ld64le(L_WC + 36856);
         let mi = ld64le(OB_AMIME);
         let fn = ld64le(OB_AFNAME);
-        if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(L_TMP1, cl); }
+        if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(L_TMP1, rl); }
         sup_set_dl_meta(st, mi, fn);
-        return cl;
+        return rl;
       }
     }
   } else {
     let jl = sup_build_thumb_path(att_id, 0);
-    let jst = sup_safe_cached_file(L_TMP1, jl);
+    if (jl <= 0) { return -1014; }
+    let jst = sup_safe_cached_thumb(L_TMP1, jl);
     if (jst == -2) { return -1015; }
     if (jst >= 0) {
       let bn = sup_basename_off(L_TMP1, jl);
@@ -1073,7 +1447,8 @@ func sup_download_media(att_id, is_thumb) {
       return jl;
     }
     let wl = sup_build_thumb_path(att_id, 1);
-    let wst = sup_safe_cached_file(L_TMP1, wl);
+    if (wl <= 0) { return -1014; }
+    let wst = sup_safe_cached_thumb(L_TMP1, wl);
     if (wst == -2) { return -1015; }
     if (wst >= 0) {
       let bn = sup_basename_off(L_TMP1, wl);
@@ -1115,22 +1490,18 @@ func sup_download_media(att_id, is_thumb) {
   let is_webp = 0;
   let attempt = 0;
   while (attempt < 2) {
-    // Build destination/temp paths inside loop so any refresh updates mime_type cleanly
+    // Build temp path inside loop (full -> attachments-spool/.tg-tmp-<id>.tmp, thumb -> thumbs/.tg_thumb_<id>.tmp)
     if (is_thumb == 0) {
-      cpy(L_TMP1, L_MEDIA_DIR, mdl);
-      let p = ap_cd(L_TMP1 + mdl, S_DL_PFX.off, S_DL_PFX.len);
-      p = ap_i(p, att_id);
-      let mi = ld64le(OB_AMIME);
-      p = sup_ext_for_mime(sp_off(mi), sp_len(mi), p);
-      dst_len = p - L_TMP1;
-      mem[L_TMP1 + dst_len] = 0;
-      cpy(L_TMP2, L_TMP1, dst_len);
-      let tp = ap_cd(L_TMP2 + dst_len, S_DL_TMP.off, S_DL_TMP.len);
+      cpy(L_TMP2, L_MEDIA_DIR, mdl);
+      let tp = ap_cd(L_TMP2 + mdl, S_DL_TMP_PFX.off, S_DL_TMP_PFX.len);
+      tp = ap_i(tp, att_id);
+      tp = ap_cd(tp, S_DL_TMP.off, S_DL_TMP.len);
       tmp_len = tp - L_TMP2;
       mem[L_TMP2 + tmp_len] = 0;
     } else {
-      cpy(L_TMP2, L_MEDIA_DIR, mdl);
-      let tp = ap_cd(L_TMP2 + mdl, S_TH_PFX.off, S_TH_PFX.len);
+      let tdl = sup_thumbs_dir(L_TMP2);
+      if (tdl <= 1) { ap_go_home(0, 0, 0, 0); return -1014; }
+      let tp = ap_cd(L_TMP2 + tdl, S_TH_TMP_PFX.off, S_TH_TMP_PFX.len);
       tp = ap_i(tp, att_id);
       tp = ap_cd(tp, S_DL_TMP.off, S_DL_TMP.len);
       tmp_len = tp - L_TMP2;
@@ -1138,7 +1509,6 @@ func sup_download_media(att_id, is_thumb) {
     }
 
     st64le(OB_DL_DC, mem[loc_buf + 1]);
-    if (is_thumb == 0 && sup_is_symlink(L_TMP1, dst_len) == 1) { ap_go_home(0, 0, 0, 0); return -1015; }
     let fd = sup_open_tmp_safe(L_TMP2, tmp_len);
     if (fd < 0) { ap_go_home(0, 0, 0, 0); return -1015; }
     offset = 0;
@@ -1206,24 +1576,56 @@ func sup_download_media(att_id, is_thumb) {
     tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
     return err < 0 ? err : -1016;
   }
-  if (is_thumb) {
-    dst_len = sup_build_thumb_path(att_id, is_webp);
-  }
-  if (sup_is_symlink(L_TMP1, dst_len) == 1) {
-    tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
-    return -1015;
-  }
-  if (i32s(c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1))) != 0) {
-    tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
-    return -1017;
-  }
   if (is_thumb == 0) {
-    tgw_db_bridge::db_att_set_local(att_id, sp_mk(L_TMP1, dst_len));
+    // Content-addressed SHA-256 dedup: relative path in L_WC + 20480, absolute path in L_TMP1
+    let rel_buf = L_WC + 20480;
+    let rp = ap_cd(rel_buf, S_REL_SP.off, S_REL_SP.len);
+    if (sup_sha256_file(L_TMP2, tmp_len, rp) != 0) {
+      tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+      return -1016;
+    }
+    rp += 64;
     let mi = ld64le(OB_AMIME);
+    rp = sup_ext_for_mime(sp_off(mi), sp_len(mi), rp);
+    let rel_len = rp - rel_buf;
+    mem[rel_buf + rel_len] = 0;
+    // Build absolute <L_MEDIA_DIR>/<sha256>.<ext> in L_TMP1
+    cpy(L_TMP1, L_MEDIA_DIR, mdl);
+    mem[L_TMP1 + mdl] = 47;
+    let base_len = rel_len - S_REL_SP.len;
+    cpy(L_TMP1 + mdl + 1, rel_buf + S_REL_SP.len, base_len);
+    dst_len = mdl + 1 + base_len;
+    mem[L_TMP1 + dst_len] = 0;
+    // Dedup check: if regular file already exists at dst, reuse & unlink temp; if symlink/non-regular, fail closed
+    zaux(0, 160);
+    let lrc = i32s(c_lstat(@mem(L_TMP1, dst_len + 1), @aux(0, 160)));
+    if (lrc == 0) {
+      let mode = (aux[24] & 255) | ((aux[25] & 255) << 8) | ((aux[26] & 255) << 16) | ((aux[27] & 255) << 24);
+      zaux(0, 160);
+      tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+      if ((mode & 0xF000) != 0x8000) { return -1015; }
+    } else {
+      zaux(0, 160);
+      if (i32s(c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1))) != 0) {
+        tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+        return -1017;
+      }
+    }
+    tgw_db_bridge::db_att_set_local(att_id, sp_mk(rel_buf, rel_len));
     let fn = ld64le(OB_AFNAME);
     if (fn == 0 || sp_len(fn) <= 0) { fn = sup_basename_off(L_TMP1, dst_len); }
     sup_set_dl_meta(offset, mi, fn);
   } else {
+    dst_len = sup_build_thumb_path(att_id, is_webp);
+    if (dst_len <= 0 || sup_is_symlink(L_TMP1, dst_len) == 1) {
+      tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+      return -1015;
+    }
+    if (i32s(c_rename(@mem(L_TMP2, tmp_len + 1), @mem(L_TMP1, dst_len + 1))) != 0) {
+      tgw_db_bridge::fs_unlink(L_TMP2, tmp_len);
+      return -1017;
+    }
+    sup_evict_thumbs_lru();
     let bn = sup_basename_off(L_TMP1, dst_len);
     if (is_webp) {
       ap_cd(L_WC + 12288, S_M_WEBP.off, S_M_WEBP.len);

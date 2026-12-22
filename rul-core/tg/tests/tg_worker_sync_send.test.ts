@@ -315,13 +315,16 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
           expect(inAtt.attachment_type).toBe("image");
           expect(JSON.parse(inAtt.metadata_json).tg_locator).toBeTruthy();
 
-          // 2. Download inbound media via telegram.downloadMedia (0 bytes through JS) -> saved in attachments-spool/tg_att_<id>.jpg (B5)
+          // 2. Download inbound media via telegram.downloadMedia (0 bytes through JS) -> saved in attachments-spool/<sha256>.jpg (#562)
           const dlRep = await w.rpc("telegram.downloadMedia", { attachmentId: inAtt.id });
           expect(dlRep.ok.attachmentId).toBe(inAtt.id);
-          expect(dlRep.ok.localPath).toBe(path.join(dir, "attachments-spool", `tg_att_${inAtt.id}.jpg`));
+          const photoSha = crypto.createHash("sha256").update(inboundPhotoPayload).digest("hex");
+          expect(dlRep.ok.localPath).toBe(path.join(dir, "attachments-spool", `${photoSha}.jpg`));
           expect(fs.existsSync(dlRep.ok.localPath)).toBe(true);
           expect(fs.readFileSync(dlRep.ok.localPath).equals(inboundPhotoPayload)).toBe(true);
           expect(fs.statSync(dlRep.ok.localPath).mode & 0o777).toBe(0o600);
+          const attRowAfter = db.query("SELECT local_path FROM message_attachments WHERE id = ?").get(inAtt.id) as any;
+          expect(attRowAfter.local_path).toBe(`attachments-spool/${photoSha}.jpg`);
 
           // 3. Enqueue outbound text to peerUid + Saved Messages + photo + multi-chunk 140 KiB file + FLOOD_WAIT test
           const nowIso = new Date().toISOString();
@@ -888,7 +891,8 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
         const dl = await w.rpc("telegram.downloadMedia", { attachmentId: attId });
         expect(dl.err, JSON.stringify(dl)).toBeUndefined();
         localPath = dl.ok.localPath;
-        expect(localPath).toBe(path.join(dir, "attachments-spool", `tg_att_${attId}.png`));
+        const pngSha = crypto.createHash("sha256").update(validPng).digest("hex");
+        expect(localPath).toBe(path.join(dir, "attachments-spool", `${pngSha}.png`));
         expect(fs.statSync(localPath).mode & 0o777).toBe(0o600);
       } finally { await w.stop(); }
     });

@@ -28,6 +28,8 @@ import {
   stageClipboardImageFromSystem,
   stageDroppedFiles,
   stagePastedFiles,
+  telegramAttachmentThumbnail,
+  thumbsDir,
   whatsappQrImage,
   type MediaDeps,
   type PickedFileLike,
@@ -885,4 +887,33 @@ test("stageFromAttachment refuses a bad conversation or attachment id before cal
   expect((await failureOf(stageFromAttachment(7, 0, f.deps))).code).toBe("invalid_request");
   expect((await failureOf(stageFromAttachment(7, 1.5, f.deps))).code).toBe("invalid_request");
   expect(f.engineCalls).toEqual([]);
+});
+
+test("RS #562: attachmentMediaDataUrl accepts relative attachments-spool/<sha256>.png and telegramAttachmentThumbnail reads thumbs/ with spool fallback", async () => {
+  const sha = "b".repeat(64);
+  const f = fake({
+    files: {
+      [`${SPOOL}/${sha}.png`]: { bytes: PNG },
+      [`${thumbsDir(DATA)}/tg_thumb_77.jpg`]: { bytes: JPEG },
+      [`${SPOOL}/tg_thumb_88.jpg`]: { bytes: JPEG },
+    },
+    engine: (_op, args) => {
+      const id = (args as { attachmentId?: number } | undefined)?.attachmentId;
+      if (id === 77) return { attachmentId: 77, localPath: `${thumbsDir(DATA)}/tg_thumb_77.jpg`, mimeType: "image/jpeg", fileName: "tg_thumb_77.jpg", sizeBytes: JPEG.length };
+      if (id === 88) return { attachmentId: 88, localPath: `${SPOOL}/tg_thumb_88.jpg`, mimeType: "image/jpeg", fileName: "tg_thumb_88.jpg", sizeBytes: JPEG.length };
+      return null;
+    },
+  });
+  const img = await attachmentMediaDataUrl(1, DATA, f.deps, `attachments-spool/${sha}.png`, "image/png");
+  expect(img.mimeType).toBe("image/png");
+  expect(img.sizeBytes).toBe(PNG.length);
+  expect(f.engineCalls).toEqual([]);
+
+  const thNew = await telegramAttachmentThumbnail(77, DATA, f.deps);
+  expect(thNew).not.toBeNull();
+  expect(thNew?.mimeType).toBe("image/jpeg");
+
+  const thLegacy = await telegramAttachmentThumbnail(88, DATA, f.deps);
+  expect(thLegacy).not.toBeNull();
+  expect(thLegacy?.mimeType).toBe("image/jpeg");
 });
