@@ -1,0 +1,1965 @@
+# RS #549: Pure-Rul HTTP/1.1 + OpenSSL 3 TLS client for rsale-kelvot-sync (0 Rust, 100% Compact .rul).
+#   - Supports https:// (OpenSSL 3 via tls.rul with SSL_VERIFY_PEER + SNI + default CA paths)
+#     and loopback http:// (127.0.0.1, localhost, [::1]) for local RSale daemon & mock servers.
+#   - Rejects any non-loopback http:// URL so API keys and Bearer tokens never traverse plaintext networks.
+#   - Supports GET (0), POST (1), PUT (2), Authorization Bearer (1) / ApiKey + User-Agent (2),
+#     optional x-idempotency-key header, chunked Transfer-Encoding decoding, and TX/plaintext zeroing.
+cap FS_READ|FS_WRITE|NET|FFI|DIVERGE
+default fg=1 pol=simd
+
+const TLS_SLOTS_WORDS = 256
+const TLS_BUF_MAX = 1048576
+const TLS_STR_MAX = 8192
+const KSH_CFG_MAX = 16384
+const KSH_META_MAX = 32
+const KSH_REQ_MAX = 262144
+const KSH_TX_MAX = 262144
+const KSH_RX_MAX = 1048576
+const KSH_BODY_MAX = 1048576
+
+# Offsets inside ksh.cfg (region 4)
+const CFG_HOST = 0
+const CFG_PREFIX = 512
+const CFG_PORT = 1024
+const CFG_HINTS = 1088
+const CFG_TV = 1152
+const CFG_NET = 1200
+const CFG_AI = 1216
+const CFG_SA = 1264
+const CFG_AUTH = 2048
+const CFG_IDEM = 4096
+const CFG_PATH = 4608
+const CFG_URL = 8704
+
+# Indices inside ksh.meta (region 5)
+const M_IS_TLS = 0
+const M_HOST_LEN = 1
+const M_PORT_NUM = 2
+const M_PREFIX_LEN = 3
+const M_SSL_CTX = 4
+const M_STATUS = 5
+const M_BODY_LEN = 6
+const M_TIMEOUT_MS = 7
+const M_PORT_LEN = 8
+const M_IS_IPV6 = 9
+const M_AUTH_LEN = 10
+const M_IDEM_LEN = 11
+
+import region tls.slots 0
+import region tls.cipher 1
+import region tls.plain 2
+import region tls.str 3
+export region ksh.cfg 4
+export region ksh.meta 5
+export region ksh.req 6
+export region ksh.tx 7
+export region ksh.rx 8
+export region ksh.body 9
+
+import func tls::init 0
+import func tls::ctx_client_new 1
+import func tls::ctx_free 2
+import func tls::session_new 3
+import func tls::feed_ciphertext 4
+import func tls::drain_ciphertext 5
+import func tls::handshake_step 6
+import func tls::write_plain 7
+import func tls::read_plain 8
+import func tls::shutdown 9
+import func tls::session_free 10
+
+export func ksh::init 20
+export func ksh::configure_url 21
+export func ksh::request 22
+export func ksh::cleanup 23
+
+ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64
+ffi 1 lib="libc.so.6" sym="freeaddrinfo" params=i64 ret=void
+ffi 2 lib="libc.so.6" sym="socket" params=i64,i64,i64 ret=i64
+ffi 3 lib="libc.so.6" sym="setsockopt" params=i64,i64,i64,ptr_ro,i64 ret=i64
+ffi 4 lib="libc.so.6" sym="connect" params=i64,ptr_ro,i64 ret=i64
+ffi 5 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
+ffi 6 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+
+data seg 0 {
+  S_HTTPS = "https://"
+  S_HTTP = "http://"
+  S_LO4 = "127.0.0.1"
+  S_LOHOST = "localhost"
+  S_LO6 = "::1"
+  S_GET = "GET "
+  S_POST = "POST "
+  S_PUT = "PUT "
+  S_HTTP11_HOST = " HTTP/1.1\r\nHost: "
+  S_CRLF = "\r\n"
+  S_AUTH_BEARER = "\r\nAuthorization: Bearer "
+  S_AUTH_APIKEY = "\r\nAuthorization: ApiKey "
+  S_UA_KELVOT = "\r\nUser-Agent: CreditBird-Sync/1.0"
+  S_IDEM_HDR = "\r\nx-idempotency-key: "
+  S_COMMON_HDR = "\r\nAccept: application/json\r\nConnection: close"
+  S_CT_CL = "\r\nContent-Type: application/json\r\nContent-Length: "
+  S_TE = "transfer-encoding:"
+  S_CHUNKED = "chunked"
+  S_HTTP_PFX = "HTTP/"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=TLS_SLOTS_WORDS witness=i64:plain
+proof auto rule=region_decl target=1 lo=0 hi=TLS_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=2 lo=0 hi=TLS_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=TLS_STR_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=KSH_CFG_MAX witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=KSH_META_MAX witness=i64:plain
+proof auto rule=region_decl target=6 lo=0 hi=KSH_REQ_MAX witness=u8:plain
+proof auto rule=region_decl target=7 lo=0 hi=KSH_TX_MAX witness=u8:plain
+proof auto rule=region_decl target=8 lo=0 hi=KSH_RX_MAX witness=u8:plain
+proof auto rule=region_decl target=9 lo=0 hi=KSH_BODY_MAX witness=u8:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=3 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=4 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=5 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=7 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=9 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=14 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=16 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=17 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=21 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=22 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=23 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=25 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=26 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=27 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=29 lo=2 hi=i64,i64 witness=i64
+
+func_region_effect func=0 slots=0..=3 pre=owned post=owned
+func_region_effect func=1 slot=0 pre=owned post=owned
+func_region_effect func=2 slot=0 pre=owned post=owned
+func_region_effect func=3 slots=0,3 pre=owned post=owned
+func_region_effect func=4 slots=0,1 pre=owned post=owned
+func_region_effect func=5 slots=0,1 pre=owned post=owned
+func_region_effect func=6 slot=0 pre=owned post=owned
+func_region_effect func=7 slots=0,2 pre=owned post=owned
+func_region_effect func=8 slots=0,2 pre=owned post=owned
+func_region_effect func=9 slot=0 pre=owned post=owned
+func_region_effect func=10 slot=0 pre=owned post=owned
+func_region_effect func=11 slot=none pre=owned post=owned
+func_region_effect func=12 slot=4 pre=owned post=owned
+func_region_effect func=13 slot=7 pre=owned post=owned
+func_region_effect func=14 slot=7 pre=owned post=owned
+func_region_effect func=15 slot=7 pre=owned post=owned
+func_region_effect func=16 slot=1 pre=owned post=owned
+func_region_effect func=17 slots=0,1 pre=owned post=owned
+func_region_effect func=18 slots=4,5,8 pre=owned post=owned
+func_region_effect func=19 slots=5,8,9 pre=owned post=owned
+func_region_effect func=20 slots=0..=9 pre=owned post=owned
+func_region_effect func=21 slots=4,5 pre=owned post=owned
+func_region_effect func=22 slots=0..=9 pre=owned post=owned
+func_region_effect func=23 slots=0,4,5,7 pre=owned post=owned
+func_region_effect func=24 slots=4,7 pre=owned post=owned
+func_region_effect func=25 slot=8 pre=owned post=owned
+func_region_effect func=26 slot=8 pre=owned post=owned
+func_region_effect func=27 slot=7 pre=owned post=owned
+func_region_effect func=28 slot=4 pre=owned post=owned
+func_region_effect func=29 slot=4 pre=owned post=owned
+
+# func 11: lower_ascii(ch) -> ch
+$fn_11 = Func 11
+local %c = 0
+$f11_1 = CmpLt %c 65
+$f11_2 = MaskNot $f11_1
+$f11_3 = CmpGt %c 90
+$f11_4 = MaskNot $f11_3
+$f11_5 = MaskAnd $f11_2 $f11_4
+If $f11_5
+  $f11_6 = Add %c 32
+  Return $f11_6
+End
+Return %c
+End 0
+
+# func 12: eq_cfg_ci(cfg_off, len, data_off, data_len) -> 1 or 0
+$fn_12 = Func 12
+local %coff = 0
+local %clen = 1
+local %doff = 2
+local %dlen = 3
+local %i = 4
+$f12_1 = CmpEq %clen %dlen
+$f12_2 = MaskNot $f12_1
+If $f12_2
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f12_3 = CmpLt %i %clen
+    $f12_4 = MaskNot $f12_3
+    BrIf $f12_4 1
+    $f12_5 = Add %coff %i
+    $f12_6 = RegionLoad u8x1 4 $f12_5
+    $f12_7 = Cast i64x1 $f12_6
+    $f12_8 = Call 11($f12_7)
+    $f12_9 = Add %doff %i
+    $f12_10 = ConstDataLoad u8x1 0 $f12_9
+    $f12_11 = Cast i64x1 $f12_10
+    $f12_12 = Call 11($f12_11)
+    $f12_13 = CmpEq $f12_8 $f12_12
+    $f12_14 = MaskNot $f12_13
+    If $f12_14
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 13: tx_put_data(pos, data_off, data_len) -> new_pos
+$fn_13 = Func 13
+local %pos = 0
+local %doff = 1
+local %dlen = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f13_1 = CmpLt %i %dlen
+    $f13_2 = MaskNot $f13_1
+    BrIf $f13_2 1
+    $f13_3 = Add %pos %i
+    $f13_4 = CmpLt $f13_3 KSH_TX_MAX
+    $f13_5 = MaskNot $f13_4
+    BrIf $f13_5 1
+    $f13_6 = Add %doff %i
+    $f13_7 = ConstDataLoad u8x1 0 $f13_6
+    $f13_8 = Cast i64x1 $f13_7
+    $f13_9 = Cast u8x1 $f13_8
+    _ = RegionStore u8x1 7 $f13_3 $f13_9
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f13_10 = Add %pos %i
+Return $f13_10
+End 0
+
+# func 14: tx_put_u64(pos, val) -> new_pos
+$fn_14 = Func 14
+local %pos = 0
+local %val = 1
+local %cnt = 2
+local %tmp = 3
+local %i = 4
+$f14_1 = CmpEq %val 0
+If $f14_1
+  $f14_2 = Cast u8x1 48
+  _ = RegionStore u8x1 7 %pos $f14_2
+  $f14_3 = Add %pos 1
+  Return $f14_3
+End
+%cnt = 0
+%tmp = %val
+Block
+  Loop proof=0
+    $f14_4 = CmpGt %tmp 0
+    $f14_5 = MaskNot $f14_4
+    BrIf $f14_5 1
+    $f14_6 = Rem %tmp 10
+    $f14_7 = Add 262112 %cnt
+    $f14_8 = Add $f14_6 48
+    $f14_9 = Cast u8x1 $f14_8
+    _ = RegionStore u8x1 7 $f14_7 $f14_9
+    %tmp = Div %tmp 10
+    %cnt = Add %cnt 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f14_10 = CmpLt %i %cnt
+    $f14_11 = MaskNot $f14_10
+    BrIf $f14_11 1
+    $f14_12 = Sub %cnt 1
+    $f14_13 = Sub $f14_12 %i
+    $f14_14 = Add 262112 $f14_13
+    $f14_15 = RegionLoad u8x1 7 $f14_14
+    $f14_16 = Cast i64x1 $f14_15
+    $f14_17 = Add %pos %i
+    $f14_18 = Cast u8x1 $f14_16
+    _ = RegionStore u8x1 7 $f14_17 $f14_18
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f14_19 = Add %pos %cnt
+Return $f14_19
+End 0
+
+# func 15: write_all_tx(fd, off, len) -> 0 or -1
+$fn_15 = Func 15
+local %fd = 0
+local %off = 1
+local %len = 2
+local %sent = 3
+local %n = 4
+%sent = 0
+RegionLease u8x1 7
+Block
+  Loop proof=0
+    $f15_1 = CmpLt %sent %len
+    $f15_2 = MaskNot $f15_1
+    BrIf $f15_2 1
+    $f15_3 = Sub %len %sent
+    $f15_4 = Add %off %sent
+    $f15_5 = FfiBuf 7 ptr_ro $f15_4 $f15_3
+    %n = FfiCall 5 %fd $f15_5 $f15_3
+    $f15_6 = CmpGt %n 0
+    $f15_7 = MaskNot $f15_6
+    If $f15_7
+      RegionEndLease u8x1 7
+      Return -1
+    End
+    %sent = Add %sent %n
+    Br 0
+  End
+End
+RegionEndLease u8x1 7
+Return 0
+End 0
+
+# func 16: write_all_tls_cipher(fd, len) -> 0 or -1
+$fn_16 = Func 16
+local %fd = 0
+local %len = 1
+local %sent = 2
+local %n = 3
+%sent = 0
+RegionLease u8x1 1
+Block
+  Loop proof=0
+    $f16_1 = CmpLt %sent %len
+    $f16_2 = MaskNot $f16_1
+    BrIf $f16_2 1
+    $f16_3 = Sub %len %sent
+    $f16_4 = FfiBuf 1 ptr_ro %sent $f16_3
+    %n = FfiCall 5 %fd $f16_4 $f16_3
+    $f16_5 = CmpGt %n 0
+    $f16_6 = MaskNot $f16_5
+    If $f16_6
+      RegionEndLease u8x1 1
+      Return -1
+    End
+    %sent = Add %sent %n
+    Br 0
+  End
+End
+RegionEndLease u8x1 1
+Return 0
+End 0
+
+# func 17: tls_flush_out(sess, fd) -> 0 or <0
+$fn_17 = Func 17
+local %sess = 0
+local %fd = 1
+local %n = 2
+Block
+  Loop proof=0
+    %n = Call tls::drain_ciphertext(%sess, 0, 65536)
+    $f17_1 = CmpLt %n 0
+    If $f17_1
+      Return -1
+    End
+    $f17_2 = CmpEq %n 0
+    BrIf $f17_2 1
+    $f17_3 = Call 16(%fd, %n)
+    $f17_4 = CmpEq $f17_3 0
+    $f17_5 = MaskNot $f17_4
+    If $f17_5
+      Return -2
+    End
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 18: connect_tcp() -> fd >= 0 or -101
+$fn_18 = Func 18
+local %i = 0
+local %tmo = 1
+local %res = 2
+local %cur = 3
+local %fd = 4
+local %alen = 5
+local %aptr = 6
+local %anext = 7
+local %sfd = 8
+local %sec = 9
+local %usec = 10
+local %fam = 11
+local %styp = 12
+local %prot = 13
+
+%i = 0
+Block
+  Loop proof=0
+    $f18_z1 = CmpLt %i 48
+    $f18_z2 = MaskNot $f18_z1
+    BrIf $f18_z2 1
+    $f18_z3 = Add CFG_HINTS %i
+    $f18_z4 = Cast u8x1 0
+    _ = RegionStore u8x1 4 $f18_z3 $f18_z4
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f18_s1 = Cast u8x1 1
+_ = RegionStore u8x1 4 1096 $f18_s1
+
+%tmo = RegionLoad 5 M_TIMEOUT_MS
+$f18_t1 = CmpGt %tmo 0
+$f18_t2 = MaskNot $f18_t1
+If $f18_t2
+  %tmo = 15000
+End
+%sec = Div %tmo 1000
+$f18_rem = Rem %tmo 1000
+%usec = Mul $f18_rem 1000
+%i = 0
+Block
+  Loop proof=0
+    $f18_tv1 = CmpLt %i 8
+    $f18_tv2 = MaskNot $f18_tv1
+    BrIf $f18_tv2 1
+    $f18_sh = Mul %i 8
+    $f18_b1 = ShrU %sec $f18_sh
+    $f18_b2 = BitAnd $f18_b1 255
+    $f18_o1 = Add CFG_TV %i
+    $f18_c1 = Cast u8x1 $f18_b2
+    _ = RegionStore u8x1 4 $f18_o1 $f18_c1
+    $f18_b3 = ShrU %usec $f18_sh
+    $f18_b4 = BitAnd $f18_b3 255
+    $f18_o2 = Add 1160 %i
+    $f18_c2 = Cast u8x1 $f18_b4
+    _ = RegionStore u8x1 4 $f18_o2 $f18_c2
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f18_n1 = CmpLt %i 8
+    $f18_n2 = MaskNot $f18_n1
+    BrIf $f18_n2 1
+    $f18_n4 = Cast u8x1 0
+    _ = RegionStore u8x1 8 %i $f18_n4
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+$f18_hl = RegionLoad 5 M_HOST_LEN
+$f18_hl1 = Add $f18_hl 1
+$f18_pl = RegionLoad 5 M_PORT_LEN
+$f18_pl1 = Add $f18_pl 1
+RegionLease u8x1 4
+$f18_hbuf = FfiBuf 4 ptr_nul CFG_HOST $f18_hl1
+$f18_pbuf = FfiBuf 4 ptr_nul CFG_PORT $f18_pl1
+$f18_hibuf = FfiBuf 4 ptr_ro CFG_HINTS 48
+$f18_rbuf = FfiBuf 8 ptr_mut 0 8
+CallArg proof=1 a=$f18_rbuf b=none c=none
+$f18_grc = FfiCall 0 $f18_hbuf $f18_pbuf $f18_hibuf
+RegionEndLease u8x1 4
+$f18_gsh1 = Shl $f18_grc 32
+$f18_gsh2 = ShrS $f18_gsh1 32
+$f18_gok = CmpEq $f18_gsh2 0
+$f18_gnok = MaskNot $f18_gok
+If $f18_gnok
+  Return -101
+End
+
+%res = Call 26(0)
+%cur = %res
+%fd = -101
+Block
+  Loop proof=0
+    $f18_c0 = CmpEq %cur 0
+    BrIf $f18_c0 1
+    $f18_aib = FfiBuf 8 ptr_mut 16 48
+    _ = FfiCall 8 $f18_aib %cur 48
+    $f18_f0 = Call 25(20)
+    $f18_f1 = Shl $f18_f0 32
+    %fam = ShrS $f18_f1 32
+    $f18_s0 = Call 25(24)
+    $f18_s2 = Shl $f18_s0 32
+    %styp = ShrS $f18_s2 32
+    $f18_p0 = Call 25(28)
+    $f18_p2 = Shl $f18_p0 32
+    %prot = ShrS $f18_p2 32
+    %alen = Call 25(32)
+    %aptr = Call 26(40)
+    %anext = Call 26(56)
+
+    $f18_ok1 = CmpGt %alen 0
+    $f18_ok2a = CmpGt %alen 128
+    $f18_ok2 = MaskNot $f18_ok2a
+    $f18_ok3 = MaskAnd $f18_ok1 $f18_ok2
+    If $f18_ok3
+      $f18_sk = FfiCall 2 %fam %styp %prot
+      $f18_sk1 = Shl $f18_sk 32
+      %sfd = ShrS $f18_sk1 32
+      $f18_sok1 = CmpLt %sfd 0
+      $f18_sok = MaskNot $f18_sok1
+      If $f18_sok
+        RegionLease u8x1 4
+        $f18_tvb1 = FfiBuf 4 ptr_ro CFG_TV 16
+        $f18_c16a = ConstI64 16
+        $f18_sol1 = ConstI64 1
+        $f18_opt1 = ConstI64 20
+        $f18_fd1 = LocalGet 8
+        CallArg proof=1 a=$f18_tvb1 b=$f18_c16a c=none
+        _ = FfiCall 3 $f18_fd1 $f18_sol1 $f18_opt1
+        $f18_tvb2 = FfiBuf 4 ptr_ro CFG_TV 16
+        $f18_c16b = ConstI64 16
+        $f18_sol2 = ConstI64 1
+        $f18_opt2 = ConstI64 21
+        $f18_fd2 = LocalGet 8
+        CallArg proof=1 a=$f18_tvb2 b=$f18_c16b c=none
+        _ = FfiCall 3 $f18_fd2 $f18_sol2 $f18_opt2
+        RegionEndLease u8x1 4
+        $f18_sab1 = FfiBuf 8 ptr_mut 64 %alen
+        _ = FfiCall 8 $f18_sab1 %aptr %alen
+        RegionLease u8x1 8
+        $f18_sab2 = FfiBuf 8 ptr_ro 64 %alen
+        $f18_crc = FfiCall 4 %sfd $f18_sab2 %alen
+        RegionEndLease u8x1 8
+        $f18_crc1 = Shl $f18_crc 32
+        $f18_crc32 = ShrS $f18_crc1 32
+        $f18_cok = CmpEq $f18_crc32 0
+        If $f18_cok
+          %fd = %sfd
+          Br 4
+        Else
+          _ = FfiCall 7 %sfd
+        End
+      End
+    End
+    %cur = %anext
+    Br 0
+  End
+End
+$f18_f0a = CmpEq %res 0
+$f18_fchk = MaskNot $f18_f0a
+If $f18_fchk
+  _ = FfiCall 1 %res
+End
+Return %fd
+End 0
+
+# func 19: parse_http_response(rx_len) -> status or negative error
+$fn_19 = Func 19
+local %rlen = 0
+local %i = 1
+local %pos = 2
+local %status = 3
+local %hend = 4
+local %is_chk = 5
+local %j = 6
+local %m = 7
+local %k = 8
+local %m2 = 9
+local %blen = 10
+local %cp = 11
+local %csz = 12
+local %got = 13
+local %hd = 14
+
+$f19_1 = CmpLt %rlen 12
+If $f19_1
+  Return -105
+End
+%i = 0
+Block
+  Loop proof=0
+    $f19_2 = CmpLt %i 5
+    $f19_3 = MaskNot $f19_2
+    BrIf $f19_3 1
+    $f19_4a = RegionLoad u8x1 8 %i
+    $f19_4 = Cast i64x1 $f19_4a
+    $f19_5 = Add S_HTTP_PFX.off %i
+    $f19_6a = ConstDataLoad u8x1 0 $f19_5
+    $f19_6 = Cast i64x1 $f19_6a
+    $f19_7a = CmpEq $f19_4 $f19_6
+    $f19_7 = MaskNot $f19_7a
+    If $f19_7
+      Return -105
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%pos = 5
+Block
+  Loop proof=0
+    $f19_8 = CmpLt %pos %rlen
+    $f19_9 = MaskNot $f19_8
+    BrIf $f19_9 1
+    $f19_10a = RegionLoad u8x1 8 %pos
+    $f19_10 = Cast i64x1 $f19_10a
+    $f19_11 = CmpEq $f19_10 32
+    BrIf $f19_11 1
+    $f19_12 = CmpEq $f19_10 10
+    BrIf $f19_12 1
+    %pos = Add %pos 1
+    Br 0
+  End
+End
+%pos = Add %pos 1
+$f19_13a = Add %pos 3
+$f19_13 = CmpGt $f19_13a %rlen
+If $f19_13
+  Return -105
+End
+$f19_p0 = RegionLoad u8x1 8 %pos
+$f19_d0a = Cast i64x1 $f19_p0
+$f19_d0 = Sub $f19_d0a 48
+$f19_p1i = Add %pos 1
+$f19_p1 = RegionLoad u8x1 8 $f19_p1i
+$f19_d1a = Cast i64x1 $f19_p1
+$f19_d1 = Sub $f19_d1a 48
+$f19_p2i = Add %pos 2
+$f19_p2 = RegionLoad u8x1 8 $f19_p2i
+$f19_d2a = Cast i64x1 $f19_p2
+$f19_d2 = Sub $f19_d2a 48
+$f19_b0a = CmpLt $f19_d0 0
+$f19_b0b = CmpGt $f19_d0 9
+$f19_b0 = MaskOr $f19_b0a $f19_b0b
+$f19_b1a = CmpLt $f19_d1 0
+$f19_b1b = CmpGt $f19_d1 9
+$f19_b1 = MaskOr $f19_b1a $f19_b1b
+$f19_b2a = CmpLt $f19_d2 0
+$f19_b2b = CmpGt $f19_d2 9
+$f19_b2 = MaskOr $f19_b2a $f19_b2b
+$f19_bad1 = MaskOr $f19_b1 $f19_b2
+$f19_bad = MaskOr $f19_b0 $f19_bad1
+If $f19_bad
+  Return -105
+End
+$f19_s0 = Mul $f19_d0 100
+$f19_s1 = Mul $f19_d1 10
+$f19_s2 = Add $f19_s0 $f19_s1
+%status = Add $f19_s2 $f19_d2
+
+# Find \r\n\r\n
+%hend = -1
+%i = 0
+Block
+  Loop proof=0
+    $f19_h0 = Add %i 4
+    $f19_h1 = CmpGt $f19_h0 %rlen
+    BrIf $f19_h1 1
+    $f19_r0 = RegionLoad u8x1 8 %i
+    $f19_v0 = Cast i64x1 $f19_r0
+    $f19_c0 = CmpEq $f19_v0 13
+    $f19_i1 = Add %i 1
+    $f19_r1 = RegionLoad u8x1 8 $f19_i1
+    $f19_v1 = Cast i64x1 $f19_r1
+    $f19_c1 = CmpEq $f19_v1 10
+    $f19_i2 = Add %i 2
+    $f19_r2 = RegionLoad u8x1 8 $f19_i2
+    $f19_v2 = Cast i64x1 $f19_r2
+    $f19_c2 = CmpEq $f19_v2 13
+    $f19_i3 = Add %i 3
+    $f19_r3 = RegionLoad u8x1 8 $f19_i3
+    $f19_v3 = Cast i64x1 $f19_r3
+    $f19_c3 = CmpEq $f19_v3 10
+    $f19_cm1 = MaskAnd $f19_c0 $f19_c1
+    $f19_cm2 = MaskAnd $f19_c2 $f19_c3
+    $f19_cm = MaskAnd $f19_cm1 $f19_cm2
+    If $f19_cm
+      %hend = Add %i 4
+      Br 2
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f19_nh = CmpLt %hend 0
+If $f19_nh
+  Return -106
+End
+
+# Check for Transfer-Encoding: chunked
+%is_chk = 0
+%i = 0
+Block
+  Loop proof=0
+    $f19_te0 = Add %i S_TE.len
+    $f19_te1 = CmpGt $f19_te0 %hend
+    BrIf $f19_te1 1
+    %m = 1
+    %j = 0
+    Block
+      Loop proof=0
+        $f19_te2 = CmpLt %j S_TE.len
+        $f19_te3 = MaskNot $f19_te2
+        BrIf $f19_te3 1
+        $f19_ij = Add %i %j
+        $f19_rba = RegionLoad u8x1 8 $f19_ij
+        $f19_rbb = Cast i64x1 $f19_rba
+        $f19_rb = Call 11($f19_rbb)
+        $f19_dj = Add S_TE.off %j
+        $f19_dba = ConstDataLoad u8x1 0 $f19_dj
+        $f19_db = Cast i64x1 $f19_dba
+        $f19_eq = CmpEq $f19_rb $f19_db
+        $f19_ne = MaskNot $f19_eq
+        If $f19_ne
+          %m = 0
+          Br 2
+        End
+        %j = Add %j 1
+        Br 0
+      End
+    End
+    $f19_mok = CmpEq %m 1
+    If $f19_mok
+      %k = Add %i S_TE.len
+      Block
+        Loop proof=0
+          $f19_k0 = Add %k S_CHUNKED.len
+          $f19_k1 = CmpGt $f19_k0 %hend
+          BrIf $f19_k1 1
+          $f19_kba = RegionLoad u8x1 8 %k
+          $f19_kb = Cast i64x1 $f19_kba
+          $f19_knl = CmpEq $f19_kb 10
+          BrIf $f19_knl 1
+          %m2 = 1
+          %j = 0
+          Block
+            Loop proof=0
+              $f19_k2 = CmpLt %j S_CHUNKED.len
+              $f19_k3 = MaskNot $f19_k2
+              BrIf $f19_k3 1
+              $f19_kj = Add %k %j
+              $f19_r2a = RegionLoad u8x1 8 $f19_kj
+              $f19_r2b = Cast i64x1 $f19_r2a
+              $f19_rb2 = Call 11($f19_r2b)
+              $f19_d2j = Add S_CHUNKED.off %j
+              $f19_d2c = ConstDataLoad u8x1 0 $f19_d2j
+              $f19_db2 = Cast i64x1 $f19_d2c
+              $f19_eq2 = CmpEq $f19_rb2 $f19_db2
+              $f19_ne2 = MaskNot $f19_eq2
+              If $f19_ne2
+                %m2 = 0
+                Br 2
+              End
+              %j = Add %j 1
+              Br 0
+            End
+          End
+          $f19_m2ok = CmpEq %m2 1
+          If $f19_m2ok
+            %is_chk = 1
+            Br 2
+          End
+          %k = Add %k 1
+          Br 0
+        End
+      End
+    End
+    $f19_done = CmpEq %is_chk 1
+    BrIf $f19_done 1
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%blen = 0
+$f19_chk = CmpEq %is_chk 1
+If $f19_chk
+  %cp = %hend
+  Block
+    Loop proof=0
+      $f19_cp1 = CmpLt %cp %rlen
+      $f19_cp2 = MaskNot $f19_cp1
+      BrIf $f19_cp2 1
+      %csz = 0
+      %got = 0
+      Block
+        Loop proof=0
+          $f19_hx1 = CmpLt %cp %rlen
+          $f19_hx2 = MaskNot $f19_hx1
+          BrIf $f19_hx2 1
+          $f19_hca = RegionLoad u8x1 8 %cp
+          $f19_hcb = Cast i64x1 $f19_hca
+          $f19_hc = Call 11($f19_hcb)
+          %hd = -1
+          $f19_d0x = CmpLt $f19_hc 48
+          $f19_d1x = MaskNot $f19_d0x
+          $f19_d2x = CmpGt $f19_hc 57
+          $f19_d3x = MaskNot $f19_d2x
+          $f19_isd = MaskAnd $f19_d1x $f19_d3x
+          If $f19_isd
+            %hd = Sub $f19_hc 48
+          Else
+            $f19_a0x = CmpLt $f19_hc 97
+            $f19_a1x = MaskNot $f19_a0x
+            $f19_a2x = CmpGt $f19_hc 102
+            $f19_a3x = MaskNot $f19_a2x
+            $f19_isa = MaskAnd $f19_a1x $f19_a3x
+            If $f19_isa
+              %hd = Sub $f19_hc 87
+            End
+          End
+          $f19_nxd = CmpLt %hd 0
+          BrIf $f19_nxd 1
+          $f19_sh4 = Shl %csz 4
+          %csz = Add $f19_sh4 %hd
+          %got = 1
+          %cp = Add %cp 1
+          Br 0
+        End
+      End
+      $f19_ng = CmpEq %got 0
+      BrIf $f19_ng 1
+      Block
+        Loop proof=0
+          $f19_lf1 = CmpLt %cp %rlen
+          $f19_lf2 = MaskNot $f19_lf1
+          BrIf $f19_lf2 1
+          $f19_lfa = RegionLoad u8x1 8 %cp
+          $f19_lfb = Cast i64x1 $f19_lfa
+          %cp = Add %cp 1
+          $f19_lfe = CmpEq $f19_lfb 10
+          BrIf $f19_lfe 1
+          Br 0
+        End
+      End
+      $f19_z = CmpEq %csz 0
+      BrIf $f19_z 1
+      $f19_ov1a = Add %cp %csz
+      $f19_ov1 = CmpGt $f19_ov1a %rlen
+      If $f19_ov1
+        %csz = Sub %rlen %cp
+      End
+      $f19_ov2a = Add %blen %csz
+      $f19_ov2 = CmpGt $f19_ov2a KSH_BODY_MAX
+      If $f19_ov2
+        %csz = Sub KSH_BODY_MAX %blen
+      End
+      %j = 0
+      Block
+        Loop proof=0
+          $f19_cc1 = CmpLt %j %csz
+          $f19_cc2 = MaskNot $f19_cc1
+          BrIf $f19_cc2 1
+          $f19_cs = Add %cp %j
+          $f19_cb = RegionLoad u8x1 8 $f19_cs
+          $f19_cd = Add %blen %j
+          _ = RegionStore u8x1 9 $f19_cd $f19_cb
+          %j = Add %j 1
+          Br 0
+        End
+      End
+      %blen = Add %blen %csz
+      %cp = Add %cp %csz
+      $f19_cr1 = CmpLt %cp %rlen
+      If $f19_cr1
+        $f19_cr2 = RegionLoad u8x1 8 %cp
+        $f19_cr3 = Cast i64x1 $f19_cr2
+        $f19_cr4 = CmpEq $f19_cr3 13
+        If $f19_cr4
+          %cp = Add %cp 1
+        End
+      End
+      $f19_nl1 = CmpLt %cp %rlen
+      If $f19_nl1
+        $f19_nl2 = RegionLoad u8x1 8 %cp
+        $f19_nl3 = Cast i64x1 $f19_nl2
+        $f19_nl4 = CmpEq $f19_nl3 10
+        If $f19_nl4
+          %cp = Add %cp 1
+        End
+      End
+      Br 0
+    End
+  End
+Else
+  %blen = Sub %rlen %hend
+  $f19_bc = CmpGt %blen KSH_BODY_MAX
+  If $f19_bc
+    %blen = KSH_BODY_MAX
+  End
+  %j = 0
+  Block
+    Loop proof=0
+      $f19_nc1 = CmpLt %j %blen
+      $f19_nc2 = MaskNot $f19_nc1
+      BrIf $f19_nc2 1
+      $f19_ns = Add %hend %j
+      $f19_nb = RegionLoad u8x1 8 $f19_ns
+      _ = RegionStore u8x1 9 %j $f19_nb
+      %j = Add %j 1
+      Br 0
+    End
+  End
+End
+_ = RegionStore 5 M_STATUS %status
+_ = RegionStore 5 M_BODY_LEN %blen
+Return %status
+End 0
+
+# func 20: ksh::init() -> 0
+$fn_20 = Func ksh::init
+_ = RegionNew u8x1 4 KSH_CFG_MAX
+_ = RegionNew 5 KSH_META_MAX
+_ = RegionNew u8x1 6 KSH_REQ_MAX
+_ = RegionNew u8x1 7 KSH_TX_MAX
+_ = RegionNew u8x1 8 KSH_RX_MAX
+_ = RegionNew u8x1 9 KSH_BODY_MAX
+_ = Call tls::init()
+_ = RegionStore 5 M_IS_TLS 1
+_ = RegionStore 5 M_HOST_LEN 0
+_ = RegionStore 5 M_PORT_NUM 443
+_ = RegionStore 5 M_PREFIX_LEN 0
+_ = RegionStore 5 M_SSL_CTX -1
+_ = RegionStore 5 M_STATUS 0
+_ = RegionStore 5 M_BODY_LEN 0
+_ = RegionStore 5 M_TIMEOUT_MS 20000
+_ = RegionStore 5 M_PORT_LEN 0
+_ = RegionStore 5 M_IS_IPV6 0
+_ = RegionStore 5 M_AUTH_LEN 0
+_ = RegionStore 5 M_IDEM_LEN 0
+Return 0
+End 0
+
+# func 21: ksh::configure_url(url_len) -> 0 ok, -1 invalid, -2 non-loopback http rejected
+$fn_21 = Func ksh::configure_url
+local %ulen = 0
+local %is_tls = 1
+local %pos = 2
+local %i = 3
+local %hoff = 4
+local %hlen = 5
+local %is_v6 = 6
+local %pnum = 7
+local %poff = 8
+local %plen = 9
+local %xoff = 10
+local %xlen = 11
+
+$f21_1a = CmpLt %ulen 8
+$f21_1b = CmpGt %ulen 2048
+$f21_1 = MaskOr $f21_1a $f21_1b
+If $f21_1
+  Return -1
+End
+%is_tls = -1
+%pos = 0
+$f21_2 = Call 12(CFG_URL, 8, S_HTTPS.off, S_HTTPS.len)
+$f21_3 = CmpEq $f21_2 1
+If $f21_3
+  %is_tls = 1
+  %pos = 8
+Else
+  $f21_4 = Call 12(CFG_URL, 7, S_HTTP.off, S_HTTP.len)
+  $f21_5 = CmpEq $f21_4 1
+  If $f21_5
+    %is_tls = 0
+    %pos = 7
+  End
+End
+$f21_6 = CmpLt %is_tls 0
+If $f21_6
+  Return -1
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f21_c1 = CmpLt %i %ulen
+    $f21_c2 = MaskNot $f21_c1
+    BrIf $f21_c2 1
+    $f21_ci = Add CFG_URL %i
+    $f21_cb = RegionLoad u8x1 4 $f21_ci
+    $f21_ch = Cast i64x1 $f21_cb
+    $f21_g32 = CmpGt $f21_ch 32
+    $f21_le32 = MaskNot $f21_g32
+    $f21_del = CmpEq $f21_ch 127
+    $f21_ctl = MaskOr $f21_le32 $f21_del
+    $f21_q = CmpEq $f21_ch 63
+    $f21_h = CmpEq $f21_ch 35
+    $f21_qh = MaskOr $f21_q $f21_h
+    $f21_bad = MaskOr $f21_ctl $f21_qh
+    If $f21_bad
+      Return -1
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%is_v6 = 0
+%hoff = 0
+%hlen = 0
+$f21_v6 = CmpLt %pos %ulen
+If $f21_v6
+  $f21_v6i = Add CFG_URL %pos
+  $f21_v6b = RegionLoad u8x1 4 $f21_v6i
+  $f21_v6c = Cast i64x1 $f21_v6b
+  $f21_v6e = CmpEq $f21_v6c 91
+  If $f21_v6e
+    %is_v6 = 1
+    %pos = Add %pos 1
+    %hoff = %pos
+    Block
+      Loop proof=0
+        $f21_l1 = CmpLt %pos %ulen
+        $f21_l2 = MaskNot $f21_l1
+        BrIf $f21_l2 1
+        $f21_ri = Add CFG_URL %pos
+        $f21_ra = RegionLoad u8x1 4 $f21_ri
+        $f21_rb = Cast i64x1 $f21_ra
+        $f21_eq = CmpEq $f21_rb 93
+        BrIf $f21_eq 1
+        %pos = Add %pos 1
+        Br 0
+      End
+    End
+    $f21_nv1 = CmpLt %pos %ulen
+    $f21_nv = MaskNot $f21_nv1
+    If $f21_nv
+      Return -1
+    End
+    %hlen = Sub %pos %hoff
+    %pos = Add %pos 1
+  End
+End
+
+$f21_nv6 = CmpEq %is_v6 0
+If $f21_nv6
+  %hoff = %pos
+  Block
+    Loop proof=0
+      $f21_l3 = CmpLt %pos %ulen
+      $f21_l4 = MaskNot $f21_l3
+      BrIf $f21_l4 1
+      $f21_hi = Add CFG_URL %pos
+      $f21_ha = RegionLoad u8x1 4 $f21_hi
+      $f21_hb = Cast i64x1 $f21_ha
+      $f21_s1 = CmpEq $f21_hb 58
+      $f21_s2 = CmpEq $f21_hb 47
+      $f21_stop = MaskOr $f21_s1 $f21_s2
+      BrIf $f21_stop 1
+      %pos = Add %pos 1
+      Br 0
+    End
+  End
+  %hlen = Sub %pos %hoff
+End
+
+$f21_h0 = CmpGt %hlen 0
+$f21_h0n = MaskNot $f21_h0
+$f21_h5 = CmpGt %hlen 500
+$f21_hb2 = MaskOr $f21_h0n $f21_h5
+If $f21_hb2
+  Return -1
+End
+
+# Plaintext http:// strictly loopback only
+$f21_plain = CmpEq %is_tls 0
+If $f21_plain
+  $f21_habs = Add CFG_URL %hoff
+  $f21_m1a = Call 12($f21_habs, %hlen, S_LO4.off, S_LO4.len)
+  $f21_m1 = CmpEq $f21_m1a 1
+  $f21_m2a = Call 12($f21_habs, %hlen, S_LOHOST.off, S_LOHOST.len)
+  $f21_m2 = CmpEq $f21_m2a 1
+  $f21_m3a = Call 12($f21_habs, %hlen, S_LO6.off, S_LO6.len)
+  $f21_m3 = CmpEq $f21_m3a 1
+  $f21_m23 = MaskOr $f21_m2 $f21_m3
+  $f21_ok = MaskOr $f21_m1 $f21_m23
+  $f21_rej = MaskNot $f21_ok
+  If $f21_rej
+    Return -2
+  End
+End
+
+%poff = 0
+%plen = 0
+$f21_dt = CmpEq %is_tls 1
+If $f21_dt
+  %pnum = 443
+Else
+  %pnum = 80
+End
+$f21_ltp = CmpLt %pos %ulen
+If $f21_ltp
+  $f21_pi0 = Add CFG_URL %pos
+  $f21_pa0 = RegionLoad u8x1 4 $f21_pi0
+  $f21_pc0 = Cast i64x1 $f21_pa0
+  $f21_col = CmpEq $f21_pc0 58
+  If $f21_col
+    %pos = Add %pos 1
+    %poff = %pos
+    %pnum = 0
+    Block
+      Loop proof=0
+        $f21_p1 = CmpLt %pos %ulen
+        $f21_p2 = MaskNot $f21_p1
+        BrIf $f21_p2 1
+        $f21_pi = Add CFG_URL %pos
+        $f21_pa = RegionLoad u8x1 4 $f21_pi
+        $f21_pb = Cast i64x1 $f21_pa
+        $f21_ps = CmpEq $f21_pb 47
+        BrIf $f21_ps 1
+        $f21_pd = Sub $f21_pb 48
+        $f21_pl0 = CmpLt $f21_pd 0
+        $f21_pg9 = CmpGt $f21_pd 9
+        $f21_pbad = MaskOr $f21_pl0 $f21_pg9
+        If $f21_pbad
+          Return -1
+        End
+        $f21_pm = Mul %pnum 10
+        %pnum = Add $f21_pm $f21_pd
+        %pos = Add %pos 1
+        Br 0
+      End
+    End
+    %plen = Sub %pos %poff
+    $f21_pl1 = CmpGt %plen 0
+    $f21_pl1n = MaskNot $f21_pl1
+    $f21_pn1 = CmpGt %pnum 0
+    $f21_pn1n = MaskNot $f21_pn1
+    $f21_pn2 = CmpGt %pnum 65535
+    $f21_pnb = MaskOr $f21_pn1n $f21_pn2
+    $f21_pok = MaskOr $f21_pl1n $f21_pnb
+    If $f21_pok
+      Return -1
+    End
+  End
+End
+
+%xoff = %pos
+%xlen = Sub %ulen %pos
+Block
+  Loop proof=0
+    $f21_sl1 = CmpGt %xlen 0
+    $f21_sl2 = MaskNot $f21_sl1
+    BrIf $f21_sl2 1
+    $f21_sli1 = Add %xoff %xlen
+    $f21_sli2 = Sub $f21_sli1 1
+    $f21_sli3 = Add CFG_URL $f21_sli2
+    $f21_sla = RegionLoad u8x1 4 $f21_sli3
+    $f21_sl3 = Cast i64x1 $f21_sla
+    $f21_sl4a = CmpEq $f21_sl3 47
+    $f21_sl4 = MaskNot $f21_sl4a
+    BrIf $f21_sl4 1
+    %xlen = Sub %xlen 1
+    Br 0
+  End
+End
+$f21_xbad = CmpGt %xlen 500
+If $f21_xbad
+  Return -1
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f21_ch1 = CmpLt %i %hlen
+    $f21_ch2 = MaskNot $f21_ch1
+    BrIf $f21_ch2 1
+    $f21_hs1 = Add %hoff %i
+    $f21_hs2 = Add CFG_URL $f21_hs1
+    $f21_ch3 = RegionLoad u8x1 4 $f21_hs2
+    $f21_hd = Add CFG_HOST %i
+    _ = RegionStore u8x1 4 $f21_hd $f21_ch3
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f21_h0d = Add CFG_HOST %hlen
+$f21_z0 = Cast u8x1 0
+_ = RegionStore u8x1 4 $f21_h0d $f21_z0
+
+$f21_gp = CmpGt %plen 0
+If $f21_gp
+  %i = 0
+  Block
+    Loop proof=0
+      $f21_cp1 = CmpLt %i %plen
+      $f21_cp2 = MaskNot $f21_cp1
+      BrIf $f21_cp2 1
+      $f21_ps1 = Add %poff %i
+      $f21_ps2 = Add CFG_URL $f21_ps1
+      $f21_cp3 = RegionLoad u8x1 4 $f21_ps2
+      $f21_pd2 = Add CFG_PORT %i
+      _ = RegionStore u8x1 4 $f21_pd2 $f21_cp3
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f21_p0d = Add CFG_PORT %plen
+  $f21_z1 = Cast u8x1 0
+  _ = RegionStore u8x1 4 $f21_p0d $f21_z1
+  _ = RegionStore 5 M_PORT_LEN %plen
+Else
+  $f21_ptls = CmpEq %is_tls 1
+  If $f21_ptls
+    $f21_c52 = Cast u8x1 52
+    $f21_c51 = Cast u8x1 51
+    $f21_c0a = Cast u8x1 0
+    _ = RegionStore u8x1 4 1024 $f21_c52
+    _ = RegionStore u8x1 4 1025 $f21_c52
+    _ = RegionStore u8x1 4 1026 $f21_c51
+    _ = RegionStore u8x1 4 1027 $f21_c0a
+    _ = RegionStore 5 M_PORT_LEN 3
+  Else
+    $f21_c56 = Cast u8x1 56
+    $f21_c48 = Cast u8x1 48
+    $f21_c0b = Cast u8x1 0
+    _ = RegionStore u8x1 4 1024 $f21_c56
+    _ = RegionStore u8x1 4 1025 $f21_c48
+    _ = RegionStore u8x1 4 1026 $f21_c0b
+    _ = RegionStore 5 M_PORT_LEN 2
+  End
+End
+
+$f21_gx = CmpGt %xlen 0
+If $f21_gx
+  %i = 0
+  Block
+    Loop proof=0
+      $f21_cx1 = CmpLt %i %xlen
+      $f21_cx2 = MaskNot $f21_cx1
+      BrIf $f21_cx2 1
+      $f21_xs1 = Add %xoff %i
+      $f21_xs2 = Add CFG_URL $f21_xs1
+      $f21_cx3 = RegionLoad u8x1 4 $f21_xs2
+      $f21_xd = Add CFG_PREFIX %i
+      _ = RegionStore u8x1 4 $f21_xd $f21_cx3
+      %i = Add %i 1
+      Br 0
+    End
+  End
+End
+
+_ = RegionStore 5 M_IS_TLS %is_tls
+_ = RegionStore 5 M_HOST_LEN %hlen
+_ = RegionStore 5 M_PORT_NUM %pnum
+_ = RegionStore 5 M_PREFIX_LEN %xlen
+_ = RegionStore 5 M_IS_IPV6 %is_v6
+Return 0
+End 0
+
+# func 22: ksh::request(method, path_len, auth_mode, body_len) -> http_status or <0
+$fn_22 = Func ksh::request
+local %method = 0
+local %path_len = 1
+local %auth_mode = 2
+local %body_len = 3
+local %pos = 4
+local %i = 5
+local %fd = 6
+local %rlen = 7
+local %err = 8
+local %ctx = 9
+local %sess = 10
+local %hs_ok = 11
+local %hs_r = 12
+local %n = 13
+local %sent = 14
+local %want = 15
+local %hlen = 16
+local %is_tls = 17
+local %pnum = 18
+local %is_v6 = 19
+local %pref_len = 20
+local %alen = 21
+local %ilen = 22
+local %port_len = 23
+
+_ = RegionStore 5 M_STATUS -1
+_ = RegionStore 5 M_BODY_LEN 0
+
+# Defense-in-depth (B1): validate CFG_PATH, CFG_PREFIX, CFG_IDEM, CFG_AUTH before writing or opening a socket.
+$f22_pl1 = CmpLt %path_len 1
+$f22_pl2 = CmpGt %path_len 4096
+$f22_plb = MaskOr $f22_pl1 $f22_pl2
+If $f22_plb
+  _ = RegionStore 5 M_IDEM_LEN 0
+  _ = RegionStore 5 M_STATUS -108
+  Return -108
+End
+$f22_pb1 = Call 28(CFG_PATH, %path_len, 0)
+$f22_pb2 = Call 29(CFG_PATH, %path_len)
+$f22_pb1m = CmpEq $f22_pb1 1
+$f22_pb2m = CmpEq $f22_pb2 1
+$f22_pbad = MaskOr $f22_pb1m $f22_pb2m
+If $f22_pbad
+  _ = RegionStore 5 M_IDEM_LEN 0
+  _ = RegionStore 5 M_STATUS -108
+  Return -108
+End
+
+%pref_len = RegionLoad 5 M_PREFIX_LEN
+$f22_hpf = CmpGt %pref_len 0
+If $f22_hpf
+  $f22_pf1 = Call 28(CFG_PREFIX, %pref_len, 0)
+  $f22_pf2 = Call 29(CFG_PREFIX, %pref_len)
+  $f22_pf1m = CmpEq $f22_pf1 1
+  $f22_pf2m = CmpEq $f22_pf2 1
+  $f22_pfbad = MaskOr $f22_pf1m $f22_pf2m
+  If $f22_pfbad
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+End
+
+%ilen = RegionLoad 5 M_IDEM_LEN
+$f22_ilg0 = CmpGt %ilen 0
+If $f22_ilg0
+  $f22_ilov = CmpGt %ilen 512
+  If $f22_ilov
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+  $f22_ib1 = Call 28(CFG_IDEM, %ilen, 0)
+  $f22_ibad = CmpEq $f22_ib1 1
+  If $f22_ibad
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+End
+
+%alen = RegionLoad 5 M_AUTH_LEN
+$f22_am1 = CmpEq %auth_mode 1
+$f22_am2 = CmpEq %auth_mode 2
+$f22_am = MaskOr $f22_am1 $f22_am2
+$f22_alg0 = CmpGt %alen 0
+$f22_achk = MaskAnd $f22_am $f22_alg0
+If $f22_achk
+  $f22_alov = CmpGt %alen 2048
+  If $f22_alov
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+  $f22_ab1 = Call 28(CFG_AUTH, %alen, 1)
+  $f22_abad = CmpEq $f22_ab1 1
+  If $f22_abad
+    _ = RegionStore 5 M_IDEM_LEN 0
+    _ = RegionStore 5 M_STATUS -108
+    Return -108
+  End
+End
+
+%pos = 0
+$f22_m0 = CmpEq %method 0
+If $f22_m0
+  %pos = Call 13(%pos, S_GET.off, S_GET.len)
+Else
+  $f22_m1 = CmpEq %method 1
+  If $f22_m1
+    %pos = Call 13(%pos, S_POST.off, S_POST.len)
+  Else
+    %pos = Call 13(%pos, S_PUT.off, S_PUT.len)
+  End
+End
+
+%pref_len = RegionLoad 5 M_PREFIX_LEN
+$f22_hp = CmpGt %pref_len 0
+If $f22_hp
+  %pos = Call 24(%pos, CFG_PREFIX, %pref_len)
+End
+%pos = Call 24(%pos, CFG_PATH, %path_len)
+%pos = Call 13(%pos, S_HTTP11_HOST.off, S_HTTP11_HOST.len)
+
+%is_v6 = RegionLoad 5 M_IS_IPV6
+$f22_v6a = CmpEq %is_v6 1
+If $f22_v6a
+  $f22_lb = Cast u8x1 91
+  _ = RegionStore u8x1 7 %pos $f22_lb
+  %pos = Add %pos 1
+End
+%hlen = RegionLoad 5 M_HOST_LEN
+%pos = Call 24(%pos, CFG_HOST, %hlen)
+$f22_v6b = CmpEq %is_v6 1
+If $f22_v6b
+  $f22_rb = Cast u8x1 93
+  _ = RegionStore u8x1 7 %pos $f22_rb
+  %pos = Add %pos 1
+End
+
+%is_tls = RegionLoad 5 M_IS_TLS
+%pnum = RegionLoad 5 M_PORT_NUM
+$f22_dp1a = CmpEq %is_tls 1
+$f22_dp1b = CmpEq %pnum 443
+$f22_dp1 = MaskAnd $f22_dp1a $f22_dp1b
+$f22_dp2a = CmpEq %is_tls 0
+$f22_dp2b = CmpEq %pnum 80
+$f22_dp2 = MaskAnd $f22_dp2a $f22_dp2b
+$f22_defp = MaskOr $f22_dp1 $f22_dp2
+$f22_nondef = MaskNot $f22_defp
+If $f22_nondef
+  $f22_col = Cast u8x1 58
+  _ = RegionStore u8x1 7 %pos $f22_col
+  %pos = Add %pos 1
+  %port_len = RegionLoad 5 M_PORT_LEN
+  %pos = Call 24(%pos, CFG_PORT, %port_len)
+End
+
+%alen = RegionLoad 5 M_AUTH_LEN
+$f22_a1a = CmpEq %auth_mode 1
+$f22_a1b = CmpGt %alen 0
+$f22_a1 = MaskAnd $f22_a1a $f22_a1b
+If $f22_a1
+  %pos = Call 13(%pos, S_AUTH_BEARER.off, S_AUTH_BEARER.len)
+  %pos = Call 24(%pos, CFG_AUTH, %alen)
+End
+$f22_a2 = CmpEq %auth_mode 2
+If $f22_a2
+  $f22_a2k = CmpGt %alen 0
+  If $f22_a2k
+    %pos = Call 13(%pos, S_AUTH_APIKEY.off, S_AUTH_APIKEY.len)
+    %pos = Call 24(%pos, CFG_AUTH, %alen)
+  End
+  %pos = Call 13(%pos, S_UA_KELVOT.off, S_UA_KELVOT.len)
+End
+
+%ilen = RegionLoad 5 M_IDEM_LEN
+$f22_id1 = CmpEq %method 1
+$f22_id2 = CmpGt %ilen 0
+$f22_idok = MaskAnd $f22_id1 $f22_id2
+If $f22_idok
+  %pos = Call 13(%pos, S_IDEM_HDR.off, S_IDEM_HDR.len)
+  %pos = Call 24(%pos, CFG_IDEM, %ilen)
+End
+_ = RegionStore 5 M_IDEM_LEN 0
+
+%pos = Call 13(%pos, S_COMMON_HDR.off, S_COMMON_HDR.len)
+
+$f22_hb1 = CmpEq %method 1
+$f22_hb2 = CmpEq %method 2
+$f22_hb = MaskOr $f22_hb1 $f22_hb2
+If $f22_hb
+  %pos = Call 13(%pos, S_CT_CL.off, S_CT_CL.len)
+  %pos = Call 14(%pos, %body_len)
+End
+%pos = Call 13(%pos, S_CRLF.off, S_CRLF.len)
+%pos = Call 13(%pos, S_CRLF.off, S_CRLF.len)
+
+$f22_bg0 = CmpGt %body_len 0
+$f22_cpb = MaskAnd $f22_hb $f22_bg0
+If $f22_cpb
+  $f22_tot = Add %pos %body_len
+  $f22_ov = CmpGt $f22_tot KSH_TX_MAX
+  If $f22_ov
+    _ = Call 27(%pos)
+    _ = RegionStore 5 M_STATUS -107
+    Return -107
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f22_b1 = CmpLt %i %body_len
+      $f22_b2 = MaskNot $f22_b1
+      BrIf $f22_b2 1
+      $f22_bb = RegionLoad u8x1 6 %i
+      $f22_bd = Add %pos %i
+      _ = RegionStore u8x1 7 $f22_bd $f22_bb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  %pos = Add %pos %body_len
+End
+
+# N4: TLS plaintext buffer (tls.plain) is 64 KiB (65536 bytes) — reject oversized TLS requests before connect/copy.
+$f22_tlim1 = CmpEq %is_tls 1
+$f22_tlim2 = CmpGt %pos 65536
+$f22_tlim = MaskAnd $f22_tlim1 $f22_tlim2
+If $f22_tlim
+  _ = Call 27(%pos)
+  _ = RegionStore 5 M_STATUS -107
+  Return -107
+End
+
+%fd = Call 18()
+$f22_cf = CmpLt %fd 0
+If $f22_cf
+  _ = Call 27(%pos)
+  _ = RegionStore 5 M_STATUS %fd
+  Return %fd
+End
+
+%rlen = 0
+%err = 0
+$f22_tls = CmpEq %is_tls 1
+If $f22_tls
+  %ctx = RegionLoad 5 M_SSL_CTX
+  $f22_nctx = CmpLt %ctx 0
+  If $f22_nctx
+    %ctx = Call tls::ctx_client_new(1)
+    _ = RegionStore 5 M_SSL_CTX %ctx
+  End
+  $f22_bctx = CmpLt %ctx 0
+  If $f22_bctx
+    _ = Call 27(%pos)
+    _ = FfiCall 7 %fd
+    _ = RegionStore 5 M_STATUS -102
+    Return -102
+  End
+
+  %i = 0
+  Block
+    Loop proof=0
+      $f22_sni1 = CmpLt %i %hlen
+      $f22_sni2 = MaskNot $f22_sni1
+      BrIf $f22_sni2 1
+      $f22_snis = Add CFG_HOST %i
+      $f22_snib = RegionLoad u8x1 4 $f22_snis
+      _ = RegionStore u8x1 3 %i $f22_snib
+      %i = Add %i 1
+      Br 0
+    End
+  End
+
+  %sess = Call tls::session_new(%ctx, 0, 0, %hlen)
+  $f22_bsess = CmpLt %sess 0
+  If $f22_bsess
+    _ = Call 27(%pos)
+    _ = FfiCall 7 %fd
+    _ = RegionStore 5 M_STATUS -102
+    Return -102
+  End
+
+  %hs_ok = 0
+  Block
+    Loop proof=0
+      %hs_r = Call tls::handshake_step(%sess)
+      $f22_fl = Call 17(%sess, %fd)
+      $f22_fl0 = CmpEq $f22_fl 0
+      $f22_flb = MaskNot $f22_fl0
+      If $f22_flb
+        %err = -102
+        Br 2
+      End
+      $f22_h1 = CmpEq %hs_r 1
+      If $f22_h1
+        %hs_ok = 1
+        Br 2
+      End
+      $f22_h2 = CmpLt %hs_r 0
+      If $f22_h2
+        %err = -102
+        Br 2
+      End
+      $f22_cbuf = FfiBuf 1 ptr_mut 0 16384
+      %n = FfiCall 6 %fd $f22_cbuf 16384
+      $f22_rg = CmpGt %n 0
+      $f22_rn = MaskNot $f22_rg
+      If $f22_rn
+        %err = -110
+        Br 2
+      End
+      _ = Call tls::feed_ciphertext(%sess, 0, %n)
+      Br 0
+    End
+  End
+
+  $f22_hok = CmpEq %hs_ok 1
+  If $f22_hok
+    $f22_tov = CmpGt %pos 65536
+    If $f22_tov
+      %err = -107
+    Else
+      %i = 0
+      Block
+        Loop proof=0
+          $f22_cp1 = CmpLt %i %pos
+          $f22_cp2 = MaskNot $f22_cp1
+          BrIf $f22_cp2 1
+          $f22_tb = RegionLoad u8x1 7 %i
+          _ = RegionStore u8x1 2 %i $f22_tb
+          %i = Add %i 1
+          Br 0
+        End
+      End
+      %sent = 0
+      Block
+        Loop proof=0
+          $f22_w1 = CmpLt %sent %pos
+          $f22_w2 = MaskNot $f22_w1
+          BrIf $f22_w2 1
+          $f22_wrem = Sub %pos %sent
+          %n = Call tls::write_plain(%sess, %sent, $f22_wrem)
+          $f22_fl2 = Call 17(%sess, %fd)
+          $f22_fl20 = CmpEq $f22_fl2 0
+          $f22_fl2b = MaskNot $f22_fl20
+          If $f22_fl2b
+            %err = -103
+            Br 2
+          End
+          $f22_wn = CmpLt %n 0
+          If $f22_wn
+            %err = -103
+            Br 2
+          End
+          %sent = Add %sent %n
+          Br 0
+        End
+      End
+      %i = 0
+      Block
+        Loop proof=0
+          $f22_zp1 = CmpLt %i %pos
+          $f22_zp2 = MaskNot $f22_zp1
+          BrIf $f22_zp2 1
+          $f22_zpl = Cast u8x1 0
+          _ = RegionStore u8x1 2 %i $f22_zpl
+          %i = Add %i 1
+          Br 0
+        End
+      End
+    End
+  End
+
+  _ = Call 27(%pos)
+
+  $f22_rd1 = CmpEq %hs_ok 1
+  $f22_rd2 = CmpEq %err 0
+  $f22_rdok = MaskAnd $f22_rd1 $f22_rd2
+  If $f22_rdok
+    Block
+      Loop proof=0
+        $f22_rem = Sub KSH_RX_MAX %rlen
+        $f22_has = CmpGt $f22_rem 0
+        $f22_nhas = MaskNot $f22_has
+        BrIf $f22_nhas 1
+        %want = $f22_rem
+        $f22_cap = CmpGt %want 32768
+        If $f22_cap
+          %want = 32768
+        End
+        %n = Call tls::read_plain(%sess, 0, %want)
+        $f22_got = CmpGt %n 0
+        If $f22_got
+          %i = 0
+          Block
+            Loop proof=0
+              $f22_cr1 = CmpLt %i %n
+              $f22_cr2 = MaskNot $f22_cr1
+              BrIf $f22_cr2 1
+              $f22_crb = RegionLoad u8x1 2 %i
+              $f22_crd = Add %rlen %i
+              _ = RegionStore u8x1 8 $f22_crd $f22_crb
+              %i = Add %i 1
+              Br 0
+            End
+          End
+          %rlen = Add %rlen %n
+          Br 1
+        End
+        $f22_eof = CmpEq %n -1
+        BrIf $f22_eof 1
+        $f22_rerr = CmpLt %n -1
+        If $f22_rerr
+          $f22_zlen = CmpEq %rlen 0
+          If $f22_zlen
+            %err = -104
+          End
+          Br 2
+        End
+        $f22_cbuf2 = FfiBuf 1 ptr_mut 0 16384
+        %n = FfiCall 6 %fd $f22_cbuf2 16384
+        $f22_teof = CmpEq %n 0
+        If $f22_teof
+          Br 2
+        End
+        $f22_terr = CmpLt %n 0
+        If $f22_terr
+          $f22_zlen2 = CmpEq %rlen 0
+          If $f22_zlen2
+            %err = -110
+          End
+          Br 2
+        End
+        _ = Call tls::feed_ciphertext(%sess, 0, %n)
+        Br 0
+      End
+    End
+  End
+
+  _ = Call tls::shutdown(%sess)
+  _ = Call tls::session_free(%sess)
+  _ = FfiCall 7 %fd
+Else
+  $f22_wrc = Call 15(%fd, 0, %pos)
+  _ = Call 27(%pos)
+  $f22_w0 = CmpEq $f22_wrc 0
+  $f22_wfail = MaskNot $f22_w0
+  If $f22_wfail
+    %err = -103
+  Else
+    Block
+      Loop proof=0
+        $f22_rem2 = Sub KSH_RX_MAX %rlen
+        $f22_g2 = CmpGt $f22_rem2 0
+        $f22_nh2 = MaskNot $f22_g2
+        BrIf $f22_nh2 1
+        $f22_rbuf = FfiBuf 8 ptr_mut %rlen $f22_rem2
+        %n = FfiCall 6 %fd $f22_rbuf $f22_rem2
+        $f22_peof = CmpEq %n 0
+        If $f22_peof
+          Br 2
+        End
+        $f22_perr = CmpLt %n 0
+        If $f22_perr
+          $f22_z3 = CmpEq %rlen 0
+          If $f22_z3
+            %err = -110
+          End
+          Br 2
+        End
+        %rlen = Add %rlen %n
+        Br 0
+      End
+    End
+  End
+  _ = FfiCall 7 %fd
+End
+
+$f22_e0 = CmpEq %err 0
+$f22_haserr = MaskNot $f22_e0
+If $f22_haserr
+  _ = RegionStore 5 M_STATUS %err
+  Return %err
+End
+$f22_st = Call 19(%rlen)
+Return $f22_st
+End 0
+
+# func 23: ksh::cleanup() -> 0
+$fn_23 = Func ksh::cleanup
+local %ctx = 0
+local %i = 1
+%ctx = RegionLoad 5 M_SSL_CTX
+$f23_1a = CmpLt %ctx 0
+$f23_1 = MaskNot $f23_1a
+If $f23_1
+  _ = Call tls::ctx_free(%ctx)
+  _ = RegionStore 5 M_SSL_CTX -1
+End
+%i = 0
+Block
+  Loop proof=0
+    $f23_2 = CmpLt %i 2048
+    $f23_3 = MaskNot $f23_2
+    BrIf $f23_3 1
+    $f23_a = Add CFG_AUTH %i
+    $f23_z = Cast u8x1 0
+    _ = RegionStore u8x1 4 $f23_a $f23_z
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 5 M_AUTH_LEN 0
+_ = RegionStore 5 M_IDEM_LEN 0
+Return 0
+End 0
+
+# func 24: tx_put_cfg(pos, cfg_off, len) -> new_pos
+$fn_24 = Func 24
+local %pos = 0
+local %coff = 1
+local %len = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f24_1 = CmpLt %i %len
+    $f24_2 = MaskNot $f24_1
+    BrIf $f24_2 1
+    $f24_3 = Add %pos %i
+    $f24_4 = CmpLt $f24_3 KSH_TX_MAX
+    $f24_5 = MaskNot $f24_4
+    BrIf $f24_5 1
+    $f24_s = Add %coff %i
+    $f24_6 = RegionLoad u8x1 4 $f24_s
+    _ = RegionStore u8x1 7 $f24_3 $f24_6
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f24_7 = Add %pos %i
+Return $f24_7
+End 0
+
+# func 25: rx_rd_u32(off) -> u32 (zero-extended i64)
+$fn_25 = Func 25
+local %off = 0
+local %acc = 1
+local %i = 2
+%acc = 0
+%i = 0
+Block
+  Loop proof=0
+    $f25_1 = CmpLt %i 4
+    $f25_2 = MaskNot $f25_1
+    BrIf $f25_2 1
+    $f25_3 = Add %off %i
+    $f25_4 = RegionLoad u8x1 8 $f25_3
+    $f25_5 = Cast i64x1 $f25_4
+    $f25_6 = Mul %i 8
+    $f25_7 = Shl $f25_5 $f25_6
+    %acc = BitOr %acc $f25_7
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %acc
+End 0
+
+# func 26: rx_rd_u64(off) -> u64 (i64)
+$fn_26 = Func 26
+local %off = 0
+local %acc = 1
+local %i = 2
+%acc = 0
+%i = 0
+Block
+  Loop proof=0
+    $f26_1 = CmpLt %i 8
+    $f26_2 = MaskNot $f26_1
+    BrIf $f26_2 1
+    $f26_3 = Add %off %i
+    $f26_4 = RegionLoad u8x1 8 $f26_3
+    $f26_5 = Cast i64x1 $f26_4
+    $f26_6 = Mul %i 8
+    $f26_7 = Shl $f26_5 $f26_6
+    %acc = BitOr %acc $f26_7
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %acc
+End 0
+
+# func 27: zero_tx(len) -> 0
+$fn_27 = Func 27
+local %len = 0
+local %i = 1
+%i = 0
+Block
+  Loop proof=0
+    $f27_1 = CmpLt %i %len
+    $f27_2 = MaskNot $f27_1
+    BrIf $f27_2 1
+    $f27_z = Cast u8x1 0
+    _ = RegionStore u8x1 7 %i $f27_z
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 28: cfg_has_bad_hdr_bytes(cfg_off, len, allow_space) -> 1 if bad byte found, 0 if clean
+# allow_space == 0: rejects <= 0x20 (32) or == 0x7F (127)
+# allow_space == 1: rejects <  0x20 (32) or == 0x7F (127)
+$fn_28 = Func 28
+local %coff = 0
+local %len = 1
+local %allow_sp = 2
+local %i = 3
+local %ch = 4
+%i = 0
+Block
+  Loop proof=0
+    $f28_1 = CmpLt %i %len
+    $f28_2 = MaskNot $f28_1
+    BrIf $f28_2 1
+    $f28_s = Add %coff %i
+    $f28_b = RegionLoad u8x1 4 $f28_s
+    %ch = Cast i64x1 $f28_b
+    $f28_del = CmpEq %ch 127
+    If $f28_del
+      Return 1
+    End
+    $f28_as = CmpEq %allow_sp 1
+    If $f28_as
+      $f28_lt32 = CmpLt %ch 32
+      If $f28_lt32
+        Return 1
+      End
+    Else
+      $f28_gt32 = CmpGt %ch 32
+      $f28_le32 = MaskNot $f28_gt32
+      If $f28_le32
+        Return 1
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 29: cfg_has_dotdot(cfg_off, len) -> 1 if ksh.cfg[cfg_off..+len) contains "..", 0 if clean
+$fn_29 = Func 29
+local %coff = 0
+local %len = 1
+local %i = 2
+local %prev_dot = 3
+local %ch = 4
+%prev_dot = 0
+%i = 0
+Block
+  Loop proof=0
+    $f29_1 = CmpLt %i %len
+    $f29_2 = MaskNot $f29_1
+    BrIf $f29_2 1
+    $f29_s = Add %coff %i
+    $f29_b = RegionLoad u8x1 4 $f29_s
+    %ch = Cast i64x1 $f29_b
+    $f29_dot = CmpEq %ch 46
+    If $f29_dot
+      $f29_p = CmpEq %prev_dot 1
+      If $f29_p
+        Return 1
+      End
+      %prev_dot = 1
+    Else
+      %prev_dot = 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 0
+End 0
