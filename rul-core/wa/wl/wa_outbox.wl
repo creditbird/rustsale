@@ -114,6 +114,9 @@ data U_LIDM str "lid";
 data U_CONTACT str "contact";
 data U_OUT str "out";
 data U_CODE str "code";
+data U_PNJID str "pn_jid";
+data U_PHONENUM str "phone_number";
+data U_VAL str "val";
 data O_MJ_DP hex "7b226469726563745f70617468223a";
 data O_MJ_MK hex "2c226d656469615f6b6579223a22";
 data O_MJ_SH hex "222c2266696c655f736861323536223a22";
@@ -1291,6 +1294,10 @@ func ob_wipe(pl, sl) {
 func md_job_reset() {
   st64le(MD_OK, 0); st64le(MD_BF, 0); st64le(MD_GOK, 0); st64le(MD_FALL, 0); st64le(MD_ANYPK, 0); st64le(MD_OWNUC, 0);
   st64le(MD_NO_WA, 0); st64le(MD_US_ZERO, 0); st64le(MD_PK_404, 0);
+  st64le(MD_RLIDL, 0); st64le(MD_PK_SOLO, 0); st64le(MD_LID_TRY, 0);
+  st64le(MD_US_ERR, 0); st64le(MD_PK_IQE, 0);
+  st64le(MD_PK_REQ, 0); st64le(MD_PK_RX, 0); st64le(MD_PK_OK, 0); st64le(MD_PK_FAIL, 0);
+  st64le(MD_PK_MISS, 0); st64le(MD_PK_UERR, 0); st64le(MD_PK_WHY, 0); st64le(MD_PK_HASO, 0);
   return 0;
 }
 
@@ -1421,10 +1428,127 @@ func md_dev_add(uo, un, id) {
   return 1;
 }
 
+// RS #559: extract numeric <error code="..."/> child from a node, or 0 if absent/unreadable
+func md_iq_err_code(n) {
+  let er = tp_child(n, O_ERROR.off, O_ERROR.len);
+  if (er < 0) { return 0; }
+  let ec = tp_attr(er, U_CODE.off, U_CODE.len);
+  if (ec < 0) { return 0; }
+  let v = js_int(sp_off(ec), sp_len(ec));
+  if (v < 0) { return 0; }
+  return v;
+}
+
+// RS #559: canonicalize a JID into mem[dst..dst+len) (strips :0 and .agent, maps @c.us -> @s.whatsapp.net). Returns len or 0.
+func md_jid_canon(so, sn, dst) {
+  if (sn <= 0 || sn > 63) { return 0; }
+  let at = 0;
+  let found = 0;
+  while (at < sn) {
+    if (mem[so + at] == 64) { found = 1; break; }
+    at += 1;
+  }
+  if (found == 0 || at == 0) { return 0; }
+  let sl = sn - at;
+  if (sl > 24) { return 0; }
+  let ul = 0;
+  let col = 0 - 1;
+  let i = 0;
+  while (i < at) {
+    let ch = mem[so + i];
+    if (ch == 58) { col = i; break; }
+    if (ch == 46 && ul == 0) { ul = i; }
+    i += 1;
+  }
+  if (ul == 0) { ul = (col >= 0) ? col : at; }
+  if (ul == 0 || ul > 24) { return 0; }
+  let did = 0;
+  if (col >= 0 && col + 1 < at) {
+    let d = js_int(so + col + 1, at - col - 1);
+    if (d > 0) { did = d; }
+  }
+  let p = ap_mem(dst, so, ul);
+  if (did > 0) { mem[p] = 58; p = ap_i(p + 1, did); }
+  if (eq_mem_cd(so + at, sl, X_CUS.off, X_CUS.len) != 0) {
+    p = ap_cd(p, X_SWAJ.off, X_SWAJ.len);
+  } else {
+    p = ap_mem(p, so + at, sl);
+  }
+  return p - dst;
+}
+
+// RS #559: numeric device id from a JID string (0 if omitted or ":0")
+func md_jid_dev(so, sn) {
+  let i = 0;
+  let col = 0 - 1;
+  let at = sn;
+  while (i < sn) {
+    let ch = mem[so + i];
+    if (ch == 64) { at = i; break; }
+    if (ch == 58 && col < 0) { col = i; }
+    i += 1;
+  }
+  if (col < 0 || col + 1 >= at) { return 0; }
+  let d = js_int(so + col + 1, at - col - 1);
+  if (d < 0) { return 0; }
+  return d;
+}
+
+func md_rdev_count() {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let r = 0;
+  while (i < n) {
+    if ((ld64le(MD_DEV + i * 64 + 8) & 1) == 0) { r += 1; }
+    i += 1;
+  }
+  return r;
+}
+
+func md_rdev_usable() {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let r = 0;
+  while (i < n) {
+    let f = ld64le(MD_DEV + i * 64 + 8);
+    if ((f & 1) == 0 && (f & 8) == 0 && (f & 6) != 0) { r += 1; }
+    i += 1;
+  }
+  return r;
+}
+
+// RS #559: fallback to the recipient's @lid JID learned from usync when PN prekey fetch yields 0 usable bundles
+func md_switch_to_lid(th) {
+  let n = ld64le(MD_N);
+  let i = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 1) == 0) { st64le(e + 8, f | 8); }
+    i += 1;
+  }
+  md_dev_add(MD_RLID, ld64le(MD_RLIDL), 0);
+  st64le(MD_LID_TRY, 1);
+  st64le(MD_PK_SOLO, 1);
+  st64le(MD_BF, 0);
+  st64le(MD_CEXP, 0);
+  return 0;
+}
+
 // <iq><usync><list><user jid><devices><device-list><device id/>...  -> MD_DEV. 0 / -1 malformed / -2 too many devices
 func md_parse_usync(n) {
   let us = tp_child(n, U_USYNC.off, U_USYNC.len);
   if (us < 0) { return 0 - 1; }
+  st64le(MD_RLIDL, 0);
+  st64le(MD_US_ERR, 0);
+  let resn = tp_child(us, T_RESULT.off, T_RESULT.len);
+  if (resn >= 0) {
+    let rdv = tp_child(resn, U_DEVICES.off, U_DEVICES.len);
+    if (rdv >= 0) {
+      let rde = md_iq_err_code(rdv);
+      if (rde > 0) { st64le(MD_US_ERR, rde); }
+    }
+  }
   let lst = tp_child(us, T_LIST.off, T_LIST.len);
   if (lst < 0) { return 0 - 1; }
   st64le(MD_N, 0);
@@ -1434,26 +1558,42 @@ func md_parse_usync(n) {
   while (i < c) {
     if (tp_is_tag(q, O_USER.off, O_USER.len)) {
       let jv = tp_attr(q, O_JID.off, O_JID.len);
+      let pv = tp_attr(q, U_PNJID.off, U_PNJID.len);
+      if (pv < 0) { pv = tp_attr(q, U_PHONENUM.off, U_PHONENUM.len); }
       let is_own_u = 0;
       if (jv >= 0 && is_own_jid(sp_off(jv), sp_len(jv)) != 0) { is_own_u = 1; }
+      if (is_own_u == 0 && pv >= 0 && is_own_jid(sp_off(pv), sp_len(pv)) != 0) { is_own_u = 1; }
       if (is_own_u == 0) {
         let ct = tp_child(q, U_CONTACT.off, U_CONTACT.len);
         if (ct >= 0) {
           let cty = tp_attr(ct, T_TYPE.off, T_TYPE.len);
           if (cty >= 0 && eq_mem_cd(sp_off(cty), sp_len(cty), U_OUT.off, U_OUT.len) != 0) { st64le(MD_NO_WA, 1); }
         }
-        let ue = tp_child(q, O_ERROR.off, O_ERROR.len);
-        if (ue >= 0) {
-          let uc = tp_attr(ue, U_CODE.off, U_CODE.len);
-          if (uc >= 0 && js_int(sp_off(uc), sp_len(uc)) == 404) { st64le(MD_NO_WA, 1); }
+        let ue = md_iq_err_code(q);
+        if (ue > 0) {
+          st64le(MD_US_ERR, ue);
+          if (ue == 404) { st64le(MD_NO_WA, 1); }
+        }
+        // RS #559: capture recipient @lid mapping from <lid val="...@lid"/> or @lid jid
+        let ln = tp_child(q, U_LIDM.off, U_LIDM.len);
+        if (ln >= 0) {
+          let lv = tp_attr(ln, U_VAL.off, U_VAL.len);
+          if (lv >= 0 && jid_is(sp_off(lv), sp_len(lv), X_LIDS.off, X_LIDS.len) != 0) {
+            let ll = md_jid_canon(sp_off(lv), sp_len(lv), MD_RLID);
+            if (ll > 0) { st64le(MD_RLIDL, ll); }
+          }
+        }
+        if (ld64le(MD_RLIDL) == 0 && jv >= 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
+          let ll = md_jid_canon(sp_off(jv), sp_len(jv), MD_RLID);
+          if (ll > 0) { st64le(MD_RLIDL, ll); }
         }
       }
       let dv = tp_child(q, U_DEVICES.off, U_DEVICES.len);
       if (is_own_u == 0 && dv >= 0) {
-        let de = tp_child(dv, O_ERROR.off, O_ERROR.len);
-        if (de >= 0) {
-          let dc2 = tp_attr(de, U_CODE.off, U_CODE.len);
-          if (dc2 >= 0 && js_int(sp_off(dc2), sp_len(dc2)) == 404) { st64le(MD_NO_WA, 1); }
+        let de = md_iq_err_code(dv);
+        if (de > 0) {
+          st64le(MD_US_ERR, de);
+          if (de == 404) { st64le(MD_NO_WA, 1); }
         }
       }
       if (jv >= 0 && dv >= 0) {
@@ -1590,10 +1730,15 @@ func md_send_us(now, th, grp) {
   p = tp_a_cc(p, sp_mk(U_INDEX.off, U_INDEX.len), sp_mk(X_ZERO.off, X_ZERO.len));
   p = tp_a_cc(p, sp_mk(U_CONTEXT.off, U_CONTEXT.len), sp_mk(T_MESSAGE.off, T_MESSAGE.len));
   p = tp_body_cnt(p, 2);
+  let want_lid = 0;
+  if (grp == 0 && jid_is(sp_off(th), sp_len(th), X_SWAJ.off, X_SWAJ.len) != 0) { want_lid = 1; }
   p = tp_node(p, U_QUERY.off, U_QUERY.len, 3);
-  p = tp_body_cnt(p, 1);
+  p = tp_body_cnt(p, 1 + want_lid);
   p = tp_node(p, U_DEVICES.off, U_DEVICES.len, (1 << 8) | 0);
   p = tp_a_cc(p, sp_mk(U_VERSION.off, U_VERSION.len), sp_mk(O_V2.off, O_V2.len));
+  if (want_lid != 0) {
+    p = tp_node(p, U_LIDM.off, U_LIDM.len, 0);
+  }
   p = tp_node(p, T_LIST.off, T_LIST.len, 3);
   if (grp != 0) {
     let gn = ld64le(MD_GN);
@@ -1622,13 +1767,15 @@ func md_send_us(now, th, grp) {
   return 0;
 }
 
-// entries that have neither a session, a bundle nor a failure mark
+// entries that have neither a session, a bundle nor a failure mark (when MD_PK_SOLO != 0, own devices are excluded)
 func md_missing() {
   let n = ld64le(MD_N);
+  let solo = ld64le(MD_PK_SOLO);
   let i = 0;
   let m = 0;
   while (i < n) {
-    if ((ld64le(MD_DEV + i * 64 + 8) & 14) == 0) { m += 1; }
+    let f = ld64le(MD_DEV + i * 64 + 8);
+    if ((f & 14) == 0 && (solo == 0 || (f & 1) == 0)) { m += 1; }
     i += 1;
   }
   return m;
@@ -1637,6 +1784,17 @@ func md_missing() {
 // ONE batch prekey request for every device without a session. 0 waiting / -1 finished
 func md_send_pk(now) {
   ob_newid(O_PK_ID.off, O_PK_ID.len);
+  let solo = ld64le(MD_PK_SOLO);
+  let req = md_missing();
+  st64le(MD_PK_REQ, req);
+  st64le(MD_PK_RX, 0);
+  st64le(MD_PK_OK, 0);
+  st64le(MD_PK_FAIL, 0);
+  st64le(MD_PK_MISS, 0);
+  st64le(MD_PK_UERR, 0);
+  st64le(MD_PK_WHY, 0);
+  st64le(MD_PK_HASO, 0);
+  st64le(MD_PK_IQE, 0);
   let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
   p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
   p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_GET.off, T_GET.len));
@@ -1644,12 +1802,14 @@ func md_send_pk(now) {
   p = tp_a_cc(p, sp_mk(T_TO.off, T_TO.len), sp_mk(T_SWA.off, T_SWA.len));
   p = tp_body_cnt(p, 1);
   p = tp_node(p, T_KEY.off, T_KEY.len, 3);
-  p = tp_body_cnt(p, md_missing());
+  p = tp_body_cnt(p, req);
   let n = ld64le(MD_N);
   let i = 0;
   while (i < n) {
     let e = MD_DEV + i * 64;
-    if ((ld64le(e + 8) & 14) == 0) {
+    let f = ld64le(e + 8);
+    if ((f & 14) == 0 && (solo == 0 || (f & 1) == 0)) {
+      if ((f & 1) != 0) { st64le(MD_PK_HASO, 1); }
       p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
       p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), sp_mk(e + 16, ld64le(e)));
     }
@@ -1662,34 +1822,94 @@ func md_send_pk(now) {
   return 0;
 }
 
-// one <user jid><registration/><identity/><skey>..</skey><key>..</key></user> -> OB_BNDL. 0 / -1 / -2 (404 not found)
+func ob_hex_val(ch) {
+  if (ch >= 48 && ch <= 57) { return ch - 48; }
+  if (ch >= 97 && ch <= 102) { return ch - 87; }
+  if (ch >= 65 && ch <= 70) { return ch - 55; }
+  return 0 - 1;
+}
+
+// RS #559: read a 1..maxb big-endian binary uint (or even-length ASCII hex up to 2*maxb chars) from child <kd>
+func ob_leaf_u32(par, kd, kn, maxb) {
+  let c = tp_child(par, kd, kn);
+  if (c < 0) { return 0 - 1; }
+  let s = tp_content(c);
+  if (s < 0) { return 0 - 1; }
+  let o = sp_off(s);
+  let n = sp_len(s);
+  if (n >= 1 && n <= maxb) { return be_int(o, n); }
+  if (n > maxb && n <= maxb * 2 && (n & 1) == 0) {
+    let v = 0;
+    let i = 0;
+    while (i < n) {
+      let h = ob_hex_val(mem[o + i]);
+      if (h < 0) { return 0 - 1; }
+      v = (v << 4) | h;
+      i += 1;
+    }
+    return v;
+  }
+  return 0 - 1;
+}
+
+// RS #559: read a 32-byte Curve25519 key (accepts 32 B raw or 33 B with 0x05 DJB key-type prefix)
+func ob_leaf_key32(par, kd, kn) {
+  let c = tp_child(par, kd, kn);
+  if (c < 0) { return 0 - 1; }
+  let s = tp_content(c);
+  if (s < 0) { return 0 - 1; }
+  let o = sp_off(s);
+  let n = sp_len(s);
+  if (n == 32) { return s; }
+  if (n == 33 && mem[o] == 5) { return sp_mk(o + 1, 32); }
+  return 0 - 1;
+}
+
+// one <user jid><registration/>[<keys>]<identity/><skey>..</skey>[<key>..</key>][</keys>]</user> -> OB_BNDL. 0 / -1 / -2 (404 not found)
 func ob_parse_user(u) {
   zero(OB_BNDL, 256);
   let errn = tp_child(u, O_ERROR.off, O_ERROR.len);
   if (errn >= 0) {
-    let ec = tp_attr(errn, U_CODE.off, U_CODE.len);
-    if (ec >= 0 && js_int(sp_off(ec), sp_len(ec)) == 404) { return 0 - 2; }
+    let ec = md_iq_err_code(u);
+    if (ec > 0) { st64le(MD_PK_UERR, ec); }
+    st64le(MD_PK_WHY, 1);
+    if (ec == 404) { return 0 - 2; }
     return 0 - 1;
   }
-  let rg = ob_leaf(u, T_REGISTRATION.off, T_REGISTRATION.len, 4);
-  let idn = ob_leaf(u, T_IDENTITY.off, T_IDENTITY.len, 32);
-  let sk = tp_child(u, T_SKEY.off, T_SKEY.len);
-  if (rg < 0 || idn < 0 || sk < 0) { return 0 - 1; }
-  let sid = ob_leaf(sk, T_ID.off, T_ID.len, 3);
-  let sv = ob_leaf(sk, T_VALUE.off, T_VALUE.len, 32);
+  let kn = tp_child(u, X_KEYS.off, X_KEYS.len);
+  if (kn < 0) { kn = u; }
+  else {
+    let kerr = tp_child(kn, O_ERROR.off, O_ERROR.len);
+    if (kerr >= 0) {
+      let kec = md_iq_err_code(kn);
+      if (kec > 0) { st64le(MD_PK_UERR, kec); }
+      st64le(MD_PK_WHY, 1);
+      if (kec == 404) { return 0 - 2; }
+      return 0 - 1;
+    }
+  }
+  let reg = ob_leaf_u32(u, T_REGISTRATION.off, T_REGISTRATION.len, 4);
+  if (reg < 0 && kn != u) { reg = ob_leaf_u32(kn, T_REGISTRATION.off, T_REGISTRATION.len, 4); }
+  if (reg < 0) { st64le(MD_PK_WHY, 2); return 0 - 1; }
+  let idn = ob_leaf_key32(kn, T_IDENTITY.off, T_IDENTITY.len);
+  if (idn < 0) { st64le(MD_PK_WHY, 3); return 0 - 1; }
+  let sk = tp_child(kn, T_SKEY.off, T_SKEY.len);
+  if (sk < 0) { st64le(MD_PK_WHY, 4); return 0 - 1; }
+  let sid = ob_leaf_u32(sk, T_ID.off, T_ID.len, 3);
+  let sv = ob_leaf_key32(sk, T_VALUE.off, T_VALUE.len);
   let sg = ob_leaf(sk, T_SIGNATURE.off, T_SIGNATURE.len, 64);
-  if (sid < 0 || sv < 0 || sg < 0) { return 0 - 1; }
-  st32le(OB_BNDL, be_int(sp_off(rg), 4));
+  if (sid < 0 || sv < 0 || sg < 0) { st64le(MD_PK_WHY, 5); return 0 - 1; }
+  st32le(OB_BNDL, reg);
   cpy(OB_BNDL + 16, sp_off(idn), 32);
-  st32le(OB_BNDL + 4, be_int(sp_off(sid), 3));
+  st32le(OB_BNDL + 4, sid);
   cpy(OB_BNDL + 48, sp_off(sv), 32);
   cpy(OB_BNDL + 80, sp_off(sg), 64);
-  let ky = tp_child(u, T_KEY.off, T_KEY.len);
+  let ky = tp_child(kn, T_KEY.off, T_KEY.len);
   if (ky >= 0) {
-    let kid = ob_leaf(ky, T_ID.off, T_ID.len, 3);
-    let kv = ob_leaf(ky, T_VALUE.off, T_VALUE.len, 32);
+    let kid = ob_leaf_u32(ky, T_ID.off, T_ID.len, 3);
+    let kv = ob_leaf_key32(ky, T_VALUE.off, T_VALUE.len);
     if (kid >= 0 && kv >= 0) {
-      st32le(OB_BNDL + 8, be_int(sp_off(kid), 3));
+      st32le(OB_BNDL + 8, kid);
       cpy(OB_BNDL + 144, sp_off(kv), 32);
       st32le(OB_BNDL + 12, 1);
     }
@@ -1697,33 +1917,83 @@ func ob_parse_user(u) {
   return 0;
 }
 
+// RS #559: find MD_DEV index matching canonical form of JID mem[so..so+sn), or -1
+func md_find_dev(so, sn) {
+  let cl = md_jid_canon(so, sn, MD_JCAN);
+  if (cl <= 0) { return 0 - 1; }
+  let cnt = ld64le(MD_N);
+  let k = 0;
+  while (k < cnt) {
+    let e = MD_DEV + k * 64;
+    if (ld64le(e) == cl && ceq(e + 16, MD_JCAN, cl) != 0) { return k; }
+    k += 1;
+  }
+  return 0 - 1;
+}
+
 // <list><user jid>..bundle..</user>...</list> -> MD_BND slots (flag 4 = bundle, 8 = no usable bundle). 0 / -1 malformed
 func md_parse_bundles(n) {
   let lst = tp_child(n, T_LIST.off, T_LIST.len);
-  if (lst < 0) { return 0 - 1; }
+  if (lst < 0) { st64le(MD_PK_WHY, 6); return 0 - 1; }
   let c = tp_nchild(lst);
   let q = tp_child0(lst);
   let i = 0;
   let cnt = ld64le(MD_N);
   while (i < c) {
     if (tp_is_tag(q, O_USER.off, O_USER.len)) {
+      st64le(MD_PK_RX, ld64le(MD_PK_RX) + 1);
       let jv = tp_attr(q, O_JID.off, O_JID.len);
-      if (jv >= 0) {
-        let k = 0;
-        while (k < cnt) {
-          let e = MD_DEV + k * 64;
-          if (ld64le(e) == sp_len(jv) && ceq(e + 16, sp_off(jv), sp_len(jv)) != 0) {
-            let f = ld64le(e + 8);
-            let pr = ob_parse_user(q);
-            if (pr >= 0) { cpy(MD_BND + k * 256, OB_BNDL, 256); st64le(e + 8, f | 4); }
-            else {
-              if (pr == 0 - 2 && (f & 1) == 0) { st64le(MD_PK_404, 1); }
-              st64le(e + 8, f | 8);
+      let k = 0 - 1;
+      let via_lid = 0;
+      if (jv >= 0) { k = md_find_dev(sp_off(jv), sp_len(jv)); }
+      if (k < 0) {
+        let pv = tp_attr(q, U_PNJID.off, U_PNJID.len);
+        if (pv < 0) { pv = tp_attr(q, U_PHONENUM.off, U_PHONENUM.len); }
+        if (pv >= 0) { k = md_find_dev(sp_off(pv), sp_len(pv)); }
+      }
+      // RS #559: server may return <user jid="<lid>[:dev]@lid"> matching learned MD_RLID for a requested PN device
+      if (k < 0 && jv >= 0 && ld64le(MD_RLIDL) > 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
+        let rlu = jid_user_num(MD_RLID, ld64le(MD_RLIDL));
+        let jvu = jid_user_num(sp_off(jv), sp_len(jv));
+        if (rlu > 0 && rlu == jvu) {
+          let wdev = md_jid_dev(sp_off(jv), sp_len(jv));
+          let j = 0;
+          while (j < cnt) {
+            let ee = MD_DEV + j * 64;
+            let ef = ld64le(ee + 8);
+            if ((ef & 1) == 0 && (ef & 14) == 0 && md_jid_dev(ee + 16, ld64le(ee)) == wdev) {
+              k = j;
+              via_lid = 1;
+              break;
             }
-            break;
+            j += 1;
           }
-          k += 1;
         }
+      }
+      if (k >= 0) {
+        let e = MD_DEV + k * 64;
+        let f = ld64le(e + 8);
+        let pr = ob_parse_user(q);
+        if (pr >= 0) {
+          if (via_lid != 0) {
+            let cl = md_jid_canon(sp_off(jv), sp_len(jv), MD_JCAN);
+            if (cl > 0 && cl <= 47) {
+              st64le(e, cl);
+              cpy(e + 16, MD_JCAN, cl);
+              st64le(MD_LID_TRY, 1);
+            }
+          }
+          cpy(MD_BND + k * 256, OB_BNDL, 256);
+          st64le(e + 8, f | 4);
+          st64le(MD_PK_OK, ld64le(MD_PK_OK) + 1);
+        } else {
+          if (pr == 0 - 2 && (f & 1) == 0) { st64le(MD_PK_404, 1); }
+          st64le(e + 8, f | 8);
+          st64le(MD_PK_FAIL, ld64le(MD_PK_FAIL) + 1);
+        }
+      } else {
+        st64le(MD_PK_MISS, ld64le(MD_PK_MISS) + 1);
+        if (ld64le(MD_PK_WHY) == 0) { st64le(MD_PK_WHY, 7); }
       }
     }
     q = tp_skip(q);
@@ -2059,20 +2329,54 @@ func ob_send(now) {
   if (pbl > al) { zero(OB_PB + al, pbl - al); }
   let rnp = np - ld64le(MD_OWNUC);
   if (grp == 0 && rnp <= 0) {
+    dl_ob_pke(th, np);
     if (ld64le(MD_NO_WA) != 0 || ld64le(MD_PK_404) != 0) {
       return sd_abort(2, OE_NOWA.off, OE_NOWA.len);
     }
     return sd_abort(1, OE_PKE.off, OE_PKE.len);
   }
   st64le(MD_ANYPK, 0);
+  // RS #559: when encrypting to @lid device(s) for a PN chat, align outer <message to> with the recipient's @lid JID
+  let mto = th;
+  if (grp == 0 && ld64le(MD_RLIDL) > 0) {
+    let use_lid = ld64le(MD_LID_TRY);
+    if (use_lid == 0) {
+      let n = ld64le(MD_N);
+      let i = 0;
+      let any_r = 0;
+      let all_lid = 1;
+      while (i < n) {
+        let e = MD_DEV + i * 64;
+        let f = ld64le(e + 8);
+        if ((f & 16) != 0 && (f & 1) == 0) {
+          any_r = 1;
+          if (jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len) == 0) { all_lid = 0; }
+        }
+        i += 1;
+      }
+      if (any_r != 0 && all_lid != 0) { use_lid = 1; }
+    }
+    if (use_lid != 0) { mto = sp_mk(MD_RLID, ld64le(MD_RLIDL)); }
+  }
   let dir = 0;
-  if (grp == 0 && np == 1 && ld64le(MD_OWNUC) == 0) { dir = 1; }
+  if (grp == 0 && np == 1 && ld64le(MD_OWNUC) == 0) {
+    let n = ld64le(MD_N);
+    let i = 0;
+    while (i < n) {
+      let e = MD_DEV + i * 64;
+      if ((ld64le(e + 8) & 16) != 0) {
+        if (ld64le(e) == sp_len(mto) && ceq(e + 16, sp_off(mto), sp_len(mto)) != 0) { dir = 1; }
+        break;
+      }
+      i += 1;
+    }
+  }
   ob_pmid_new();
   let na = 3;
   if (grp != 0 && ld64le(MD_ALM) != 0) { na = 4; }
   let p = tp_node(L_WB, T_MESSAGE.off, T_MESSAGE.len, (na << 8) | 3);
   p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_PMID, 24));
-  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), th);
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), mto);
   if (kind == 0) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_TXT.off, O_T_TXT.len)); }
   else if (kind == 9) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_REACT.off, O_T_REACT.len)); }
   else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_MEDIA.off, O_MEDIA.len)); }
@@ -2165,12 +2469,29 @@ func ob_on_iq(n) {
   let il = ld64le(OB_IQL);
   if (sp_len(iv) != il || ceq(sp_off(iv), OB_IQID, il) == 0) { return 0; }
   let th = ld64le(OB_THREAD);
+  let grp = md_is_group(th);
   let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
   if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), O_ERROR.off, O_ERROR.len)) {
+    let iqe = md_iq_err_code(n);
     if (st == 1) { ob_fail(0, OE_MCF.off, OE_MCF.len); return 0; }
     if (st == 6) { ob_fail(0, OE_GMF.off, OE_GMF.len); return 0; }
-    // prekey batch refused / usync refused: the job goes on (usync: single device of the chat; prekeys: devices without a bundle are skipped)
-    if (st == 5) { st64le(MD_FALL, 1); }
+    // prekey batch refused / usync refused: log PII-safe diagnostics and retry solo/LID when possible
+    if (st == 5) {
+      st64le(MD_US_ERR, iqe);
+      st64le(MD_FALL, 1);
+      dl_ob_usync(th, iqe, 0 - 1, 0);
+    } else if (st == 2) {
+      st64le(MD_PK_IQE, iqe);
+      dl_ob_pk(th, iqe);
+      if (grp == 0 && ld64le(MD_PK_SOLO) == 0 && ld64le(MD_PK_HASO) != 0) {
+        st64le(MD_PK_SOLO, 1);
+        st64le(MD_BF, 0);
+      } else if (grp == 0 && iqe == 404 && ld64le(MD_PK_HASO) == 0) {
+        st64le(MD_PK_404, 1);
+      } else if (grp == 0 && ld64le(MD_LID_TRY) == 0 && ld64le(MD_RLIDL) > 0 && ld64le(MD_NO_WA) == 0 && ld64le(MD_PK_404) == 0 && md_rdev_usable() == 0) {
+        md_switch_to_lid(th);
+      }
+    }
     st64le(OB_ST, 4);
     return 0;
   }
@@ -2178,11 +2499,15 @@ func ob_on_iq(n) {
     if (ob_parse_mc(n) < 0) { ob_fail(0, OE_MCI.off, OE_MCI.len); return 0; }
   } else if (st == 2) {
     md_parse_bundles(n);
+    dl_ob_pk(th, 0);
+    if (grp == 0 && md_rdev_usable() == 0 && ld64le(MD_LID_TRY) == 0 && ld64le(MD_RLIDL) > 0 && ld64le(MD_NO_WA) == 0 && ld64le(MD_PK_404) == 0) {
+      md_switch_to_lid(th);
+    }
   } else if (st == 5) {
     let ur = md_parse_usync(n);
-    if (ur == 0 - 2) { ob_fail(1, OE_MANY.off, OE_MANY.len); return 0; }
-    if (ur < 0) { st64le(MD_FALL, 1); }
-    else { md_list_done(th, md_is_group(th)); }
+    if (ur == 0 - 2) { dl_ob_usync(th, 0, ur, md_rdev_count()); ob_fail(1, OE_MANY.off, OE_MANY.len); return 0; }
+    if (ur < 0) { st64le(MD_FALL, 1); dl_ob_usync(th, 0, ur, 0); }
+    else { md_list_done(th, grp); dl_ob_usync(th, 0, 0, md_rdev_count()); }
   } else {
     let gr = md_parse_group(n);
     if (gr == 0 - 2) { ob_fail(1, OE_MANY.off, OE_MANY.len); return 0; }

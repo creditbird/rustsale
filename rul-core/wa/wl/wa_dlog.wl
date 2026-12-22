@@ -141,6 +141,27 @@ data DL_E_OFFD str "offline_done";
 data DL_K_CHILD str " child=";
 data DL_K_TOTAL str " total=";
 data DL_K_PROC str " proc=";
+// RS #559: PII-safe outbox usync / prekey / PKE diagnostics (only masked JID + counts + codes/flags)
+data DL_E_OBUS str "ob_usync";
+data DL_E_OBPK str "ob_pk";
+data DL_E_OBPKE str "ob_pke";
+data DL_K_IQE str " iq_err=";
+data DL_K_DEVS str " devs=";
+data DL_K_RDEVS str " rdevs=";
+data DL_K_LID str " lid=";
+data DL_K_NOWA str " no_wa=";
+data DL_K_USZ str " us_zero=";
+data DL_K_UERR str " uerr=";
+data DL_K_REQ str " req=";
+data DL_K_RXN str " rx=";
+data DL_K_MISS str " miss=";
+data DL_K_WHYC str " why_code=";
+data DL_K_SOLO str " solo=";
+data DL_K_LTRY str " lid_try=";
+data DL_K_NP str " np=";
+data DL_K_OWN str " own=";
+data DL_K_PK404 str " pk_404=";
+data DL_K_FALL str " fall=";
 
 func dl_now_ms() { return sys_clock(0) / 1000000; }
 
@@ -531,6 +552,55 @@ func dl_off_done(total, proc, nb) {
   p = dl_n(p, DL_K_TOTAL.off, DL_K_TOTAL.len, total);
   p = dl_n(p, DL_K_PROC.off, DL_K_PROC.len, proc);
   p = dl_n(p, DL_K_N.off, DL_K_N.len, nb);
+  return dl_emit(p);
+}
+// RS #559: PII-safe outbox usync diagnostic (masked JID + counts + error codes/flags, never raw phone/content)
+func dl_ob_usync(th, iqe, ur, rdevs) {
+  let p = dl_beg(DL_E_OBUS.off, DL_E_OBUS.len);
+  if (th != 0 && sp_len(th) > 0) { p = dl_jid(p, sp_off(th), sp_len(th)); }
+  p = dl_n(p, DL_K_IQE.off, DL_K_IQE.len, iqe);
+  p = dl_n(p, DL_K_RC.off, DL_K_RC.len, ur);
+  p = dl_n(p, DL_K_DEVS.off, DL_K_DEVS.len, ld64le(MD_N));
+  p = dl_n(p, DL_K_RDEVS.off, DL_K_RDEVS.len, rdevs);
+  p = dl_n(p, DL_K_LID.off, DL_K_LID.len, ld64le(MD_RLIDL) > 0 ? 1 : 0);
+  p = dl_n(p, DL_K_NOWA.off, DL_K_NOWA.len, ld64le(MD_NO_WA));
+  p = dl_n(p, DL_K_USZ.off, DL_K_USZ.len, ld64le(MD_US_ZERO));
+  p = dl_n(p, DL_K_UERR.off, DL_K_UERR.len, ld64le(MD_US_ERR));
+  return dl_emit(p);
+}
+// RS #559: PII-safe outbox prekey batch diagnostic
+func dl_ob_pk(th, iqe) {
+  let p = dl_beg(DL_E_OBPK.off, DL_E_OBPK.len);
+  if (th != 0 && sp_len(th) > 0) { p = dl_jid(p, sp_off(th), sp_len(th)); }
+  p = dl_n(p, DL_K_IQE.off, DL_K_IQE.len, iqe);
+  p = dl_n(p, DL_K_REQ.off, DL_K_REQ.len, ld64le(MD_PK_REQ));
+  p = dl_n(p, DL_K_RXN.off, DL_K_RXN.len, ld64le(MD_PK_RX));
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, ld64le(MD_PK_OK));
+  p = dl_n(p, DL_K_FAIL.off, DL_K_FAIL.len, ld64le(MD_PK_FAIL));
+  p = dl_n(p, DL_K_MISS.off, DL_K_MISS.len, ld64le(MD_PK_MISS));
+  p = dl_n(p, DL_K_UERR.off, DL_K_UERR.len, ld64le(MD_PK_UERR));
+  p = dl_n(p, DL_K_WHYC.off, DL_K_WHYC.len, ld64le(MD_PK_WHY));
+  p = dl_n(p, DL_K_PK404.off, DL_K_PK404.len, ld64le(MD_PK_404));
+  p = dl_n(p, DL_K_SOLO.off, DL_K_SOLO.len, ld64le(MD_PK_SOLO));
+  p = dl_n(p, DL_K_LTRY.off, DL_K_LTRY.len, ld64le(MD_LID_TRY));
+  return dl_emit(p);
+}
+// RS #559: PII-safe diagnostic when 1:1 ob_send hits rnp <= 0 (explains OE_NOWA vs OE_PKE)
+func dl_ob_pke(th, np) {
+  let p = dl_beg(DL_E_OBPKE.off, DL_E_OBPKE.len);
+  if (th != 0 && sp_len(th) > 0) { p = dl_jid(p, sp_off(th), sp_len(th)); }
+  p = dl_n(p, DL_K_DEVS.off, DL_K_DEVS.len, ld64le(MD_N));
+  p = dl_n(p, DL_K_NP.off, DL_K_NP.len, np);
+  p = dl_n(p, DL_K_OWN.off, DL_K_OWN.len, ld64le(MD_OWNUC));
+  p = dl_n(p, DL_K_NOWA.off, DL_K_NOWA.len, ld64le(MD_NO_WA));
+  p = dl_n(p, DL_K_PK404.off, DL_K_PK404.len, ld64le(MD_PK_404));
+  p = dl_n(p, DL_K_USZ.off, DL_K_USZ.len, ld64le(MD_US_ZERO));
+  p = dl_n(p, DL_K_FALL.off, DL_K_FALL.len, ld64le(MD_FALL));
+  p = dl_n(p, DL_K_IQE.off, DL_K_IQE.len, ld64le(MD_PK_IQE));
+  p = dl_n(p, DL_K_UERR.off, DL_K_UERR.len, ld64le(MD_PK_UERR));
+  p = dl_n(p, DL_K_WHYC.off, DL_K_WHYC.len, ld64le(MD_PK_WHY));
+  p = dl_n(p, DL_K_MISS.off, DL_K_MISS.len, ld64le(MD_PK_MISS));
+  p = dl_n(p, DL_K_LID.off, DL_K_LID.len, ld64le(MD_RLIDL) > 0 ? 1 : 0);
   return dl_emit(p);
 }
 // periodic counters line (monotonic now in ms): first call only arms the timer
