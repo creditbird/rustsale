@@ -359,24 +359,28 @@ jobs:
           bun-version: 1.3.11
       - name: Rul core (install rul, stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build & verify rsale-util-worker and rsale-cli (0 GUI libs, libsqlite3 check)
+      - name: Build & verify rsale-util-worker, rsale-cli, and rsale-kelvot-sync (0 GUI libs, libsqlite3 check)
         run: |
           set -euo pipefail
           util_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-worker.sh "$RUNNER_TEMP/util-worker" | tail -n 1)"
           cli_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-cli.sh "$RUNNER_TEMP/cli" | tail -n 1)"
+          ks_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-kelvot-sync.sh "$RUNNER_TEMP/kelvot-sync" | tail -n 1)"
           rul_bin="$(command -v rul)"
           test -x "$util_bin"
           test -x "$cli_bin"
+          test -x "$ks_bin"
           test -x "$rul_bin"
-          for bin in "$util_bin" "$cli_bin"; do
+          for bin in "$util_bin" "$cli_bin" "$ks_bin"; do
             if ldd "$bin" | grep "not found"; then echo "$bin has missing libs" >&2; exit 1; fi
             if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "$bin links GUI libs" >&2; exit 1; fi
             if ! ldd "$bin" | grep -q "libsqlite3.so.0"; then echo "$bin does not link libsqlite3.so.0" >&2; exit 1; fi
           done
+          "$ks_bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
           echo "UTIL_WORKER_BIN=$util_bin" >> "$GITHUB_ENV"
           echo "CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
+          echo "KELVOT_SYNC_BIN=$ks_bin" >> "$GITHUB_ENV"
           echo "RUL_BIN=$rul_bin" >> "$GITHUB_ENV"
-      - name: Run backup_restore, util worker & CLI test suites on Ubuntu 24.04 (fail on silent skip)
+      - name: Run backup_restore, util worker, CLI & kelvot-sync test suites on Ubuntu 24.04 (fail on silent skip)
         run: |
           set -euo pipefail
           sqlite_ver="$(python3 -c 'import ctypes; lib=ctypes.CDLL("libsqlite3.so.0"); lib.sqlite3_libversion.restype=ctypes.c_char_p; print(lib.sqlite3_libversion().decode())')"
@@ -384,6 +388,7 @@ jobs:
           echo "libsqlite3.so.0 runtime: ${sqlite_ver} (${sqlite_pkg})"
           echo "UTIL_WORKER_BIN=${UTIL_WORKER_BIN}"
           echo "CLI_BIN=${CLI_BIN}"
+          echo "KELVOT_SYNC_BIN=${KELVOT_SYNC_BIN}"
           echo "RUL_BIN=${RUL_BIN}"
           echo "RUL_STDLIB_DIR=${RUL_STDLIB_DIR}"
           ldd "${UTIL_WORKER_BIN}" | grep libsqlite3
@@ -393,6 +398,7 @@ jobs:
             rul-core/util/tests/util_worker.e2e.test.ts
             rul-core/cli/backup_restore.cli.test.ts
             rul-core/cli/rsale_cli.test.ts
+            rul-core/kelvot-sync/tests/kelvot_sync.test.ts
           )
           NO_COLOR=1 bun test "${suites[@]}" 2>&1 | tee "$RUNNER_TEMP/util-cli-tests.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/util-cli-tests.log"; then

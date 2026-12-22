@@ -1,0 +1,1037 @@
+# RS #549: Pure-Rul SQLite idempotent state store + Gate G0 hard filter + activityType mapper.
+#   - Tables (idempotent CREATE TABLE IF NOT EXISTS):
+#       lead_sync_map(rsale_lead_id PK, kelvot_lead_id, kelvot_opportunity_id, last_payload_hash, rsale_category, synced_at, updated_at)
+#       activity_sync_log(activity_key PK, rsale_lead_id, kelvot_activity_id, kelvot_opportunity_id, activity_type, synced_at)
+#   - Gate G0: hard-blocks ARCHIVE-REJECT, DO-NOT-CONTACT, RAW, and Grade X; whitelists clean Grade A/B & Web-Drayage-AI.
+#   - Activity mapping: whatsapp -> follow_up ([WA]), zalo -> follow_up ([Zalo]), audit_48h -> demo ([Audit48h]),
+#     plus direct KELVOT DB enum values call, email, meeting, demo, follow_up.
+cap FS_READ|FS_WRITE|FFI|DIVERGE
+default fg=1 pol=simd
+
+const SQLITX_HANDLES = 64
+const SQLITX_SQL_MAX = 1048576
+const SQLITX_BUF_MAX = 67108864
+const SQLITX_NULL_MAX = 16
+const KSS_BUF_MAX = 65536
+const KSS_META_MAX = 32
+
+# Slices inside kss.buf (region 4)
+const B_DBPATH = 0        # 0..4096
+const B_RSALE_ID = 4096   # 4096..4352 (256)
+const B_KELVOT_ID = 4352  # 4352..4608 (256)
+const B_OPP_ID = 4608     # 4608..4864 (256)
+const B_HASH = 4864       # 4864..5120 (256)
+const B_CAT = 5120        # 5120..5632 (512)
+const B_ACT_KEY = 5632    # 5632..6144 (512)
+const B_ACT_ID = 6144     # 6144..6400 (256)
+const B_ACT_TYPE = 6400   # 6400..6528 (128)
+const B_ACT_PFX = 6528    # 6528..6656 (128)
+const B_G0_IN = 6656      # 6656..7168 (512)
+const B_G0_LOW = 7168     # 7168..7680 (512)
+const B_MKDIR = 8192      # 8192..12288 (4096)
+
+# Indices inside kss.meta (region 5)
+const S_OPEN = 0
+const S_KELVOT_LEN = 1
+const S_OPP_LEN = 2
+const S_HASH_LEN = 3
+const S_CAT_LEN = 4
+const S_ACT_ID_LEN = 5
+const S_ACT_TYPE_LEN = 6
+const S_ACT_PFX_LEN = 7
+const S_RSALE_LEN = 8
+const S_ACT_KEY_LEN = 9
+
+import region sqlitx.handles 0
+import region sqlitx.sql 1
+import region sqlitx.buf 2
+import region sqlitx.null 3
+export region kss.buf 4
+export region kss.meta 5
+
+import func sqlitx::init 0
+import func sqlitx::open 1
+import func sqlitx::close 2
+import func sqlitx::exec 3
+import func sqlitx::wal_enable 4
+import func sqlitx::prepare 5
+import func sqlitx::bind_text 6
+import func sqlitx::bind_null 7
+import func sqlitx::step 8
+import func sqlitx::reset 9
+import func sqlitx::clear_bindings 10
+import func sqlitx::finalize 11
+import func sqlitx::column_text 12
+
+export func kss::init 20
+export func kss::open_db 21
+export func kss::close_db 22
+export func kss::get_lead_map 23
+export func kss::upsert_lead_map 24
+export func kss::set_lead_opp 25
+export func kss::has_activity 26
+export func kss::record_activity 27
+export func kss::check_gate_g0 28
+export func kss::map_activity_type 29
+
+ffi 0 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+
+data seg 0 {
+  SQL_SCHEMA = "CREATE TABLE IF NOT EXISTS lead_sync_map (rsale_lead_id TEXT PRIMARY KEY, kelvot_lead_id TEXT NOT NULL, kelvot_opportunity_id TEXT, last_payload_hash TEXT, rsale_category TEXT, synced_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))); CREATE TABLE IF NOT EXISTS activity_sync_log (activity_key TEXT PRIMARY KEY, rsale_lead_id TEXT, kelvot_activity_id TEXT, kelvot_opportunity_id TEXT, activity_type TEXT NOT NULL, synced_at TEXT NOT NULL DEFAULT (datetime('now')));"
+  SQL_GET_LEAD = "SELECT kelvot_lead_id, COALESCE(kelvot_opportunity_id, ''), COALESCE(last_payload_hash, ''), COALESCE(rsale_category, '') FROM lead_sync_map WHERE rsale_lead_id = ?1 LIMIT 1;"
+  SQL_UPSERT_LEAD = "INSERT INTO lead_sync_map (rsale_lead_id, kelvot_lead_id, kelvot_opportunity_id, last_payload_hash, rsale_category, synced_at, updated_at) VALUES (?1, ?2, NULLIF(?3, ''), ?4, ?5, datetime('now'), datetime('now')) ON CONFLICT(rsale_lead_id) DO UPDATE SET kelvot_lead_id = excluded.kelvot_lead_id, kelvot_opportunity_id = COALESCE(NULLIF(excluded.kelvot_opportunity_id, ''), lead_sync_map.kelvot_opportunity_id), last_payload_hash = excluded.last_payload_hash, rsale_category = excluded.rsale_category, updated_at = datetime('now');"
+  SQL_SET_OPP = "UPDATE lead_sync_map SET kelvot_opportunity_id = ?2, updated_at = datetime('now') WHERE rsale_lead_id = ?1;"
+  SQL_HAS_ACT = "SELECT COALESCE(kelvot_activity_id, '') FROM activity_sync_log WHERE activity_key = ?1 LIMIT 1;"
+  SQL_INS_ACT = "INSERT OR IGNORE INTO activity_sync_log (activity_key, rsale_lead_id, kelvot_activity_id, kelvot_opportunity_id, activity_type, synced_at) VALUES (?1, ?2, ?3, NULLIF(?4, ''), ?5, datetime('now'));"
+
+  G_ARCH = "archive-reject"
+  G_ARCH_U = "archive_reject"
+  G_DNC = "do-not-contact"
+  G_DNC_U = "do_not_contact"
+  G_RAW = "raw"
+  G_MXM = "-x-"
+  G_UXU = "_x_"
+  G_CONT = "cb-cont-"
+  G_GLB = "cb-glb-"
+  G_VN = "cb-vn-"
+  G_B2B = "cb-b2b-"
+  G_WEBD = "web-drayage-ai"
+  G_MA = "-a-"
+  G_MB = "-b-"
+
+  A_WHATSAPP = "whatsapp"
+  A_WA = "wa"
+  A_ZALO = "zalo"
+  A_AUDIT = "audit_48h"
+  A_AUDIT2 = "audit48h"
+  A_EMAIL = "email"
+  A_CALL = "call"
+  A_MEETING = "meeting"
+  A_DEMO = "demo"
+  A_FOLLOWUP = "follow_up"
+
+  P_WA = "[WA]"
+  P_ZALO = "[Zalo]"
+  P_AUDIT = "[Audit48h]"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=SQLITX_HANDLES witness=i64:plain
+proof auto rule=region_decl target=1 lo=0 hi=SQLITX_SQL_MAX witness=u8:plain
+proof auto rule=region_decl target=2 lo=0 hi=SQLITX_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=SQLITX_NULL_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=KSS_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=KSS_META_MAX witness=i64:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=2 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=6 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=8 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=9 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=14 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=16 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=17 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=21 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=22 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=24 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=26 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=27 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=28 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=29 lo=1 hi=i64 witness=i64
+
+func_region_effect func=0 slots=0..=3 pre=owned post=owned
+func_region_effect func=1 slots=0,1,3 pre=owned post=owned
+func_region_effect func=2 slot=0 pre=owned post=owned
+func_region_effect func=3 slots=0,1,3 pre=owned post=owned
+func_region_effect func=4 slots=0,1,3 pre=owned post=owned
+func_region_effect func=5 slots=0,1,3 pre=owned post=owned
+func_region_effect func=6 slots=0,2 pre=owned post=owned
+func_region_effect func=7 slot=0 pre=owned post=owned
+func_region_effect func=8 slot=0 pre=owned post=owned
+func_region_effect func=9 slot=0 pre=owned post=owned
+func_region_effect func=10 slot=0 pre=owned post=owned
+func_region_effect func=11 slot=0 pre=owned post=owned
+func_region_effect func=12 slots=0,2 pre=owned post=owned
+func_region_effect func=13 slot=1 pre=owned post=owned
+func_region_effect func=14 slots=2,4 pre=owned post=owned
+func_region_effect func=15 slots=0,2,4 pre=owned post=owned
+func_region_effect func=16 slot=4 pre=owned post=owned
+func_region_effect func=17 slot=4 pre=owned post=owned
+func_region_effect func=18 slot=4 pre=owned post=owned
+func_region_effect func=19 slot=4 pre=owned post=owned
+func_region_effect func=20 slots=0..=5 pre=owned post=owned
+func_region_effect func=21 slots=0..=5 pre=owned post=owned
+func_region_effect func=22 slots=0,5 pre=owned post=owned
+func_region_effect func=23 slots=0..=5 pre=owned post=owned
+func_region_effect func=24 slots=0..=5 pre=owned post=owned
+func_region_effect func=25 slots=0..=5 pre=owned post=owned
+func_region_effect func=26 slots=0..=5 pre=owned post=owned
+func_region_effect func=27 slots=0..=5 pre=owned post=owned
+func_region_effect func=28 slot=4 pre=owned post=owned
+func_region_effect func=29 slots=4,5 pre=owned post=owned
+
+# func 13: load_sql(data_off, data_len) -> data_len
+$fn_13 = Func 13
+local %off = 0
+local %len = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f13_1 = CmpLt %i %len
+    $f13_2 = MaskNot $f13_1
+    BrIf $f13_2 1
+    $f13_s = Add %off %i
+    $f13_3 = ConstDataLoad u8x1 0 $f13_s
+    _ = RegionStore u8x1 1 %i $f13_3
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %len
+End 0
+
+# func 14: copy_kss_to_sbuf(kss_off, len) -> len
+$fn_14 = Func 14
+local %koff = 0
+local %len = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f14_1 = CmpLt %i %len
+    $f14_2 = MaskNot $f14_1
+    BrIf $f14_2 1
+    $f14_s = Add %koff %i
+    $f14_3 = RegionLoad u8x1 4 $f14_s
+    _ = RegionStore u8x1 2 %i $f14_3
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %len
+End 0
+
+# func 15: col_to_kss(slot, col, kss_off) -> copied_len (>=0)
+$fn_15 = Func 15
+local %slot = 0
+local %col = 1
+local %koff = 2
+local %n = 3
+local %i = 4
+%n = Call sqlitx::column_text(%slot, %col)
+$f15_1 = CmpLt %n 1
+If $f15_1
+  Return 0
+End
+$f15_2 = CmpGt %n 510
+If $f15_2
+  %n = 510
+End
+%i = 0
+Block
+  Loop proof=0
+    $f15_3 = CmpLt %i %n
+    $f15_4 = MaskNot $f15_3
+    BrIf $f15_4 1
+    $f15_5 = RegionLoad u8x1 2 %i
+    $f15_d = Add %koff %i
+    _ = RegionStore u8x1 4 $f15_d $f15_5
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %n
+End 0
+
+# func 16: buf_contains(buf_off, buf_len, data_off, data_len) -> 1 or 0
+$fn_16 = Func 16
+local %boff = 0
+local %blen = 1
+local %doff = 2
+local %dlen = 3
+local %i = 4
+local %j = 5
+local %ok = 6
+local %lim = 7
+$f16_1a = CmpEq %dlen 0
+$f16_1b = CmpLt %blen %dlen
+$f16_1 = MaskOr $f16_1a $f16_1b
+If $f16_1
+  Return 0
+End
+$f16_sub = Sub %blen %dlen
+%lim = Add $f16_sub 1
+%i = 0
+Block
+  Loop proof=0
+    $f16_2 = CmpLt %i %lim
+    $f16_3 = MaskNot $f16_2
+    BrIf $f16_3 1
+    %ok = 1
+    %j = 0
+    Block
+      Loop proof=0
+        $f16_4 = CmpLt %j %dlen
+        $f16_5 = MaskNot $f16_4
+        BrIf $f16_5 1
+        $f16_ij = Add %i %j
+        $f16_bi = Add %boff $f16_ij
+        $f16_ba = RegionLoad u8x1 4 $f16_bi
+        $f16_b = Cast i64x1 $f16_ba
+        $f16_di = Add %doff %j
+        $f16_da = ConstDataLoad u8x1 0 $f16_di
+        $f16_d = Cast i64x1 $f16_da
+        $f16_eq = CmpEq $f16_b $f16_d
+        $f16_ne = MaskNot $f16_eq
+        If $f16_ne
+          %ok = 0
+          Br 2
+        End
+        %j = Add %j 1
+        Br 0
+      End
+    End
+    $f16_m = CmpEq %ok 1
+    If $f16_m
+      Return 1
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 17: buf_starts(buf_off, buf_len, data_off, data_len) -> 1 or 0
+$fn_17 = Func 17
+local %boff = 0
+local %blen = 1
+local %doff = 2
+local %dlen = 3
+local %i = 4
+$f17_1 = CmpLt %blen %dlen
+If $f17_1
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f17_2 = CmpLt %i %dlen
+    $f17_3 = MaskNot $f17_2
+    BrIf $f17_3 1
+    $f17_bi = Add %boff %i
+    $f17_ba = RegionLoad u8x1 4 $f17_bi
+    $f17_b = Cast i64x1 $f17_ba
+    $f17_di = Add %doff %i
+    $f17_da = ConstDataLoad u8x1 0 $f17_di
+    $f17_d = Cast i64x1 $f17_da
+    $f17_eq = CmpEq $f17_b $f17_d
+    $f17_ne = MaskNot $f17_eq
+    If $f17_ne
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 18: buf_eq(buf_off, buf_len, data_off, data_len) -> 1 or 0
+$fn_18 = Func 18
+local %boff = 0
+local %blen = 1
+local %doff = 2
+local %dlen = 3
+$f18_0 = CmpEq %blen %dlen
+$f18_1 = MaskNot $f18_0
+If $f18_1
+  Return 0
+End
+$f18_2 = Call 17(%boff, %blen, %doff, %dlen)
+Return $f18_2
+End 0
+
+# func 19: copy_data_to_kss(kss_off, data_off, data_len) -> data_len
+$fn_19 = Func 19
+local %koff = 0
+local %doff = 1
+local %dlen = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f19_1 = CmpLt %i %dlen
+    $f19_2 = MaskNot $f19_1
+    BrIf $f19_2 1
+    $f19_s = Add %doff %i
+    $f19_3 = ConstDataLoad u8x1 0 $f19_s
+    $f19_d = Add %koff %i
+    _ = RegionStore u8x1 4 $f19_d $f19_3
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %dlen
+End 0
+
+# func 20: kss::init() -> 0
+$fn_20 = Func kss::init
+_ = RegionNew u8x1 4 KSS_BUF_MAX
+_ = RegionNew 5 KSS_META_MAX
+_ = Call sqlitx::init()
+_ = RegionStore 5 S_OPEN 0
+Return 0
+End 0
+
+# func 21: kss::open_db(path_len) -> 0 ok, <0 error
+$fn_21 = Func kss::open_db
+local %plen = 0
+local %i = 1
+local %rc = 2
+local %ch = 3
+local %j = 4
+
+$f21_1a = CmpLt %plen 1
+$f21_1b = CmpGt %plen 3900
+$f21_1 = MaskOr $f21_1a $f21_1b
+If $f21_1
+  Return -1
+End
+
+%i = 1
+Block
+  Loop proof=0
+    $f21_m1 = CmpLt %i %plen
+    $f21_m2 = MaskNot $f21_m1
+    BrIf $f21_m2 1
+    $f21_pi = Add B_DBPATH %i
+    $f21_pa = RegionLoad u8x1 4 $f21_pi
+    %ch = Cast i64x1 $f21_pa
+    $f21_sl = CmpEq %ch 47
+    If $f21_sl
+      %j = 0
+      Block
+        Loop proof=0
+          $f21_j1 = CmpLt %j %i
+          $f21_j2 = MaskNot $f21_j1
+          BrIf $f21_j2 1
+          $f21_js = Add B_DBPATH %j
+          $f21_jb = RegionLoad u8x1 4 $f21_js
+          $f21_jd = Add B_MKDIR %j
+          _ = RegionStore u8x1 4 $f21_jd $f21_jb
+          %j = Add %j 1
+          Br 0
+        End
+      End
+      $f21_mn = Add B_MKDIR %i
+      $f21_z0 = Cast u8x1 0
+      _ = RegionStore u8x1 4 $f21_mn $f21_z0
+      RegionLease u8x1 4
+      $f21_ml = Add %i 1
+      $f21_mb = FfiBuf 4 ptr_nul B_MKDIR $f21_ml
+      _ = FfiCall 0 $f21_mb 448
+      RegionEndLease u8x1 4
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f21_p1 = CmpLt %i %plen
+    $f21_p2 = MaskNot $f21_p1
+    BrIf $f21_p2 1
+    $f21_ps = Add B_DBPATH %i
+    $f21_pb = RegionLoad u8x1 4 $f21_ps
+    _ = RegionStore u8x1 1 %i $f21_pb
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+%rc = Call sqlitx::open(%plen)
+$f21_o1a = CmpEq %rc 0
+$f21_o1 = MaskNot $f21_o1a
+If $f21_o1
+  Return -2
+End
+_ = Call sqlitx::wal_enable()
+
+$f21_slen = Call 13(SQL_SCHEMA.off, SQL_SCHEMA.len)
+%rc = Call sqlitx::exec($f21_slen)
+$f21_o2a = CmpEq %rc 0
+$f21_o2 = MaskNot $f21_o2a
+If $f21_o2
+  _ = Call sqlitx::close()
+  Return -3
+End
+
+$f21_s1 = Call 13(SQL_GET_LEAD.off, SQL_GET_LEAD.len)
+%rc = Call sqlitx::prepare($f21_s1, 1)
+$f21_e1a = CmpEq %rc 0
+$f21_e1 = MaskNot $f21_e1a
+If $f21_e1
+  _ = Call sqlitx::close()
+  Return -4
+End
+
+$f21_s2 = Call 13(SQL_UPSERT_LEAD.off, SQL_UPSERT_LEAD.len)
+%rc = Call sqlitx::prepare($f21_s2, 2)
+$f21_e2a = CmpEq %rc 0
+$f21_e2 = MaskNot $f21_e2a
+If $f21_e2
+  _ = Call sqlitx::close()
+  Return -5
+End
+
+$f21_s3 = Call 13(SQL_SET_OPP.off, SQL_SET_OPP.len)
+%rc = Call sqlitx::prepare($f21_s3, 3)
+$f21_e3a = CmpEq %rc 0
+$f21_e3 = MaskNot $f21_e3a
+If $f21_e3
+  _ = Call sqlitx::close()
+  Return -6
+End
+
+$f21_s4 = Call 13(SQL_HAS_ACT.off, SQL_HAS_ACT.len)
+%rc = Call sqlitx::prepare($f21_s4, 4)
+$f21_e4a = CmpEq %rc 0
+$f21_e4 = MaskNot $f21_e4a
+If $f21_e4
+  _ = Call sqlitx::close()
+  Return -7
+End
+
+$f21_s5 = Call 13(SQL_INS_ACT.off, SQL_INS_ACT.len)
+%rc = Call sqlitx::prepare($f21_s5, 5)
+$f21_e5a = CmpEq %rc 0
+$f21_e5 = MaskNot $f21_e5a
+If $f21_e5
+  _ = Call sqlitx::close()
+  Return -8
+End
+
+_ = RegionStore 5 S_OPEN 1
+Return 0
+End 0
+
+# func 22: kss::close_db() -> 0
+$fn_22 = Func kss::close_db
+$f22_0 = RegionLoad 5 S_OPEN
+$f22_1 = CmpEq $f22_0 1
+If $f22_1
+  _ = Call sqlitx::close()
+  _ = RegionStore 5 S_OPEN 0
+End
+Return 0
+End 0
+
+# func 23: kss::get_lead_map(rsale_id_len) -> 1 found, 0 not found, <0 error
+$fn_23 = Func kss::get_lead_map
+local %rlen = 0
+local %rc = 1
+_ = RegionStore 5 S_KELVOT_LEN 0
+_ = RegionStore 5 S_OPP_LEN 0
+_ = RegionStore 5 S_HASH_LEN 0
+_ = RegionStore 5 S_CAT_LEN 0
+_ = Call sqlitx::reset(1)
+_ = Call sqlitx::clear_bindings(1)
+_ = Call 14(B_RSALE_ID, %rlen)
+_ = Call sqlitx::bind_text(1, 1, %rlen)
+%rc = Call sqlitx::step(1)
+$f23_row = CmpEq %rc 100
+If $f23_row
+  $f23_c0 = Call 15(1, 0, B_KELVOT_ID)
+  _ = RegionStore 5 S_KELVOT_LEN $f23_c0
+  $f23_c1 = Call 15(1, 1, B_OPP_ID)
+  _ = RegionStore 5 S_OPP_LEN $f23_c1
+  $f23_c2 = Call 15(1, 2, B_HASH)
+  _ = RegionStore 5 S_HASH_LEN $f23_c2
+  $f23_c3 = Call 15(1, 3, B_CAT)
+  _ = RegionStore 5 S_CAT_LEN $f23_c3
+  _ = Call sqlitx::reset(1)
+  Return 1
+End
+_ = Call sqlitx::reset(1)
+$f23_done = CmpEq %rc 101
+If $f23_done
+  Return 0
+End
+Return -1
+End 0
+
+# func 24: kss::upsert_lead_map() -> 0 ok, <0 error
+# Reads lengths from kss.meta: S_RSALE_LEN, S_KELVOT_LEN, S_OPP_LEN, S_HASH_LEN, S_CAT_LEN.
+$fn_24 = Func kss::upsert_lead_map
+local %rlen = 0
+local %klen = 1
+local %olen = 2
+local %hlen = 3
+local %clen = 4
+local %rc = 5
+%rlen = RegionLoad 5 S_RSALE_LEN
+%klen = RegionLoad 5 S_KELVOT_LEN
+%olen = RegionLoad 5 S_OPP_LEN
+%hlen = RegionLoad 5 S_HASH_LEN
+%clen = RegionLoad 5 S_CAT_LEN
+_ = Call sqlitx::reset(2)
+_ = Call sqlitx::clear_bindings(2)
+_ = Call 14(B_RSALE_ID, %rlen)
+_ = Call sqlitx::bind_text(2, 1, %rlen)
+_ = Call 14(B_KELVOT_ID, %klen)
+_ = Call sqlitx::bind_text(2, 2, %klen)
+_ = Call 14(B_OPP_ID, %olen)
+_ = Call sqlitx::bind_text(2, 3, %olen)
+_ = Call 14(B_HASH, %hlen)
+_ = Call sqlitx::bind_text(2, 4, %hlen)
+_ = Call 14(B_CAT, %clen)
+_ = Call sqlitx::bind_text(2, 5, %clen)
+%rc = Call sqlitx::step(2)
+_ = Call sqlitx::reset(2)
+$f24_ok = CmpEq %rc 101
+If $f24_ok
+  Return 0
+End
+Return -1
+End 0
+
+# func 25: kss::set_lead_opp(rlen, olen) -> 0 ok, <0 error
+$fn_25 = Func kss::set_lead_opp
+local %rlen = 0
+local %olen = 1
+local %rc = 2
+_ = Call sqlitx::reset(3)
+_ = Call sqlitx::clear_bindings(3)
+_ = Call 14(B_RSALE_ID, %rlen)
+_ = Call sqlitx::bind_text(3, 1, %rlen)
+_ = Call 14(B_OPP_ID, %olen)
+_ = Call sqlitx::bind_text(3, 2, %olen)
+%rc = Call sqlitx::step(3)
+_ = Call sqlitx::reset(3)
+$f25_ok = CmpEq %rc 101
+If $f25_ok
+  Return 0
+End
+Return -1
+End 0
+
+# func 26: kss::has_activity(key_len) -> 1 exists, 0 not found, <0 error
+$fn_26 = Func kss::has_activity
+local %klen = 0
+local %rc = 1
+_ = RegionStore 5 S_ACT_ID_LEN 0
+_ = Call sqlitx::reset(4)
+_ = Call sqlitx::clear_bindings(4)
+_ = Call 14(B_ACT_KEY, %klen)
+_ = Call sqlitx::bind_text(4, 1, %klen)
+%rc = Call sqlitx::step(4)
+$f26_row = CmpEq %rc 100
+If $f26_row
+  $f26_c0 = Call 15(4, 0, B_ACT_ID)
+  _ = RegionStore 5 S_ACT_ID_LEN $f26_c0
+  _ = Call sqlitx::reset(4)
+  Return 1
+End
+_ = Call sqlitx::reset(4)
+$f26_done = CmpEq %rc 101
+If $f26_done
+  Return 0
+End
+Return -1
+End 0
+
+# func 27: kss::record_activity() -> 0 ok, <0 error
+# Reads lengths from kss.meta: S_ACT_KEY_LEN, S_RSALE_LEN, S_ACT_ID_LEN, S_OPP_LEN, S_ACT_TYPE_LEN.
+$fn_27 = Func kss::record_activity
+local %klen = 0
+local %rlen = 1
+local %alen = 2
+local %olen = 3
+local %tlen = 4
+local %rc = 5
+%klen = RegionLoad 5 S_ACT_KEY_LEN
+%rlen = RegionLoad 5 S_RSALE_LEN
+%alen = RegionLoad 5 S_ACT_ID_LEN
+%olen = RegionLoad 5 S_OPP_LEN
+%tlen = RegionLoad 5 S_ACT_TYPE_LEN
+_ = Call sqlitx::reset(5)
+_ = Call sqlitx::clear_bindings(5)
+_ = Call 14(B_ACT_KEY, %klen)
+_ = Call sqlitx::bind_text(5, 1, %klen)
+_ = Call 14(B_RSALE_ID, %rlen)
+_ = Call sqlitx::bind_text(5, 2, %rlen)
+_ = Call 14(B_ACT_ID, %alen)
+_ = Call sqlitx::bind_text(5, 3, %alen)
+_ = Call 14(B_OPP_ID, %olen)
+_ = Call sqlitx::bind_text(5, 4, %olen)
+_ = Call 14(B_ACT_TYPE, %tlen)
+_ = Call sqlitx::bind_text(5, 5, %tlen)
+%rc = Call sqlitx::step(5)
+_ = Call sqlitx::reset(5)
+$f27_ok = CmpEq %rc 101
+If $f27_ok
+  Return 0
+End
+Return -1
+End 0
+
+# func 28: kss::check_gate_g0(len) -> 1 allowed, 0 not whitelisted, -1 hard-blocked
+$fn_28 = Func kss::check_gate_g0
+local %len = 0
+local %s = 1
+local %e = 2
+local %n = 3
+local %i = 4
+local %ch = 5
+
+$f28_z = CmpLt %len 1
+If $f28_z
+  Return 0
+End
+$f28_cap = CmpGt %len 500
+If $f28_cap
+  %len = 500
+End
+
+%s = 0
+%e = %len
+Block
+  Loop proof=0
+    $f28_t1 = CmpLt %s %e
+    $f28_t2 = MaskNot $f28_t1
+    BrIf $f28_t2 1
+    $f28_si = Add B_G0_IN %s
+    $f28_sa = RegionLoad u8x1 4 $f28_si
+    %ch = Cast i64x1 $f28_sa
+    $f28_w1 = CmpEq %ch 32
+    $f28_w2 = CmpEq %ch 9
+    $f28_w12 = MaskOr $f28_w1 $f28_w2
+    $f28_w3 = CmpEq %ch 10
+    $f28_w4 = CmpEq %ch 13
+    $f28_w34 = MaskOr $f28_w3 $f28_w4
+    $f28_ws = MaskOr $f28_w12 $f28_w34
+    $f28_nws = MaskNot $f28_ws
+    BrIf $f28_nws 1
+    %s = Add %s 1
+    Br 0
+  End
+End
+Block
+  Loop proof=0
+    $f28_t3 = CmpGt %e %s
+    $f28_t4 = MaskNot $f28_t3
+    BrIf $f28_t4 1
+    $f28_e1 = Sub %e 1
+    $f28_ei = Add B_G0_IN $f28_e1
+    $f28_ea = RegionLoad u8x1 4 $f28_ei
+    %ch = Cast i64x1 $f28_ea
+    $f28_w5 = CmpEq %ch 32
+    $f28_w6 = CmpEq %ch 9
+    $f28_w56 = MaskOr $f28_w5 $f28_w6
+    $f28_w7 = CmpEq %ch 10
+    $f28_w8 = CmpEq %ch 13
+    $f28_w78 = MaskOr $f28_w7 $f28_w8
+    $f28_ws2 = MaskOr $f28_w56 $f28_w78
+    $f28_nws2 = MaskNot $f28_ws2
+    BrIf $f28_nws2 1
+    %e = Sub %e 1
+    Br 0
+  End
+End
+%n = Sub %e %s
+$f28_em = CmpLt %n 1
+If $f28_em
+  Return 0
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f28_l1 = CmpLt %i %n
+    $f28_l2 = MaskNot $f28_l1
+    BrIf $f28_l2 1
+    $f28_si2 = Add %s %i
+    $f28_si3 = Add B_G0_IN $f28_si2
+    $f28_sa2 = RegionLoad u8x1 4 $f28_si3
+    %ch = Cast i64x1 $f28_sa2
+    $f28_u1 = CmpLt %ch 65
+    $f28_u2 = MaskNot $f28_u1
+    $f28_u3 = CmpGt %ch 90
+    $f28_u4 = MaskNot $f28_u3
+    $f28_up = MaskAnd $f28_u2 $f28_u4
+    If $f28_up
+      %ch = Add %ch 32
+    End
+    $f28_di = Add B_G0_LOW %i
+    $f28_dc = Cast u8x1 %ch
+    _ = RegionStore u8x1 4 $f28_di $f28_dc
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+# 1) HARD BLOCKS (-1)
+$f28_b1a = Call 16(B_G0_LOW, %n, G_ARCH.off, G_ARCH.len)
+$f28_b1 = CmpEq $f28_b1a 1
+If $f28_b1
+  Return -1
+End
+$f28_b1ua = Call 16(B_G0_LOW, %n, G_ARCH_U.off, G_ARCH_U.len)
+$f28_b1u = CmpEq $f28_b1ua 1
+If $f28_b1u
+  Return -1
+End
+$f28_b2a = Call 16(B_G0_LOW, %n, G_DNC.off, G_DNC.len)
+$f28_b2 = CmpEq $f28_b2a 1
+If $f28_b2
+  Return -1
+End
+$f28_b2ua = Call 16(B_G0_LOW, %n, G_DNC_U.off, G_DNC_U.len)
+$f28_b2u = CmpEq $f28_b2ua 1
+If $f28_b2u
+  Return -1
+End
+$f28_b3a = Call 16(B_G0_LOW, %n, G_RAW.off, G_RAW.len)
+$f28_b3 = CmpEq $f28_b3a 1
+If $f28_b3
+  Return -1
+End
+
+# Grade X checks
+$f28_c0a = RegionLoad u8x1 4 B_G0_LOW
+$f28_c0 = Cast i64x1 $f28_c0a
+$f28_x1a = CmpEq %n 1
+$f28_x1b = CmpEq $f28_c0 120
+$f28_x1 = MaskAnd $f28_x1a $f28_x1b
+If $f28_x1
+  Return -1
+End
+
+$f28_gt1 = CmpGt %n 1
+If $f28_gt1
+  $f28_c1i = Add B_G0_LOW 1
+  $f28_c1a = RegionLoad u8x1 4 $f28_c1i
+  $f28_c1 = Cast i64x1 $f28_c1a
+  $f28_x2a = CmpEq $f28_c0 120
+  $f28_x2b = CmpEq $f28_c1 45
+  $f28_x2 = MaskAnd $f28_x2a $f28_x2b
+  If $f28_x2
+    Return -1
+  End
+  $f28_n2x = Sub %n 2
+  $f28_n1x = Sub %n 1
+  $f28_q2i = Add B_G0_LOW $f28_n2x
+  $f28_q1i = Add B_G0_LOW $f28_n1x
+  $f28_q2a = RegionLoad u8x1 4 $f28_q2i
+  $f28_q2 = Cast i64x1 $f28_q2a
+  $f28_q1a = RegionLoad u8x1 4 $f28_q1i
+  $f28_q1 = Cast i64x1 $f28_q1a
+  $f28_dsh = CmpEq $f28_q2 45
+  $f28_und = CmpEq $f28_q2 95
+  $f28_sep = MaskOr $f28_dsh $f28_und
+  $f28_isx = CmpEq $f28_q1 120
+  $f28_x3 = MaskAnd $f28_sep $f28_isx
+  If $f28_x3
+    Return -1
+  End
+End
+
+$f28_x4a = Call 16(B_G0_LOW, %n, G_MXM.off, G_MXM.len)
+$f28_x4 = CmpEq $f28_x4a 1
+If $f28_x4
+  Return -1
+End
+$f28_x5a = Call 16(B_G0_LOW, %n, G_UXU.off, G_UXU.len)
+$f28_x5 = CmpEq $f28_x5a 1
+If $f28_x5
+  Return -1
+End
+
+# 2) WHITELIST: Web-Drayage-AI
+$f28_w0a = Call 17(B_G0_LOW, %n, G_WEBD.off, G_WEBD.len)
+$f28_w0 = CmpEq $f28_w0a 1
+If $f28_w0
+  Return 1
+End
+
+# 3) WHITELIST: CB-CONT-* / CB-GLB-* / CB-VN-* / CB-B2B-* with Grade A or B
+$f28_p1a = Call 17(B_G0_LOW, %n, G_CONT.off, G_CONT.len)
+$f28_p1 = CmpEq $f28_p1a 1
+$f28_p2a = Call 17(B_G0_LOW, %n, G_GLB.off, G_GLB.len)
+$f28_p2 = CmpEq $f28_p2a 1
+$f28_p3a = Call 17(B_G0_LOW, %n, G_VN.off, G_VN.len)
+$f28_p3 = CmpEq $f28_p3a 1
+$f28_p4a = Call 17(B_G0_LOW, %n, G_B2B.off, G_B2B.len)
+$f28_p4 = CmpEq $f28_p4a 1
+$f28_cb1 = MaskOr $f28_p1 $f28_p2
+$f28_cb2 = MaskOr $f28_p3 $f28_p4
+$f28_cb = MaskOr $f28_cb1 $f28_cb2
+If $f28_cb
+  $f28_ga0 = Call 16(B_G0_LOW, %n, G_MA.off, G_MA.len)
+  $f28_ga = CmpEq $f28_ga0 1
+  $f28_gb0 = Call 16(B_G0_LOW, %n, G_MB.off, G_MB.len)
+  $f28_gb = CmpEq $f28_gb0 1
+  $f28_gab = MaskOr $f28_ga $f28_gb
+  If $f28_gab
+    Return 1
+  End
+  $f28_gt2 = CmpGt %n 2
+  If $f28_gt2
+    $f28_e2a = Sub %n 2
+    $f28_e1a = Sub %n 1
+    $f28_e2i = Add B_G0_LOW $f28_e2a
+    $f28_e1i = Add B_G0_LOW $f28_e1a
+    $f28_e2b = RegionLoad u8x1 4 $f28_e2i
+    $f28_e2 = Cast i64x1 $f28_e2b
+    $f28_e1b = RegionLoad u8x1 4 $f28_e1i
+    $f28_e1v = Cast i64x1 $f28_e1b
+    $f28_ed = CmpEq $f28_e2 45
+    $f28_isa = CmpEq $f28_e1v 97
+    $f28_isb = CmpEq $f28_e1v 98
+    $f28_ab = MaskOr $f28_isa $f28_isb
+    $f28_eok = MaskAnd $f28_ed $f28_ab
+    If $f28_eok
+      Return 1
+    End
+  End
+End
+
+Return 0
+End 0
+
+# func 29: kss::map_activity_type(len) -> 1 valid, 0 invalid
+$fn_29 = Func kss::map_activity_type
+local %len = 0
+local %i = 1
+local %ch = 2
+
+_ = RegionStore 5 S_ACT_TYPE_LEN 0
+_ = RegionStore 5 S_ACT_PFX_LEN 0
+$f29_b1 = CmpLt %len 1
+$f29_b2 = CmpGt %len 64
+$f29_bad = MaskOr $f29_b1 $f29_b2
+If $f29_bad
+  Return 0
+End
+
+%i = 0
+Block
+  Loop proof=0
+    $f29_l1 = CmpLt %i %len
+    $f29_l2 = MaskNot $f29_l1
+    BrIf $f29_l2 1
+    $f29_si = Add B_G0_IN %i
+    $f29_sa = RegionLoad u8x1 4 $f29_si
+    %ch = Cast i64x1 $f29_sa
+    $f29_u1 = CmpLt %ch 65
+    $f29_u2 = MaskNot $f29_u1
+    $f29_u3 = CmpGt %ch 90
+    $f29_u4 = MaskNot $f29_u3
+    $f29_up = MaskAnd $f29_u2 $f29_u4
+    If $f29_up
+      %ch = Add %ch 32
+    End
+    $f29_di = Add B_G0_LOW %i
+    $f29_dc = Cast u8x1 %ch
+    _ = RegionStore u8x1 4 $f29_di $f29_dc
+    %i = Add %i 1
+    Br 0
+  End
+End
+
+$f29_wa1 = Call 18(B_G0_LOW, %len, A_WHATSAPP.off, A_WHATSAPP.len)
+$f29_wa2 = Call 18(B_G0_LOW, %len, A_WA.off, A_WA.len)
+$f29_wa1e = CmpEq $f29_wa1 1
+$f29_wa2e = CmpEq $f29_wa2 1
+$f29_wa = MaskOr $f29_wa1e $f29_wa2e
+If $f29_wa
+  $f29_t1 = Call 19(B_ACT_TYPE, A_FOLLOWUP.off, A_FOLLOWUP.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t1
+  $f29_p1 = Call 19(B_ACT_PFX, P_WA.off, P_WA.len)
+  _ = RegionStore 5 S_ACT_PFX_LEN $f29_p1
+  Return 1
+End
+
+$f29_za1 = Call 18(B_G0_LOW, %len, A_ZALO.off, A_ZALO.len)
+$f29_za = CmpEq $f29_za1 1
+If $f29_za
+  $f29_t2 = Call 19(B_ACT_TYPE, A_FOLLOWUP.off, A_FOLLOWUP.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t2
+  $f29_p2 = Call 19(B_ACT_PFX, P_ZALO.off, P_ZALO.len)
+  _ = RegionStore 5 S_ACT_PFX_LEN $f29_p2
+  Return 1
+End
+
+$f29_au1 = Call 18(B_G0_LOW, %len, A_AUDIT.off, A_AUDIT.len)
+$f29_au2 = Call 18(B_G0_LOW, %len, A_AUDIT2.off, A_AUDIT2.len)
+$f29_au1e = CmpEq $f29_au1 1
+$f29_au2e = CmpEq $f29_au2 1
+$f29_au = MaskOr $f29_au1e $f29_au2e
+If $f29_au
+  $f29_t3 = Call 19(B_ACT_TYPE, A_DEMO.off, A_DEMO.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t3
+  $f29_p3 = Call 19(B_ACT_PFX, P_AUDIT.off, P_AUDIT.len)
+  _ = RegionStore 5 S_ACT_PFX_LEN $f29_p3
+  Return 1
+End
+
+$f29_em1 = Call 18(B_G0_LOW, %len, A_EMAIL.off, A_EMAIL.len)
+$f29_em = CmpEq $f29_em1 1
+If $f29_em
+  $f29_t4 = Call 19(B_ACT_TYPE, A_EMAIL.off, A_EMAIL.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t4
+  Return 1
+End
+
+$f29_ca1 = Call 18(B_G0_LOW, %len, A_CALL.off, A_CALL.len)
+$f29_ca = CmpEq $f29_ca1 1
+If $f29_ca
+  $f29_t5 = Call 19(B_ACT_TYPE, A_CALL.off, A_CALL.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t5
+  Return 1
+End
+
+$f29_me1 = Call 18(B_G0_LOW, %len, A_MEETING.off, A_MEETING.len)
+$f29_me = CmpEq $f29_me1 1
+If $f29_me
+  $f29_t6 = Call 19(B_ACT_TYPE, A_MEETING.off, A_MEETING.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t6
+  Return 1
+End
+
+$f29_de1 = Call 18(B_G0_LOW, %len, A_DEMO.off, A_DEMO.len)
+$f29_de = CmpEq $f29_de1 1
+If $f29_de
+  $f29_t7 = Call 19(B_ACT_TYPE, A_DEMO.off, A_DEMO.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t7
+  Return 1
+End
+
+$f29_fu1 = Call 18(B_G0_LOW, %len, A_FOLLOWUP.off, A_FOLLOWUP.len)
+$f29_fu = CmpEq $f29_fu1 1
+If $f29_fu
+  $f29_t8 = Call 19(B_ACT_TYPE, A_FOLLOWUP.off, A_FOLLOWUP.len)
+  _ = RegionStore 5 S_ACT_TYPE_LEN $f29_t8
+  Return 1
+End
+
+Return 0
+End 0

@@ -1,0 +1,1230 @@
+# RS #549: Pure-Rul shared state, JSON writer/escaper, response scanner, and 128-bit FNV-1a hasher
+# for rsale-kelvot-sync (0 Rust, 100% Compact .rul).
+cap FS_READ|FS_WRITE|DIVERGE
+default fg=1 pol=simd
+
+const KSH_CFG_MAX = 16384
+const KSH_META_MAX = 32
+const KSH_REQ_MAX = 262144
+const KSH_BODY_MAX = 1048576
+const JSON_SRC_MAX = 4194304
+const JSON_TAPE_MAX = 4194304
+const JSON_STACK_MAX = 256
+const JSON_OUT_MAX = 4194304
+
+const KSO_CFG_MAX = 65536
+const KSO_OPT_MAX = 64
+const KSO_WORK_MAX = 262144
+const KSO_OUT_MAX = 65536
+
+# Offsets in ksh.cfg
+const CFG_AUTH = 2048
+const CFG_IDEM = 4096
+const CFG_PATH = 4608
+const CFG_URL = 8704
+const M_AUTH_LEN = 10
+const M_IDEM_LEN = 11
+const M_BODY_LEN = 6
+
+# Offsets in kso.cfg (region 8)
+const O_KELVOT_URL = 0
+const O_RSALE_URL = 2048
+const O_KELVOT_KEY = 4096
+const O_RSALE_TOK = 6144
+const O_STATE_DB = 8192
+const O_INPUT_FILE = 12288
+const O_RSALE_LEAD_ID = 16384
+const O_KELVOT_LEAD_ID = 16640
+const O_OPP_ID = 16896
+const O_PARTNER_NAME = 17152
+const O_ACT_TYPE = 17664
+const O_SUMMARY = 17792
+const O_VOC = 19840
+const O_ASSIGNED_TO = 28032
+const O_DUE_DATE = 28544
+const O_ACT_KEY = 28672
+const O_TITLE = 29184
+const O_EXP_REV = 30208
+const O_CURRENCY = 30336
+const O_TAGS = 30400
+const O_PIPELINE = 32448
+const O_STAGE = 32960
+const O_CLOSE_DATE = 33088
+const O_NOTES = 33216
+const O_SEARCH = 41408
+const O_LIMIT = 41920
+
+# Offsets in kso.work (region 10)
+const W_ID = 0
+const W_COMP = 256
+const W_NAME = 768
+const W_EMAIL = 1280
+const W_PHONE = 1792
+const W_SRC = 2048
+const W_CAT = 2304
+const W_TIER = 2816
+const W_PORT = 2944
+const W_OWNER = 3200
+const W_ONOTES = 3456
+const W_FNOTES = 7552
+const W_HASH = 12160
+const W_EXT_ID = 12224
+const W_TMP1 = 12480
+const W_TMP2 = 16576
+const W_SCAN_KEY = 20672
+
+# Indices in kso.opt (region 9)
+const P_KELVOT_URL_LEN = 0
+const P_RSALE_URL_LEN = 1
+const P_KELVOT_KEY_LEN = 2
+const P_RSALE_TOK_LEN = 3
+const P_STATE_DB_LEN = 4
+const P_INPUT_FILE_LEN = 5
+const P_DRY_RUN = 6
+const P_JSON_OUT = 7
+const P_RSALE_LEAD_ID_LEN = 8
+const P_KELVOT_LEAD_ID_LEN = 9
+const P_OPP_ID_LEN = 10
+const P_PARTNER_NAME_LEN = 11
+const P_ACT_TYPE_LEN = 12
+const P_SUMMARY_LEN = 13
+const P_VOC_LEN = 14
+const P_ASSIGNED_TO_LEN = 15
+const P_DUE_DATE_LEN = 16
+const P_ACT_KEY_LEN = 17
+const P_TITLE_LEN = 18
+const P_EXP_REV_LEN = 19
+const P_CURRENCY_LEN = 20
+const P_MEDDIC_SCORE = 21
+const P_TAGS_LEN = 22
+const P_PIPELINE_LEN = 23
+const P_STAGE_LEN = 24
+const P_CLOSE_DATE_LEN = 25
+const P_NOTES_LEN = 26
+const P_SEARCH_LEN = 27
+const P_LIMIT_LEN = 28
+const P_BANT_BUDGET = 29
+const P_BANT_AUTH = 30
+const P_BANT_NEED = 31
+const P_BANT_TIME = 32
+
+import region ksh.cfg 0
+import region ksh.meta 1
+import region ksh.req 2
+import region ksh.body 3
+import region json.src 4
+import region json.tape 5
+import region json.stack 6
+import region json.out 7
+export region kso.cfg 8
+export region kso.opt 9
+export region kso.work 10
+export region kso.out 11
+
+import func json::init 0
+import func json::parse 1
+import func json::node_kind 2
+import func json::node_off 3
+import func json::node_len 4
+import func json::obj_find_key 5
+import func json::unescape_str 6
+import func json::read_i64 7
+
+export func ksj::init 8
+export func ksj::zero_secrets 9
+export func ksj::req_put_ch 10
+export func ksj::req_put_work 11
+export func ksj::req_put_cfg 12
+export func ksj::req_put_json_work 13
+export func ksj::req_put_json_cfg 14
+export func ksj::req_put_i64 15
+export func ksj::out_put_ch 16
+export func ksj::out_put_work 17
+export func ksj::out_put_cfg 18
+export func ksj::out_put_json_work 19
+export func ksj::out_put_json_cfg 20
+export func ksj::out_put_i64 21
+export func ksj::emit_out 22
+export func ksj::hash_req_to_work 23
+export func ksj::scan_body_str 24
+export func ksj::jget_str_to_work 25
+export func ksj::jget_i64_clamp 26
+export func ksj::read_file_to_jsrc 27
+export func ksj::url_enc_cfg_to_path 28
+
+data seg 0 {
+  HEX = "0123456789abcdef"
+  HEXU = "0123456789ABCDEF"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=KSH_CFG_MAX witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=KSH_META_MAX witness=i64:plain
+proof auto rule=region_decl target=2 lo=0 hi=KSH_REQ_MAX witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=KSH_BODY_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=JSON_SRC_MAX witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=JSON_TAPE_MAX witness=i64:plain
+proof auto rule=region_decl target=6 lo=0 hi=JSON_STACK_MAX witness=i64:plain
+proof auto rule=region_decl target=7 lo=0 hi=JSON_OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=8 lo=0 hi=KSO_CFG_MAX witness=u8:plain
+proof auto rule=region_decl target=9 lo=0 hi=KSO_OPT_MAX witness=i64:plain
+proof auto rule=region_decl target=10 lo=0 hi=KSO_WORK_MAX witness=u8:plain
+proof auto rule=region_decl target=11 lo=0 hi=KSO_OUT_MAX witness=u8:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=5 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=11 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=12 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=16 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=17 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=20 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=21 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=22 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=23 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=24 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=25 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=26 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=27 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+
+func_region_effect func=0 slots=4..=7 pre=owned post=owned
+func_region_effect func=1 slots=4..=6 pre=owned post=owned
+func_region_effect func=2 slot=5 pre=owned post=owned
+func_region_effect func=3 slot=5 pre=owned post=owned
+func_region_effect func=4 slot=5 pre=owned post=owned
+func_region_effect func=5 slots=4,5,7 pre=owned post=owned
+func_region_effect func=6 slots=4,5,7 pre=owned post=owned
+func_region_effect func=7 slots=4,5 pre=owned post=owned
+func_region_effect func=8 slots=4..=11 pre=owned post=owned
+func_region_effect func=9 slots=0,1,8,9 pre=owned post=owned
+func_region_effect func=10 slot=2 pre=owned post=owned
+func_region_effect func=11 slots=2,10 pre=owned post=owned
+func_region_effect func=12 slots=2,8 pre=owned post=owned
+func_region_effect func=13 slots=2,10 pre=owned post=owned
+func_region_effect func=14 slots=2,8 pre=owned post=owned
+func_region_effect func=15 slot=2 pre=owned post=owned
+func_region_effect func=16 slot=11 pre=owned post=owned
+func_region_effect func=17 slots=10,11 pre=owned post=owned
+func_region_effect func=18 slots=8,11 pre=owned post=owned
+func_region_effect func=19 slots=10,11 pre=owned post=owned
+func_region_effect func=20 slots=8,11 pre=owned post=owned
+func_region_effect func=21 slot=11 pre=owned post=owned
+func_region_effect func=22 slot=11 pre=owned post=owned
+func_region_effect func=23 slots=2,10 pre=owned post=owned
+func_region_effect func=24 slots=1,3,10 pre=owned post=owned
+func_region_effect func=25 slots=4,5,7,10 pre=owned post=owned
+func_region_effect func=26 slots=4,5,7 pre=owned post=owned
+func_region_effect func=27 slots=4,8 pre=owned post=owned
+func_region_effect func=28 slots=0,8 pre=owned post=owned
+
+# func 8: ksj::init() -> 0
+$fn_8 = Func ksj::init
+local %i = 0
+_ = RegionNew u8x1 4 524288
+_ = RegionNew u8x1 7 65536
+_ = RegionNew u8x1 8 KSO_CFG_MAX
+_ = RegionNew 9 KSO_OPT_MAX
+_ = RegionNew u8x1 10 KSO_WORK_MAX
+_ = RegionNew u8x1 11 KSO_OUT_MAX
+_ = Call json::init()
+%i = 0
+Block
+  Loop proof=0
+    $f8_1 = CmpLt %i KSO_OPT_MAX
+    $f8_2 = MaskNot $f8_1
+    BrIf $f8_2 1
+    _ = RegionStore 9 %i 0
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 9 P_MEDDIC_SCORE -1
+_ = RegionStore 9 P_BANT_BUDGET -1
+_ = RegionStore 9 P_BANT_AUTH -1
+_ = RegionStore 9 P_BANT_NEED -1
+_ = RegionStore 9 P_BANT_TIME -1
+Return 0
+End 0
+
+# func 9: ksj::zero_secrets() -> 0 (zeroes KELVOT API key and RSale token in kso.cfg and ksh.cfg)
+$fn_9 = Func ksj::zero_secrets
+local %i = 0
+%i = 0
+Block
+  Loop proof=0
+    $f9_1 = CmpLt %i 4096
+    $f9_2 = MaskNot $f9_1
+    BrIf $f9_2 1
+    $f9_a = Add O_KELVOT_KEY %i
+    $f9_z = Cast u8x1 0
+    _ = RegionStore u8x1 8 $f9_a $f9_z
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f9_3 = CmpLt %i 2048
+    $f9_4 = MaskNot $f9_3
+    BrIf $f9_4 1
+    $f9_b = Add CFG_AUTH %i
+    $f9_z2 = Cast u8x1 0
+    _ = RegionStore u8x1 0 $f9_b $f9_z2
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = RegionStore 9 P_KELVOT_KEY_LEN 0
+_ = RegionStore 9 P_RSALE_TOK_LEN 0
+_ = RegionStore 1 M_AUTH_LEN 0
+Return 0
+End 0
+
+# func 10: ksj::req_put_ch(pos, ch) -> new_pos
+$fn_10 = Func ksj::req_put_ch
+local %pos = 0
+local %ch = 1
+$f10_1 = CmpLt %pos KSH_REQ_MAX
+If $f10_1
+  $f10_c = Cast u8x1 %ch
+  _ = RegionStore u8x1 2 %pos $f10_c
+  $f10_n = Add %pos 1
+  Return $f10_n
+End
+Return %pos
+End 0
+
+# func 11: ksj::req_put_work(pos, woff, len) -> new_pos
+$fn_11 = Func ksj::req_put_work
+local %pos = 0
+local %woff = 1
+local %len = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f11_1 = CmpLt %i %len
+    $f11_2 = MaskNot $f11_1
+    BrIf $f11_2 1
+    $f11_d = Add %pos %i
+    $f11_ok = CmpLt $f11_d KSH_REQ_MAX
+    $f11_nok = MaskNot $f11_ok
+    BrIf $f11_nok 1
+    $f11_s = Add %woff %i
+    $f11_b = RegionLoad u8x1 10 $f11_s
+    _ = RegionStore u8x1 2 $f11_d $f11_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f11_r = Add %pos %i
+Return $f11_r
+End 0
+
+# func 12: ksj::req_put_cfg(pos, coff, len) -> new_pos
+$fn_12 = Func ksj::req_put_cfg
+local %pos = 0
+local %coff = 1
+local %len = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f12_1 = CmpLt %i %len
+    $f12_2 = MaskNot $f12_1
+    BrIf $f12_2 1
+    $f12_d = Add %pos %i
+    $f12_ok = CmpLt $f12_d KSH_REQ_MAX
+    $f12_nok = MaskNot $f12_ok
+    BrIf $f12_nok 1
+    $f12_s = Add %coff %i
+    $f12_b = RegionLoad u8x1 8 $f12_s
+    _ = RegionStore u8x1 2 $f12_d $f12_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f12_r = Add %pos %i
+Return $f12_r
+End 0
+
+# func 13: ksj::req_put_json_work(pos, woff, len) -> new_pos (writes JSON-escaped string WITH quotes)
+$fn_13 = Func ksj::req_put_json_work
+local %pos = 0
+local %woff = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+%pos = Call 10(%pos, 34)
+%i = 0
+Block
+  Loop proof=0
+    $f13_1 = CmpLt %i %len
+    $f13_2 = MaskNot $f13_1
+    BrIf $f13_2 1
+    $f13_s = Add %woff %i
+    $f13_b = RegionLoad u8x1 10 $f13_s
+    %ch = Cast i64x1 $f13_b
+    $f13_q = CmpEq %ch 34
+    $f13_bs = CmpEq %ch 92
+    $f13_qb = MaskOr $f13_q $f13_bs
+    If $f13_qb
+      %pos = Call 10(%pos, 92)
+      %pos = Call 10(%pos, %ch)
+    Else
+      $f13_nl = CmpEq %ch 10
+      If $f13_nl
+        %pos = Call 10(%pos, 92)
+        %pos = Call 10(%pos, 110)
+      Else
+        $f13_cr = CmpEq %ch 13
+        If $f13_cr
+          %pos = Call 10(%pos, 92)
+          %pos = Call 10(%pos, 114)
+        Else
+          $f13_tb = CmpEq %ch 9
+          If $f13_tb
+            %pos = Call 10(%pos, 92)
+            %pos = Call 10(%pos, 116)
+          Else
+            $f13_ctl = CmpLt %ch 32
+            If $f13_ctl
+              %pos = Call 10(%pos, 32)
+            Else
+              %pos = Call 10(%pos, %ch)
+            End
+          End
+        End
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%pos = Call 10(%pos, 34)
+Return %pos
+End 0
+
+# func 14: ksj::req_put_json_cfg(pos, coff, len) -> new_pos (writes JSON-escaped string WITH quotes)
+$fn_14 = Func ksj::req_put_json_cfg
+local %pos = 0
+local %coff = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+%pos = Call 10(%pos, 34)
+%i = 0
+Block
+  Loop proof=0
+    $f14_1 = CmpLt %i %len
+    $f14_2 = MaskNot $f14_1
+    BrIf $f14_2 1
+    $f14_s = Add %coff %i
+    $f14_b = RegionLoad u8x1 8 $f14_s
+    %ch = Cast i64x1 $f14_b
+    $f14_q = CmpEq %ch 34
+    $f14_bs = CmpEq %ch 92
+    $f14_qb = MaskOr $f14_q $f14_bs
+    If $f14_qb
+      %pos = Call 10(%pos, 92)
+      %pos = Call 10(%pos, %ch)
+    Else
+      $f14_nl = CmpEq %ch 10
+      If $f14_nl
+        %pos = Call 10(%pos, 92)
+        %pos = Call 10(%pos, 110)
+      Else
+        $f14_cr = CmpEq %ch 13
+        If $f14_cr
+          %pos = Call 10(%pos, 92)
+          %pos = Call 10(%pos, 114)
+        Else
+          $f14_tb = CmpEq %ch 9
+          If $f14_tb
+            %pos = Call 10(%pos, 92)
+            %pos = Call 10(%pos, 116)
+          Else
+            $f14_ctl = CmpLt %ch 32
+            If $f14_ctl
+              %pos = Call 10(%pos, 32)
+            Else
+              %pos = Call 10(%pos, %ch)
+            End
+          End
+        End
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%pos = Call 10(%pos, 34)
+Return %pos
+End 0
+
+# func 15: ksj::req_put_i64(pos, val) -> new_pos
+$fn_15 = Func ksj::req_put_i64
+local %pos = 0
+local %val = 1
+local %cnt = 2
+local %tmp = 3
+local %i = 4
+$f15_neg = CmpLt %val 0
+If $f15_neg
+  %pos = Call 10(%pos, 45)
+  %val = Sub 0 %val
+End
+$f15_z = CmpEq %val 0
+If $f15_z
+  %pos = Call 10(%pos, 48)
+  Return %pos
+End
+%cnt = 0
+%tmp = %val
+Block
+  Loop proof=0
+    $f15_1 = CmpGt %tmp 0
+    $f15_2 = MaskNot $f15_1
+    BrIf $f15_2 1
+    $f15_r = Rem %tmp 10
+    $f15_ch = Add $f15_r 48
+    $f15_d = Add 262112 %cnt
+    $f15_c = Cast u8x1 $f15_ch
+    _ = RegionStore u8x1 2 $f15_d $f15_c
+    %tmp = Div %tmp 10
+    %cnt = Add %cnt 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f15_3 = CmpLt %i %cnt
+    $f15_4 = MaskNot $f15_3
+    BrIf $f15_4 1
+    $f15_c1 = Sub %cnt 1
+    $f15_c2 = Sub $f15_c1 %i
+    $f15_s = Add 262112 $f15_c2
+    $f15_b = RegionLoad u8x1 2 $f15_s
+    $f15_v = Cast i64x1 $f15_b
+    %pos = Call 10(%pos, $f15_v)
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %pos
+End 0
+
+# func 16: ksj::out_put_ch(pos, ch) -> new_pos
+$fn_16 = Func ksj::out_put_ch
+local %pos = 0
+local %ch = 1
+$f16_1 = CmpLt %pos KSO_OUT_MAX
+If $f16_1
+  $f16_c = Cast u8x1 %ch
+  _ = RegionStore u8x1 11 %pos $f16_c
+  $f16_n = Add %pos 1
+  Return $f16_n
+End
+Return %pos
+End 0
+
+# func 17: ksj::out_put_work(pos, woff, len) -> new_pos
+$fn_17 = Func ksj::out_put_work
+local %pos = 0
+local %woff = 1
+local %len = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f17_1 = CmpLt %i %len
+    $f17_2 = MaskNot $f17_1
+    BrIf $f17_2 1
+    $f17_d = Add %pos %i
+    $f17_ok = CmpLt $f17_d KSO_OUT_MAX
+    $f17_nok = MaskNot $f17_ok
+    BrIf $f17_nok 1
+    $f17_s = Add %woff %i
+    $f17_b = RegionLoad u8x1 10 $f17_s
+    _ = RegionStore u8x1 11 $f17_d $f17_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f17_r = Add %pos %i
+Return $f17_r
+End 0
+
+# func 18: ksj::out_put_cfg(pos, coff, len) -> new_pos
+$fn_18 = Func ksj::out_put_cfg
+local %pos = 0
+local %coff = 1
+local %len = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f18_1 = CmpLt %i %len
+    $f18_2 = MaskNot $f18_1
+    BrIf $f18_2 1
+    $f18_d = Add %pos %i
+    $f18_ok = CmpLt $f18_d KSO_OUT_MAX
+    $f18_nok = MaskNot $f18_ok
+    BrIf $f18_nok 1
+    $f18_s = Add %coff %i
+    $f18_b = RegionLoad u8x1 8 $f18_s
+    _ = RegionStore u8x1 11 $f18_d $f18_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f18_r = Add %pos %i
+Return $f18_r
+End 0
+
+# func 19: ksj::out_put_json_work(pos, woff, len) -> new_pos
+$fn_19 = Func ksj::out_put_json_work
+local %pos = 0
+local %woff = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+%pos = Call 16(%pos, 34)
+%i = 0
+Block
+  Loop proof=0
+    $f19_1 = CmpLt %i %len
+    $f19_2 = MaskNot $f19_1
+    BrIf $f19_2 1
+    $f19_s = Add %woff %i
+    $f19_b = RegionLoad u8x1 10 $f19_s
+    %ch = Cast i64x1 $f19_b
+    $f19_q = CmpEq %ch 34
+    $f19_bs = CmpEq %ch 92
+    $f19_qb = MaskOr $f19_q $f19_bs
+    If $f19_qb
+      %pos = Call 16(%pos, 92)
+      %pos = Call 16(%pos, %ch)
+    Else
+      $f19_nl = CmpEq %ch 10
+      If $f19_nl
+        %pos = Call 16(%pos, 92)
+        %pos = Call 16(%pos, 110)
+      Else
+        $f19_cr = CmpEq %ch 13
+        If $f19_cr
+          %pos = Call 16(%pos, 92)
+          %pos = Call 16(%pos, 114)
+        Else
+          $f19_tb = CmpEq %ch 9
+          If $f19_tb
+            %pos = Call 16(%pos, 92)
+            %pos = Call 16(%pos, 116)
+          Else
+            $f19_ctl = CmpLt %ch 32
+            If $f19_ctl
+              %pos = Call 16(%pos, 32)
+            Else
+              %pos = Call 16(%pos, %ch)
+            End
+          End
+        End
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%pos = Call 16(%pos, 34)
+Return %pos
+End 0
+
+# func 20: ksj::out_put_json_cfg(pos, coff, len) -> new_pos
+$fn_20 = Func ksj::out_put_json_cfg
+local %pos = 0
+local %coff = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+%pos = Call 16(%pos, 34)
+%i = 0
+Block
+  Loop proof=0
+    $f20_1 = CmpLt %i %len
+    $f20_2 = MaskNot $f20_1
+    BrIf $f20_2 1
+    $f20_s = Add %coff %i
+    $f20_b = RegionLoad u8x1 8 $f20_s
+    %ch = Cast i64x1 $f20_b
+    $f20_q = CmpEq %ch 34
+    $f20_bs = CmpEq %ch 92
+    $f20_qb = MaskOr $f20_q $f20_bs
+    If $f20_qb
+      %pos = Call 16(%pos, 92)
+      %pos = Call 16(%pos, %ch)
+    Else
+      $f20_nl = CmpEq %ch 10
+      If $f20_nl
+        %pos = Call 16(%pos, 92)
+        %pos = Call 16(%pos, 110)
+      Else
+        $f20_cr = CmpEq %ch 13
+        If $f20_cr
+          %pos = Call 16(%pos, 92)
+          %pos = Call 16(%pos, 114)
+        Else
+          $f20_tb = CmpEq %ch 9
+          If $f20_tb
+            %pos = Call 16(%pos, 92)
+            %pos = Call 16(%pos, 116)
+          Else
+            $f20_ctl = CmpLt %ch 32
+            If $f20_ctl
+              %pos = Call 16(%pos, 32)
+            Else
+              %pos = Call 16(%pos, %ch)
+            End
+          End
+        End
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%pos = Call 16(%pos, 34)
+Return %pos
+End 0
+
+# func 21: ksj::out_put_i64(pos, val) -> new_pos
+$fn_21 = Func ksj::out_put_i64
+local %pos = 0
+local %val = 1
+local %cnt = 2
+local %tmp = 3
+local %i = 4
+$f21_neg = CmpLt %val 0
+If $f21_neg
+  %pos = Call 16(%pos, 45)
+  %val = Sub 0 %val
+End
+$f21_z = CmpEq %val 0
+If $f21_z
+  %pos = Call 16(%pos, 48)
+  Return %pos
+End
+%cnt = 0
+%tmp = %val
+Block
+  Loop proof=0
+    $f21_1 = CmpGt %tmp 0
+    $f21_2 = MaskNot $f21_1
+    BrIf $f21_2 1
+    $f21_r = Rem %tmp 10
+    $f21_ch = Add $f21_r 48
+    $f21_d = Add 65504 %cnt
+    $f21_c = Cast u8x1 $f21_ch
+    _ = RegionStore u8x1 11 $f21_d $f21_c
+    %tmp = Div %tmp 10
+    %cnt = Add %cnt 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f21_3 = CmpLt %i %cnt
+    $f21_4 = MaskNot $f21_3
+    BrIf $f21_4 1
+    $f21_c1 = Sub %cnt 1
+    $f21_c2 = Sub $f21_c1 %i
+    $f21_s = Add 65504 $f21_c2
+    $f21_b = RegionLoad u8x1 11 $f21_s
+    $f21_v = Cast i64x1 $f21_b
+    %pos = Call 16(%pos, $f21_v)
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %pos
+End 0
+
+# func 22: ksj::emit_out(fd, len) -> 0
+$fn_22 = Func ksj::emit_out
+local %fd = 0
+local %len = 1
+local %sent = 2
+local %n = 3
+%sent = 0
+Block
+  Loop proof=0
+    $f22_1 = CmpLt %sent %len
+    $f22_2 = MaskNot $f22_1
+    BrIf $f22_2 1
+    $f22_rem = Sub %len %sent
+    %n = SysWrite %fd 11 %sent $f22_rem
+    $f22_g = CmpGt %n 0
+    $f22_ng = MaskNot $f22_g
+    BrIf $f22_ng 1
+    %sent = Add %sent %n
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 23: ksj::hash_req_to_work(req_len, dst_woff) -> 32 (128-bit dual FNV-1a lowercase hex)
+$fn_23 = Func ksj::hash_req_to_work
+local %len = 0
+local %dst = 1
+local %h1 = 2
+local %h2 = 3
+local %i = 4
+local %b = 5
+local %nib = 6
+# Two independent 64-bit FNV-1a hashes (basis1 = 14695981039346656037 signed -3750763034362895579, basis2 = 0x6c62272e07bb0142)
+%h1 = -3750763034362895579
+%h2 = 7809847782465536322
+%i = 0
+Block
+  Loop proof=0
+    $f23_1 = CmpLt %i %len
+    $f23_2 = MaskNot $f23_1
+    BrIf $f23_2 1
+    $f23_ba = RegionLoad u8x1 2 %i
+    %b = Cast i64x1 $f23_ba
+    $f23_x1 = BitXor %h1 %b
+    %h1 = Mul $f23_x1 1099511628211
+    $f23_bi = Add %b %i
+    $f23_x2 = BitXor %h2 $f23_bi
+    %h2 = Mul $f23_x2 1099511628211
+    %i = Add %i 1
+    Br 0
+  End
+End
+%i = 0
+Block
+  Loop proof=0
+    $f23_3 = CmpLt %i 16
+    $f23_4 = MaskNot $f23_3
+    BrIf $f23_4 1
+    $f23_s1 = Sub 15 %i
+    $f23_sh = Mul $f23_s1 4
+    $f23_v1 = ShrU %h1 $f23_sh
+    %nib = BitAnd $f23_v1 15
+    $f23_hx1 = Add HEX.off %nib
+    $f23_hc1 = ConstDataLoad u8x1 0 $f23_hx1
+    $f23_d1 = Add %dst %i
+    _ = RegionStore u8x1 10 $f23_d1 $f23_hc1
+    $f23_v2 = ShrU %h2 $f23_sh
+    %nib = BitAnd $f23_v2 15
+    $f23_hx2 = Add HEX.off %nib
+    $f23_hc2 = ConstDataLoad u8x1 0 $f23_hx2
+    $f23_d2a = Add %dst 16
+    $f23_d2 = Add $f23_d2a %i
+    _ = RegionStore u8x1 10 $f23_d2 $f23_hc2
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return 32
+End 0
+
+# func 24: ksj::scan_body_str(start_off, key_len, dst_woff, max_len) -> len >= 0 or -1
+# Scans ksh.body[start_off..body_len) for `"<key>"` (key in kso.work[W_SCAN_KEY..+key_len))
+# followed by optional ws, ':', optional ws, '"', and copies string value into kso.work[dst_woff..].
+$fn_24 = Func ksj::scan_body_str
+local %start = 0
+local %klen = 1
+local %dst = 2
+local %maxl = 3
+local %blen = 4
+local %pos = 5
+local %j = 6
+local %ok = 7
+local %p = 8
+local %ch = 9
+local %out = 10
+
+%blen = RegionLoad 1 M_BODY_LEN
+%pos = %start
+Block
+  Loop proof=0
+    $f24_n1 = Add %pos %klen
+    $f24_n2 = Add $f24_n1 3
+    $f24_ok1 = CmpLt $f24_n2 %blen
+    $f24_nok1 = MaskNot $f24_ok1
+    BrIf $f24_nok1 1
+    $f24_ba = RegionLoad u8x1 3 %pos
+    %ch = Cast i64x1 $f24_ba
+    $f24_isq = CmpEq %ch 34
+    If $f24_isq
+      # Check closing quote at pos + 1 + klen
+      $f24_eqi = Add %pos 1
+      $f24_eqi2 = Add $f24_eqi %klen
+      $f24_eqb = RegionLoad u8x1 3 $f24_eqi2
+      $f24_eqc = Cast i64x1 $f24_eqb
+      $f24_hasq = CmpEq $f24_eqc 34
+      If $f24_hasq
+        %ok = 1
+        %j = 0
+        Block
+          Loop proof=0
+            $f24_j1 = CmpLt %j %klen
+            $f24_j2 = MaskNot $f24_j1
+            BrIf $f24_j2 1
+            $f24_bi = Add $f24_eqi %j
+            $f24_bb = RegionLoad u8x1 3 $f24_bi
+            $f24_bc = Cast i64x1 $f24_bb
+            $f24_ki = Add W_SCAN_KEY %j
+            $f24_kb = RegionLoad u8x1 10 $f24_ki
+            $f24_kc = Cast i64x1 $f24_kb
+            $f24_meq = CmpEq $f24_bc $f24_kc
+            $f24_mne = MaskNot $f24_meq
+            If $f24_mne
+              %ok = 0
+              Br 2
+            End
+            %j = Add %j 1
+            Br 0
+          End
+        End
+        $f24_mok = CmpEq %ok 1
+        If $f24_mok
+          %p = Add $f24_eqi2 1
+          # Skip ws
+          Block
+            Loop proof=0
+              $f24_w1 = CmpLt %p %blen
+              $f24_w2 = MaskNot $f24_w1
+              BrIf $f24_w2 1
+              $f24_wb = RegionLoad u8x1 3 %p
+              %ch = Cast i64x1 $f24_wb
+              $f24_ws1 = CmpEq %ch 32
+              $f24_ws2 = CmpEq %ch 9
+              $f24_ws3 = CmpEq %ch 10
+              $f24_ws4 = CmpEq %ch 13
+              $f24_w12 = MaskOr $f24_ws1 $f24_ws2
+              $f24_w34 = MaskOr $f24_ws3 $f24_ws4
+              $f24_ws = MaskOr $f24_w12 $f24_w34
+              $f24_nws = MaskNot $f24_ws
+              BrIf $f24_nws 1
+              %p = Add %p 1
+              Br 0
+            End
+          End
+          $f24_col0 = CmpLt %p %blen
+          If $f24_col0
+            $f24_colb = RegionLoad u8x1 3 %p
+            $f24_colc = Cast i64x1 $f24_colb
+            $f24_iscol = CmpEq $f24_colc 58
+            If $f24_iscol
+              %p = Add %p 1
+              Block
+                Loop proof=0
+                  $f24_v1 = CmpLt %p %blen
+                  $f24_v2 = MaskNot $f24_v1
+                  BrIf $f24_v2 1
+                  $f24_vb = RegionLoad u8x1 3 %p
+                  %ch = Cast i64x1 $f24_vb
+                  $f24_vs1 = CmpEq %ch 32
+                  $f24_vs2 = CmpEq %ch 9
+                  $f24_vs3 = CmpEq %ch 10
+                  $f24_vs4 = CmpEq %ch 13
+                  $f24_v12 = MaskOr $f24_vs1 $f24_vs2
+                  $f24_v34 = MaskOr $f24_vs3 $f24_vs4
+                  $f24_vs = MaskOr $f24_v12 $f24_v34
+                  $f24_nvs = MaskNot $f24_vs
+                  BrIf $f24_nvs 1
+                  %p = Add %p 1
+                  Br 0
+                End
+              End
+              $f24_vq0 = CmpLt %p %blen
+              If $f24_vq0
+                $f24_vqb = RegionLoad u8x1 3 %p
+                $f24_vqc = Cast i64x1 $f24_vqb
+                $f24_isvq = CmpEq $f24_vqc 34
+                If $f24_isvq
+                  %p = Add %p 1
+                  %out = 0
+                  Block
+                    Loop proof=0
+                      $f24_s1 = CmpLt %p %blen
+                      $f24_s2 = MaskNot $f24_s1
+                      BrIf $f24_s2 1
+                      $f24_sb = RegionLoad u8x1 3 %p
+                      %ch = Cast i64x1 $f24_sb
+                      $f24_endq = CmpEq %ch 34
+                      BrIf $f24_endq 1
+                      $f24_esc = CmpEq %ch 92
+                      If $f24_esc
+                        %p = Add %p 1
+                        $f24_el = CmpLt %p %blen
+                        If $f24_el
+                          $f24_eb = RegionLoad u8x1 3 %p
+                          %ch = Cast i64x1 $f24_eb
+                        End
+                      End
+                      $f24_fit = CmpLt %out %maxl
+                      If $f24_fit
+                        $f24_od = Add %dst %out
+                        $f24_oc = Cast u8x1 %ch
+                        _ = RegionStore u8x1 10 $f24_od $f24_oc
+                        %out = Add %out 1
+                      End
+                      %p = Add %p 1
+                      Br 0
+                    End
+                  End
+                  Return %out
+                End
+              End
+            End
+          End
+        End
+      End
+    End
+    %pos = Add %pos 1
+    Br 0
+  End
+End
+Return -1
+End 0
+
+# func 25: ksj::jget_str_to_work(obj_idx, klen, dst_woff, max_len) -> len >= 0 or -1
+# Key bytes must already be placed in json.out[0..klen).
+# Handles both JSON STRING (unescaped) and JSON NUMBER (raw digits copied from json.src).
+$fn_25 = Func ksj::jget_str_to_work
+local %oidx = 0
+local %klen = 1
+local %dst = 2
+local %maxl = 3
+local %vidx = 4
+local %kind = 5
+local %n = 6
+local %off = 7
+local %i = 8
+
+%vidx = Call json::obj_find_key(%oidx, 0, %klen)
+$f25_nf = CmpLt %vidx 0
+If $f25_nf
+  Return -1
+End
+%kind = Call json::node_kind(%vidx)
+$f25_str = CmpEq %kind 5
+If $f25_str
+  %n = Call json::unescape_str(%vidx, 1024)
+  $f25_err = CmpLt %n 0
+  If $f25_err
+    Return -1
+  End
+  $f25_cap = CmpGt %n %maxl
+  If $f25_cap
+    %n = %maxl
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f25_1 = CmpLt %i %n
+      $f25_2 = MaskNot $f25_1
+      BrIf $f25_2 1
+      $f25_s = Add 1024 %i
+      $f25_b = RegionLoad u8x1 7 $f25_s
+      $f25_d = Add %dst %i
+      _ = RegionStore u8x1 10 $f25_d $f25_b
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  Return %n
+End
+$f25_num = CmpEq %kind 4
+If $f25_num
+  %off = Call json::node_off(%vidx)
+  %n = Call json::node_len(%vidx)
+  $f25_cap2 = CmpGt %n %maxl
+  If $f25_cap2
+    %n = %maxl
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f25_3 = CmpLt %i %n
+      $f25_4 = MaskNot $f25_3
+      BrIf $f25_4 1
+      $f25_s2 = Add %off %i
+      $f25_b2 = RegionLoad u8x1 4 $f25_s2
+      $f25_d2 = Add %dst %i
+      _ = RegionStore u8x1 10 $f25_d2 $f25_b2
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  Return %n
+End
+Return -1
+End 0
+
+# func 26: ksj::jget_i64_clamp(obj_idx, klen, default_val) -> i64
+# Key bytes in json.out[0..klen). Returns parsed int clamped to 0..100 if found, else default_val.
+$fn_26 = Func ksj::jget_i64_clamp
+local %oidx = 0
+local %klen = 1
+local %def = 2
+local %vidx = 3
+local %kind = 4
+local %val = 5
+%vidx = Call json::obj_find_key(%oidx, 0, %klen)
+$f26_nf = CmpLt %vidx 0
+If $f26_nf
+  Return %def
+End
+%kind = Call json::node_kind(%vidx)
+$f26_num = CmpEq %kind 4
+If $f26_num
+  %val = Call json::read_i64(%vidx)
+  $f26_lo = CmpLt %val 0
+  If $f26_lo
+    %val = 0
+  End
+  $f26_hi = CmpGt %val 100
+  If $f26_hi
+    %val = 100
+  End
+  Return %val
+End
+Return %def
+End 0
+
+# func 27: ksj::read_file_to_jsrc(cfg_off, path_len) -> bytes_read >= 0 or <0 on error
+$fn_27 = Func ksj::read_file_to_jsrc
+local %coff = 0
+local %plen = 1
+local %fd = 2
+local %tot = 3
+local %n = 4
+$f27_bad = CmpLt %plen 1
+If $f27_bad
+  Return -1
+End
+$f27_nul = Add %coff %plen
+$f27_z = Cast u8x1 0
+_ = RegionStore u8x1 8 $f27_nul $f27_z
+$f27_a0 = Add %coff 0
+$f27_a1 = Add %plen 0
+$f27_fl = ConstI64 0
+$f27_md = ConstI64 0
+$f27_dfd = ConstI64 -100
+CallArg a=$f27_a0 b=$f27_a1 c=$f27_fl d=$f27_md
+%fd = SysOpenAt $f27_dfd 8
+$f27_of = CmpLt %fd 0
+If $f27_of
+  Return -2
+End
+%tot = 0
+Block
+  Loop proof=0
+    $f27_lt = CmpLt %tot 500000
+    $f27_nlt = MaskNot $f27_lt
+    BrIf $f27_nlt 1
+    $f27_rem = Sub 500000 %tot
+    %n = SysRead %fd 4 %tot $f27_rem
+    $f27_g = CmpGt %n 0
+    $f27_ng = MaskNot $f27_g
+    BrIf $f27_ng 1
+    %tot = Add %tot %n
+    Br 0
+  End
+End
+SysClose %fd
+Return %tot
+End 0
+
+# func 28: ksj::url_enc_cfg_to_path(path_pos, cfg_off, len) -> new_path_pos (writes to ksh.cfg[CFG_PATH+path_pos..])
+$fn_28 = Func ksj::url_enc_cfg_to_path
+local %ppos = 0
+local %coff = 1
+local %len = 2
+local %i = 3
+local %ch = 4
+%i = 0
+Block
+  Loop proof=0
+    $f28_1 = CmpLt %i %len
+    $f28_2 = MaskNot $f28_1
+    BrIf $f28_2 1
+    $f28_s = Add %coff %i
+    $f28_b = RegionLoad u8x1 8 $f28_s
+    %ch = Cast i64x1 $f28_b
+    # Unreserved: A-Z, a-z, 0-9, '-', '_', '.', '~'
+    $f28_u1a = CmpLt %ch 65
+    $f28_u1b = MaskNot $f28_u1a
+    $f28_u1c = CmpGt %ch 90
+    $f28_u1d = MaskNot $f28_u1c
+    $f28_u1 = MaskAnd $f28_u1b $f28_u1d
+    $f28_u2a = CmpLt %ch 97
+    $f28_u2b = MaskNot $f28_u2a
+    $f28_u2c = CmpGt %ch 122
+    $f28_u2d = MaskNot $f28_u2c
+    $f28_u2 = MaskAnd $f28_u2b $f28_u2d
+    $f28_u3a = CmpLt %ch 48
+    $f28_u3b = MaskNot $f28_u3a
+    $f28_u3c = CmpGt %ch 57
+    $f28_u3d = MaskNot $f28_u3c
+    $f28_u3 = MaskAnd $f28_u3b $f28_u3d
+    $f28_u4 = CmpEq %ch 45
+    $f28_u5 = CmpEq %ch 95
+    $f28_u6 = CmpEq %ch 46
+    $f28_u7 = CmpEq %ch 126
+    $f28_a1 = MaskOr $f28_u1 $f28_u2
+    $f28_a2 = MaskOr $f28_u3 $f28_u4
+    $f28_a3 = MaskOr $f28_u5 $f28_u6
+    $f28_b1 = MaskOr $f28_a1 $f28_a2
+    $f28_b2 = MaskOr $f28_a3 $f28_u7
+    $f28_safe = MaskOr $f28_b1 $f28_b2
+    If $f28_safe
+      $f28_d0 = Add CFG_PATH %ppos
+      $f28_c0 = Cast u8x1 %ch
+      _ = RegionStore u8x1 0 $f28_d0 $f28_c0
+      %ppos = Add %ppos 1
+    Else
+      $f28_d1 = Add CFG_PATH %ppos
+      $f28_pct = Cast u8x1 37
+      _ = RegionStore u8x1 0 $f28_d1 $f28_pct
+      %ppos = Add %ppos 1
+      $f28_hi = ShrU %ch 4
+      $f28_hi2 = BitAnd $f28_hi 15
+      $f28_hx1 = Add HEXU.off $f28_hi2
+      $f28_hc1 = ConstDataLoad u8x1 0 $f28_hx1
+      $f28_d2 = Add CFG_PATH %ppos
+      _ = RegionStore u8x1 0 $f28_d2 $f28_hc1
+      %ppos = Add %ppos 1
+      $f28_lo = BitAnd %ch 15
+      $f28_hx2 = Add HEXU.off $f28_lo
+      $f28_hc2 = ConstDataLoad u8x1 0 $f28_hx2
+      $f28_d3 = Add CFG_PATH %ppos
+      _ = RegionStore u8x1 0 $f28_d3 $f28_hc2
+      %ppos = Add %ppos 1
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+Return %ppos
+End 0
