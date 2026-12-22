@@ -27,6 +27,7 @@ import json::node_off(1)           @jtape;
 import json::node_len(1)           @jtape;
 import json::obj_find_key(3)       @jsrc,jtape,jout;
 import json::read_i64(1)           @jsrc,jtape;
+import json::last_status(0)        @jtape;
 import json::unescape_str(2)       @jsrc,jtape,jout;
 import dch::worker_call(3)         @meta,paths,tx,rx;
 import dch::sidecar_call(3)        @meta,paths,tx,rx,ev,evm;
@@ -221,6 +222,18 @@ data S_ATT_PFX        str "att-";
 data S_CH_WA          str "whatsapp";
 data S_CH_ZALO        str "zalo";
 data S_CH_TG          str "telegram";
+data S_CH_EMAIL       str "email";
+data S_CH_MSG         str "messenger";
+
+// Status filter values (accounts.list --status) & connection status
+data S_ST_ACTIVE      str "active";
+data S_ST_PAUSED      str "paused";
+data S_ST_DISCONN     str "disconnected";
+data S_CONN_CONNECTED str "connected";
+data S_KIND_NEWS      str "newsletter";
+
+// SQLite query for daemon.inboxUnread & filtered conversations.inboxTop (filters BEFORE LIMIT)
+data S_SQL_INBOX_QUERY str "WITH base AS (SELECT cc.id AS conv_id, cc.channel_account_id AS acc_id, ca.channel AS ch, COALESCE(NULLIF(ca.label,''), NULLIF(ca.display_name,''), ca.provider_account_key) AS acc_label, COALESCE(ca.display_name,'') AS acc_dname, cc.kind AS kind, COALESCE(NULLIF(TRIM(cc.title),''), (SELECT l.name FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id JOIN leads l ON l.id = ci.lead_id WHERE cp.conversation_id = cc.id AND NULLIF(TRIM(l.name),'') IS NOT NULL ORDER BY cp.identity_id ASC LIMIT 1), (SELECT ci.display_name FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cp.conversation_id = cc.id AND NULLIF(TRIM(ci.display_name),'') IS NOT NULL ORDER BY cp.identity_id ASC LIMIT 1), cc.external_thread_id, '') AS title, COALESCE(NULLIF(TRIM(cc.avatar_url),''), (SELECT NULLIF(TRIM(ci.avatar_url),'') FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cp.conversation_id = cc.id AND NULLIF(TRIM(ci.avatar_url),'') IS NOT NULL ORDER BY cp.identity_id ASC LIMIT 1)) AS avatar_url, (SELECT ci.lead_id FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cp.conversation_id = cc.id AND ci.lead_id IS NOT NULL ORDER BY cp.identity_id ASC LIMIT 1) AS lead_id, (SELECT ci.id FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cp.conversation_id = cc.id ORDER BY cp.identity_id ASC LIMIT 1) AS identity_id, (SELECT m.text_content FROM messages m WHERE m.conversation_id = cc.id ORDER BY COALESCE(m.provider_timestamp, m.ingested_at) DESC, m.id DESC LIMIT 1) AS last_preview, COALESCE((SELECT COALESCE(m.provider_timestamp, m.ingested_at) FROM messages m WHERE m.conversation_id = cc.id ORDER BY COALESCE(m.provider_timestamp, m.ingested_at) DESC, m.id DESC LIMIT 1), NULLIF(TRIM(cc.last_message_at),'')) AS shown_at, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = cc.id) AS msg_cnt, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = cc.id AND m.direction = 'inbound' AND (m.status < 'read' OR m.status > 'read') AND m.ingested_at > COALESCE((SELECT MAX(mo.ingested_at) FROM messages mo WHERE mo.conversation_id = cc.id AND mo.direction = 'outbound'), '')) AS raw_unread, COALESCE(cc.is_manual_unread, 0) AS manual_unread, COALESCE(cc.is_pinned, 0) AS is_pinned, CASE WHEN cc.is_pinned = 1 THEN NULLIF(TRIM(cc.pinned_at),'') ELSE NULL END AS pinned_at, COALESCE(cc.is_muted, 0) AS is_muted, cc.muted_until AS muted_until, COALESCE(cc.created_at,'') AS created_at FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE COALESCE(cc.status,'active') != 'archived' AND (?1 = '' OR ca.channel = ?1) AND (?2 = 0 OR cc.channel_account_id = ?2)) SELECT conv_id, acc_id, ch, acc_label, acc_dname, kind, title, avatar_url, lead_id, identity_id, last_preview, shown_at, msg_cnt, CASE WHEN raw_unread > 0 THEN raw_unread WHEN manual_unread != 0 THEN 1 ELSE 0 END AS unread_cnt, is_pinned, pinned_at, is_muted, muted_until FROM base WHERE (?3 = 0 OR raw_unread > 0 OR manual_unread != 0) ORDER BY is_pinned DESC, COALESCE(pinned_at,'') DESC, (shown_at IS NULL) ASC, COALESCE(shown_at,'') DESC, created_at DESC, conv_id DESC LIMIT ?4";
 
 // Allowed color_tag tokens
 data S_C_SLATE        str "slate";
@@ -327,6 +340,8 @@ data K_ATMT_ID_S      str "attempt_id";
 data K_EVENT          str "event";
 data K_DATA           str "data";
 data K_OK             str "ok";
+data K_STATUS         str "status";
+data K_LIMIT          str "limit";
 
 data P_EV_QUOT        str "\"event\":";
 data P_ID_QUOT        str "\"id\":";
@@ -402,6 +417,41 @@ data E_BAD_RATE       str "ratePolicyJson must be a valid JSON object";
 data E_DISABLED       str "account is disabled";
 data E_DB_ERR         str "database error";
 data E_UNSUP          str "unsupported accounts operation";
+data E_BAD_STATUS     str "invalid status (allowed: active, paused, disconnected)";
+data E_BAD_CH         str "invalid channel (allowed: zalo, whatsapp, telegram, email, messenger)";
+data E_BAD_LIMIT      str "invalid limit (must be integer 1..200)";
+
+// Inbox query JSON pieces
+data J_INB_HDR        str "{\"items\":[";
+data J_INB_FTR        str "],\"total\":";
+data J_INB_KEY        str ",\"key\":\"conversation:";
+data J_INB_CID        str "\",\"conversationId\":";
+data J_INB_KIND       str ",\"kind\":\"";
+data J_INB_ACCID      str "\",\"account_id\":";
+data J_INB_ACCLBL     str ",\"account_label\":\"";
+data J_INB_TITLE      str "\",\"title\":\"";
+data J_INB_AVATAR     str "\",\"avatarUrl\":";
+data J_INB_LEAD       str ",\"leadId\":";
+data J_INB_IDENT      str ",\"identityId\":";
+data J_INB_PREV       str ",\"lastMessagePreview\":";
+data J_INB_LMAT       str ",\"lastMessageAt\":";
+data J_INB_UCNT       str ",\"unreadCount\":";
+data J_INB_CHS1       str ",\"channels\":[{\"channel\":\"";
+data J_INB_CHS2       str "\",\"messageCount\":";
+data J_INB_CHS3       str ",\"unreadCount\":";
+data J_INB_RT_EMPTY   str "}],\"replyTargets\":[]";
+data J_INB_RT1        str "}],\"replyTargets\":[{\"conversationId\":";
+data J_INB_RT2        str ",\"channelAccountId\":";
+data J_INB_RT3        str ",\"channel\":\"";
+data J_INB_RT4        str "\",\"accountDisplayName\":\"";
+data J_INB_RT5        str "\",\"accountLabel\":\"";
+data J_INB_RT6        str "\",\"conversationKind\":\"";
+data J_INB_RT7        str "\",\"lastMessageAt\":";
+data J_INB_RT8        str "}]";
+data J_INB_PIN        str ",\"isPinned\":";
+data J_INB_PINAT      str ",\"pinnedAt\":";
+data J_INB_MUTE       str ",\"isMuted\":";
+data J_INB_MUTEAT     str ",\"mutedUntil\":";
 
 // ---------------- Low-level Helpers ----------------
 
@@ -2924,15 +2974,21 @@ func op_accounts_list(args_len) {
   tick_supervision();
   let ch_len = 0;
   let inc_dis = 0;
+  let status_filter = 0; // 0=all, 1=active, 2=paused, 3=disconnected
   if (args_len > 0) {
     ensure_jsrc(args_len);
     let i = 0;
     while (i < args_len) { jsrc[i] = tx[256 + i]; i += 1; }
     if (json::parse(args_len) > 0 && json::node_kind(0) == 7) {
       let cn = find_key(0, K_CH.off, K_CH.len);
-      if (cn >= 0 && json::node_kind(cn) == 5) {
-        let cl = json::unescape_str(cn, 0);
-        if (cl > 0 && cl < 64) {
+      if (cn >= 0) {
+        let ck = json::node_kind(cn);
+        if (ck != 1) {
+          if (ck != 5) { return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len); }
+          let cl = json::unescape_str(cn, 0);
+          if (is_valid_channel_jout(cl) == 0) {
+            return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len);
+          }
           i = 0;
           while (i < cl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
           ch_len = cl;
@@ -2941,6 +2997,21 @@ func op_accounts_list(args_len) {
       let dn = find_key(0, K_INC_DIS.off, K_INC_DIS.len);
       if (dn < 0) { dn = find_key(0, K_INC_DIS_S.off, K_INC_DIS_S.len); }
       if (dn >= 0 && json::node_kind(dn) == 3) { inc_dis = 1; }
+      let sn = find_key(0, K_STATUS.off, K_STATUS.len);
+      if (sn >= 0) {
+        let sk = json::node_kind(sn);
+        if (sk == 1) {
+          status_filter = 0;
+        } else if (sk != 5) {
+          return set_acc_err(400, -100, E_BAD_STATUS.off, E_BAD_STATUS.len);
+        } else {
+          let sl = json::unescape_str(sn, 0);
+          if (jout_eq_cd(sl, S_ST_ACTIVE.off, S_ST_ACTIVE.len) == 1) { status_filter = 1; }
+          else if (jout_eq_cd(sl, S_ST_PAUSED.off, S_ST_PAUSED.len) == 1) { status_filter = 2; }
+          else if (jout_eq_cd(sl, S_ST_DISCONN.off, S_ST_DISCONN.len) == 1) { status_filter = 3; }
+          else { return set_acc_err(400, -100, E_BAD_STATUS.off, E_BAD_STATUS.len); }
+        }
+      }
     }
   }
   pb[M_TMP2 + ch_len] = 0;
@@ -2959,6 +3030,22 @@ func op_accounts_list(args_len) {
   let first = 1;
   while (sql_step(st) == SQLITE_ROW) {
     if (p + 8192 >= PB_RESP + PB_RESP_MAX) { break; }
+    if (status_filter != 0) {
+      let row_aid = sql_col_i64(st, 0);
+      let row_en  = sql_col_i64(st, 7);
+      let row_pau = sql_col_type(st, 8) != SQLITE_NULL ? 1 : 0;
+      let rs = find_slot_by_account(row_aid);
+      let row_wrun = 0;
+      if (rs >= 0 && pm[rs * SLOT_STRIDE + 3] > 0 && pm[rs * SLOT_STRIDE + 6] == 1) { row_wrun = 1; }
+      let rclen = read_col_str(st, 12, M_TMP3, 64);
+      let row_conn = pb_eq_cd(M_TMP3, rclen, S_CONN_CONNECTED.off, S_CONN_CONNECTED.len);
+      let row_act = (row_pau == 0 && row_en == 1 && (row_wrun == 1 || row_conn == 1)) ? 1 : 0;
+      let keep = 0;
+      if (status_filter == 1 && row_act == 1) { keep = 1; }
+      else if (status_filter == 2 && row_pau == 1) { keep = 1; }
+      else if (status_filter == 3 && row_pau == 0 && row_act == 0) { keep = 1; }
+      if (keep == 0) { continue; }
+    }
     if (first == 0) { pb[p] = 44; p += 1; }
     first = 0;
     p = format_account_row(p, st, 0);
@@ -2972,6 +3059,17 @@ func op_accounts_list(args_len) {
   return 200;
 }
 
+// Validate one optional positive integer id key on node 0 strictly:
+// Returns: 0 = key absent, >0 = valid integer >= 1, -1 = key present with <= 0 or non-integer (including null/string/float/bool).
+func parse_present_aid_key(soff, slen) {
+  let n = find_key(0, soff, slen);
+  if (n < 0) { return 0; }
+  if (json::node_kind(n) != 4) { return -1; }
+  let v = json::read_i64(n);
+  if (json::last_status() != 0 || v <= 0) { return -1; }
+  return v;
+}
+
 func op_accounts_health(args_len) {
   tick_supervision();
   let ch_len = 0;
@@ -2982,16 +3080,46 @@ func op_accounts_health(args_len) {
     while (i < args_len) { jsrc[i] = tx[256 + i]; i += 1; }
     if (json::parse(args_len) > 0 && json::node_kind(0) == 7) {
       let cn = find_key(0, K_CH.off, K_CH.len);
-      if (cn >= 0 && json::node_kind(cn) == 5) {
-        let cl = json::unescape_str(cn, 0);
-        if (cl > 0 && cl < 64) {
+      if (cn >= 0) {
+        let ck = json::node_kind(cn);
+        if (ck != 1) {
+          if (ck != 5) { return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len); }
+          let cl = json::unescape_str(cn, 0);
+          if (is_valid_channel_jout(cl) == 0) {
+            return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len);
+          }
           i = 0;
           while (i < cl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
           ch_len = cl;
         }
       }
-      filter_id = extract_aid_from_node(0);
-      if (filter_id < 0) { filter_id = 0; }
+      let h0 = parse_present_aid_key(K_ID.off, K_ID.len);
+      if (h0 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h1 = parse_present_aid_key(K_ACC_ID.off, K_ACC_ID.len);
+      if (h1 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h2 = parse_present_aid_key(K_ACC_ID_S.off, K_ACC_ID_S.len);
+      if (h2 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h3 = parse_present_aid_key(K_CAID.off, K_CAID.len);
+      if (h3 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      let h4 = parse_present_aid_key(K_CAID_S.off, K_CAID_S.len);
+      if (h4 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      if (h0 > 0) { filter_id = h0; }
+      if (h1 > 0) {
+        if (filter_id > 0 && filter_id != h1) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h1;
+      }
+      if (h2 > 0) {
+        if (filter_id > 0 && filter_id != h2) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h2;
+      }
+      if (h3 > 0) {
+        if (filter_id > 0 && filter_id != h3) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h3;
+      }
+      if (h4 > 0) {
+        if (filter_id > 0 && filter_id != h4) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+        filter_id = h4;
+      }
     }
   }
   pb[M_TMP2 + ch_len] = 0;
@@ -3427,6 +3555,7 @@ export func accounts_op_scope(op_len) {
 // Execute accounts.* RPC. Input: tx[0..op_len], tx[256..256+args_len].
 // Output: pb[PB_RESP .. PB_RESP + pm[PM_RESP_LEN]], pm[PM_RESP_HTTP], pm[PM_RESP_CODE].
 export func handle_accounts_rpc(op_len, args_len) {
+  if (pm[PM_MIGRATED] == 0) { migrate_db(); }
   if (tx_eq_cd(op_len, OP_ACC_LIST.off, OP_ACC_LIST.len) == 1)     { return op_accounts_list(args_len); }
   if (tx_eq_cd(op_len, OP_ACC_HEALTH.off, OP_ACC_HEALTH.len) == 1) { return op_accounts_health(args_len); }
   if (tx_eq_cd(op_len, OP_ACC_UPD.off, OP_ACC_UPD.len) == 1)       { return op_accounts_update_meta(args_len); }
@@ -3434,4 +3563,220 @@ export func handle_accounts_rpc(op_len, args_len) {
   if (tx_eq_cd(op_len, OP_ACC_PAUSE.off, OP_ACC_PAUSE.len) == 1)   { return op_accounts_pause(args_len); }
   if (tx_eq_cd(op_len, OP_ACC_RESUME.off, OP_ACC_RESUME.len) == 1) { return op_accounts_resume(args_len); }
   return set_acc_err(400, -104, E_UNSUP.off, E_UNSUP.len);
+}
+
+// ---------------- Wave 2: daemon.inboxUnread & Filtered conversations.inboxTop ----------------
+
+func is_valid_channel_jout(len) {
+  if (jout_eq_cd(len, S_CH_ZALO.off, S_CH_ZALO.len) == 1) { return 1; }
+  if (jout_eq_cd(len, S_CH_WA.off, S_CH_WA.len) == 1) { return 1; }
+  if (jout_eq_cd(len, S_CH_TG.off, S_CH_TG.len) == 1) { return 1; }
+  if (jout_eq_cd(len, S_CH_EMAIL.off, S_CH_EMAIL.len) == 1) { return 1; }
+  if (jout_eq_cd(len, S_CH_MSG.off, S_CH_MSG.len) == 1) { return 1; }
+  return 0;
+}
+
+// Validate one optional positive integer account_id key on node 0.
+// Returns: 0 = absent/null, >0 = valid positive id, -1 = invalid type/value.
+func parse_opt_aid_key(soff, slen) {
+  let n = find_key(0, soff, slen);
+  if (n < 0) { return 0; }
+  let k = json::node_kind(n);
+  if (k == 1) { return 0; }
+  if (k != 4) { return -1; }
+  let v = json::read_i64(n);
+  if (json::last_status() != 0 || v <= 0) { return -1; }
+  return v;
+}
+
+func append_nullable_i64(p, stmt, col) {
+  if (sql_col_type(stmt, col) == SQLITE_NULL) { return put_cd(p, J_NULL.off, J_NULL.len); }
+  return put_i64(p, sql_col_i64(stmt, col));
+}
+
+func format_inbox_row(p, stmt) {
+  let conv_id   = sql_col_i64(stmt, 0);
+  let acc_id    = sql_col_i64(stmt, 1);
+  let msg_cnt   = sql_col_i64(stmt, 12);
+  let unread    = sql_col_i64(stmt, 13);
+  let is_pinned = sql_col_i64(stmt, 14);
+  let is_muted  = sql_col_i64(stmt, 16);
+
+  let klen = read_col_str(stmt, 5, M_TMP3, 64);
+  let is_news = pb_eq_cd(M_TMP3, klen, S_KIND_NEWS.off, S_KIND_NEWS.len);
+
+  p = put_cd(p, J_A_ID.off, J_A_ID.len);
+  p = put_i64(p, conv_id);
+  p = put_cd(p, J_INB_KEY.off, J_INB_KEY.len);
+  p = put_i64(p, conv_id);
+  p = put_cd(p, J_INB_CID.off, J_INB_CID.len);
+  p = put_i64(p, conv_id);
+  p = put_cd(p, J_INB_KIND.off, J_INB_KIND.len);
+  p = append_json_str_col(p, stmt, 5);
+  pb[p] = 34; p += 1;
+  p = put_cd(p, J_A_CH.off, J_A_CH.len);
+  p = append_json_str_col(p, stmt, 2);
+  p = put_cd(p, J_INB_ACCID.off, J_INB_ACCID.len);
+  p = put_i64(p, acc_id);
+  p = put_cd(p, J_INB_ACCLBL.off, J_INB_ACCLBL.len);
+  p = append_json_str_col(p, stmt, 3);
+  p = put_cd(p, J_INB_TITLE.off, J_INB_TITLE.len);
+  p = append_json_str_col(p, stmt, 6);
+  p = put_cd(p, J_INB_AVATAR.off, J_INB_AVATAR.len);
+  p = append_nullable_json_str(p, stmt, 7);
+  p = put_cd(p, J_INB_LEAD.off, J_INB_LEAD.len);
+  p = append_nullable_i64(p, stmt, 8);
+  p = put_cd(p, J_INB_IDENT.off, J_INB_IDENT.len);
+  p = append_nullable_i64(p, stmt, 9);
+  p = put_cd(p, J_INB_PREV.off, J_INB_PREV.len);
+  p = append_nullable_json_str(p, stmt, 10);
+  p = put_cd(p, J_INB_LMAT.off, J_INB_LMAT.len);
+  p = append_nullable_json_str(p, stmt, 11);
+  p = put_cd(p, J_INB_UCNT.off, J_INB_UCNT.len);
+  p = put_i64(p, unread);
+
+  // channels: [{"channel":...,"messageCount":...,"unreadCount":...}]
+  p = put_cd(p, J_INB_CHS1.off, J_INB_CHS1.len);
+  p = append_json_str_col(p, stmt, 2);
+  p = put_cd(p, J_INB_CHS2.off, J_INB_CHS2.len);
+  p = put_i64(p, msg_cnt);
+  p = put_cd(p, J_INB_CHS3.off, J_INB_CHS3.len);
+  p = put_i64(p, unread);
+
+  // replyTargets (empty for newsletter)
+  if (is_news == 1) {
+    p = put_cd(p, J_INB_RT_EMPTY.off, J_INB_RT_EMPTY.len);
+  } else {
+    p = put_cd(p, J_INB_RT1.off, J_INB_RT1.len);
+    p = put_i64(p, conv_id);
+    p = put_cd(p, J_INB_RT2.off, J_INB_RT2.len);
+    p = put_i64(p, acc_id);
+    p = put_cd(p, J_INB_RT3.off, J_INB_RT3.len);
+    p = append_json_str_col(p, stmt, 2);
+    p = put_cd(p, J_INB_RT4.off, J_INB_RT4.len);
+    p = append_json_str_col(p, stmt, 4);
+    p = put_cd(p, J_INB_RT5.off, J_INB_RT5.len);
+    p = append_json_str_col(p, stmt, 3);
+    p = put_cd(p, J_INB_RT6.off, J_INB_RT6.len);
+    p = append_json_str_col(p, stmt, 5);
+    p = put_cd(p, J_INB_RT7.off, J_INB_RT7.len);
+    p = append_nullable_json_str(p, stmt, 11);
+    p = put_cd(p, J_INB_RT8.off, J_INB_RT8.len);
+  }
+
+  p = put_cd(p, J_INB_PIN.off, J_INB_PIN.len);
+  p = put_cd(p, is_pinned == 1 ? J_TRUE.off : J_FALSE.off, is_pinned == 1 ? J_TRUE.len : J_FALSE.len);
+  p = put_cd(p, J_INB_PINAT.off, J_INB_PINAT.len);
+  p = append_nullable_json_str(p, stmt, 15);
+  p = put_cd(p, J_INB_MUTE.off, J_INB_MUTE.len);
+  p = put_cd(p, is_muted == 1 ? J_TRUE.off : J_FALSE.off, is_muted == 1 ? J_TRUE.len : J_FALSE.len);
+  p = put_cd(p, J_INB_MUTEAT.off, J_INB_MUTEAT.len);
+  p = append_nullable_json_str(p, stmt, 17);
+  pb[p] = 125; p += 1;
+  return p;
+}
+
+// Query inbox conversations directly from SQLite, filtering BEFORE LIMIT and attaching account_id & account_label.
+// unread_only: 1 = daemon.inboxUnread (unread_cnt > 0), 0 = filtered conversations.inboxTop.
+// Input: tx[256 .. 256 + args_len]. Output: pb[PB_RESP .. PB_RESP + pm[PM_RESP_LEN]], pm[PM_RESP_HTTP].
+export func inbox_query(unread_only, args_len) {
+  if (pm[PM_MIGRATED] == 0) { migrate_db(); }
+  let lim = 50;
+  let filter_aid = 0;
+  let ch_len = 0;
+
+  if (args_len > 0) {
+    if (args_len > 260000) { return set_acc_err(400, -100, E_BAD_REQ.off, E_BAD_REQ.len); }
+    ensure_jsrc(args_len);
+    let i = 0;
+    while (i < args_len) { jsrc[i] = tx[256 + i]; i += 1; }
+    if (json::parse(args_len) <= 0 || json::node_kind(0) != 7) {
+      return set_acc_err(400, -100, E_BAD_REQ.off, E_BAD_REQ.len);
+    }
+
+    // limit: optional integer 1..200
+    let ln = find_key(0, K_LIMIT.off, K_LIMIT.len);
+    if (ln >= 0) {
+      let lk = json::node_kind(ln);
+      if (lk != 1) {
+        if (lk != 4) { return set_acc_err(400, -100, E_BAD_LIMIT.off, E_BAD_LIMIT.len); }
+        let lv = json::read_i64(ln);
+        if (json::last_status() != 0 || lv < 1 || lv > 200) {
+          return set_acc_err(400, -100, E_BAD_LIMIT.off, E_BAD_LIMIT.len);
+        }
+        lim = lv;
+      }
+    }
+
+    // account_id / accountId / channelAccountId / channel_account_id: optional integer >= 1
+    let a1 = parse_opt_aid_key(K_ACC_ID_S.off, K_ACC_ID_S.len);
+    if (a1 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+    let a2 = parse_opt_aid_key(K_ACC_ID.off, K_ACC_ID.len);
+    if (a2 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+    let a3 = parse_opt_aid_key(K_CAID.off, K_CAID.len);
+    if (a3 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+    let a4 = parse_opt_aid_key(K_CAID_S.off, K_CAID_S.len);
+    if (a4 < 0) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+
+    if (a1 > 0) { filter_aid = a1; }
+    if (a2 > 0) {
+      if (filter_aid > 0 && filter_aid != a2) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      filter_aid = a2;
+    }
+    if (a3 > 0) {
+      if (filter_aid > 0 && filter_aid != a3) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      filter_aid = a3;
+    }
+    if (a4 > 0) {
+      if (filter_aid > 0 && filter_aid != a4) { return set_acc_err(400, -100, E_BAD_ID.off, E_BAD_ID.len); }
+      filter_aid = a4;
+    }
+
+    // channel: optional string in {zalo, whatsapp, telegram, email, messenger}
+    let cn = find_key(0, K_CH.off, K_CH.len);
+    if (cn >= 0) {
+      let ck = json::node_kind(cn);
+      if (ck != 1) {
+        if (ck != 5) { return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len); }
+        let cl = json::unescape_str(cn, 0);
+        if (is_valid_channel_jout(cl) == 0) {
+          return set_acc_err(400, -100, E_BAD_CH.off, E_BAD_CH.len);
+        }
+        i = 0;
+        while (i < cl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
+        ch_len = cl;
+      }
+    }
+  }
+  pb[M_TMP2 + ch_len] = 0;
+
+  let db = open_db(SQLITE_OPEN_RO);
+  if (db == 0) { return set_acc_err(500, -100, E_DB_ERR.off, E_DB_ERR.len); }
+  let st = prep_cd_sql(db, S_SQL_INBOX_QUERY.off, S_SQL_INBOX_QUERY.len);
+  if (st == 0) { sql_close(db); return set_acc_err(500, -100, E_DB_ERR.off, E_DB_ERR.len); }
+
+  sql_bind_txt(st, 1, @pb(M_TMP2, ch_len + 1), ch_len, -1);
+  sql_bind_i64(st, 2, filter_aid);
+  sql_bind_i64(st, 3, unread_only != 0 ? 1 : 0);
+  sql_bind_i64(st, 4, lim);
+
+  let p = PB_RESP;
+  p = put_cd(p, J_INB_HDR.off, J_INB_HDR.len);
+  let count = 0;
+  while (sql_step(st) == SQLITE_ROW) {
+    if (p + 16384 >= PB_RESP + PB_RESP_MAX) { break; }
+    if (count > 0) { pb[p] = 44; p += 1; }
+    p = format_inbox_row(p, st);
+    count += 1;
+  }
+  p = put_cd(p, J_INB_FTR.off, J_INB_FTR.len);
+  p = put_i64(p, count);
+  pb[p] = 125; p += 1;
+
+  sql_fin(st);
+  sql_close(db);
+  pm[PM_RESP_LEN] = p - PB_RESP;
+  pm[PM_RESP_CODE] = 0;
+  pm[PM_RESP_HTTP] = 200;
+  return 200;
 }

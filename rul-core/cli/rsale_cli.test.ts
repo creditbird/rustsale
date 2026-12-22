@@ -26,6 +26,16 @@ function build(out: string, mods: string[], opt = false) {
   if (b.code !== 0) throw new Error(`build failed: ${b.err || b.out}`);
 }
 function run(args: string[], env: Record<string, string> = {}, stdin?: string) { return sh([BIN, ...args], { env, stdin }); }
+async function runAsync(args: string[], env: Record<string, string> = {}, stdin?: string) {
+  const p = Bun.spawn([BIN, ...args], {
+    stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { PATH: process.env.PATH ?? "", HOME: TMP, ...env },
+  });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { code, out, err };
+}
 const j = (s: string) => JSON.parse(s.trim());
 
 // ---- mock rsale-daemon (contract: GET /healthz; POST /v1/rpc with Bearer)
@@ -42,16 +52,27 @@ function mockDaemon(token: string, qrAfterStartMs = 600): Mock {
       if (b.op === "daemon.status") return Response.json({ ok: true, result: { worker_alive: true, engine_alive: true, uptime_sec: 12, accounts: { zalo: [], whatsapp: [], facebook: [] } } });
       if (b.op === "daemon.events") {
         const ev: any[] = []; const now = Date.now();
-        const z = started["zalo.startQrLogin"], w = started["conversationNetwork.startWhatsappQr"];
+        const z = started["zalo.startQrLogin"], w = started["conversationNetwork.startWhatsappQr"], tg = started["conversationNetwork.startTelegramQr"];
         if (z && now - z >= qrAfterStartMs && String(b.args.prefix).startsWith("zalo")) ev.push({ seq: 6, event: "zalo-qr-code", data: { qr_raw: "ABC123xyz", qr_path: "/tmp/zalo-qr.png", image_base64: "AAAA" } });
         if (w && now - w >= qrAfterStartMs && String(b.args.prefix).startsWith("whatsapp")) ev.push({ seq: 7, event: "whatsapp-qr-code", data: { qrRaw: "2@abcDEF,ghi/JKL+mno==,pqr=", attemptId: aid } });
+        if (tg && now - tg >= qrAfterStartMs && String(b.args.prefix).startsWith("telegram")) ev.push({ seq: 8, event: "telegram-qr-code", data: { url: "tg://login?token=TG_TOKEN_123" } });
         const fresh = ev.filter((e) => e.seq > (b.args.since_seq ?? 0));
         return Response.json({ ok: true, result: { events: fresh, latest_seq: 5 + fresh.length } });
       }
-      if (b.op === "zalo.startQrLogin" || b.op === "conversationNetwork.startWhatsappQr") {
-        started[b.op] = Date.now(); if (b.args?.attempt_id) aid = b.args.attempt_id;
+      if (b.op === "zalo.startQrLogin" || b.op === "conversationNetwork.startWhatsappQr" || b.op === "conversationNetwork.startTelegramQr") {
+        started[b.op] = Date.now(); if (b.args?.attempt_id) aid = b.args.attempt_id; if (b.args?.attemptId) aid = b.args.attemptId;
         await Bun.sleep(4000); // long-running login op: the CLI must not wait for it
         return Response.json({ ok: true, result: { login: "pending" } });
+      }
+      if (b.op === "conversationNetwork.startTelegramPhone") {
+        return Response.json({ ok: true, result: { codeType: "app", phone: b.args?.phone } });
+      }
+      if (b.op === "conversationNetwork.submitTelegramCode") {
+        return Response.json({ ok: true, result: { verified: true, attemptId: b.args?.attemptId } });
+      }
+      if (b.op === "conversationNetwork.submitTelegramPassword") {
+        // Real daemon never echoes the password back in the response
+        return Response.json({ ok: true, result: { authenticated: true, attemptId: b.args?.attemptId } });
       }
       return Response.json({ ok: true, result: { echo: b } });
     },
@@ -116,7 +137,7 @@ describe("rustsale-cli: help / usage", () => {
     const top = run(["--help"]); expect(top.code).toBe(0);
     expect(top.out.trimEnd().split("\n").length).toBeLessThanOrEqual(26);
     expect(Buffer.byteLength(top.out)).toBeLessThanOrEqual(2200);
-    for (const g of ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "dashboard", "settings", "license"]) {
+    for (const g of ["serve", "status", "token", "auth", "accounts", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "dashboard", "settings", "license"]) {
       const h = run([g, "--help"]); expect(h.code).toBe(0);
       expect(h.out.trimEnd().split("\n").length).toBeLessThanOrEqual(20);
     }
@@ -221,6 +242,175 @@ describe("rustsale-cli vs mock daemon", () => {
     } finally { m2.stop(); }
     expect(run(["auth", "zalo-qr", "--wait-sec", "0", "--token-file", tokenFile]).code).toBe(2);
   }, 30000);
+
+  test("RS #570: auth telegram-qr auto-generates attemptId, polls telegram- events, renders QR & --ascii", async () => {
+    const m = mockDaemon("rs_testtoken");
+    try {
+      const p = Bun.spawn([BIN, "auth", "telegram-qr", "--wait-sec", "10", "--ascii", "--api-url", `http://127.0.0.1:${m.port}`, "--token-file", tokenFile], { stdout: "pipe", stderr: "pipe", env: { PATH: "/usr/bin" } });
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      expect(await p.exited).toBe(0);
+      const r = j(out);
+      expect(r.ok).toBe(true);
+      expect(r.channel).toBe("telegram");
+      expect(r.attempt_id).toMatch(/^cli-[0-9a-f]{16}$/);
+      expect(r.qr_raw).toBe("tg://login?token=TG_TOKEN_123");
+      expect(r.ascii_qr).toContain("█");
+      expect(err).toContain("█");
+      const startCall = m.calls.find((c) => c.op === "conversationNetwork.startTelegramQr");
+      expect(startCall).toEqual({ target: "engine", op: "conversationNetwork.startTelegramQr", args: { attemptId: r.attempt_id } });
+      expect(m.calls.filter((c) => c.op === "daemon.events").every((c) => c.args.prefix === "telegram-")).toBe(true);
+    } finally { m.stop(); }
+    // Invalid explicit --attempt-id -> exit 2
+    expect(run(["auth", "telegram-qr", "--attempt-id", "../bad", "--token-file", tokenFile]).code).toBe(2);
+  }, 20000);
+
+  test("RS #570: auth telegram-phone & telegram-code validate flags and return attemptId", async () => {
+    const m = mockDaemon("rs_testtoken");
+    try {
+      const url = `http://127.0.0.1:${m.port}`;
+      // Auto-generated attemptId
+      const r1 = await runAsync(["auth", "telegram-phone", "--phone", "+84912345678", "--api-url", url, "--token-file", tokenFile]);
+      expect(r1.code).toBe(0);
+      const j1 = j(r1.out);
+      expect(j1.ok).toBe(true);
+      expect(j1.attemptId).toMatch(/^cli-[0-9a-f]{16}$/);
+      expect(j1.result).toEqual({ codeType: "app", phone: "+84912345678" });
+      expect(m.calls.at(-1)).toEqual({
+        target: "engine",
+        op: "conversationNetwork.startTelegramPhone",
+        args: { attemptId: j1.attemptId, phone: "+84912345678" },
+      });
+
+      // Explicit attemptId
+      const r2 = await runAsync(["auth", "telegram-phone", "--phone", "+84900000001", "--attempt-id", "tg-phone.1", "--api-url", url, "--token-file", tokenFile]);
+      expect(r2.code).toBe(0);
+      expect(j(r2.out).attemptId).toBe("tg-phone.1");
+
+      // Missing --phone or invalid --attempt-id -> exit 2, nothing sent
+      const before = m.calls.length;
+      expect((await runAsync(["auth", "telegram-phone", "--api-url", url, "--token-file", tokenFile])).code).toBe(2);
+      expect((await runAsync(["auth", "telegram-phone", "--phone", "+84900", "--attempt-id", "../evil", "--api-url", url, "--token-file", tokenFile])).code).toBe(2);
+      expect(m.calls.length).toBe(before);
+
+      // telegram-code
+      const rc = await runAsync(["auth", "telegram-code", "--attempt-id", "tg-phone.1", "--code", "65432", "--api-url", url, "--token-file", tokenFile]);
+      expect(rc.code).toBe(0);
+      expect(j(rc.out)).toEqual({ ok: true, result: { verified: true, attemptId: "tg-phone.1" } });
+      expect(m.calls.at(-1)).toEqual({
+        target: "engine",
+        op: "conversationNetwork.submitTelegramCode",
+        args: { attemptId: "tg-phone.1", code: "65432" },
+      });
+      expect((await runAsync(["auth", "telegram-code", "--attempt-id", "tg-phone.1", "--api-url", url, "--token-file", tokenFile])).code).toBe(2);
+    } finally { m.stop(); }
+  });
+
+  test("RS #570: auth telegram-password reads RSALE_TG_PASSWORD or stdin, NEVER accepts --password argv, never logs secret", async () => {
+    const m = mockDaemon("rs_testtoken");
+    try {
+      const url = `http://127.0.0.1:${m.port}`;
+      const envSecret = 'Top$ecret"Env\\2026!';
+      const stdinSecret = "Stdin2FA#Secret99";
+      const argvSecret = "FORBIDDEN_ARGV_PASS_999";
+
+      // 1. Reject --password <val> on argv (exit 2, nothing sent, secret never echoed)
+      const bad1 = await runAsync(["auth", "telegram-password", "--attempt-id", "tg-pw-1", "--password", argvSecret, "--api-url", url, "--token-file", tokenFile]);
+      expect(bad1.code).toBe(2);
+      expect(bad1.out).not.toContain(argvSecret);
+      expect(bad1.err).not.toContain(argvSecret);
+      expect(bad1.err).toContain("RSALE_TG_PASSWORD");
+      expect(bad1.err).toContain("stdin");
+      expect(m.calls.length).toBe(0);
+
+      // 2. Reject --password=<val> on argv (exit 2, nothing sent, secret never echoed)
+      const bad2 = await runAsync(["auth", "telegram-password", "--attempt-id", "tg-pw-1", `--password=${argvSecret}`, "--api-url", url, "--token-file", tokenFile]);
+      expect(bad2.code).toBe(2);
+      expect(bad2.out).not.toContain(argvSecret);
+      expect(bad2.err).not.toContain(argvSecret);
+      expect(m.calls.length).toBe(0);
+
+      // 3. Reject missing --attempt-id & empty password (exit 2)
+      expect((await runAsync(["auth", "telegram-password", "--api-url", url, "--token-file", tokenFile], { RSALE_TG_PASSWORD: envSecret })).code).toBe(2);
+      expect((await runAsync(["auth", "telegram-password", "--attempt-id", "tg-pw-1", "--api-url", url, "--token-file", tokenFile], {}, "\r\n")).code).toBe(2);
+      expect(m.calls.length).toBe(0);
+
+      // 4. Read from RSALE_TG_PASSWORD env (takes precedence over stdin)
+      const okEnv = await runAsync(
+        ["auth", "telegram-password", "--attempt-id", "tg-pw-1", "--api-url", url, "--token-file", tokenFile],
+        { RSALE_TG_PASSWORD: envSecret },
+        `${stdinSecret}\n`,
+      );
+      expect(okEnv.code).toBe(0);
+      expect(j(okEnv.out)).toEqual({ ok: true, result: { authenticated: true, attemptId: "tg-pw-1" } });
+      expect(okEnv.out).not.toContain(envSecret);
+      expect(okEnv.err).not.toContain(envSecret);
+      expect(m.calls.at(-1)).toEqual({
+        target: "engine",
+        op: "conversationNetwork.submitTelegramPassword",
+        args: { attemptId: "tg-pw-1", password: envSecret },
+      });
+
+      // 5. Read 1 line from stdin (strips trailing CR/LF, ignores subsequent lines, never echoes)
+      const okStdin = await runAsync(
+        ["auth", "telegram-password", "--attempt-id", "tg-pw-2", "--api-url", url, "--token-file", tokenFile],
+        {},
+        `${stdinSecret}\r\nextra-line-ignored\n`,
+      );
+      expect(okStdin.code).toBe(0);
+      expect(j(okStdin.out)).toEqual({ ok: true, result: { authenticated: true, attemptId: "tg-pw-2" } });
+      expect(okStdin.out).not.toContain(stdinSecret);
+      expect(okStdin.err).not.toContain(stdinSecret);
+      expect(m.calls.at(-1)).toEqual({
+        target: "engine",
+        op: "conversationNetwork.submitTelegramPassword",
+        args: { attemptId: "tg-pw-2", password: stdinSecret },
+      });
+    } finally { m.stop(); }
+  });
+
+  test("RS #570: accounts 7 commands & inbox --channel/--account-id via real rsale-cli binary", async () => {
+    const m = mockDaemon("rs_testtoken");
+    try {
+      const url = `http://127.0.0.1:${m.port}`;
+      const send = async (args: string[]) => {
+        const r = await runAsync([...args, "--api-url", url, "--token-file", tokenFile]);
+        expect(r.code).toBe(0);
+        return j(r.out).result.echo;
+      };
+      expect(await send(["accounts", "list", "--channel", "telegram", "--status", "active"])).toEqual({
+        target: "daemon", op: "accounts.list", args: { channel: "telegram", status: "active" },
+      });
+      expect(await send(["accounts", "pause", "--id", "9"])).toEqual({
+        target: "daemon", op: "accounts.pause", args: { id: 9 },
+      });
+      expect(await send(["accounts", "resume", "--id", "9"])).toEqual({
+        target: "daemon", op: "accounts.resume", args: { id: 9 },
+      });
+      expect(await send(["accounts", "set-default", "--id", "9"])).toEqual({
+        target: "daemon", op: "accounts.setDefault", args: { id: 9 },
+      });
+      expect(await send(["accounts", "set-label", "--id", "9", "--label", "TG Sales", "--color", "sky"])).toEqual({
+        target: "daemon", op: "accounts.updateMeta", args: { id: 9, label: "TG Sales", colorTag: "sky" },
+      });
+      expect(await send(["accounts", "set-proxy", "--id", "9", "--proxy", "http://127.0.0.1:8080"])).toEqual({
+        target: "daemon", op: "accounts.updateMeta", args: { id: 9, proxyUrl: "http://127.0.0.1:8080" },
+      });
+      expect(await send(["accounts", "set-proxy", "--id", "9", "--proxy", "none"])).toEqual({
+        target: "daemon", op: "accounts.updateMeta", args: { id: 9, proxyUrl: null },
+      });
+      expect(await send(["accounts", "health", "--id", "9"])).toEqual({
+        target: "daemon", op: "accounts.health", args: { id: 9 },
+      });
+      expect(await send(["inbox", "list", "--channel", "zalo", "--account-id", "4"])).toEqual({
+        target: "worker", op: "conversations.inboxTop", args: { limit: 20, channel: "zalo", account_id: 4 },
+      });
+      expect(await send(["inbox", "unread", "--limit", "10", "--channel", "telegram", "--account-id", "9"])).toEqual({
+        target: "daemon", op: "daemon.inboxUnread", args: { limit: 10, channel: "telegram", account_id: 9 },
+      });
+      expect((await runAsync(["inbox", "list", "--account-id", "0", "--api-url", url, "--token-file", tokenFile])).code).toBe(2);
+      expect((await runAsync(["inbox", "unread", "--account-id", "-1", "--api-url", url, "--token-file", tokenFile])).code).toBe(2);
+    } finally { m.stop(); }
+  });
 });
 
 describe("rustsale-cli serve", () => {
@@ -242,7 +432,7 @@ describe("pure-.rul repo + no empty-shell flags", () => {
     expect(existsSync(join(ROOT, "scripts/v4/rulgen"))).toBe(false);
   });
   test("--help (top + every group) lists no --pretty/--raw", () => {
-    const groups = ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore"];
+    const groups = ["serve", "status", "token", "auth", "accounts", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "dashboard", "settings", "license"];
     for (const g of [[], ...groups.map((x) => [x, "--help"])]) {
       const r = sh([BIN, ...(g.length ? g : ["--help"])]);
       expect(r.code).toBe(0);

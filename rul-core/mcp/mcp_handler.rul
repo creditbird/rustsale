@@ -34,7 +34,7 @@ import func mcp_client::post_v1_rpc 11
 export func mcp_handler::init 35
 export func mcp_handler::check_origin 36
 export func mcp_handler::handle_jsonrpc 37
-data seg 0 "methodidparamsprotocolVersionnameargumentsinitializepingtools/listtools/call2025-06-182025-03-262024-11-05localhost127.0.0.1[::1]inbox_unreadread_timelineread_attachmentmark_readsend_messagesend_imageleads_searchlead_upsertdeal_upsertai_proposalslimitbeforeattachment_idtextreplyTopathscaptionquerystatusownercursorcompanyphoneemailaddressvaluecurrencyaboutcategory_idlead_idtitlestagenotesactionproposal_idedited_textlistapproverejecteditokresulterrordata_base64mime_type{\"jsonrpc\":\"2.0\",\"id\":,\"result\":,\"error\":{\"code\":,\"message\":\"\"}}{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"invalid request\"}}method not foundunknown tool{\"protocolVersion\":\"\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rustsale-mcp\",\"version\":\"0.1.0\"}}{}{\"tools\":[{\"name\":\"inbox_unread\",\"description\":\"List chats with unread messages, newest first.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}},{\"name\":\"read_timeline\",\"description\":\"Read messages of a chat, oldest first; pass nextCursor as before for older messages.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"before\":{\"type\":\"string\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"read_attachment\",\"description\":\"Read one image attachment by id and return it as a standard MCP image block.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"attachment_id\":{\"type\":\"integer\",\"description\":\"attachment id from read_timeline atts\"}},\"required\":[\"attachment_id\"],\"additionalProperties\":false}},{\"name\":\"mark_read\",\"description\":\"Mark a conversation as read.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"send_message\",\"description\":\"Send a text reply to a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4000},\"replyTo\":{\"type\":\"integer\"}},\"required\":[\"id\",\"text\"],\"additionalProperties\":false}},{\"name\":\"send_image\",\"description\":\"Send 1-20 local image files (jpg, png, webp, max 10 MiB / 24 MP each, inside allowed directories) to a conversation, with an optional caption.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"paths\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":20,\"items\":{\"type\":\"string\"},\"description\":\"absolute file paths without .. or NUL\"},\"caption\":{\"type\":\"string\",\"maxLength\":4000}},\"required\":[\"id\",\"paths\"],\"additionalProperties\":false}},{\"name\":\"leads_search\",\"description\":\"Search and paginate CRM leads.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"owner\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"cursor\":{\"type\":\"string\"}},\"additionalProperties\":false}},{\"name\":\"lead_upsert\",\"description\":\"Create or update a CRM lead.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\",\"minLength\":1},\"company\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"value\":{\"type\":\"number\"},\"currency\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"category_id\":{\"type\":\"integer\"}},\"required\":[\"name\"],\"additionalProperties\":false}},{\"name\":\"deal_upsert\",\"description\":\"Create or update a CRM deal.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"lead_id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"minLength\":1},\"value\":{\"type\":\"number\"},\"stage\":{\"type\":\"string\"},\"currency\":{\"type\":\"string\"},\"notes\":{\"type\":\"string\"}},\"required\":[\"lead_id\",\"title\"],\"additionalProperties\":false}},{\"name\":\"ai_proposals\",\"description\":\"List, edit, reject, or approve AI action proposals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"approve\",\"reject\",\"edit\"]},\"proposal_id\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"},\"edited_text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8000},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}}]}{\"content\":[{\"type\":\"text\",\"text\":\"\"}],\"isError\":false}}\"}],\"isError\":true}}{\"content\":[{\"type\":\"image\",\"data\":\"\",\"mimeType\":\"{\"target\":\"worker\",\"op\":\"ping\",\"args\":{}}{\"target\":\"daemon\",\"op\":\"{\"target\":\"worker\",\"op\":\"\",\"args\":daemon.inboxUnreaddaemon.readTimelinedaemon.readAttachmentdaemon.markReaddaemon.sendMessagedaemon.sendImageleads.pagedaemon.leadUpsertdaemon.dealUpsertai.proposalsai.editProposalai.reviewProposal{\"query\":{\"search\":\"status\":\"owner\":\"limit\":\"cursor\":\"proposal_id\":\"content\":,\"status\":\"APPROVED\",\"decision\":\"approve\",\"reviewer\":\"mcp\"},\"status\":\"REJECTED\",\"decision\":\"reject\",\"reviewer\":\"mcp\"}{\"code\":\"DAEMON_UNAVAILABLE\",\"message\":\"failed to reach rustsale-daemon\"}{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}{\"ok\":false,\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"rate limit exceeded\"}}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"invalid tool arguments\"}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"paths must be 1..=20 absolute paths without .. or NUL\"}{\"code\":\"INVALID_RESPONSE\",\"message\":\"daemon.readAttachment missing data_base64 or mime_type\"}0123456789abcdef\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rsale-mcp\",\"version\":\"0.1.0\"}}{\"code\":\"DAEMON_UNAVAILABLE\",\"message\":\"failed to reach rsale-daemon\"}"
+data seg 0 "methodidparamsprotocolVersionnameargumentsinitializepingtools/listtools/call2025-06-182025-03-262024-11-05localhost127.0.0.1[::1]inbox_unreadread_timelineread_attachmentmark_readsend_messagesend_imageleads_searchlead_upsertdeal_upsertai_proposalslimitbeforeattachment_idtextreplyTopathscaptionquerystatusownercursorcompanyphoneemailaddressvaluecurrencyaboutcategory_idlead_idtitlestagenotesactionproposal_idedited_textlistapproverejecteditokresulterrordata_base64mime_type{\"jsonrpc\":\"2.0\",\"id\":,\"result\":,\"error\":{\"code\":,\"message\":\"\"}}{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"invalid request\"}}method not foundunknown tool{\"protocolVersion\":\"\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rustsale-mcp\",\"version\":\"0.1.0\"}}{}{\"tools\":[{\"name\":\"inbox_unread\",\"description\":\"List chats with unread messages, newest first.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}},{\"name\":\"read_timeline\",\"description\":\"Read messages of a chat, oldest first; pass nextCursor as before for older messages.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"before\":{\"type\":\"string\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"read_attachment\",\"description\":\"Read one image attachment by id and return it as a standard MCP image block.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"attachment_id\":{\"type\":\"integer\",\"description\":\"attachment id from read_timeline atts\"}},\"required\":[\"attachment_id\"],\"additionalProperties\":false}},{\"name\":\"mark_read\",\"description\":\"Mark a conversation as read.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"send_message\",\"description\":\"Send a text reply to a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4000},\"replyTo\":{\"type\":\"integer\"}},\"required\":[\"id\",\"text\"],\"additionalProperties\":false}},{\"name\":\"send_image\",\"description\":\"Send 1-20 local image files (jpg, png, webp, max 10 MiB / 24 MP each, inside allowed directories) to a conversation, with an optional caption.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"paths\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":20,\"items\":{\"type\":\"string\"},\"description\":\"absolute file paths without .. or NUL\"},\"caption\":{\"type\":\"string\",\"maxLength\":4000}},\"required\":[\"id\",\"paths\"],\"additionalProperties\":false}},{\"name\":\"leads_search\",\"description\":\"Search and paginate CRM leads.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"owner\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"cursor\":{\"type\":\"string\"}},\"additionalProperties\":false}},{\"name\":\"lead_upsert\",\"description\":\"Create or update a CRM lead.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\",\"minLength\":1},\"company\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"value\":{\"type\":\"number\"},\"currency\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"category_id\":{\"type\":\"integer\"}},\"required\":[\"name\"],\"additionalProperties\":false}},{\"name\":\"deal_upsert\",\"description\":\"Create or update a CRM deal.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"lead_id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"minLength\":1},\"value\":{\"type\":\"number\"},\"stage\":{\"type\":\"string\"},\"currency\":{\"type\":\"string\"},\"notes\":{\"type\":\"string\"}},\"required\":[\"lead_id\",\"title\"],\"additionalProperties\":false}},{\"name\":\"ai_proposals\",\"description\":\"List, edit, reject, or approve AI action proposals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"approve\",\"reject\",\"edit\"]},\"proposal_id\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"},\"edited_text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8000},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}}]}{\"content\":[{\"type\":\"text\",\"text\":\"\"}],\"isError\":false}}\"}],\"isError\":true}}{\"content\":[{\"type\":\"image\",\"data\":\"\",\"mimeType\":\"{\"target\":\"worker\",\"op\":\"ping\",\"args\":{}}{\"target\":\"daemon\",\"op\":\"{\"target\":\"worker\",\"op\":\"\",\"args\":daemon.inboxUnreaddaemon.readTimelinedaemon.readAttachmentdaemon.markReaddaemon.sendMessagedaemon.sendImageleads.pagedaemon.leadUpsertdaemon.dealUpsertai.proposalsai.editProposalai.reviewProposal{\"query\":{\"search\":\"status\":\"owner\":\"limit\":\"cursor\":\"proposal_id\":\"content\":,\"status\":\"APPROVED\",\"decision\":\"approve\",\"reviewer\":\"mcp\"},\"status\":\"REJECTED\",\"decision\":\"reject\",\"reviewer\":\"mcp\"}{\"code\":\"DAEMON_UNAVAILABLE\",\"message\":\"failed to reach rustsale-daemon\"}{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}{\"ok\":false,\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"rate limit exceeded\"}}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"invalid tool arguments\"}{\"code\":\"INVALID_ARGUMENT\",\"message\":\"paths must be 1..=20 absolute paths without .. or NUL\"}{\"code\":\"INVALID_RESPONSE\",\"message\":\"daemon.readAttachment missing data_base64 or mime_type\"}0123456789abcdef\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rsale-mcp\",\"version\":\"0.1.0\"}}{\"code\":\"DAEMON_UNAVAILABLE\",\"message\":\"failed to reach rsale-daemon\"}account_idchannelzalowhatsapptelegrammessenger{\"tools\":[{\"name\":\"inbox_unread\",\"description\":\"List chats with unread messages, newest first.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"account_id\":{\"type\":\"integer\",\"minimum\":1},\"channel\":{\"type\":\"string\",\"enum\":[\"zalo\",\"whatsapp\",\"telegram\",\"email\",\"messenger\"]}},\"additionalProperties\":false}},{\"name\":\"read_timeline\",\"description\":\"Read messages of a chat, oldest first; pass nextCursor as before for older messages.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"before\":{\"type\":\"string\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"read_attachment\",\"description\":\"Read one image attachment by id and return it as a standard MCP image block.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"attachment_id\":{\"type\":\"integer\",\"description\":\"attachment id from read_timeline atts\"}},\"required\":[\"attachment_id\"],\"additionalProperties\":false}},{\"name\":\"mark_read\",\"description\":\"Mark a conversation as read.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"}},\"required\":[\"id\"],\"additionalProperties\":false}},{\"name\":\"send_message\",\"description\":\"Send a text reply to a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4000},\"replyTo\":{\"type\":\"integer\"}},\"required\":[\"id\",\"text\"],\"additionalProperties\":false}},{\"name\":\"send_image\",\"description\":\"Send 1-20 local image files (jpg, png, webp, max 10 MiB / 24 MP each, inside allowed directories) to a conversation, with an optional caption.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"description\":\"conversation id\"},\"paths\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":20,\"items\":{\"type\":\"string\"},\"description\":\"absolute file paths without .. or NUL\"},\"caption\":{\"type\":\"string\",\"maxLength\":4000}},\"required\":[\"id\",\"paths\"],\"additionalProperties\":false}},{\"name\":\"leads_search\",\"description\":\"Search and paginate CRM leads.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"owner\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200},\"cursor\":{\"type\":\"string\"}},\"additionalProperties\":false}},{\"name\":\"lead_upsert\",\"description\":\"Create or update a CRM lead.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\",\"minLength\":1},\"company\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"value\":{\"type\":\"number\"},\"currency\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"category_id\":{\"type\":\"integer\"}},\"required\":[\"name\"],\"additionalProperties\":false}},{\"name\":\"deal_upsert\",\"description\":\"Create or update a CRM deal.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"lead_id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"minLength\":1},\"value\":{\"type\":\"number\"},\"stage\":{\"type\":\"string\"},\"currency\":{\"type\":\"string\"},\"notes\":{\"type\":\"string\"}},\"required\":[\"lead_id\",\"title\"],\"additionalProperties\":false}},{\"name\":\"ai_proposals\",\"description\":\"List, edit, reject, or approve AI action proposals.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"approve\",\"reject\",\"edit\"]},\"proposal_id\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"},\"edited_text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8000},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},\"additionalProperties\":false}}]}"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
@@ -89,6 +89,7 @@ proof 52 rule=func_sig target=34 lo=1 hi=i64 witness=i64
 proof 53 rule=func_sig target=35 lo=0 hi=0 witness=i64
 proof 54 rule=func_sig target=36 lo=2 hi=i64,i64 witness=i64
 proof 55 rule=func_sig target=37 lo=3 hi=i64,i64,i64 witness=i64
+proof 56 rule=func_sig target=38 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slots=0..=2 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -127,6 +128,7 @@ func_region_effect func=34 slots=4..=12,14,15 pre=owned post=owned
 func_region_effect func=35 slots=0..=3,13..=15 pre=owned post=owned
 func_region_effect func=36 slot=4 pre=owned post=owned
 func_region_effect func=37 slots=0..=15 pre=owned post=owned
+func_region_effect func=38 slots=0,1,3 pre=owned post=owned
 # func 12: copy_seg_to_jout(i64, i64) -> i64
 Func 12
 %2 = 0
@@ -1661,7 +1663,7 @@ $38 = CmpEq $27 1
 If $38
 $39 = CmpEq %5 1
 If $39
-$40 = Call 27($30)
+$40 = Call 38($30)
 $41 = CmpEq $40 0
 If $41
 $42 = Call 21($1, 5195, 62)
@@ -2571,7 +2573,7 @@ End
 $124 = Call 15(0, 472, 22)
 $125 = Call 16($124, 4160, $67)
 $126 = Call 15($125, 494, 10)
-$127 = Call 15($126, 825, 3518)
+$127 = Call 15($126, 5658, 3648)
 %21 = Add $127 1
 $128 = RegionLen 14
 $129 = CmpLt $128 %21
@@ -2610,4 +2612,69 @@ Return $144
 End
 $145 = Call 20($67, -32601, 690, 16)
 End $145
+# func 38: validate_inbox_unread_args(args_node) -> 1 (ok) | 0 (invalid)
+Func 38
+$l_ok = Call 27(%0)
+$l_bad = CmpEq $l_ok 0
+If $l_bad
+Return 0
+End
+$an = Call 13(%0, 5612, 10)
+$a_abs = CmpLt $an 0
+$a_has = MaskNot $a_abs
+If $a_has
+$ak = Call 2($an)
+$a_nul = CmpEq $ak 1
+$a_nn = MaskNot $a_nul
+If $a_nn
+$a_num = CmpEq $ak 4
+$a_nnum = MaskNot $a_num
+If $a_nnum
+Return 0
+End
+$av = Call 9($an)
+$as = Call 6()
+$as_ok = CmpEq $as 0
+$as_bad = MaskNot $as_ok
+$a_lo = CmpLt $av 1
+$a_bad = MaskOr $as_bad $a_lo
+If $a_bad
+Return 0
+End
+End
+End
+$cn = Call 13(%0, 5622, 7)
+$c_abs = CmpLt $cn 0
+$c_has = MaskNot $c_abs
+If $c_has
+$ck = Call 2($cn)
+$c_nul = CmpEq $ck 1
+$c_nn = MaskNot $c_nul
+If $c_nn
+$c_str = CmpEq $ck 5
+$c_nstr = MaskNot $c_str
+If $c_nstr
+Return 0
+End
+$c1 = Call 14($cn, 5629, 4)
+$c2 = Call 14($cn, 5633, 8)
+$c3 = Call 14($cn, 5641, 8)
+$c4 = Call 14($cn, 327, 5)
+$c5 = Call 14($cn, 5649, 9)
+$m1 = CmpEq $c1 1
+$m2 = CmpEq $c2 1
+$m3 = CmpEq $c3 1
+$m4 = CmpEq $c4 1
+$m5 = CmpEq $c5 1
+$m12 = MaskOr $m1 $m2
+$m34 = MaskOr $m3 $m4
+$m1234 = MaskOr $m12 $m34
+$mok = MaskOr $m1234 $m5
+$mbad = MaskNot $mok
+If $mbad
+Return 0
+End
+End
+End
+End 1
 output $f35

@@ -47,6 +47,8 @@ export interface InboxPageQuery {
   kind?: InboxKind;
   /** RS #510: `channel IN (...)`: a row matches when any of its badges is one of these (absent or empty = every channel). */
   channels?: InboxChannelId[];
+  /** RS #570: `channel_account_id IN (...)`: matches rows belonging to any listed account (combined as union with `channels`). */
+  accountIds?: number[];
   unreadOnly: boolean;
   /** RS #522: only archived conversations (the "Lưu trữ" tab); the worker reads them with `archived: 1`, every other query reads the inbox without them. */
   archived?: boolean;
@@ -130,6 +132,20 @@ function bool(o: Record<string, unknown>, field: string): boolean {
   return v;
 }
 
+function optIntList(o: Record<string, unknown>, field: string): number[] | undefined {
+  const raw = o[field];
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) throw pageError("invalid_request", `${field}: expected an array`);
+  const out: number[] = [];
+  for (const v of raw) {
+    if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
+      throw pageError("invalid_request", `${field}: expected positive integers`);
+    }
+    if (!out.includes(v)) out.push(v);
+  }
+  return out.length === 0 ? undefined : out;
+}
+
 /** The query as v3 deserializes it (`#[serde(default)]`, camelCase, unknown fields ignored); throws `invalid_request`. */
 export function parseInboxQuery(raw: unknown): InboxPageQuery {
   if (raw === undefined || raw === null) return { unreadOnly: false, pinnedOnly: false, waitingOnly: false, sort: "recent", reverse: false };
@@ -141,6 +157,7 @@ export function parseInboxQuery(raw: unknown): InboxPageQuery {
     search: typeof search === "string" ? search : undefined,
     kind: optEnum<InboxKind>(o, "kind", KINDS),
     channels: optEnumList<InboxChannelId>(o, "channels", "channel", CHANNELS),
+    accountIds: optIntList(o, "accountIds"),
     unreadOnly: bool(o, "unreadOnly"),
     archived: bool(o, "archived"),
     pinnedOnly: bool(o, "pinnedOnly"),
@@ -195,17 +212,60 @@ function channelSet(q: InboxPageQuery): ReadonlySet<string> | null {
   return q.channels === undefined || q.channels.length === 0 ? null : new Set<string>(q.channels);
 }
 
+/** The account ids a query narrows to as a set, or null for "every account". */
+function accountIdSet(q: InboxPageQuery): ReadonlySet<number> | null {
+  return q.accountIds === undefined || q.accountIds.length === 0 ? null : new Set<number>(q.accountIds);
+}
+
+/** Extracts every positive `channelAccountId` attached to an inbox row (replyTargets, channel badges, or row field). */
+export function rowAccountIds(item: InboxRow): number[] {
+  const out = new Set<number>();
+  const direct = item.channelAccountId ?? item.channel_account_id;
+  if (typeof direct === "number" && Number.isInteger(direct) && direct > 0) out.add(direct);
+  const targets = Array.isArray(item.replyTargets) ? (item.replyTargets as unknown[]) : [];
+  for (const raw of targets) {
+    const t = asObj(raw);
+    const id = t.channelAccountId ?? t.channel_account_id;
+    if (typeof id === "number" && Number.isInteger(id) && id > 0) out.add(id);
+  }
+  for (const b of item.channels ?? []) {
+    const id = b.channelAccountId ?? b.channel_account_id;
+    if (typeof id === "number" && Number.isInteger(id) && id > 0) out.add(id);
+  }
+  return [...out];
+}
+
 /** Whether a row holds a badge for one of `set` (keys normalized: `fb` is `messenger`). */
 function inChannels(item: InboxRow, set: ReadonlySet<string> | null): boolean {
   return set === null || (item.channels ?? []).some((b) => set.has(normalizeChannel(b.channel)));
 }
 
-function matches(q: InboxPageQuery, item: InboxRow, chans: ReadonlySet<string> | null): boolean {
+/** Whether a row belongs to any `channelAccountId` in `set`. */
+function inAccounts(item: InboxRow, set: ReadonlySet<number> | null): boolean {
+  if (set === null) return true;
+  for (const id of rowAccountIds(item)) if (set.has(id)) return true;
+  return false;
+}
+
+/** Combined 2-level scope check: union of whole-platform picks (`chans`) and per-account picks (`accs`). */
+function inScope(item: InboxRow, chans: ReadonlySet<string> | null, accs: ReadonlySet<number> | null): boolean {
+  if (chans === null && accs === null) return true;
+  if (chans !== null && inChannels(item, chans)) return true;
+  if (accs !== null && inAccounts(item, accs)) return true;
+  return false;
+}
+
+function matches(
+  q: InboxPageQuery,
+  item: InboxRow,
+  chans: ReadonlySet<string> | null,
+  accs: ReadonlySet<number> | null,
+): boolean {
   if (q.kind !== undefined && q.kind !== item.kind) return false;
   if (q.unreadOnly && item.unreadCount === 0) return false;
   if (q.pinnedOnly === true && item.isPinned !== true) return false;
   if (q.waitingOnly === true && !isWaitingReply(item)) return false;
-  if (!inChannels(item, chans)) return false;
+  if (!inScope(item, chans, accs)) return false;
   const text = q.search === undefined ? "" : rustTrim(q.search);
   if (text === "") return true;
   const needle = text.toLowerCase();
@@ -304,7 +364,16 @@ function encodeCursor(tag: string, key: KeyValue, id: string): string {
 export function isDefaultInboxQuery(q: InboxPageQuery): boolean {
   const text = q.search === undefined ? "" : rustTrim(q.search);
   return (
-    text === "" && q.kind === undefined && channelSet(q) === null && !q.unreadOnly && q.archived !== true && q.pinnedOnly !== true && q.waitingOnly !== true && q.sort === "recent" && !q.reverse
+    text === "" &&
+    q.kind === undefined &&
+    channelSet(q) === null &&
+    accountIdSet(q) === null &&
+    !q.unreadOnly &&
+    q.archived !== true &&
+    q.pinnedOnly !== true &&
+    q.waitingOnly !== true &&
+    q.sort === "recent" &&
+    !q.reverse
   );
 }
 
@@ -332,7 +401,8 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
   const desc = descending(query);
   const after = cursor === undefined || cursor === null ? null : decodeCursor(cursor, tag);
   const chans = channelSet(query);
-  const rows = items.filter((item) => matches(query, item, chans)).map((item) => [sortKey(item, query.sort, desc), item] as const);
+  const accs = accountIdSet(query);
+  const rows = items.filter((item) => matches(query, item, chans, accs)).map((item) => [sortKey(item, query.sort, desc), item] as const);
   const total = rows.length;
   rows.sort((a, b) => compare([a[0], a[1].key], [b[0], b[1].key], desc));
   const rest = after === null ? rows : rows.filter(([k, item]) => compare([k, item.key], [after.key, after.id], desc) > 0);
@@ -356,25 +426,77 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
  * `readKey` is the open conversation the user holds read (the screen's `guardUnread`): that row counts as having no
  * unread message, so the badge does not come back for the 400 ms before its `markRead` lands (RS #492, QA note N-a).
  */
-export function inboxCounts(rows: readonly InboxRow[], readKey?: string | null, channels?: readonly InboxChannelId[]): InboxCounts {
+export function inboxCounts(
+  rows: readonly InboxRow[],
+  readKey?: string | null,
+  channels?: readonly InboxChannelId[],
+  accountIds?: readonly number[],
+): InboxCounts {
   const out: InboxCounts = { unread: 0, waiting: 0, byChannel: {}, present: [] };
   const present = new Set<string>();
   const chans = channels === undefined || channels.length === 0 ? null : new Set<string>(channels);
+  const accs = accountIds === undefined || accountIds.length === 0 ? null : new Set<number>(accountIds);
   for (const row of rows) {
-    if (!inChannels(row, chans)) continue;
+    if (!inScope(row, chans, accs)) continue;
     const r = row.key === readKey && row.unreadCount !== 0 ? { ...row, unreadCount: 0 } : row;
     if (r.unreadCount > 0) out.unread += 1;
     if (isWaitingReply(r)) out.waiting += 1;
-    const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as { channel?: unknown }[]) : [];
+    const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as Record<string, unknown>[]) : [];
     const unreadKeys = new Set<string>();
     for (const b of r.channels ?? []) {
       const ch = normalizeChannel(b.channel);
       present.add(ch);
       if (r.unreadCount > 0) unreadKeys.add(ch);
     }
-    for (const t of targets) if (typeof t.channel === "string") present.add(normalizeChannel(t.channel));
+    for (const t of targets) {
+      if (typeof t.channel === "string") present.add(normalizeChannel(t.channel));
+    }
     for (const k of unreadKeys) out.byChannel[k] = (out.byChannel[k] ?? 0) + 1;
   }
   out.present = [...present].sort();
   return out;
+}
+
+/**
+ * RS #570: unread conversation count per `channelAccountId`, kept separate from `inboxCounts()` so `inboxCounts()`
+ * preserves 100% shape parity (`{ unread, waiting, byChannel, present }`) with `rsale-rul-worker`.
+ */
+export function inboxAccountUnreadCounts(
+  rows: readonly InboxRow[],
+  readKey?: string | null,
+  channels?: readonly InboxChannelId[],
+  accountIds?: readonly number[],
+): Record<number, number> {
+  const byAccount: Record<number, number> = {};
+  const chans = channels === undefined || channels.length === 0 ? null : new Set<string>(channels);
+  const accs = accountIds === undefined || accountIds.length === 0 ? null : new Set<number>(accountIds);
+  for (const row of rows) {
+    if (!inScope(row, chans, accs)) continue;
+    const r = row.key === readKey && row.unreadCount !== 0 ? { ...row, unreadCount: 0 } : row;
+    if (r.unreadCount <= 0) continue;
+    const targets = Array.isArray(r.replyTargets) ? (r.replyTargets as Record<string, unknown>[]) : [];
+    const unreadAccountIds = new Set<number>();
+    const unreadChannels = new Set<string>();
+    const directAid = r.channelAccountId ?? r.channel_account_id;
+    for (const b of r.channels ?? []) {
+      const ch = normalizeChannel(b.channel);
+      if (typeof b.unreadCount === "number" && b.unreadCount > 0) unreadChannels.add(ch);
+      const bAid = b.channelAccountId ?? b.channel_account_id;
+      if (typeof bAid === "number" && Number.isInteger(bAid) && bAid > 0) {
+        if (typeof b.unreadCount !== "number" || b.unreadCount > 0) unreadAccountIds.add(bAid);
+      }
+    }
+    for (const t of targets) {
+      const tAid = t.channelAccountId ?? t.channel_account_id;
+      if (typeof tAid === "number" && Number.isInteger(tAid) && tAid > 0) {
+        const tCh = typeof t.channel === "string" ? normalizeChannel(t.channel) : "";
+        if (unreadChannels.size === 0 || unreadChannels.has(tCh)) unreadAccountIds.add(tAid);
+      }
+    }
+    if (unreadAccountIds.size === 0 && typeof directAid === "number" && Number.isInteger(directAid) && directAid > 0) {
+      unreadAccountIds.add(directAid);
+    }
+    for (const aid of unreadAccountIds) byAccount[aid] = (byAccount[aid] ?? 0) + 1;
+  }
+  return byAccount;
 }

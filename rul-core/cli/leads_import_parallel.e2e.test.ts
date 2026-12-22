@@ -38,8 +38,11 @@ async function run(cmd: string[], env: Record<string, string>) {
 
 async function build(script: string, outName: string): Promise<string> {
   const out = join(TMP, outName);
-  const rul = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul"); // HOME is redirected for the children, so pass rul explicitly
-  const r = await run(["bash", join(ROOT, "scripts/v4", script), out], cleanEnv({ RUL_BIN: rul }));
+  const rul = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul"); // HOME is redirected for the children, so pass rul & stdlib explicitly
+  const stdlib = process.env.RUL_STDLIB_DIR ?? [join(homedir(), "Project/rul/stdlib"), join(ROOT, "../rul/stdlib"), join(ROOT, "../../rul/stdlib"), "/usr/local/share/rul/stdlib"].find((d) => existsSync(join(d, "sqlite_stmt.rul"))) ?? "";
+  const extra: Record<string, string> = { RUL_BIN: rul };
+  if (stdlib) extra.RUL_STDLIB_DIR = stdlib;
+  const r = await run(["bash", join(ROOT, "scripts/v4", script), out], cleanEnv(extra));
   if (r.code !== 0) throw new Error(`${script} failed:\n${r.err}\n${r.out}`);
   const bin = r.out.trim().split("\n").pop() as string;
   if (!existsSync(bin)) throw new Error(`${script} did not produce ${bin}`);

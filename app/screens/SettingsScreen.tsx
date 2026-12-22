@@ -17,8 +17,11 @@ import { BACKUP_CHANNELS, BACKUP_SAY, asCount, formatBackupDate, formatBytes, no
 import { chatPattern, setChatPattern, setShowRecalledOriginal, showRecalledOriginal } from "../stores/uiPrefs";
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
+import { AccountsHub, validateFacebook, validateSmtp, zaloVerifyIsHealthy } from "../components/settings/AccountsHub";
 import { TelegramAccounts } from "../components/settings/TelegramAccounts";
 import { StorageManagementCard } from "../components/settings/StorageManagementCard";
+
+export { validateFacebook, validateSmtp, zaloVerifyIsHealthy };
 
 interface NotificationSettings {
   enabled: boolean;
@@ -143,23 +146,6 @@ export function validateCurrency(base: string, rate: string): string | null {
   if (base !== "VND" && base !== "USD") return "Chỉ chọn VND hoặc USD.";
   const value = Number(rate.replace(/,/g, "").trim());
   if (!Number.isFinite(value) || value <= 0) return "Tỷ giá phải là số lớn hơn 0.";
-  return null;
-}
-
-/** Checks the SMTP form before the core is asked. */
-export function validateSmtp(v: { name: string; host: string; port: string; fromEmail: string }): string | null {
-  if (v.name.trim() === "") return "Cần nhập tên tài khoản.";
-  if (v.host.trim() === "") return "Cần nhập SMTP host.";
-  const port = Number(v.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return "Cổng SMTP phải trong khoảng 1–65535.";
-  if (v.fromEmail.trim() === "") return "Cần nhập email người gửi.";
-  return null;
-}
-
-/** Checks the Facebook form before the core is asked. */
-export function validateFacebook(pageId: string, token: string): string | null {
-  if (pageId.trim() === "") return "Cần nhập Page ID.";
-  if (token.trim() === "") return "Cần nhập access token.";
   return null;
 }
 
@@ -839,7 +825,7 @@ type ZaloVerifyResult = { is_valid?: boolean; error_message?: string | null; run
  * RS #424: the "đang hoạt động bình thường" toast is allowed only when the check and the card agree: login valid, runtime
  * connected and no error left on the card or in the answer. Anything else must not show a green success.
  */
-export function zaloVerifyIsHealthy(
+function zaloVerifyIsHealthyLegacy(
   res: ZaloVerifyResult | null | undefined,
   latest: { authStatus?: string | null; runtimeStatus?: string | null; lastError?: string | null; authError?: string | null } | undefined,
 ): boolean {
@@ -1923,33 +1909,9 @@ function WhatsAppAccounts() {
   );
 }
 
-/** Settings, part B: the channel accounts, one tab per channel. */
+/** Settings, part B: Unified Multi-Account Hub (`app/components/settings/AccountsHub.tsx`). */
 function AccountsSettings() {
-  const channel = signal<"zalo" | "email" | "facebook" | "whatsapp" | "telegram">("zalo");
-  const TABS = [
-    { id: "zalo", label: "Zalo" },
-    { id: "email", label: "Email" },
-    { id: "facebook", label: "Facebook" },
-    { id: "whatsapp", label: "WhatsApp" },
-    { id: "telegram", label: "Telegram" },
-  ] as const;
-
-  return (
-    <View class="max-w-[720px] gap-4 px-6 pb-6 pt-4">
-      <View class="flex-row flex-wrap gap-2">
-        <Each of={TABS} key={(t) => t.id}>
-          {(t) => (
-            <Chip testID={`settings-tab-${t().id}`} label={t().label} selected={channel() === t().id} onPress={() => channel.set(t().id)} />
-          )}
-        </Each>
-      </View>
-      <If when={channel() === "zalo"}><ZaloAccounts /></If>
-      <If when={channel() === "email"}><SmtpAccounts /></If>
-      <If when={channel() === "facebook"}><FacebookAccounts /></If>
-      <If when={channel() === "whatsapp"}><WhatsAppAccounts /></If>
-      <If when={channel() === "telegram"}><TelegramAccounts /></If>
-    </View>
-  );
+  return <AccountsHub />;
 }
 
 /** Settings: notifications and currency on one tab, channel accounts on the other. */
