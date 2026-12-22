@@ -264,6 +264,8 @@ data seg 0 {
   K_MEMDB = ":memory:"
   K_URIPFX = "file:"
   K_JRN = "PRAGMA journal_mode=DELETE;"
+  K_JRN_WAL = "PRAGMA journal_mode=WAL;"
+  K_PRAGMAS_LIVE = "PRAGMA busy_timeout=5000;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;"
   K_VAC = "VACUUM;"
   K_BEGIN = "BEGIN IMMEDIATE;"
   K_COMMIT = "COMMIT;"
@@ -3331,6 +3333,10 @@ If $f81_t28
   Return %r
 End
 $f81_t30 = Call 11(5000)
+$f81_islive = CmpEq %poff 8192
+If $f81_islive
+  $f81_p1 = Call 80(K_PRAGMAS_LIVE.off, K_PRAGMAS_LIVE.len)
+End
 Return 0
 End 0
 
@@ -5510,6 +5516,10 @@ If $f113_t113
   $f113_t114 = Add 106 0
   $f113_t115 = Sub 0 $f113_t114
   Return $f113_t115
+End
+$f113_iswr = CmpEq %dry 0
+If $f113_iswr
+  $f113_wal = Call 80(K_JRN_WAL.off, K_JRN_WAL.len)
 End
 $f113_t116 = Call 80(K_BEGIN.off, K_BEGIN.len)
 $f113_t117 = CmpEq $f113_t116 0

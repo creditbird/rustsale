@@ -45,9 +45,11 @@ import dpool::channel_call(3)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm
 import dpool::smart_call(2)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::accounts_op_scope(1) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::handle_accounts_rpc(2) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
-import dstore::init(0)             @meta,paths,dsbuf,dsaux;
-import dstore::run_gc(1)           @meta,paths,dsbuf,dsaux;
-import dstore::periodic_tick(0)    @meta,paths,dsbuf,dsaux;
+import dstore::init(0)                  @meta,paths,dsbuf,dsaux;
+import dstore::startup_db_maint(1)      @meta,paths,dsbuf,dsaux;
+import dstore::run_gc(1)                @meta,paths,dsbuf,dsaux;
+import dstore::periodic_tick(0)         @meta,paths,dsbuf,dsaux;
+import dstore::shutdown_maintenance(0)  @meta,paths,dsbuf,dsaux;
 
 ffi c_open       "libc.so.6" "open"       (nul, i, i)          -> i32;
 ffi c_close      "libc.so.6" "close"      (i)                  -> i32;
@@ -72,8 +74,12 @@ ffi c_getpid     "libc.so.6" "getpid"     ()                   -> i32;
 ffi c_poll       "libc.so.6" "poll"       (mut, i, i)          -> i32;
 ffi c_waitpid    "libc.so.6" "waitpid"    (i, i, i)            -> i32;
 ffi c_access     "libc.so.6" "access"     (nul, i)             -> i32;
-ffi c_statx      "libc.so.6" "statx"      (i, nul, i, i, mut)  -> i32;
-ffi c_exit       "libc.so.6" "_exit"      (i)                  -> void;
+ffi c_statx       "libc.so.6" "statx"       (i, nul, i, i, mut)  -> i32;
+ffi c_sigemptyset "libc.so.6" "sigemptyset" (mut)                -> i32;
+ffi c_sigaddset   "libc.so.6" "sigaddset"   (mut, i)             -> i32;
+ffi c_sigprocmask "libc.so.6" "sigprocmask" (i, ro, i)           -> i32;
+ffi c_signalfd    "libc.so.6" "signalfd"    (i, ro, i)           -> i32;
+ffi c_exit        "libc.so.6" "_exit"       (i)                  -> void;
 
 // Buffer layout in ddesk.buf (3,670,016 bytes = 0x380000)
 const BUF_TOTAL  = 3670016;
@@ -93,6 +99,9 @@ const D_UCRED    = 3551360;  // ucred (12 B)
 const D_SOCKLEN  = 3551376;  // socklen_t (4 B)
 const D_STATX    = 3551488;  // struct statx (256 B)
 const D_EMPTY    = 3551872;  // "" NUL (8 B)
+const D_SIGSET   = 3552000;  // sigset_t (128 B)
+const D_SIGINFO  = 3552128;  // signalfd_siginfo (128 B)
+const D_SIGFD    = 3552256;  // i64 signalfd fd (-1 if inactive)
 const D_POLL     = 3555328;  // pollfd[64] (512 B)
 const D_PMAP_P   = 3555840;  // 32 bytes: poll idx for pool slots 0..31 (255 = unused)
 const D_PMAP_E   = 3555872;  // 8 bytes: poll idx for ephemeral slots 0..7 (255 = unused)
@@ -100,6 +109,10 @@ const D_PROXY_B  = 3244032;  // 64 KiB proxy relay buffer (inside D_SYNC)
 const PB_RESP_OFF = 5817600; // matches dpool::PB_RESP
 
 // Linux constants
+const SIG_BLOCK       = 0;
+const SIGINT          = 2;
+const SIGTERM         = 15;
+const SFD_FLAGS       = 526336;  // SFD_NONBLOCK | SFD_CLOEXEC (0x80800)
 const O_RDONLY_NF     = 655360;  // O_RDONLY | O_NOFOLLOW | O_CLOEXEC (0xA0000)
 const O_LOCK_FLAGS    = 655426;  // O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW (0xA0042)
 const O_TMP_FLAGS     = 655553;  // O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC (0xA00C1)
@@ -215,6 +228,12 @@ func st32le(off, v) {
   buf[off + 1] = (v >> 8) & 255;
   buf[off + 2] = (v >> 16) & 255;
   buf[off + 3] = (v >> 24) & 255;
+  return 0;
+}
+
+func st64le(off, v) {
+  st32le(off, v);
+  st32le(off + 4, v >> 32);
   return 0;
 }
 
@@ -453,6 +472,7 @@ func check_channel_state_changes() {
 export func init() {
   region_new(buf, BUF_TOTAL);
   dstore::init();
+  st64le(D_SIGFD, -1);
   buf[D_EMPTY] = 0;
   meta[116] = -1;
   meta[117] = -1;
@@ -795,7 +815,32 @@ func check_bin_xok(poff, plen) {
   return 0;
 }
 
+func setup_signals() {
+  if (ld64le(D_SIGFD) >= 0) { return 0; }
+  let i = 0;
+  while (i < 128) { buf[D_SIGSET + i] = 0; i += 1; }
+  c_sigemptyset(@buf(D_SIGSET, 128));
+  c_sigaddset(@buf(D_SIGSET, 128), SIGTERM);
+  c_sigaddset(@buf(D_SIGSET, 128), SIGINT);
+  if (c_sigprocmask(SIG_BLOCK, @buf(D_SIGSET, 128), 0) == 0) {
+    let sfd = c_signalfd(-1, @buf(D_SIGSET, 128), SFD_FLAGS);
+    if (sfd >= 0) {
+      st64le(D_SIGFD, sfd);
+    }
+  }
+  return 0;
+}
+
 export func boot_channels() {
+  // RS #563: Install signalfd for graceful SIGTERM/SIGINT before spawning children
+  setup_signals();
+
+  // RS #563: Startup DB migrations & maintenance (local_path normalization, 1-time auto_vacuum=INCREMENTAL,
+  // deltas prune, raw_payload_json expiry, WAL checkpoint + incremental_vacuum + optimize) BEFORE children spawn!
+  if (meta[20] > 1) {
+    dstore::startup_db_maint(meta[20]);
+  }
+
   // RS #562: Run startup storage GC (scraper profiles, spool orphans/LRU, thumbs cap, secondary cache TTL)
   if (meta[20] > 1) {
     dstore::run_gc(meta[20]);
@@ -1315,6 +1360,11 @@ func shutdown_primary(http_fd) {
   dch::stop_child(1);
   dch::stop_child(0);
 
+  // RS #563: Graceful shutdown DB maintenance (after all children closed their DB handles)
+  dstore::shutdown_maintenance();
+
+  let sfd = ld64le(D_SIGFD);
+  if (sfd >= 0) { c_close(sfd); st64le(D_SIGFD, -1); }
   if (meta[124] >= 0) { c_close(meta[124]); meta[124] = -1; }
   if (meta[107] >= 0) { c_close(meta[107]); meta[107] = -1; }
   let slen = meta[119];
@@ -1398,6 +1448,7 @@ export func poll_and_step(http_fd, wait_ms) {
   if (any_rec == 1 && wait_ms > 50) { wait_ms = 50; }
 
   let nfds = 0;
+  let idx_sig  = -1;
   let idx_http = -1;
   let idx_ulsn = -1;
   let idx_st   = -1;
@@ -1407,6 +1458,8 @@ export func poll_and_step(http_fd, wait_ms) {
   let idx_s5   = -1;
   let idx_s6   = -1;
 
+  let sigfd = ld64le(D_SIGFD);
+  if (sigfd >= 0)     { idx_sig  = nfds; nfds = add_poll(nfds, sigfd); }
   if (http_fd >= 0)   { idx_http = nfds; nfds = add_poll(nfds, http_fd); }
   if (meta[107] >= 0) { idx_ulsn = nfds; nfds = add_poll(nfds, meta[107]); }
   if (meta[104] == 1) { idx_st   = nfds; nfds = add_poll(nfds, 0); }
@@ -1454,6 +1507,12 @@ export func poll_and_step(http_fd, wait_ms) {
     dpool::tick_supervision();
     check_channel_state_changes();
     return 0;
+  }
+
+  // 0. Graceful shutdown on SIGTERM / SIGINT (never runs SQLite in a signal handler!)
+  if (idx_sig >= 0 && (ld16le(D_POLL + idx_sig * 8 + 6) & 1) != 0) {
+    c_read(sigfd, @buf(D_SIGINFO, 128), 128);
+    shutdown_primary(http_fd);
   }
 
   // 1. Drain live pool & ephemeral worker events immediately (<1ms)

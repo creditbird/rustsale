@@ -28,6 +28,7 @@ ffi c_memcpy    "libc.so.6" "memcpy"    (mut, i, i)         -> i64;
 ffi sq_open     "libsqlite3.so.0" "sqlite3_open_v2"      (nul, mut, i, ro)      -> i32;
 ffi sq_close    "libsqlite3.so.0" "sqlite3_close_v2"     (i)                    -> i32;
 ffi sq_busy     "libsqlite3.so.0" "sqlite3_busy_timeout" (i, i)                 -> i32;
+ffi sq_exec     "libsqlite3.so.0" "sqlite3_exec"         (i, ro, i, i, mut)     -> i32;
 ffi sq_prep     "libsqlite3.so.0" "sqlite3_prepare_v2"   (i, ro, i, mut, mut)   -> i32;
 ffi sq_btext    "libsqlite3.so.0" "sqlite3_bind_text"    (i, i, ro, i, i)       -> i32;
 ffi sq_step     "libsqlite3.so.0" "sqlite3_step"         (i)                    -> i32;
@@ -92,6 +93,7 @@ data S_ST_PART    str "partial";
 data Q_TBL_EX     str "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1;";
 data Q_ACTIVE     str "SELECT id, COALESCE(profile_dir, '') FROM google_maps_scrape_jobs WHERE status IN ('running','paused','blocked','paused_requires_action','paused_limit_reached');";
 data Q_BY_ID      str "SELECT status, COALESCE(profile_dir, '') FROM google_maps_scrape_jobs WHERE id = ?1 LIMIT 1;";
+data Q_RO_PRAGMAS str "PRAGMA busy_timeout=5000;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;";
 
 // ---------------- Helpers ----------------
 
@@ -275,6 +277,8 @@ func db_open_ro(dd_len) {
     return 0;
   }
   sq_busy(db, 5000);
+  put_cd(P_SQL, Q_RO_PRAGMAS.off, Q_RO_PRAGMAS.len);
+  sq_exec(db, @buf(P_SQL, Q_RO_PRAGMAS.len + 1), 0, 0, @sqnull(0, 0));
   return db;
 }
 

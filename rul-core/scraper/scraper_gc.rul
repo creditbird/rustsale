@@ -24,12 +24,13 @@ ffi 9 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=tr
 ffi 10 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,ptr_ro ret=i64 worker_safe=true
 ffi 11 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64 worker_safe=true
 ffi 12 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64 worker_safe=true
-ffi 13 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
-ffi 14 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
-ffi 15 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64 worker_safe=true
-ffi 16 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64 worker_safe=true
-ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64 worker_safe=true
-ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_safe=true
+ffi 13 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_ro,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 14 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
+ffi 15 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
+ffi 16 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64 worker_safe=true
+ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64 worker_safe=true
+ffi 18 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64 worker_safe=true
+ffi 19 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_safe=true
 
 data seg 0 {
   S_DB_SFX = hex "2f7275737473616c652e6462"
@@ -43,6 +44,7 @@ data seg 0 {
   Q_TBL_EX = hex "53454c45435420312046524f4d2073716c6974655f6d617374657220574845524520747970653d277461626c652720414e44206e616d653d3f31204c494d495420313b"
   Q_ACTIVE = hex "53454c4543542069642c20434f414c455343452870726f66696c655f6469722c202727292046524f4d20676f6f676c655f6d6170735f7363726170655f6a6f62732057484552452073746174757320494e20282772756e6e696e67272c27706175736564272c27626c6f636b6564272c277061757365645f72657175697265735f616374696f6e272c277061757365645f6c696d69745f7265616368656427293b"
   Q_BY_ID = hex "53454c454354207374617475732c20434f414c455343452870726f66696c655f6469722c202727292046524f4d20676f6f676c655f6d6170735f7363726170655f6a6f6273205748455245206964203d203f31204c494d495420313b"
+  Q_RO_PRAGMAS = hex "505241474d4120627573795f74696d656f75743d353030303b505241474d412073796e6368726f6e6f75733d4e4f524d414c3b505241474d412063616368655f73697a653d2d31363030303b505241474d412074656d705f73746f72653d4d454d4f52593b505241474d41206d6d61705f73697a653d3133343231373732383b505241474d412077616c5f6175746f636865636b706f696e743d313030303b505241474d4120666f726569676e5f6b6579733d4f4e3b"
 }
 
 proof 2 rule=region_decl target=0 lo=0 hi=262144 witness=u8:plain
@@ -1164,6 +1166,22 @@ $f20_60 = ConstI64 i64x1 const_i64=5000
 $f20_61 = FfiCall i64x1 a=12 b=$f20_59 c=$f20_60 d=none
 $f20_62 = Shl $f20_61 32
 $f20_63 = ShrS $f20_62 32
+$f20_64 = Call 7(12288, Q_RO_PRAGMAS.off, Q_RO_PRAGMAS.len)
+$f20_65 = Add %db_5_4 0
+$f20_66 = ConstI64 i64x1 const_i64=12288
+$f20_67 = Add Q_RO_PRAGMAS.len 1
+$f20_68 = ConstI64 i64x1 const_i64=0
+$f20_69 = ConstI64 i64x1 const_i64=0
+$f20_70 = ConstI64 i64x1 const_i64=0
+$f20_71 = ConstI64 i64x1 const_i64=0
+RegionLease u8x1 0
+$f20_72 = FfiBuf i64x1 a=0 b=ptr_ro c=$f20_66 d=$f20_67
+$f20_73 = FfiBuf i64x1 a=4 b=ptr_mut c=$f20_70 d=$f20_71
+_ = CallArg i64x1 proof=1 a=$f20_69 b=$f20_73 c=none
+$f20_74 = FfiCall i64x1 a=13 b=$f20_65 c=$f20_72 d=$f20_68
+RegionEndLease u8x1 0
+$f20_75 = Shl $f20_74 32
+$f20_76 = ShrS $f20_75 32
 Return %db_5_4
 End 0
 
@@ -1203,7 +1221,7 @@ $f21_14 = FfiBuf i64x1 a=0 b=ptr_ro c=$f21_7 d=$f21_8
 $f21_15 = FfiBuf i64x1 a=1 b=ptr_mut c=$f21_10 d=$f21_11
 $f21_16 = FfiBuf i64x1 a=4 b=ptr_mut c=$f21_12 d=$f21_13
 _ = CallArg i64x1 proof=1 a=$f21_15 b=$f21_16 c=none
-$f21_17 = FfiCall i64x1 a=13 b=$f21_6 c=$f21_14 d=$f21_9
+$f21_17 = FfiCall i64x1 a=14 b=$f21_6 c=$f21_14 d=$f21_9
 RegionEndLease u8x1 0
 $f21_18 = Shl $f21_17 32
 $f21_19 = ShrS $f21_18 32
@@ -1228,7 +1246,7 @@ local %ptr_5_1 = 5
 local %i_6_2 = 6
 $f22_1 = Add %stmt_0 0
 $f22_2 = Add %col_1 0
-$f22_3 = FfiCall i64x1 a=17 b=$f22_1 c=$f22_2 d=none
+$f22_3 = FfiCall i64x1 a=18 b=$f22_1 c=$f22_2 d=none
 $f22_4 = Shl $f22_3 32
 $f22_5 = ShrS $f22_4 32
 %n_4_0 = $f22_5
@@ -1243,7 +1261,7 @@ If $f22_8
 End
 $f22_9 = Add %stmt_0 0
 $f22_10 = Add %col_1 0
-$f22_11 = FfiCall i64x1 a=16 b=$f22_9 c=$f22_10 d=none
+$f22_11 = FfiCall i64x1 a=17 b=$f22_9 c=$f22_10 d=none
 %ptr_5_1 = $f22_11
 $f22_12 = CmpEq %ptr_5_1 0
 If $f22_12
@@ -1300,7 +1318,7 @@ $f23_9 = ConstI64 i64x1 const_i64=-1
 RegionLease u8x1 0
 $f23_10 = FfiBuf i64x1 a=0 b=ptr_ro c=$f23_6 d=$f23_7
 _ = CallArg i64x1 proof=1 a=$f23_8 b=$f23_9 c=none
-$f23_11 = FfiCall i64x1 a=14 b=$f23_4 c=$f23_5 d=$f23_10
+$f23_11 = FfiCall i64x1 a=15 b=$f23_4 c=$f23_5 d=$f23_10
 RegionEndLease u8x1 0
 $f23_12 = Shl $f23_11 32
 $f23_13 = ShrS $f23_12 32
@@ -1308,18 +1326,18 @@ $f23_15 = CmpEq $f23_13 0
 $f23_14 = MaskNot $f23_15
 If $f23_14
 $f23_16 = Add %stmt_1_0 0
-$f23_17 = FfiCall i64x1 a=18 b=$f23_16 c=none d=none
+$f23_17 = FfiCall i64x1 a=19 b=$f23_16 c=none d=none
 $f23_18 = Shl $f23_17 32
 $f23_19 = ShrS $f23_18 32
 Return -1
 End
 $f23_20 = Add %stmt_1_0 0
-$f23_21 = FfiCall i64x1 a=15 b=$f23_20 c=none d=none
+$f23_21 = FfiCall i64x1 a=16 b=$f23_20 c=none d=none
 $f23_22 = Shl $f23_21 32
 $f23_23 = ShrS $f23_22 32
 %sr_2_1 = $f23_23
 $f23_24 = Add %stmt_1_0 0
-$f23_25 = FfiCall i64x1 a=18 b=$f23_24 c=none d=none
+$f23_25 = FfiCall i64x1 a=19 b=$f23_24 c=none d=none
 $f23_26 = Shl $f23_25 32
 $f23_27 = ShrS $f23_26 32
 $f23_28 = CmpEq %sr_2_1 100
@@ -1738,7 +1756,7 @@ $f28_64 = MaskNot $f28_63
 BrIf $f28_64 1
 Block
 $f28_65 = Add %stmt_5_5 0
-$f28_66 = FfiCall i64x1 a=15 b=$f28_65 c=none d=none
+$f28_66 = FfiCall i64x1 a=16 b=$f28_65 c=none d=none
 $f28_67 = Shl $f28_66 32
 $f28_68 = ShrS $f28_67 32
 %sr_7_7 = $f28_68
@@ -1774,7 +1792,7 @@ Br 0
 End
 End
 $f28_80 = Add %stmt_5_5 0
-$f28_81 = FfiCall i64x1 a=18 b=$f28_80 c=none d=none
+$f28_81 = FfiCall i64x1 a=19 b=$f28_80 c=none d=none
 $f28_82 = Shl $f28_81 32
 $f28_83 = ShrS $f28_82 32
 %t_7_11 = 0
@@ -1988,14 +2006,14 @@ $f29_29 = ConstI64 i64x1 const_i64=-1
 RegionLease u8x1 0
 $f29_30 = FfiBuf i64x1 a=0 b=ptr_ro c=$f29_26 d=$f29_27
 _ = CallArg i64x1 proof=1 a=$f29_28 b=$f29_29 c=none
-$f29_31 = FfiCall i64x1 a=14 b=$f29_24 c=$f29_25 d=$f29_30
+$f29_31 = FfiCall i64x1 a=15 b=$f29_24 c=$f29_25 d=$f29_30
 RegionEndLease u8x1 0
 $f29_32 = Shl $f29_31 32
 $f29_33 = ShrS $f29_32 32
 $f29_34 = CmpEq $f29_33 0
 If $f29_34
 $f29_35 = Add %stmt_4_2 0
-$f29_36 = FfiCall i64x1 a=15 b=$f29_35 c=none d=none
+$f29_36 = FfiCall i64x1 a=16 b=$f29_35 c=none d=none
 $f29_37 = Shl $f29_36 32
 $f29_38 = ShrS $f29_37 32
 $f29_39 = CmpEq $f29_38 100
@@ -2067,7 +2085,7 @@ End
 End
 End
 $f29_62 = Add %stmt_4_2 0
-$f29_63 = FfiCall i64x1 a=18 b=$f29_62 c=none d=none
+$f29_63 = FfiCall i64x1 a=19 b=$f29_62 c=none d=none
 $f29_64 = Shl $f29_63 32
 $f29_65 = ShrS $f29_64 32
 $f29_66 = Add %db_3_1 0

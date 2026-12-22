@@ -33,7 +33,7 @@ stdlib_mods=(
   "$stdlib/base64.rul"
   "$root/rul-core/vendor/stdlib/tls.rul"
   "$stdlib/ws_frame.rul"
-  "$stdlib/sqlite_stmt.rul"
+  "$root/rul-core/vendor/stdlib/sqlite_stmt.rul"
 )
 for mod in "${stdlib_mods[@]}"; do
   [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
