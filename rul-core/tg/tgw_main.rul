@@ -16,7 +16,7 @@ import func tgw_ops::set_paths 3
 import func tgw_ops::handle_line 4
 import func tgw_ops::line_too_long 5
 import func tgw_ops::tick 6
-import func tgw_ops::tg_fd 7
+import func tgw_ops::poll_fill 7
 import func tgw_ops::shutdown 8
 export func tgw_main::main 60
 
@@ -75,7 +75,7 @@ proof 12 rule=func_sig target=3 lo=3 hi=i64,i64,i64 witness=i64
 proof 13 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
 proof 14 rule=func_sig target=5 lo=0 hi=0 witness=i64
 proof 15 rule=func_sig target=6 lo=1 hi=i64 witness=i64
-proof 16 rule=func_sig target=7 lo=0 hi=0 witness=i64
+proof 16 rule=func_sig target=7 lo=1 hi=i64 witness=i64
 proof 17 rule=func_sig target=8 lo=0 hi=0 witness=i64
 proof 18 rule=func_sig target=9 lo=1 hi=i64 witness=i64
 proof 19 rule=func_sig target=10 lo=1 hi=i64 witness=i64
@@ -2820,11 +2820,12 @@ local %fill_9_9 = 9
 local %over_10_10 = 10
 local %active_11_11 = 11
 local %nfds_12_12 = 12
-local %tfd_13_13 = 13
+local %t_13_13 = 13
 local %t_14_14 = 14
-local %rc_15_15 = 15
-local %t_16_16 = 16
-local %st_17_17 = 17
+local %tmo_15_15 = 15
+local %rc_16_16 = 16
+local %t_17_17 = 17
+local %st_18_18 = 18
 $f60_1 = ConstI64 i64x1 const_i64=63
 $f60_2 = FfiCall i64x1 a=8 b=$f60_1 c=none d=none
 $f60_3 = Shl $f60_2 32
@@ -2974,72 +2975,64 @@ $f60_96 = Cast u8x1 0
 _ = RegionStore u8x1 0 1077254 $f60_96
 $f60_97 = Cast u8x1 0
 _ = RegionStore u8x1 0 1077255 $f60_97
-%nfds_12_12 = 1
-$f60_98 = Call 7()
-%tfd_13_13 = $f60_98
-$f60_100 = CmpLt %tfd_13_13 0
-$f60_99 = MaskNot $f60_100
+$f60_98 = Call 7(1077248)
+%nfds_12_12 = $f60_98
+$f60_99 = CmpEq %active_11_11 2
 If $f60_99
-$f60_101 = Call 19(1077256, %tfd_13_13)
-$f60_102 = Cast u8x1 1
-_ = RegionStore u8x1 0 1077260 $f60_102
-$f60_103 = Cast u8x1 0
-_ = RegionStore u8x1 0 1077261 $f60_103
-$f60_104 = Cast u8x1 0
-_ = RegionStore u8x1 0 1077262 $f60_104
-$f60_105 = Cast u8x1 0
-_ = RegionStore u8x1 0 1077263 $f60_105
-%nfds_12_12 = 2
-End
-$f60_106 = ConstI64 i64x1 const_i64=1077248
-$f60_107 = ConstI64 i64x1 const_i64=16
-$f60_108 = Add %nfds_12_12 0
-$f60_109 = CmpEq %active_11_11 0
-$f60_110 = MaskNot $f60_109
-If $f60_110
+%t_13_13 = 10
+Else
+$f60_100 = CmpEq %active_11_11 0
+$f60_101 = MaskNot $f60_100
+If $f60_101
 %t_14_14 = 50
 Else
 %t_14_14 = 200
 End
-$f60_111 = Add %t_14_14 0
-$f60_112 = FfiBuf i64x1 a=0 b=ptr_mut c=$f60_106 d=$f60_107
-$f60_113 = FfiCall i64x1 a=9 b=$f60_112 c=$f60_108 d=$f60_111
-$f60_114 = Shl $f60_113 32
-$f60_115 = ShrS $f60_114 32
-$f60_116 = Call 48($f60_115)
-%rc_15_15 = $f60_116
-%t_16_16 = 0
-$f60_117 = CmpGt %rc_15_15 0
+%t_13_13 = %t_14_14
+End
+%tmo_15_15 = %t_13_13
+$f60_102 = ConstI64 i64x1 const_i64=1077248
+$f60_103 = ConstI64 i64x1 const_i64=64
+$f60_104 = Add %nfds_12_12 0
+$f60_105 = Add %tmo_15_15 0
+$f60_106 = FfiBuf i64x1 a=0 b=ptr_mut c=$f60_102 d=$f60_103
+$f60_107 = FfiCall i64x1 a=9 b=$f60_106 c=$f60_104 d=$f60_105
+$f60_108 = Shl $f60_107 32
+$f60_109 = ShrS $f60_108 32
+$f60_110 = Call 48($f60_109)
+%rc_16_16 = $f60_110
+%t_17_17 = 0
+$f60_111 = CmpGt %rc_16_16 0
+If $f60_111
+$f60_112 = RegionLoad u8x1 0 1077254
+$f60_113 = Cast $f60_112
+$f60_114 = BitAnd $f60_113 25
+$f60_116 = CmpEq $f60_114 0
+$f60_115 = MaskNot $f60_116
+If $f60_115
+%t_17_17 = 1
+End
+End
+$f60_117 = CmpEq %t_17_17 1
 If $f60_117
-$f60_118 = RegionLoad u8x1 0 1077254
-$f60_119 = Cast $f60_118
-$f60_120 = BitAnd $f60_119 25
-$f60_122 = CmpEq $f60_120 0
-$f60_121 = MaskNot $f60_122
-If $f60_121
-%t_16_16 = 1
-End
-End
-$f60_123 = CmpEq %t_16_16 1
-If $f60_123
-$f60_124 = Call 59(%fill_9_9, %over_10_10)
-%st_17_17 = $f60_124
-$f60_125 = CmpLt %st_17_17 0
-If $f60_125
+$f60_118 = Call 59(%fill_9_9, %over_10_10)
+%st_18_18 = $f60_118
+$f60_119 = CmpLt %st_18_18 0
+If $f60_119
 Br 4
 End
-$f60_126 = ShrU %st_17_17 1
-%fill_9_9 = $f60_126
-$f60_127 = BitAnd %st_17_17 1
-%over_10_10 = $f60_127
+$f60_120 = ShrU %st_18_18 1
+%fill_9_9 = $f60_120
+$f60_121 = BitAnd %st_18_18 1
+%over_10_10 = $f60_121
 End
 End
 Br 0
 End
 End
-$f60_128 = Call 8()
-$f60_129 = ConstI64 i64x1 const_i64=0
-$f60_130 = FfiCall i64x1 a=11 b=$f60_129 c=none d=none
+$f60_122 = Call 8()
+$f60_123 = ConstI64 i64x1 const_i64=0
+$f60_124 = FfiCall i64x1 a=11 b=$f60_123 c=none d=none
 Return 0
 End 0
 

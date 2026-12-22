@@ -142,12 +142,15 @@ jobs:
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
           echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
-      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+      - name: Install media & GStreamer runtime libs (gdk-pixbuf, ffmpeg, gstreamer1.0 for Gate 4)
         run: |
           set -euo pipefail
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
+          sudo apt-get install -y --no-install-recommends \
+            libgdk-pixbuf-2.0-0 webp-pixbuf-loader \
+            ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base-apps \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libsoup-3.0-0
       - name: Build companion pure-Rul binaries for WA integration tests (daemon, rul-worker, media-worker)
         run: |
           set -euo pipefail
@@ -322,12 +325,15 @@ jobs:
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
           echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
-      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+      - name: Install media & GStreamer runtime libs (gdk-pixbuf, ffmpeg, gstreamer1.0 for Gate 4)
         run: |
           set -euo pipefail
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
+          sudo apt-get install -y --no-install-recommends \
+            libgdk-pixbuf-2.0-0 webp-pixbuf-loader \
+            ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base-apps \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libsoup-3.0-0
       - name: "Verify pure-Rul workers (zalo, license, util, scraper, media: ldd 0 GUI libs, --version, ping)"
         run: |
           set -euo pipefail

@@ -690,15 +690,14 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
     });
   }, 60000);
 
-  test("N1 & N2: downloadMedia > 100 MiB fails closed (no .tmp, no DB update), FLOOD_WAIT & AUTH_KEY_DUPLICATED handled via sup_check_rpc_fatal", async () => {
+  test("N1 & N2: downloadMedia > 500 MiB fails closed fast (0 RPC, no .tmp, no DB update), FLOOD_WAIT & AUTH_KEY_DUPLICATED handled via sup_check_rpc_fatal", async () => {
     const dir = fs.mkdtempSync(path.join(TMP, "n1n2-"));
     const dbPath = createLegacyDb(dir);
     const tok = crypto.randomBytes(32);
     const selfUid = 777105n;
     const peerUid = 888105n;
-    const zeroChunk = Buffer.alloc(524288, 0x41);
-    const tailChunk = Buffer.alloc(4096, 0x42);
     let qrExports = 0;
+    let getFileCalls = 0;
     let dlMode: "oversize" | "flood" | "dup" = "oversize";
 
     const handler: Handler = (r) => {
@@ -710,7 +709,7 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
         return [rpcResult(r.mid, Buffer.concat([le32(ID.loginTokenSuccess), authorization(selfUid)]))];
       }
       if (id === M.getDialogs) {
-        const photo = tlPhoto(99501n, 55501n, 2, "fref-n1", 640, 480, 104857600 + 4096);
+        const photo = tlPhoto(99501n, 55501n, 2, "fref-n1", 640, 480, 524288000 + 4096);
         const m1 = tlMessage({ id: 501, peer: peerUid, from: peerUid, text: "Big photo", media: tlMediaPhoto(photo) });
         const d1 = tlDialog(peerUid, 501, 1, false);
         const u1 = tlUser(peerUid, 555123n, "N1Peer");
@@ -718,14 +717,10 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
       }
       if (id === M.getState) return [rpcResult(r.mid, tlState(1, 1))];
       if (id === M.getFile) {
+        getFileCalls++;
         if (dlMode === "flood") return [rpcError(r.mid, 420, "FLOOD_WAIT_5")];
         if (dlMode === "dup") return [rpcError(r.mid, 406, "AUTH_KEY_DUPLICATED")];
-        const rd = new Rd(q, 4);
-        rd.u32(); rd.u32(); rd.i64(); rd.i64(); rd.str(); rd.str();
-        const offset = Number(rd.i64());
-        // Serve 1600 full 64 KiB chunks (100 MiB) PLUS 4 KiB more -> exceeds 100 MiB!
-        if (offset < 104857600) return [rpcResult(r.mid, tlUploadFile(zeroChunk))];
-        return [rpcResult(r.mid, tlUploadFile(tailChunk))];
+        return [rpcResult(r.mid, tlUploadFile(Buffer.alloc(4096, 0x42)))];
       }
       return [rpcResult(r.mid, BOOL_TRUE)];
     };
@@ -744,14 +739,20 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
           const att = db.query("SELECT id, local_path FROM message_attachments ORDER BY id DESC LIMIT 1").get() as any;
           expect(att.local_path).toBeNull();
 
-          // N1: > 100 MiB download MUST fail closed, clean up .tmp, create no final file, and leave DB local_path NULL
+          // N1: > 500 MiB download MUST fail closed immediately (0 getFile RPCs), clean up .tmp, leave DB local_path NULL
           dlMode = "oversize";
+          const t0 = Date.now();
           const rBig = await w.rpc("telegram.downloadMedia", { attachmentId: att.id });
-          expect(rBig.err).toBeDefined();
+          expect(rBig.err).toContain("500 MiB");
+          expect(Date.now() - t0).toBeLessThan(1000);
+          expect(getFileCalls).toBe(0);
           const spoolFiles = fs.readdirSync(path.join(dir, "attachments-spool"));
           expect(spoolFiles.filter((f) => f.includes(`tg_att_${att.id}`))).toEqual([]);
           const attAfterBig = db.query("SELECT local_path FROM message_attachments WHERE id = ?").get(att.id) as any;
           expect(attAfterBig.local_path).toBeNull();
+
+          // Lower size_bytes in DB to test FLOOD_WAIT & AUTH_KEY_DUPLICATED RPC paths
+          db.run("UPDATE message_attachments SET size_bytes = 65536 WHERE id = ?", [att.id]);
 
           // N2a: FLOOD_WAIT during downloadMedia sets account floodWaitSec via sup_check_rpc_fatal
           dlMode = "flood";
