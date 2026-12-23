@@ -230,6 +230,7 @@ jobs:
       - name: Run RS #598 agent skill gate (packaging contains SKILL.md, daemon GET /skill.md and /llms.txt; fail on silent skip)
         run: |
           set -euo pipefail
+          bash scripts/check-skill-sync.sh
           bash packaging/linux/test-skill-packaging.sh 2>&1 | tee "$RUNNER_TEMP/skill-packaging.log"
           NO_COLOR=1 bun test rul-core/daemon/tests/daemon_skill_598.e2e.test.ts 2>&1 | tee "$RUNNER_TEMP/skill-598-tests.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/skill-598-tests.log"; then
