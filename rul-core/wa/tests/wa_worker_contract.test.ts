@@ -26,6 +26,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openSqlite } from "./mock_wa_edge";
 import {
   chmodSync,
   existsSync,
@@ -157,10 +158,9 @@ function loadLegacySchemaStatements(): string[] {
 }
 
 function initFullCrmDb(dbPath: string): Database {
-  const db = new Database(dbPath);
+  const db = openSqlite(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA busy_timeout = 5000;");
   for (const stmt of loadLegacySchemaStatements()) {
     db.exec(stmt);
   }
@@ -213,7 +213,7 @@ function createFakeSessionDb(
   userVersion: 0 | 1 | 2,
   ensureSidecars: boolean,
 ): { walPath: string; shmPath: string } {
-  const sdb = new Database(sessionDbPath);
+  const sdb = openSqlite(sessionDbPath);
   sdb.exec("PRAGMA journal_mode = WAL;");
   sdb.exec(`PRAGMA user_version = ${userVersion};`);
   if (userVersion === 2) {
@@ -759,7 +759,7 @@ describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", (
       expect(existsSync(fx.sessionShmPath)).toBe(true);
       expect(fx.tablesBefore.length).toBe(58);
 
-      const sdb = new Database(fx.sessionDbPath, { readonly: true });
+      const sdb = openSqlite(fx.sessionDbPath, { readonly: true });
       try {
         const uv = sdb.query("PRAGMA user_version").get() as { user_version: number };
         expect(uv.user_version).toBe(ver);
@@ -767,7 +767,7 @@ describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", (
         sdb.close();
       }
 
-      const db = new Database(fx.dbPath, { readonly: true });
+      const db = openSqlite(fx.dbPath, { readonly: true });
       try {
         const leadCnt = db.query("SELECT COUNT(*) AS c FROM leads").get() as { c: number };
         const msgCnt = db.query("SELECT COUNT(*) AS c FROM messages").get() as { c: number };
@@ -904,7 +904,7 @@ describe("2. Gate 0 B1: legacy session DB v0/v1 migration & 58-table CRM preserv
         expect(existsSync(fx.sessionShmPath)).toBe(false);
 
         // 2. Inspect rustsale.db state
-        const db = new Database(fx.dbPath, { readonly: true });
+        const db = openSqlite(fx.dbPath, { readonly: true });
         try {
           // channel_accounts: disconnected, enabled=1 preserved, exact Vietnamese last_error
           const acc = db
@@ -990,7 +990,7 @@ describe("2. Gate 0 B1: legacy session DB v0/v1 migration & 58-table CRM preserv
     // v2 session store must NOT be deleted as legacy
     expect(existsSync(fx.sessionDbPath)).toBe(true);
 
-    const db = new Database(fx.dbPath, { readonly: true });
+    const db = openSqlite(fx.dbPath, { readonly: true });
     try {
       const acc = db
         .query("SELECT last_error FROM channel_accounts WHERE id = ?")
@@ -1048,7 +1048,7 @@ describe("3. Gate 0 B3 & B8: capabilities_json boot patch & concurrent SQLite WA
 
       // Open concurrent second SQLite connection in WAL mode and hold a brief write lock
       // during worker boot to verify Gate 0 B8 (`busy_timeout = 5000 ms`, no SQLITE_BUSY crash).
-      const concurrentDb = new Database(dbPath);
+      const concurrentDb = openSqlite(dbPath);
       concurrentDb.exec("PRAGMA journal_mode = WAL;");
       concurrentDb.exec("PRAGMA busy_timeout = 5000;");
       concurrentDb.exec("BEGIN IMMEDIATE;");
@@ -1291,7 +1291,7 @@ describe("4. 5 WhatsApp ops & protocol/domain error boundaries (-100..-109, -300
     expect(disc.reply.ok).toBeNull();
 
     // Verify DB state: enabled=0, connection_status='disconnected', whatsapp_sessions.is_valid=0
-    const db = new Database(fx.dbPath);
+    const db = openSqlite(fx.dbPath);
     try {
       const acc = db
         .query("SELECT enabled, connection_status FROM channel_accounts WHERE id = ?")

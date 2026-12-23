@@ -30,6 +30,7 @@ import {
   pbU,
   resolveWaWorkerBin,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
@@ -328,8 +329,7 @@ async function makeRig(name: string, autoAckOutbound = false): Promise<Rig> {
   const { conn1, accountId } = await pair(worker, edge, `h-${name}`);
   const ownKeys = edge.getOrCreatePeerKeys(OWN_JID);
   const ownSess = MockSignalSession.initAlice(ownKeys, noOpkBundle(edge));
-  const db = new Database(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
+  const db = openSqlite(dbPath);
   const rig: Rig = {
     dataDir,
     dbPath,

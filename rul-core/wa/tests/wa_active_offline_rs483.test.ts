@@ -27,6 +27,7 @@ import {
   spawnWaWorker,
   type MockWaEdgeConn,
   type MockWaEdgeOptions,
+  openSqlite,
 } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
@@ -113,8 +114,7 @@ async function makeRig(name: string, mk: (sendText: (c: MockWaEdgeConn, id: stri
   edgeRef = edge;
   const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv({ RUSTSALE_WA_GROUPS_SYNC: "0" }));
   const { conn1, accountId } = await pair(worker, edge, `p-${name}`);
-  const db = new Database(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
+  const db = openSqlite(dbPath);
   return {
     edge,
     worker,
@@ -176,22 +176,34 @@ describe("RS #483 active IQ + offline pull (wa-worker real binary, temp DB, mock
     try {
       await pollUntil(() => countMsgs(rig.db, "RS483-B") === N, 25000, 50, "all 12 backlog messages ingested");
       await pollUntil(() => hasMsg(rig.db, "RS483-LIVE-2"), 15000, 50, "live message after the backlog");
-      // primer 3 -> 7 -> 11 -> 12: three batch requests, each asking for 200
-      const batches = rig.edge.ibReceived.filter((x) => x.child === "offline_batch");
-      expect(batches.length).toBe(3);
+      // primer 3 -> 7 -> 11 -> 12: at least three batch requests (every request releases at most 4 stanzas), each asking for 200.
+      // The worker schedules the next request 100 ms (wall clock) after the first stanza of the previous batch is COUNTED, so a slow
+      // runner can fire it before the rest of the previous batch is counted, and a late stanza of an older batch can arm one more
+      // request: the exact number of requests and the exact `proc` at each request are timing, not contract (RS #583).
+      // every request the worker logged has reached the edge (a request is logged when sent, the edge records it when read)
+      const loggedBatches = () => (dlog(rig).match(/ ev=offline_batch n=\d+ total=12 /g) ?? []).length;
+      const edgeBatches = () => rig.edge.ibReceived.filter((x) => x.child === "offline_batch");
+      await pollUntil(() => edgeBatches().length === loggedBatches(), 5000, 20, "edge saw every offline_batch the worker logged");
+      const batches = edgeBatches();
+      expect(batches.length).toBeGreaterThanOrEqual(3);
       for (const b of batches) expect(b.attrs.count).toBe("200");
       expect(rig.edge.offlineSent.get(1)).toBe(N);
       const lg = dlog(rig);
       expect(/ ev=ib child=offline_preview n=12 msgs=12\n/.test(lg)).toBe(true);
       expect(/ ev=offline_batch n=1 total=12 proc=0\n/.test(lg)).toBe(true);
-      // proc = stanzas processed when the batch was requested: depends on the 100 ms debounce, so only its order is fixed
-      const procs = [...lg.matchAll(/ ev=offline_batch n=(\d) total=12 proc=(\d+)\n/g)].map((m) => [Number(m[1]), Number(m[2])]);
-      expect(procs.map((x) => x[0])).toEqual([1, 2, 3]);
+      // Deterministic contract of `proc` (stanzas counted when request n was sent): request 1 comes from the preview (0); every later request
+      // is armed by a counted stanza (>= 1), cannot exceed what the edge had released when the request arrived, grows strictly, and stays
+      // below the total (at proc >= total the sync is over and no request is sent).
+      const procs = [...lg.matchAll(/ ev=offline_batch n=(\d+) total=12 proc=(\d+)\n/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+      expect(procs.map((x) => x[0])).toEqual(batches.map((_, i) => i + 1));
       expect(procs[0]![1]).toBe(0);
-      expect(procs[1]![1]).toBeGreaterThanOrEqual(3);
-      expect(procs[2]![1]).toBeGreaterThan(procs[1]![1]!);
-      expect(procs[2]![1]).toBeLessThan(N);
-      expect(/ ev=offline_done total=12 proc=12 n=3\n/.test(lg)).toBe(true);
+      for (let i = 1; i < procs.length; i++) {
+        expect(procs[i]![1]).toBeGreaterThanOrEqual(1);
+        expect(procs[i]![1]).toBeLessThanOrEqual(batches[i]!.offlineSentBefore!);
+        expect(procs[i]![1]).toBeGreaterThan(procs[i - 1]![1]);
+        expect(procs[i]![1]).toBeLessThan(N);
+      }
+      expect(new RegExp(` ev=offline_done total=12 proc=12 n=${batches.length}\\n`).test(lg)).toBe(true);
       expect(/ ev=ib child=offline n=12 msgs=12\n/.test(lg)).toBe(true);
       // the heartbeat counters see the messages (the field report showed msg=0 forever)
       expect((rig.db.query("SELECT COUNT(*) c FROM channel_conversations").get() as { c: number }).c).toBe(1);

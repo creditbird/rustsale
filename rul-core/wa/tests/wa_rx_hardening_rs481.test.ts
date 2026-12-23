@@ -23,6 +23,7 @@ import {
   pbMap,
   resolveWaWorkerBin,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
@@ -125,8 +126,7 @@ async function makeRig(name: string, o: RigOpts = {}) {
     edge.workerEnv({ RUSTSALE_WA_GROUPS_WARMUP_MS: "300", RUSTSALE_WA_GROUPS_GAP_MS: "1000", ...(o.env ?? {}) }),
   );
   const { conn1, accountId } = await pair(worker, edge, `p-${name}`);
-  const db = new Database(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
+  const db = openSqlite(dbPath);
   return {
     edge,
     worker,
