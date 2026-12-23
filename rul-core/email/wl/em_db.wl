@@ -18,6 +18,18 @@ region sv_val "sv.val" 10 u8 131072 import;
 region sv_meta "sv.meta" 11 i64 64 import;
 region b64_in "base64.in" 12 u8 67108864 import;
 region b64_out "base64.out" 13 u8 67108864 import;
+region j_src "json.src" 14 u8 4194304 import;
+region j_tape "json.tape" 15 i64 4194304 import;
+region j_stk "json.stack" 16 i64 256 import;
+region j_out "json.out" 17 u8 4194304 import;
+region sha_msg "sha256.msg" 18 u8 67108864 import;
+region sha_key "sha256.key" 19 u8 65536 import;
+region sha_out "sha256.out" 20 u8 4096 import;
+region sha_st "sha256.state" 21 i64 256 import;
+region tls_slots "tls.slots" 22 i64 256 import;
+region tls_cipher "tls.cipher" 23 u8 1048576 import;
+region tls_plain "tls.plain" 24 u8 1048576 import;
+region tls_str "tls.str" 25 u8 8192 import;
 
 import sqlitx::init(0) @sql_h,sql_s,sql_b,sql_n;
 import sqlitx::open(1) @sql_h,sql_s,sql_n;
@@ -37,6 +49,8 @@ import sqlitx::busy_timeout(1) @sql_h;
 import em_vault::store_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::has_secret(1) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::delete_secret(1) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
+import em_oauth::peek_expiry(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
+import em_oauth::format_epoch_iso(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
 
 ffi c_last_rowid "libsqlite3.so.0" "sqlite3_last_insert_rowid" (i) -> i64;
 ffi c_access "libc.so.6" "access" (nul, i) -> i32;
@@ -46,14 +60,21 @@ data Q_COMMIT str "COMMIT;";
 data Q_ROLLBACK str "ROLLBACK;";
 data Q_SEC_DEL str "PRAGMA secure_delete = ON;";
 data Q_DDL_EMAIL str "CREATE TABLE IF NOT EXISTS email_accounts (channel_account_id INTEGER PRIMARY KEY REFERENCES channel_accounts(id) ON DELETE RESTRICT, legacy_smtp_server_id INTEGER UNIQUE, auth_type TEXT NOT NULL DEFAULT 'app_password' CHECK (auth_type IN ('app_password','oauth2_google','oauth2_microsoft')), from_email TEXT NOT NULL, from_name TEXT NOT NULL DEFAULT '', smtp_host TEXT NOT NULL, smtp_port INTEGER NOT NULL DEFAULT 587, smtp_security TEXT NOT NULL DEFAULT 'STARTTLS', smtp_username TEXT NOT NULL DEFAULT '', imap_enabled INTEGER NOT NULL DEFAULT 0 CHECK (imap_enabled IN (0,1)), imap_host TEXT, imap_port INTEGER DEFAULT 993, imap_security TEXT DEFAULT 'TLS', imap_username TEXT, sync_folders_json TEXT NOT NULL DEFAULT '[\"INBOX\"]', last_uidvalidity INTEGER, last_uid INTEGER DEFAULT 0, signature_text TEXT DEFAULT '', secret_ref TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);";
+data Q_DDL_ADC str "CREATE TABLE IF NOT EXISTS account_daily_counters (channel_account_id INTEGER NOT NULL REFERENCES channel_accounts(id) ON DELETE CASCADE, day_utc TEXT NOT NULL, outbound_count INTEGER NOT NULL DEFAULT 0, cold_outbound_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, PRIMARY KEY (channel_account_id, day_utc));";
 data Q_CHK_COL_LBL str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'label';";
 data Q_CHK_COL_CLR str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'color_tag';";
 data Q_CHK_COL_DEF str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'is_default';";
 data Q_CHK_COL_PSD str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'paused_at';";
+data Q_CHK_COL_PXY str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'proxy_url';";
+data Q_CHK_COL_RP str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'rate_policy_json';";
+data Q_CHK_COL_HLT str "SELECT COUNT(*) FROM pragma_table_info('channel_accounts') WHERE name = 'health_json';";
 data Q_ALT_LBL str "ALTER TABLE channel_accounts ADD COLUMN label TEXT;";
 data Q_ALT_CLR str "ALTER TABLE channel_accounts ADD COLUMN color_tag TEXT NOT NULL DEFAULT 'slate';";
 data Q_ALT_DEF str "ALTER TABLE channel_accounts ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1));";
 data Q_ALT_PSD str "ALTER TABLE channel_accounts ADD COLUMN paused_at TEXT;";
+data Q_ALT_PXY str "ALTER TABLE channel_accounts ADD COLUMN proxy_url TEXT;";
+data Q_ALT_RP str "ALTER TABLE channel_accounts ADD COLUMN rate_policy_json TEXT NOT NULL DEFAULT '{}';";
+data Q_ALT_HLT str "ALTER TABLE channel_accounts ADD COLUMN health_json TEXT NOT NULL DEFAULT '{}';";
 data Q_CHK_SMTP_TBL str "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'smtp_servers';";
 data Q_MIG_PICK str "SELECT id, name, host, port, username, password, from_email, from_name, security, created_at FROM smtp_servers WHERE id NOT IN (SELECT legacy_smtp_server_id FROM email_accounts WHERE legacy_smtp_server_id IS NOT NULL) ORDER BY id ASC LIMIT 1;";
 data Q_MIG_STALE_PW str "SELECT s.id, ea.channel_account_id, s.password FROM smtp_servers s JOIN email_accounts ea ON ea.legacy_smtp_server_id = s.id WHERE s.password IS NOT NULL AND s.password <> '' LIMIT 1;";
@@ -67,8 +88,21 @@ data Q_INS_SMTP str "INSERT INTO smtp_servers (name, host, port, username, passw
 data Q_UPD_SMTP str "UPDATE smtp_servers SET name = ?2, host = ?3, port = ?4, username = ?5, password = '', from_email = ?6, from_name = ?7, security = ?8 WHERE id = ?1;";
 data Q_GET_LEGACY_ID str "SELECT COALESCE(legacy_smtp_server_id, 0) FROM email_accounts WHERE channel_account_id = ?1 LIMIT 1;";
 
-data Q_LIST_EMAIL str "SELECT ea.channel_account_id, COALESCE(ea.legacy_smtp_server_id, 0), COALESCE(ca.display_name, ''), COALESCE(ca.label, ''), COALESCE(ca.color_tag, 'slate'), COALESCE(ca.is_default, 0), COALESCE(ca.enabled, 0), COALESCE(ca.paused_at, ''), ea.auth_type, ea.from_email, COALESCE(ea.from_name, ''), ea.smtp_host, ea.smtp_port, ea.smtp_security, COALESCE(ea.smtp_username, ''), ea.imap_enabled, COALESCE(ea.imap_host, ''), COALESCE(ea.imap_port, 993), COALESCE(ea.imap_security, 'TLS'), COALESCE(ea.imap_username, ''), COALESCE(ea.sync_folders_json, '[\"INBOX\"]'), COALESCE(ea.signature_text, ''), COALESCE(ca.connection_status, 'disconnected'), COALESCE(ca.last_error, ''), COALESCE(ea.last_uidvalidity, 0), COALESCE(ea.last_uid, 0) FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE (?1 = 1 OR ca.enabled = 1) ORDER BY ca.is_default DESC, ea.channel_account_id ASC;";
-data Q_GET_ONE_EMAIL str "SELECT ea.channel_account_id, COALESCE(ea.legacy_smtp_server_id, 0), COALESCE(ca.display_name, ''), COALESCE(ca.label, ''), COALESCE(ca.color_tag, 'slate'), COALESCE(ca.is_default, 0), COALESCE(ca.enabled, 0), COALESCE(ca.paused_at, ''), ea.auth_type, ea.from_email, COALESCE(ea.from_name, ''), ea.smtp_host, ea.smtp_port, ea.smtp_security, COALESCE(ea.smtp_username, ''), ea.imap_enabled, COALESCE(ea.imap_host, ''), COALESCE(ea.imap_port, 993), COALESCE(ea.imap_security, 'TLS'), COALESCE(ea.imap_username, ''), COALESCE(ea.sync_folders_json, '[\"INBOX\"]'), COALESCE(ea.signature_text, ''), COALESCE(ca.connection_status, 'disconnected'), COALESCE(ca.last_error, ''), COALESCE(ea.last_uidvalidity, 0), COALESCE(ea.last_uid, 0) FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE ea.channel_account_id = ?1 LIMIT 1;";
+data Q_LIST_EMAIL str "SELECT ea.channel_account_id, COALESCE(ea.legacy_smtp_server_id, 0), COALESCE(ca.display_name, ''), COALESCE(ca.label, ''), COALESCE(ca.color_tag, 'slate'), COALESCE(ca.is_default, 0), COALESCE(ca.enabled, 0), COALESCE(ca.paused_at, ''), ea.auth_type, ea.from_email, COALESCE(ea.from_name, ''), ea.smtp_host, ea.smtp_port, ea.smtp_security, COALESCE(ea.smtp_username, ''), ea.imap_enabled, COALESCE(ea.imap_host, ''), COALESCE(ea.imap_port, 993), COALESCE(ea.imap_security, 'TLS'), COALESCE(ea.imap_username, ''), COALESCE(ea.sync_folders_json, '[\"INBOX\"]'), COALESCE(ea.signature_text, ''), COALESCE(ca.connection_status, 'disconnected'), COALESCE(ca.last_error, ''), COALESCE(ea.last_uidvalidity, 0), COALESCE(ea.last_uid, 0), COALESCE(ca.proxy_url, ''), COALESCE(ca.rate_policy_json, '{}'), COALESCE(ca.health_json, '{}') FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE (?1 = 1 OR ca.enabled = 1) ORDER BY ca.is_default DESC, ea.channel_account_id ASC;";
+data Q_GET_ONE_EMAIL str "SELECT ea.channel_account_id, COALESCE(ea.legacy_smtp_server_id, 0), COALESCE(ca.display_name, ''), COALESCE(ca.label, ''), COALESCE(ca.color_tag, 'slate'), COALESCE(ca.is_default, 0), COALESCE(ca.enabled, 0), COALESCE(ca.paused_at, ''), ea.auth_type, ea.from_email, COALESCE(ea.from_name, ''), ea.smtp_host, ea.smtp_port, ea.smtp_security, COALESCE(ea.smtp_username, ''), ea.imap_enabled, COALESCE(ea.imap_host, ''), COALESCE(ea.imap_port, 993), COALESCE(ea.imap_security, 'TLS'), COALESCE(ea.imap_username, ''), COALESCE(ea.sync_folders_json, '[\"INBOX\"]'), COALESCE(ea.signature_text, ''), COALESCE(ca.connection_status, 'disconnected'), COALESCE(ca.last_error, ''), COALESCE(ea.last_uidvalidity, 0), COALESCE(ea.last_uid, 0), COALESCE(ca.proxy_url, ''), COALESCE(ca.rate_policy_json, '{}'), COALESCE(ca.health_json, '{}') FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE ea.channel_account_id = ?1 LIMIT 1;";
+data Q_SET_CA_PROXY str "UPDATE channel_accounts SET proxy_url = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_SET_CA_CB str "UPDATE channel_accounts SET health_json = ?2, connection_status = 'error', last_error = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_RES_ACC_ID str "SELECT channel_account_id FROM email_accounts WHERE channel_account_id = ?1 OR legacy_smtp_server_id = ?1 LIMIT 1;";
+data Q_ADC_GET str "SELECT outbound_count, cold_outbound_count, failed_count FROM account_daily_counters WHERE channel_account_id = ?1 AND day_utc = ?2 LIMIT 1;";
+data Q_ADC_BUMP_OK str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, ?2, 1, ?3, 0, ?4) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET outbound_count = outbound_count + 1, cold_outbound_count = cold_outbound_count + ?3, last_sent_at = ?4;";
+data Q_ADC_BUMP_FAIL str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, ?2, 0, 0, 1, ?3) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET failed_count = failed_count + 1, last_sent_at = ?3;";
+data Q_STICKY_LEAD str "SELECT cc.channel_account_id FROM channel_conversations cc JOIN conversation_participants cp ON cp.conversation_id = cc.id JOIN channel_identities ci ON ci.id = cp.identity_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE ca.channel = 'email' AND ci.lead_id = ?1 ORDER BY cc.last_message_at DESC, cc.id DESC LIMIT 1;";
+data Q_HAS_PRIOR_CONV str "SELECT 1 FROM channel_conversations cc JOIN conversation_participants cp ON cp.conversation_id = cc.id JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cc.channel_account_id = ?1 AND ci.lead_id = ?2 LIMIT 1;";
+data Q_GET_TPL str "SELECT COALESCE(name, ''), COALESCE(subject, ''), COALESCE(content, '') FROM email_templates WHERE id = ?1 LIMIT 1;";
+data Q_GET_LEAD str "SELECT COALESCE(name, ''), COALESCE(company, ''), COALESCE(email, ''), COALESCE(phone, '') FROM leads WHERE id = ?1 LIMIT 1;";
+data Q_INS_EOH str "INSERT INTO email_outreach_history (lead_id, template_id, smtp_id, status, error_message, sent_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6);";
+data Q_INS_ACT str "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, 'Email Outreach', ?2, ?3, 'System');";
+data Q_UPD_LEAD_ACT str "UPDATE leads SET last_activity = ?1 WHERE id = ?2;";
 data Q_FIND_DEL str "SELECT channel_account_id, COALESCE(legacy_smtp_server_id, 0) FROM email_accounts WHERE channel_account_id = ?1 OR legacy_smtp_server_id = ?1 LIMIT 1;";
 data Q_DEL_EA str "DELETE FROM email_accounts WHERE channel_account_id = ?1;";
 data Q_DEL_SMTP str "DELETE FROM smtp_servers WHERE id = ?1;";
@@ -159,6 +193,20 @@ data S_J_CS str ",\"connectionStatus\":";
 data S_J_LE str ",\"lastError\":";
 data S_J_UV str ",\"lastUidValidity\":";
 data S_J_LU str ",\"lastUid\":";
+data S_J_OAC str ",\"oauthConnected\":";
+data S_J_OAE str ",\"oauthExpiresAt\":";
+data S_OA_G str "oauth2_google";
+data S_OA_M str "oauth2_microsoft";
+data S_GM_SMTP str "smtp.gmail.com";
+data S_GM_IMAP str "imap.gmail.com";
+data S_MS_SMTP str "smtp.office365.com";
+data S_MS_IMAP str "outlook.office365.com";
+data S_CB_1 str "{\"circuit_open\":true,\"reason_code\":";
+data S_CB_2 str ",\"reason_vi\":";
+data S_CB_3 str ",\"reply_code\":";
+data S_ST_OK str "SUCCESS";
+data S_ST_FAIL str "FAILED";
+data S_ST_SKIP str "SKIPPED";
 data S_CJ_SUBJ str "{\"subject\":";
 data S_CJ_CC str ",\"cc\":";
 data S_CJ_FROM str ",\"from\":";
@@ -299,13 +347,17 @@ func sec_code_cd_len(mode) {
 // Idempotent DDL + legacy smtp_servers migration to email_accounts + AES-256-GCM secret_vault.
 export func init_and_migrate() {
   if (db_open() < 0) { return -1; }
-  // 1. Ensure email_accounts table exists (RFC §3)
+  // 1. Ensure email_accounts & account_daily_counters tables exist (RFC §3)
   if (exec_cd(Q_DDL_EMAIL.off, Q_DDL_EMAIL.len) < 0) { return -2; }
-  // 2. Ensure Wave 1 multi-account columns on channel_accounts exist (idempotent)
+  exec_cd(Q_DDL_ADC.off, Q_DDL_ADC.len);
+  // 2. Ensure Wave 1 & Wave 4 multi-account columns on channel_accounts exist (idempotent)
   if (scalar_cd(Q_CHK_COL_LBL.off, Q_CHK_COL_LBL.len) == 0) { exec_cd(Q_ALT_LBL.off, Q_ALT_LBL.len); }
   if (scalar_cd(Q_CHK_COL_CLR.off, Q_CHK_COL_CLR.len) == 0) { exec_cd(Q_ALT_CLR.off, Q_ALT_CLR.len); }
   if (scalar_cd(Q_CHK_COL_DEF.off, Q_CHK_COL_DEF.len) == 0) { exec_cd(Q_ALT_DEF.off, Q_ALT_DEF.len); }
   if (scalar_cd(Q_CHK_COL_PSD.off, Q_CHK_COL_PSD.len) == 0) { exec_cd(Q_ALT_PSD.off, Q_ALT_PSD.len); }
+  if (scalar_cd(Q_CHK_COL_PXY.off, Q_CHK_COL_PXY.len) == 0) { exec_cd(Q_ALT_PXY.off, Q_ALT_PXY.len); }
+  if (scalar_cd(Q_CHK_COL_RP.off, Q_CHK_COL_RP.len) == 0) { exec_cd(Q_ALT_RP.off, Q_ALT_RP.len); }
+  if (scalar_cd(Q_CHK_COL_HLT.off, Q_CHK_COL_HLT.len) == 0) { exec_cd(Q_ALT_HLT.off, Q_ALT_HLT.len); }
 
   // 3. Migrate all unmigrated smtp_servers rows -> channel_accounts + email_accounts + secret_vault
   if (scalar_cd(Q_CHK_SMTP_TBL.off, Q_CHK_SMTP_TBL.len) == 1) {
@@ -472,6 +524,7 @@ func emit_email_row_json(pos) {
   if (l > 0) { pos = m_ap_jstr(pos, M_TMP1, l); } else { pos = m_ap_cd(pos, S_NULL.off, S_NULL.len); }
 
   l = col_to_mem(1, 8, M_TMP1, 64);
+  let is_oauth = (m_eq_cd(M_TMP1, l, S_OA_G.off, S_OA_G.len) || m_eq_cd(M_TMP1, l, S_OA_M.off, S_OA_M.len)) ? 1 : 0;
   pos = m_ap_cd(pos, S_J_AT.off, S_J_AT.len);
   pos = m_ap_jstr(pos, M_TMP1, l);
 
@@ -544,6 +597,21 @@ func emit_email_row_json(pos) {
   pos = m_ap_cd(pos, S_J_LU.off, S_J_LU.len);
   pos = m_ap_i(pos, sqlitx::column_int64(1, 25));
 
+  // Wave 4: OAuth2 connection metadata (NEVER returns access_token or refresh_token!)
+  let oa_conn = 0;
+  let oa_exp_l = 0;
+  if (is_oauth) {
+    oa_conn = em_oauth::peek_expiry(acc_id);
+    if (oa_conn && st[OA_PEEK_EXP_AT] > 0) {
+      oa_exp_l = em_oauth::format_epoch_iso(st[OA_PEEK_EXP_AT], M_TMP1);
+    }
+  }
+  pos = m_ap_cd(pos, S_J_OAC.off, S_J_OAC.len);
+  pos = oa_conn ? m_ap_cd(pos, S_TRUE.off, S_TRUE.len) : m_ap_cd(pos, S_FALSE.off, S_FALSE.len);
+  pos = m_ap_cd(pos, S_J_OAE.off, S_J_OAE.len);
+  if (oa_exp_l > 0) { pos = m_ap_jstr(pos, M_TMP1, oa_exp_l); }
+  else { pos = m_ap_cd(pos, S_NULL.off, S_NULL.len); }
+
   mem[pos] = 125; pos += 1;
   return pos;
 }
@@ -592,8 +660,14 @@ export func load_account_cfg(acc_id) {
   if (!found) { sqlitx::finalize(1); return -3; }
   let sp = M_TEST_CFG;
   st[CFG_ID] = acc_id;
+  st[CFG_LEGACY_SMTP_ID] = sqlitx::column_int64(1, 1);
+  st[CFG_ENABLED] = sqlitx::column_int64(1, 6);
+  let psd_l = col_to_mem(1, 7, sp, 64);
+  st[CFG_PAUSED] = psd_l > 0 ? 1 : 0;
+  // auth_type (col 8)
+  let l = col_to_mem(1, 8, sp, 64); st[CFG_AUTH_TYPE_SP] = sp_mk(sp, l); sp += l + 1;
   // from_email (col 9)
-  let l = col_to_mem(1, 9, sp, 320); st[CFG_FROM_EMAIL_SP] = sp_mk(sp, l); sp += l + 1;
+  l = col_to_mem(1, 9, sp, 320); st[CFG_FROM_EMAIL_SP] = sp_mk(sp, l); sp += l + 1;
   // from_name (col 10)
   l = col_to_mem(1, 10, sp, 256); st[CFG_FROM_NAME_SP] = sp_mk(sp, l); sp += l + 1;
   // smtp_host (col 11), port (12), security (13), username (14)
@@ -610,6 +684,10 @@ export func load_account_cfg(acc_id) {
   // sync_folders_json (20), signature_text (21)
   l = col_to_mem(1, 20, sp, 1024); st[CFG_FOLDERS_SP] = sp_mk(sp, l); sp += l + 1;
   l = col_to_mem(1, 21, sp, 2048); st[CFG_SIG_SP] = sp_mk(sp, l); sp += l + 1;
+  // Wave 4: proxy_url (26), rate_policy_json (27), health_json (28)
+  l = col_to_mem(1, 26, sp, 512); st[CFG_PROXY_SP] = sp_mk(sp, l); sp += l + 1;
+  l = col_to_mem(1, 27, sp, 1024); st[CFG_RATE_SP] = sp_mk(sp, l); sp += l + 1;
+  l = col_to_mem(1, 28, sp, 1024); st[CFG_HEALTH_SP] = sp_mk(sp, l); sp += l + 1;
   st[ST_IMAP_UIDVAL] = sqlitx::column_int64(1, 24);
   st[ST_IMAP_LAST_UID] = sqlitx::column_int64(1, 25);
   st[CFG_STR_POS] = sp;
@@ -1510,4 +1588,246 @@ export func op_download_attachment_db(att_id) {
   pos = m_ap_cd(pos, S_ATT_6.off, S_ATT_6.len);
   st[ST_RESP_LEN] = pos - M_JSON_RESP;
   return pos - M_JSON_RESP;
+}
+
+// ---------------- Wave 4: OAuth2 Upsert, Circuit Breaker & Multi-Account Outreach DB Helpers ----------------
+
+// Upserts channel_accounts + email_accounts (+ smtp_servers) after OAuth2 token exchange.
+// Uses MO_EMAIL, MO_NAME, MO_LABEL, MO_COLOR, MO_PROXY. Returns channel_account_id (>0) or <0.
+export func upsert_oauth_account(prov) {
+  if (db_open() < 0) { return -1; }
+  let el = st[OA_EMAIL_LEN];
+  if (el <= 0 || el > 320) { return -2; }
+  let sp = M_TEST_CFG;
+  st[CFG_ID] = 0;
+  st[CFG_HAS_PASS_ARG] = 0;
+
+  m_cpy(sp, MO_EMAIL, el); st[CFG_FROM_EMAIL_SP] = sp_mk(sp, el); sp += el + 1;
+  let nl = st[OA_NAME_LEN];
+  if (nl > 0) { m_cpy(sp, MO_NAME, nl); st[CFG_FROM_NAME_SP] = sp_mk(sp, nl); st[CFG_NAME_SP] = sp_mk(sp, nl); sp += nl + 1; }
+  else { st[CFG_FROM_NAME_SP] = 0; st[CFG_NAME_SP] = st[CFG_FROM_EMAIL_SP]; }
+
+  let ll = st[OA_LABEL_LEN];
+  if (ll > 0) { m_cpy(sp, MO_LABEL, ll); st[CFG_LABEL_SP] = sp_mk(sp, ll); sp += ll + 1; }
+  else { st[CFG_LABEL_SP] = 0; }
+
+  let cl = st[OA_COLOR_LEN];
+  if (cl > 0) { m_cpy(sp, MO_COLOR, cl); st[CFG_COLOR_SP] = sp_mk(sp, cl); sp += cl + 1; }
+  else { st[CFG_COLOR_SP] = 0; }
+
+  if (prov == 1) {
+    m_ap_cd(sp, S_OA_G.off, S_OA_G.len); st[CFG_AUTH_TYPE_SP] = sp_mk(sp, S_OA_G.len); sp += S_OA_G.len + 1;
+    m_ap_cd(sp, S_GM_SMTP.off, S_GM_SMTP.len); st[CFG_HOST_SP] = sp_mk(sp, S_GM_SMTP.len); sp += S_GM_SMTP.len + 1;
+    m_ap_cd(sp, S_GM_IMAP.off, S_GM_IMAP.len); st[CFG_IMAP_HOST_SP] = sp_mk(sp, S_GM_IMAP.len); sp += S_GM_IMAP.len + 1;
+  } else {
+    m_ap_cd(sp, S_OA_M.off, S_OA_M.len); st[CFG_AUTH_TYPE_SP] = sp_mk(sp, S_OA_M.len); sp += S_OA_M.len + 1;
+    m_ap_cd(sp, S_MS_SMTP.off, S_MS_SMTP.len); st[CFG_HOST_SP] = sp_mk(sp, S_MS_SMTP.len); sp += S_MS_SMTP.len + 1;
+    m_ap_cd(sp, S_MS_IMAP.off, S_MS_IMAP.len); st[CFG_IMAP_HOST_SP] = sp_mk(sp, S_MS_IMAP.len); sp += S_MS_IMAP.len + 1;
+  }
+  st[CFG_SMTP_PORT] = 587;
+  st[CFG_SMTP_SEC] = 0; // STARTTLS
+  st[CFG_USER_SP] = st[CFG_FROM_EMAIL_SP];
+  st[CFG_IMAP_EN] = 1;
+  st[CFG_IMAP_PORT] = 993;
+  st[CFG_IMAP_SEC] = 1; // TLS
+  st[CFG_IMAP_USER_SP] = st[CFG_FROM_EMAIL_SP];
+  st[CFG_FOLDERS_SP] = 0;
+  st[CFG_SIG_SP] = 0;
+  st[CFG_STR_POS] = sp;
+
+  if (save_account(0) < 0) { return -3; }
+
+  // Find saved channel_account_id
+  let i = 0; while (i < el) { mem[M_TMP2 + i] = to_lo(mem[MO_EMAIL + i]); i += 1; }
+  let kp = m_ap_cd(M_TMP2 + 512, S_EMAIL_PFX.off, S_EMAIL_PFX.len);
+  kp = m_cpy(kp, M_TMP2, el);
+  let klen = kp - (M_TMP2 + 512);
+  let acc_id = 0;
+  if (prep_cd(Q_SEL_CA_BY_KEY.off, Q_SEL_CA_BY_KEY.len, 2) == 0) {
+    bind_mem(2, 1, M_TMP2 + 512, klen);
+    if (sqlitx::step(2) == SQLITE_ROW) { acc_id = sqlitx::column_int64(2, 0); }
+    sqlitx::finalize(2);
+  }
+  if (acc_id > 0 && st[OA_PROXY_LEN] > 0) {
+    if (prep_cd(Q_SET_CA_PROXY.off, Q_SET_CA_PROXY.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, acc_id);
+      bind_mem(2, 2, MO_PROXY, st[OA_PROXY_LEN]);
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
+  st[OA_LAST_ACC_ID] = acc_id;
+  return acc_id;
+}
+
+// Opens Circuit Breaker on channel_accounts.health_json + sets connection_status='error' & last_error.
+export func open_circuit_breaker(acc_id, rc_sp, rvi_sp, reply_code) {
+  if (db_open() < 0 || acc_id <= 0) { return -1; }
+  let p = m_ap_cd(M_TMP1, S_CB_1.off, S_CB_1.len);
+  p = m_ap_jstr(p, sp_off(rc_sp), sp_len(rc_sp));
+  p = m_ap_cd(p, S_CB_2.off, S_CB_2.len);
+  p = m_ap_jstr(p, sp_off(rvi_sp), sp_len(rvi_sp));
+  if (reply_code > 0) {
+    p = m_ap_cd(p, S_CB_3.off, S_CB_3.len);
+    p = m_ap_i(p, reply_code);
+  }
+  mem[p] = 125; p += 1;
+  if (prep_cd(Q_SET_CA_CB.off, Q_SET_CA_CB.len, 2) == 0) {
+    sqlitx::bind_int64(2, 1, acc_id);
+    bind_mem(2, 2, M_TMP1, p - M_TMP1);
+    bind_mem(2, 3, sp_off(rvi_sp), sp_len(rvi_sp));
+    sqlitx::step(2);
+    sqlitx::finalize(2);
+  }
+  return 0;
+}
+
+export func resolve_email_account_id(any_id) {
+  if (db_open() < 0 || any_id <= 0) { return 0; }
+  let out = 0;
+  if (prep_cd(Q_RES_ACC_ID.off, Q_RES_ACC_ID.len, 1) == 0) {
+    sqlitx::bind_int64(1, 1, any_id);
+    if (sqlitx::step(1) == SQLITE_ROW) { out = sqlitx::column_int64(1, 0); }
+    sqlitx::finalize(1);
+  }
+  return out;
+}
+
+export func get_daily_counters(acc_id, day_off, day_len) {
+  st[OR_DAY_OUT] = 0;
+  st[OR_DAY_COLD] = 0;
+  st[OR_DAY_FAIL] = 0;
+  if (db_open() < 0 || acc_id <= 0) { return -1; }
+  if (prep_cd(Q_ADC_GET.off, Q_ADC_GET.len, 1) == 0) {
+    sqlitx::bind_int64(1, 1, acc_id);
+    bind_mem(1, 2, day_off, day_len);
+    if (sqlitx::step(1) == SQLITE_ROW) {
+      st[OR_DAY_OUT] = sqlitx::column_int64(1, 0);
+      st[OR_DAY_COLD] = sqlitx::column_int64(1, 1);
+      st[OR_DAY_FAIL] = sqlitx::column_int64(1, 2);
+    }
+    sqlitx::finalize(1);
+  }
+  return 0;
+}
+
+export func bump_daily_counters(acc_id, day_sp, flags, iso_sp) {
+  if (db_open() < 0 || acc_id <= 0) { return -1; }
+  let is_ok = flags & 1;
+  let is_cold = (flags >> 1) & 1;
+  if (is_ok) {
+    if (prep_cd(Q_ADC_BUMP_OK.off, Q_ADC_BUMP_OK.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, acc_id);
+      bind_mem(2, 2, sp_off(day_sp), sp_len(day_sp));
+      sqlitx::bind_int64(2, 3, is_cold ? 1 : 0);
+      bind_mem(2, 4, sp_off(iso_sp), sp_len(iso_sp));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  } else {
+    if (prep_cd(Q_ADC_BUMP_FAIL.off, Q_ADC_BUMP_FAIL.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, acc_id);
+      bind_mem(2, 2, sp_off(day_sp), sp_len(day_sp));
+      bind_mem(2, 3, sp_off(iso_sp), sp_len(iso_sp));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
+  return 0;
+}
+
+export func find_sticky_account_for_lead(lead_id) {
+  if (db_open() < 0 || lead_id <= 0) { return 0; }
+  let aid = 0;
+  if (prep_cd(Q_STICKY_LEAD.off, Q_STICKY_LEAD.len, 1) == 0) {
+    sqlitx::bind_int64(1, 1, lead_id);
+    if (sqlitx::step(1) == SQLITE_ROW) { aid = sqlitx::column_int64(1, 0); }
+    sqlitx::finalize(1);
+  }
+  return aid;
+}
+
+export func has_prior_conv_for_lead(acc_id, lead_id) {
+  if (db_open() < 0 || acc_id <= 0 || lead_id <= 0) { return 0; }
+  let has = 0;
+  if (prep_cd(Q_HAS_PRIOR_CONV.off, Q_HAS_PRIOR_CONV.len, 1) == 0) {
+    sqlitx::bind_int64(1, 1, acc_id);
+    sqlitx::bind_int64(1, 2, lead_id);
+    if (sqlitx::step(1) == SQLITE_ROW) { has = 1; }
+    sqlitx::finalize(1);
+  }
+  return has;
+}
+
+export func load_email_template(tpl_id) {
+  if (db_open() < 0 || tpl_id <= 0) { return -1; }
+  if (prep_cd(Q_GET_TPL.off, Q_GET_TPL.len, 1) < 0) { return -2; }
+  sqlitx::bind_int64(1, 1, tpl_id);
+  let found = sqlitx::step(1) == SQLITE_ROW ? 1 : 0;
+  if (!found) { sqlitx::finalize(1); return -3; }
+  let nl = col_to_mem(1, 0, M_OUTREACH, 512);
+  let sl = col_to_mem(1, 1, M_OUTREACH + 512, 4096);
+  let cl = col_to_mem(1, 2, M_MIME_TEXT, 200000);
+  sqlitx::finalize(1);
+  st[OR_TPL_NAME_SP] = sp_mk(M_OUTREACH, nl);
+  st[OR_TPL_SUBJ_SP] = sp_mk(M_OUTREACH + 512, sl);
+  st[OR_TPL_CONT_SP] = sp_mk(M_MIME_TEXT, cl);
+  return 0;
+}
+
+export func load_lead_row(lead_id) {
+  if (db_open() < 0 || lead_id <= 0) { return -1; }
+  if (prep_cd(Q_GET_LEAD.off, Q_GET_LEAD.len, 1) < 0) { return -2; }
+  sqlitx::bind_int64(1, 1, lead_id);
+  let found = sqlitx::step(1) == SQLITE_ROW ? 1 : 0;
+  if (!found) { sqlitx::finalize(1); return -3; }
+  let nl = col_to_mem(1, 0, M_OUTREACH + 5120, 512);
+  let cl = col_to_mem(1, 1, M_OUTREACH + 5632, 512);
+  let el = col_to_mem(1, 2, M_OUTREACH + 6144, 512);
+  let pl = col_to_mem(1, 3, M_OUTREACH + 6656, 256);
+  sqlitx::finalize(1);
+  st[OR_LEAD_NAME_SP] = sp_mk(M_OUTREACH + 5120, nl);
+  st[OR_LEAD_COMP_SP] = sp_mk(M_OUTREACH + 5632, cl);
+  st[OR_LEAD_EMAIL_SP] = sp_mk(M_OUTREACH + 6144, el);
+  st[OR_LEAD_PHONE_SP] = sp_mk(M_OUTREACH + 6656, pl);
+  return 0;
+}
+
+// Records email_outreach_history + activities + leads.last_activity.
+// tpl_acc_st packs: tpl_id (bits 0..23) | (smtp_or_acc << 24) (bits 24..47) | (status_code << 48) (0=FAILED,1=OK,2=SKIP).
+// Timestamp span is passed in st[OR_ISO_SP].
+export func record_outreach_result(lead_id, tpl_acc_st, err_sp, act_sp) {
+  if (db_open() < 0) { return -1; }
+  let tpl_id = tpl_acc_st & 0xFFFFFF;
+  let smtp_or_acc = (tpl_acc_st >> 24) & 0xFFFFFF;
+  let status_code = (tpl_acc_st >> 48) & 255;
+  let iso_sp = st[OR_ISO_SP];
+  let st_o = S_ST_FAIL.off; let st_l = S_ST_FAIL.len;
+  if (status_code == 1) { st_o = S_ST_OK.off; st_l = S_ST_OK.len; }
+  else if (status_code == 2) { st_o = S_ST_SKIP.off; st_l = S_ST_SKIP.len; }
+  m_ap_cd(M_TMP3, st_o, st_l);
+  if (prep_cd(Q_INS_EOH.off, Q_INS_EOH.len, 2) == 0) {
+    sqlitx::bind_int64(2, 1, lead_id);
+    sqlitx::bind_int64(2, 2, tpl_id);
+    sqlitx::bind_int64(2, 3, smtp_or_acc);
+    bind_mem(2, 4, M_TMP3, st_l);
+    bind_mem_opt(2, 5, sp_off(err_sp), sp_len(err_sp));
+    bind_mem(2, 6, sp_off(iso_sp), sp_len(iso_sp));
+    sqlitx::step(2);
+    sqlitx::finalize(2);
+  }
+  if (sp_len(act_sp) > 0 && prep_cd(Q_INS_ACT.off, Q_INS_ACT.len, 2) == 0) {
+    sqlitx::bind_int64(2, 1, lead_id);
+    bind_mem(2, 2, sp_off(act_sp), sp_len(act_sp));
+    bind_mem(2, 3, sp_off(iso_sp), sp_len(iso_sp));
+    sqlitx::step(2);
+    sqlitx::finalize(2);
+  }
+  if (status_code == 1 && prep_cd(Q_UPD_LEAD_ACT.off, Q_UPD_LEAD_ACT.len, 2) == 0) {
+    bind_mem(2, 1, sp_off(iso_sp), sp_len(iso_sp));
+    sqlitx::bind_int64(2, 2, lead_id);
+    sqlitx::step(2);
+    sqlitx::finalize(2);
+  }
+  return 0;
 }

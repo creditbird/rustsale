@@ -34,7 +34,10 @@ const M_JSON_RESP = 0x0AF000;      // 512 KiB: NDJSON stdout response/event buil
 const M_MIME_HDRS = 0x12F000;      // 128 KiB: parsed inbound email headers (From/To/Cc/Subj/MsgId/IRT/Refs/etc)
 const M_MIME_TEXT = 0x14F000;      // 512 KiB: parsed inbound plain/cleaned text body
 const M_MIME_ATTS = 0x1CF000;      // 128 KiB: parsed inbound attachment metadata strings (up to 8 atts)
-const M_DYNAMIC = 0x1F0000;        // Remaining space up to 32 MiB (dynamic decode scratch for large attachments)
+const M_OAUTH = 0x1EF000;          // 34 KiB: Wave 4 OAuth2 PKCE state, config & token buffers (zeroized!)
+const M_PROXY = 0x1F7800;          // 4 KiB: Wave 4 transient per-account proxy URL/secret (zeroized!)
+const M_OUTREACH = 0x1F8800;       // 30 KiB: Wave 4 multi-account email outreach scratch
+const M_DYNAMIC = 0x200000;        // Remaining space up to 32 MiB (dynamic decode scratch for large attachments)
 
 const LINE_MAX = 500000;
 const MAX_ATT_BYTES = 26214400;    // 25 MiB strict attachment limit
@@ -146,6 +149,89 @@ const CFG_SIG_SP = 338;
 const CFG_HAS_PASS_ARG = 339;
 const CFG_STR_POS = 340;
 const CFG_IS_DEFAULT = 341;
+const CFG_PROXY_SP = 342;
+const CFG_RATE_SP = 343;
+const CFG_HEALTH_SP = 344;
+const CFG_LEGACY_SMTP_ID = 345;
+const CFG_ENABLED = 346;
+const CFG_PAUSED = 347;
+
+// Wave 4 OAuth2 state slots in em.st[1024..1088)
+const OA_ACTIVE = 1024;            // 0=idle, 1=listening for callback
+const OA_PROVIDER = 1025;          // 1=oauth2_google, 2=oauth2_microsoft
+const OA_LISTEN_FD = 1026;         // >=0 loopback TCP listener fd
+const OA_PORT = 1027;              // ephemeral port bound on 127.0.0.1
+const OA_EXPIRES_MS = 1028;        // monotonic deadline (start + 180000ms)
+const OA_ATTEMPT_LEN = 1029;
+const OA_STATE_LEN = 1030;
+const OA_VERIFIER_LEN = 1031;
+const OA_CHALLENGE_LEN = 1032;
+const OA_REDIR_LEN = 1033;
+const OA_LABEL_LEN = 1034;
+const OA_COLOR_LEN = 1035;
+const OA_PROXY_LEN = 1036;
+const OA_CID_LEN = 1037;
+const OA_CSEC_LEN = 1038;
+const OA_AURL_LEN = 1039;
+const OA_TURL_LEN = 1040;
+const OA_TENANT_LEN = 1041;
+const OA_EMAIL_LEN = 1042;
+const OA_NAME_LEN = 1043;
+const OA_CODE_LEN = 1044;
+const OA_ACCESS_LEN = 1045;
+const OA_REFRESH_LEN = 1046;
+const OA_TOK_EXPIRES_AT = 1047;    // epoch seconds
+const OA_URL_LEN = 1048;
+const OA_LAST_ERR_CODE = 1049;
+const OA_LAST_ACC_ID = 1050;
+const OA_PEEK_HAS_TOK = 1051;
+const OA_PEEK_EXP_AT = 1052;
+const OA_SMTP_EXT_FD = 1053;
+
+// Wave 4 OAuth2 sub-buffer offsets inside M_OAUTH (0x1EF000..0x1F7000)
+const MO_ATTEMPT = 0x1EF000;       // 128 B
+const MO_STATE = 0x1EF080;         // 128 B
+const MO_VERIFIER = 0x1EF100;      // 256 B
+const MO_CHALLENGE = 0x1EF200;     // 256 B
+const MO_REDIR = 0x1EF300;         // 256 B
+const MO_LABEL = 0x1EF400;         // 512 B
+const MO_COLOR = 0x1EF600;         // 128 B
+const MO_PROXY = 0x1EF680;         // 512 B
+const MO_CID = 0x1EF880;           // 512 B
+const MO_CSEC = 0x1EFA80;          // 512 B
+const MO_AURL = 0x1EFC80;          // 512 B
+const MO_TURL = 0x1EFE80;          // 512 B
+const MO_TENANT = 0x1F0080;        // 256 B
+const MO_EMAIL = 0x1F0180;         // 512 B
+const MO_NAME = 0x1F0380;          // 256 B
+const MO_CODE = 0x1F0480;          // 1024 B
+const MO_URL = 0x1F0880;           // 2048 B
+const MO_VAULT_JSON = 0x1F1080;    // 8192 B (ALWAYS wiped!)
+const MO_ACCESS = 0x1F3080;        // 4096 B (ALWAYS wiped!)
+const MO_REFRESH = 0x1F4080;       // 4096 B (ALWAYS wiped!)
+const MO_HTTP = 0x1F5080;          // 8192 B (ALWAYS wiped!)
+
+// Wave 4 Multi-Account Email Outreach tables in em.st[3072..4000)
+const OR_ACC_CNT = 3072;
+const OR_LEAD_CNT = 3073;
+const OR_STRATEGY = 3074;          // 0=round_robin, 1=sticky
+const OR_TPL_ID = 3075;
+const OR_RR_CURSOR = 3076;
+const OR_TPL_NAME_SP = 3077;
+const OR_TPL_SUBJ_SP = 3078;
+const OR_TPL_CONT_SP = 3079;
+const OR_LEAD_NAME_SP = 3080;
+const OR_LEAD_COMP_SP = 3081;
+const OR_LEAD_EMAIL_SP = 3082;
+const OR_LEAD_PHONE_SP = 3083;
+const OR_DAY_OUT = 3084;
+const OR_DAY_COLD = 3085;
+const OR_DAY_FAIL = 3086;
+const OR_ISO_SP = 3087;
+const OR_ACC_IDS = 3100;           // up to 32 account IDs
+const OR_ACC_BAD = 3140;           // up to 32 flags (1 = circuit broken / capped / disabled)
+const OR_ACC_CB = 3180;            // up to 32 flags (1 = circuit broken during this run)
+const OR_LEAD_IDS = 3220;          // up to 512 lead IDs
 
 // Multi-account IMAP slot table in em.st[2048..2560): 16 slots * 32 words
 const IMAP_MAX_SLOTS = 16;
