@@ -13,7 +13,7 @@ ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
-data seg 0 "/skill.md/llms.txt/skills/rsale/SKILL.md/opt/rsale/skills/rsale/SKILL.md/usr/share/rsale/skills/rsale/SKILL.md/proc/self/exeHTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \r\n\r\nHTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}# RSale\n> Local-first CRM for Zalo, WhatsApp, Telegram, Email and Facebook. This daemon listens on loopback only.\n\n## Docs\n- /skill.md : how an AI agent should use RSale safely (read this first)\n\n## Endpoints\n- GET /healthz : daemon health, no token\n- POST /mcp : MCP (JSON-RPC 2.0), Authorization: Bearer <token>\n- POST /v1/rpc : HTTP RPC, Authorization: Bearer <token>\n\n## Command line\n- rsale-cli --help : all command groups\n- rsale-cli status : quick daemon check\n- rsale-cli token create : create a local API token\n\n## Safety\n- Run `rsale-cli accounts list` first and pass --account-id when several accounts exist.\n- Confirm with the user before sending, deleting, importing or changing a proxy.\n- Never put passwords or tokens in command arguments, logs or chat.\n---\nname: rsale\ndescription: Use when reading or acting on RSale CRM data (inbox, chat, leads, campaigns) from an AI agent.\n---\n# RSale (built-in short guide; the bundled SKILL.md was not found)\n\n- On a Linux desktop `rsale` opens the app window. Use `rsale-cli` from a terminal.\n- Check first: `rsale-cli status`. If the daemon is off, open RSale. If a token is missing: `rsale-cli token create`.\n- Save tokens: `rsale-cli --json --compact --fields id,name,status --limit 20 <group> <cmd>`.\n- All command groups: `rsale-cli --help`.\n- Several accounts: run `rsale-cli accounts list`, then pass `--account-id`.\n- Confirm with the user before sending, deleting, importing or changing a proxy. No bulk spam.\n- Never pass passwords with `--password`; use RSALE_EMAIL_PASSWORD, RSALE_TG_PASSWORD or stdin.\n"
+data seg 0 "/skill.md/llms.txt/skills/rsale/SKILL.md/opt/rsale/skills/rsale/SKILL.md/usr/share/rsale/skills/rsale/SKILL.md/proc/self/exeHTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \r\n\r\nHTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}# RSale\n> Local-first CRM for Zalo, WhatsApp, Telegram, Email and Facebook. This daemon listens on loopback only.\n\n## Docs\n- /skill.md : how an AI agent should use RSale safely (read this first)\n\n## Endpoints\n- GET /healthz : daemon health, no token\n- POST /mcp : MCP (JSON-RPC 2.0), Authorization: Bearer <token>\n- POST /v1/rpc : HTTP RPC, Authorization: Bearer <token>\n\n## Command line\n- rsale-cli --help : all command groups\n- rsale-cli status : quick daemon check\n- rsale-cli token create : create a local API token (ask the user first)\n\n## Safety\n- Run `rsale-cli accounts list` first and pin the account when several exist (flags in /skill.md).\n- Confirm with the user before sending, deleting, importing or changing a proxy.\n- Never put passwords or tokens in command arguments, logs or chat.\n---\nname: rsale\ndescription: Use when reading or acting on RSale CRM data (inbox, chat, leads, campaigns) from an AI agent.\n---\n# RSale (built-in short guide; the bundled SKILL.md was not found)\n\n- On a Linux desktop `rsale` opens the app window. Use `rsale-cli` from a terminal.\n- Check first: `rsale-cli status`. If the daemon is off, open RSale. If a token is missing, ask the user before `rsale-cli token create`.\n- Save tokens: `rsale-cli --json --compact --fields id,name,status --limit 20 <group> <cmd>`.\n- All command groups: `rsale-cli --help`.\n- Several accounts: run `rsale-cli accounts list`, then pin one: `--channel-account-id` (chat send/start), `--account-ids` (campaigns/outreach).\n- Confirm with the user before sending, deleting, importing or changing a proxy. No bulk spam.\n- Never pass passwords with `--password`; use RSALE_EMAIL_PASSWORD, RSALE_TG_PASSWORD or stdin.\n"
 proof 2 rule=region_decl target=0 lo=0 hi=557056 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=65536 hi=65536 witness=u8:plain
 proof 4 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
@@ -63,8 +63,8 @@ Return 0
 End
 $llms = CmpEq $kind 2
 If $llms
-$c1 = Call 2(506, 769, 0)
-$d1 = Call 7($fd, 183, 25, 769)
+$c1 = Call 2(506, 800, 0)
+$d1 = Call 7($fd, 183, 25, 800)
 Return 0
 End
 $n = Call 6()
@@ -292,8 +292,8 @@ $ok3 = CmpGt $n3 0
 If $ok3
 Return $n3
 End
-$fb = Call 2(1275, 802, 0)
-End 802
+$fb = Call 2(1306, 890, 0)
+End 890
 # func 7: respond_200(fd, ctype_off, ctype_len, body_len); body is at hrx[0..]
 Func 7
 $fd = LocalGet 0
