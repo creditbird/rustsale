@@ -119,10 +119,11 @@ import {
 import { ChannelBadgeRow, ChannelViewFilter } from "../components/conversation/ChannelBadge";
 import { EmailMessageCard } from "../components/conversation/EmailMessageCard";
 import { EmailReaderModal } from "../components/conversation/EmailReaderModal";
+import { EmailLinkConfirm } from "../components/conversation/EmailLinkConfirm";
 import { MessageBubble } from "../components/conversation/MessageBubble";
 import { ConversationAvatar } from "../components/conversation/ConversationAvatar";
 import { ConversationInfoDrawer } from "../components/conversation/ConversationInfoDrawer";
-import { parseEmailMessageMeta, validateCcList } from "../stores/emailAccounts";
+import { hasEnterpriseEmailMeta, parseEmailMessageMeta, validateCcList } from "../stores/emailAccounts";
 import {
   allowImageSender,
   buildForwardDraftText,
@@ -285,6 +286,8 @@ export function ConversationScreen() {
   const activeEmailWebViewId = signal<number | null>(null);
   const emailReaderModalMsgId = signal<number | null>(null);
   const emailHtmlCache = signal<Record<number, EmailLoadedHtml>>({});
+  /** RS #580 B3: a link the email WebView refused to navigate to; opened only when the person confirms. */
+  const emailPendingLink = signal<string | null>(null);
   const loadingEmailSpoolIds = new Set<number>();
 
   void WebView.available()
@@ -303,6 +306,7 @@ export function ConversationScreen() {
     activeEmailWebViewId.set(null);
     emailReaderModalMsgId.set(null);
     emailHtmlCache.set({});
+    emailPendingLink.set(null);
     loadingEmailSpoolIds.clear();
   };
 
@@ -734,7 +738,9 @@ export function ConversationScreen() {
   const isEmailRowMessage = (m: TimelineMessage): boolean => {
     if (isRecalledMessage(m)) return false;
     const ch = m.channel || activeTarget()?.channel || current()?.channels?.[0]?.channel || "";
-    return normalizeChannelKey(ch) === "email";
+    if (normalizeChannelKey(ch) !== "email") return false;
+    // RS #580 B1: only real email rows (with email metadata) use the accordion card; others stay MessageBubble.
+    return hasEnterpriseEmailMeta(parseEmailMessageMeta(m));
   };
   const emailMessages = computed(() => messages().filter((m) => isEmailRowMessage(m)));
   const isMultiEmailThread = computed(() => emailMessages().length >= 2);
@@ -793,12 +799,20 @@ export function ConversationScreen() {
       if (saved) notify(`Đã luôn cho phép tải ảnh từ ${senderEmail}.`, "success");
     });
   };
+  /**
+   * RS #580 B3 (zero-click guard): `ERR_ACCESS_DENIED` fires for a real click AND for an automatic navigation
+   * (`<meta refresh>` / redirect), so it is never a user gesture. Only raise the confirm bar; the link is opened
+   * by `confirmEmailLink`, which runs from the "Mở" button press.
+   */
   const handleEmailWebViewError = (e: WebViewErrorLike) => {
     const url = extractWebViewDeniedUrl(e);
-    if (url !== null) {
-      void openEmailExternalUrl(url);
-    }
+    if (url !== null) emailPendingLink.set(url);
   };
+  const confirmEmailLink = (url: string) => {
+    emailPendingLink.set(null);
+    void openEmailExternalUrl(url);
+  };
+  const cancelEmailLink = () => emailPendingLink.set(null);
   const emailReaderModalMessage = computed<TimelineMessage | null>(() => {
     const id = emailReaderModalMsgId();
     if (id === null) return null;
@@ -1077,6 +1091,22 @@ export function ConversationScreen() {
   /** RS #435: bursts of `conversation-invalidated` (reconnect, backfill, pending reactions) collapse into leading + trailing reloads. */
   const timelineRefresh = createRefreshCoalescer();
 
+  /**
+   * RS #580 N2: opening an email thread whose newest row is an email card lands on that card's HEAD (sender, subject,
+   * actions) instead of the bottom of a tall expanded body. Epoch-fenced; runs after the list has measured its rows.
+   */
+  const alignLatestEmailCard = (epoch: number) => {
+    setTimeout(() => {
+      if (epoch !== opened) return;
+      const latest = latestEmailMsgId();
+      const all = messages();
+      if (latest === null || all.length === 0 || all[all.length - 1]!.id !== latest) return;
+      const index = findDisplayRowIndexForMessageId(displayRows(), latest);
+      if (index < 0) return;
+      chatListRef?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    }, 64);
+  };
+
   const loadTimeline = async (c: InboxItem, channelsOverride?: readonly string[]) => {
     opened += 1;
     const mine = opened;
@@ -1103,6 +1133,7 @@ export function ConversationScreen() {
       messages.set(merged);
       syncEmailSubjectFromThread(c, merged);
       timelineReady.set(true);
+      alignLatestEmailCard(mine);
       if (c.key !== manualUnreadKey) markRead(c);
     } catch (e) {
       if (mine === opened) {
@@ -3411,6 +3442,8 @@ export function ConversationScreen() {
                   </View>
                 </If>
 
+                <EmailLinkConfirm url={emailPendingLink} onOpen={confirmEmailLink} onCancel={cancelEmailLink} />
+
                 {/* Virtualized timeline list (native selectable text across bubbles + collage-grouped display rows) */}
                 <If when={timelineReady() && displayRows().length > 0}>
                   <View class="relative min-h-0 flex-1">
@@ -3864,6 +3897,9 @@ export function ConversationScreen() {
         onAllowImagesOnce={allowEmailImagesOnce}
         onAlwaysAllowSenderImages={alwaysAllowEmailSenderImages}
         onWebViewError={handleEmailWebViewError}
+        pendingLink={emailPendingLink}
+        onConfirmLink={confirmEmailLink}
+        onCancelLink={cancelEmailLink}
         onReplyEmail={handleReplyEmailAction}
         onCopy={(m) => { void copyMessage(m); }}
         onOpenAttachmentFile={(att) => {

@@ -334,31 +334,246 @@ export function detectRemoteImagesInHtml(html: string): boolean {
   return REMOTE_IMG_SRC_RE.test(html) || REMOTE_CSS_URL_RE.test(html);
 }
 
+const URL_SYNTAX_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  colon: ":",
+  tab: "\t",
+  newline: "\n",
+  nbsp: "\u00a0",
+  sol: "/",
+  bsol: "\\",
+  lpar: "(",
+  rpar: ")",
+  excl: "!",
+  num: "#",
+  semi: ";",
+  comma: ",",
+  period: ".",
+  percnt: "%",
+  equals: "=",
+  quest: "?",
+  lsqb: "[",
+  rsqb: "]",
+  lbrack: "[",
+  rbrack: "]",
+  lcub: "{",
+  rcub: "}",
+  lbrace: "{",
+  rbrace: "}",
+  grave: "`",
+  plus: "+",
+  dollar: "$",
+  commat: "@",
+  ast: "*",
+  lowbar: "_",
+  hyphen: "-",
+  dash: "-",
+};
+
+function codePointToString(cp: number): string {
+  if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return "\ufffd";
+  return String.fromCodePoint(cp);
+}
+
 /**
- * Defense-in-depth HTML sanitizer run before rendering in `<WebView>` or `<TextView>`:
- * strips `<script>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`, `<base>`, `<meta http-equiv="refresh|content-security-policy">`,
- * inline `on*` event handler attributes, and `javascript:` / `vbscript:` / `data:text/html` URIs.
+ * Security-oriented decoder (separate from the display decoder above): decodes HTML character references the way an attribute value is decoded by a browser — including numeric
+ * references with a missing `;` (`&#106avascript:` / `&#x6A`) and the named references that spell URL syntax
+ * (`&colon;`, `&Tab;`, `&NewLine;`, `&lpar;`…). Repeats (max 4) so double-encoded payloads are normalised too.
+ */
+export function decodeEntitiesForScan(input: string): string {
+  let cur = input;
+  for (let i = 0; i < 4; i++) {
+    const next = cur.replace(/&(?:#[xX]([0-9a-fA-F]{1,8})|#([0-9]{1,10})|([a-zA-Z][a-zA-Z0-9]{1,12}));?/gu, (whole, hex, dec, name) => {
+      if (hex !== undefined) return codePointToString(Number.parseInt(hex, 16));
+      if (dec !== undefined) return codePointToString(Number.parseInt(dec, 10));
+      const mapped = URL_SYNTAX_ENTITIES[String(name).toLowerCase()];
+      if (mapped !== undefined) return mapped;
+      // Unknown named references are left as written.
+      return whole;
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+const CSS_CONTROL_AND_SPACE_RE = /[\u0000-\u0020\u007f-\u009f\u00a0\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\ufeff]+/gu;
+const BLOCKED_URL_SCHEME_RE = /^(?:javascript|vbscript|livescript|mocha|file|blob|filesystem|jar|ms-its|mhtml|view-source|jscript)(?::|$)/iu;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)(?:[;,]|$)/iu;
+
+/** `true` when a (raw, possibly entity-encoded) URL attribute value can run script or load active content. */
+export function isDangerousEmailUrl(rawValue: string): boolean {
+  const normalized = decodeEntitiesForScan(rawValue).replace(CSS_CONTROL_AND_SPACE_RE, "");
+  if (BLOCKED_URL_SCHEME_RE.test(normalized)) return true;
+  if (/^data:/iu.test(normalized)) return !SAFE_DATA_IMAGE_RE.test(normalized);
+  return false;
+}
+
+/** Decodes CSS escapes (`\70 osition`) and strips comments so hidden property names/values are visible to the filter. */
+function normalizeCssForScan(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/gu, "")
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/gu, (_w, hex: string) => codePointToString(Number.parseInt(hex, 16)))
+    .replace(/\\(\r\n|[\s\S])/gu, (_w, ch: string) => (/^[\r\n]/u.test(ch) ? "" : ch));
+}
+
+/**
+ * Removes CSS that can escape the email paper or run active content: `position: fixed|absolute|sticky`, `@import`,
+ * `behavior:`, `-moz-binding:`, `expression(...)`, and `url(javascript:|vbscript:|data:text/html…)`.
+ * Returns the input untouched when nothing dangerous is present (so benign styles are never rewritten).
+ */
+export function sanitizeEmailCss(css: string): string {
+  if (css === "") return css;
+  const norm = normalizeCssForScan(css);
+  let out = norm;
+  out = out.replace(/@import\b[^;{}]*;?/giu, "");
+  out = out.replace(/(?:-moz-)?binding\s*:[^;}]*/giu, "");
+  out = out.replace(/behavior\s*:[^;}]*/giu, "");
+  out = out.replace(/expression\s*\((?:[^()]|\([^()]*\))*\)?/giu, "");
+  out = out.replace(/position\s*:\s*(?:fixed|absolute|sticky)\b(?:\s*!\s*important)?/giu, "position:static");
+  out = out.replace(/url\(\s*(["']?)([^)"']*)\1\s*\)/giu, (whole, _q, inner: string) =>
+    isDangerousEmailUrl(inner) ? "none" : whole,
+  );
+  return out === norm ? css : out;
+}
+
+const DANGEROUS_PAIRED_TAGS = "script|iframe|object|embed|applet|noscript|xmp|plaintext|template";
+const DANGEROUS_SINGLE_TAGS =
+  "script|iframe|object|embed|applet|noscript|xmp|plaintext|template|base|form|link|meta|input|button|textarea|select|option|frame|frameset|portal|isindex|animate|animatetransform|animatemotion|set|handler|listener";
+const URL_ATTR_NAMES: ReadonlySet<string> = new Set([
+  "href",
+  "src",
+  "action",
+  "formaction",
+  "xlink:href",
+  "background",
+  "poster",
+  "data",
+  "codebase",
+  "cite",
+  "longdesc",
+  "lowsrc",
+  "dynsrc",
+  "srcset",
+  "ping",
+  "manifest",
+  "profile",
+  "icon",
+  "to",
+  "from",
+  "values",
+  "by",
+]);
+
+/** Matches one HTML start tag, honouring `>` inside quoted attribute values (the way a browser tokenizes it). */
+const START_TAG_RE = /<([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gu;
+const ATTR_RE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gu;
+
+function escapeAttrValue(v: string): string {
+  return v.replace(/&(?![a-zA-Z0-9#]+;)/gu, "&amp;").replace(/"/gu, "&quot;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+}
+
+function sanitizeStartTagAttrs(attrText: string): string {
+  const selfClosing = /\/\s*$/u.test(attrText);
+  const parts: string[] = [];
+  ATTR_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ATTR_RE.exec(attrText)) !== null) {
+    const name = m[1] ?? "";
+    if (name === "") continue;
+    const lname = name.toLowerCase();
+    // Drop every event handler: `onclick`, `onerror`… regardless of what separated it from the tag (space, `/`, quote).
+    if (lname.startsWith("on")) continue;
+    const hasValue = m[2] !== undefined || m[3] !== undefined || m[4] !== undefined;
+    const raw = m[2] ?? m[3] ?? m[4] ?? "";
+    if (!hasValue) {
+      parts.push(name);
+      continue;
+    }
+    let value = raw;
+    if (URL_ATTR_NAMES.has(lname) && isDangerousEmailUrl(raw)) {
+      value = "#";
+    } else if (lname === "style") {
+      const decoded = decodeEntitiesForScan(raw);
+      const cleaned = sanitizeEmailCss(decoded);
+      if (cleaned !== decoded) value = cleaned;
+    }
+    parts.push(`${name}="${escapeAttrValue(value)}"`);
+  }
+  return `${parts.length > 0 ? " " + parts.join(" ") : ""}${selfClosing ? " /" : ""}`;
+}
+
+function sanitizeEmailHtmlPass(html: string): string {
+  let s = html;
+  // `<!...>` other than a doctype (comments, conditional comments, `<![CDATA[`, bogus comments) end at the FIRST `>`.
+  s = s.replace(/<!(?!doctype\b)[^>]*>?/giu, "");
+  // `<?xml ...>` processing instructions are bogus comments for an HTML parser.
+  s = s.replace(/<\?[^>]*>?/gu, "");
+  // Strip dangerous paired elements completely (content included); an unclosed one swallows the rest of the document.
+  s = s.replace(
+    new RegExp(`<(${DANGEROUS_PAIRED_TAGS})(?![a-zA-Z0-9:-])(?:"[^"]*"|'[^']*'|[^'">])*>[\\s\\S]*?(?:<\\/\\1(?![a-zA-Z0-9:-])(?:"[^"]*"|'[^']*'|[^'">])*>|$)`, "giu"),
+    "",
+  );
+  // Strip any stray / self-closing / closing dangerous tags (every `<meta>`, `<link>`, `<form>`, `<base>`…).
+  s = s.replace(
+    new RegExp(`<\\/?(?:${DANGEROUS_SINGLE_TAGS})(?![a-zA-Z0-9:-])(?:"[^"]*"|'[^']*'|[^'">])*>`, "giu"),
+    "",
+  );
+  // Filter CSS inside `<style>` blocks.
+  s = s.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>|$)/giu, (_w, open: string, css: string, close: string) => {
+    return `${open}${sanitizeEmailCss(css)}${close}`;
+  });
+  // Rebuild every remaining start tag canonically: no `on*`, URL attributes neutralised, style filtered.
+  s = s.replace(START_TAG_RE, (_w, name: string, attrs: string) => `<${name}${sanitizeStartTagAttrs(attrs)}>`);
+  return s;
+}
+
+/**
+ * Defense-in-depth HTML sanitizer run before rendering in `<WebView>` or `<TextView>` (RS #580 B3):
+ * - removes `<!...>` non-doctype nodes (first `>` ends them), `<?...>`, `<script>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`,
+ *   `<base>`, `<form>` (+ form controls), `<link>` and EVERY `<meta>`;
+ * - drops every `on*` attribute (also when glued with `/`, quotes or tabs);
+ * - decodes entities (also without `;`) before rejecting `javascript:` / `vbscript:` / `data:text/html` / `data:image/svg+xml` URLs;
+ * - filters CSS (`position:fixed|absolute`, `@import`, `behavior:`, `expression(`) in `<style>` and `style=""`.
+ * Runs to a fixpoint so a removal can never splice a new dangerous token together.
  */
 export function sanitizeEmailHtml(rawHtml: string): string {
   if (!rawHtml) return "";
-  let s = rawHtml;
-  // Strip dangerous paired elements completely
-  s = s.replace(/<(script|iframe|object|embed|applet|noscript)\b[^>]*>[\s\S]*?<\/\1>/giu, "");
-  // Strip any stray/self-closing dangerous tags
-  s = s.replace(/<\/?(?:script|iframe|object|embed|applet|base)\b[^>]*\/?>/giu, "");
-  // Strip meta refresh or email-supplied CSP so our own strict CSP always wins
-  s = s.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?\s*(?:refresh|content-security-policy)[^>]*\/?>/giu, "");
-  // Strip inline event handlers (`onclick=...`, `onload=...`, `onerror=...`)
-  s = s.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, "");
-  // Neutralize dangerous schemes in href/src/action/formaction/xlink:href
-  s = s.replace(
-    /(\b(?:href|src|action|formaction|xlink:href)\s*=\s*)(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*'|(?:javascript|vbscript):[^\s>]+)/giu,
-    '$1"#"',
-  );
-  // Neutralize CSS expressions / javascript: inside style attributes
-  s = s.replace(/expression\s*\([^)]*\)/giu, "");
-  s = s.replace(/url\(\s*["']?\s*javascript:[^)]*\)/giu, "");
-  return s;
+  let cur = rawHtml;
+  for (let i = 0; i < 6; i++) {
+    const next = sanitizeEmailHtmlPass(cur);
+    if (next === cur) return next;
+    cur = next;
+  }
+  return cur;
+}
+
+/** Dark-paper palette injected into the sandboxed email document (a WebView page cannot read the app theme tokens). */
+const DARK_PAPER = {
+  bg: "#1a1c20",
+  surface: "#23262d",
+  ink: "#e6e8ec",
+  link: "#7fc0ff",
+  edge: "#323741",
+  quoteEdge: "#3c424d",
+  quoteInk: "#b5bcc8",
+} as const;
+
+/**
+ * RS #580 N4: the native `<TextView>` (standby / compact / modal fallback) must never fetch network images, since it has
+ * no privacy banner or CSP. Removes every `<img>` whose source is remote (`http(s):`, `//host`, or any `srcset`);
+ * `data:` and local images (resolved `cid:`) stay.
+ */
+export function stripRemoteImagesForNative(html: string): string {
+  if (!html) return html;
+  return html.replace(/<img\b(?:"[^"]*"|'[^']*'|[^'">])*>/giu, (tag) => {
+    const decoded = decodeEntitiesForScan(tag);
+    return /\bsrc\s*=\s*["']?\s*(?:https?:|\/\/)/iu.test(decoded) || /\bsrcset\s*=/iu.test(decoded) ? "" : tag;
+  });
 }
 
 /**
@@ -374,12 +589,22 @@ export function buildSandboxedEmailHtml(
   const darkPaperCss =
     opts.paperMode === "dark"
       ? `
-html, body { background: #1a1c20 !important; color: #e6e8ec !important; color-scheme: dark; }
-a { color: #7fc0ff !important; }
-blockquote { border-left: 3px solid #3c424d; color: #b5bcc8; }
+html, body { background: ${DARK_PAPER.bg} !important; color: ${DARK_PAPER.ink} !important; color-scheme: dark; }
+/* RS #580 B2: force readable ink on every node (inline brand colours like #181A20 would be black-on-dark) */
+body, body * { color: ${DARK_PAPER.ink} !important; border-color: ${DARK_PAPER.edge} !important; }
+/* ...and make any light inline paper (bgcolor / background-color: #fafafa / white) see-through so it can't leave white-on-white text */
+table, thead, tbody, tfoot, tr, td, th, div, p, span, center, font, section, article, header, footer, main, aside, nav,
+blockquote, ul, ol, li, dl, dt, dd, h1, h2, h3, h4, h5, h6, pre, code, b, strong, i, em, u, small, label { background-color: transparent !important; }
+[bgcolor] { background-color: ${DARK_PAPER.surface} !important; }
+th { background-color: ${DARK_PAPER.surface} !important; font-weight: 600; }
+a, a * { color: ${DARK_PAPER.link} !important; }
+/* a link styled as a button (inline background, e.g. a yellow CTA) would show link-blue on its brand colour: give it the dark surface + a link-coloured edge so the label stays readable */
+a[style*="background"], a[bgcolor], a[class*="btn"], a[class*="button"] { background-color: ${DARK_PAPER.surface} !important; border: 1px solid ${DARK_PAPER.link} !important; border-radius: 4px; }
+blockquote { border-left: 3px solid ${DARK_PAPER.quoteEdge}; }
+blockquote, blockquote * { color: ${DARK_PAPER.quoteInk} !important; }
+blockquote a, blockquote a * { color: ${DARK_PAPER.link} !important; }
 table { border-collapse: collapse; margin: 10px 0; }
-th, td { border: 1px solid #323741; padding: 7px 10px; text-align: left; }
-th { background: #23262d; font-weight: 600; }
+th, td { border: 1px solid ${DARK_PAPER.edge}; padding: 7px 10px; text-align: left; }
 `
       : `
 html, body { background: #ffffff !important; color: #1c1c1c !important; color-scheme: light; }

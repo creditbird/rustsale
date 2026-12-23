@@ -34,6 +34,7 @@ import {
   parseEmailSender,
   plainTextToSimpleHtml,
   sanitizeEmailHtml,
+  stripRemoteImagesForNative,
   splitQuotedHtml,
   splitQuotedPlainText,
   type EmailLoadedHtml,
@@ -162,8 +163,8 @@ export function EmailMessageCard(props: EmailMessageCardProps) {
     if (loaded && loaded.sanitizedHtml.trim() !== "") {
       const split = splitQuotedHtml(loaded.sanitizedHtml);
       return {
-        mainHtml: sanitizeEmailHtml(split.mainHtml),
-        quotedHtml: split.quotedHtml ? sanitizeEmailHtml(split.quotedHtml) : null,
+        mainHtml: stripRemoteImagesForNative(sanitizeEmailHtml(split.mainHtml)),
+        quotedHtml: split.quotedHtml ? stripRemoteImagesForNative(sanitizeEmailHtml(split.quotedHtml)) : null,
       };
     }
     const split = splitQuotedPlainText(cleanedPlain());
@@ -239,6 +240,33 @@ export function EmailMessageCard(props: EmailMessageCardProps) {
               <View class="shrink-0 flex-row items-center gap-0.5">
                 <Icon name="paperclip" size={12} class="tint-ink-tertiary" />
                 <Text class="text-[11px] tabular-nums text-ink-tertiary">{String(visibleAttachments().length)}</Text>
+              </View>
+            </If>
+            {/* RS #580 B1: a collapsed row keeps its delivery status + testID (failed sends must stay visible) */}
+            <If when={statusKind() === "sending"}>
+              <View testID={`msg-status-${r().id}`} accessibilityLabel="Đang gửi" class="shrink-0 flex-row items-center">
+                <Icon name="clock" size={11} class="tint-ink-tertiary" />
+              </View>
+            </If>
+            <If when={statusKind() === "sent"}>
+              <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã gửi" class="shrink-0 flex-row items-center">
+                <Icon name="check" size={13} class="tint-ink-tertiary" />
+              </View>
+            </If>
+            <If when={statusKind() === "delivered"}>
+              <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã nhận" class="shrink-0 flex-row items-center">
+                <Icon name="check-check" size={14} class="tint-ink-tertiary" />
+              </View>
+            </If>
+            <If when={statusKind() === "read"}>
+              <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã xem" class="shrink-0 flex-row items-center">
+                <Icon name="check-check" size={14} class="tint-tick-read" />
+              </View>
+            </If>
+            <If when={statusKind() === "failed"}>
+              <View testID={`msg-status-${r().id}`} accessibilityLabel="Gửi lỗi" class="shrink-0 flex-row items-center gap-1">
+                <Icon name="circle-alert" size={12} class="tint-danger" />
+                <Text class="text-[11px] font-medium text-danger">Gửi lỗi</Text>
               </View>
             </If>
             <Text class="shrink-0 text-[11px] tabular-nums text-ink-tertiary">{fullDate()}</Text>
@@ -665,7 +693,7 @@ export function EmailMessageCard(props: EmailMessageCardProps) {
                       javaScriptEnabled={false}
                       allowNavigation={[]}
                       scrollable
-                      style={{ height: 420 }}
+                      style={{ height: 350 }}
                       class="w-full overflow-hidden rounded-[10px] border border-edge"
                       onError={(e) => props.onWebViewError(e)}
                     />
