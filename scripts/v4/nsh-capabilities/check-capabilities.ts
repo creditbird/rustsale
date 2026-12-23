@@ -64,7 +64,7 @@ export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.fac
  */
 export const DATA_ROOT = "${dataDir}";
 export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/attachment-spool`, `${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`, `${DATA_ROOT}/open-cache`];
-export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/qr-spool`, `${DATA_ROOT}/thumbs`];
+export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/email-html-spool`, `${DATA_ROOT}/qr-spool`, `${DATA_ROOT}/thumbs`];
 
 /**
  * The only variable names `capabilities.process.env` may list (NSH 0.8 `modules/standard-modules#processes`: a child
@@ -122,6 +122,7 @@ const RULES: Rule[] = [
   { need: "share", re: /\bShare\s*\./u },
   { need: "speech", re: /\bSpeech\s*\./u },
   { need: "audio", re: /\bAudioPlayer\b|\bSound\s*\./u },
+  { need: "webview", re: /<WebView\b|\bWebView\s*\./u },
   { need: "host", re: /(^|[^.\w])host\s*\.\s*(call|post|on|available)\s*\(/u },
   { need: "network", re: /(^|[^.\w])fetch\s*\(|\bnew\s+WebSocket\b|\bnet\s*\.\s*connect\b/u },
   // An image whose `src` is an expression can be a remote URL (the engine hands out thumbnails, stickers, the payment QR).
@@ -406,6 +407,33 @@ export function check(
             problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the picked-file spool, exports and import spool under \${dataDir}${mode === "write" ? "; the stored-media spool, the QR spool and the thumbnail cache are read-only" : ", plus the stored-media spool, the QR spool and the thumbnail cache"})` });
           }
         }
+      }
+    }
+  }
+
+  // 3c. WebView (RS #580): strictly inline HTML only (`hosts: []`), zero navigation hosts and zero `input`/`media`/`runtimeOrigin`.
+  if (has("webview")) {
+    const wvCaps = caps.webview;
+    if (typeof wvCaps !== "object" || wvCaps === null || Array.isArray(wvCaps)) {
+      problems.push({
+        where: "nsh.json",
+        rule: "`webview` must be `{ \"hosts\": [] }` (inline HTML only; never boolean `true` or an array)",
+      });
+    } else {
+      const wv = wvCaps as Record<string, unknown>;
+      for (const key of Object.keys(wv)) {
+        if (key !== "hosts") {
+          problems.push({
+            where: "nsh.json",
+            rule: `\`webview.${key}\` is forbidden (RS #580: never grant \`input\`, \`media\`, or \`runtimeOrigin\`)`,
+          });
+        }
+      }
+      if (!Array.isArray(wv.hosts) || wv.hosts.length > 0) {
+        problems.push({
+          where: "nsh.json",
+          rule: "`webview.hosts` must be `[]` (inline HTML only; remote page navigation is blocked natively)",
+        });
       }
     }
   }

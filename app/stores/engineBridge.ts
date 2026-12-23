@@ -1327,8 +1327,19 @@ export function engineHandlers(
     "Email.testConnection": ([opts]) =>
       invokeDaemonEmail("email.testConnection", compact(asRecord(opts)), { timeoutMs: 60_000 }),
     "Email.syncNow": ([opts]) => {
-      const args = typeof opts === "number" ? { channelAccountId: opts } : compact(asRecord(opts));
-      return invokeDaemonEmail("email.syncNow", args, { timeoutMs: 60_000 });
+      if (typeof opts === "number") {
+        return invokeDaemonEmail("email.syncNow", { channelAccountId: opts }, { timeoutMs: 60_000 });
+      }
+      const r = asRecord(opts);
+      const args = compact({
+        accountId: r.accountId,
+        channelAccountId: r.channelAccountId,
+        backfillHtml: r.backfillHtml,
+        backfillLimit: r.backfillLimit,
+      });
+      return invokeDaemonEmail("email.syncNow", args, {
+        timeoutMs: r.backfillHtml === true ? 180_000 : 60_000,
+      });
     },
     "Email.startOAuth": ([opts]) =>
       invokeDaemonEmail("email.startOAuth", compact(asRecord(opts)), { timeoutMs: 30_000 }),
@@ -1470,7 +1481,9 @@ export const EngineEmailAccounts = {
   save: (opts: Record<string, unknown>) => dispatch("Email.save", [opts]),
   delete: (opts: number | { id: number }) => dispatch("Email.delete", [typeof opts === "number" ? { id: opts } : opts]),
   testConnection: (opts: Record<string, unknown>) => dispatch("Email.testConnection", [opts]),
-  syncNow: (opts?: number | { channelAccountId?: number }) =>
+  syncNow: (
+    opts?: number | { accountId?: number; channelAccountId?: number; backfillHtml?: boolean; backfillLimit?: number },
+  ) =>
     dispatch("Email.syncNow", [typeof opts === "number" ? { channelAccountId: opts } : (opts ?? {})]),
   startOAuth: (opts: Record<string, unknown>) => dispatch("Email.startOAuth", [opts]),
   cancelOAuth: (opts: string | { attemptId: string }) =>

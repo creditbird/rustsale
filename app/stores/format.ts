@@ -15,6 +15,9 @@ export interface ConversationAttachment {
   /** #446: the attachment row's own kind (`attachment_type`), when the core sends it besides `mediaType`: `text` / `link` rows are never files. */
   attachmentType?: string | null;
   attachment_type?: string | null;
+  /** RS #580: optional metadata JSON (e.g. `{"inlineCid":"logo@acme"}`) for inline email CID attachments. */
+  metadataJson?: string | Record<string, unknown> | null;
+  metadata_json?: string | Record<string, unknown> | null;
 }
 
 export interface ConversationReplyTarget {

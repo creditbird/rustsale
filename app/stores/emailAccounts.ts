@@ -105,10 +105,18 @@ export interface EmailTestConnectionResult {
   message: string;
 }
 
+export interface EmailSyncNowArgs {
+  accountId?: number;
+  channelAccountId?: number;
+  backfillHtml?: boolean;
+  backfillLimit?: number;
+}
+
 export interface EmailSyncNowResult {
   ok: boolean;
   syncedAccounts: number;
   fetchedMessages: number;
+  backfilledMessages?: number;
 }
 
 export type EmailOAuthProvider = "google" | "microsoft";
@@ -593,6 +601,45 @@ export interface EmailMessageMeta {
   messageId: string | null;
   inReplyTo: string | null;
   references: string | null;
+  /** RS #580: Enterprise Email Reader extended metadata (optional for legacy messages). */
+  fromName?: string | null;
+  dateHeader?: string | null;
+  htmlSpoolPath?: string | null;
+  hasHtml?: boolean;
+  isRichHtml?: boolean;
+  hasRemoteImages?: boolean;
+  cidMap?: Record<string, string>;
+  listUnsubscribe?: string | null;
+  authSummary?: string | null;
+  htmlVersion?: number;
+}
+
+function normalizeCidMap(raw: unknown): Record<string, string> | undefined {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === "string" && raw.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return undefined;
+    }
+  } else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v !== "string" || v.trim() === "") continue;
+    const normKey = k.trim().replace(/^<|>$/gu, "").toLowerCase();
+    if (normKey !== "") {
+      out[normKey] = v.trim();
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
 }
 
 /**
@@ -632,6 +679,21 @@ export function parseEmailMessageMeta(
     }
     return null;
   };
+  const pickOptBool = (...keys: string[]): boolean | undefined => {
+    for (const k of keys) {
+      const v = obj![k];
+      if (typeof v === "boolean") return v;
+      if (typeof v === "number") return v !== 0;
+    }
+    return undefined;
+  };
+  const pickOptInt = (...keys: string[]): number | undefined => {
+    for (const k of keys) {
+      const v = obj![k];
+      if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
+    }
+    return undefined;
+  };
 
   const subject = pickStr("subject", "Subject");
   const cc = pickStr("cc", "CC", "Cc");
@@ -642,10 +704,72 @@ export function parseEmailMessageMeta(
   const inReplyTo = pickStr("inReplyTo", "in_reply_to", "In-Reply-To");
   const references = pickStr("references", "References");
 
-  if (!subject && !cc && !from && !to && !replyTo && !messageId && !inReplyTo && !references) {
+  const fromName = pickStr("fromName", "from_name");
+  const dateHeader = pickStr("dateHeader", "date_header", "Date");
+  const htmlSpoolPath = pickStr("htmlSpoolPath", "html_spool_path");
+  const hasHtml = pickOptBool("hasHtml", "has_html");
+  const isRichHtml = pickOptBool("isRichHtml", "is_rich_html");
+  const hasRemoteImages = pickOptBool("hasRemoteImages", "has_remote_images");
+  const cidMap = normalizeCidMap(obj.cidMap ?? obj.cid_map);
+  const listUnsubscribe = pickStr("listUnsubscribe", "list_unsubscribe", "List-Unsubscribe");
+  const authSummary = pickStr("authSummary", "auth_summary");
+  const htmlVersion = pickOptInt("htmlVersion", "html_version");
+
+  const hasExtended =
+    fromName !== null ||
+    dateHeader !== null ||
+    htmlSpoolPath !== null ||
+    hasHtml !== undefined ||
+    isRichHtml !== undefined ||
+    hasRemoteImages !== undefined ||
+    cidMap !== undefined ||
+    listUnsubscribe !== null ||
+    authSummary !== null ||
+    htmlVersion !== undefined;
+
+  if (!subject && !cc && !from && !to && !replyTo && !messageId && !inReplyTo && !references && !hasExtended) {
     return null;
   }
-  return { subject, cc, from, to, replyTo, messageId, inReplyTo, references };
+  return {
+    subject,
+    cc,
+    from,
+    to,
+    replyTo,
+    messageId,
+    inReplyTo,
+    references,
+    ...(fromName !== null ? { fromName } : {}),
+    ...(dateHeader !== null ? { dateHeader } : {}),
+    ...(htmlSpoolPath !== null ? { htmlSpoolPath } : {}),
+    ...(hasHtml !== undefined ? { hasHtml } : {}),
+    ...(isRichHtml !== undefined ? { isRichHtml } : {}),
+    ...(hasRemoteImages !== undefined ? { hasRemoteImages } : {}),
+    ...(cidMap !== undefined ? { cidMap } : {}),
+    ...(listUnsubscribe !== null ? { listUnsubscribe } : {}),
+    ...(authSummary !== null ? { authSummary } : {}),
+    ...(htmlVersion !== undefined ? { htmlVersion } : {}),
+  };
+}
+
+/**
+ * RS #580 B1: `true` only for a *real* enterprise email row — one whose stored metadata carries an email header
+ * (`subject` / `from` / `fromName` / `to` / `messageId` / `dateHeader`) or the pure-Rul MIME v2 marker (`htmlVersion >= 2`,
+ * `htmlSpoolPath`). Rows tagged `channel === "email"` without that metadata (legacy / stub rows) keep the regular
+ * `MessageBubble` so video bubbles, collage, link cards, reactions, @mentions and reply quotes keep working.
+ */
+export function hasEnterpriseEmailMeta(meta: EmailMessageMeta | null | undefined): boolean {
+  if (!meta) return false;
+  if (typeof meta.htmlVersion === "number" && meta.htmlVersion >= 2) return true;
+  return (
+    meta.subject !== null ||
+    meta.from !== null ||
+    meta.to !== null ||
+    meta.messageId !== null ||
+    meta.fromName !== undefined ||
+    meta.dateHeader !== undefined ||
+    meta.htmlSpoolPath !== undefined
+  );
 }
 
 const RE_PREFIX_RE = /^(?:re(?:\[\d+\])?:\s*)+/iu;

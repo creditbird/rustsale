@@ -122,16 +122,26 @@ data Q_SET_CA_OK str "UPDATE channel_accounts SET connection_status = 'connected
 data Q_SET_CA_ERR str "UPDATE channel_accounts SET connection_status = 'error', last_error = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
 data Q_GET_CURSOR str "SELECT COALESCE(last_uidvalidity, 0), COALESCE(last_uid, 0) FROM email_accounts WHERE channel_account_id = ?1 LIMIT 1;";
 
-// Inbound ingest & RFC 5322 threading queries
-data Q_DEDUP_MSG str "SELECT m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = ?1 AND m.provider_message_id = ?2 LIMIT 1;";
+// Inbound ingest & RFC 5322 threading queries + RS #580 v2 backfill queries
+data Q_DDL_META str "CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+data Q_GET_META str "SELECT value FROM app_metadata WHERE key = ?1 LIMIT 1;";
+data Q_SET_META str "INSERT INTO app_metadata (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+data Q_HAS_LEGACY_HTML str "SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = ?1 AND m.direction = 'inbound' AND (m.content_json IS NULL OR instr(m.content_json, '\"htmlVersion\":2') = 0) LIMIT 1;";
+data Q_DEDUP_MSG_V2 str "SELECT m.id, m.conversation_id, CASE WHEN instr(COALESCE(m.content_json, ''), '\"htmlVersion\":2') > 0 THEN 1 ELSE 0 END FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = ?1 AND m.provider_message_id = ?2 LIMIT 1;";
+data Q_UPD_MSG_BF str "UPDATE messages SET text_content = ?2, content_json = ?3, provider_timestamp = COALESCE(NULLIF(?4, ''), provider_timestamp) WHERE id = ?1;";
+data Q_HAS_ATT_PATH str "SELECT 1 FROM message_attachments WHERE message_id = ?1 AND local_path = ?2 LIMIT 1;";
+data Q_UPD_ATT_META str "UPDATE message_attachments SET metadata_json = ?3 WHERE message_id = ?1 AND local_path = ?2 AND (metadata_json IS NULL OR instr(metadata_json, 'inlineCid') = 0);";
 data Q_FIND_CONV_MID str "SELECT m.conversation_id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = ?1 AND m.provider_message_id = ?2 ORDER BY m.id DESC LIMIT 1;";
 data Q_FIND_CONV_EXT str "SELECT id FROM channel_conversations WHERE channel_account_id = ?1 AND kind = 'email_thread' AND (external_thread_id = ?2 OR external_thread_id = ?3) ORDER BY id DESC LIMIT 1;";
 data Q_INS_CONV str "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES (?1, ?2, 'email_thread', ?3, 'active', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));";
+data Q_INS_CONV_TS str "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES (?1, ?2, 'email_thread', ?3, 'active', COALESCE(NULLIF(?4, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now')), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));";
 data Q_UPD_CONV_TS str "UPDATE channel_conversations SET last_message_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_UPD_CONV_TS_MAX str "UPDATE channel_conversations SET last_message_at = CASE WHEN last_message_at IS NULL OR last_message_at < COALESCE(NULLIF(?2, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now')) THEN COALESCE(NULLIF(?2, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE last_message_at END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_RECOMP_CONV_TS str "UPDATE channel_conversations SET last_message_at = COALESCE((SELECT MAX(COALESCE(provider_timestamp, ingested_at)) FROM messages WHERE conversation_id = ?1), last_message_at), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
 data Q_UPS_IDENT str "INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, created_at, updated_at) VALUES ((SELECT CASE WHEN COUNT(*) = 1 THEN MIN(id) END FROM leads WHERE LOWER(TRIM(email)) = ?2), 'email', ?1, 'email', ?2, ?2, ?3, CASE WHEN (SELECT COUNT(*) FROM leads WHERE LOWER(TRIM(email)) = ?2) = 1 THEN 'email_match' ELSE 'unlinked' END, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel, channel_account_id, identity_namespace, external_id) WHERE channel_account_id IS NOT NULL DO UPDATE SET display_name = COALESCE(NULLIF(excluded.display_name, ''), channel_identities.display_name), updated_at = excluded.updated_at;";
 data Q_SEL_IDENT str "SELECT id FROM channel_identities WHERE channel = 'email' AND channel_account_id = ?1 AND identity_namespace = 'email' AND external_id = ?2 LIMIT 1;";
 data Q_INS_PART str "INSERT OR IGNORE INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) VALUES (?1, ?2, 'member', strftime('%Y-%m-%dT%H:%M:%fZ','now'));";
-data Q_INS_MSG_IN str "INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status) VALUES (?1, ?2, 'inbound', ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'received');";
+data Q_INS_MSG_IN str "INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status) VALUES (?1, ?2, 'inbound', ?3, ?4, ?5, ?6, COALESCE(NULLIF(?7, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now')), strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'received');";
 data Q_INS_ATT str "INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, metadata_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'));";
 
 // Outbox & Conversation RPC queries
@@ -223,7 +233,20 @@ data S_CJ_RT str ",\"replyTo\":";
 data S_CJ_MID str ",\"messageId\":";
 data S_CJ_IRT str ",\"inReplyTo\":";
 data S_CJ_REFS str ",\"references\":";
+data S_CJ_FNAME str ",\"fromName\":";
+data S_CJ_DHDR str ",\"dateHeader\":";
+data S_CJ_HPATH str ",\"htmlSpoolPath\":";
+data S_CJ_HHTML str ",\"hasHtml\":";
+data S_CJ_RICH str ",\"isRichHtml\":";
+data S_CJ_RIMG str ",\"hasRemoteImages\":";
+data S_CJ_CIDM str ",\"cidMap\":{";
+data S_CJ_LUNS str "},\"listUnsubscribe\":";
+data S_CJ_AUTH str ",\"authSummary\":";
+data S_CJ_HVER str ",\"htmlVersion\":2}";
 data S_META_SHA1 str "{\"sha256\":";
+data S_META_CID str ",\"inlineCid\":";
+data S_BF_KEY_PFX str "email.html_v2_backfilled.";
+data S_ONE str "1";
 data S_ATT_1 str "{\"attachmentId\":";
 data S_ATT_2 str ",\"localPath\":";
 data S_ATT_3 str ",\"fileName\":";
@@ -252,7 +275,13 @@ const ST_OUT_MSG_ID = 57;
 const ST_OUT_ACC_ID = 58;
 
 func cd2sql(o, n) { let i = 0; while (i < n) { sql_s[i] = cd[o + i]; i += 1; } return n; }
-func mem2sqlb(o, n) { let i = 0; while (i < n) { sql_b[i] = mem[o + i]; i += 1; } return n; }
+func mem2sqlb(o, n) {
+  let cur = region_len(sql_b);
+  if (cur < n + 16) { region_grow(sql_b, (n + 16) - cur); }
+  let i = 0;
+  while (i < n) { sql_b[i] = mem[o + i]; i += 1; }
+  return n;
+}
 func sqlb_wipe(n) { let i = 0; while (i < n) { sql_b[i] = 0; i += 1; } return 0; }
 func cpy_sqlb(dst, n) { let i = 0; while (i < n) { mem[dst + i] = sql_b[i]; i += 1; } sqlb_wipe(n); return n; }
 func exec_cd(o, n) { cd2sql(o, n); return sqlitx::exec(n) == SQLITE_OK ? 0 : -1; }
@@ -949,8 +978,7 @@ func find_conv_by_mid(acc_id, off, len) {
   return cid;
 }
 
-// Builds JSON {"subject":...,"cc":...,"from":...,"to":...,"replyTo":...,"messageId":...,"inReplyTo":...,"references":...}
-// into mem[dst..], returns length.
+// Builds RS #580 v2 content_json (8 legacy keys + 10 enterprise keys + htmlVersion:2) into mem[dst..], returns length.
 func build_content_json_from_pm(dst) {
   let p = dst;
   let sp = st[PM_SUBJECT];
@@ -977,26 +1005,207 @@ func build_content_json_from_pm(dst) {
   sp = st[PM_REFERENCES];
   p = m_ap_cd(p, S_CJ_REFS.off, S_CJ_REFS.len);
   p = m_ap_jstr(p, sp_off(sp), sp_len(sp));
-  mem[p] = 125; p += 1;
+
+  // New RS #580 fields (100% contract with FE Ishar)
+  sp = st[PM_FROM_NAME];
+  p = m_ap_cd(p, S_CJ_FNAME.off, S_CJ_FNAME.len);
+  p = m_ap_jstr(p, sp_off(sp), sp_len(sp));
+  sp = st[PM_DATE];
+  p = m_ap_cd(p, S_CJ_DHDR.off, S_CJ_DHDR.len);
+  p = m_ap_jstr(p, sp_off(sp), sp_len(sp));
+  sp = st[PM_HTML_PATH];
+  p = m_ap_cd(p, S_CJ_HPATH.off, S_CJ_HPATH.len);
+  p = m_ap_jstr(p, sp_off(sp), sp_len(sp));
+  p = m_ap_cd(p, S_CJ_HHTML.off, S_CJ_HHTML.len);
+  p = st[PM_HAS_HTML] ? m_ap_cd(p, S_TRUE.off, S_TRUE.len) : m_ap_cd(p, S_FALSE.off, S_FALSE.len);
+  p = m_ap_cd(p, S_CJ_RICH.off, S_CJ_RICH.len);
+  p = st[PM_IS_RICH_HTML] ? m_ap_cd(p, S_TRUE.off, S_TRUE.len) : m_ap_cd(p, S_FALSE.off, S_FALSE.len);
+  p = m_ap_cd(p, S_CJ_RIMG.off, S_CJ_RIMG.len);
+  p = st[PM_HAS_REMOTE_IMG] ? m_ap_cd(p, S_TRUE.off, S_TRUE.len) : m_ap_cd(p, S_FALSE.off, S_FALSE.len);
+
+  // cidMap: {"<cid>":"attachments-spool/<sha256>.<ext>",...}
+  p = m_ap_cd(p, S_CJ_CIDM.off, S_CJ_CIDM.len);
+  let ac = st[PM_ATT_COUNT];
+  let ai = 0;
+  let first_cid = 1;
+  while (ai < ac) {
+    let ab = PM_ATT_BASE + ai * PM_ATT_STRIDE;
+    let cid_s = st[ab + 6];
+    let rp_s = st[ab + 3];
+    if (sp_len(cid_s) > 0 && sp_len(rp_s) > 0) {
+      if (!first_cid) { mem[p] = 44; p += 1; }
+      first_cid = 0;
+      p = m_ap_jstr(p, sp_off(cid_s), sp_len(cid_s));
+      mem[p] = 58; p += 1;
+      p = m_ap_jstr(p, sp_off(rp_s), sp_len(rp_s));
+    }
+    ai += 1;
+  }
+  sp = st[PM_LIST_UNSUB];
+  p = m_ap_cd(p, S_CJ_LUNS.off, S_CJ_LUNS.len);
+  p = m_ap_jstr(p, sp_off(sp), sp_len(sp));
+  sp = st[PM_AUTH_SUMMARY];
+  p = m_ap_cd(p, S_CJ_AUTH.off, S_CJ_AUTH.len);
+  p = m_ap_jstr(p, sp_off(sp), sp_len(sp));
+  p = m_ap_cd(p, S_CJ_HVER.off, S_CJ_HVER.len);
   return p - dst;
 }
 
+// Helper: builds attachment metadata_json into mem[dst..] with sha256 (+ optional inlineCid).
+func build_att_meta_json(dst, sha_sp, cid_sp) {
+  let mp = m_ap_cd(dst, S_META_SHA1.off, S_META_SHA1.len);
+  mp = m_ap_jstr(mp, sp_off(sha_sp), sp_len(sha_sp));
+  if (sp_len(cid_sp) > 0) {
+    mp = m_ap_cd(mp, S_META_CID.off, S_META_CID.len);
+    mp = m_ap_jstr(mp, sp_off(cid_sp), sp_len(cid_sp));
+  }
+  mem[mp] = 125; mp += 1;
+  return mp - dst;
+}
+
+// Helper: inserts missing attachments for msg_id (deduped by (message_id, local_path) when check_dup!=0).
+func insert_pm_attachments(msg_id, check_dup) {
+  let ac = st[PM_ATT_COUNT];
+  let ai = 0;
+  while (ai < ac) {
+    let ab = PM_ATT_BASE + ai * PM_ATT_STRIDE;
+    let fn_s = st[ab + 0];
+    let mi_s = st[ab + 1];
+    let ty_s = st[ab + 2];
+    let rp_s = st[ab + 3];
+    let sz = st[ab + 4];
+    let sh_s = st[ab + 5];
+    let cid_s = st[ab + 6];
+    let ml = build_att_meta_json(M_TMP3 + 64, sh_s, cid_s);
+
+    let exists = 0;
+    if (check_dup && prep_cd(Q_HAS_ATT_PATH.off, Q_HAS_ATT_PATH.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, msg_id);
+      bind_mem(2, 2, sp_off(rp_s), sp_len(rp_s));
+      if (sqlitx::step(2) == SQLITE_ROW) { exists = 1; }
+      sqlitx::finalize(2);
+    }
+    if (exists) {
+      if (sp_len(cid_s) > 0 && prep_cd(Q_UPD_ATT_META.off, Q_UPD_ATT_META.len, 2) == 0) {
+        sqlitx::bind_int64(2, 1, msg_id);
+        bind_mem(2, 2, sp_off(rp_s), sp_len(rp_s));
+        bind_mem(2, 3, M_TMP3 + 64, ml);
+        sqlitx::step(2);
+        sqlitx::finalize(2);
+      }
+    } else if (prep_cd(Q_INS_ATT.off, Q_INS_ATT.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, msg_id);
+      bind_mem(2, 2, sp_off(ty_s), sp_len(ty_s));
+      bind_mem(2, 3, sp_off(fn_s), sp_len(fn_s));
+      bind_mem(2, 4, sp_off(mi_s), sp_len(mi_s));
+      sqlitx::bind_int64(2, 5, sz);
+      bind_mem(2, 6, sp_off(rp_s), sp_len(rp_s));
+      bind_mem(2, 7, M_TMP3 + 64, ml);
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+    ai += 1;
+  }
+  return 0;
+}
+
+// RS #580: Returns 1 if account has NOT been marked backfilled in app_metadata AND has legacy inbound messages missing htmlVersion:2.
+export func needs_html_v2_backfill(acc_id) {
+  if (db_open() < 0 || acc_id <= 0) { return 0; }
+  exec_cd(Q_DDL_META.off, Q_DDL_META.len);
+  let kp = m_ap_cd(M_TMP1, S_BF_KEY_PFX.off, S_BF_KEY_PFX.len);
+  kp = m_ap_i(kp, acc_id);
+  let klen = kp - M_TMP1;
+  if (prep_cd(Q_GET_META.off, Q_GET_META.len, 1) == 0) {
+    bind_mem(1, 1, M_TMP1, klen);
+    let has_key = sqlitx::step(1) == SQLITE_ROW ? 1 : 0;
+    sqlitx::finalize(1);
+    if (has_key) { return 0; }
+  }
+  let has_leg = 0;
+  if (prep_cd(Q_HAS_LEGACY_HTML.off, Q_HAS_LEGACY_HTML.len, 1) == 0) {
+    sqlitx::bind_int64(1, 1, acc_id);
+    if (sqlitx::step(1) == SQLITE_ROW) { has_leg = 1; }
+    sqlitx::finalize(1);
+  }
+  return has_leg;
+}
+
+// Marks app_metadata['email.html_v2_backfilled.<acc_id>'] = '1'.
+export func mark_html_v2_backfilled(acc_id) {
+  if (db_open() < 0 || acc_id <= 0) { return -1; }
+  exec_cd(Q_DDL_META.off, Q_DDL_META.len);
+  let kp = m_ap_cd(M_TMP1, S_BF_KEY_PFX.off, S_BF_KEY_PFX.len);
+  kp = m_ap_i(kp, acc_id);
+  let klen = kp - M_TMP1;
+  m_ap_cd(M_TMP2, S_ONE.off, S_ONE.len);
+  if (prep_cd(Q_SET_META.off, Q_SET_META.len, 2) == 0) {
+    bind_mem(2, 1, M_TMP1, klen);
+    bind_mem(2, 2, M_TMP2, S_ONE.len);
+    sqlitx::step(2);
+    sqlitx::finalize(2);
+  }
+  return 0;
+}
+
 // Ingests parsed email (from em_mime::parse_raw_email in PM_*) into SQLite with RFC 5322 threading.
-// Returns 1 if new message inserted (st[ST_ING_CID], st[ST_ING_MID] set), 0 if duplicate, <0 on error.
+// Returns:
+//   1 if new message inserted (st[ST_ING_CID], st[ST_ING_MID] set)
+//   2 if existing legacy message (missing htmlVersion:2) was backfilled in-place (0 duplicates!)
+//   0 if already ingested with htmlVersion:2 (or invalid from)
+//  <0 on error.
 export func ingest_inbound(acc_id) {
   if (db_open() < 0) { return -1; }
   let fe_sp = st[PM_FROM_EMAIL];
   if (sp_len(fe_sp) <= 0) { return 0; }
   let mid_sp = st[PM_MSG_ID];
+  let date_iso_sp = st[PM_DATE_ISO];
 
-  // 1. Dedup by provider_message_id
+  // Build v2 content_json in M_DYNAMIC (64 KiB cap; handles 32 cidMap entries + long headers safely!)
+  if (em_ensure_mem(M_DYNAMIC + 65536) < 0) { return -1; }
+  let cj_len = build_content_json_from_pm(M_DYNAMIC);
+
+  // 1. Dedup / Idempotent In-Place Backfill check by (channel_account_id, provider_message_id)
   if (sp_len(mid_sp) > 0) {
-    if (prep_cd(Q_DEDUP_MSG.off, Q_DEDUP_MSG.len, 2) == 0) {
+    let ex_mid = 0;
+    let ex_cid = 0;
+    let has_v2 = 0;
+    if (prep_cd(Q_DEDUP_MSG_V2.off, Q_DEDUP_MSG_V2.len, 2) == 0) {
       sqlitx::bind_int64(2, 1, acc_id);
       bind_mem(2, 2, sp_off(mid_sp), sp_len(mid_sp));
-      let dup = sqlitx::step(2) == SQLITE_ROW ? 1 : 0;
+      if (sqlitx::step(2) == SQLITE_ROW) {
+        ex_mid = sqlitx::column_int64(2, 0);
+        ex_cid = sqlitx::column_int64(2, 1);
+        has_v2 = sqlitx::column_int64(2, 2);
+      }
       sqlitx::finalize(2);
-      if (dup) { return 0; }
+    }
+    if (ex_mid > 0) {
+      if (has_v2 != 0) { return 0; }
+      // Legacy message missing htmlVersion:2 -> in-place UPDATE + deduped attachment insert + MAX last_message_at recompute!
+      if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return -2; }
+      let ok_bf = 1;
+      if (prep_cd(Q_UPD_MSG_BF.off, Q_UPD_MSG_BF.len, 2) == 0) {
+        sqlitx::bind_int64(2, 1, ex_mid);
+        bind_mem(2, 2, st[PM_BODY_OFF], st[PM_BODY_LEN]);
+        bind_mem(2, 3, M_DYNAMIC, cj_len);
+        bind_mem(2, 4, sp_off(date_iso_sp), sp_len(date_iso_sp));
+        if (sqlitx::step(2) != SQLITE_DONE) { ok_bf = 0; }
+        sqlitx::finalize(2);
+      } else { ok_bf = 0; }
+      if (ok_bf) {
+        insert_pm_attachments(ex_mid, 1);
+        if (prep_cd(Q_RECOMP_CONV_TS.off, Q_RECOMP_CONV_TS.len, 2) == 0) {
+          sqlitx::bind_int64(2, 1, ex_cid);
+          sqlitx::step(2);
+          sqlitx::finalize(2);
+        }
+      }
+      if (!ok_bf) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return -3; }
+      if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return -4; }
+      st[ST_ING_CID] = ex_cid;
+      st[ST_ING_MID] = ex_mid;
+      return 2;
     }
   }
 
@@ -1038,23 +1247,25 @@ export func ingest_inbound(acc_id) {
     }
   }
 
-  // Build content_json in M_TMP2 (up to 16 KiB)
-  let cj_len = build_content_json_from_pm(M_TMP2);
-
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return -2; }
   let ok = 1;
 
   if (cid == 0) {
-    if (prep_cd(Q_INS_CONV.off, Q_INS_CONV.len, 2) == 0) {
+    if (prep_cd(Q_INS_CONV_TS.off, Q_INS_CONV_TS.len, 2) == 0) {
       sqlitx::bind_int64(2, 1, acc_id);
       bind_mem(2, 2, M_TMP1, ext_len);
       if (nsl > 0) { bind_mem(2, 3, nso, nsl); } else { bind_mem(2, 3, sp_off(fe_sp), sp_len(fe_sp)); }
+      bind_mem(2, 4, sp_off(date_iso_sp), sp_len(date_iso_sp));
       if (sqlitx::step(2) == SQLITE_DONE) { cid = c_last_rowid(sql_h[0]); } else { ok = 0; }
       sqlitx::finalize(2);
     } else { ok = 0; }
   } else {
-    if (prep_cd(Q_UPD_CONV_TS.off, Q_UPD_CONV_TS.len, 2) == 0) {
-      sqlitx::bind_int64(2, 1, cid); sqlitx::step(2); sqlitx::finalize(2);
+    // Update last_message_at using MAX (never moves backwards when ingesting an older email!)
+    if (prep_cd(Q_UPD_CONV_TS_MAX.off, Q_UPD_CONV_TS_MAX.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, cid);
+      bind_mem(2, 2, sp_off(date_iso_sp), sp_len(date_iso_sp));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
     }
   }
 
@@ -1082,13 +1293,20 @@ export func ingest_inbound(acc_id) {
     sqlitx::finalize(2);
   }
 
-  // Determine content_type: first attachment type if any, else "text"
+  // Determine content_type: first non-inline attachment type if any, else "text"
   let ct_o = M_TMP3;
   let ct_l = S_TEXT.len;
   m_ap_cd(ct_o, S_TEXT.off, S_TEXT.len);
-  if (st[PM_ATT_COUNT] > 0) {
-    let at0 = st[PM_ATT_BASE + 2];
-    ct_o = sp_off(at0); ct_l = sp_len(at0);
+  let ac_ct = st[PM_ATT_COUNT];
+  let ai_ct = 0;
+  while (ai_ct < ac_ct) {
+    let ab = PM_ATT_BASE + ai_ct * PM_ATT_STRIDE;
+    if (st[ab + 7] == 0) {
+      let at0 = st[ab + 2];
+      ct_o = sp_off(at0); ct_l = sp_len(at0);
+      break;
+    }
+    ai_ct += 1;
   }
 
   let msg_id = 0;
@@ -1098,38 +1316,14 @@ export func ingest_inbound(acc_id) {
     bind_mem_opt(2, 3, sp_off(mid_sp), sp_len(mid_sp));
     bind_mem(2, 4, ct_o, ct_l);
     bind_mem(2, 5, st[PM_BODY_OFF], st[PM_BODY_LEN]);
-    bind_mem(2, 6, M_TMP2, cj_len);
+    bind_mem(2, 6, M_DYNAMIC, cj_len);
+    bind_mem(2, 7, sp_off(date_iso_sp), sp_len(date_iso_sp));
     if (sqlitx::step(2) == SQLITE_DONE) { msg_id = c_last_rowid(sql_h[0]); } else { ok = 0; }
     sqlitx::finalize(2);
   } else { ok = 0; }
 
-  // Insert message_attachments rows (relative local_path + sha256 metadata)
-  let ac = st[PM_ATT_COUNT];
-  let ai = 0;
-  while (ok && ai < ac) {
-    let ab = PM_ATT_BASE + ai * PM_ATT_STRIDE;
-    let fn_s = st[ab + 0];
-    let mi_s = st[ab + 1];
-    let ty_s = st[ab + 2];
-    let rp_s = st[ab + 3];
-    let sz = st[ab + 4];
-    let sh_s = st[ab + 5];
-    // metadata_json = {"sha256":"<hex>"}
-    let mp = m_ap_cd(M_TMP3 + 64, S_META_SHA1.off, S_META_SHA1.len);
-    mp = m_ap_jstr(mp, sp_off(sh_s), sp_len(sh_s));
-    mem[mp] = 125; mp += 1;
-    if (prep_cd(Q_INS_ATT.off, Q_INS_ATT.len, 2) == 0) {
-      sqlitx::bind_int64(2, 1, msg_id);
-      bind_mem(2, 2, sp_off(ty_s), sp_len(ty_s));
-      bind_mem(2, 3, sp_off(fn_s), sp_len(fn_s));
-      bind_mem(2, 4, sp_off(mi_s), sp_len(mi_s));
-      sqlitx::bind_int64(2, 5, sz);
-      bind_mem(2, 6, sp_off(rp_s), sp_len(rp_s));
-      bind_mem(2, 7, M_TMP3 + 64, mp - (M_TMP3 + 64));
-      sqlitx::step(2);
-      sqlitx::finalize(2);
-    }
-    ai += 1;
+  if (ok && msg_id > 0) {
+    insert_pm_attachments(msg_id, 0);
   }
 
   if (!ok) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return -3; }
