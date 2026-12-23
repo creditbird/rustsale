@@ -67,6 +67,7 @@ beforeAll(() => {
       "cli_filter",
       "cli_leads",
       "cli_commands",
+      "cli_agent",
       "cli_help",
       "cli_main",
     ].map((f) => m(`${f}.rul`)),

@@ -45,7 +45,7 @@ RSale là nền tảng CRM bán hàng và hội thoại đa kênh lưu trữ c�
 | **UI Native GTK 4 / NSH `0.10.1`** | Chuyển động gọn `150ms` (trần `<= 200ms`, tôn trọng `reduceMotion()`), hiệu ứng kính mờ kiểu iOS (`backdropFilter <= 16px`, tuyệt đối không đặt glass lên dòng `<List>`), tích hợp sẵn âm báo tin nhắn. |
 | **SQLite Local-First & Nhẹ RAM** | Cơ sở dữ liệu SQLite WAL tách biệt (`~/.local/share/rsale/rustsale.db`), `rsale-zalo-worker` ~12–13 MiB RSS (tắt THP + cắt scratch), `rsale-media-worker` ~18 MiB RSS với bộ đệm thumbnail cục bộ `<= 320px` (`thumbs/`). |
 | **Quét Google Maps & CRM** | Quét Google Maps headless (`cloak-runtime`), quản lý Leads/Danh mục/Danh bạ/Phễu bán hàng Kanban, chiến dịch đa bước, mẫu phản hồi nhanh & mẫu tiếp cận, nhập/xuất `.csv`/`.xlsx`, sao lưu/khôi phục `.rsbak`. |
-| **CLI-First + Thin MCP** | `rsale-cli` phủ 100% tính năng (22 nhóm lệnh, `--json --compact --fields ... --limit 20`), `rsale-mcp` mỏng đúng 10 công cụ (~990 token) và AI Skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~290 token). |
+| **CLI-First + Thin MCP** | `rsale-cli` phủ 100% tính năng (25 nhóm lệnh, `--json --compact --fields ... --limit 20`), `rsale-mcp` mỏng đúng 16 công cụ (~1.211 token cl100k) và AI Skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 token). |
 
 ## Bắt đầu nhanh
 
@@ -101,12 +101,20 @@ export RSALE_TOKEN_FILE=~/.config/rsale/agent.token   # hoặc RSALE_TOKEN (tự
 rsale-cli status
 rsale-cli --json --compact --fields id,name,status --limit 20 leads list
 rsale-cli --json --compact inbox unread
-rsale-cli --help                                      # 1.185 B (~330 token), 22 nhóm lệnh
+rsale-cli --help                                      # 1.367 B (~400 token), 25 nhóm lệnh
+```
+
+Cài đặt cho AI client bằng một lệnh (token lưu `0600`, không in ra màn hình; preset `readonly` | `crm` mặc định | `full`):
+
+```bash
+rsale-cli agent setup --install-skills --register-mcp auto
+rsale-cli agent status
+rsale-cli agent print-config --client codex   # chỉ in cấu hình, không ghi file
 ```
 
 Biến môi trường bổ sung cho từng lệnh (cờ CLI luôn ưu tiên hơn env): `RSALE_SMTP_PASSWORD` (`smtp create`) và `RSALE_FB_TOKEN` (`facebook pages`).
 
-Kết nối **`rsale-mcp` mỏng 10 công cụ** (~990 token) trực tiếp qua stdio — không cần `mcp-remote` — và nạp thêm [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~290 token) để AI dùng đầy đủ mọi lệnh CLI:
+Kết nối **`rsale-mcp` mỏng 16 công cụ** (~1.211 token cl100k) trực tiếp qua stdio — không cần `mcp-remote` — và nạp thêm [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 token) để AI dùng đầy đủ mọi lệnh CLI:
 
 ```json
 {
@@ -129,7 +137,7 @@ app/  (NSH 0.10.1 TSX thuần, 0 dòng Rust)
   ├── stdio NDJSON ──▶ rul-core/ (12 binary thuần Rul v1.3.1 Compact .rul, 0 thư viện GUI)
   │                      • rsale-rul-worker          SQLite WAL CRM, hộp thư/timeline, AI rules
   │                      • rsale-daemon              HTTP loopback /healthz, /v1/rpc, /mcp & giám sát
-  │                      • rsale-cli / rsale-mcp        CLI 22 nhóm lệnh + MCP mỏng 10 công cụ
+  │                      • rsale-cli / rsale-mcp        CLI 25 nhóm lệnh + MCP mỏng 16 công cụ
   │                      • rsale-zalo-worker         Zalo worker thuần Rul (zca-rl)
   │                      • rsale-wa-worker           Sidecar WhatsApp mỏng thuần Rul (wa-rl)
   │                      • rsale-media-worker        Spool, thumbnail <=320px, QR PNG, outbox FB/Email/WA
@@ -170,8 +178,8 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 |---|---|
 | [docs/README.md](docs/README.md) | Mục lục tài liệu đầy đủ & ranh giới lưu trữ cũ |
 | [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md) | Kiến trúc 3 tầng, benchmark RAM/hiệu năng, bảo mật và CI |
-| [docs/v4/rul-cli.md](docs/v4/rul-cli.md) | `rsale-cli` 22 nhóm lệnh, `--fields`/`--compact`/`--limit`, thứ tự biến env |
-| [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | `rsale-mcp` mỏng 10 công cụ (`--stdio` & `--http`, MCP `2025-06-18`) |
+| [docs/v4/rul-cli.md](docs/v4/rul-cli.md) | `rsale-cli` 25 nhóm lệnh, `--fields`/`--compact`/`--limit`, thứ tự biến env |
+| [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | `rsale-mcp` mỏng 16 công cụ (`--stdio` & `--http`, MCP `2025-06-18`) |
 | [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, phạm vi quyền, rate limit |
 | [docs/local-api.md](docs/local-api.md) | Đặc tả Local API HTTP/RPC, 5 scope quyền, quy tắc gửi ảnh và audit |
 | [docs/v4/WORKER_PROTOCOL.md](docs/v4/WORKER_PROTOCOL.md) | Giao thức NDJSON stdio, nhóm op, bảng handle, giới hạn và idempotency |
@@ -179,7 +187,7 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 | [packaging/linux/README.md](packaging/linux/README.md) | Đóng gói `.deb` / Arch / `.rpm` & chốt kiểm Supabase lúc build |
 | [packaging/container/README.md](packaging/container/README.md) | Triển khai máy chủ headless bằng Podman Quadlet rootless |
 | [docs/user-guide/README.md](docs/user-guide/README.md) | Cẩm nang hướng dẫn sử dụng chi tiết 12 màn hình |
-| [skills/rsale-cli/SKILL.md](skills/rsale-cli/SKILL.md) | Skill gọn (~290 token) hướng dẫn AI agent dùng `rsale-cli` |
+| [skills/rsale-cli/SKILL.md](skills/rsale-cli/SKILL.md) | Skill gọn (~680 token) hướng dẫn AI agent dùng `rsale-cli` |
 
 ## Lưu trữ bản v3 cũ
 
