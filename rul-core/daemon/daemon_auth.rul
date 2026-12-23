@@ -417,7 +417,7 @@ End
 $147 = Call 10($134, 69, 5)
 $148 = CmpEq $147 1
 If $148
-%21 = BitOr %21 127
+%21 = BitOr %21 255
 End
 $wr_0 = Call 10($134, 202, 5)
 $wr_1 = CmpEq $wr_0 1
@@ -642,8 +642,8 @@ $53 = Call 8(64)
 $54 = CmpEq $53 1
 If $54
 RegionStore 10 263 64
-RegionStore 10 264 127
-Return 127
+RegionStore 10 264 255
+Return 255
 End
 End
 End -1
@@ -1094,6 +1094,27 @@ $aw_8 = Cast u8x1 $aw_6
 RegionStore u8x1 9 $aw_7 $aw_8
 %4 = Add $aw_7 1
 %40 = Add $aw_1 1
+Br 0
+End
+End
+End
+$aa_0 = CmpEq $0 128
+If $aa_0
+%41 = 0
+Block
+Loop
+$aa_1 = LocalGet 41
+$aa_2 = CmpLt $aa_1 5
+$aa_3 = MaskNot $aa_2
+BrIf $aa_3 1
+$aa_4 = Add 69 $aa_1
+$aa_5 = ConstDataLoad u8x1 0 $aa_4
+$aa_6 = Cast $aa_5
+$aa_7 = LocalGet 4
+$aa_8 = Cast u8x1 $aa_6
+RegionStore u8x1 9 $aa_7 $aa_8
+%4 = Add $aa_7 1
+%41 = Add $aa_1 1
 Br 0
 End
 End

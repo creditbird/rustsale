@@ -338,6 +338,7 @@ beforeAll(async () => {
               { id: 42, title: "Nguyen Van An", unreadCount: 3, channel: "zalo", account_id: 1, account_label: "Sales 01" },
               { id: 43, title: "Tran Thi Binh", unreadCount: 1, channel: "zalo", account_id: 2, account_label: "CSKH 02" },
               { id: 44, title: "John Doe", unreadCount: 2, channel: "whatsapp", account_id: 3, account_label: "WA UAE" },
+              { id: 45, kind: "email_thread", title: "Re: Báo giá Q4", unreadCount: 1, channel: "email", account_id: 11, account_label: "Sales Mail" },
             ];
             let filtered = allItems;
             if (a.channel !== undefined) {
@@ -356,10 +357,16 @@ beforeAll(async () => {
             break;
           }
           case "daemon.readTimeline":
-            result = {
-              items: [{ id: 101, conversationId: a.id, text: "Xin bao gia", atts: [{ id: 77, kind: "image" }] }],
-              nextCursor: "cur-101",
-            };
+            result =
+              a.id === 45
+                ? {
+                    items: [{ id: 201, conversationId: 45, kind: "email_thread", subject: "Re: Báo giá Q4", text: "Xin gửi bảng giá chi tiết" }],
+                    nextCursor: null,
+                  }
+                : {
+                    items: [{ id: 101, conversationId: a.id, text: "Xin bao gia", atts: [{ id: 77, kind: "image" }] }],
+                    nextCursor: "cur-101",
+                  };
             break;
           case "daemon.readAttachment":
             result =
@@ -598,6 +605,50 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       const r1ChBody = JSON.parse(r1Ch.result.content[0].text);
       expect(r1ChBody.items.length).toBe(1);
       expect(r1ChBody.items[0]).toMatchObject({ id: 44, channel: "whatsapp", account_id: 3, account_label: "WA UAE" });
+
+      // 1c. RS #571 Wave 3: email_thread conversation via inbox_unread (channel="email" & account_id=11), read_timeline & send_message
+      const r1Email = await client.request({
+        jsonrpc: "2.0",
+        id: 103,
+        method: "tools/call",
+        params: { name: "inbox_unread", arguments: { channel: "email", account_id: 11, limit: 5 } },
+      });
+      expect(r1Email.result.isError).toBe(false);
+      const r1EmailBody = JSON.parse(r1Email.result.content[0].text);
+      expect(r1EmailBody.items.length).toBe(1);
+      expect(r1EmailBody.items[0]).toMatchObject({
+        id: 45,
+        kind: "email_thread",
+        channel: "email",
+        account_id: 11,
+        account_label: "Sales Mail",
+      });
+
+      const r2Email = await client.request({
+        jsonrpc: "2.0",
+        id: 104,
+        method: "tools/call",
+        params: { name: "read_timeline", arguments: { id: 45, limit: 10 } },
+      });
+      expect(r2Email.result.isError).toBe(false);
+      expect(JSON.parse(r2Email.result.content[0].text).items[0]).toMatchObject({
+        conversationId: 45,
+        kind: "email_thread",
+        subject: "Re: Báo giá Q4",
+      });
+
+      const r5Email = await client.request({
+        jsonrpc: "2.0",
+        id: 105,
+        method: "tools/call",
+        params: { name: "send_message", arguments: { id: 45, text: "Gửi anh bảng giá đính kèm ạ!" } },
+      });
+      expect(r5Email.result.isError).toBe(false);
+      expect(JSON.parse(r5Email.result.content[0].text)).toMatchObject({
+        conversationId: 45,
+        text: "Gửi anh bảng giá đính kèm ạ!",
+        status: "queued",
+      });
 
       // Invalid account_id / channel rejected BEFORE hitting daemon
       const callsBeforeBad = rpcCallsSeen.length;
@@ -937,7 +988,7 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     });
     expect(t1.status).toBe(200);
     const t1Body = JSON.parse(t1.json.result.content[0].text);
-    expect(t1Body.total).toBe(3);
+    expect(t1Body.total).toBe(4);
     expect(t1Body.items[0].account_id).toBe(1);
     expect(t1Body.items[0].account_label).toBe("Sales 01");
 
@@ -952,6 +1003,46 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     const t1FBody = JSON.parse(t1Filtered.json.result.content[0].text);
     expect(t1FBody.items.length).toBe(1);
     expect(t1FBody.items[0]).toMatchObject({ id: 43, account_id: 2, account_label: "CSKH 02" });
+
+    // RS #571 Wave 3: HTTP MCP email_thread inbox_unread + read_timeline + send_message
+    const t1Email = await postMcp({
+      jsonrpc: "2.0",
+      id: 113,
+      method: "tools/call",
+      params: { name: "inbox_unread", arguments: { channel: "email", limit: 5 } },
+    });
+    expect(t1Email.status).toBe(200);
+    expect(t1Email.json.result.isError).toBe(false);
+    const t1EmailBody = JSON.parse(t1Email.json.result.content[0].text);
+    expect(t1EmailBody.items.length).toBe(1);
+    expect(t1EmailBody.items[0]).toMatchObject({
+      id: 45,
+      kind: "email_thread",
+      channel: "email",
+      account_id: 11,
+      account_label: "Sales Mail",
+    });
+
+    const t2Email = await postMcp({
+      jsonrpc: "2.0",
+      id: 114,
+      method: "tools/call",
+      params: { name: "read_timeline", arguments: { id: 45 } },
+    });
+    expect(t2Email.status).toBe(200);
+    expect(JSON.parse(t2Email.json.result.content[0].text).items[0].kind).toBe("email_thread");
+
+    const t5Email = await postMcp({
+      jsonrpc: "2.0",
+      id: 115,
+      method: "tools/call",
+      params: { name: "send_message", arguments: { id: 45, text: "Reply to email thread via HTTP MCP" } },
+    });
+    expect(t5Email.status).toBe(200);
+    expect(JSON.parse(t5Email.json.result.content[0].text)).toMatchObject({
+      conversationId: 45,
+      status: "queued",
+    });
 
     const beforeInvalidHttp = rpcCallsSeen.length;
     const t1BadAcc = await postMcp({
