@@ -31,6 +31,11 @@ while IFS= read -r -d '' f; do
   fi
 done < <(find /opt/rsale -type f -print0)
 echo "ELF files checked under /opt/rsale: $n, with missing libs: $miss"
+# RS #598: the agent skill ships at both read-only paths
+for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md; do
+  test -f "$f" && test -s "$f" && test "$(stat -c %a "$f")" = 644
+  ls -l "$f"
+done
 [ "$n" -gt 0 ] || { echo "no ELF found under /opt/rsale" >&2; exit 1; }
 [ "$miss" -eq 0 ]
 

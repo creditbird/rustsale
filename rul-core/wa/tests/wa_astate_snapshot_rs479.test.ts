@@ -230,6 +230,7 @@ async function makeRig(name: string, opts: { share?: boolean; env?: Record<strin
   const dataDir = path.join(suiteTmpDir, name);
   const dbPath = initLegacyDb(dataDir);
   const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondMediaConn: true, autoRespondPreKey: true });
+  edge.holdAppState(); // RS #595: every test of this file assigns appStateHandler after makeRig
   const blobs = new Map<string, Buffer>();
   const hits: string[] = [];
   const cdnServer = Bun.serve({

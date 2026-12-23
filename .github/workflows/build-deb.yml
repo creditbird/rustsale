@@ -253,6 +253,11 @@ jobs:
             if ldd /opt/rsale/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             if readelf -d /opt/rsale/RSale | grep -iE "libwebkit|libjavascriptcore"; then echo "runner unexpectedly has eager WebKitGTK DT_NEEDED"; exit 1; fi
             test -x /usr/bin/rsale-rul-worker
+            # RS #598: the agent skill ships at both read-only paths
+            for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md; do
+              test -f "$f" && test -s "$f" && test "$(stat -c %a "$f")" = 644
+              ls -l "$f"
+            done
             if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
               test -x /opt/rsale/rsale-daemon
               test "$(readlink /usr/bin/rsale-daemon)" = /opt/rsale/rsale-daemon
@@ -625,6 +630,11 @@ jobs:
             test "$n_elf" -gt 0
             pacman -S --noconfirm xorg-server-xvfb xorg-xauth binutils dbus python python-gobject
             test "$(pacman -Q rsale)" = "rsale $EXPECTED_VER"
+            # RS #598: the agent skill ships at both read-only paths
+            for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md; do
+              test -f "$f" && test -s "$f" && test "$(stat -c %a "$f")" = 644
+              ls -l "$f"
+            done
             test -f /usr/bin/rsale && test -x /usr/bin/rsale && test ! -L /usr/bin/rsale
             head -n1 /usr/bin/rsale | grep -qx "#!/bin/sh"
             sh -n /usr/bin/rsale
