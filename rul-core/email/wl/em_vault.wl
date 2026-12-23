@@ -131,8 +131,8 @@ export func configure(backend, sdir_off, sdir_len) {
 }
 
 // Loads 32-byte master key into mem[VS_KEY..VS_KEY+32). Creates & saves one if absent.
-func load_or_create_master_key() {
-  let nlen = set_sv_name_cd(K_MKEY_NAME.off, K_MKEY_NAME.len);
+func load_or_create_mkey_cd(mkey_off, mkey_len) {
+  let nlen = set_sv_name_cd(mkey_off, mkey_len);
   let gl = sv::get(nlen);
   if (gl > 0 && gl <= 128) {
     let i = 0;
@@ -164,21 +164,25 @@ func load_or_create_master_key() {
   i = 0;
   while (i < el) { sv_val[i] = b64_out[i]; i += 1; }
   wipe_b64(128);
-  set_sv_name_cd(K_MKEY_NAME.off, K_MKEY_NAME.len);
-  let sr = sv::set(K_MKEY_NAME.len, el);
+  set_sv_name_cd(mkey_off, mkey_len);
+  let sr = sv::set(mkey_len, el);
   sv::zero();
   if (sr < 0) { m_zero(VS_KEY, 32); return sr; }
   return 0;
 }
 
-// Encrypts plaintext at mem[pt_off..pt_off+pt_len) and stores in secret_vault under email_acc_<acc_id>.
+// Encrypts plaintext at mem[pt_off..pt_off+pt_len) with AES-256-GCM (12B nonce || ct || 16B tag,
+// AAD = 8B LE acc_id) and stores under <pfx><acc_id> using master key <mkey>.
 // Always wipes plaintext input and all intermediate buffers before returning!
-export func store_secret(acc_id, pt_off, pt_len) {
+func store_secret_with_keys(mkey_sp, pfx_sp, acc_id, pt_sp) {
+  let mkey_off = sp_off(mkey_sp); let mkey_len = sp_len(mkey_sp);
+  let pfx_off = sp_off(pfx_sp); let pfx_len = sp_len(pfx_sp);
+  let pt_off = sp_off(pt_sp); let pt_len = sp_len(pt_sp);
   if (acc_id <= 0 || pt_len <= 0 || pt_len > 8192) {
     if (pt_len > 0 && pt_len <= 8192) { m_zero(pt_off, pt_len); }
     return -1;
   }
-  if (load_or_create_master_key() < 0) {
+  if (load_or_create_mkey_cd(mkey_off, mkey_len) < 0) {
     m_zero(pt_off, pt_len);
     wipe_vault_scratch();
     return -2;
@@ -231,11 +235,21 @@ export func store_secret(acc_id, pt_off, pt_len) {
 
   i = 0;
   while (i < b64_len) { sv_val[i] = b64_out[i]; i += 1; }
-  let nlen = set_sv_acc_name(acc_id);
+  let nlen = set_sv_pfx_name(pfx_off, pfx_len, acc_id);
   let sr = sv::set(nlen, b64_len);
   wipe_vault_scratch();
   if (sr < 0) { return sr; }
   return 0;
+}
+
+// Encrypts plaintext at mem[pt_off..pt_off+pt_len) and stores in secret_vault under email_acc_<acc_id>.
+export func store_secret(acc_id, pt_off, pt_len) {
+  return store_secret_with_keys(sp_mk(K_MKEY_NAME.off, K_MKEY_NAME.len), sp_mk(K_ACC_PFX.off, K_ACC_PFX.len), acc_id, sp_mk(pt_off, pt_len));
+}
+
+// Wave 4 (B2): Encrypts proxy user:pass and stores under proxy_acc_<acc_id> using proxy_vault_key (0600, byte-compatible with daemon_w4.wl).
+export func store_proxy_secret(acc_id, pt_off, pt_len) {
+  return store_secret_with_keys(sp_mk(K_PMKEY_NAME.off, K_PMKEY_NAME.len), sp_mk(K_PACC_PFX.off, K_PACC_PFX.len), acc_id, sp_mk(pt_off, pt_len));
 }
 
 func load_secret_with_keys(mkey_sp, pfx_sp, acc_id, dst_sp) {

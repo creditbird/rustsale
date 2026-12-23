@@ -32,6 +32,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
@@ -533,6 +534,112 @@ async function startMockHttpConnectProxy(expectedAuth?: string) {
   return {
     port,
     tunnels,
+    close: () => {
+      for (const s of sockets) s.destroy();
+      return new Promise<void>((res) => srv.close(() => res()));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Loopback SOCKS5 (RFC 1928 + RFC 1929 User/Pass Auth) Mock Proxy
+// ---------------------------------------------------------------------------
+async function startMockSocks5Proxy(expectedUser: string, expectedPass: string) {
+  const tunnels: string[] = [];
+  const authedUsers: string[] = [];
+  const sockets = new Set<net.Socket>();
+
+  const srv = net.createServer((client) => {
+    sockets.add(client);
+    client.once("close", () => sockets.delete(client));
+    let stage = 0; // 0=greeting, 1=rfc1929 auth, 2=connect req, 3=proxying
+    let buf = Buffer.alloc(0);
+
+    const onData = (chunk: Buffer) => {
+      if (stage === 3) return;
+      buf = Buffer.concat([buf, chunk]);
+      while (stage < 3) {
+        if (stage === 0) {
+          if (buf.length < 2) return;
+          const nMethods = buf[1];
+          if (buf.length < 2 + nMethods) return;
+          const methods = buf.subarray(2, 2 + nMethods);
+          buf = buf.subarray(2 + nMethods);
+          if (!methods.includes(2)) {
+            client.write(Buffer.from([5, 0xff]));
+            client.end();
+            return;
+          }
+          client.write(Buffer.from([5, 2])); // select RFC 1929 username/password
+          stage = 1;
+        } else if (stage === 1) {
+          if (buf.length < 2) return;
+          const ulen = buf[1];
+          if (buf.length < 3 + ulen) return;
+          const plen = buf[2 + ulen];
+          if (buf.length < 3 + ulen + plen) return;
+          const user = buf.subarray(2, 2 + ulen).toString("utf8");
+          const pass = buf.subarray(3 + ulen, 3 + ulen + plen).toString("utf8");
+          buf = buf.subarray(3 + ulen + plen);
+          if (user !== expectedUser || pass !== expectedPass) {
+            client.write(Buffer.from([1, 1]));
+            client.end();
+            return;
+          }
+          authedUsers.push(user);
+          client.write(Buffer.from([1, 0]));
+          stage = 2;
+        } else if (stage === 2) {
+          if (buf.length < 4) return;
+          const atyp = buf[3];
+          let host = "";
+          let reqLen = 0;
+          if (atyp === 1) {
+            if (buf.length < 10) return;
+            host = `${buf[4]}.${buf[5]}.${buf[6]}.${buf[7]}`;
+            reqLen = 10;
+          } else if (atyp === 3) {
+            if (buf.length < 5) return;
+            const dlen = buf[4];
+            if (buf.length < 5 + dlen + 2) return;
+            host = buf.subarray(5, 5 + dlen).toString("utf8");
+            reqLen = 5 + dlen + 2;
+          } else {
+            client.write(Buffer.from([5, 8, 0, 1, 0, 0, 0, 0, 0, 0]));
+            client.end();
+            return;
+          }
+          const port = buf.readUInt16BE(reqLen - 2);
+          const rest = buf.subarray(reqLen);
+          buf = Buffer.alloc(0);
+          stage = 3;
+          client.removeListener("data", onData);
+          tunnels.push(`${host}:${port}`);
+          const up = net.connect(port, host, () => {
+            sockets.add(up);
+            up.once("close", () => sockets.delete(up));
+            client.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+            if (rest.length > 0) up.write(rest);
+            up.pipe(client);
+            client.pipe(up);
+          });
+          up.on("error", () => {
+            client.write(Buffer.from([5, 5, 0, 1, 0, 0, 0, 0, 0, 0]));
+            client.end();
+          });
+          return;
+        }
+      }
+    };
+    client.on("data", onData);
+  });
+
+  await new Promise<void>((res) => srv.listen(0, "127.0.0.1", res));
+  const port = (srv.address() as net.AddressInfo).port;
+  return {
+    port,
+    tunnels,
+    authedUsers,
     close: () => {
       for (const s of sockets) s.destroy();
       return new Promise<void>((res) => srv.close(() => res()));
@@ -1181,6 +1288,255 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
     } finally {
       await w.close();
       await proxySrv.close();
+    }
+  });
+
+  test("6. B2 Security: email.startOAuth validates proxyUrl, encrypts user:pass into 0600 proxy_acc_<id> vault, masks DB & dials SOCKS5 RFC 1929", async () => {
+    const dataDir = join(tmpRoot, "t6-b2-oauth-proxy");
+    const secDir = join(dataDir, "secrets");
+    mkdirSync(secDir, { recursive: true });
+    createBaseDb(dataDir).close();
+
+    const PXY_USER = "oauser";
+    const PXY_PASS = "TopSecretOAuthPass99";
+    const socksSrv = await startMockSocks5Proxy(PXY_USER, PXY_PASS);
+    const tokSrv = await startMockOAuthTokenServer({ key: keyBuf, cert: certBuf });
+    tokSrv.state.nextAccessToken = "ya29.B2_SOCKS5_TOKEN";
+    tokSrv.state.nextRefreshToken = "1//B2_SOCKS5_REFRESH";
+    tokSrv.state.nextExpiresIn = 3600;
+    tokSrv.state.nextEmail = "b2.oauth@acme.test";
+
+    const validTokens = new Set<string>(["ya29.B2_SOCKS5_TOKEN"]);
+    const smtpSrv = await startMockXoauthSmtp({ tlsCreds: { key: keyBuf, cert: certBuf }, validTokens });
+    const imapSrv = await startMockXoauthImap({ tlsCreds: { key: keyBuf, cert: certBuf }, validTokens });
+
+    const w = new WorkerClient(
+      emailBin,
+      ["--stdio", "--data-dir", dataDir, "--secret-store", "file", "--secrets-dir", secDir],
+      {
+        RSALE_GOOGLE_OAUTH_CLIENT_ID: "cid-b2-sec",
+        RSALE_OAUTH_GOOGLE_TOKEN_URL: tokSrv.url,
+        RSALE_OAUTH_NO_BROWSER: "1",
+        RSALE_EMAIL_CA_FILE: certPath,
+        RSALE_ALLOW_LOOPBACK_PROXY: "1",
+      },
+    );
+
+    try {
+      // 1. Reject malicious / invalid proxyUrl schemes and CRLF injection immediately
+      for (const badProxy of [
+        "file:///etc/passwd",
+        "socks5://u:p@127.0.0.1:1080\r\nX:1",
+        "socks5://@127.0.0.1:1080",
+        "http://:8080",
+      ]) {
+        const bad = await w.rpc("email.startOAuth", { provider: "google", proxyUrl: badProxy });
+        expect(bad.err).toBeDefined();
+        expect(bad.err.code).toBe(-100);
+        expect(bad.err.message).toContain("Proxy URL");
+      }
+
+      // 2. Valid SOCKS5 with credentials -> complete PKCE callback
+      const rawProxyUrl = `socks5://${PXY_USER}:${PXY_PASS}@127.0.0.1:${socksSrv.port}`;
+      const st = await w.rpc("email.startOAuth", {
+        provider: "google",
+        label: "B2 Vault Proxy",
+        proxyUrl: rawProxyUrl,
+      });
+      expect(st.err).toBeUndefined();
+      const state = new URL(st.ok.authUrl).searchParams.get("state")!;
+      const cb = await fetch(`${st.ok.redirectUri}?code=b2code&state=${state}`);
+      expect(cb.status).toBe(200);
+      const ev = await w.waitForEvent((e) => e.event === "email-oauth-status" && e.data?.status === "success");
+      const accId = ev.data.channelAccountId as number;
+      expect(accId).toBeGreaterThan(0);
+
+      // 3. Assert DB stores ONLY masked proxy_url and ZERO plaintext bytes in DB + WAL
+      const db = new Database(join(dataDir, "rustsale.db"));
+      const row = db.query("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(accId) as {
+        proxy_url: string;
+      };
+      expect(row.proxy_url).toBe(`socks5://***@127.0.0.1:${socksSrv.port}`);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+
+      const dbBytes = readFileSync(join(dataDir, "rustsale.db")).toString("latin1");
+      expect(dbBytes).not.toContain(PXY_PASS);
+      expect(dbBytes).not.toContain(PXY_USER);
+      const walPath = join(dataDir, "rustsale.db-wal");
+      if (existsSync(walPath)) {
+        const walBytes = readFileSync(walPath).toString("latin1");
+        expect(walBytes).not.toContain(PXY_PASS);
+        expect(walBytes).not.toContain(PXY_USER);
+      }
+
+      // 4. Assert secrets/proxy_acc_<id>.secret exists, mode 0600, encrypted (0 plaintext)
+      const pxySecPath = join(secDir, `proxy_acc_${accId}.secret`);
+      expect(existsSync(pxySecPath)).toBe(true);
+      expect(statSync(pxySecPath).mode & 0o777).toBe(0o600);
+      const secText = readFileSync(pxySecPath, "utf8");
+      expect(secText).not.toContain(PXY_PASS);
+      expect(secText).not.toContain(PXY_USER);
+      expect(w.rawStdout.join("")).not.toContain(PXY_PASS);
+      expect(w.rawStderr.join("")).not.toContain(PXY_PASS);
+
+      // 5. Point SMTP/IMAP to local mock TLS servers and verify email.testConnection decrypts
+      //    proxy_acc_<id>.secret and connects cleanly through SOCKS5 RFC 1929!
+      db.run(
+        `UPDATE email_accounts SET smtp_host='127.0.0.1', smtp_port=?, smtp_security='starttls',
+         imap_host='127.0.0.1', imap_port=?, imap_security='tls', imap_enabled=1 WHERE channel_account_id=?`,
+        [smtpSrv.port, imapSrv.port, accId],
+      );
+      db.close();
+
+      const tc = await w.rpc("email.testConnection", { id: accId });
+      expect(tc.err).toBeUndefined();
+      if (!tc.ok.ok) throw new Error(`B2 SOCKS5 testConnection failed: ${JSON.stringify(tc.ok)}`);
+      expect(tc.ok.smtp.ok).toBe(true);
+      expect(tc.ok.imap.ok).toBe(true);
+      expect(socksSrv.authedUsers).toContain(PXY_USER);
+      expect(socksSrv.tunnels).toContain(`127.0.0.1:${smtpSrv.port}`);
+      expect(socksSrv.tunnels).toContain(`127.0.0.1:${imapSrv.port}`);
+    } finally {
+      await w.close();
+      await smtpSrv.close();
+      await imapSrv.close();
+      await socksSrv.close();
+      await tokSrv.close();
+    }
+  });
+
+  test("7. B3 Functional: Quiet Hours HH:MM localtime blocks outreach & Circuit Breaker cooldown_until auto-recovers and resets health_json", async () => {
+    const dataDir = join(tmpRoot, "t7-b3-qh-cb");
+    const secDir = join(dataDir, "secrets");
+    mkdirSync(secDir, { recursive: true });
+    const dbInit = createBaseDb(dataDir);
+
+    const smtpOk = await startMockXoauthSmtp({
+      tlsCreds: { key: keyBuf, cert: certBuf },
+      validUsers: new Map([["ok@b3.test", "pwOk"]]),
+    });
+    const smtp421 = await startMockXoauthSmtp({
+      tlsCreds: { key: keyBuf, cert: certBuf },
+      validUsers: new Map([["rl@b3.test", "pwRl"]]),
+      failMailWith: "421 4.7.0 Rate limit exceeded",
+    });
+
+    dbInit.run(
+      `INSERT INTO email_templates (id, name, subject, content, created_at)
+       VALUES (1, 'B3 Tpl', 'Hello {{name}}', 'Body {{company}}', '2026-12-23T00:00:00Z')`,
+    );
+    dbInit.run(
+      `INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone)
+       VALUES (1, 'Lan', 'Acme', 'New', 0.0, '2026-12-23T00:00:00Z', 'Elsu', 'lan@buyer.test', '0909')`,
+    );
+    dbInit.close();
+
+    const w = new WorkerClient(
+      emailBin,
+      ["--stdio", "--data-dir", dataDir, "--secret-store", "file", "--secrets-dir", secDir],
+      { RSALE_EMAIL_CA_FILE: certPath, RSALE_OAUTH_NO_BROWSER: "1" },
+    );
+
+    try {
+      const r1 = await w.rpc("email.save", {
+        label: "B3 OK",
+        fromEmail: "ok@b3.test",
+        smtpHost: "127.0.0.1",
+        smtpPort: smtpOk.port,
+        smtpUsername: "ok@b3.test",
+        smtpSecurity: "starttls",
+        imapEnabled: false,
+        password: "pwOk",
+      });
+      const r2 = await w.rpc("email.save", {
+        label: "B3 421",
+        fromEmail: "rl@b3.test",
+        smtpHost: "127.0.0.1",
+        smtpPort: smtp421.port,
+        smtpUsername: "rl@b3.test",
+        smtpSecurity: "starttls",
+        imapEnabled: false,
+        password: "pwRl",
+      });
+      const accOk = r1.ok.channelAccountId as number;
+      const acc421 = r2.ok.channelAccountId as number;
+
+      // 1. Quiet Hours "00:00"-"23:59" localtime MUST defer outreach (0 sent, stoppedSafe=true)
+      const db = new Database(join(dataDir, "rustsale.db"));
+      db.run(
+        `UPDATE channel_accounts SET rate_policy_json = '{"dailyCap":50,"quietHoursStart":"00:00","quietHoursEnd":"23:59"}' WHERE id = ?`,
+        [accOk],
+      );
+      db.close();
+
+      const qhRun = await w.rpc("campaigns.sendEmailOutreach", {
+        accountIds: [accOk],
+        strategy: "round_robin",
+        templateId: 1,
+        leadIds: [1],
+      });
+      expect(qhRun.err).toBeUndefined();
+      expect(qhRun.ok.totalSent).toBe(0);
+      expect(qhRun.ok.stoppedSafe).toBe(true);
+      expect(smtpOk.captured.length).toBe(0);
+
+      // 2. Expired cooldown_until ("2020-01-01T00:00:00.000Z") MUST auto-recover, deliver & clean health_json!
+      const db2 = new Database(join(dataDir, "rustsale.db"));
+      db2.run(
+        `UPDATE channel_accounts
+         SET rate_policy_json = '{}',
+             health_json = '{"circuit_state":"open","reason_code":"smtp_421","reason_vi":"Tạm nghỉ","cooldown_until":"2020-01-01T00:00:00.000Z","tripped_at":"2020-01-01T00:00:00.000Z","consecutive_failures":1}',
+             connection_status = 'error'
+         WHERE id = ?`,
+        [accOk],
+      );
+      db2.close();
+
+      const recRun = await w.rpc("campaigns.sendEmailOutreach", {
+        accountIds: [accOk],
+        strategy: "round_robin",
+        templateId: 1,
+        leadIds: [1],
+      });
+      expect(recRun.err).toBeUndefined();
+      expect(recRun.ok.totalSent).toBe(1);
+      expect(smtpOk.captured.length).toBe(1);
+
+      const dbChk1 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const cleanRow = dbChk1
+        .query("SELECT health_json, connection_status, last_error FROM channel_accounts WHERE id = ?")
+        .get(accOk) as { health_json: string; connection_status: string; last_error: string | null };
+      dbChk1.close();
+      expect(cleanRow.health_json).toBe("{}");
+      expect(cleanRow.connection_status).toBe("connected");
+      expect(cleanRow.last_error).toBeNull();
+
+      // 3. Trigger SMTP 421 -> assert RFC health_json fields (circuit_state, tripped_at, cooldown_until > tripped_at, consecutive_failures >= 1)
+      const tripRun = await w.rpc("campaigns.sendEmailOutreach", {
+        accountIds: [acc421],
+        strategy: "round_robin",
+        templateId: 1,
+        leadIds: [1],
+      });
+      expect(tripRun.err).toBeUndefined();
+      expect(tripRun.ok.totalSent).toBe(0);
+      expect(tripRun.ok.circuitBrokenAccountIds).toContain(acc421);
+
+      const dbChk2 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const tripRow = dbChk2
+        .query("SELECT health_json FROM channel_accounts WHERE id = ?")
+        .get(acc421) as { health_json: string };
+      dbChk2.close();
+      const h = JSON.parse(tripRow.health_json);
+      expect(h.circuit_state).toBe("open");
+      expect(typeof h.tripped_at).toBe("string");
+      expect(typeof h.cooldown_until).toBe("string");
+      expect(h.cooldown_until > h.tripped_at).toBe(true);
+      expect(h.consecutive_failures).toBeGreaterThanOrEqual(1);
+    } finally {
+      await w.close();
+      await smtpOk.close();
+      await smtp421.close();
     }
   });
 });

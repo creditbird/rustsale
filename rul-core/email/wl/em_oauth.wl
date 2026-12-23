@@ -246,6 +246,7 @@ func wipe_b64_js(n) {
 export func wipe_all() {
   m_zero(MO_CSEC, 512);
   m_zero(MO_CODE, 1024);
+  m_zero(MO_PROXY, 512);
   m_zero(MO_VAULT_JSON, 8192);
   m_zero(MO_ACCESS, 4096);
   m_zero(MO_REFRESH, 4096);
@@ -254,11 +255,12 @@ export func wipe_all() {
   st[OA_REFRESH_LEN] = 0;
   st[OA_CODE_LEN] = 0;
   st[OA_CSEC_LEN] = 0;
+  st[OA_PROXY_LEN] = 0;
   wipe_b64_js(8192);
   return 0;
 }
 
-func close_listener_and_clear_attempt() {
+func close_listener_and_clear_attempt(wipe_proxy) {
   if (st[OA_LISTEN_FD] >= 0) {
     c_close(st[OA_LISTEN_FD]);
     st[OA_LISTEN_FD] = -1;
@@ -272,6 +274,10 @@ func close_listener_and_clear_attempt() {
   st[OA_STATE_LEN] = 0;
   st[OA_VERIFIER_LEN] = 0;
   st[OA_CHALLENGE_LEN] = 0;
+  if (wipe_proxy != 0) {
+    m_zero(MO_PROXY, 512);
+    st[OA_PROXY_LEN] = 0;
+  }
   return 0;
 }
 
@@ -286,7 +292,7 @@ export func init() {
 }
 
 export func shutdown() {
-  close_listener_and_clear_attempt();
+  close_listener_and_clear_attempt(1);
   wipe_all();
   return 0;
 }
@@ -503,15 +509,15 @@ func try_open_browser(url_off, url_len) {
 // Starts OAuth2 PKCE S256 flow + binds 127.0.0.1:0 loopback callback listener (180s timeout).
 // Caller populates MO_LABEL/OA_LABEL_LEN, MO_COLOR/OA_COLOR_LEN, MO_PROXY/OA_PROXY_LEN before calling.
 export func start_oauth(prov, now_ms) {
-  if (prov != 1 && prov != 2) { return -1; }
+  if (prov != 1 && prov != 2) { m_zero(MO_PROXY, 512); st[OA_PROXY_LEN] = 0; return -1; }
   let cfg_rc = load_oauth_cfg(prov);
-  if (cfg_rc < 0) { return cfg_rc; }
+  if (cfg_rc < 0) { m_zero(MO_PROXY, 512); st[OA_PROXY_LEN] = 0; return cfg_rc; }
 
-  // Close any prior active attempt cleanly
-  close_listener_and_clear_attempt();
+  // Close any prior active attempt cleanly (keep new attempt's MO_PROXY just populated by caller)
+  close_listener_and_clear_attempt(0);
 
   // Generate attemptId ("oa-" + 16 hex), state (32 hex), code_verifier (43 Base64URL chars from 32 random bytes)
-  if (fill_rand_aux(AUX_CRYPTO, 64) < 0) { return -2; }
+  if (fill_rand_aux(AUX_CRYPTO, 64) < 0) { close_listener_and_clear_attempt(1); return -2; }
 
   // attemptId: 8 random bytes -> 16 hex
   let p = m_ap_cd(MO_ATTEMPT, P_ATT_PFX.off, P_ATT_PFX.len);
@@ -540,7 +546,7 @@ export func start_oauth(prov, now_ms) {
   while (i < 32) { b64_in[i] = aux[AUX_CRYPTO + 24 + i]; i += 1; }
   aux_zero(AUX_CRYPTO, 64);
   let vlen = b64url_from_b64in(32, MO_VERIFIER);
-  if (vlen < 43) { close_listener_and_clear_attempt(); return -3; }
+  if (vlen < 43) { close_listener_and_clear_attempt(1); return -3; }
   st[OA_VERIFIER_LEN] = vlen;
 
   // code_challenge = BASE64URL(SHA256(code_verifier))
@@ -548,15 +554,15 @@ export func start_oauth(prov, now_ms) {
   while (i < vlen) { sha_msg[i] = mem[MO_VERIFIER + i]; i += 1; }
   let dlen = sha256::digest(0, vlen, 0);
   i = 0; while (i < vlen) { sha_msg[i] = 0; i += 1; }
-  if (dlen != 32) { close_listener_and_clear_attempt(); return -4; }
+  if (dlen != 32) { close_listener_and_clear_attempt(1); return -4; }
   i = 0; while (i < 32) { b64_in[i] = sha_out[i]; sha_out[i] = 0; i += 1; }
   let clen = b64url_from_b64in(32, MO_CHALLENGE);
-  if (clen <= 0) { close_listener_and_clear_attempt(); return -5; }
+  if (clen <= 0) { close_listener_and_clear_attempt(1); return -5; }
   st[OA_CHALLENGE_LEN] = clen;
 
   // Bind 127.0.0.1:0 loopback TCP listener (SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC = 1 | 2048 | 524288 = 526337)
   let lfd = c_socket(2, 526337, 0);
-  if (lfd < 0) { close_listener_and_clear_attempt(); return -6; }
+  if (lfd < 0) { close_listener_and_clear_attempt(1); return -6; }
   m_zero(M_TMP1, 32);
   mem[M_TMP1] = 1;
   c_setsockopt(lfd, 1, 2, @mem(M_TMP1, 4), 4); // SO_REUSEADDR=2
@@ -565,18 +571,18 @@ export func start_oauth(prov, now_ms) {
   mem[M_TMP1 + 16] = 2;
   mem[M_TMP1 + 20] = 127; mem[M_TMP1 + 23] = 1;
   if (c_bind(lfd, @mem(M_TMP1 + 16, 16), 16) != 0) {
-    c_close(lfd); close_listener_and_clear_attempt(); return -7;
+    c_close(lfd); close_listener_and_clear_attempt(1); return -7;
   }
   if (c_listen(lfd, 4) != 0) {
-    c_close(lfd); close_listener_and_clear_attempt(); return -8;
+    c_close(lfd); close_listener_and_clear_attempt(1); return -8;
   }
   aux_zero(AUX_CRYPTO, 32);
   m_st64le(M_TMP1, 16);
   if (c_getsockname(lfd, @aux(AUX_CRYPTO, 16), @mem(M_TMP1, 4)) != 0) {
-    c_close(lfd); close_listener_and_clear_attempt(); return -9;
+    c_close(lfd); close_listener_and_clear_attempt(1); return -9;
   }
   let port = (aux[AUX_CRYPTO + 2] << 8) | aux[AUX_CRYPTO + 3];
-  if (port <= 0) { c_close(lfd); close_listener_and_clear_attempt(); return -10; }
+  if (port <= 0) { c_close(lfd); close_listener_and_clear_attempt(1); return -10; }
 
   st[OA_LISTEN_FD] = lfd;
   st[OA_PORT] = port;
@@ -620,7 +626,7 @@ export func cancel_oauth(att_off, att_len) {
   if (att_len > 0 && !ct_eq_mem(att_off, att_len, MO_ATTEMPT, st[OA_ATTEMPT_LEN])) {
     return 0;
   }
-  close_listener_and_clear_attempt();
+  close_listener_and_clear_attempt(1);
   wipe_all();
   return 1;
 }
@@ -628,7 +634,7 @@ export func cancel_oauth(att_off, att_len) {
 export func check_timeout(now_ms) {
   if (st[OA_ACTIVE] == 0) { return 0; }
   if (now_ms >= st[OA_EXPIRES_MS]) {
-    close_listener_and_clear_attempt();
+    close_listener_and_clear_attempt(1);
     wipe_all();
     return 1;
   }
@@ -1056,7 +1062,7 @@ export func handle_callback() {
     c_close(cfd);
     m_ap_cd(M_ERR, ERR_DENIED.off, ERR_DENIED.len);
     st[ST_ERR_LEN] = ERR_DENIED.len;
-    close_listener_and_clear_attempt();
+    close_listener_and_clear_attempt(1);
     wipe_all();
     return -1;
   }
@@ -1068,7 +1074,7 @@ export func handle_callback() {
     c_close(cfd);
     m_ap_cd(M_ERR, ERR_EXCH.off, ERR_EXCH.len);
     st[ST_ERR_LEN] = ERR_EXCH.len;
-    close_listener_and_clear_attempt();
+    close_listener_and_clear_attempt(1);
     wipe_all();
     return -1;
   }
@@ -1099,7 +1105,7 @@ export func handle_callback() {
     c_close(cfd);
     m_ap_cd(M_ERR, ERR_EXCH.off, ERR_EXCH.len);
     st[ST_ERR_LEN] = ERR_EXCH.len;
-    close_listener_and_clear_attempt();
+    close_listener_and_clear_attempt(1);
     wipe_all();
     return -1;
   }
@@ -1116,14 +1122,15 @@ export func handle_callback() {
       m_ap_cd(M_ERR, ERR_EXCH.off, ERR_EXCH.len);
       st[ST_ERR_LEN] = ERR_EXCH.len;
     }
-    close_listener_and_clear_attempt();
+    close_listener_and_clear_attempt(1);
     wipe_all();
     return -1;
   }
 
   send_http_cd(cfd, H_200_HTML.off, H_200_HTML.len);
   c_close(cfd);
-  close_listener_and_clear_attempt();
+  // Keep MO_PROXY just for immediate upsert_oauth_account() which encrypts & zeroizes it right away!
+  close_listener_and_clear_attempt(0);
   return 1;
 }
 

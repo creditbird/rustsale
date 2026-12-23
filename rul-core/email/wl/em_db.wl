@@ -49,6 +49,7 @@ import sqlitx::column_int64(2) @sql_h;
 import sqlitx::column_type(2) @sql_h;
 import sqlitx::busy_timeout(1) @sql_h;
 import em_vault::store_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
+import em_vault::store_proxy_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::has_secret(1) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::delete_secret(1) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_oauth::peek_expiry(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
@@ -93,7 +94,12 @@ data Q_GET_LEGACY_ID str "SELECT COALESCE(legacy_smtp_server_id, 0) FROM email_a
 data Q_LIST_EMAIL str "SELECT ea.channel_account_id, COALESCE(ea.legacy_smtp_server_id, 0), COALESCE(ca.display_name, ''), COALESCE(ca.label, ''), COALESCE(ca.color_tag, 'slate'), COALESCE(ca.is_default, 0), COALESCE(ca.enabled, 0), COALESCE(ca.paused_at, ''), ea.auth_type, ea.from_email, COALESCE(ea.from_name, ''), ea.smtp_host, ea.smtp_port, ea.smtp_security, COALESCE(ea.smtp_username, ''), ea.imap_enabled, COALESCE(ea.imap_host, ''), COALESCE(ea.imap_port, 993), COALESCE(ea.imap_security, 'TLS'), COALESCE(ea.imap_username, ''), COALESCE(ea.sync_folders_json, '[\"INBOX\"]'), COALESCE(ea.signature_text, ''), COALESCE(ca.connection_status, 'disconnected'), COALESCE(ca.last_error, ''), COALESCE(ea.last_uidvalidity, 0), COALESCE(ea.last_uid, 0), COALESCE(ca.proxy_url, ''), COALESCE(ca.rate_policy_json, '{}'), COALESCE(ca.health_json, '{}') FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE (?1 = 1 OR ca.enabled = 1) ORDER BY ca.is_default DESC, ea.channel_account_id ASC;";
 data Q_GET_ONE_EMAIL str "SELECT ea.channel_account_id, COALESCE(ea.legacy_smtp_server_id, 0), COALESCE(ca.display_name, ''), COALESCE(ca.label, ''), COALESCE(ca.color_tag, 'slate'), COALESCE(ca.is_default, 0), COALESCE(ca.enabled, 0), COALESCE(ca.paused_at, ''), ea.auth_type, ea.from_email, COALESCE(ea.from_name, ''), ea.smtp_host, ea.smtp_port, ea.smtp_security, COALESCE(ea.smtp_username, ''), ea.imap_enabled, COALESCE(ea.imap_host, ''), COALESCE(ea.imap_port, 993), COALESCE(ea.imap_security, 'TLS'), COALESCE(ea.imap_username, ''), COALESCE(ea.sync_folders_json, '[\"INBOX\"]'), COALESCE(ea.signature_text, ''), COALESCE(ca.connection_status, 'disconnected'), COALESCE(ca.last_error, ''), COALESCE(ea.last_uidvalidity, 0), COALESCE(ea.last_uid, 0), COALESCE(ca.proxy_url, ''), COALESCE(ca.rate_policy_json, '{}'), COALESCE(ca.health_json, '{}') FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE ea.channel_account_id = ?1 LIMIT 1;";
 data Q_SET_CA_PROXY str "UPDATE channel_accounts SET proxy_url = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
-data Q_SET_CA_CB str "UPDATE channel_accounts SET health_json = ?2, connection_status = 'error', last_error = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_SET_CA_CB str "UPDATE channel_accounts SET health_json = json_object('circuit_open',json('true'),'circuit_state','open','reason_code',?2,'reason_vi',?3,'reply_code',CASE WHEN ?4 > 0 THEN ?4 ELSE NULL END,'tripped_at',strftime('%Y-%m-%dT%H:%M:%fZ','now'),'cooldown_until',CASE WHEN ?5 > 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || ?5 || ' seconds') ELSE NULL END,'consecutive_failures',COALESCE(CAST(json_extract(COALESCE(NULLIF(health_json,''),'{}'),'$.consecutive_failures') AS INTEGER),0)+1), connection_status = 'error', last_error = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_CLR_CA_CB str "UPDATE channel_accounts SET health_json = '{}', connection_status = 'connected', last_connected_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data Q_NOW_CLOCK str "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%H:%M','now','localtime');";
+data S_OA_EXP_RC str "oauth_expired";
+data S_AUTH_FAIL_RC str "smtp_auth_failed";
+data S_PXY_MASK str "***";
 data Q_RES_ACC_ID str "SELECT channel_account_id FROM email_accounts WHERE channel_account_id = ?1 OR legacy_smtp_server_id = ?1 LIMIT 1;";
 data Q_ADC_GET str "SELECT outbound_count, cold_outbound_count, failed_count FROM account_daily_counters WHERE channel_account_id = ?1 AND day_utc = ?2 LIMIT 1;";
 data Q_ADC_BUMP_OK str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, ?2, 1, ?3, 0, ?4) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET outbound_count = outbound_count + 1, cold_outbound_count = cold_outbound_count + ?3, last_sent_at = ?4;";
@@ -1597,9 +1603,9 @@ export func op_download_attachment_db(att_id) {
 // Upserts channel_accounts + email_accounts (+ smtp_servers) after OAuth2 token exchange.
 // Uses MO_EMAIL, MO_NAME, MO_LABEL, MO_COLOR, MO_PROXY. Returns channel_account_id (>0) or <0.
 export func upsert_oauth_account(prov) {
-  if (db_open() < 0) { return -1; }
+  if (db_open() < 0) { m_zero(MO_PROXY, 512); st[OA_PROXY_LEN] = 0; return -1; }
   let el = st[OA_EMAIL_LEN];
-  if (el <= 0 || el > 320) { return -2; }
+  if (el <= 0 || el > 320) { m_zero(MO_PROXY, 512); st[OA_PROXY_LEN] = 0; return -2; }
   let sp = M_TEST_CFG;
   st[CFG_ID] = 0;
   st[CFG_HAS_PASS_ARG] = 0;
@@ -1637,7 +1643,7 @@ export func upsert_oauth_account(prov) {
   st[CFG_SIG_SP] = 0;
   st[CFG_STR_POS] = sp;
 
-  if (save_account(0) < 0) { return -3; }
+  if (save_account(0) < 0) { m_zero(MO_PROXY, 512); st[OA_PROXY_LEN] = 0; return -3; }
 
   // Find saved channel_account_id
   let i = 0; while (i < el) { mem[M_TMP2 + i] = to_lo(mem[MO_EMAIL + i]); i += 1; }
@@ -1650,38 +1656,126 @@ export func upsert_oauth_account(prov) {
     if (sqlitx::step(2) == SQLITE_ROW) { acc_id = sqlitx::column_int64(2, 0); }
     sqlitx::finalize(2);
   }
-  if (acc_id > 0 && st[OA_PROXY_LEN] > 0) {
-    if (prep_cd(Q_SET_CA_PROXY.off, Q_SET_CA_PROXY.len, 2) == 0) {
-      sqlitx::bind_int64(2, 1, acc_id);
-      bind_mem(2, 2, MO_PROXY, st[OA_PROXY_LEN]);
-      sqlitx::step(2);
-      sqlitx::finalize(2);
+  let pxy_fail = 0;
+  let plen = st[OA_PROXY_LEN];
+  if (acc_id > 0 && plen > 0 && plen <= 500) {
+    // B2 Security: split scheme://[userinfo@]host[:port]; encrypt userinfo into proxy_acc_<id> vault (0600)
+    // and store ONLY masked scheme://***@host:port in DB! Fail-closed on vault error!
+    let s_end = -1;
+    let k = 0;
+    while (k + 2 < plen) {
+      if (mem[MO_PROXY + k] == 58 && mem[MO_PROXY + k + 1] == 47 && mem[MO_PROXY + k + 2] == 47) {
+        s_end = k + 3;
+        break;
+      }
+      k += 1;
+    }
+    if (s_end <= 3) {
+      pxy_fail = 1;
+    } else {
+      let auth_end = plen;
+      k = s_end;
+      while (k < plen) {
+        if (mem[MO_PROXY + k] == 47) { auth_end = k; break; }
+        k += 1;
+      }
+      let at = -1;
+      k = s_end;
+      while (k < auth_end) {
+        if (mem[MO_PROXY + k] == 64) { at = k; }
+        k += 1;
+      }
+      if (at >= 0) {
+        let ulen = at - s_end;
+        if (ulen <= 0 || ulen > 480) {
+          pxy_fail = 1;
+        } else {
+          m_cpy(M_TMP1, MO_PROXY + s_end, ulen);
+          // store_proxy_secret encrypts user:pass under proxy_acc_<id> and wipes M_TMP1!
+          if (em_vault::store_proxy_secret(acc_id, M_TMP1, ulen) < 0) {
+            m_zero(M_TMP1, 512);
+            pxy_fail = 1;
+          } else {
+            // Assemble masked URL: scheme:// + "***" + @host:port...
+            let mp = m_cpy(M_TMP1, MO_PROXY, s_end);
+            mp = m_ap_cd(mp, S_PXY_MASK.off, S_PXY_MASK.len);
+            mp = m_cpy(mp, MO_PROXY + at, plen - at);
+            let mlen = mp - M_TMP1;
+            if (prep_cd(Q_SET_CA_PROXY.off, Q_SET_CA_PROXY.len, 2) == 0) {
+              sqlitx::bind_int64(2, 1, acc_id);
+              bind_mem(2, 2, M_TMP1, mlen);
+              sqlitx::step(2);
+              sqlitx::finalize(2);
+            }
+            m_zero(M_TMP1, 512);
+          }
+        }
+      } else {
+        // No userinfo credentials -> safe to store host-only proxy URL
+        if (prep_cd(Q_SET_CA_PROXY.off, Q_SET_CA_PROXY.len, 2) == 0) {
+          sqlitx::bind_int64(2, 1, acc_id);
+          bind_mem(2, 2, MO_PROXY, plen);
+          sqlitx::step(2);
+          sqlitx::finalize(2);
+        }
+      }
     }
   }
+  // Always zeroize MO_PROXY immediately after handling!
+  m_zero(MO_PROXY, 512);
+  st[OA_PROXY_LEN] = 0;
+  if (pxy_fail != 0) { return -4; }
   st[OA_LAST_ACC_ID] = acc_id;
   return acc_id;
 }
 
-// Opens Circuit Breaker on channel_accounts.health_json + sets connection_status='error' & last_error.
+// Opens Circuit Breaker on channel_accounts.health_json (RFC schema: circuit_state, reason_code,
+// reason_vi, reply_code, tripped_at, cooldown_until, consecutive_failures) + sets connection_status='error'.
 export func open_circuit_breaker(acc_id, rc_sp, rvi_sp, reply_code) {
   if (db_open() < 0 || acc_id <= 0) { return -1; }
-  let p = m_ap_cd(M_TMP1, S_CB_1.off, S_CB_1.len);
-  p = m_ap_jstr(p, sp_off(rc_sp), sp_len(rc_sp));
-  p = m_ap_cd(p, S_CB_2.off, S_CB_2.len);
-  p = m_ap_jstr(p, sp_off(rvi_sp), sp_len(rvi_sp));
-  if (reply_code > 0) {
-    p = m_ap_cd(p, S_CB_3.off, S_CB_3.len);
-    p = m_ap_i(p, reply_code);
+  // Determine cooldown seconds: 0 (NULL, requires re-auth) for oauth_expired, 3600s for 535/auth, 1800s for 421/rate
+  let cd_secs = 1800;
+  if (m_eq_cd(sp_off(rc_sp), sp_len(rc_sp), S_OA_EXP_RC.off, S_OA_EXP_RC.len)) {
+    cd_secs = 0;
+  } else if (reply_code == 535 || m_eq_cd(sp_off(rc_sp), sp_len(rc_sp), S_AUTH_FAIL_RC.off, S_AUTH_FAIL_RC.len)) {
+    cd_secs = 3600;
   }
-  mem[p] = 125; p += 1;
   if (prep_cd(Q_SET_CA_CB.off, Q_SET_CA_CB.len, 2) == 0) {
     sqlitx::bind_int64(2, 1, acc_id);
-    bind_mem(2, 2, M_TMP1, p - M_TMP1);
+    bind_mem(2, 2, sp_off(rc_sp), sp_len(rc_sp));
     bind_mem(2, 3, sp_off(rvi_sp), sp_len(rvi_sp));
+    sqlitx::bind_int64(2, 4, reply_code);
+    sqlitx::bind_int64(2, 5, cd_secs);
     sqlitx::step(2);
     sqlitx::finalize(2);
   }
   return 0;
+}
+
+// Resets health_json to '{}' and connection_status to 'connected' after successful delivery / cooldown recovery.
+export func clear_circuit_breaker(acc_id) {
+  if (db_open() < 0 || acc_id <= 0) { return -1; }
+  if (prep_cd(Q_CLR_CA_CB.off, Q_CLR_CA_CB.len, 2) == 0) {
+    sqlitx::bind_int64(2, 1, acc_id);
+    sqlitx::step(2);
+    sqlitx::finalize(2);
+  }
+  return 0;
+}
+
+// Reads current UTC ISO timestamp into mem[iso_off..] and localtime "HH:MM" into mem[hm_off..].
+// Returns packed sp_mk(iso_len, hm_len).
+export func get_now_clock(iso_off, hm_off) {
+  if (db_open() < 0) { return 0; }
+  let il = 0; let hl = 0;
+  if (prep_cd(Q_NOW_CLOCK.off, Q_NOW_CLOCK.len, 1) == 0) {
+    if (sqlitx::step(1) == SQLITE_ROW) {
+      il = col_to_mem(1, 0, iso_off, 48);
+      hl = col_to_mem(1, 1, hm_off, 16);
+    }
+    sqlitx::finalize(1);
+  }
+  return sp_mk(il, hl);
 }
 
 export func resolve_email_account_id(any_id) {
