@@ -247,7 +247,6 @@ async function makeRig(name: string, opts: { share?: boolean } = {}): Promise<Ri
   const dbq = <T>(f: (db: Database) => T): T => {
     const db = openSqlite(dbPath);
     try {
-      db.exec("PRAGMA busy_timeout = 5000");
       return f(db);
     } finally {
       db.close();
@@ -421,7 +420,6 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       rig.seedChat(K, "direct", "Chi K", "Chi K");
       const prep = openSqlite(rig.dbPath);
       try {
-        prep.exec("PRAGMA busy_timeout = 5000");
         prep.exec(`UPDATE channel_conversations SET status = 'Archived' WHERE external_thread_id = '${H}'`);
         prep.exec(`UPDATE channel_conversations SET status = 'archived' WHERE external_thread_id = '${K}'`);
         prep.exec(`INSERT INTO whatsapp_lid_pn_mappings (lid, phone_e164, created_at, updated_at) VALUES ('7778889990001', '+84966668888', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`);
@@ -507,7 +505,6 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       let gCid = 0;
       let dCid = 0;
       try {
-        prep.exec("PRAGMA busy_timeout = 5000");
         gCid = (prep.query("SELECT id FROM channel_conversations WHERE external_thread_id = ?").get(G) as any).id;
         dCid = (prep.query("SELECT id FROM channel_conversations WHERE external_thread_id = ?").get(D) as any).id;
         const dId = (prep.query("SELECT id FROM channel_identities WHERE external_id = '84944446666'").get() as any).id;
@@ -571,7 +568,6 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       const mig = (sql: string) => {
         const db = openSqlite(rig.dbPath);
         try {
-          db.exec("PRAGMA busy_timeout = 5000");
           db.exec(sql);
         } finally {
           db.close();

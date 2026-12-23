@@ -869,7 +869,7 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
     const db = openSqlite(dbPath, { readonly: true });
     const busyRow = db.query("PRAGMA busy_timeout").get() as Record<string, number> | null;
-    expect(busyRow ? Object.values(busyRow)[0] : 0).toBe(5000);
+    expect(busyRow ? Object.values(busyRow)[0] : 0).toBe(30000);
     const tables = db
       .query("SELECT name FROM sqlite_master WHERE type='table'")
       .all()

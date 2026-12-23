@@ -232,7 +232,6 @@ async function makeRig(name: string): Promise<Rig> {
   const ownKeys = edge.getOrCreatePeerKeys(OWN_JID);
   const ownSess = MockSignalSession.initAlice(ownKeys, noOpkBundle(edge));
   const db = openSqlite(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
   const rig: Rig = {
     dbPath,
     edge,

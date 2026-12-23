@@ -109,7 +109,6 @@ async function makeRig(name: string, env: Record<string, string>) {
   const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv(env));
   const { conn1, accountId } = await pair(worker, edge, `p-${name}`);
   const db = openSqlite(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
   const logFile = path.join(dataDir, "logs", "wa-worker.log");
   return {
     edge,

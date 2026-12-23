@@ -264,7 +264,6 @@ async function makeRig(name: string, opts: { share?: boolean; env?: Record<strin
   const dbq = <T>(f: (db: Database) => T): T => {
     const db = openSqlite(dbPath);
     try {
-      db.exec("PRAGMA busy_timeout = 5000");
       return f(db);
     } finally {
       db.close();

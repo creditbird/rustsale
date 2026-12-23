@@ -224,7 +224,6 @@ async function makeRig(name: string, o: RigOpts = {}) {
   const { conn1, accountId } = await pair(worker, edge, `p-${name}`);
   const ownSess = MockSignalSession.initAlice(edge.getOrCreatePeerKeys(OWN_JID), noOpkBundle(edge));
   const db = openSqlite(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
   let seq = 1;
   return {
     edge,

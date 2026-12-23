@@ -115,7 +115,6 @@ async function makeRig(name: string, mk: (sendText: (c: MockWaEdgeConn, id: stri
   const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv({ RUSTSALE_WA_GROUPS_SYNC: "0" }));
   const { conn1, accountId } = await pair(worker, edge, `p-${name}`);
   const db = openSqlite(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
   return {
     edge,
     worker,

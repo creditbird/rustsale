@@ -331,7 +331,6 @@ async function makeRig(name: string, peerFrom: string = OWN_JID): Promise<Rig> {
   const ownKeys = edge.getOrCreatePeerKeys(peerFrom);
   const ownSess = MockSignalSession.initAlice(ownKeys, noOpkBundle(edge));
   const db = openSqlite(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
   const rig: Rig = {
     dataDir,
     dbPath,
@@ -843,27 +842,33 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
     try {
       // hạ schema: bỏ 'newsletter' khỏi CHECK(kind) của channel_conversations (giống DB trước migration #516)
       const w = openSqlite(rig.dbPath);
-      w.exec("PRAGMA busy_timeout = 5000;");
-      const before = (w.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
-      expect(before.includes("'newsletter'")).toBe(true);
-      // bun:sqlite chạy defensive (cấm sửa sqlite_master): dựng lại bảng với CHECK cũ
-      const aux = w
-        .query("SELECT sql FROM sqlite_master WHERE tbl_name = 'channel_conversations' AND type IN ('index', 'trigger') AND sql IS NOT NULL")
-        .all() as Array<{ sql: string }>;
-      const oldSql = before.replace(", 'newsletter'", "").replace("CREATE TABLE channel_conversations", "CREATE TABLE channel_conversations_old").replace('CREATE TABLE "channel_conversations"', 'CREATE TABLE "channel_conversations_old"');
-      w.exec("PRAGMA foreign_keys = OFF;");
-      w.exec("BEGIN;");
-      w.exec(oldSql);
-      w.exec("INSERT INTO channel_conversations_old SELECT * FROM channel_conversations;");
-      w.exec("DROP TABLE channel_conversations;");
-      w.exec("ALTER TABLE channel_conversations_old RENAME TO channel_conversations;");
-      for (const x of aux) w.exec(x.sql);
-      w.exec("COMMIT;");
-      w.exec("PRAGMA foreign_keys = ON;");
-      w.close();
+      try {
+        const before = (w.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
+        expect(before.includes("'newsletter'")).toBe(true);
+        // bun:sqlite chạy defensive (cấm sửa sqlite_master): dựng lại bảng với CHECK cũ
+        const aux = w
+          .query("SELECT sql FROM sqlite_master WHERE tbl_name = 'channel_conversations' AND type IN ('index', 'trigger') AND sql IS NOT NULL")
+          .all() as Array<{ sql: string }>;
+        const oldSql = before.replace(", 'newsletter'", "").replace("CREATE TABLE channel_conversations", "CREATE TABLE channel_conversations_old").replace('CREATE TABLE "channel_conversations"', 'CREATE TABLE "channel_conversations_old"');
+        w.exec("PRAGMA foreign_keys = OFF;");
+        w.exec("BEGIN;");
+        w.exec(oldSql);
+        w.exec("INSERT INTO channel_conversations_old SELECT * FROM channel_conversations;");
+        w.exec("DROP TABLE channel_conversations;");
+        w.exec("ALTER TABLE channel_conversations_old RENAME TO channel_conversations;");
+        for (const x of aux) w.exec(x.sql);
+        w.exec("COMMIT;");
+        w.exec("PRAGMA foreign_keys = ON;");
+      } finally {
+        w.close();
+      }
       const chk = openSqlite(rig.dbPath);
-      const after = (chk.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
-      chk.close();
+      let after = "";
+      try {
+        after = (chk.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
+      } finally {
+        chk.close();
+      }
       expect(after.includes("'newsletter'")).toBe(false);
 
       // (a) live: tin kênh bị chặn, không crash; tin 1:1 sau đó vẫn vào
