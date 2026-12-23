@@ -372,6 +372,14 @@ const MS_AUTH_SPF_L = 90;
 const MS_AUTH_DKIM_L = 91;
 const MS_AUTH_DMARC_L = 92;
 const MS_SAN_STYLE_CNT = 93;
+const MS_TAG_WASTE = 94;
+// Longer than the longest scheme the URL checks compare against.
+const URL_SCHEME_CHARS = 64;
+// RS #602: bytes find_tag_end may scan past its answer in one pass over a mail before its window shrinks. Real mail
+// wastes none; crafted unbalanced quotes would otherwise rescan 16 KiB for every few bytes.
+const TAG_WASTE_BUDGET = 1048576;
+const TAG_SCAN_MAX = 16384;
+const TAG_SCAN_TIGHT = 512;
 
 export func init() {
   sha256::init();
@@ -1286,7 +1294,7 @@ func decode_entities_inplace(off, len) {
 // States: 0 tag name, 1 before attr name, 2 attr name, 3 before value, 4 unquoted value, 5 after attr name.
 func find_tag_end(src, start_lt, slen) {
   let i = start_lt + 1;
-  let lim = start_lt + 16384;
+  let lim = start_lt + (st[MS_TAG_WASTE] < TAG_WASTE_BUDGET ? TAG_SCAN_MAX : TAG_SCAN_TIGHT);
   if (lim > slen) { lim = slen; }
   let in_q = 0;
   let ts = 0;
@@ -1313,8 +1321,63 @@ func find_tag_end(src, start_lt, slen) {
   // RS #580 R2 (B3): quote still open at EOF -> a browser drops the whole tail, so do the same (never leak the tail
   // of `<meta name='>' http-equiv=... a=">` as text). Only when the 16 KiB cap was hit first keep the lenient fallback.
   if (in_q != 0 && i >= slen) { return slen - 1; }
-  if (first_gt >= 0) { return first_gt; }
+  if (first_gt >= 0) {
+    st[MS_TAG_WASTE] = st[MS_TAG_WASTE] + (i - first_gt);
+    return first_gt;
+  }
   return i < slen ? i : (slen - 1);
+}
+
+// Tag name at src+i, followed by what really ends a name (`</styles` is not `</style`).
+func is_tag_name_at(at, room, name_off, name_len) {
+  if (name_len >= room) { return 0; }
+  if (!m_eq_ci_cd(at, name_len, name_off, name_len)) { return 0; }
+  let nx = mem[at + name_len];
+  return (nx == 9 || nx == 10 || nx == 12 || nx == 13 || nx == 32 || nx == 47 || nx == 62) ? 1 : 0;
+}
+
+// RS #602: <style>/<script> content is raw text, as in a browser: nothing in it is markup except the real end tag.
+// Returns the position of that end tag's `<`, or slen. For <script> a `</script>` inside `<!-- <script> ... -->` does
+// not end the element (HTML5 script data escape states: 0 data, 1 escaped, 2 double escaped). One pass, linear.
+func raw_text_end(src, from, slen, is_script) {
+  let i = from;
+  let esc = 0;
+  while (i < slen) {
+    let c = mem[src + i];
+    if (c == 60 && i + 1 < slen) {
+      if (mem[src + i + 1] == 47) {
+        if (is_script) {
+          if (is_tag_name_at(src + i + 2, slen - i - 2, T_SCRIPT.off, T_SCRIPT.len)) {
+            if (esc != 2) { return i; }
+            esc = 1;
+          }
+        } else if (is_tag_name_at(src + i + 2, slen - i - 2, T_STYLE.off, T_STYLE.len)) {
+          return i;
+        }
+      } else if (is_script) {
+        if (esc == 1 && is_tag_name_at(src + i + 1, slen - i - 1, T_SCRIPT.off, T_SCRIPT.len)) {
+          esc = 2;
+        } else if (esc == 0 && i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
+          esc = 1;
+          i += 2; // the same dashes may close it: `<!-->`
+          continue;
+        }
+      }
+    } else if (c == 45 && esc != 0 && i + 2 < slen && mem[src + i + 1] == 45 && mem[src + i + 2] == 62) {
+      esc = 0;
+      i += 3;
+      continue;
+    }
+    i += 1;
+  }
+  return slen;
+}
+
+// Position just after the end tag that raw_text_end() found.
+func after_end_tag(src, end_lt, slen) {
+  if (end_lt >= slen) { return slen; }
+  let te = find_tag_end(src, end_lt, slen);
+  return te + 1;
 }
 
 func is_void_tag(off, tlen) {
@@ -1466,11 +1529,10 @@ func html_to_clean_text(src, slen, dst, dcap) {
   let op = 0;
   let sk_head = 0;
   let sk_title = 0;
-  let sk_style = 0;
-  let sk_script = 0;
   let sk_xml = 0;
   let sk_noscript = 0;
   let hid_dep = 0;
+  st[MS_TAG_WASTE] = 0;
 
   while (i < slen && op < dcap) {
     let c = mem[src + i];
@@ -1521,19 +1583,19 @@ func html_to_clean_text(src, slen, dst, dcap) {
       } else if (m_eq_ci_cd(src + t_st, tlen, T_TITLE.off, T_TITLE.len)) {
         if (is_close) { if (sk_title > 0) { sk_title -= 1; } }
         else if (!is_sc) { sk_title += 1; }
-      } else if (m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
-        if (is_close) { if (sk_style > 0) { sk_style -= 1; } }
-        else if (!is_sc) { sk_style += 1; }
-      } else if (m_eq_ci_cd(src + t_st, tlen, T_SCRIPT.off, T_SCRIPT.len)) {
-        if (is_close) { if (sk_script > 0) { sk_script -= 1; } }
-        else if (!is_sc) { sk_script += 1; }
+      } else if (m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len) || m_eq_ci_cd(src + t_st, tlen, T_SCRIPT.off, T_SCRIPT.len)) {
+        if (!is_close && !is_sc) {
+          let is_script = m_eq_ci_cd(src + t_st, tlen, T_SCRIPT.off, T_SCRIPT.len);
+          i = after_end_tag(src, raw_text_end(src, te + 1, slen, is_script), slen);
+          continue;
+        }
       } else if (m_eq_ci_cd(src + t_st, tlen, T_XML.off, T_XML.len)) {
         if (is_close) { if (sk_xml > 0) { sk_xml -= 1; } }
         else if (!is_sc) { sk_xml += 1; }
       } else if (m_eq_ci_cd(src + t_st, tlen, T_NOSCRIPT.off, T_NOSCRIPT.len)) {
         if (is_close) { if (sk_noscript > 0) { sk_noscript -= 1; } }
         else if (!is_sc) { sk_noscript += 1; }
-      } else if (sk_head + sk_title + sk_style + sk_script + sk_xml + sk_noscript == 0) {
+      } else if (sk_head + sk_title + sk_xml + sk_noscript == 0) {
         let is_void = (is_sc || is_void_tag(src + t_st, tlen)) ? 1 : 0;
         if (hid_dep > 0) {
           if (is_close) { hid_dep -= 1; }
@@ -1564,7 +1626,7 @@ func html_to_clean_text(src, slen, dst, dcap) {
       continue;
     }
 
-    if (sk_head + sk_title + sk_style + sk_script + sk_xml + sk_noscript > 0 || hid_dep > 0) {
+    if (sk_head + sk_title + sk_xml + sk_noscript > 0 || hid_dep > 0) {
       i += 1;
       continue;
     }
@@ -1619,10 +1681,10 @@ func html_to_clean_text(src, slen, dst, dcap) {
 
 // Decodes HTML entities and strips all whitespace/control chars into MH_URL_NORM (lowercased).
 // Returns normalized length.
-func normalize_url_for_check(off, ulen) {
+func normalize_url_for_check(off, ulen, max_out) {
   let i = 0;
   let op = 0;
-  while (i < ulen && op < 512) {
+  while (i < ulen && op < max_out) {
     let c = mem[off + i];
     if (c == 38) {
       // RS #580 R2 (B4.3): numeric references decode even without the closing ';' (&#106avascript:, &#x6a).
@@ -1667,7 +1729,7 @@ func is_remote_http_norm_url(nlen) {
 }
 
 func is_dangerous_url(off, ulen) {
-  let nl = normalize_url_for_check(off, ulen);
+  let nl = normalize_url_for_check(off, ulen, 512);
   return is_dangerous_norm_url(nl);
 }
 
@@ -1851,31 +1913,30 @@ func sanitize_css_mem(src, slen, dst, dcap) {
       let k = i + 3;
       while (k < slen && mem[src + k] <= 32) { k += 1; }
       if (k < slen && mem[src + k] == 40) {
-        let u_st = k + 1;
-        let q = 0;
-        let u_en = u_st;
-        let u_dep = 0;
-        while (u_en < slen) {
-          let uc = mem[src + u_en];
-          if (q != 0) {
-            if (uc == q) { q = 0; }
-          } else {
-            if (uc == 34 || uc == 39) { q = uc; }
-            else if (uc == 40) { u_dep += 1; }
-            else if (uc == 41) {
-              // RS #580 R2 (B4.2): nested parens inside url(...) (`url(javascript:alert(2))`) must be balanced
-              if (u_dep == 0) { break; }
-              u_dep -= 1;
-            }
-          }
-          u_en += 1;
-        }
-        // Strip outer whitespace & quotes from URL argument
-        let a_st = u_st; let a_en = u_en;
-        while (a_st < a_en && (mem[src + a_st] <= 32 || mem[src + a_st] == 34 || mem[src + a_st] == 39)) { a_st += 1; }
-        while (a_en > a_st && (mem[src + a_en - 1] <= 32 || mem[src + a_en - 1] == 34 || mem[src + a_en - 1] == 39)) { a_en -= 1; }
-        let nl = normalize_url_for_check(src + a_st, a_en - a_st);
+        // RS #602: the scheme is a prefix, so check it first; looking for `)` from every `url(` is quadratic on
+        // unclosed `url(url(url(`. The end is only needed to remove a dangerous URL, and then `i` jumps past it.
+        let a_st = k + 1;
+        while (a_st < slen && (mem[src + a_st] <= 32 || mem[src + a_st] == 34 || mem[src + a_st] == 39)) { a_st += 1; }
+        let nl = normalize_url_for_check(src + a_st, slen - a_st, URL_SCHEME_CHARS);
         if (is_dangerous_norm_url(nl)) {
+          let q = 0;
+          let u_en = k + 1;
+          let u_dep = 0;
+          while (u_en < slen) {
+            let uc = mem[src + u_en];
+            if (q != 0) {
+              if (uc == q) { q = 0; }
+            } else {
+              if (uc == 34 || uc == 39) { q = uc; }
+              else if (uc == 40) { u_dep += 1; }
+              else if (uc == 41) {
+                // RS #580 R2 (B4.2): nested parens inside url(...) (`url(javascript:alert(2))`) must be balanced
+                if (u_dep == 0) { break; }
+                u_dep -= 1;
+              }
+            }
+            u_en += 1;
+          }
           if (op + 4 <= dcap) { op = m_ap_cd(dst + op, C_NONE.off, C_NONE.len) - dst; }
           i = (u_en < slen && mem[src + u_en] == 41) ? (u_en + 1) : u_en;
           continue;
@@ -2009,7 +2070,7 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
           let cu_st = ci;
           while (ci < av_len && mem[av_st + ci] > 32 && mem[av_st + ci] != 44) { ci += 1; }
           if (ci > cu_st) {
-            let nl = normalize_url_for_check(av_st + cu_st, ci - cu_st);
+            let nl = normalize_url_for_check(av_st + cu_st, ci - cu_st, 512);
             if (is_dangerous_norm_url(nl)) { bad_ss = 1; break; }
             if (is_img && is_remote_http_norm_url(nl)) { st[MS_SAN_REMOTE] = 1; }
           }
@@ -2017,7 +2078,7 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
         }
         if (bad_ss) { continue; }
       } else {
-        let nl = normalize_url_for_check(av_st, av_len);
+        let nl = normalize_url_for_check(av_st, av_len, 512);
         if (is_dangerous_norm_url(nl)) { continue; }
         if ((m_eq_ci_cd(an_st, an_len, C_BACKGROUND.off, C_BACKGROUND.len) || (is_img && m_eq_ci_cd(an_st, an_len, C_SRC.off, C_SRC.len))) && is_remote_http_norm_url(nl)) {
           st[MS_SAN_REMOTE] = 1;
@@ -2053,14 +2114,13 @@ func sanitize_html(src, slen, dst, dcap) {
   st[MS_SAN_RICH] = 0;
   st[MS_SAN_REMOTE] = 0;
   st[MS_SAN_STYLE_CNT] = 0;
+  st[MS_TAG_WASTE] = 0;
   let dk_script = 0;
   let dk_iframe = 0;
   let dk_object = 0;
   let dk_applet = 0;
   let dk_form = 0;
   let dk_noscript = 0;
-  let in_style = 0; // 1 = keep sanitized CSS, 2 = drop (style inside <svg>/<math>)
-  let style_st = 0;
   let foreign = 0;
 
   let i = 0;
@@ -2068,14 +2128,14 @@ func sanitize_html(src, slen, dst, dcap) {
   while (i < slen && op < dcap) {
     let c = mem[src + i];
     if (c == 60) {
-      if (!in_style && !lt_opens_markup(src, i, slen)) {
+      if (!lt_opens_markup(src, i, slen)) {
         if (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript == 0) {
           if (op + 4 > dcap) { break; }
           op = m_ap_cd(dst + op, C_LT_ENT.off, C_LT_ENT.len) - dst;
         }
         i += 1; continue;
       }
-      if (!in_style && i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
+      if (i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
         let j = i + 4;
         let found = 0;
         while (j + 2 < slen) {
@@ -2091,13 +2151,25 @@ func sanitize_html(src, slen, dst, dcap) {
         if (!found) { i = slen; }
         continue;
       }
-      if (!in_style && i + 1 < slen && mem[src + i + 1] == 33) {
+      if (i + 1 < slen && mem[src + i + 1] == 33) {
         // RS #580 R2 (B3): `<!...>` (doctype, CDATA, bogus comment) is DROPPED, never passed through. HTML5 ends a bogus
         // comment at the FIRST '>' regardless of quotes (`<!x "> <script>...`), so scan to it without quote tracking.
         let j = i + 2;
         while (j < slen && mem[src + j] != 62) { j += 1; }
         i = j + 1;
         continue;
+      }
+
+      // RS #602: `</`, `<?`, ... with no tag name is text. Decide before find_tag_end: stepping one byte after a
+      // 16 KiB scan is quadratic on `</</</`.
+      if (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript == 0) {
+        let n_st = i + 1;
+        if (n_st < slen && mem[src + n_st] == 47) { n_st += 1; }
+        while (n_st < slen && mem[src + n_st] <= 32) { n_st += 1; }
+        if (n_st >= slen || !(is_ascii_alnum(mem[src + n_st]) || mem[src + n_st] == 58 || mem[src + n_st] == 45)) {
+          if (op + 4 <= dcap) { op = m_ap_cd(dst + op, C_LT_ENT.off, C_LT_ENT.len) - dst; }
+          i += 1; continue;
+        }
       }
 
       let te = find_tag_end(src, i, slen);
@@ -2108,31 +2180,16 @@ func sanitize_html(src, slen, dst, dcap) {
       while (t_en < te && (is_ascii_alnum(mem[src + t_en]) || mem[src + t_en] == 58 || mem[src + t_en] == 45)) { t_en += 1; }
       let tlen = t_en - t_st;
 
-      if (in_style) {
-        if (is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
-          if (in_style == 1 && i > style_st) {
-            let n = sanitize_css_mem(src + style_st, i - style_st, dst + op, dcap - op);
-            neutralize_css_lt(dst + op, n);
-            op += n;
-          }
-          if (in_style == 1 && op + 8 <= dcap) {
-            mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
-            op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
-            mem[dst + op] = 62; op += 1;
-          }
-          in_style = 0;
-          i = te + 1;
-          continue;
-        }
-        i += 1;
-        continue;
-      }
-
       let sc_p = te - 1;
       while (sc_p > t_en && mem[src + sc_p] <= 32) { sc_p -= 1; }
       let is_sc = (!is_close && sc_p >= t_en && mem[src + sc_p] == 47) ? 1 : 0;
 
       if (m_eq_ci_cd(src + t_st, tlen, T_SCRIPT.off, T_SCRIPT.len)) {
+        // In HTML the content is raw text; inside <svg>/<math> it is markup, so only the depth is tracked there.
+        if (!is_close && !is_sc && foreign == 0) {
+          i = after_end_tag(src, raw_text_end(src, te + 1, slen, 1), slen);
+          continue;
+        }
         if (is_close) { if (dk_script > 0) { dk_script -= 1; } } else if (!is_sc) { dk_script += 1; }
         i = te + 1; continue;
       }
@@ -2177,27 +2234,32 @@ func sanitize_html(src, slen, dst, dcap) {
       }
       if (!is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
         if (foreign > 0) {
-          if (!is_sc) { in_style = 2; style_st = te + 1; }
-          i = te + 1; continue;
+          i = is_sc ? (te + 1) : after_end_tag(src, raw_text_end(src, te + 1, slen, 0), slen);
+          continue;
         }
         st[MS_SAN_RICH] = 1;
-        if (!is_sc) {
-          if (op + 7 <= dcap) {
-            mem[dst + op] = 60; op += 1;
-            op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
-            mem[dst + op] = 62; op += 1;
-          }
-          in_style = 1;
-          style_st = te + 1;
+        if (is_sc) { i = te + 1; continue; }
+        if (op + 7 <= dcap) {
+          mem[dst + op] = 60; op += 1;
+          op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
+          mem[dst + op] = 62; op += 1;
         }
-        i = te + 1; continue;
-      }
-      if (tlen == 0) {
-        if (op + 4 <= dcap) {
-          mem[dst + op] = 38; mem[dst + op + 1] = 108; mem[dst + op + 2] = 116; mem[dst + op + 3] = 59;
-          op += 4;
+        let style_st = te + 1;
+        let style_en = raw_text_end(src, style_st, slen, 0);
+        // An unclosed <style> keeps its CSS and gets an end tag; reserve room for that tag.
+        let open_end = style_en >= slen ? 1 : 0;
+        if (style_en > style_st && (!open_end || op + 16 < dcap)) {
+          let n = sanitize_css_mem(src + style_st, style_en - style_st, dst + op, dcap - op - (open_end ? 10 : 0));
+          neutralize_css_lt(dst + op, n);
+          op += n;
         }
-        i += 1; continue;
+        if (op + 8 <= dcap && (!open_end || style_en > style_st)) {
+          mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
+          op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
+          mem[dst + op] = 62; op += 1;
+        }
+        i = after_end_tag(src, style_en, slen);
+        continue;
       }
       if (is_close) {
         if (op + tlen + 3 <= dcap) {
@@ -2226,7 +2288,7 @@ func sanitize_html(src, slen, dst, dcap) {
       continue;
     }
 
-    if (in_style || (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript > 0)) {
+    if (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript > 0) {
       i += 1; continue;
     }
     // RS #580 R2 (N3): drop control characters (raw, UTF-8 C1 and numeric references like &#x8;) so the spool never
@@ -2243,15 +2305,6 @@ func sanitize_html(src, slen, dst, dcap) {
     mem[dst + op] = c;
     op += 1;
     i += 1;
-  }
-
-  if (in_style == 1 && style_st < slen && op + 16 < dcap) {
-    let n = sanitize_css_mem(src + style_st, slen - style_st, dst + op, dcap - op - 10);
-    neutralize_css_lt(dst + op, n);
-    op += n;
-    mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
-    op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
-    mem[dst + op] = 62; op += 1;
   }
 
   if (st[MS_SAN_STYLE_CNT] >= 3 && slen > 1500) {
