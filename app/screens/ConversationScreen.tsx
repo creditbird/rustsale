@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type InputRef, type ListRef, type PasteEvent } from "nsh";
+import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, WebView, type InputRef, type ListRef, type PasteEvent } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Facebook, Templates, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { CoreError } from "../stores/coreError";
@@ -117,10 +117,26 @@ import {
   QuickTemplatesPicker,
 } from "../components/conversation/QuickTemplatesPanel";
 import { ChannelBadgeRow, ChannelViewFilter } from "../components/conversation/ChannelBadge";
+import { EmailMessageCard } from "../components/conversation/EmailMessageCard";
+import { EmailReaderModal } from "../components/conversation/EmailReaderModal";
 import { MessageBubble } from "../components/conversation/MessageBubble";
 import { ConversationAvatar } from "../components/conversation/ConversationAvatar";
 import { ConversationInfoDrawer } from "../components/conversation/ConversationInfoDrawer";
-import { validateCcList } from "../stores/emailAccounts";
+import { parseEmailMessageMeta, validateCcList } from "../stores/emailAccounts";
+import {
+  allowImageSender,
+  buildForwardDraftText,
+  buildReplyAllCc,
+  cleanLegacyEmailSnippet,
+  extractWebViewDeniedUrl,
+  formatForwardSubject,
+  loadAllowedImageSenders,
+  loadEmailHtmlSpool,
+  openEmailExternalUrl,
+  type EmailLoadedHtml,
+  type EmailPaperMode,
+  type WebViewErrorLike,
+} from "../stores/emailReader";
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
@@ -256,6 +272,39 @@ export function ConversationScreen() {
   const emojiPickerOpen = signal(false);
   // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
   const activeReactionMessageId = signal<number | null>(null);
+
+  // RS #580: Enterprise Email Reader state — ALL owned outside `<List>` (0 per-row signals, max 1 `<WebView>` mounted).
+  const webViewAvailable = signal(false);
+  const emailExpandedMap = signal<Record<number, boolean>>({});
+  const emailQuoteExpandedIds = signal<ReadonlySet<number>>(new Set());
+  const emailDetailsPopoverId = signal<number | null>(null);
+  const emailMoreMenuId = signal<number | null>(null);
+  const emailCompactModeIds = signal<ReadonlySet<number>>(new Set());
+  const emailPaperModeMap = signal<Record<number, EmailPaperMode>>({});
+  const emailAllowImagesMsgIds = signal<ReadonlySet<number>>(new Set());
+  const activeEmailWebViewId = signal<number | null>(null);
+  const emailReaderModalMsgId = signal<number | null>(null);
+  const emailHtmlCache = signal<Record<number, EmailLoadedHtml>>({});
+  const loadingEmailSpoolIds = new Set<number>();
+
+  void WebView.available()
+    .then((ok) => webViewAvailable.set(Boolean(ok)))
+    .catch(() => webViewAvailable.set(false));
+  void loadAllowedImageSenders();
+
+  const resetEmailReaderState = () => {
+    emailExpandedMap.set({});
+    emailQuoteExpandedIds.set(new Set());
+    emailDetailsPopoverId.set(null);
+    emailMoreMenuId.set(null);
+    emailCompactModeIds.set(new Set());
+    emailPaperModeMap.set({});
+    emailAllowImagesMsgIds.set(new Set());
+    activeEmailWebViewId.set(null);
+    emailReaderModalMsgId.set(null);
+    emailHtmlCache.set({});
+    loadingEmailSpoolIds.clear();
+  };
 
   const galleryMediaErrors = signal<Record<number, string>>({});
   const setGalleryMediaError = (attId: number, message: string) => {
@@ -468,6 +517,8 @@ export function ConversationScreen() {
   const closeAllPopovers = () => {
     activeReactionMessageId.set(null);
     activeReactionActorsKey.set(null);
+    emailDetailsPopoverId.set(null);
+    emailMoreMenuId.set(null);
     emojiPickerOpen.set(false);
     closeQuickPicker();
     tabMoreOpen.set(false);
@@ -680,6 +731,161 @@ export function ConversationScreen() {
   const threadEmailSubject = computed(() =>
     isEmailThread() ? extractThreadEmailSubject(messages(), current()?.title) : "",
   );
+  const isEmailRowMessage = (m: TimelineMessage): boolean => {
+    if (isRecalledMessage(m)) return false;
+    const ch = m.channel || activeTarget()?.channel || current()?.channels?.[0]?.channel || "";
+    return normalizeChannelKey(ch) === "email";
+  };
+  const emailMessages = computed(() => messages().filter((m) => isEmailRowMessage(m)));
+  const isMultiEmailThread = computed(() => emailMessages().length >= 2);
+  const latestEmailMsgId = computed(() => {
+    const list = emailMessages();
+    return list.length > 0 ? list[list.length - 1]!.id : null;
+  });
+  const isEmailExpanded = (msgId: number): boolean => {
+    const override = emailExpandedMap()[msgId];
+    if (override !== undefined) return override;
+    return !isMultiEmailThread() || msgId === latestEmailMsgId();
+  };
+  const toggleEmailExpand = (msgId: number) => {
+    closeAllPopovers();
+    const nextExpanded = !isEmailExpanded(msgId);
+    emailExpandedMap.set({ ...emailExpandedMap(), [msgId]: nextExpanded });
+    if (nextExpanded && emailReaderModalMsgId() === null) {
+      const msg = messages().find((m) => m.id === msgId);
+      const meta = msg ? parseEmailMessageMeta(msg) : null;
+      if (meta?.hasHtml && meta?.isRichHtml && !emailCompactModeIds().has(msgId)) {
+        activeEmailWebViewId.set(msgId);
+      }
+    } else if (!nextExpanded && activeEmailWebViewId() === msgId) {
+      activeEmailWebViewId.set(null);
+    }
+  };
+  const toggleEmailQuote = (msgId: number) => {
+    const next = new Set(emailQuoteExpandedIds());
+    if (next.has(msgId)) next.delete(msgId);
+    else next.add(msgId);
+    emailQuoteExpandedIds.set(next);
+  };
+  const toggleEmailCompactMode = (msgId: number) => {
+    const next = new Set(emailCompactModeIds());
+    const willBeCompact = !next.has(msgId);
+    if (willBeCompact) {
+      next.add(msgId);
+      if (activeEmailWebViewId() === msgId) activeEmailWebViewId.set(null);
+    } else {
+      next.delete(msgId);
+      if (emailReaderModalMsgId() === null) activeEmailWebViewId.set(msgId);
+    }
+    emailCompactModeIds.set(next);
+  };
+  const toggleEmailPaperMode = (msgId: number) => {
+    const curMode = emailPaperModeMap()[msgId] ?? "light";
+    emailPaperModeMap.set({ ...emailPaperModeMap(), [msgId]: curMode === "dark" ? "light" : "dark" });
+  };
+  const allowEmailImagesOnce = (msgId: number) => {
+    const next = new Set(emailAllowImagesMsgIds());
+    next.add(msgId);
+    emailAllowImagesMsgIds.set(next);
+  };
+  const alwaysAllowEmailSenderImages = (senderEmail: string) => {
+    void allowImageSender(senderEmail).then((saved) => {
+      if (saved) notify(`Đã luôn cho phép tải ảnh từ ${senderEmail}.`, "success");
+    });
+  };
+  const handleEmailWebViewError = (e: WebViewErrorLike) => {
+    const url = extractWebViewDeniedUrl(e);
+    if (url !== null) {
+      void openEmailExternalUrl(url);
+    }
+  };
+  const emailReaderModalMessage = computed<TimelineMessage | null>(() => {
+    const id = emailReaderModalMsgId();
+    if (id === null) return null;
+    return messages().find((m) => m.id === id) ?? null;
+  });
+  const myEmailAddresses = computed<string[]>(() =>
+    managedAccounts()
+      .filter((a) => normalizeChannelKey(a.channel) === "email")
+      .flatMap((a) => [a.displayName ?? "", a.providerAccountKey.replace(/^email:/iu, "")])
+      .filter((s) => s.includes("@")),
+  );
+  const handleReplyEmailAction = (m: TimelineMessage, mode: "reply" | "reply_all" | "forward") => {
+    closeAllPopovers();
+    emailReaderModalMsgId.set(null);
+    const meta = parseEmailMessageMeta(m);
+    if (typeof m.conversationId === "number" && m.conversationId > 0) {
+      selectedTargetId.set(m.conversationId);
+    }
+    const baseSubj = meta?.subject ?? threadEmailSubject();
+    emailSubjectDirty.set(true);
+    if (mode === "forward") {
+      emailSubject.set(formatForwardSubject(baseSubj));
+      emailCc.set("");
+      draft.set(buildForwardDraftText(m, meta));
+    } else if (mode === "reply_all") {
+      emailSubject.set(formatReplySubject(baseSubj));
+      emailCc.set(buildReplyAllCc(meta, myEmailAddresses()));
+    } else {
+      emailSubject.set(formatReplySubject(baseSubj));
+      emailCc.set("");
+    }
+    focusComposer();
+  };
+
+  // Load HTML spool files on demand for expanded email messages & open reader modal (epoch-fenced, outside <List>)
+  effect(() => {
+    const list = emailMessages();
+    const expanded = emailExpandedMap();
+    const modalId = emailReaderModalMsgId();
+    const cache = emailHtmlCache();
+    const latestId = latestEmailMsgId();
+    const multi = list.length >= 2;
+    const epoch = opened;
+
+    for (const m of list) {
+      const isExp =
+        m.id === modalId ||
+        (expanded[m.id] !== undefined ? expanded[m.id] === true : !multi || m.id === latestId);
+      if (!isExp) continue;
+      const meta = parseEmailMessageMeta(m);
+      if (!meta?.hasHtml || !meta.htmlSpoolPath) continue;
+      if (cache[m.id] !== undefined) {
+        if (
+          meta.isRichHtml &&
+          activeEmailWebViewId() === null &&
+          modalId === null &&
+          !emailCompactModeIds().has(m.id)
+        ) {
+          activeEmailWebViewId.set(m.id);
+        }
+        continue;
+      }
+      if (loadingEmailSpoolIds.has(m.id)) continue;
+      loadingEmailSpoolIds.add(m.id);
+      const spoolPath = meta.htmlSpoolPath;
+      const cidMap = meta.cidMap;
+      const isRich = Boolean(meta.isRichHtml);
+      void coreDataDir()
+        .then((dir) => loadEmailHtmlSpool(spoolPath, cidMap, dir))
+        .then((loaded) => {
+          loadingEmailSpoolIds.delete(m.id);
+          if (epoch !== opened || !loaded) return;
+          emailHtmlCache.set({ ...emailHtmlCache(), [m.id]: loaded });
+          if (
+            isRich &&
+            activeEmailWebViewId() === null &&
+            emailReaderModalMsgId() === null &&
+            !emailCompactModeIds().has(m.id)
+          ) {
+            activeEmailWebViewId.set(m.id);
+          }
+        })
+        .catch(() => {
+          loadingEmailSpoolIds.delete(m.id);
+        });
+    }
+  });
   const syncEmailSubjectFromThread = (c: InboxItem, msgs: readonly TimelineMessage[]) => {
     if (emailSubjectDirty()) return;
     if (!isEmailThreadConversation(c, msgs)) return;
@@ -1145,6 +1351,7 @@ export function ConversationScreen() {
       emailSubject.set("");
       emailCc.set("");
       emailSubjectDirty.set(false);
+      resetEmailReaderState();
       const initialTarget = resolveComposerTargetForActiveKeys(c.replyTargets, null, nextChannels);
       selectedTargetId.set(initialTarget?.conversationId ?? null);
       // The members and the picked @mentions belong to the group that was open, never to this one.
@@ -2713,11 +2920,26 @@ export function ConversationScreen() {
         const opts = targetOptionsOf(c);
         const hasConvKeys = opts.some((o) => (o.key ?? o.normalized).startsWith("conv:"));
         if (hasConvKeys) {
-          const convKey = `conv:${delta.conversationId ?? convId}`;
+          const targetCid = delta.conversationId ?? convId;
           const deltaChannel = resolveMessageChannel(delta, c, convId);
-          const allowed =
-            isFilterKeyEnabled(convKey, activeChannels()) ||
-            (deltaChannel !== null && isFilterKeyEnabled(deltaChannel, activeChannels()));
+          const allowed = opts.some((o) => {
+            const k = o.key ?? o.normalized;
+            if (!isFilterKeyEnabled(k, activeChannels())) return false;
+            if (k.startsWith("conv:")) {
+              if (o.conversationId === targetCid) return true;
+              if (o.conversationIds?.includes(targetCid)) return true;
+              if (
+                deltaChannel !== null &&
+                typeof delta.channelAccountId === "number" &&
+                o.normalized === deltaChannel &&
+                o.channelAccountId === delta.channelAccountId
+              ) {
+                return true;
+              }
+              return false;
+            }
+            return deltaChannel !== null && o.normalized === deltaChannel;
+          });
           if (!allowed) return;
         } else {
           const deltaChannel = resolveMessageChannel(delta, c, convId);
@@ -2757,6 +2979,7 @@ export function ConversationScreen() {
     if (highlightTimer !== null) clearTimeout(highlightTimer);
     if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
     closeAllPopovers();
+    resetEmailReaderState();
     clearMediaCache();
     clearStagedAttachments();
   });
@@ -2808,7 +3031,15 @@ export function ConversationScreen() {
             </View>
             {/* Line 2: one-line preview, optional Progressive-Disclosure account pill (>= 2 accounts on platform), state icons & unread badge. */}
             <View class="flex-row items-center gap-1.5">
-              <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="min-w-0 flex-1 truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt, c().title))}</Text>
+              <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="min-w-0 flex-1 truncate text-xs text-ink-secondary">
+                {formatEmoticons(
+                  inboxPreviewText(
+                    isEmailThreadConversation(c()) ? cleanLegacyEmailSnippet(c().lastMessagePreview) : c().lastMessagePreview,
+                    c().lastMessageAt,
+                    c().title,
+                  ),
+                )}
+              </Text>
               <If when={resolveInboxRowAccountPill(c(), accountMetaMap(), accountCountsByChannel()) !== null}>
                 <View
                   testID={`inbox-account-pill-${zone === "pinned" ? "pinned-" : ""}${c().key}`}
@@ -3220,7 +3451,89 @@ export function ConversationScreen() {
                             </View>
                           </View>
                         </If>
-                        <If when={displayRow().kind === "message"}>
+                        <If when={displayRow().kind === "message" && isEmailRowMessage(displayRow().message)}>
+                        <EmailMessageCard
+                          row={() => displayRow().message}
+                          isPinned={() => displayRow().messages.some((m) => pinnedIdSet().has(m.id))}
+                          isHighlighted={() =>
+                            displayRow().messages.some(
+                              (m) => highlightedMessageId() === m.id || activeMatchId() === m.id,
+                            )
+                          }
+                          showChannelChip={mergedChannels}
+                          isMultiEmailThread={isMultiEmailThread}
+                          expanded={() => isEmailExpanded(displayRow().message.id)}
+                          onToggleExpand={toggleEmailExpand}
+                          isLastEmail={() => displayRow().message.id === latestEmailMsgId()}
+                          quoteExpanded={() => emailQuoteExpandedIds().has(displayRow().message.id)}
+                          onToggleQuote={toggleEmailQuote}
+                          detailsOpen={() => emailDetailsPopoverId() === displayRow().message.id}
+                          onDetailsOpenChange={(msgId, open) => {
+                            if (open) {
+                              emailMoreMenuId.set(null);
+                              emailDetailsPopoverId.set(msgId);
+                            } else if (emailDetailsPopoverId() === msgId) {
+                              emailDetailsPopoverId.set(null);
+                            }
+                          }}
+                          moreMenuOpen={() => emailMoreMenuId() === displayRow().message.id}
+                          onMoreMenuOpenChange={(msgId, open) => {
+                            if (open) {
+                              emailDetailsPopoverId.set(null);
+                              emailMoreMenuId.set(msgId);
+                            } else if (emailMoreMenuId() === msgId) {
+                              emailMoreMenuId.set(null);
+                            }
+                          }}
+                          loadedHtml={() => emailHtmlCache()[displayRow().message.id] ?? null}
+                          webViewAvailable={webViewAvailable}
+                          isActiveWebView={() =>
+                            emailReaderModalMsgId() === null && activeEmailWebViewId() === displayRow().message.id
+                          }
+                          onActivateWebView={(msgId) => {
+                            if (emailReaderModalMsgId() === null) activeEmailWebViewId.set(msgId);
+                          }}
+                          compactMode={() => emailCompactModeIds().has(displayRow().message.id)}
+                          onToggleCompactMode={toggleEmailCompactMode}
+                          paperMode={() => emailPaperModeMap()[displayRow().message.id] ?? "light"}
+                          onTogglePaperMode={toggleEmailPaperMode}
+                          imagesAllowedOnce={() => emailAllowImagesMsgIds().has(displayRow().message.id)}
+                          onAllowImagesOnce={allowEmailImagesOnce}
+                          onAlwaysAllowSenderImages={alwaysAllowEmailSenderImages}
+                          onWebViewError={handleEmailWebViewError}
+                          onOpenFullscreen={(msgId) => {
+                            closeAllPopovers();
+                            emailReaderModalMsgId.set(msgId);
+                          }}
+                          onReplyEmail={handleReplyEmailAction}
+                          onCopy={(m) => {
+                            closeAllPopovers();
+                            void copyMessage(m);
+                          }}
+                          onTogglePin={(m) => {
+                            closeAllPopovers();
+                            void togglePin(m);
+                          }}
+                          onRetryMessage={(m) => { void retryFailedMessage(m); }}
+                          accounts={accountMetaMap}
+                          resolvedMedia={resolvedMedia}
+                          resolvedThumbs={resolvedThumbs}
+                          onOpenGallery={openGallery}
+                          onOpenAttachmentFile={(att) => {
+                            closeAllPopovers();
+                            void openAttachmentFileById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
+                          }}
+                          onSaveAttachment={(att) => {
+                            closeAllPopovers();
+                            void saveAttachmentById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
+                          }}
+                          onOpenAttachmentFolder={(att) => {
+                            closeAllPopovers();
+                            void openAttachmentFolderById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
+                          }}
+                        />
+                        </If>
+                        <If when={displayRow().kind === "message" && !isEmailRowMessage(displayRow().message)}>
                         <MessageBubble
                           isClusterContinuation={() => displayRow().isClusterContinuation}
                           isClusterEnd={() => displayRow().isClusterEnd}
@@ -3526,6 +3839,41 @@ export function ConversationScreen() {
       </If>
 
       {/* Modals */}
+      <EmailReaderModal
+        open={() => emailReaderModalMsgId() !== null}
+        message={emailReaderModalMessage}
+        loadedHtml={() => {
+          const id = emailReaderModalMsgId();
+          return id !== null ? (emailHtmlCache()[id] ?? null) : null;
+        }}
+        webViewAvailable={webViewAvailable}
+        compactMode={() => {
+          const id = emailReaderModalMsgId();
+          return id !== null && emailCompactModeIds().has(id);
+        }}
+        onToggleCompactMode={toggleEmailCompactMode}
+        paperMode={() => {
+          const id = emailReaderModalMsgId();
+          return id !== null ? (emailPaperModeMap()[id] ?? "light") : "light";
+        }}
+        onTogglePaperMode={toggleEmailPaperMode}
+        imagesAllowedOnce={() => {
+          const id = emailReaderModalMsgId();
+          return id !== null && emailAllowImagesMsgIds().has(id);
+        }}
+        onAllowImagesOnce={allowEmailImagesOnce}
+        onAlwaysAllowSenderImages={alwaysAllowEmailSenderImages}
+        onWebViewError={handleEmailWebViewError}
+        onReplyEmail={handleReplyEmailAction}
+        onCopy={(m) => { void copyMessage(m); }}
+        onOpenAttachmentFile={(att) => {
+          void openAttachmentFileById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
+        }}
+        onSaveAttachment={(att) => {
+          void saveAttachmentById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
+        }}
+        onClose={() => emailReaderModalMsgId.set(null)}
+      />
       <NewChatDialog open={newChat()} onClose={() => newChat.set(false)} onStarted={(id) => { void openStarted(id); }} />
       <QuickTemplateManagerModal
         open={quickManagerOpen}

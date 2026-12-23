@@ -148,10 +148,14 @@
     "notifications": true,
     "audio": true,
     "application": true,
+    "webview": {
+      "hosts": []
+    },
     "fs": {
       "read": [
         "${dataDir}/attachment-spool",
         "${dataDir}/attachments-spool",
+        "${dataDir}/email-html-spool",
         "${dataDir}/exports",
         "${dataDir}/import-spool",
         "${dataDir}/open-cache",
