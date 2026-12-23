@@ -24,6 +24,7 @@ import {
   pbU,
   resolveWaWorkerBin,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
@@ -142,7 +143,7 @@ async function makeRig(name: string): Promise<Rig> {
       if (!f) return [];
       let sdb: Database | null = null;
       try {
-        sdb = new Database(path.join(dir, f), { readonly: true });
+        sdb = openSqlite(path.join(dir, f), { readonly: true });
         return (sdb.query("SELECT hex(key_id) id, hex(key_data) data FROM wa_app_state_keys ORDER BY key_id").all() as any[]).map((r) => ({ id: String(r.id).toLowerCase(), data: String(r.data).toLowerCase() }));
       } catch (err: any) {
         // N4 (PR #524): readonly open while the worker recovers WAL throws SQLITE_BUSY_RECOVERY; return [] so pollUntil retries
@@ -273,7 +274,7 @@ describe("RS #479 app-state key share E2E (wa-worker thật + mock edge)", () =>
     if (skip()) return;
     const rig = await makeRig("nodb");
     try {
-      const db = new Database(rig.dbPath, { readonly: true });
+      const db = openSqlite(rig.dbPath, { readonly: true });
       const count = () => ["channel_conversations", "messages", "channel_identities", "conversation_participants"].map((t) => (db.query(`SELECT COUNT(*) c FROM ${t}`).get() as { c: number }).c);
       const before = count();
       rig.fromPhone(keyShareMsg(syncKey(rnd(6), rnd(32))));
