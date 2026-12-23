@@ -971,7 +971,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     }
   });
 
-  test("POST /mcp serves MCP 2025-06-18 (Origin 403 guard, initialize, 10 tools, read_attachment image block, ai_proposals scope split)", async () => {
+  test("POST /mcp serves MCP 2025-06-18 (Origin 403 guard, initialize, 16 tools, read_attachment image block, ai_proposals scope split)", async () => {
     // Evil Origin -> 403
     const evil = await postMcp(
       daemon!.baseUrl,
@@ -998,7 +998,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     });
     expect(notif.status).toBe(202);
 
-    // tools/list -> exact 10 tools
+    // tools/list -> exact 16 tools
     const tl = await postMcp(daemon!.baseUrl, TOK_FULL, {
       jsonrpc: "2.0",
       id: 2,
@@ -1018,6 +1018,12 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
       "lead_upsert",
       "deal_upsert",
       "ai_proposals",
+      "accounts_list",
+      "inbox_list",
+      "chat_start",
+      "templates_list",
+      "campaigns_list",
+      "dashboard_summary",
     ]);
 
     // read_attachment via MCP -> standard image block!

@@ -38,6 +38,12 @@ const EXPECTED_TOOLS = [
   "lead_upsert",
   "deal_upsert",
   "ai_proposals",
+  "accounts_list",
+  "inbox_list",
+  "chat_start",
+  "templates_list",
+  "campaigns_list",
+  "dashboard_summary",
 ];
 
 // ---- Real rsale-rul-worker NDJSON client ----
@@ -474,7 +480,7 @@ async function postMcp(
 }
 
 describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
-  test("handshake, version negotiation, notifications, ping, tools/list (exact 10 tools), and JSON-RPC errors", async () => {
+  test("handshake, version negotiation, notifications, ping, tools/list (exact 16 tools), and JSON-RPC errors", async () => {
     const client = new McpStdioClient(mcpBin, ["--stdio", "--api-url", daemonUrl, "--token-file", tokenFileFull]);
     try {
       // initialize default / 2025-06-18
@@ -512,13 +518,13 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       expect(ping.id).toBe(4);
       expect(ping.result).toEqual({});
 
-      // tools/list exact 10 tools
+      // tools/list exact 16 tools
       const list = await client.request({ jsonrpc: "2.0", id: 5, method: "tools/list" });
       const names = list.result.tools.map((t: any) => t.name);
       expect(names).toEqual(EXPECTED_TOOLS);
-      expect(list.result.tools.length).toBe(10);
+      expect(list.result.tools.length).toBe(16);
       // RS #457 + #570: thin MCP — the whole tool catalogue must stay <= ~1,100 tokens (~4 chars/token)
-      expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(4400);
+      expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(8000); // RS #599: 16 tools, budget 2200 tokens
       const inboxTool = list.result.tools.find((t: any) => t.name === "inbox_unread");
       expect(inboxTool.inputSchema.properties.limit).toEqual({ type: "integer", minimum: 1, maximum: 200 });
       expect(inboxTool.inputSchema.properties.account_id).toEqual({ type: "integer", minimum: 1 });
@@ -564,7 +570,7 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
     }
   });
 
-  test("all 10/10 tools over stdio (real rsale-rul-worker SQLite + MCP image block + >512KiB streaming + chunked)", async () => {
+  test("all 10 original tools over stdio (real rsale-rul-worker SQLite + MCP image block + >512KiB streaming + chunked)", async () => {
     const client = new McpStdioClient(mcpBin, ["--api-url", daemonUrl], {
       RUSTSALE_TOKEN_FILE: tokenFileFull,
     });
@@ -961,7 +967,7 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(badCall.status).toBe(401);
   });
 
-  test("handshake, 202 notification, tools/list, and all 10/10 tools over HTTP POST /mcp", async () => {
+  test("handshake, 202 notification, tools/list, and all 10 original tools over HTTP POST /mcp", async () => {
     const init = await postMcp({
       jsonrpc: "2.0",
       id: 1,

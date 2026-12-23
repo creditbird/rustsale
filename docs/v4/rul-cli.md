@@ -1,13 +1,13 @@
 # `rsale-cli` — CLI-First Pure-Rul Tool (`RS #457` / `RS #570` Wave 2 / `RS #571` Wave 3 / `RS #572` Wave 4)
 
-`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `35/64` regions). It covers all **24 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
+`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `37/64` regions). It covers all **25 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
 
 - **Binary & aliases:**
   - Canonical binary: `/opt/rsale/rsale-cli` -> `/usr/bin/rsale-cli`
   - **Headless container & build dir:** `/usr/bin/rsale` links directly to `rsale-cli`
   - **Desktop Linux packages:** `/usr/bin/rsale` launches the **GUI** (`/usr/bin/rustsale-v4`), so desktop users invoke `rsale-cli` for the CLI
   - **Legacy compat symlinks:** `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rsale/rustsale-cli` all resolve to `rsale-cli`
-- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md). Top-level `rsale-cli --help` is `1,304 B` (`25` lines, `<= 26` lines / `2,200 B`).
+- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md). Top-level `rsale-cli --help` is `1,367 B` (`26` lines, `<= 26` lines / `2,200 B`).
 
 ---
 
@@ -26,7 +26,7 @@ bun test rul-core/cli
 
 - Output inside the repository is refused (exit 2).
 - Every module in `rul-core/cli/*.rul` is hand-maintained **Compact `.rul`** (`0` `.rls`, `0` codegen) checked with `rul check --module` before linking.
-- **Link order (`scripts/v4/build-rul-cli.sh`):** `stdlib/sqlite_stmt.rul`, `rul-core/util/backup_restore.rul`, `cli_http.rul`, `sha256_hex.rul`, `qr_ascii.rul`, `cli_token.rul`, `cli_backup.rul`, `cli_filter.rul`, `cli_leads.rul`, `cli_commands.rul`, `cli_help.rul`, `cli_main.rul`.
+- **Link order (`scripts/v4/build-rul-cli.sh`):** `stdlib/sqlite_stmt.rul`, `rul-core/util/backup_restore.rul`, `cli_http.rul`, `sha256_hex.rul`, `qr_ascii.rul`, `cli_token.rul`, `cli_backup.rul`, `cli_filter.rul`, `cli_leads.rul`, `cli_commands.rul`, `cli_agent.rul`, `cli_help.rul`, `cli_main.rul`.
 
 ---
 
@@ -39,7 +39,7 @@ Default output is single-line JSON. Exit codes: `0` success, `1` API/runtime err
 | Flag | Environment (preferred -> legacy fallback) | Default / Behavior |
 |---|---|---|
 | `--api-url <url>` | `RSALE_URL` -> `RSALE_API_URL` -> `RUSTSALE_API_URL` | `http://127.0.0.1:8787` (`http://` IPv4 literal or `localhost` only; `https://` rejected) |
-| `--token-file <path>` | `RSALE_TOKEN_FILE` -> `RUSTSALE_TOKEN_FILE` | Falls back to `RSALE_TOKEN` -> `RSALE_LOCAL_API_TOKEN` -> `RUSTSALE_LOCAL_API_TOKEN`, then `<data-dir>/cli.token` |
+| `--token-file <path>` | `RSALE_TOKEN_FILE` -> `RUSTSALE_TOKEN_FILE` | Falls back to `RSALE_TOKEN` -> `RSALE_LOCAL_API_TOKEN` -> `RUSTSALE_LOCAL_API_TOKEN`, then `<data-dir>/cli.token`; with no `--data-dir`/`RSALE_DATA_DIR`: `$XDG_DATA_HOME/rsale/cli.token` (else `$HOME/.local/share/rsale/cli.token`), then `rustsale-v4/cli.token` |
 | `--data-dir <dir>` | `RSALE_DATA_DIR` -> `RUSTSALE_DATA_DIR` | Required for `token` ops; `leads import` / `backup` / `restore` also fall back to `$XDG_DATA_HOME/rustsale-v4` then `$HOME/.local/share/rsale` |
 | `--json` | — | Accepted (single-line JSON is always the default) |
 | `--compact` | — | Minifies output and strips `null`, `""`, `[]`, and `{}` object members (`ok`/`result` keys are preserved) |
@@ -60,12 +60,13 @@ Explicit CLI flags always override environment variables:
 
 ---
 
-## 3. Command Groups (24 Groups)
+## 3. Command Groups (25 Groups)
 
 Run `rsale-cli <group> --help` for concise per-group flags.
 
 | Group | Subcommands & Key Flags |
 |---|---|
+| `agent` | AI client setup, see [`agent` below](#agent--ai-client-setup): `status`, `setup`, `print-config`, `skill`. |
 | `serve` | `exec`s `rsale-daemon` (`$RSALE_DAEMON_BIN` -> `$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rsale/rsale-daemon`). Forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects `'` in values (exit 2). |
 | `status` | Checks `GET /healthz` and `daemon.status`. Exits `1` if either fails. |
 | `token` | `create --name <client> --scopes <csv> [--data-dir <dir>]` (scopes: `inbox,timeline,read,crm_write,send`; prints `rs_<64 hex>` once, writes SHA-256 atomically `0600` to `local-api-clients.json`), `list [--data-dir <dir>]` (never prints token/hash), `revoke --name <client> [--purge] [--data-dir <dir>]`. |
@@ -91,6 +92,26 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 | `backup` | `[--output <file>] [--db <path>] [--json]` — creates a single `.rsbak` ZIP (`manifest.json` + `database.sqlite`, mode `0600`); strips live sessions, cookies, tokens, and passwords; read-only against the live DB. |
 | `restore` | `--input <file> [--db <path>] [--dry-run] [--json]` — idempotent merge from `.rsbak` or `.db`; writes `<db>.pre-restore-<ts>.bak` (`0600`) first and preserves live sessions. |
 
+### `agent` — AI client setup
+
+```bash
+rsale-cli agent setup --install-skills --register-mcp auto   # default preset: crm
+rsale-cli agent status --json
+rsale-cli agent print-config --client codex
+rsale-cli agent skill
+```
+
+| Subcommand | Behavior |
+|---|---|
+| `status [--json]` | Daemon `/healthz`, current token (source, client, scopes; never the token itself), bundled `SKILL.md` path (`embedded` when no file is installed), and detected Claude Desktop / Claude Code / Cursor / Codex / OpenCode / `~/.agents/skills` directories and MCP registration. |
+| `setup` | `--preset readonly` (`inbox,timeline,read`), `crm` (default, `+crm_write`), `full` (`+send`); `--name <client>` (default `rsale-agent`); `--data-dir <dir>`. Writes `local-api-clients.json` and `<data-dir>/cli.token`. A second run keeps the token unless the scopes or the registry entry no longer match. The raw token is printed only with `--show-token`. |
+| `setup --install-skills` | Writes `rsale/SKILL.md` into `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.config/opencode/skills` only when that directory already exists; updates `~/.agents/skills/rsale-cli/SKILL.md` if present. |
+| `setup --register-mcp auto\|csv` | Merges the `rsale` server (`/usr/bin/rsale-mcp --stdio`) into the client config and keeps other servers. `auto` touches detected clients only. An existing config is backed up to `<file>.bak-<timestamp>` first; invalid JSON is refused and left unchanged. A non-default `--data-dir` is passed as `env.RSALE_DATA_DIR`. |
+| `print-config [--client c]` | Prints the snippet for `claude-desktop`, `claude-code`, `cursor`, `codex`, `opencode`, `openmausbot` or `http`; writes nothing. |
+| `skill` | Prints the bundled `SKILL.md` (`$RSALE_SKILL_FILE`, then `/opt/rsale`, `/usr/share/rsale`, else the embedded copy). |
+
+Files are written atomically (`O_EXCL` temp + rename) with mode `0600`; symlinked targets are refused. `setup` exits `1` if any target was refused and `2` on a usage error.
+
 ### `leads import` Safety Notes
 
 - Rejects `--file` if it is a symlink (exit 2) or larger than `32 MiB`.
@@ -111,5 +132,6 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 | `qr_ascii.rul` | Pure-Rul ISO-18004 QR encoder (byte mode, level L, v1–v10, `<= 271 B`) + UTF-8 half-block ASCII renderer |
 | `cli_token.rul` | Atomic `local-api-clients.json` (`0600`) create/list/revoke |
 | `cli_commands.rul` | Table-driven RPC dispatcher across business groups + `RSALE_SMTP_PASSWORD`/`RSALE_FB_TOKEN` fallback |
-| `cli_help.rul` | Tiered zero-token-bloat help (`0..23`, top-level `1,304 B`) |
+| `cli_agent.rul` | `agent status\|setup\|print-config\|skill`; embeds a copy of `skills/rsale/SKILL.md` |
+| `cli_help.rul` | Tiered zero-token-bloat help (`0..24`, top-level `1,367 B`) |
 | `cli_main.rul` | Entry point: group routing, `serve`, `status`, `auth` QR polling + `telegram-phone` / secure `telegram-password` |

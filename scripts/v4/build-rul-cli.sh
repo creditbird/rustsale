@@ -40,7 +40,7 @@ stdlib_mods=("$root/rul-core/vendor/stdlib/sqlite_stmt.rul")
 mods=(
   "$util/backup_restore.rul"
   "$cli/cli_http.rul" "$cli/sha256_hex.rul" "$cli/qr_ascii.rul" "$cli/cli_token.rul"
-  "$cli/cli_backup.rul" "$cli/cli_filter.rul" "$cli/cli_leads.rul" "$cli/cli_commands.rul" "$cli/cli_help.rul" "$cli/cli_main.rul"
+  "$cli/cli_backup.rul" "$cli/cli_filter.rul" "$cli/cli_leads.rul" "$cli/cli_commands.rul" "$cli/cli_agent.rul" "$cli/cli_help.rul" "$cli/cli_main.rul"
 )
 for m in "${mods[@]}"; do
   "$rul_bin" check --module "$m" >&2 || { echo "rul check failed: $m" >&2; exit 1; }

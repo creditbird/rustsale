@@ -94,8 +94,8 @@ All 12 binaries compile from `rul-core/**/*.rul` (`70` tracked non-vendor `.rul`
 |---|---|---|---|
 | 1 | `rsale-rul-worker` | `rul-core/src/rsale_worker.rul`<br>`scripts/v4/build-rul-worker.sh` | SQLite WAL CRM, leads/deals/categories, inbox & timeline queries, templates, campaigns, spool queue, conversation normalizer, `CAP_NONE` AI rules |
 | 2 | `rsale-daemon` | `rul-core/daemon/*.rul`<br>`scripts/v4/build-rul-daemon.sh` | 24/7 loopback HTTP control plane (`127.0.0.1:8787`: `/healthz`, `/v1/rpc`, `/mcp`) + `--desktop` unified single-owner NDJSON/Unix socket (`daemon.lock`/`daemon.sock`), child supervisor, SHA-256 auth (5 scopes), sliding-window rate limiter, `audit.jsonl`, 5s campaign tick (`38/64` regions) |
-| 3 | `rsale-mcp` | `rul-core/mcp/*.rul`<br>`scripts/v4/build-rul-mcp.sh` | Thin 10-tool MCP server (`2025-06-18`, `--stdio` & `--http`, ~990 tokens, `23/64` regions; compat symlink `rustsale-mcp`) |
-| 4 | `rsale-cli` | `rul-core/cli/*.rul`<br>`scripts/v4/build-rul-cli.sh` | CLI-first JSON tool across **22 groups** with `--fields`/`--compact`/`--limit`, token management, `.csv`/`.xlsx` import & `.csv` export, `.rsbak` backup/restore, ASCII QR (`35/64` regions; headless alias `rsale`, compat `rustsale`/`rustsale-cli`) |
+| 3 | `rsale-mcp` | `rul-core/mcp/*.rul`<br>`scripts/v4/build-rul-mcp.sh` | Thin 16-tool MCP server (`2025-06-18`, `--stdio` & `--http`, ~1,211 cl100k tokens, `23/64` regions; compat symlink `rustsale-mcp`) |
+| 4 | `rsale-cli` | `rul-core/cli/*.rul`<br>`scripts/v4/build-rul-cli.sh` | CLI-first JSON tool across **25 groups** with `--fields`/`--compact`/`--limit`, token management, `agent` AI-client setup, `.csv`/`.xlsx` import & `.csv` export, `.rsbak` backup/restore, ASCII QR (`37/64` regions; headless alias `rsale`, compat `rustsale`/`rustsale-cli`) |
 | 5 | `rsale-fb-poller` | `rul-core/facebook/*.rul`<br>`scripts/v4/build-rul-fb-poller.sh` | Facebook Comment Automation poller (`--once` / `--loop`) with AES-256-GCM vault decryption, TLS Graph API calls, and clean `signalfd` shutdown |
 | 6 | `rsale-campaign-scheduler` | `rul-core/campaigns/*.rul`<br>`scripts/v4/build-rul-campaign-scheduler.sh` | Unified multi-step campaign scheduler (`--claim` / `--complete`) over SQLite WAL with stale-claim recovery |
 | 7 | `rsale-zalo-worker` | `rul-core/zalo/*.rul`, `rul-core/zalo/vendor/zca_*.rul`<br>`scripts/v4/build-rul-zalo-worker.sh` | 100% pure-Rul Zalo worker built on `zca-rl` (QR login, WebSocket listener, media/link cards, DB self-heal, 4-tier uncapped group member scan, THP-disabled low-RAM `44/64` regions) |
@@ -153,7 +153,7 @@ All 12 binaries compile from `rul-core/**/*.rul` (`70` tracked non-vendor `.rul`
 | **Compact `.rul` & Regions** | `#448`, `#449` | **Done** | 100% Compact `.rul` across all non-vendor `rul-core/**/*.rul` + CI gate (`-51.4%` bytes, 2x faster `rul check`); consolidated regions (`cli` 57→32, `zalo-worker` 49→44) |
 | **Media & RAM Optimization** | `#446`, `#451`, `#454` | **Done** | Zalo media/link cards + DB self-heal, clipboard paste + 4-channel file send, upgraded NSH `v0.10.1` (lazy WebKitGTK), `<= 320px` thumbnail pipeline, THP disable + scratch trim (`zalo-worker` ~12–13 MiB, `media-worker` ~18 MiB), bundled chime |
 | **Wave 1 — UI Polish** | `#456` (`PR #459`) | **Done** | `150ms` motion (`<= 200ms` cap, `reduceMotion()`), iOS frosted glass (`backdropFilter <= 16px`, 0 glass on `<List>` rows), 1,185/1,185 NSH tests |
-| **Wave 2 — CLI-First + Thin MCP** | `#457` (`PR #460`) | **Done** | `rsale-cli` 22 groups (`--fields`/`--compact`/`--limit`), `RSALE_*` env priority, thin 10-tool `rsale-mcp` (~990 tokens), `skills/rsale-cli/SKILL.md` (~290 tokens) |
+| **Wave 2 — CLI-First + Thin MCP** | `#457` (`PR #460`) | **Done** | `rsale-cli` 22 groups (`--fields`/`--compact`/`--limit`), `RSALE_*` env priority, thin 16-tool `rsale-mcp` (10 tools at that wave, 16 since `#599`: ~1,211 cl100k tokens), `skills/rsale-cli/SKILL.md` (~290 tokens) |
 | **Wave 3 — Docs Standardization** | `#458` | **In Progress** | TablePro-style `README.md` + `README.vi.md`, synchronized active docs, legacy v2/v3/migration archive under `docs/archive/` |
 
 ---
@@ -167,7 +167,7 @@ All 12 binaries compile from `rul-core/**/*.rul` (`70` tracked non-vendor `.rul`
 | Pure-Rul worker cold-start P99 | `0.54 – 9.67 ms` |
 | Warm stdio NDJSON round-trip P99 | `<= 0.098 ms` |
 | `rsale-daemon` HTTP `POST /v1/rpc` P99 | `0.300 ms` |
-| `rsale-cli --help` / `rsale-mcp tools/list` / `SKILL.md` footprint | `1,185 B` (~330 tok) / `3,552 B` (~990 tok) / `1,055 B` (~290 tok) |
+| `rsale-cli --help` / `rsale-mcp tools/list` / `SKILL.md` footprint | `1,367 B` (~400 tok) / `5,453 B` (~1,211 cl100k tok) / `2,257 B` (~680 tok) |
 | File descriptor & zombie process leaks | `0` FD leaks, `0` zombies |
 
 ---

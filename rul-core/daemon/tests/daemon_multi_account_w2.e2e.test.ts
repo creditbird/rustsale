@@ -16,7 +16,7 @@
  *      - rejects invalid `status` with HTTP 400 `BAD_REQUEST` (`rpc_code: -100`)
  *      - omitted `status` preserves 100% Wave 1 behavior
  *   4. Thin 10-tool MCP (`rsale-mcp` stdio + HTTP AND embedded `rsale-daemon` `POST /mcp`):
- *      - exact 10 tools (`<= 4400 B`), `inbox_unread` schema exposes `account_id` & `channel` with `additionalProperties: false`
+ *      - exact 16 tools (`<= 8000 B`), `inbox_unread` schema exposes `account_id` & `channel` with `additionalProperties: false`
  *      - real end-to-end `inbox_unread` filtering before `limit`, returning `account_id` & `account_label`
  *      - strict validation rejecting invalid `account_id` / `channel` with `INVALID_ARGUMENT` (`isError: true`)
  */
@@ -44,6 +44,12 @@ const EXPECTED_TOOLS = [
   "lead_upsert",
   "deal_upsert",
   "ai_proposals",
+  "accounts_list",
+  "inbox_list",
+  "chat_start",
+  "templates_list",
+  "campaigns_list",
+  "dashboard_summary",
 ];
 
 function sha256Hex(s: string): string {
@@ -756,12 +762,12 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     }
   });
 
-  test("4. Real rsale-mcp (stdio + HTTP) AND embedded rsale-daemon /mcp keep exact 10 tools & execute multi-account inbox_unread E2E", async () => {
+  test("4. Real rsale-mcp (stdio + HTTP) AND embedded rsale-daemon /mcp keep exact 16 tools & execute multi-account inbox_unread E2E", async () => {
     // A. Embedded rsale-daemon POST /mcp
     const dList = await postMcpUrl(daemonUrl, TOK_FULL, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     expect(dList.status).toBe(200);
     expect(dList.json.result.tools.map((t: any) => t.name)).toEqual(EXPECTED_TOOLS);
-    expect(JSON.stringify(dList.json.result).length).toBeLessThanOrEqual(4400);
+    expect(JSON.stringify(dList.json.result).length).toBeLessThanOrEqual(8000); // RS #599: 16 tools, budget 2200 tokens
     const dInboxTool = dList.json.result.tools[0];
     expect(dInboxTool.inputSchema.properties.account_id).toEqual({ type: "integer", minimum: 1 });
     expect(dInboxTool.inputSchema.properties.channel).toEqual({
@@ -817,7 +823,7 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     const stdio = new McpStdioClient(mcpBin, ["--stdio", "--api-url", daemonUrl, "--token-file", tokenFile]);
     try {
       const sList = await stdio.request({ jsonrpc: "2.0", id: 20, method: "tools/list" });
-      expect(sList.result.tools.length).toBe(10);
+      expect(sList.result.tools.length).toBe(16);
       expect(sList.result.tools).toEqual(dList.json.result.tools);
 
       const sCall = await stdio.request({

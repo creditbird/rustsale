@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RS-V4 #345: builds `rsale-daemon`, the standalone pure-Rul headless daemon
 # supervising `rsale-rul-worker` + `rsale-engine` over NDJSON pipes and serving
-# GET /healthz, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 10 tools), GET /skill.md + /llms.txt on 127.0.0.1.
+# GET /healthz, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 16 tools), GET /skill.md + /llms.txt on 127.0.0.1.
 # Needs only the `rul` CLI and Rul stdlib (zero Rust, zero Cargo, zero GTK4/X11).
 # Output stays outside the repo.
 #

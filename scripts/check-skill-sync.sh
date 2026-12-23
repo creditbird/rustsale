@@ -10,7 +10,7 @@ MIRROR=skills/rsale-cli/SKILL.md
 HELP=rul-core/cli/cli_help.rul
 MAX_LINES=65
 MAX_TOKENS=750
-FUTURE="agent" # groups allowed in the skill before cli_help.rul ships them
+FUTURE="" # groups allowed in the skill before cli_help.rul ships them
 rc=0
 fail() { echo "FAIL: $*" >&2; rc=1; }
 
