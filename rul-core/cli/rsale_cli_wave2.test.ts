@@ -53,7 +53,7 @@ beforeAll(async () => {
   });
   const m = (f: string) => join(ROOT, "rul-core/cli", f);
   const mods = ["util/backup_restore.rul"].map((f) => join(ROOT, "rul-core", f)).concat(
-    ["cli_http", "sha256_hex", "qr_ascii", "cli_token", "cli_backup", "cli_filter", "cli_leads", "cli_commands", "cli_help", "cli_main"].map((f) => m(`${f}.rul`)));
+    ["cli_http", "sha256_hex", "qr_ascii", "cli_token", "cli_backup", "cli_filter", "cli_leads", "cli_commands", "cli_agent", "cli_help", "cli_main"].map((f) => m(`${f}.rul`)));
   mkdirSync(OUT, { recursive: true });
   const l = await sh([RUL, "link", "-O", join(ROOT, "rul-core/vendor/stdlib/sqlite_stmt.rul"), ...mods, "-o", join(OUT, "cli.rl")]);
   if (l.code !== 0) throw new Error(`link failed: ${l.err || l.out}`);

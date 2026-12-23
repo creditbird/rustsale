@@ -1,5 +1,5 @@
 # RS-V4 #345: Standalone Pure-Rul rustsale-daemon entry point (HTTP 127.0.0.1:<port>).
-# Serves GET /healthz, GET /skill.md, GET /llms.txt, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 10 tools) with 0 Rust / 0 GTK4.
+# Serves GET /healthz, GET /skill.md, GET /llms.txt, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 16 tools) with 0 Rust / 0 GTK4.
 cap 0x5f8
 import region io.out 0
 import region json.src 1

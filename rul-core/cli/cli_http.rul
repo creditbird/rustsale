@@ -145,6 +145,7 @@ proof 303 rule=func_sig target=85 lo=1 hi=i64 witness=i64
 proof 304 rule=func_sig target=86 lo=1 hi=i64 witness=i64
 proof 305 rule=func_sig target=87 lo=2 hi=i64,i64 witness=i64
 proof 306 rule=func_sig target=88 lo=2 hi=i64,i64 witness=i64
+proof 307 rule=func_sig target=89 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slot=6 pre=owned post=owned
 func_region_effect func=1 slot=none pre=owned post=owned
 func_region_effect func=2 slots=0,4 pre=owned post=owned
@@ -234,6 +235,8 @@ func_region_effect func=85 slot=0 pre=owned post=owned
 func_region_effect func=86 slot=0 pre=owned post=owned
 func_region_effect func=87 slot=0 pre=owned post=owned
 func_region_effect func=88 slot=0 pre=owned post=owned
+# RS #599: default cli.token location
+func_region_effect func=89 slots=6,5,0 pre=owned post=owned
 data seg 0 "--api-url"
 data seg 1 "--token-file"
 data seg 2 "--data-dir"
@@ -269,6 +272,11 @@ data seg 31 "RUSTSALE_"
 data seg 32 "RSALE_"
 data seg 33 "--fields"
 data seg 34 "--limit"
+data seg 35 "XDG_DATA_HOME"
+data seg 36 "HOME"
+data seg 37 "/.local/share"
+data seg 38 "/rsale/cli.token"
+data seg 39 "/rustsale-v4/cli.token"
 # __ginit
 Func 0
 RegionNew 6 16
@@ -1148,12 +1156,50 @@ Return 1
 End
 %3 = Call 15()
 $13 = CmpGt %3 0
-$14 = MaskNot $13
-If $14
-Return 0
-End
+If $13
 %4 = Call 60(%3)
 %1 = %4
+Else
+# RS #599: no --data-dir / RSALE_DATA_DIR: use the dir `agent setup` writes, then the legacy one
+%4 = Call 89(0)
+%1 = %4
+$p0 = CmpGt %4 0
+If $p0
+%4 = 0
+Block
+Loop
+$p1 = CmpLt %4 %1
+$p2 = MaskNot $p1
+BrIf $p2 1
+$p3 = Add %4 HTTP_S8_VAL
+$p4 = RegionLoad u8x1 0 $p3
+RegionStore u8x1 3 %4 $p4
+%4 = Add %4 1
+Br 0
+End
+End
+$p5 = Cast u8x1 0
+RegionStore u8x1 3 %1 $p5
+$p6 = ConstI64 0
+$p7 = LocalGet 1
+$p8 = ConstI64 0
+$p9 = ConstI64 0
+$p10 = ConstI64 -100
+CallArg a=$p6 b=$p7 c=$p8 d=$p9
+%4 = SysOpenAt $p10 3
+$p11 = CmpLt %4 0
+If $p11
+%1 = Call 89(1)
+Else
+SysClose %4
+End
+End
+$none = CmpGt %1 0
+$nz = MaskNot $none
+If $nz
+Return 0
+End
+End
 End
 %2 = 0
 Block
@@ -3968,5 +4014,97 @@ Br 0
 End
 End
 Return 1
+End 0
+# RS #599: default_token_path(k) -> len of VAL = <data home>/{rsale|rustsale-v4}/cli.token, -1 without HOME
+Func 89
+%1 = 0
+%2 = 0
+%3 = 0
+%1 = 0
+Block
+Loop
+$a0 = CmpLt %1 13
+$a1 = MaskNot $a0
+BrIf $a1 1
+$a2 = ConstDataLoad u8x1 35 %1
+RegionStore u8x1 0 %1 $a2
+%1 = Add %1 1
+Br 0
+End
+End
+%2 = Call 12(13)
+$x0 = CmpGt %2 0
+$x1 = MaskNot $x0
+If $x1
+%1 = 0
+Block
+Loop
+$h0 = CmpLt %1 4
+$h1 = MaskNot $h0
+BrIf $h1 1
+$h2 = ConstDataLoad u8x1 36 %1
+RegionStore u8x1 0 %1 $h2
+%1 = Add %1 1
+Br 0
+End
+End
+%2 = Call 12(4)
+$h3 = CmpGt %2 0
+$h4 = MaskNot $h3
+If $h4
+$neg = Sub 0 1
+Return $neg
+End
+%1 = 0
+Block
+Loop
+$s0 = CmpLt %1 13
+$s1 = MaskNot $s0
+BrIf $s1 1
+$s2 = ConstDataLoad u8x1 37 %1
+$s3 = Add %2 %1
+$s4 = Add $s3 HTTP_S8_VAL
+RegionStore u8x1 0 $s4 $s2
+%1 = Add %1 1
+Br 0
+End
+End
+%2 = Add %2 13
+End
+$k0 = CmpEq %0 0
+If $k0
+%1 = 0
+Block
+Loop
+$t0 = CmpLt %1 16
+$t1 = MaskNot $t0
+BrIf $t1 1
+$t2 = ConstDataLoad u8x1 38 %1
+$t3 = Add %2 %1
+$t4 = Add $t3 HTTP_S8_VAL
+RegionStore u8x1 0 $t4 $t2
+%1 = Add %1 1
+Br 0
+End
+End
+%3 = Add %2 16
+Else
+%1 = 0
+Block
+Loop
+$u0 = CmpLt %1 22
+$u1 = MaskNot $u0
+BrIf $u1 1
+$u2 = ConstDataLoad u8x1 39 %1
+$u3 = Add %2 %1
+$u4 = Add $u3 HTTP_S8_VAL
+RegionStore u8x1 0 $u4 $u2
+%1 = Add %1 1
+Br 0
+End
+End
+%3 = Add %2 22
+End
+Return %3
 End 0
 output $f81

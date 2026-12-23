@@ -219,6 +219,13 @@ data AK_ATT_ID str "attachmentId";
 data AK_ATT_ID_S str "attachment_id";
 data AK_STAGED str "stagedAttachmentId";
 data AK_STAGED_S str "staged_attachment_id";
+data AK_STAGED_IDS str "stagedAttachmentIds";
+data AK_STAGED_IDS_S str "staged_attachment_ids";
+data AK_NO_THREAD str "disableThreading";
+data AK_NO_THREAD_S str "disable_threading";
+data AK_IS_FWD str "isForward";
+data AK_IS_FWD_S str "is_forward";
+data AK_TARGET str "target";
 data AK_PARTS str "parts";
 data AK_ITEMS str "items";
 data AK_PEER_EMAIL str "peerEmail";
@@ -307,6 +314,7 @@ data R_TC_MBOX str ",\"mailboxCount\":";
 data R_TC_END str "},\"message\":";
 
 data R_SD_1 str "{\"id\":";
+data R_SD_MID str ",\"messageId\":";
 data R_SD_2 str ",\"conversationId\":";
 data R_SD_3 str ",\"channelAccountId\":";
 data R_SD_4 str ",\"channel\":\"email\",\"status\":";
@@ -326,6 +334,7 @@ data R_CJ_4 str ",\"to\":";
 data R_CJ_5 str ",\"replyTo\":\"\",\"messageId\":";
 data R_CJ_6 str ",\"inReplyTo\":";
 data R_CJ_7 str ",\"references\":";
+data R_CJ_NO_THREAD str ",\"disableThreading\":true";
 
 // Vietnamese & diagnostic messages
 data M_SMTP_OK str "Kết nối và xác thực SMTP thành công";
@@ -691,6 +700,106 @@ func j_get_bool(idx, def_val) {
   return def_val;
 }
 
+func j_get_no_thread(obj) {
+  let idx = j_find2(obj, sp_mk(AK_NO_THREAD.off, AK_NO_THREAD.len), sp_mk(AK_NO_THREAD_S.off, AK_NO_THREAD_S.len));
+  if (idx >= 0 && json::node_kind(idx) != J_NULL) {
+    return j_get_bool(idx, 0) != 0 ? 1 : 0;
+  }
+  let idx2 = j_find2(obj, sp_mk(AK_IS_FWD.off, AK_IS_FWD.len), sp_mk(AK_IS_FWD_S.off, AK_IS_FWD_S.len));
+  if (idx2 >= 0 && json::node_kind(idx2) != J_NULL) {
+    return j_get_bool(idx2, 0) != 0 ? 1 : 0;
+  }
+  return 0;
+}
+
+func mem_eq_mem(a, b, len) {
+  let i = 0;
+  while (i < len) {
+    if (mem[a + i] != mem[b + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func is_all_ws(off, len) {
+  let i = 0;
+  while (i < len) {
+    if (mem[off + i] > 32) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+// Parses `stagedAttachmentIds`/`staged_attachment_ids` (0..16 string array) and backward-compatible
+// `stagedAttachmentId`/`staged_attachment_id` into ST_ARG_ATT_COUNT, ST_ARG_ATTS_BASE[0..15], and ST_ARG_ATT_SP.
+// Deduplicates preserving order. Rejects (>16 elements, non-string/empty/CR/LF/NUL/overflow) with -1 BEFORE DB.
+func parse_staged_att_args(obj, sp, sp_end) {
+  st[ST_ARG_ATT_COUNT] = 0;
+  st[ST_ARG_ATT_SP] = 0;
+  let zi = 0;
+  while (zi < ST_ARG_ATTS_MAX) { st[ST_ARG_ATTS_BASE + zi] = 0; zi += 1; }
+  let out_cnt = 0;
+
+  let ids_idx = j_find2(obj, sp_mk(AK_STAGED_IDS.off, AK_STAGED_IDS.len), sp_mk(AK_STAGED_IDS_S.off, AK_STAGED_IDS_S.len));
+  if (ids_idx >= 0 && json::node_kind(ids_idx) != J_NULL) {
+    if (json::node_kind(ids_idx) != J_ARRAY) { return -1; }
+    let cnt = json::node_size(ids_idx);
+    if (cnt > ST_ARG_ATTS_MAX) { return -1; }
+    let i = 0;
+    while (i < cnt) {
+      let elem = json::arr_get(ids_idx, i);
+      if (elem < 0 || json::node_kind(elem) != J_STRING) { return -1; }
+      let el = j_get_str(elem, M_TMP2, 256);
+      if (el <= 0 || has_crlf_or_nul(M_TMP2, el) || is_all_ws(M_TMP2, el)) { return -1; }
+      let dup = 0;
+      let k = 0;
+      while (k < out_cnt) {
+        let prev = st[ST_ARG_ATTS_BASE + k];
+        if (sp_len(prev) == el && mem_eq_mem(sp_off(prev), M_TMP2, el)) { dup = 1; break; }
+        k += 1;
+      }
+      if (!dup) {
+        if (out_cnt >= ST_ARG_ATTS_MAX || sp + el + 1 > sp_end) { return -1; }
+        m_cpy(sp, M_TMP2, el);
+        mem[sp + el] = 0;
+        st[ST_ARG_ATTS_BASE + out_cnt] = sp_mk(sp, el);
+        sp += el + 1;
+        out_cnt += 1;
+      }
+      i += 1;
+    }
+  }
+
+  let att_idx = j_find2(obj, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len));
+  if (att_idx >= 0 && json::node_kind(att_idx) != J_NULL) {
+    if (json::node_kind(att_idx) != J_STRING) { return -1; }
+    let al = j_get_str(att_idx, M_TMP2, 256);
+    if (al < 0 || has_crlf_or_nul(M_TMP2, al)) { return -1; }
+    if (al > 0) {
+      if (is_all_ws(M_TMP2, al)) { return -1; }
+      let dup = 0;
+      let k = 0;
+      while (k < out_cnt) {
+        let prev = st[ST_ARG_ATTS_BASE + k];
+        if (sp_len(prev) == al && mem_eq_mem(sp_off(prev), M_TMP2, al)) { dup = 1; break; }
+        k += 1;
+      }
+      if (!dup) {
+        if (out_cnt >= ST_ARG_ATTS_MAX || sp + al + 1 > sp_end) { return -1; }
+        m_cpy(sp, M_TMP2, al);
+        mem[sp + al] = 0;
+        st[ST_ARG_ATTS_BASE + out_cnt] = sp_mk(sp, al);
+        sp += al + 1;
+        out_cnt += 1;
+      }
+    }
+  }
+
+  st[ST_ARG_ATT_COUNT] = out_cnt;
+  st[ST_ARG_ATT_SP] = out_cnt > 0 ? st[ST_ARG_ATTS_BASE] : 0;
+  return sp;
+}
+
 func parse_sec_mem(off, len) {
   if (len == 4 && m_eq_ci_cd(off, 4, M_SEC_NONE.off, M_SEC_NONE.len)) { return 2; }
   if (len == 3 && (to_lo(mem[off]) == 116 || to_lo(mem[off]) == 115)) { return 1; }
@@ -1051,6 +1160,9 @@ func send_claimed_job() {
     cp = m_ap_cd(cp, R_CJ_5.off, R_CJ_5.len); cp = m_ap_jstr(cp, M_TMP2, mid_l);
     cp = m_ap_cd(cp, R_CJ_6.off, R_CJ_6.len); cp = m_ap_jstr(cp, sp_off(irt_sp), irt_l);
     cp = m_ap_cd(cp, R_CJ_7.off, R_CJ_7.len); cp = m_ap_jstr(cp, sp_off(ref_sp), sp_len(ref_sp));
+    if (st[OB_NO_THREAD] != 0) {
+      cp = m_ap_cd(cp, R_CJ_NO_THREAD.off, R_CJ_NO_THREAD.len);
+    }
     mem[cp] = 125; cp += 1;
 
     zero_all_secrets();
@@ -1855,7 +1967,7 @@ func handle_start_direct(args) {
   let sp = M_TEST_CFG + 8192;
   let to_idx = j_find2(args, sp_mk(AK_PHONE_EXT.off, AK_PHONE_EXT.len), sp_mk(AK_PHONE_EXT_S.off, AK_PHONE_EXT_S.len));
   if (to_idx < 0) { to_idx = j_find2(args, sp_mk(AK_TO.off, AK_TO.len), sp_mk(AK_EMAIL.off, AK_EMAIL.len)); }
-  if (to_idx < 0) { to_idx = j_find(args, AK_PEER_EMAIL.off, AK_PEER_EMAIL.len); }
+  if (to_idx < 0) { to_idx = j_find2(args, sp_mk(AK_PEER_EMAIL.off, AK_PEER_EMAIL.len), sp_mk(AK_TARGET.off, AK_TARGET.len)); }
   let to_l = j_get_str(to_idx, sp, 320);
   if (to_l <= 0 || has_crlf_or_nul(sp, to_l) || !valid_email(sp, to_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
   let to_sp = sp_mk(sp, to_l); sp += to_l + 1;
@@ -1880,6 +1992,10 @@ func handle_start_direct(args) {
   }
   st[ST_ARG_DNAME_SP] = dn_l > 0 ? sp_mk(sp, dn_l) : 0; if (dn_l > 0) { sp += dn_l + 1; }
 
+  st[ST_ARG_NO_THREAD] = j_get_no_thread(args);
+  sp = parse_staged_att_args(args, sp, M_TEST_CFG + 16384);
+  if (sp < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+
   let tx_idx = j_find2(args, sp_mk(AK_INIT_MSG.off, AK_INIT_MSG.len), sp_mk(AK_INIT_MSG_S.off, AK_INIT_MSG_S.len));
   if (tx_idx < 0) { tx_idx = j_find2(args, sp_mk(AK_TEXT.off, AK_TEXT.len), sp_mk(AK_BODY.off, AK_BODY.len)); }
   let tx_l = j_get_str(tx_idx, M_MIME_TEXT, 400000);
@@ -1894,6 +2010,8 @@ func handle_start_direct(args) {
   if (mid > 0) { send_st = pump_outbox_for(mid); }
 
   let p = m_ap_cd(M_JSON_RESP, R_SD_1.off, R_SD_1.len);
+  p = m_ap_i(p, mid);
+  p = m_ap_cd(p, R_SD_MID.off, R_SD_MID.len);
   p = m_ap_i(p, mid);
   p = m_ap_cd(p, R_SD_2.off, R_SD_2.len);
   p = m_ap_i(p, cid);
@@ -1925,13 +2043,9 @@ func handle_send_message(args) {
   if (cc_l < 0) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
   st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
 
-  let att_idx = j_find2(args, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len));
-  let att_l = 0;
-  if (att_idx >= 0 && json::node_kind(att_idx) != J_NULL) {
-    att_l = j_get_str(att_idx, sp, 256);
-    if (att_l < 0 || has_crlf_or_nul(sp, att_l)) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
-  }
-  st[ST_ARG_ATT_SP] = att_l > 0 ? sp_mk(sp, att_l) : 0; if (att_l > 0) { sp += att_l + 1; }
+  st[ST_ARG_NO_THREAD] = j_get_no_thread(args);
+  sp = parse_staged_att_args(args, sp, M_TEST_CFG + 16384);
+  if (sp < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
   st[ST_ARG_BATCH_SP] = 0; st[ST_ARG_BIDX] = 0;
 
   let tx_idx = j_find2(args, sp_mk(AK_TEXT.off, AK_TEXT.len), sp_mk(AK_BODY.off, AK_BODY.len));
@@ -1945,6 +2059,8 @@ func handle_send_message(args) {
   let send_st = pump_outbox_for(mid);
 
   let p = m_ap_cd(M_JSON_RESP, R_SD_1.off, R_SD_1.len);
+  p = m_ap_i(p, mid);
+  p = m_ap_cd(p, R_SD_MID.off, R_SD_MID.len);
   p = m_ap_i(p, mid);
   p = m_ap_cd(p, R_SD_2.off, R_SD_2.len);
   p = m_ap_i(p, cid);
@@ -1982,6 +2098,7 @@ func handle_send_batch(args) {
   let cb_sp = cb_l > 0 ? sp_mk(sp, cb_l) : 0; if (cb_l > 0) { sp += cb_l + 1; }
   st[ST_ARG_BATCH_SP] = cb_sp;
 
+  let top_no_thread = j_get_no_thread(args);
   let pcnt = json::node_size(parts);
   let resp_p = m_ap_cd(M_JSON_RESP, R_BAT_1.off, R_BAT_1.len);
   resp_p = m_ap_jstr(resp_p, sp_off(cb_sp), sp_len(cb_sp));
@@ -1996,16 +2113,20 @@ func handle_send_batch(args) {
     if (elem >= 0 && json::node_kind(elem) == J_OBJECT) {
       let tx_l = j_get_str(j_find2(elem, sp_mk(AK_TEXT.off, AK_TEXT.len), sp_mk(AK_BODY.off, AK_BODY.len)), M_MIME_TEXT, 400000);
       if (tx_l < 0) { tx_l = 0; }
-      let att_l = j_get_str(j_find2(elem, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len)), sp, 256);
-      st[ST_ARG_ATT_SP] = att_l > 0 ? sp_mk(sp, att_l) : 0;
+      let p_nt = top_no_thread;
+      if (!p_nt) { p_nt = j_get_no_thread(elem); }
+      st[ST_ARG_NO_THREAD] = p_nt;
+      let att_sp_end = parse_staged_att_args(elem, sp, M_TEST_CFG + 16384);
       st[ST_ARG_BIDX] = i;
-      if (em_db::op_enqueue_msg_db(cid, sp_mk(M_MIME_TEXT, tx_l), rto, req_acc) == 0) {
+      if (att_sp_end >= 0 && em_db::op_enqueue_msg_db(cid, sp_mk(M_MIME_TEXT, tx_l), rto, req_acc) == 0) {
         let mid = st[ST_OUT_MSG_ID];
         let aid = st[ST_OUT_ACC_ID];
         let send_st = pump_outbox_for(mid);
         if (!first) { mem[resp_p] = 44; resp_p += 1; }
         first = 0;
         resp_p = m_ap_cd(resp_p, R_SD_1.off, R_SD_1.len);
+        resp_p = m_ap_i(resp_p, mid);
+        resp_p = m_ap_cd(resp_p, R_SD_MID.off, R_SD_MID.len);
         resp_p = m_ap_i(resp_p, mid);
         resp_p = m_ap_cd(resp_p, R_SD_2.off, R_SD_2.len);
         resp_p = m_ap_i(resp_p, cid);

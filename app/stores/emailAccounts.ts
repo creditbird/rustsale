@@ -594,8 +594,10 @@ export function emailAccountToDirectChat(item: EmailAccountItem): DirectChatAcco
 
 /** Basic RFC-safe email format validation for UI forms & NewChatDialog (no spaces, single `@`, dotted domain). */
 const BASIC_EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/u;
+const EMAIL_HEADER_CONTROL_RE = /[\r\n\0]/u;
 
 export function isValidEmailAddress(raw: string): boolean {
+  if (EMAIL_HEADER_CONTROL_RE.test(raw)) return false;
   const trimmed = raw.trim();
   if (trimmed === "" || trimmed.length > 254) return false;
   return BASIC_EMAIL_RE.test(trimmed);
@@ -626,9 +628,12 @@ export function parseCcList(raw: string | null | undefined): string[] {
 
 /** Validates an optional comma-separated CC string; returns error message or `null`. */
 export function validateCcList(raw: string | null | undefined): string | null {
+  if (typeof raw === "string" && EMAIL_HEADER_CONTROL_RE.test(raw)) {
+    return "Địa chỉ email CC không được chứa ký tự xuống dòng hoặc ký tự điều khiển.";
+  }
   const list = parseCcList(raw);
   for (const entry of list) {
-    if (!isValidEmailAddress(extractEmailAddr(entry))) {
+    if (EMAIL_HEADER_CONTROL_RE.test(entry) || !isValidEmailAddress(extractEmailAddr(entry))) {
       return `Địa chỉ email CC không hợp lệ: “${entry}”.`;
     }
   }

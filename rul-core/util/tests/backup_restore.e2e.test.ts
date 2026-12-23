@@ -15,6 +15,9 @@ import { CHANNELS, REPO_ROOT, SECRETS, Worker, bulkMessages, buildZip, createSch
 let tmp = "";
 let bin = "";
 let n = 0;
+// These cases spawn up to 16 workers each. On GitHub runners they take 0.2-2 s normally but 4-6 s on a slow disk
+// (run 51348367677), past bun's 5 s default; only the wall-clock limit is raised, assertions are unchanged.
+const SLOW_RUNNER_MS = 30_000;
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const mode = (p: string) => statSync(p).mode & 0o777;
 /** Fresh data dir that already holds a seeded rustsale.db (or an empty-schema one). */
@@ -409,7 +412,7 @@ describe("hostile inputs", () => {
     const f2 = join(tmp, `lie${++n}.rsbak`);
     writeFileSync(f2, buildZip([{ name: "manifest.json", data: g.manB }, { name: "database.sqlite", data: g.db, usize: g.db.length + 12345 }]));
     expect((await tryBoth(f2)).r.err).toBeDefined();
-  });
+  }, SLOW_RUNNER_MS);
 
   test("junk, empty, truncated and missing inputs are errors", async () => {
     const junk = join(tmp, "junk.bin"); writeFileSync(junk, "hello junk file, definitely not a backup");
@@ -425,7 +428,7 @@ describe("hostile inputs", () => {
     }
     expect((await tryBoth(junk)).r.err?.code).toBe(-102);
     expect((await tryBoth(join(tmp, "missing.rsbak"))).r.err?.code).toBe(-101);
-  });
+  }, SLOW_RUNNER_MS);
 });
 
 describe("staging (backup.stage*)", () => {
