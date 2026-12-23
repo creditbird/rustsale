@@ -74,7 +74,7 @@ data seg 0 {
 }
 
 proof 2 rule=region_decl target=0 lo=0 hi=33554432 witness=u8:plain
-proof 3 rule=region_decl target=1 lo=0 hi=33554432 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=50331648 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=65536 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=8192 witness=i64:plain
 proof 6 rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
@@ -653,7 +653,7 @@ $fn_16 = Func 16
 local %need_0 = 0
 local %cur_1_0 = 1
 local %d_2_1 = 2
-$f16_1 = CmpGt %need_0 33554432
+$f16_1 = CmpGt %need_0 50331648
 If $f16_1
 Return -1
 End
@@ -668,9 +668,9 @@ If $f16_5
 %d_2_1 = 262144
 End
 $f16_6 = Add %cur_1_0 %d_2_1
-$f16_7 = CmpGt $f16_6 33554432
+$f16_7 = CmpGt $f16_6 50331648
 If $f16_7
-$f16_8 = Sub 33554432 %cur_1_0
+$f16_8 = Sub 50331648 %cur_1_0
 %d_2_1 = $f16_8
 End
 $f16_9 = RegionGrow 1 %d_2_1
@@ -3619,7 +3619,7 @@ $f59_55 = Sub $f59_54 2
 $f59_56 = Call 52($f59_53, $f59_55)
 %lit_n_15_13 = $f59_56
 $f59_57 = CmpGt %lit_n_15_13 0
-$f59_59 = CmpGt %lit_n_15_13 30000000
+$f59_59 = CmpGt %lit_n_15_13 45000000
 $f59_58 = MaskNot $f59_59
 $f59_60 = MaskAnd $f59_57 $f59_58
 If $f59_60

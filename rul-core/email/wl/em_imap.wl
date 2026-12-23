@@ -7,7 +7,7 @@ cap NET|CLOCK|FFI|DIVERGE;
 // Slots 0..14: persistent multi-account sync/IDLE connections; Slot 15: transient email.testConnection probe.
 
 region mem "em.mem" 0 u8 33554432 import;
-region io "em.io" 1 u8 33554432 import;
+region io "em.io" 1 u8 50331648 import;
 region aux "em.aux" 2 u8 65536 import;
 region st "em.st" 3 i64 8192 import;
 region tls_slots "tls.slots" 4 i64 256 import;
@@ -723,7 +723,7 @@ export func slot_uid_fetch(s, uid) {
       while (lb >= 0 && mem[M_TMP2 + lb] >= 48 && mem[M_TMP2 + lb] <= 57) { lb -= 1; }
       if (lb >= 0 && mem[M_TMP2 + lb] == 123) {
         let lit_n = parse_u64_mem(M_TMP2 + lb + 1, l - lb - 2);
-        if (lit_n > 0 && lit_n <= 30000000) {
+        if (lit_n > 0 && lit_n <= 45000000) {
           let rr = slot_read_exact_io(s, IO_RAW_EMAIL, lit_n, 30000);
           if (rr < 0) { return rr; }
           raw_len = lit_n;

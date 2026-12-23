@@ -18,12 +18,14 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
@@ -34,11 +36,15 @@ import { join, resolve } from "node:path";
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const BUILD_EMAIL_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-email-worker.sh");
 const BUILD_CORE_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-worker.sh");
+const BUILD_DAEMON_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-daemon.sh");
+const BUILD_CLI_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-cli.sh");
 const LEGACY_SCHEMA = join(REPO_ROOT, "rul-core", "db", "legacy_schema.sql");
 
 let tmpRoot = "";
 let emailBin = "";
 let coreBin = "";
+let daemonBin = "";
+let cliBin = "";
 let certPath = "";
 let keyPath = "";
 let certBuf: Buffer;
@@ -665,6 +671,24 @@ beforeAll(() => {
   }
   coreBin = r2.stdout.toString().trim();
 
+  const daemonOut = join(tmpRoot, "bin-daemon");
+  const r3 = Bun.spawnSync(["bash", BUILD_DAEMON_SCRIPT, daemonOut], {
+    env: { ...process.env, RUL_BIN: rulBin, RUL_STDLIB_DIR: stdlib },
+  });
+  if (r3.exitCode !== 0) {
+    throw new Error(`build-rul-daemon.sh failed:\n${r3.stderr.toString()}`);
+  }
+  daemonBin = r3.stdout.toString().trim();
+
+  const cliOut = join(tmpRoot, "bin-cli");
+  const r4 = Bun.spawnSync(["bash", BUILD_CLI_SCRIPT, cliOut], {
+    env: { ...process.env, RUL_BIN: rulBin, RUL_STDLIB_DIR: stdlib },
+  });
+  if (r4.exitCode !== 0) {
+    throw new Error(`build-rul-cli.sh failed:\n${r4.stderr.toString()}`);
+  }
+  cliBin = r4.stdout.toString().trim();
+
   // Generate ephemeral self-signed cert for 127.0.0.1 / localhost
   keyPath = join(tmpRoot, "mail.key");
   certPath = join(tmpRoot, "mail.crt");
@@ -1171,4 +1195,567 @@ describe("RS #571 Wave 3: Legacy Migration & rsale-rul-worker Compat", () => {
       await proc.exited;
     }
   });
+});
+
+// ---------------------------------------------------------------------------
+// 4. QA R1 Regression Suite: B1 (string id quoting), B2 (CC array + real CLI->Daemon->Email->SMTP),
+//    B3 (pre-DB CRLF/LF/NUL -100 & accurate failed status), B4 (>25 MiB inbound reject), N2 (EEXIST S_IFREG)
+// ---------------------------------------------------------------------------
+describe("RS #571 QA R1 Regression Tests (B1-B4 & N2)", () => {
+  test("B1: string id (including empty & escaped), numeric id, and omitted id emit valid JSON on ok and err", () => {
+    const dd = mkdtempSync(join(tmpRoot, "qa-b1-"));
+    const db = createBaseDb(dd);
+    db.close();
+
+    const input = [
+      '{"id":"em-1","op":"ping"}',
+      '{"id":"info-1","op":"engine.info"}',
+      '{"id":"","op":"ping"}',
+      '{"id":"esc\\"q","op":"ping"}',
+      '{"id":42,"op":"ping"}',
+      '{"op":"ping"}',
+      '{"id":"err-1","op":"does.not.exist"}',
+    ].join("\n") + "\n";
+
+    const res = Bun.spawnSync([emailBin, "--data-dir", dd], {
+      stdin: new Response(input),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(res.exitCode).toBe(0);
+    const lines = res.stdout.toString("utf8").trim().split("\n");
+    expect(lines.length).toBe(7);
+
+    const parsed = lines.map((l) => JSON.parse(l));
+    expect(parsed[0]).toEqual({ id: "em-1", ok: { pong: true } });
+    expect(parsed[1]).toEqual({ id: "info-1", ok: { name: "rsale-email-worker", version: "0.1.0", channel: "email" } });
+    expect(parsed[2]).toEqual({ id: "", ok: { pong: true } });
+    expect(parsed[3]).toEqual({ id: 'esc"q', ok: { pong: true } });
+    expect(parsed[4]).toEqual({ id: 42, ok: { pong: true } });
+    expect(parsed[5]).toEqual({ id: null, ok: { pong: true } });
+    expect(parsed[6].id).toBe("err-1");
+    expect(parsed[6].err.code).toBe(-102);
+  });
+
+  test("B2: CC accepts JSON array & CSV string directly and end-to-end via real rsale-cli -> rsale-daemon -> rsale-email-worker -> mock SMTP", async () => {
+    const dd = mkdtempSync(join(tmpRoot, "qa-b2-"));
+    const db = createBaseDb(dd);
+    db.close();
+
+    const PASS = "CliE2ePass#2026!";
+    const hub = new MockMailHub();
+    hub.addAccount("sender@test.local", PASS);
+    hub.addAccount("to@test.local", "pw");
+    hub.addAccount("cc1@test.local", "pw");
+    hub.addAccount("cc2@test.local", "pw");
+
+    const smtpSrv = await startMockSmtp({ hub, mode: "starttls", tlsCreds: { key: keyBuf, cert: certBuf } });
+
+    // Configure local-api-clients.json for real rsale-daemon + rsale-cli
+    const token = "tok-b2-admin";
+    const tokSha = createHash("sha256").update(token).digest("hex");
+    writeFileSync(
+      join(dd, "local-api-clients.json"),
+      JSON.stringify([{ name: "cli-b2", sha256: tokSha, scopes: ["admin"] }]),
+      { mode: 0o600 },
+    );
+
+    const stderrPath = join(dd, "daemon.stderr");
+    const daemonProc = Bun.spawn(
+      [
+        daemonBin,
+        "--desktop",
+        "--data-dir", dd,
+        "--port", "0",
+        "--secret-store", "file",
+        "--secrets-dir", join(dd, "secrets"),
+        "--worker-bin", coreBin,
+      ],
+      {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: Bun.file(stderrPath),
+        env: {
+          ...process.env,
+          RSALE_EMAIL_WORKER_BIN: emailBin,
+          RSALE_EMAIL_CA_FILE: certPath,
+        },
+      },
+    );
+
+    const waitPort = async () => {
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        if (existsSync(stderrPath)) {
+          const txt = readFileSync(stderrPath, "utf8");
+          const m = txt.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
+          if (m) return Number(m[1]);
+        }
+        await sleep(40);
+      }
+      throw new Error(`daemon failed to bind: ${existsSync(stderrPath) ? readFileSync(stderrPath, "utf8") : ""}`);
+    };
+
+    const runCli = async (args: string[], extraEnv: Record<string, string> = {}) => {
+      const p = Bun.spawn([cliBin, ...args], {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: dd,
+          RSALE_API_URL: `http://127.0.0.1:${port}`,
+          RSALE_LOCAL_API_TOKEN: token,
+          ...extraEnv,
+        },
+      });
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      return { code: await p.exited, out, err };
+    };
+
+    let port = 0;
+    try {
+      port = await waitPort();
+
+      // 1. Create email account through real rsale-cli -> rsale-daemon -> rsale-email-worker
+      const cr = await runCli(
+        [
+          "email", "create",
+          "--name", "CLI Sender",
+          "--from-email", "sender@test.local",
+          "--from-name", "CLI Sender",
+          "--smtp-host", "127.0.0.1",
+          "--smtp-port", String(smtpSrv.port),
+          "--smtp-security", "starttls",
+          "--smtp-username", "sender@test.local",
+          "--imap-enabled", "false",
+        ],
+        { RSALE_EMAIL_PASSWORD: PASS },
+      );
+      expect(cr.code).toBe(0);
+      const crJson = JSON.parse(cr.out);
+      const accId: number = crJson.channelAccountId ?? crJson.result?.channelAccountId;
+      expect(accId).toBeGreaterThan(0);
+
+      // 2. Real rsale-cli chat start --channel email --cc "cc1@test.local, cc2@test.local" (sends JSON string[]!)
+      const st = await runCli([
+        "chat", "start",
+        "--channel", "email",
+        "--target", "to@test.local",
+        "--subject", "B2 CLI Start Subject",
+        "--cc", "cc1@test.local, cc2@test.local",
+        "--text", "Hello from real CLI chat start with CC array!",
+        "--channel-account-id", String(accId),
+      ]);
+      expect(st.code).toBe(0);
+      const stJson = JSON.parse(st.out);
+      const stRes = stJson.result ?? stJson;
+      expect(stRes.status).toBe("sent");
+      const convId: number = stRes.conversationId;
+      expect(convId).toBeGreaterThan(0);
+
+      expect(hub.capturedSmtp.length).toBe(1);
+      const m1 = hub.capturedSmtp[0]!;
+      expect(m1.rcptTo.map((r) => r.toLowerCase())).toEqual(
+        expect.arrayContaining(["<to@test.local>", "<cc1@test.local>", "<cc2@test.local>"]),
+      );
+      expect(m1.data).toMatch(/^Cc:\s*cc1@test\.local,\s*cc2@test\.local\r?$/im);
+
+      // 3. Real rsale-cli chat send --conversation-id <id> --cc "cc1@test.local, cc2@test.local" (sends JSON string[]!)
+      const sn = await runCli([
+        "chat", "send",
+        "--conversation-id", String(convId),
+        "--subject", "B2 CLI Reply Subject",
+        "--cc", "cc1@test.local, cc2@test.local",
+        "--text", "Hello from real CLI chat send with CC array!",
+      ]);
+      expect(sn.code).toBe(0);
+      const snJson = JSON.parse(sn.out);
+      const snRes = snJson.result ?? snJson;
+      expect(snRes.status).toBe("sent");
+
+      expect(hub.capturedSmtp.length).toBe(2);
+      const m2 = hub.capturedSmtp[1]!;
+      expect(m2.rcptTo.map((r) => r.toLowerCase())).toEqual(
+        expect.arrayContaining(["<to@test.local>", "<cc1@test.local>", "<cc2@test.local>"]),
+      );
+      expect(m2.data).toMatch(/^Cc:\s*cc1@test\.local,\s*cc2@test\.local\r?$/im);
+
+      // 4. Direct HTTP sendBatch with CC array also delivers 100% CC
+      const bRes = await fetch(`http://127.0.0.1:${port}/v1/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          target: "engine",
+          op: "conversationActions.sendBatch",
+          args: {
+            conversationId: convId,
+            clientBatchId: "b2-batch-1",
+            subject: "B2 Batch CC",
+            cc: ["cc1@test.local", "cc2@test.local"],
+            parts: [{ text: "Batch body with CC array" }],
+          },
+        }),
+      });
+      expect(bRes.status).toBe(200);
+      const bBody: any = await bRes.json();
+      expect(bBody.result.messages[0].status).toBe("sent");
+      expect(hub.capturedSmtp.length).toBe(3);
+      const m3 = hub.capturedSmtp[2]!;
+      expect(m3.rcptTo.map((r) => r.toLowerCase())).toEqual(
+        expect.arrayContaining(["<to@test.local>", "<cc1@test.local>", "<cc2@test.local>"]),
+      );
+      expect(m3.data).toMatch(/^Cc:\s*cc1@test\.local,\s*cc2@test\.local\r?$/im);
+    } finally {
+      try { (daemonProc.stdin as any).end(); } catch { /* ignore */ }
+      const exited = await Promise.race([daemonProc.exited.then(() => true), sleep(4000).then(() => false)]);
+      if (!exited) {
+        daemonProc.kill("SIGKILL");
+        await daemonProc.exited;
+      }
+      await smtpSrv.close();
+    }
+  }, 45000);
+
+  test("B3: pre-DB CRLF/LF/NUL rejection (-100, 0 DB rows) & accurate status='failed' + redacted error on SMTP 535 and symlink/traversal attachments", async () => {
+    const dd = mkdtempSync(join(tmpRoot, "qa-b3-"));
+    const db = createBaseDb(dd);
+    db.close();
+
+    const SECRET_PW = "B3_Secret#535Pass!";
+    const SECRET_B64 = Buffer.from(SECRET_PW, "utf8").toString("base64");
+    const SECRET_P1 = Buffer.from(`\0fail@test.local\0${SECRET_PW}`, "utf8").toString("base64");
+
+    const hub = new MockMailHub();
+    hub.addAccount("ok@test.local", "okpass");
+    const smtpOk = await startMockSmtp({ hub, mode: "plain" });
+    const smtp535 = await startMockSmtp({
+      hub,
+      mode: "plain",
+      rejectAuthWith: `535 Auth failed raw=${SECRET_PW} b64=${SECRET_B64} p1=${SECRET_P1}`,
+    });
+
+    const w = new EmailWorkerClient(emailBin, dd);
+    try {
+      const sOk = await w.call("email.save", {
+        name: "OK Acc",
+        fromEmail: "ok@test.local",
+        smtpHost: "127.0.0.1",
+        smtpPort: smtpOk.port,
+        smtpSecurity: "NONE",
+        smtpUsername: "ok@test.local",
+        password: "okpass",
+        imapEnabled: false,
+      });
+      const okAccId: number = sOk.ok.channelAccountId;
+
+      const sFail = await w.call("email.save", {
+        name: "Fail 535 Acc",
+        fromEmail: "fail@test.local",
+        smtpHost: "127.0.0.1",
+        smtpPort: smtp535.port,
+        smtpSecurity: "NONE",
+        smtpUsername: "fail@test.local",
+        password: SECRET_PW,
+        imapEnabled: false,
+      });
+      const failAccId: number = sFail.ok.channelAccountId;
+
+      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const countRows = () => ({
+        convs: (roDb.query("SELECT COUNT(*) c FROM channel_conversations").get() as any).c as number,
+        msgs: (roDb.query("SELECT COUNT(*) c FROM messages").get() as any).c as number,
+        jobs: (roDb.query("SELECT COUNT(*) c FROM message_outbox_jobs").get() as any).c as number,
+      });
+
+      // Part 1: Pre-DB CRLF/LF/NUL & invalid CC rejection on startDirect -> 0 DB rows inserted!
+      const beforeStart = countRows();
+      for (const badParams of [
+        { channelAccountId: okAccId, to: "peer@test.local", subject: "Hi\r\nBcc: evil@x.vn", initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", subject: "Hi\nX-Inject: 1", initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", subject: "Hi\x00Null", initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", cc: "a@x.vn\r\nBcc: evil@x.vn", initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", cc: ["a@x.vn\nBcc: evil@x.vn"], initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", cc: ["<evil@x.vn>"], initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", cc: [123], initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local", displayName: "Bad\r\nName", initialMessage: "body" },
+        { channelAccountId: okAccId, to: "peer@test.local\r\n", subject: "Ok", initialMessage: "body" },
+      ]) {
+        const r = await w.call("conversationNetwork.startDirect", badParams);
+        expect(r.err).toBeDefined();
+        expect(r.err.code).toBe(-100);
+        expect(countRows()).toEqual(beforeStart);
+      }
+
+      // Create one valid conversation on okAccId to test sendMessage & sendBatch pre-DB rejection
+      const validSd = await w.call("conversationNetwork.startDirect", {
+        channelAccountId: okAccId,
+        to: "peer@test.local",
+        subject: "Clean Thread",
+      });
+      expect(validSd.err).toBeUndefined();
+      const okConvId: number = validSd.ok.conversationId;
+      const beforeSend = countRows();
+
+      for (const badSend of [
+        { conversationId: okConvId, subject: "Bad\r\nSubj", text: "x" },
+        { conversationId: okConvId, cc: "ok@x.vn\r\nBcc: e@x.vn", text: "x" },
+        { conversationId: okConvId, cc: ["ok@x.vn", "bad\n@x.vn"], text: "x" },
+        { conversationId: okConvId, cc: ["not-an-email"], text: "x" },
+      ]) {
+        const r = await w.call("conversationActions.sendMessage", badSend);
+        expect(r.err).toBeDefined();
+        expect(r.err.code).toBe(-100);
+        expect(countRows()).toEqual(beforeSend);
+
+        const rb = await w.call("conversationActions.sendBatch", {
+          ...badSend,
+          parts: [{ text: "batch x" }],
+        });
+        expect(rb.err).toBeDefined();
+        expect(rb.err.code).toBe(-100);
+        expect(countRows()).toEqual(beforeSend);
+      }
+
+      // Part 2: SMTP 535 auth failure -> MUST return status="failed" + redacted error (NEVER "sent"!)
+      const failSd = await w.call("conversationNetwork.startDirect", {
+        channelAccountId: failAccId,
+        to: "peer@test.local",
+        subject: "Will Fail 535",
+        initialMessage: "Trigger 535 on startDirect",
+      });
+      expect(failSd.err).toBeUndefined();
+      expect(failSd.ok.status).toBe("failed");
+      expect(typeof failSd.ok.error).toBe("string");
+      expect(failSd.ok.error.length).toBeGreaterThan(0);
+      const failSdStr = JSON.stringify(failSd);
+      expect(failSdStr).not.toContain(SECRET_PW);
+      expect(failSdStr).not.toContain(SECRET_B64);
+      expect(failSdStr).not.toContain(SECRET_P1);
+
+      const dbFailMsg1 = roDb.query("SELECT status, error_message FROM messages WHERE id = ?").get(failSd.ok.id) as any;
+      expect(dbFailMsg1.status).toBe("failed");
+      expect(dbFailMsg1.error_message).not.toContain(SECRET_PW);
+
+      const failSm = await w.call("conversationActions.sendMessage", {
+        conversationId: failSd.ok.conversationId,
+        text: "Trigger 535 on sendMessage",
+      });
+      expect(failSm.err).toBeUndefined();
+      expect(failSm.ok.status).toBe("failed");
+      expect(failSm.ok.error).toBeTruthy();
+      expect(JSON.stringify(failSm)).not.toContain(SECRET_PW);
+      expect(JSON.stringify(failSm)).not.toContain(SECRET_B64);
+      expect(JSON.stringify(failSm)).not.toContain(SECRET_P1);
+
+      const failSb = await w.call("conversationActions.sendBatch", {
+        conversationId: failSd.ok.conversationId,
+        clientBatchId: "fail-batch-1",
+        parts: [{ text: "Trigger 535 on sendBatch" }],
+      });
+      expect(failSb.err).toBeUndefined();
+      expect(failSb.ok.messages[0].status).toBe("failed");
+      expect(failSb.ok.messages[0].error).toBeTruthy();
+      expect(JSON.stringify(failSb)).not.toContain(SECRET_PW);
+
+      // Part 3: Outbound symlink & ".." traversal attachments -> MUST return status="failed" (NEVER "sent"!) & 0 SMTP sent!
+      const outsideFile = join(dd, "outside-secret.txt");
+      writeFileSync(outsideFile, "TOP SECRET OUTSIDE SPOOL");
+      symlinkSync(outsideFile, join(dd, "attachments-spool", "evil-symlink.txt"));
+
+      const rwDb = new Database(join(dd, "rustsale.db"));
+      rwDb.query(
+        `INSERT INTO conversation_staged_attachments (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
+         VALUES ('sa-sym', ?, 'staged-sym', 'file', 'text/plain', 'evil.txt', 24, 'attachments-spool/evil-symlink.txt', 'staged', '2027-01-01T00:00:00Z', '2026-12-23T00:00:00Z'),
+                ('sa-dot', ?, 'staged-dot', 'file', 'text/plain', 'dot.txt', 24, 'attachments-spool/../outside-secret.txt', 'staged', '2027-01-01T00:00:00Z', '2026-12-23T00:00:00Z')`,
+      ).run(okConvId, okConvId);
+      rwDb.close();
+
+      const smtpBeforeAtt = hub.capturedSmtp.length;
+      const rSym = await w.call("conversationActions.sendMessage", {
+        conversationId: okConvId,
+        text: "Should fail symlink",
+        stagedAttachmentId: "staged-sym",
+      });
+      expect(rSym.err).toBeUndefined();
+      expect(rSym.ok.status).toBe("failed");
+      expect(rSym.ok.error).toBeTruthy();
+      expect((roDb.query("SELECT status FROM messages WHERE id = ?").get(rSym.ok.id) as any).status).toBe("failed");
+
+      const rDot = await w.call("conversationActions.sendMessage", {
+        conversationId: okConvId,
+        text: "Should fail dotdot",
+        stagedAttachmentId: "staged-dot",
+      });
+      expect(rDot.err).toBeUndefined();
+      expect(rDot.ok.status).toBe("failed");
+      expect(rDot.ok.error).toBeTruthy();
+      expect((roDb.query("SELECT status FROM messages WHERE id = ?").get(rDot.ok.id) as any).status).toBe("failed");
+      expect(hub.capturedSmtp.length).toBe(smtpBeforeAtt);
+
+      roDb.close();
+    } finally {
+      await w.stop();
+      await Promise.all([smtpOk.close(), smtp535.close()]);
+    }
+  }, 30000);
+
+  test("B4 & N2: inbound >25 MiB (26 MiB Base64, QP, raw 8bit) rejected with 0 spool files/0 DB rows; symlink EEXIST rejected while S_IFREG dedup works", async () => {
+    const dd = mkdtempSync(join(tmpRoot, "qa-b4-n2-"));
+    const db = createBaseDb(dd);
+    db.close();
+
+    const hub = new MockMailHub();
+    hub.addAccount("inbox@test.local", "inpass");
+    const smtpSrv = await startMockSmtp({ hub, mode: "plain" });
+    const imapSrv = await startMockImap({ hub, mode: "tls", tlsCreds: { key: keyBuf, cert: certBuf } });
+
+    const w = new EmailWorkerClient(emailBin, dd, { RSALE_EMAIL_CA_FILE: certPath });
+    try {
+      const saved = await w.call("email.save", {
+        name: "Inbound Check",
+        fromEmail: "inbox@test.local",
+        smtpHost: "127.0.0.1",
+        smtpPort: smtpSrv.port,
+        smtpSecurity: "NONE",
+        smtpUsername: "inbox@test.local",
+        password: "inpass",
+        imapEnabled: true,
+        imapHost: "127.0.0.1",
+        imapPort: imapSrv.port,
+        imapSecurity: "TLS",
+        imapUsername: "inbox@test.local",
+        syncFolders: ["INBOX"],
+      });
+      expect(saved.err).toBeUndefined();
+      const accId: number = saved.ok.channelAccountId;
+      const spoolDir = join(dd, "attachments-spool");
+
+      // --- B4: 26 MiB inbound attachments in all 3 transfer encodings (Base64, QP, raw 8bit) ---
+      const BIG_LEN = 26 * 1024 * 1024; // 26 MiB = 27,262,976 bytes (> 25 MiB = 26,214,400)
+      const bigRawBuf = Buffer.alloc(BIG_LEN, 0x41); // 'A' * 26 MiB
+      // Base64 of 26 MiB (single block or wrapped — decoder strips whitespace; no-wrap keeps wire size ~36.3 MB < 45 MB)
+      const bigB64Buf = Buffer.from(bigRawBuf.toString("base64"), "ascii");
+
+      const buildBigEmail = (msgId: string, cte: string, fname: string, payload: Buffer): Buffer => {
+        const head = Buffer.from(
+          [
+            `From: sender@big.test`,
+            `To: inbox@test.local`,
+            `Subject: Big ${cte}`,
+            `Message-ID: ${msgId}`,
+            `MIME-Version: 1.0`,
+            `Content-Type: multipart/mixed; boundary="BIGBND"`,
+            ``,
+            `--BIGBND`,
+            `Content-Type: text/plain; charset="utf-8"`,
+            ``,
+            `Body preserved for ${cte}`,
+            `--BIGBND`,
+            `Content-Type: application/octet-stream; name="${fname}"`,
+            `Content-Disposition: attachment; filename="${fname}"`,
+            `Content-Transfer-Encoding: ${cte}`,
+            ``,
+          ].join("\r\n") + "\r\n",
+          "utf8",
+        );
+        const tail = Buffer.from(`\r\n--BIGBND--\r\n`, "utf8");
+        return Buffer.concat([head, payload, tail]);
+      };
+
+      hub.deliver("inbox@test.local", buildBigEmail("<b4-raw-26m@big.test>", "8bit", "huge-raw.bin", bigRawBuf));
+      hub.deliver("inbox@test.local", buildBigEmail("<b4-qp-26m@big.test>", "quoted-printable", "huge-qp.bin", bigRawBuf));
+      hub.deliver("inbox@test.local", buildBigEmail("<b4-b64-26m@big.test>", "base64", "huge-b64.bin", bigB64Buf));
+
+      const syncB4 = await w.call("email.syncNow", { channelAccountId: accId }, 25000);
+      expect(syncB4.err).toBeUndefined();
+      expect(syncB4.ok.fetchedMessages).toBe(3);
+
+      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      for (const mid of ["<b4-raw-26m@big.test>", "<b4-qp-26m@big.test>", "<b4-b64-26m@big.test>"]) {
+        const mRow = roDb.query("SELECT id, text_content FROM messages WHERE provider_message_id = ?").get(mid) as any;
+        expect(mRow).toBeTruthy();
+        expect(mRow.text_content).toContain("Body preserved");
+        const attCnt = (roDb.query("SELECT COUNT(*) c FROM message_attachments WHERE message_id = ?").get(mRow.id) as any).c;
+        expect(attCnt).toBe(0);
+      }
+      expect(readdirSync(spoolDir).length).toBe(0);
+
+      // --- N2: Symlink EEXIST at attachments-spool/<sha256>.txt MUST be rejected (0 DB rows, decoy untouched) ---
+      const trapPayload = Buffer.from("N2 symlink EEXIST collision test payload", "utf8");
+      const trapSha = createHash("sha256").update(trapPayload).digest("hex");
+      const decoyPath = join(dd, "decoy-target.txt");
+      writeFileSync(decoyPath, "UNTOUCHED_DECOY");
+      const symTargetPath = join(spoolDir, `${trapSha}.txt`);
+      symlinkSync(decoyPath, symTargetPath);
+
+      const n2Email = [
+        `From: attacker@evil.test`,
+        `To: inbox@test.local`,
+        `Subject: N2 Symlink Test`,
+        `Message-ID: <n2-symlink@evil.test>`,
+        `MIME-Version: 1.0`,
+        `Content-Type: multipart/mixed; boundary="N2BND"`,
+        ``,
+        `--N2BND`,
+        `Content-Type: text/plain; charset="utf-8"`,
+        ``,
+        `Symlink check body`,
+        `--N2BND`,
+        `Content-Type: text/plain; name="trap.txt"`,
+        `Content-Disposition: attachment; filename="trap.txt"`,
+        `Content-Transfer-Encoding: base64`,
+        ``,
+        trapPayload.toString("base64"),
+        `--N2BND--`,
+        ``,
+      ].join("\r\n");
+      hub.deliver("inbox@test.local", Buffer.from(n2Email, "utf8"));
+
+      // Also deliver a valid regular-file dedup case to prove S_IFREG EEXIST still succeeds!
+      const goodPayload = Buffer.from("Valid regular dedup payload", "utf8");
+      const goodSha = createHash("sha256").update(goodPayload).digest("hex");
+      writeFileSync(join(spoolDir, `${goodSha}.txt`), goodPayload, { mode: 0o600 });
+      const dedupEmail = [
+        `From: friend@good.test`,
+        `To: inbox@test.local`,
+        `Subject: N2 Regular Dedup`,
+        `Message-ID: <n2-dedup-ok@good.test>`,
+        `MIME-Version: 1.0`,
+        `Content-Type: multipart/mixed; boundary="N2OK"`,
+        ``,
+        `--N2OK`,
+        `Content-Type: text/plain; charset="utf-8"`,
+        ``,
+        `Regular dedup body`,
+        `--N2OK`,
+        `Content-Type: text/plain; name="ok.txt"`,
+        `Content-Disposition: attachment; filename="ok.txt"`,
+        `Content-Transfer-Encoding: base64`,
+        ``,
+        goodPayload.toString("base64"),
+        `--N2OK--`,
+        ``,
+      ].join("\r\n");
+      hub.deliver("inbox@test.local", Buffer.from(dedupEmail, "utf8"));
+
+      const syncN2 = await w.call("email.syncNow", { channelAccountId: accId }, 10000);
+      expect(syncN2.err).toBeUndefined();
+
+      const n2Msg = roDb.query("SELECT id FROM messages WHERE provider_message_id = '<n2-symlink@evil.test>'").get() as any;
+      expect(n2Msg).toBeTruthy();
+      expect((roDb.query("SELECT COUNT(*) c FROM message_attachments WHERE message_id = ?").get(n2Msg.id) as any).c).toBe(0);
+      expect(lstatSync(symTargetPath).isSymbolicLink()).toBe(true);
+      expect(readFileSync(decoyPath, "utf8")).toBe("UNTOUCHED_DECOY");
+
+      const okMsg = roDb.query("SELECT id FROM messages WHERE provider_message_id = '<n2-dedup-ok@good.test>'").get() as any;
+      expect(okMsg).toBeTruthy();
+      const okAtt = roDb.query("SELECT local_path FROM message_attachments WHERE message_id = ?").get(okMsg.id) as any;
+      expect(okAtt?.local_path).toBe(`attachments-spool/${goodSha}.txt`);
+
+      roDb.close();
+    } finally {
+      await w.stop();
+      await Promise.all([smtpSrv.close(), imapSrv.close()]);
+    }
+  }, 60000);
 });

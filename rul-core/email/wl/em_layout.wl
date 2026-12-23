@@ -3,12 +3,12 @@
 //
 // Region budget (31/64 total across entire linked binary):
 //   em.mem  (u8:plain, initial 2 MiB, grows on demand up to 32 MiB)
-//   em.io   (u8:plain, initial 512 KiB, grows on demand up to 32 MiB)
+//   em.io   (u8:plain, initial 512 KiB, grows on demand up to 48 MiB)
 //   em.aux  (u8:plain, 64 KiB fixed scratch for ptr_mut FFI outputs, stat, pollfd, GCM tags)
 //   em.st   (i64:plain, 8192 words = 64 KiB state & IMAP multi-account slot table)
 
 const EM_MEM_MAX = 33554432;
-const EM_IO_MAX = 33554432;
+const EM_IO_MAX = 50331648;
 const EM_AUX_MAX = 65536;
 const EM_ST_MAX = 8192;
 

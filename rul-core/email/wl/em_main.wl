@@ -12,7 +12,7 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // Exit codes: 0 ok, 64 usage/flag error, 74 lock IO error, 75 lock busy, 78 data-dir missing/invalid.
 
 region mem "em.mem" 0 u8 33554432 import;
-region io "em.io" 1 u8 33554432 import;
+region io "em.io" 1 u8 50331648 import;
 region aux "em.aux" 2 u8 65536 import;
 region st "em.st" 3 i64 8192 import;
 region j_src "json.src" 4 u8 4194304 import;

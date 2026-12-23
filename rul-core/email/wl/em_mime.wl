@@ -6,7 +6,7 @@ cap FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // and outbound multipart/mixed MIME builder into smtp.body.
 
 region mem "em.mem" 0 u8 33554432 import;
-region io "em.io" 1 u8 33554432 import;
+region io "em.io" 1 u8 50331648 import;
 region aux "em.aux" 2 u8 65536 import;
 region st "em.st" 3 i64 8192 import;
 region sha_msg "sha256.msg" 4 u8 67108864 import;
@@ -23,6 +23,7 @@ import smtp::set_content_type(2) @smtp_meta;
 
 ffi c_open "libc.so.6" "open" (nul, i, i) -> i32;
 ffi c_fstat "libc.so.6" "fstat" (i, mut) -> i32;
+ffi c_statx "libc.so.6" "statx" (i, nul, i, i, mut) -> i32;
 ffi c_read "libc.so.6" "read" (i, mut, i) -> i64;
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_close "libc.so.6" "close" (i) -> i32;
@@ -175,7 +176,7 @@ func b64_dec_io_to_mem(io_off, io_len, dst_off, dst_cap) {
       if (pad < 2 && op + 1 <= dst_cap) { mem[dst_off + op] = ((q1 << 4) | (q2 >> 2)) & 255; op += 1; }
       if (pad < 1 && op + 1 <= dst_cap) { mem[dst_off + op] = ((q2 << 6) | q3) & 255; op += 1; }
       qn = 0;
-      if (pad > 0) { break; }
+      if (pad > 0 || op >= dst_cap) { break; }
     }
   }
   return op;
@@ -210,7 +211,7 @@ func b64_dec_mem_to_mem(src_off, src_len, dst_off, dst_cap) {
       if (pad < 2 && op + 1 <= dst_cap) { mem[dst_off + op] = ((q1 << 4) | (q2 >> 2)) & 255; op += 1; }
       if (pad < 1 && op + 1 <= dst_cap) { mem[dst_off + op] = ((q2 << 6) | q3) & 255; op += 1; }
       qn = 0;
-      if (pad > 0) { break; }
+      if (pad > 0 || op >= dst_cap) { break; }
     }
   }
   return op;
@@ -535,7 +536,7 @@ func spool_attachment(data_off, data_len, fn_off, fn_len) {
   let abs_len = ap - AUX_STR;
 
   // Atomic exclusive create (0xA00C1 = O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600 = 0x180).
-  // If already exists (dedup!), open fails with EEXIST and we keep existing file!
+  // N2: If open fails, ONLY treat as SHA-256 dedup hit when statx(AT_SYMLINK_NOFOLLOW) confirms S_IFREG!
   let fd = c_open(@aux(AUX_STR, abs_len + 1), 0xA00C1, 0x180);
   if (fd >= 0) {
     c_fchmod(fd, 0x180);
@@ -548,6 +549,20 @@ func spool_attachment(data_off, data_len, fn_off, fn_len) {
       sent += w;
     }
     c_close(fd);
+    if (sent != data_len) { return -4; }
+  } else {
+    // Copy path to mem[M_TMP2..] so nul path and mut statx buffer live in disjoint regions.
+    let k = 0;
+    while (k <= abs_len) { mem[M_TMP2 + k] = aux[AUX_STR + k]; k += 1; }
+    aux_zero(AUX_STAT, 256);
+    // AT_FDCWD=-100, AT_SYMLINK_NOFOLLOW=0x100 (256), STATX_TYPE|STATX_SIZE=0x201 (513)
+    if (c_statx(-100, @mem(M_TMP2, abs_len + 1), 256, 513, @aux(AUX_STAT, 256)) != 0) {
+      return -4;
+    }
+    let stx_mode = aux_ld16le(AUX_STAT + 28);
+    if ((stx_mode & 0xF000) != 0x8000) {
+      return -5;
+    }
   }
 
   // Copy mime type (strip parameters after ';')
@@ -676,17 +691,23 @@ func handle_mime_part(p_st, p_en, depth) {
   if (fn_len > 0 && !is_plain && !is_html) { is_att = 1; }
 
   if (is_att) {
-    let need = M_DYNAMIC + (body_len < MAX_ATT_BYTES ? body_len : MAX_ATT_BYTES) + 64;
-    if (em_ensure_mem(need) < 0) { return -1; }
-    let dcap = MAX_ATT_BYTES;
-    let dlen = 0;
-    if (cte == 1) { dlen = b64_dec_io_to_mem(b_st, body_len, M_DYNAMIC, dcap); }
-    else if (cte == 2) { dlen = qp_dec_io_to_mem(b_st, body_len, M_DYNAMIC, dcap); }
-    else {
-      dlen = body_len < dcap ? body_len : dcap;
+    // B4: Strictly reject inbound attachments > MAX_ATT_BYTES (25 MiB = 26214400) across all 3 decode
+    // branches (Base64, Quoted-Printable, raw 7bit/8bit/binary) — never write a truncated spool file or DB row!
+    if (cte == 0) {
+      if (body_len > MAX_ATT_BYTES) { return 0; }
+      if (em_ensure_mem(M_DYNAMIC + body_len + 64) < 0) { return -1; }
       let k = 0;
-      while (k < dlen) { mem[M_DYNAMIC + k] = io[b_st + k]; k += 1; }
+      while (k < body_len) { mem[M_DYNAMIC + k] = io[b_st + k]; k += 1; }
+      if (body_len > 0) { spool_attachment(M_DYNAMIC, body_len, MH_FN1, fn_len); }
+      return 0;
     }
+    let probe_cap = MAX_ATT_BYTES + 1;
+    let est = body_len < probe_cap ? body_len : probe_cap;
+    if (em_ensure_mem(M_DYNAMIC + est + 64) < 0) { return -1; }
+    let dlen = 0;
+    if (cte == 1) { dlen = b64_dec_io_to_mem(b_st, body_len, M_DYNAMIC, probe_cap); }
+    else { dlen = qp_dec_io_to_mem(b_st, body_len, M_DYNAMIC, probe_cap); }
+    if (dlen > MAX_ATT_BYTES) { return 0; }
     if (dlen > 0) { spool_attachment(M_DYNAMIC, dlen, MH_FN1, fn_len); }
     return 0;
   }

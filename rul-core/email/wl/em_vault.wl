@@ -14,7 +14,7 @@ region sv_meta "sv.meta" 3 i64 64 import;
 region b64_in "base64.in" 4 u8 67108864 import;
 region b64_out "base64.out" 5 u8 67108864 import;
 region mem "em.mem" 6 u8 33554432 export;
-region io "em.io" 7 u8 33554432 export;
+region io "em.io" 7 u8 50331648 export;
 region aux "em.aux" 8 u8 65536 export;
 region st "em.st" 9 i64 8192 export;
 

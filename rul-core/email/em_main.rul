@@ -96,7 +96,7 @@ data seg 0 {
 }
 
 proof 2 rule=region_decl target=0 lo=0 hi=33554432 witness=u8:plain
-proof 3 rule=region_decl target=1 lo=0 hi=33554432 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=50331648 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=65536 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=8192 witness=i64:plain
 proof 6 rule=region_decl target=4 lo=0 hi=4194304 witness=u8:plain
@@ -1522,7 +1522,7 @@ $fn_13 = Func 13
 local %need_0 = 0
 local %cur_1_0 = 1
 local %d_2_1 = 2
-$f13_1 = CmpGt %need_0 33554432
+$f13_1 = CmpGt %need_0 50331648
 If $f13_1
 Return -1
 End
@@ -1537,9 +1537,9 @@ If $f13_5
 %d_2_1 = 262144
 End
 $f13_6 = Add %cur_1_0 %d_2_1
-$f13_7 = CmpGt $f13_6 33554432
+$f13_7 = CmpGt $f13_6 50331648
 If $f13_7
-$f13_8 = Sub 33554432 %cur_1_0
+$f13_8 = Sub 50331648 %cur_1_0
 %d_2_1 = $f13_8
 End
 $f13_9 = RegionGrow 1 %d_2_1

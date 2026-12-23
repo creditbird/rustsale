@@ -5,7 +5,7 @@ cap STDIO|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // outbox claim/complete/fail, and conversationNetwork/conversationActions DB operations.
 
 region mem "em.mem" 0 u8 33554432 import;
-region io "em.io" 1 u8 33554432 import;
+region io "em.io" 1 u8 50331648 import;
 region aux "em.aux" 2 u8 65536 import;
 region st "em.st" 3 i64 8192 import;
 region sql_h "sqlitx.handles" 4 i64 64 import;

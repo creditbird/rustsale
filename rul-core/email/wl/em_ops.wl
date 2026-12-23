@@ -5,7 +5,7 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // and Multi-Account Non-Blocking IMAP Supervisor (poll() + IDLE + 45s fallback).
 
 region mem "em.mem" 0 u8 33554432 import;
-region io "em.io" 1 u8 33554432 import;
+region io "em.io" 1 u8 50331648 import;
 region aux "em.aux" 2 u8 65536 import;
 region st "em.st" 3 i64 8192 import;
 region j_src "json.src" 4 u8 4194304 import;
@@ -225,6 +225,7 @@ data R_SD_4 str ",\"channel\":\"email\",\"status\":";
 data R_SD_SENT str "\"sent\"}";
 data R_SD_QUEUED str "\"queued\"}";
 data R_SD_CREATED str "\"created\"}";
+data R_SD_FAILED_1 str "\"failed\",\"error\":";
 
 data R_BAT_1 str "{\"batchId\":";
 data R_BAT_2 str ",\"clientBatchId\":";
@@ -245,6 +246,7 @@ data M_SMTP_TLS str "Lỗi bắt tay TLS/STARTTLS máy chủ SMTP";
 data M_SMTP_CONN str "Không thể kết nối tới máy chủ SMTP";
 data M_SMTP_TO str "Quá thời gian kết nối máy chủ SMTP";
 data M_SMTP_ERR str "Lỗi kết nối SMTP";
+data M_ATT_ERR str "Tệp đính kèm không hợp lệ hoặc vượt quá giới hạn";
 data M_IMAP_OK str "Kết nối, đăng nhập IMAP và mở INBOX thành công";
 data M_IMAP_SKIP str "Chưa bật đồng bộ IMAP";
 data M_IMAP_AUTH str "Đăng nhập IMAP thất bại (sai tài khoản hoặc mật khẩu)";
@@ -293,6 +295,7 @@ const ST_OUT_MSG_ID = 57;
 const ST_OUT_ACC_ID = 58;
 const ST_REQ_ID_OFF = 60;
 const ST_REQ_ID_LEN = 61;
+const ST_TARGET_ERR_LEN = 62;
 
 // Active IMAP account list temp array in em.st[4800..4832)
 const ST_ACTIVE_ACCS = 4800;
@@ -422,14 +425,85 @@ func valid_host(off, len) {
 func valid_email(off, len) {
   if (len < 3 || len > 320) { return 0; }
   let at = 0;
+  let at_pos = -1;
   let i = 0;
   while (i < len) {
     let c = mem[off + i];
-    if (c <= 32 || c == 60 || c == 62 || c == 127) { return 0; }
-    if (c == 64) { at += 1; }
+    if (c <= 32 || c == 44 || c == 59 || c == 60 || c == 62 || c == 127) { return 0; }
+    if (c == 64) { at += 1; at_pos = i; }
     i += 1;
   }
-  return at == 1 ? 1 : 0;
+  return (at == 1 && at_pos > 0 && at_pos + 1 < len) ? 1 : 0;
+}
+
+func append_cc_addr(dst, op, cap, src_sp) {
+  let src = sp_off(src_sp);
+  let slen = sp_len(src_sp);
+  if (has_crlf_or_nul(src, slen)) { return -1; }
+  let st_i = 0;
+  let en_i = slen;
+  while (st_i < en_i && (mem[src + st_i] == 32 || mem[src + st_i] == 9)) { st_i += 1; }
+  while (en_i > st_i && (mem[src + en_i - 1] == 32 || mem[src + en_i - 1] == 9)) { en_i -= 1; }
+  let alen = en_i - st_i;
+  if (!valid_email(src + st_i, alen)) { return -1; }
+  let need = alen + (op > 0 ? 2 : 0);
+  if (op + need > cap) { return -1; }
+  if (op > 0) {
+    mem[dst + op] = 44;
+    mem[dst + op + 1] = 32;
+    op += 2;
+  }
+  m_cpy(dst + op, src + st_i, alen);
+  return op + alen;
+}
+
+// B2/B3: Accepts J_STRING (comma-separated) or J_ARRAY of J_STRINGs for `cc`.
+// Validates every email (no CR/LF/NUL/</>, valid address) and writes ", "-joined CSV into mem[dst..dst+cap).
+// Returns >=0 length (0 if absent/null/empty) or -1 on invalid type/format/overflow.
+func j_get_cc_csv(idx, dst, cap) {
+  if (idx < 0) { mem[dst] = 0; return 0; }
+  let k = json::node_kind(idx);
+  if (k == J_NULL) { mem[dst] = 0; return 0; }
+  if (k == J_STRING) {
+    let raw_l = j_get_str(idx, M_TMP2, 1024);
+    if (raw_l < 0 || has_crlf_or_nul(M_TMP2, raw_l)) { return -1; }
+    let s0 = 0; let e0 = raw_l;
+    while (s0 < e0 && (mem[M_TMP2 + s0] == 32 || mem[M_TMP2 + s0] == 9)) { s0 += 1; }
+    while (e0 > s0 && (mem[M_TMP2 + e0 - 1] == 32 || mem[M_TMP2 + e0 - 1] == 9)) { e0 -= 1; }
+    if (s0 >= e0) { mem[dst] = 0; return 0; }
+    let op = 0;
+    let i = s0;
+    let seg_st = s0;
+    while (i <= e0) {
+      if (i == e0 || mem[M_TMP2 + i] == 44) {
+        op = append_cc_addr(dst, op, cap, sp_mk(M_TMP2 + seg_st, i - seg_st));
+        if (op < 0) { return -1; }
+        seg_st = i + 1;
+      }
+      i += 1;
+    }
+    mem[dst + op] = 0;
+    return op;
+  }
+  if (k == J_ARRAY) {
+    let cnt = json::node_size(idx);
+    if (cnt == 0) { mem[dst] = 0; return 0; }
+    if (cnt > 64) { return -1; }
+    let op = 0;
+    let i = 0;
+    while (i < cnt) {
+      let elem = json::arr_get(idx, i);
+      if (elem < 0 || json::node_kind(elem) != J_STRING) { return -1; }
+      let el = j_get_str(elem, M_TMP2, 320);
+      if (el <= 0) { return -1; }
+      op = append_cc_addr(dst, op, cap, sp_mk(M_TMP2, el));
+      if (op < 0) { return -1; }
+      i += 1;
+    }
+    mem[dst + op] = 0;
+    return op;
+  }
+  return -1;
 }
 
 // ---------------- Password 4-form redaction & zeroize ----------------
@@ -525,8 +599,11 @@ func smtp_copy_cfg(dst_off, src_off, len) {
 // Sends one claimed outbox job via stdlib/smtp.rul, updates DB, emits delta, wipes secrets.
 func send_claimed_job() {
   let acc_id = st[OB_ACC_ID];
+  st[ST_ERR_LEN] = 0;
   if (em_db::load_account_cfg(acc_id) < 0) {
-    em_db::fail_outbox(0, 0);
+    m_ap_cd(M_ERR, M_ERR_NOT_FOUND.off, M_ERR_NOT_FOUND.len);
+    st[ST_ERR_LEN] = M_ERR_NOT_FOUND.len;
+    em_db::fail_outbox(M_ERR, M_ERR_NOT_FOUND.len);
     return -1;
   }
   let pass_len = em_vault::load_secret(acc_id, M_PASS, 2048);
@@ -615,8 +692,9 @@ func send_claimed_job() {
     wire_body_l = em_mime::build_multipart_outbound(M_MIME_TEXT, body_l);
     if (wire_body_l < 0) {
       zero_all_secrets();
-      m_ap_cd(M_ERR, M_SMTP_ERR.off, M_SMTP_ERR.len);
-      em_db::fail_outbox(M_ERR, M_SMTP_ERR.len);
+      m_ap_cd(M_ERR, M_ATT_ERR.off, M_ATT_ERR.len);
+      st[ST_ERR_LEN] = M_ATT_ERR.len;
+      em_db::fail_outbox(M_ERR, M_ATT_ERR.len);
       return -2;
     }
   } else {
@@ -670,23 +748,65 @@ func send_claimed_job() {
     ep += cp_l;
   }
   ep = redact_err_buf(ep);
+  st[ST_ERR_LEN] = ep;
   zero_all_secrets();
   em_db::fail_outbox(M_ERR, ep);
   em_db::set_account_status(acc_id, 0, M_ERR, ep);
   return rc;
 }
 
-func pump_outbox() {
+// Pumps up to 8 pending outbox jobs.
+// When target_mid > 0, returns target's actual delivery state: 1=sent, -1=failed (redacted error in M_JSON_RESP+240000), 0=queued.
+// When target_mid == 0, returns count of processed jobs.
+func pump_outbox_for(target_mid) {
   let did = 0;
   let guard = 0;
+  let t_state = 0;
+  st[ST_TARGET_ERR_LEN] = 0;
   while (guard < 8) {
     let cl = em_db::claim_outbox();
     if (cl <= 0) { break; }
-    send_claimed_job();
+    let cur_mid = st[OB_MSG_ID];
+    let rc = send_claimed_job();
+    if (target_mid > 0 && cur_mid == target_mid) {
+      if (rc == 0) {
+        t_state = 1;
+      } else {
+        t_state = -1;
+        let el = st[ST_ERR_LEN];
+        if (el > 4096) { el = 4096; }
+        if (el > 0) { m_cpy(M_JSON_RESP + 240000, M_ERR, el); }
+        st[ST_TARGET_ERR_LEN] = el;
+      }
+    }
     did += 1;
     guard += 1;
   }
+  if (target_mid > 0) { return t_state; }
   return did;
+}
+
+func pump_outbox() {
+  return pump_outbox_for(0);
+}
+
+func append_send_status(p, send_st) {
+  if (send_st == 1) {
+    return m_ap_cd(p, R_SD_SENT.off, R_SD_SENT.len);
+  }
+  if (send_st < 0) {
+    p = m_ap_cd(p, R_SD_FAILED_1.off, R_SD_FAILED_1.len);
+    let el = st[ST_TARGET_ERR_LEN];
+    if (el > 0) {
+      p = m_ap_jstr(p, M_JSON_RESP + 240000, el);
+    } else {
+      m_ap_cd(M_TMP3, M_SMTP_ERR.off, M_SMTP_ERR.len);
+      p = m_ap_jstr(p, M_TMP3, M_SMTP_ERR.len);
+    }
+    mem[p] = 125; p += 1;
+    return p;
+  }
+  return m_ap_cd(p, R_SD_QUEUED.off, R_SD_QUEUED.len);
 }
 
 // ---------------- IMAP Multi-Account Sync & IDLE ----------------
@@ -1156,16 +1276,27 @@ func handle_start_direct(args) {
   if (to_idx < 0) { to_idx = j_find2(args, sp_mk(AK_TO.off, AK_TO.len), sp_mk(AK_EMAIL.off, AK_EMAIL.len)); }
   if (to_idx < 0) { to_idx = j_find(args, AK_PEER_EMAIL.off, AK_PEER_EMAIL.len); }
   let to_l = j_get_str(to_idx, sp, 320);
-  if (to_l <= 0 || !valid_email(sp, to_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
+  if (to_l <= 0 || has_crlf_or_nul(sp, to_l) || !valid_email(sp, to_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
   let to_sp = sp_mk(sp, to_l); sp += to_l + 1;
 
-  let sub_l = j_get_str(j_find(args, AK_SUBJ.off, AK_SUBJ.len), sp, 1024);
+  let sub_idx = j_find(args, AK_SUBJ.off, AK_SUBJ.len);
+  let sub_l = 0;
+  if (sub_idx >= 0 && json::node_kind(sub_idx) != J_NULL) {
+    sub_l = j_get_str(sub_idx, sp, 1024);
+    if (sub_l < 0 || has_crlf_or_nul(sp, sub_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
+  }
   let sub_sp = sub_l > 0 ? sp_mk(sp, sub_l) : 0; if (sub_l > 0) { sp += sub_l + 1; }
 
-  let cc_l = j_get_str(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  let cc_l = j_get_cc_csv(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  if (cc_l < 0) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
   st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
 
-  let dn_l = j_get_str(j_find2(args, sp_mk(AK_DNAME.off, AK_DNAME.len), sp_mk(AK_DNAME_S.off, AK_DNAME_S.len)), sp, 256);
+  let dn_idx = j_find2(args, sp_mk(AK_DNAME.off, AK_DNAME.len), sp_mk(AK_DNAME_S.off, AK_DNAME_S.len));
+  let dn_l = 0;
+  if (dn_idx >= 0 && json::node_kind(dn_idx) != J_NULL) {
+    dn_l = j_get_str(dn_idx, sp, 256);
+    if (dn_l < 0 || has_crlf_or_nul(sp, dn_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
+  }
   st[ST_ARG_DNAME_SP] = dn_l > 0 ? sp_mk(sp, dn_l) : 0; if (dn_l > 0) { sp += dn_l + 1; }
 
   let tx_idx = j_find2(args, sp_mk(AK_INIT_MSG.off, AK_INIT_MSG.len), sp_mk(AK_INIT_MSG_S.off, AK_INIT_MSG_S.len));
@@ -1178,8 +1309,8 @@ func handle_start_direct(args) {
   let cid = st[ST_OUT_CONV_ID];
   let mid = st[ST_OUT_MSG_ID];
   let aid = st[ST_OUT_ACC_ID];
-  let sent_now = 0;
-  if (mid > 0) { sent_now = pump_outbox(); }
+  let send_st = 0;
+  if (mid > 0) { send_st = pump_outbox_for(mid); }
 
   let p = m_ap_cd(M_JSON_RESP, R_SD_1.off, R_SD_1.len);
   p = m_ap_i(p, mid);
@@ -1189,8 +1320,7 @@ func handle_start_direct(args) {
   p = m_ap_i(p, aid);
   p = m_ap_cd(p, R_SD_4.off, R_SD_4.len);
   if (mid == 0) { p = m_ap_cd(p, R_SD_CREATED.off, R_SD_CREATED.len); }
-  else if (sent_now > 0) { p = m_ap_cd(p, R_SD_SENT.off, R_SD_SENT.len); }
-  else { p = m_ap_cd(p, R_SD_QUEUED.off, R_SD_QUEUED.len); }
+  else { p = append_send_status(p, send_st); }
   send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
   return 0;
 }
@@ -1202,11 +1332,24 @@ func handle_send_message(args) {
   let rto = j_get_i64(j_find2(args, sp_mk(AK_RTO.off, AK_RTO.len), sp_mk(AK_RTO_S.off, AK_RTO_S.len)), 0);
 
   let sp = M_TEST_CFG + 8192;
-  let sub_l = j_get_str(j_find(args, AK_SUBJ.off, AK_SUBJ.len), sp, 1024);
+  let sub_idx = j_find(args, AK_SUBJ.off, AK_SUBJ.len);
+  let sub_l = 0;
+  if (sub_idx >= 0 && json::node_kind(sub_idx) != J_NULL) {
+    sub_l = j_get_str(sub_idx, sp, 1024);
+    if (sub_l < 0 || has_crlf_or_nul(sp, sub_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
+  }
   st[ST_ARG_SUBJ_SP] = sub_l > 0 ? sp_mk(sp, sub_l) : 0; if (sub_l > 0) { sp += sub_l + 1; }
-  let cc_l = j_get_str(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+
+  let cc_l = j_get_cc_csv(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  if (cc_l < 0) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
   st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
-  let att_l = j_get_str(j_find2(args, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len)), sp, 256);
+
+  let att_idx = j_find2(args, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len));
+  let att_l = 0;
+  if (att_idx >= 0 && json::node_kind(att_idx) != J_NULL) {
+    att_l = j_get_str(att_idx, sp, 256);
+    if (att_l < 0 || has_crlf_or_nul(sp, att_l)) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+  }
   st[ST_ARG_ATT_SP] = att_l > 0 ? sp_mk(sp, att_l) : 0; if (att_l > 0) { sp += att_l + 1; }
   st[ST_ARG_BATCH_SP] = 0; st[ST_ARG_BIDX] = 0;
 
@@ -1218,7 +1361,7 @@ func handle_send_message(args) {
   if (rc < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
   let mid = st[ST_OUT_MSG_ID];
   let aid = st[ST_OUT_ACC_ID];
-  let sent_now = pump_outbox();
+  let send_st = pump_outbox_for(mid);
 
   let p = m_ap_cd(M_JSON_RESP, R_SD_1.off, R_SD_1.len);
   p = m_ap_i(p, mid);
@@ -1227,7 +1370,7 @@ func handle_send_message(args) {
   p = m_ap_cd(p, R_SD_3.off, R_SD_3.len);
   p = m_ap_i(p, aid);
   p = m_ap_cd(p, R_SD_4.off, R_SD_4.len);
-  p = sent_now > 0 ? m_ap_cd(p, R_SD_SENT.off, R_SD_SENT.len) : m_ap_cd(p, R_SD_QUEUED.off, R_SD_QUEUED.len);
+  p = append_send_status(p, send_st);
   send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
   return 0;
 }
@@ -1242,10 +1385,18 @@ func handle_send_batch(args) {
   let rto = j_get_i64(j_find2(args, sp_mk(AK_RTO.off, AK_RTO.len), sp_mk(AK_RTO_S.off, AK_RTO_S.len)), 0);
 
   let sp = M_TEST_CFG + 8192;
-  let sub_l = j_get_str(j_find(args, AK_SUBJ.off, AK_SUBJ.len), sp, 1024);
+  let sub_idx = j_find(args, AK_SUBJ.off, AK_SUBJ.len);
+  let sub_l = 0;
+  if (sub_idx >= 0 && json::node_kind(sub_idx) != J_NULL) {
+    sub_l = j_get_str(sub_idx, sp, 1024);
+    if (sub_l < 0 || has_crlf_or_nul(sp, sub_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
+  }
   st[ST_ARG_SUBJ_SP] = sub_l > 0 ? sp_mk(sp, sub_l) : 0; if (sub_l > 0) { sp += sub_l + 1; }
-  let cc_l = j_get_str(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+
+  let cc_l = j_get_cc_csv(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  if (cc_l < 0) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
   st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
+
   let cb_l = j_get_str(j_find2(args, sp_mk(AK_CBID.off, AK_CBID.len), sp_mk(AK_CBID_S.off, AK_CBID_S.len)), sp, 128);
   let cb_sp = cb_l > 0 ? sp_mk(sp, cb_l) : 0; if (cb_l > 0) { sp += cb_l + 1; }
   st[ST_ARG_BATCH_SP] = cb_sp;
@@ -1270,7 +1421,7 @@ func handle_send_batch(args) {
       if (em_db::op_enqueue_msg_db(cid, sp_mk(M_MIME_TEXT, tx_l), rto, req_acc) == 0) {
         let mid = st[ST_OUT_MSG_ID];
         let aid = st[ST_OUT_ACC_ID];
-        let sent_now = pump_outbox();
+        let send_st = pump_outbox_for(mid);
         if (!first) { mem[resp_p] = 44; resp_p += 1; }
         first = 0;
         resp_p = m_ap_cd(resp_p, R_SD_1.off, R_SD_1.len);
@@ -1280,7 +1431,7 @@ func handle_send_batch(args) {
         resp_p = m_ap_cd(resp_p, R_SD_3.off, R_SD_3.len);
         resp_p = m_ap_i(resp_p, aid);
         resp_p = m_ap_cd(resp_p, R_SD_4.off, R_SD_4.len);
-        resp_p = sent_now > 0 ? m_ap_cd(resp_p, R_SD_SENT.off, R_SD_SENT.len) : m_ap_cd(resp_p, R_SD_QUEUED.off, R_SD_QUEUED.len);
+        resp_p = append_send_status(resp_p, send_st);
       }
     }
     i += 1;
@@ -1321,14 +1472,22 @@ export func handle_line(off, len) {
     return 0;
   }
 
-  // Extract raw JSON id token
+  // B1: Extract JSON id token properly (J_STRING inner slice must be wrapped in quotes; J_NUMBER raw; else null)
   let id_idx = j_find(0, K_ID.off, K_ID.len);
   if (id_idx >= 0) {
+    let ikind = json::node_kind(id_idx);
     let ioff = json::node_off(id_idx);
     let ilen = json::node_len(id_idx);
-    if (ilen > 0 && ilen <= 128) {
-      i = 0; while (i < ilen) { mem[M_JSON_RESP + 250000 + i] = j_src[ioff + i]; i += 1; }
-      st[ST_REQ_ID_OFF] = M_JSON_RESP + 250000;
+    let idst = M_JSON_RESP + 250000;
+    if (ikind == J_STRING && ilen >= 0 && ilen <= 126) {
+      mem[idst] = 34;
+      i = 0; while (i < ilen) { mem[idst + 1 + i] = j_src[ioff + i]; i += 1; }
+      mem[idst + 1 + ilen] = 34;
+      st[ST_REQ_ID_OFF] = idst;
+      st[ST_REQ_ID_LEN] = ilen + 2;
+    } else if (ikind == J_NUMBER && ilen > 0 && ilen <= 128) {
+      i = 0; while (i < ilen) { mem[idst + i] = j_src[ioff + i]; i += 1; }
+      st[ST_REQ_ID_OFF] = idst;
       st[ST_REQ_ID_LEN] = ilen;
     }
   }
