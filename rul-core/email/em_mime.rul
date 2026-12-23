@@ -6931,9 +6931,10 @@ local %slen_2 = 2
 local %i_3_0 = 3
 local %lim_4_1 = 4
 local %in_q_5_2 = 5
-local %first_gt_6_3 = 6
-local %c_7_4 = 7
-local %t_7_5 = 7
+local %ts_6_3 = 6
+local %first_gt_7_4 = 7
+local %c_8_5 = 8
+local %t_8_6 = 8
 $f63_1 = Add %start_lt_1 1
 %i_3_0 = $f63_1
 $f63_2 = Add %start_lt_1 16384
@@ -6943,7 +6944,8 @@ If $f63_3
 %lim_4_1 = %slen_2
 End
 %in_q_5_2 = 0
-%first_gt_6_3 = -1
+%ts_6_3 = 0
+%first_gt_7_4 = -1
 Block
 Loop proof=0
 $f63_4 = CmpLt %i_3_0 %lim_4_1
@@ -6953,31 +6955,77 @@ Block
 $f63_6 = Add %src_0 %i_3_0
 $f63_7 = RegionLoad u8x1 0 $f63_6
 $f63_8 = Cast $f63_7
-%c_7_4 = $f63_8
+%c_8_5 = $f63_8
 $f63_10 = CmpEq %in_q_5_2 0
 $f63_9 = MaskNot $f63_10
 If $f63_9
-$f63_11 = CmpEq %c_7_4 %in_q_5_2
+$f63_11 = CmpEq %c_8_5 %in_q_5_2
 If $f63_11
 %in_q_5_2 = 0
+%ts_6_3 = 1
 Else
-$f63_12 = CmpEq %c_7_4 62
-$f63_13 = CmpLt %first_gt_6_3 0
+$f63_12 = CmpEq %c_8_5 62
+$f63_13 = CmpLt %first_gt_7_4 0
 $f63_14 = MaskAnd $f63_12 $f63_13
 If $f63_14
-%first_gt_6_3 = %i_3_0
+%first_gt_7_4 = %i_3_0
 End
 End
 Else
-$f63_15 = CmpEq %c_7_4 34
-$f63_16 = CmpEq %c_7_4 39
-$f63_17 = MaskOr $f63_15 $f63_16
-If $f63_17
-%in_q_5_2 = %c_7_4
-Else
-$f63_18 = CmpEq %c_7_4 62
-If $f63_18
+$f63_15 = CmpEq %c_8_5 62
+If $f63_15
 Return %i_3_0
+Else
+$f63_17 = CmpGt %c_8_5 32
+$f63_16 = MaskNot $f63_17
+If $f63_16
+$f63_18 = CmpEq %ts_6_3 2
+If $f63_18
+%ts_6_3 = 5
+Else
+$f63_19 = CmpEq %ts_6_3 0
+$f63_20 = CmpEq %ts_6_3 4
+$f63_21 = MaskOr $f63_19 $f63_20
+If $f63_21
+%ts_6_3 = 1
+End
+End
+Else
+$f63_22 = CmpEq %ts_6_3 3
+If $f63_22
+$f63_23 = CmpEq %c_8_5 34
+$f63_24 = CmpEq %c_8_5 39
+$f63_25 = MaskOr $f63_23 $f63_24
+If $f63_25
+%in_q_5_2 = %c_8_5
+Else
+%ts_6_3 = 4
+End
+Else
+$f63_27 = CmpEq %ts_6_3 4
+$f63_26 = MaskNot $f63_27
+If $f63_26
+$f63_28 = CmpEq %c_8_5 47
+If $f63_28
+%ts_6_3 = 1
+Else
+$f63_29 = CmpEq %c_8_5 61
+$f63_30 = CmpEq %ts_6_3 2
+$f63_31 = CmpEq %ts_6_3 5
+$f63_32 = MaskOr $f63_30 $f63_31
+$f63_33 = MaskAnd $f63_29 $f63_32
+If $f63_33
+%ts_6_3 = 3
+Else
+$f63_35 = CmpEq %ts_6_3 0
+$f63_34 = MaskNot $f63_35
+If $f63_34
+%ts_6_3 = 2
+End
+End
+End
+End
+End
 End
 End
 End
@@ -6986,28 +7034,28 @@ End
 Br 0
 End
 End
-$f63_20 = CmpEq %in_q_5_2 0
-$f63_19 = MaskNot $f63_20
-$f63_22 = CmpLt %i_3_0 %slen_2
-$f63_21 = MaskNot $f63_22
-$f63_23 = MaskAnd $f63_19 $f63_21
-If $f63_23
-$f63_24 = Sub %slen_2 1
-Return $f63_24
+$f63_37 = CmpEq %in_q_5_2 0
+$f63_36 = MaskNot $f63_37
+$f63_39 = CmpLt %i_3_0 %slen_2
+$f63_38 = MaskNot $f63_39
+$f63_40 = MaskAnd $f63_36 $f63_38
+If $f63_40
+$f63_41 = Sub %slen_2 1
+Return $f63_41
 End
-$f63_26 = CmpLt %first_gt_6_3 0
-$f63_25 = MaskNot $f63_26
-If $f63_25
-Return %first_gt_6_3
+$f63_43 = CmpLt %first_gt_7_4 0
+$f63_42 = MaskNot $f63_43
+If $f63_42
+Return %first_gt_7_4
 End
-$f63_27 = CmpLt %i_3_0 %slen_2
-If $f63_27
-%t_7_5 = %i_3_0
+$f63_44 = CmpLt %i_3_0 %slen_2
+If $f63_44
+%t_8_6 = %i_3_0
 Else
-$f63_28 = Sub %slen_2 1
-%t_7_5 = $f63_28
+$f63_45 = Sub %slen_2 1
+%t_8_6 = $f63_45
 End
-Return %t_7_5
+Return %t_8_6
 End 0
 
 # func 64: is_void_tag

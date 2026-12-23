@@ -1280,21 +1280,33 @@ func decode_entities_inplace(off, len) {
 
 // ---------------- HTML Helpers (Quote-Aware Tag End, Hidden Style, Block/Void Tags) ----------------
 
-// Finds closing '>' for tag starting at src+start_lt, respecting "..." and '...' quotes!
+// Finds closing '>' for tag starting at src+start_lt, respecting quoted attribute values.
+// RS #589 B2: as in the HTML5 tokenizer, a quote opens a value only where a value starts (after `name =`); anywhere
+// else (`width="10""`, `width=10">`, `nowrap'`, `href=a?q=">`) it is a plain character and must not swallow the mail.
+// States: 0 tag name, 1 before attr name, 2 attr name, 3 before value, 4 unquoted value, 5 after attr name.
 func find_tag_end(src, start_lt, slen) {
   let i = start_lt + 1;
   let lim = start_lt + 16384;
   if (lim > slen) { lim = slen; }
   let in_q = 0;
+  let ts = 0;
   let first_gt = -1;
   while (i < lim) {
     let c = mem[src + i];
     if (in_q != 0) {
-      if (c == in_q) { in_q = 0; }
+      if (c == in_q) { in_q = 0; ts = 1; }
       else if (c == 62 && first_gt < 0) { first_gt = i; }
-    } else {
-      if (c == 34 || c == 39) { in_q = c; }
-      else if (c == 62) { return i; }
+    } else if (c == 62) {
+      return i;
+    } else if (c <= 32) {
+      if (ts == 2) { ts = 5; }
+      else if (ts == 0 || ts == 4) { ts = 1; }
+    } else if (ts == 3) {
+      if (c == 34 || c == 39) { in_q = c; } else { ts = 4; }
+    } else if (ts != 4) {
+      if (c == 47) { ts = 1; }
+      else if (c == 61 && (ts == 2 || ts == 5)) { ts = 3; }
+      else if (ts != 0) { ts = 2; }
     }
     i += 1;
   }

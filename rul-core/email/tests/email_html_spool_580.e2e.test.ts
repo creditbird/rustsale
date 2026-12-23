@@ -1045,14 +1045,33 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         keep: ["KEEP_R"],
         html:
           `<p>KEEP_R</p><${el}><img title="</${el}><img data-m1>"></${el}>` +
-          `<${el}><p style='font-family:"</${el}><img data-m1>"'>s</p></${el}>` +
-          `<${el}><p "></${el}><img data-m1>">n</p></${el}>`,
+          `<${el}><p style='font-family:"</${el}><img data-m1>"'>s</p></${el}>`,
+      })),
+      // RS #589 B2: a stray quote (not right after `=`) is a plain character to a browser and must not swallow the mail
+      ...(
+        [
+          ["extra-dq", '<td width="10"">'],
+          ["extra-sq", "<td width='10''>"],
+          ["tail-dq", '<td width=10">'],
+          ["bare-name", "<td nowrap'>"],
+          ["extra-href", '<td><a href="https://ok.example/x"">'],
+          ["name-quote", '<td "width=10>'],
+          ["unquoted-eq-quote", '<td data-u=a?q=">'],
+          ["spaced-eq", '<td width = "1>0"">'],
+          ["slash-quote", '<td /">'],
+          ["double-eq", '<td width=="10">'],
+        ] as const
+      ).map(([name, opener]) => ({
+        id: `589-stray-${name}`,
+        keep: ["KEEP_S1", "KEEP_S2"],
+        html: `<table><tr>${opener}KEEP_S1</td></tr></table><p class="z">KEEP_S2</p>`,
       })),
       {
         // RS #589: a quote inside an attribute NAME is not a quote to a browser, so the name must not be echoed
         id: "589-attr-name",
         keep: ["KEEP_Q"],
-        html: '<p "><img data-m1>">KEEP_Q</p>',
+        // the `>` right after that quote really ends the <p> tag, so <img> is a real tag and goes through the filter
+        html: '<p "><img data-m1 onerror=alert(1)>">KEEP_Q</p>',
       },
     ];
 
@@ -1097,7 +1116,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         probe.close();
         return n as number;
       };
-      for (let round = 0; round < 5 && stored() < payloads.length; round++) {
+      for (let round = 0; round < 12 && stored() < payloads.length; round++) {
         const syncRes = await worker.call("email.syncNow", { accountId: saved.ok.channelAccountId });
         expect(syncRes.err).toBeUndefined();
       }
@@ -1119,6 +1138,10 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         expect(cj.htmlSpoolPath).toMatch(/^email-html-spool\/[0-9a-f]{64}\.html$/);
         const html = readFileSync(join(dataDir, cj.htmlSpoolPath), "utf8");
         spools[p.id] = html;
+        if (p.id.startsWith("589-stray-")) {
+          const text = String((db.query("SELECT text_content FROM messages WHERE provider_message_id = ?").get(`<r2-${p.id}@evil.example>`) as any).text_content);
+          for (const keep of p.keep) expect(text, `${p.id}: clean text must keep ${keep}`).toContain(keep);
+        }
         const lower = html.toLowerCase();
         for (const bad of forbidden) {
           expect(lower.includes(bad), `${p.id}: spool must not contain ${JSON.stringify(bad)}\n${html}`).toBe(false);
@@ -1135,11 +1158,11 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       // the first rule is still the first thing in the stylesheet (a leftover `!--` would swallow it)
       expect(spools["589-style-cdo"]).toMatch(/<style>\s*\.k\{/);
       expect(spools["589-style-cdo-media"]).toMatch(/<style>\s*@media all\{/);
-      expect(spools["589-attr-name"]).not.toMatch(/<img[\s/]+data-m1/i);
+      expect(spools["589-attr-name"]).toContain("<img data-m1>");
       for (const el of ["textarea", "title", "xmp", "noembed", "noframes"]) {
         const out = spools[`589-rawtext-${el}`]!;
-        // only the three real end tags remain, and no smuggled markup is left as markup
-        expect(out.match(new RegExp(`</${el}(?=[\\s/>])`, "gi"))?.length, out).toBe(3);
+        // only the two real end tags remain, and no smuggled markup is left as markup
+        expect(out.match(new RegExp(`</${el}(?=[\\s/>])`, "gi"))?.length, out).toBe(2);
         expect(out, out).not.toMatch(/<img[\s/]+data-m1/i);
       }
       // the style element can never be closed early by a decoded CSS escape
