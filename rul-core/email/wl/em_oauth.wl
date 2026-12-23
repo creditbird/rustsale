@@ -30,6 +30,8 @@ region sv_cfg "sv.cfg" 18 u8 16384 import;
 region sv_name "sv.name" 19 u8 256 import;
 region sv_val "sv.val" 20 u8 131072 import;
 region sv_meta "sv.meta" 21 i64 64 import;
+region pxy_buf "pxy.buf" 22 u8 32768 import;
+region pxy_st "pxy.st" 23 i64 256 import;
 
 import json::parse(1) @j_src,j_tape,j_stk;
 import json::node_kind(1) @j_tape;
@@ -52,7 +54,7 @@ import tls::shutdown(1) @tls_slots;
 import tls::session_free(1) @tls_slots;
 import em_vault::store_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::load_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
-import em_imap::dial_tcp(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
+import em_imap::dial_tcp(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;

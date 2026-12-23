@@ -35,6 +35,8 @@ region sha_msg "sha256.msg" 27 u8 67108864 import;
 region sha_key "sha256.key" 28 u8 65536 import;
 region sha_out "sha256.out" 29 u8 4096 import;
 region sha_st "sha256.state" 30 i64 256 import;
+region pxy_buf "pxy.buf" 31 u8 32768 import;
+region pxy_st "pxy.st" 32 i64 256 import;
 
 import json::init(0) @j_src,j_tape,j_stk,j_out;
 import json::parse(1) @j_src,j_tape,j_stk;
@@ -70,59 +72,59 @@ import em_vault::load_proxy_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_
 import em_mime::init(0) @mem,io,aux,st,sha_msg,sha_key,sha_out,sha_st,smtp_cfg,smtp_body,smtp_meta;
 import em_mime::parse_raw_email(2) @mem,io,aux,st,sha_msg,sha_key,sha_out,sha_st,smtp_cfg,smtp_body,smtp_meta;
 import em_mime::build_multipart_outbound(2) @mem,io,aux,st,sha_msg,sha_key,sha_out,sha_st,smtp_cfg,smtp_body,smtp_meta;
-import em_imap::init(0) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::dial_tcp(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_close(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_connect(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_login(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_auth_xoauth2(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_select(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_uid_search(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_uid_fetch(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_idle_start(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_idle_done(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_idle_check(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::slot_logout(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::test_connection(4) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_imap::test_connection_xoauth2(4) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out;
-import em_oauth::init(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::start_oauth(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::cancel_oauth(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::handle_callback(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::check_timeout(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::store_current_tokens(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::ensure_access_token(4) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::format_epoch_iso(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::wipe_all(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::shutdown(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_db::init_and_migrate(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::db_close(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::list_accounts(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::load_account_cfg(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::save_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::delete_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::list_imap_accounts(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::get_imap_cursor(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::update_imap_cursor(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::set_account_status(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::ingest_inbound(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::recover_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::claim_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::complete_outbox(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::fail_outbox(2) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::op_start_direct_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::op_enqueue_msg_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::op_download_attachment_db(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::upsert_oauth_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::open_circuit_breaker(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::resolve_email_account_id(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::get_daily_counters(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::bump_daily_counters(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::find_sticky_account_for_lead(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::has_prior_conv_for_lead(2) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::load_email_template(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::load_lead_row(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
-import em_db::record_outreach_result(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::init(0) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::dial_tcp(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_close(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_connect(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_login(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_auth_xoauth2(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_select(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_uid_search(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_uid_fetch(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_idle_start(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_idle_done(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_idle_check(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::slot_logout(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::test_connection(4) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_imap::test_connection_xoauth2(4) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,pxy_buf,pxy_st;
+import em_oauth::init(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::start_oauth(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::cancel_oauth(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::handle_callback(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::check_timeout(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::store_current_tokens(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::ensure_access_token(4) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::format_epoch_iso(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::wipe_all(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::shutdown(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_db::init_and_migrate(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::db_close(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::list_accounts(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::load_account_cfg(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::save_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::delete_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::list_imap_accounts(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::get_imap_cursor(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::update_imap_cursor(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::set_account_status(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::ingest_inbound(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::recover_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::claim_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::complete_outbox(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::fail_outbox(2) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::op_start_direct_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::op_enqueue_msg_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::op_download_attachment_db(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::upsert_oauth_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::open_circuit_breaker(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::resolve_email_account_id(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::get_daily_counters(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::bump_daily_counters(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::find_sticky_account_for_lead(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::has_prior_conv_for_lead(2) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::load_email_template(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::load_lead_row(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::record_outreach_result(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_time "libc.so.6" "time" (i) -> i64;
@@ -231,6 +233,7 @@ data V_STICKY str "sticky";
 data V_MASKED_PXY str "***@";
 data V_CB_OPEN1 str "\"circuit_open\":true";
 data V_CB_OPEN2 str "\"circuitOpen\":true";
+data V_CB_OPEN3 str "\"circuit_state\":\"open\"";
 data V_DLIM1 str "daily_limit";
 data V_DLIM2 str "dailyCap";
 data V_CLIM1 str "cold_daily_limit";
@@ -361,6 +364,8 @@ data S_ST_TMO str "timeout";
 data R_EV_CB1 str "{\"event\":\"outreach-circuit-breaker\",\"data\":{\"channelAccountId\":";
 data R_EV_CB2 str ",\"channel\":\"email\",\"reasonCode\":";
 data R_EV_CB3 str ",\"reason\":";
+data R_EV_CB3V str ",\"reasonVi\":";
+data R_EV_CB3M str ",\"message\":";
 data R_EV_CB4 str ",\"replyCode\":";
 data R_EV_OP1 str "{\"event\":\"email-outreach-progress\",\"data\":{\"progress\":";
 data R_EV_OP2 str ",\"status\":\"running\",\"message\":";
@@ -519,6 +524,10 @@ func emit_cb_event(acc_id, rc_sp, rvi_sp, reply_code) {
   p = m_ap_jstr(p, sp_off(rc_sp), sp_len(rc_sp));
   p = m_ap_cd(p, R_EV_CB3.off, R_EV_CB3.len);
   p = m_ap_jstr(p, sp_off(rvi_sp), sp_len(rvi_sp));
+  p = m_ap_cd(p, R_EV_CB3V.off, R_EV_CB3V.len);
+  p = m_ap_jstr(p, sp_off(rvi_sp), sp_len(rvi_sp));
+  p = m_ap_cd(p, R_EV_CB3M.off, R_EV_CB3M.len);
+  p = m_ap_jstr(p, sp_off(rvi_sp), sp_len(rvi_sp));
   if (reply_code > 0) {
     p = m_ap_cd(p, R_EV_CB4.off, R_EV_CB4.len);
     p = m_ap_i(p, reply_code);
@@ -546,14 +555,54 @@ func mem_contains_cd(off, len, coff, clen) {
 }
 
 // Resolves per-account proxy_url into M_PROXY (decrypting proxy_acc_<id> from vault if masked with "***@").
+// Compatible with BOTH daemon_w4.wl vault payload ("user:pass" spliced into "scheme://***@host:port")
+// and full-URL vault payloads ("scheme://user:pass@host:port").
 func resolve_account_proxy(acc_id, proxy_sp) {
-  m_zero(M_PROXY, 2048);
+  m_zero(M_PROXY, 4096);
   let po = sp_off(proxy_sp); let pl = sp_len(proxy_sp);
   if (pl <= 0 || pl > 1024) { return 0; }
-  if (mem_contains_cd(po, pl, V_MASKED_PXY.off, V_MASKED_PXY.len)) {
-    let dl = em_vault::load_proxy_secret(acc_id, M_PROXY, 1024);
-    if (dl > 0) { return dl; }
-    return 0;
+  // Find "://***@" inside proxy_url
+  let astart = -1;
+  let i = 0;
+  while (i + 2 < pl) {
+    if (mem[po + i] == 58 && mem[po + i + 1] == 47 && mem[po + i + 2] == 47) {
+      astart = i + 3;
+      break;
+    }
+    i += 1;
+  }
+  if (astart >= 0 && astart + 4 <= pl && mem[po + astart] == 42 && mem[po + astart + 1] == 42 && mem[po + astart + 2] == 42 && mem[po + astart + 3] == 64) {
+    let dl = em_vault::load_proxy_secret(acc_id, M_PROXY + 2048, 1024);
+    if (dl <= 0) {
+      m_zero(M_PROXY + 2048, 1024);
+      return 0;
+    }
+    // Check if decrypted vault secret is already a full URL (contains "://")
+    let has_scheme = 0;
+    let k = 0;
+    while (k + 2 < dl) {
+      if (mem[M_PROXY + 2048 + k] == 58 && mem[M_PROXY + 2048 + k + 1] == 47 && mem[M_PROXY + 2048 + k + 2] == 47) {
+        has_scheme = 1;
+        break;
+      }
+      k += 1;
+    }
+    let out_len = 0;
+    if (has_scheme == 1) {
+      m_cpy(M_PROXY, M_PROXY + 2048, dl);
+      out_len = dl;
+    } else {
+      let suf_off = po + astart + 3; // starts at '@'
+      let suf_len = pl - (astart + 3);
+      if (astart + dl + suf_len <= 1024) {
+        m_cpy(M_PROXY, po, astart);
+        m_cpy(M_PROXY + astart, M_PROXY + 2048, dl);
+        m_cpy(M_PROXY + astart + dl, suf_off, suf_len);
+        out_len = astart + dl + suf_len;
+      }
+    }
+    m_zero(M_PROXY + 2048, 1024);
+    return out_len;
   }
   m_cpy(M_PROXY, po, pl);
   return pl;
@@ -1880,7 +1929,7 @@ func is_outreach_acc_eligible(acc_id, is_cold, day_sp, utc_hour) {
   if (st[CFG_ENABLED] == 0 || st[CFG_PAUSED] != 0) { return 0; }
   // Check circuit breaker in health_json
   let hsp = st[CFG_HEALTH_SP];
-  if (mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN1.off, V_CB_OPEN1.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN2.off, V_CB_OPEN2.len)) {
+  if (mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN1.off, V_CB_OPEN1.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN2.off, V_CB_OPEN2.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN3.off, V_CB_OPEN3.len)) {
     return 0;
   }
   // Parse rate_policy_json

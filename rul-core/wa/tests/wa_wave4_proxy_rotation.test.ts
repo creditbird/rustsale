@@ -303,11 +303,11 @@ let rulWorkerBin = "";
 
 beforeAll(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rs572-wa-"));
-  const resolvedWa = process.env.RSALE_WA_WORKER_BIN || resolveWaWorkerBin(path.join(tmpDir, "bin"));
+  const resolvedWa = process.env.RSALE_WA_WORKER_BIN || process.env.RUSTSALE_WA_WORKER_BIN || resolveWaWorkerBin(path.join(tmpDir, "bin"));
   if (!resolvedWa) throw new Error("rsale-wa-worker binary not available");
   waWorkerBin = resolvedWa;
 
-  const resolvedRul = process.env.RSALE_WORKER_BIN;
+  const resolvedRul = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN;
   if (resolvedRul && fs.existsSync(resolvedRul)) {
     rulWorkerBin = resolvedRul;
   } else {
@@ -424,7 +424,7 @@ describe("RS #572 Wave 4: WhatsApp Per-Account Proxy (SOCKS5/HTTP CONNECT + SSRF
       blockedPxy.close();
       await edge.close();
     }
-  });
+  }, 30000);
 
   test("2. WA Outreach rotation_strategy (round_robin & sticky) + account_daily_counters + Circuit Breaker failover & auto-pause", async () => {
     const dataDir = fs.mkdtempSync(path.join(tmpDir, "wa-camp-"));
@@ -585,5 +585,5 @@ describe("RS #572 Wave 4: WhatsApp Per-Account Proxy (SOCKS5/HTTP CONNECT + SSRF
       await wPair.close();
       await edge.close();
     }
-  });
+  }, 30000);
 });

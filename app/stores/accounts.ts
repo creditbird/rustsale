@@ -296,7 +296,8 @@ export function parseAccountHealth(
     }
   }
   const stateRaw = asStr(obj.circuit_state ?? obj.circuitState ?? acc?.circuitState, "closed").trim().toLowerCase();
-  const circuitState: "open" | "closed" = stateRaw === "open" ? "open" : "closed";
+  const circuitState: "open" | "closed" =
+    stateRaw === "open" || obj.circuit_open === true || obj.circuitOpen === true ? "open" : "closed";
   const reasonCode = asNullableStr(obj.reason_code ?? obj.reasonCode);
   const reasonVi = asNullableStr(obj.reason_vi ?? obj.reasonVi ?? acc?.circuitReasonVi);
   const cooldownUntil = asNullableStr(obj.cooldown_until ?? obj.cooldownUntil ?? acc?.cooldownUntil);

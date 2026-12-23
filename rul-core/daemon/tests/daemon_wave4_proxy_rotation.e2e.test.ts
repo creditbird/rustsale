@@ -444,8 +444,8 @@ describe("RS #572 Wave 4 Track 1: Proxy Engine, Vault, OAuth2 Routing, Multi-Acc
 
   beforeAll(() => {
     rootTmp = mkdtempSync(join(tmpdir(), "rs572-w4-e2e-"));
-    const ensureBin = (envVar: string, script: string, name: string) => {
-      const p = process.env[envVar];
+    const ensureBin = (envVar: string, legacyEnvVar: string, script: string, name: string) => {
+      const p = process.env[envVar] || process.env[legacyEnvVar];
       if (p && existsSync(p)) return p;
       const outDir = join(rootTmp, "bin-" + name);
       mkdirSync(outDir, { recursive: true });
@@ -453,9 +453,9 @@ describe("RS #572 Wave 4 Track 1: Proxy Engine, Vault, OAuth2 Routing, Multi-Acc
       if (b.exitCode !== 0) throw new Error(`build ${name} failed: ${b.stderr.toString()}`);
       return join(outDir, name);
     };
-    daemonBin = ensureBin("RSALE_DAEMON_BIN", "scripts/v4/build-rul-daemon.sh", "rsale-daemon");
-    workerBin = ensureBin("RSALE_WORKER_BIN", "scripts/v4/build-rul-worker.sh", "rsale-rul-worker");
-    tgBin = ensureBin("RSALE_TG_WORKER_BIN", "scripts/v4/build-rul-tg-worker.sh", "rsale-tg-worker");
+    daemonBin = ensureBin("RSALE_DAEMON_BIN", "RUSTSALE_DAEMON_BIN", "scripts/v4/build-rul-daemon.sh", "rsale-daemon");
+    workerBin = ensureBin("RSALE_WORKER_BIN", "RUSTSALE_WORKER_BIN", "scripts/v4/build-rul-worker.sh", "rsale-rul-worker");
+    tgBin = ensureBin("RSALE_TG_WORKER_BIN", "RUSTSALE_TG_WORKER_BIN", "scripts/v4/build-rul-tg-worker.sh", "rsale-tg-worker");
   });
 
   afterAll(() => {

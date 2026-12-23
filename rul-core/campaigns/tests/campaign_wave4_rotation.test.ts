@@ -194,7 +194,7 @@ function runSched(dataDir: string, args: string[]): any {
 
 beforeAll(() => {
   mkdirSync(BIN_OUT, { recursive: true });
-  const envBin = process.env.RSALE_CAMPAIGN_SCHEDULER_BIN;
+  const envBin = process.env.RSALE_CAMPAIGN_SCHEDULER_BIN || process.env.RUSTSALE_CAMPAIGN_SCHEDULER_BIN;
   if (envBin && existsSync(envBin)) {
     SCHED_BIN = envBin;
   } else {

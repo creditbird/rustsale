@@ -30,6 +30,8 @@ region tls_slots "tls.slots" 22 i64 256 import;
 region tls_cipher "tls.cipher" 23 u8 1048576 import;
 region tls_plain "tls.plain" 24 u8 1048576 import;
 region tls_str "tls.str" 25 u8 8192 import;
+region pxy_buf "pxy.buf" 26 u8 32768 import;
+region pxy_st "pxy.st" 27 i64 256 import;
 
 import sqlitx::init(0) @sql_h,sql_s,sql_b,sql_n;
 import sqlitx::open(1) @sql_h,sql_s,sql_n;
@@ -49,8 +51,8 @@ import sqlitx::busy_timeout(1) @sql_h;
 import em_vault::store_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::has_secret(1) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::delete_secret(1) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
-import em_oauth::peek_expiry(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
-import em_oauth::format_epoch_iso(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta;
+import em_oauth::peek_expiry(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
+import em_oauth::format_epoch_iso(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,sv_cfg,sv_name,sv_val,sv_meta,pxy_buf,pxy_st;
 
 ffi c_last_rowid "libsqlite3.so.0" "sqlite3_last_insert_rowid" (i) -> i64;
 ffi c_access "libc.so.6" "access" (nul, i) -> i32;
@@ -201,7 +203,7 @@ data S_GM_SMTP str "smtp.gmail.com";
 data S_GM_IMAP str "imap.gmail.com";
 data S_MS_SMTP str "smtp.office365.com";
 data S_MS_IMAP str "outlook.office365.com";
-data S_CB_1 str "{\"circuit_open\":true,\"reason_code\":";
+data S_CB_1 str "{\"circuit_state\":\"open\",\"circuit_open\":true,\"reason_code\":";
 data S_CB_2 str ",\"reason_vi\":";
 data S_CB_3 str ",\"reply_code\":";
 data S_ST_OK str "SUCCESS";

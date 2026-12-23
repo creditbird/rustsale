@@ -51,7 +51,7 @@ beforeAll(() => {
     },
   });
 
-  const prebuiltCli = process.env.RSALE_CLI_BIN || process.env.RUSTSALE_CLI_BIN;
+  const prebuiltCli = process.env.RSALE_CLI_BIN || process.env.RUSTSALE_CLI_BIN || process.env.CLI_BIN;
   if (prebuiltCli && existsSync(prebuiltCli)) {
     CLI_BIN = prebuiltCli;
     return;

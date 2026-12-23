@@ -42,16 +42,18 @@ region sha_msg "sha256.msg" 27 u8 67108864 import;
 region sha_key "sha256.key" 28 u8 65536 import;
 region sha_out "sha256.out" 29 u8 4096 import;
 region sha_st "sha256.state" 30 i64 256 import;
+region pxy_buf "pxy.buf" 31 u8 32768 import;
+region pxy_st "pxy.st" 32 i64 256 import;
 
 import em_vault::init(0) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
 import em_vault::configure(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
-import em_ops::init(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
-import em_ops::handle_line(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
-import em_ops::line_too_long(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
-import em_ops::poll_fill(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
-import em_ops::poll_handle(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
-import em_ops::tick(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
-import em_ops::shutdown(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st;
+import em_ops::init(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
+import em_ops::handle_line(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
+import em_ops::line_too_long(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
+import em_ops::poll_fill(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
+import em_ops::poll_handle(2) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
+import em_ops::tick(1) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
+import em_ops::shutdown(0) @mem,io,aux,st,j_src,j_tape,j_stk,j_out,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,sha_msg,sha_key,sha_out,sha_st,pxy_buf,pxy_st;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;

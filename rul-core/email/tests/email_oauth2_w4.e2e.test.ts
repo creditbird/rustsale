@@ -649,7 +649,7 @@ beforeAll(() => {
   certBuf = readFileSync(certPath);
   keyBuf = readFileSync(keyPath);
 
-  const pre = process.env.RSALE_EMAIL_WORKER_BIN;
+  const pre = process.env.RSALE_EMAIL_WORKER_BIN || process.env.RUSTSALE_EMAIL_WORKER_BIN;
   if (pre && existsSync(pre)) {
     emailBin = pre;
   } else {
@@ -853,6 +853,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
         RSALE_OAUTH_GOOGLE_TOKEN_URL: tokSrv.url,
         RSALE_OAUTH_NO_BROWSER: "1",
         RSALE_EMAIL_CA_FILE: certPath,
+        RSALE_ALLOW_LOOPBACK_PROXY: "1",
       },
     );
 
@@ -1121,6 +1122,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       };
       dbH.close();
       expect(JSON.parse(chC.health_json).circuit_open).toBe(true);
+      expect(JSON.parse(chC.health_json).circuit_state).toBe("open");
 
       // 5. Safe stop when ALL candidate accounts are unhealthy/capped ([C, A])
       const stopRun = await w.rpc("campaigns.sendEmailOutreach", {
@@ -1137,6 +1139,48 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       await smtpA.close();
       await smtpB.close();
       await smtpC.close();
+    }
+  });
+
+  test("5. SSRF defense: email worker refuses loopback/metadata proxy when RSALE_ALLOW_LOOPBACK_PROXY is unset", async () => {
+    const dataDir = join(tmpRoot, "t5-ssrf");
+    const secDir = join(dataDir, "secrets");
+    mkdirSync(secDir, { recursive: true });
+    createBaseDb(dataDir).close();
+    const proxySrv = await startMockHttpConnectProxy("pxuser:pxpass");
+    const w = new WorkerClient(
+      emailBin,
+      ["--stdio", "--data-dir", dataDir, "--secret-store", "file", "--secrets-dir", secDir],
+      { RSALE_ALLOW_LOOPBACK_PROXY: "" },
+    );
+    try {
+      const saved = await w.rpc("email.save", {
+        fromEmail: "ssrf@acme.test",
+        smtpHost: "127.0.0.1",
+        smtpPort: 2525,
+        smtpSecurity: "none",
+        smtpUsername: "ssrf@acme.test",
+        password: "secret",
+        imapEnabled: false,
+      });
+      expect(saved.err).toBeUndefined();
+      const accId = saved.ok.id;
+      const db = new Database(join(dataDir, "rustsale.db"));
+      db.run(`UPDATE channel_accounts SET proxy_url=? WHERE id=?`, [
+        `http://pxuser:pxpass@127.0.0.1:${proxySrv.port}`,
+        accId,
+      ]);
+      db.close();
+
+      const tc = await w.rpc("email.testConnection", { id: accId });
+      expect(tc.err).toBeUndefined();
+      expect(tc.ok.ok).toBe(false);
+      expect(tc.ok.smtp.ok).toBe(false);
+      // Proxy MUST NEVER have received a tunnel request because SSRF guard blocked 127.0.0.1!
+      expect(proxySrv.tunnels.length).toBe(0);
+    } finally {
+      await w.close();
+      await proxySrv.close();
     }
   });
 });
