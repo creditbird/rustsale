@@ -27,6 +27,15 @@ const ENGINE_BIN =
     : "/opt/rsale/rsale-engine");
 const MCP_BIN = process.env.RUSTSALE_MCP_BIN || "";
 
+// The daemon falls back to installed /opt/rsale/rsale-*-worker binaries when a channel worker is not
+// given. Without this, a machine with RSale installed routes ops differently from CI (RS #604:
+// campaigns.sendEmailOutreach prefers rsale-email-worker over rsale-util-worker).
+const NO_INSTALLED_SIDECARS = {
+  RSALE_EMAIL_WORKER_BIN: "/nonexistent/rsale-email-worker",
+  RSALE_ZALO_WORKER_BIN: "/nonexistent/rsale-zalo-worker",
+  RSALE_TG_WORKER_BIN: "/nonexistent/rsale-tg-worker",
+};
+
 function sha256Hex(s: string): string {
   return createHash("sha256").update(s).digest("hex");
 }
@@ -83,6 +92,7 @@ async function startDaemon(opts: {
       stderr: Bun.file(stderrPath),
       env: {
         ...process.env,
+        ...NO_INSTALLED_SIDECARS,
         ...(opts.env ?? {}),
       },
     },
@@ -378,7 +388,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
       (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
     );
     db.close();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     if (daemon) await daemon.stop();
@@ -1636,7 +1646,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     } finally {
       await waEnvDaemon.stop();
     }
-  });
+  }, 60_000); // builds rsale-media-worker and boots 4 daemons: over bun's 5s default on a cold runner
 
   test("RS #457 env: RSALE_* is read first, RUSTSALE_* stays a backward-compatible fallback (token, clients file, data dir, port)", async () => {
     const blank = {
