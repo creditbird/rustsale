@@ -22,6 +22,7 @@ import {
   MockWaEdgeServer,
   resolveWaWorkerBin,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
@@ -97,7 +98,7 @@ async function makeRig(name: string, edgeOpts: { autoRespondUsync?: boolean; aut
   });
   const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv({}));
   const { conn1, accountId } = await pair(worker, edge, `p-${name}`);
-  const db = new Database(dbPath);
+  const db = openSqlite(dbPath);
   db.exec("PRAGMA busy_timeout = 5000;");
   return {
     edge,

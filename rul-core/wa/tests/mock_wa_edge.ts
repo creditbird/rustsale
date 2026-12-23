@@ -3683,10 +3683,10 @@ export function spawnWaWorker(
   };
 }
 
-/** Opens SQLite with `PRAGMA busy_timeout = 5000;` applied immediately (both read & write). */
+/** Opens SQLite with `PRAGMA busy_timeout = 30000;` applied immediately (both read & write). RS #583: the Rul worker writes the same WAL file concurrently; a 0 ms default timeout surfaced `SQLITE_BUSY` on loaded CI runners. */
 export function openSqlite(dbPath: string, opts?: { readonly?: boolean }): Database {
   const db = opts ? new Database(dbPath, opts) : new Database(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA busy_timeout = 30000;");
   return db;
 }
 

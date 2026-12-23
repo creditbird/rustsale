@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { initLegacyDb, MockSignalSession, MockWaEdgeServer, pbBytes, pbU, resolveWaWorkerBin, spawnWaWorker } from "./mock_wa_edge";
+import { initLegacyDb, MockSignalSession, MockWaEdgeServer, pbBytes, pbU, resolveWaWorkerBin, spawnWaWorker, openSqlite } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
 let waWorkerBin: string | null = null;
@@ -262,7 +262,7 @@ async function makeRig(name: string, opts: { share?: boolean; env?: Record<strin
   const keyData = rnd(32);
   let seq = 1;
   const dbq = <T>(f: (db: Database) => T): T => {
-    const db = new Database(dbPath);
+    const db = openSqlite(dbPath);
     try {
       db.exec("PRAGMA busy_timeout = 5000");
       return f(db);
@@ -346,7 +346,7 @@ async function makeRig(name: string, opts: { share?: boolean; env?: Record<strin
         const dir = path.join(dataDir, "whatsapp-sessions");
         const f = fs.readdirSync(dir).find((n) => /^session_wa_.*\.db$/.test(n));
         if (!f) return false;
-        const sdb = new Database(path.join(dir, f), { readonly: true });
+        const sdb = openSqlite(path.join(dir, f), { readonly: true });
         try {
           return (sdb.query("SELECT count(*) c FROM wa_app_state_keys").get() as any).c >= 1;
         } finally {

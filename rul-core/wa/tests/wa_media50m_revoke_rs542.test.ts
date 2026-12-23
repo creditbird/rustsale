@@ -21,6 +21,7 @@ import {
   MockWaEdgeServer,
   resolveWaWorkerBin,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 const OP = "conversationNetwork.downloadWhatsappMedia";
@@ -80,7 +81,7 @@ describe("RS #542 rsale-wa-worker: 50 MiB media cap + madvise RSS release + QI_R
     const dataDir = path.join(subDir, "data");
     fs.mkdirSync(subDir, { recursive: true });
     const dbPath = initLegacyDb(dataDir);
-    const db = new Database(dbPath);
+    const db = openSqlite(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const cert = makeCert(subDir);
 
@@ -315,7 +316,7 @@ describe("RS #542 rsale-wa-worker: 50 MiB media cap + madvise RSS release + QI_R
 
       // Close worker cleanly before opening the DB so WAL writes finish (avoid SQLITE_BUSY on CI)
       await worker.close();
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openSqlite(dbPath, { readonly: true });
       rdb.exec("PRAGMA busy_timeout = 5000;");
       try {
         const row = rdb

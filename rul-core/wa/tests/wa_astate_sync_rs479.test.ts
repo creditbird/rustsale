@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { initLegacyDb, MockSignalSession, MockWaEdgeServer, pbBytes, pbU, resolveWaWorkerBin, spawnWaWorker } from "./mock_wa_edge";
+import { initLegacyDb, MockSignalSession, MockWaEdgeServer, pbBytes, pbU, resolveWaWorkerBin, spawnWaWorker, openSqlite } from "./mock_wa_edge";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 let suiteTmpDir = "";
@@ -245,7 +245,7 @@ async function makeRig(name: string, opts: { share?: boolean } = {}): Promise<Ri
   const keyData = rnd(32);
   let seq = 1;
   const dbq = <T>(f: (db: Database) => T): T => {
-    const db = new Database(dbPath);
+    const db = openSqlite(dbPath);
     try {
       db.exec("PRAGMA busy_timeout = 5000");
       return f(db);
@@ -319,7 +319,7 @@ async function makeRig(name: string, opts: { share?: boolean } = {}): Promise<Ri
         const dir = path.join(dataDir, "whatsapp-sessions");
         const f = fs.readdirSync(dir).find((n) => /^session_wa_.*\.db$/.test(n));
         if (!f) return false;
-        const sdb = new Database(path.join(dir, f), { readonly: true });
+        const sdb = openSqlite(path.join(dir, f), { readonly: true });
         try {
           return (sdb.query("SELECT count(*) c FROM wa_app_state_keys").get() as any).c >= 1;
         } finally {
@@ -419,7 +419,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       rig.seedChat(H, "direct", "Chi H", "Chi H");
       rig.seedChat(L, "direct", "Anh L", "Anh L");
       rig.seedChat(K, "direct", "Chi K", "Chi K");
-      const prep = new Database(rig.dbPath);
+      const prep = openSqlite(rig.dbPath);
       try {
         prep.exec("PRAGMA busy_timeout = 5000");
         prep.exec(`UPDATE channel_conversations SET status = 'Archived' WHERE external_thread_id = '${H}'`);
@@ -503,7 +503,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       const D = "84944446666@s.whatsapp.net";
       rig.seedChat(G, "group", "Nhom Archive E2E", null);
       rig.seedChat(D, "direct", "Khach Archive E2E", "Khach Archive E2E");
-      const prep = new Database(rig.dbPath);
+      const prep = openSqlite(rig.dbPath);
       let gCid = 0;
       let dCid = 0;
       try {
@@ -569,7 +569,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       ]);
       rig.edge.appStateHandler = (req) => (req.collection === "regular_high" && req.version === 0 ? { patches: [p.bytes], version: 1 } : undefined);
       const mig = (sql: string) => {
-        const db = new Database(rig.dbPath);
+        const db = openSqlite(rig.dbPath);
         try {
           db.exec("PRAGMA busy_timeout = 5000");
           db.exec(sql);
@@ -583,7 +583,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       const s = rig.state("regular_high");
       expect(s === null || s.version === 0).toBe(true);
       expect(rig.macCount("regular_high")).toBe(0);
-      const pinOld = new Database(rig.dbPath);
+      const pinOld = openSqlite(rig.dbPath);
       try {
         expect((pinOld.query(`SELECT is_pinned p FROM channel_conversations WHERE external_thread_id = ?`).get(A) as any).p).toBe(0); // the pin of the same patch was rolled back too
       } finally {
@@ -609,9 +609,14 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
     try {
       const A = "84911112222@s.whatsapp.net";
       rig.seedChat(A, "direct", "Khach A", "Khach A");
-      new Database(rig.dbPath).exec(
-        `INSERT INTO whatsapp_lid_pn_mappings (lid, phone_e164, created_at, updated_at) VALUES ('5551112223334', '+84911112222', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-      );
+      const lidDb = openSqlite(rig.dbPath);
+      try {
+        lidDb.exec(
+          `INSERT INTO whatsapp_lid_pn_mappings (lid, phone_e164, created_at, updated_at) VALUES ('5551112223334', '+84911112222', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+        );
+      } finally {
+        lidDb.close();
+      }
       const lo = rig.colls[3]!; // regular_low
       const p = buildPatch(lo, [
         { op: 0, index: J("pin_v1", "5551112223334@lid"), value: valPin(true, 1_700_000_100_000) },
@@ -702,7 +707,12 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       expect(rig.state("critical_block")!.hash).toBe(cb.hash.toString("hex"));
       // replay of version 1: nothing changes (no error either)
       const before = rig.state("critical_block");
-      new Database(rig.dbPath).exec(`UPDATE channel_conversations SET is_pinned = 0 WHERE external_thread_id = '${A}'`);
+      const unpinDb = openSqlite(rig.dbPath);
+      try {
+        unpinDb.exec(`UPDATE channel_conversations SET is_pinned = 0 WHERE external_thread_id = '${A}'`);
+      } finally {
+        unpinDb.close();
+      }
       replay = true;
       const n0 = rig.edge.appStateRequests.filter((r) => r.collection === "critical_block").length;
       rig.conn.sendNode({ tag: "notification", attrs: { type: "server_sync", id: "ns-1", from: "s.whatsapp.net", t: "1700000000" }, content: [{ tag: "collection", attrs: { name: "critical_block", version: "2" } }] });

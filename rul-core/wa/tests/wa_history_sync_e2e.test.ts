@@ -29,6 +29,7 @@ import {
   pbU,
   resolveWaWorkerBin,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
@@ -329,7 +330,7 @@ async function makeRig(name: string, peerFrom: string = OWN_JID): Promise<Rig> {
   const { conn1, accountId } = await pair(worker, edge, `h-${name}`);
   const ownKeys = edge.getOrCreatePeerKeys(peerFrom);
   const ownSess = MockSignalSession.initAlice(ownKeys, noOpkBundle(edge));
-  const db = new Database(dbPath);
+  const db = openSqlite(dbPath);
   db.exec("PRAGMA busy_timeout = 5000;");
   const rig: Rig = {
     dataDir,
@@ -841,7 +842,7 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
     const rig = await makeRig("nl-oldschema");
     try {
       // hạ schema: bỏ 'newsletter' khỏi CHECK(kind) của channel_conversations (giống DB trước migration #516)
-      const w = new Database(rig.dbPath);
+      const w = openSqlite(rig.dbPath);
       w.exec("PRAGMA busy_timeout = 5000;");
       const before = (w.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
       expect(before.includes("'newsletter'")).toBe(true);
@@ -860,7 +861,7 @@ describe("WhatsApp HistorySync E2E: wa-worker thật + CDN HTTPS thật + rul-wo
       w.exec("COMMIT;");
       w.exec("PRAGMA foreign_keys = ON;");
       w.close();
-      const chk = new Database(rig.dbPath);
+      const chk = openSqlite(rig.dbPath);
       const after = (chk.query("SELECT sql FROM sqlite_master WHERE name = 'channel_conversations'").get() as { sql: string }).sql;
       chk.close();
       expect(after.includes("'newsletter'")).toBe(false);
