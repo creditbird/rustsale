@@ -1,0 +1,1627 @@
+# RS #599: `rsale-cli agent status|setup|print-config|skill`. Hand-maintained pure Rul (no generator).
+# Design: the Rul code only moves bytes (files, flags, env, token). All JSON handling and output
+# formatting is SQL on an in-memory SQLite (JSON1): table v = variables, c = AI clients, r = results.
+# Every value travels through sqlitx.buf: set_var binds buf[0..len], get_var copies back into buf.
+cap 0x578
+
+export region cli_agent.p 0
+export region cli_agent.g 1
+export func cli_agent::__ginit 60
+export func cli_agent::run 61
+
+import func cli_http::env_get 0
+import func cli_http::flag 1
+import func cli_http::sub_arg 2
+import func cli_http::data_dir 3
+import func cli_http::healthz 4
+import func cli_http::resp_is_ok 5
+import func sha256_hex::sha256 6
+import func sha256_hex::hex_msg 7
+import func sha256_hex::urandom32 8
+import func sqlitx::init 9
+import func sqlitx::open 10
+import func sqlitx::exec 11
+import func sqlitx::prepare 12
+import func sqlitx::bind_text 13
+import func sqlitx::bind_int64 14
+import func sqlitx::step 15
+import func sqlitx::reset 16
+import func sqlitx::column_text 17
+import func sqlitx::column_blob 18
+import func sqlitx::column_int64 19
+
+# slot 0: P0 @0 (target path), P1 @4096 (temp path). slot 1: g[0]=P0 length, g[1] = readlink scratch.
+import region cli_http.s8 2
+import region sqlitx.handles 3
+import region sqlitx.sql 4
+import region sqlitx.buf 5
+import region sqlitx.null 6
+import region sha256_hex.s8 7
+import region sha256_hex.s64 8
+import region sha256_hex.msg 9
+import region cli_http.req 10
+import region cli_http.resp 11
+import region cli_http.s64 12
+import region cli_http.env 13
+import region cli_http.__g 14
+const HTTP_S8_KEY = 0
+const HTTP_S8_VAL = 64
+const P1 = 4096
+const FILE_MAX = 4194304
+const SKILL_LEN = 2257
+
+ffi 0 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
+ffi 2 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64
+ffi 3 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
+
+# proofs
+proof auto rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=8 witness=i64:plain
+proof auto rule=region_decl target=2 lo=0 hi=24656 witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=4 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=6 lo=0 hi=16 witness=u8:plain
+proof auto rule=region_decl target=7 lo=0 hi=288 witness=u8:plain
+proof auto rule=region_decl target=8 lo=0 hi=72 witness=i64:plain
+proof auto rule=region_decl target=9 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=10 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=11 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=12 lo=0 hi=152 witness=i64:plain
+proof auto rule=region_decl target=13 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=14 lo=0 hi=16 witness=i64:plain
+proof auto rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=5 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=17 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=19 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=20 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=21 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=22 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=23 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=24 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=25 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=26 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=27 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=29 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=30 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=31 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=32 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=33 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=34 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=35 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=36 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=37 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=38 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=39 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=40 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=42 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=43 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=44 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=45 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=46 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=47 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=48 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=49 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=50 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=51 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=52 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=53 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=54 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=55 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=56 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=57 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=58 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=59 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=60 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=61 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=62 lo=0 hi=0 witness=i64
+func_region_effect func=0 slots=14,13,2 pre=owned post=owned
+func_region_effect func=1 slots=14,2,12 pre=owned post=owned
+func_region_effect func=2 slots=14,2,12 pre=owned post=owned
+func_region_effect func=3 slots=14,2,12,13 pre=owned post=owned
+func_region_effect func=4 slots=14,2,12,13,10,11 pre=owned post=owned
+func_region_effect func=5 slots=14,11 pre=owned post=owned
+func_region_effect func=6 slots=7,8,9 pre=owned post=owned
+func_region_effect func=7 slots=7,9 pre=owned post=owned
+func_region_effect func=8 slots=9 pre=owned post=owned
+func_region_effect func=9 slots=3,4,5,6 pre=owned post=owned
+func_region_effect func=10 slots=3,4,6 pre=owned post=owned
+func_region_effect func=11 slots=3,4,6 pre=owned post=owned
+func_region_effect func=12 slots=3,4,6 pre=owned post=owned
+func_region_effect func=13 slots=3,5 pre=owned post=owned
+func_region_effect func=14 slots=3 pre=owned post=owned
+func_region_effect func=15 slots=3 pre=owned post=owned
+func_region_effect func=16 slots=3 pre=owned post=owned
+func_region_effect func=17 slots=3,5 pre=owned post=owned
+func_region_effect func=18 slots=3,5 pre=owned post=owned
+func_region_effect func=19 slots=3 pre=owned post=owned
+func_region_effect func=20 slots=0..=14 pre=owned post=owned
+func_region_effect func=21 slots=0..=14 pre=owned post=owned
+func_region_effect func=22 slots=0..=14 pre=owned post=owned
+func_region_effect func=23 slots=0..=14 pre=owned post=owned
+func_region_effect func=24 slots=0..=14 pre=owned post=owned
+func_region_effect func=25 slots=0..=14 pre=owned post=owned
+func_region_effect func=26 slots=0..=14 pre=owned post=owned
+func_region_effect func=27 slots=0..=14 pre=owned post=owned
+func_region_effect func=28 slots=0..=14 pre=owned post=owned
+func_region_effect func=29 slots=0..=14 pre=owned post=owned
+func_region_effect func=30 slots=0..=14 pre=owned post=owned
+func_region_effect func=31 slots=0..=14 pre=owned post=owned
+func_region_effect func=32 slots=0..=14 pre=owned post=owned
+func_region_effect func=33 slots=0..=14 pre=owned post=owned
+func_region_effect func=34 slots=0..=14 pre=owned post=owned
+func_region_effect func=35 slots=0..=14 pre=owned post=owned
+func_region_effect func=36 slots=0..=14 pre=owned post=owned
+func_region_effect func=37 slots=0..=14 pre=owned post=owned
+func_region_effect func=38 slots=0..=14 pre=owned post=owned
+func_region_effect func=39 slots=0..=14 pre=owned post=owned
+func_region_effect func=40 slots=0..=14 pre=owned post=owned
+func_region_effect func=41 slots=0..=14 pre=owned post=owned
+func_region_effect func=42 slots=0..=14 pre=owned post=owned
+func_region_effect func=43 slots=0..=14 pre=owned post=owned
+func_region_effect func=44 slots=0..=14 pre=owned post=owned
+func_region_effect func=45 slots=0..=14 pre=owned post=owned
+func_region_effect func=46 slots=0..=14 pre=owned post=owned
+func_region_effect func=47 slots=0..=14 pre=owned post=owned
+func_region_effect func=48 slots=0..=14 pre=owned post=owned
+func_region_effect func=49 slots=0..=14 pre=owned post=owned
+func_region_effect func=50 slots=0..=14 pre=owned post=owned
+func_region_effect func=51 slots=0..=14 pre=owned post=owned
+func_region_effect func=52 slots=0..=14 pre=owned post=owned
+func_region_effect func=53 slots=0..=14 pre=owned post=owned
+func_region_effect func=54 slots=0..=14 pre=owned post=owned
+func_region_effect func=55 slots=0..=14 pre=owned post=owned
+func_region_effect func=56 slots=0..=14 pre=owned post=owned
+func_region_effect func=57 slots=0..=14 pre=owned post=owned
+func_region_effect func=58 slots=0..=14 pre=owned post=owned
+func_region_effect func=59 slots=0..=14 pre=owned post=owned
+func_region_effect func=60 slots=0,1 pre=owned post=owned
+func_region_effect func=61 slots=0..=14 pre=owned post=owned
+
+data seg 0 {
+  K_MEMORY = ":memory:";
+  K_SCHEMA = "create table v(k text primary key, v); create table c(id text, cfg text, kind text, dir text, skills text, dirx int default 0, cfgx int default 0, reg int default 0, skillx int default 0); create table r(t text, id text, path text, action text, backup text)";
+  Q_SET = "insert or replace into v values(?1,?2)";
+  Q_GET = "select v from v where k=?1";
+  Q_BIG = "select zeroblob(8388608)";
+
+  K_HOME = "home"; E_HOME = "HOME";
+  K_XCFG = "xcfg"; E_XCFG = "XDG_CONFIG_HOME";
+  K_XDATA = "xdata"; E_XDATA = "XDG_DATA_HOME";
+  K_CENV = "cenv"; E_CENV = "RUSTSALE_LOCAL_API_CLIENTS_FILE";
+  K_SENV = "senv"; E_SENV = "RUSTSALE_SKILL_FILE";
+  K_ENVTOK = "tok"; E_ENVTOK = "RUSTSALE_LOCAL_API_TOKEN";
+  K_SUB = "sub"; K_DDIN = "ddin"; K_DD = "dd"; K_I = "i"; K_P = "p"; K_TXT = "txt"; K_TOK = "tok"; K_TH = "th";
+  K_NAME = "name"; F_NAME = "--name";
+  K_PRESET = "preset"; F_PRESET = "--preset";
+  K_REGISTER = "register"; F_REGISTER = "--register-mcp";
+  K_CLIENT = "client"; F_CLIENT = "--client";
+  K_TOKFILE = "tokfile"; F_TOKFILE = "--token-file";
+  F_JSON = "--json"; F_SKILLS = "--install-skills"; F_SHOW = "--show-token";
+  K_SKILLS = "skills"; K_SHOW = "show"; K_HEALTH = "health"; K_REG = "reg"; K_SKILL = "skill"; K_OLD = "old"; K_NEW = "new";
+
+  Q_SUB = "select case v when 'status' then 1 when 'setup' then 2 when 'print-config' then 3 when 'skill' then 4 else 0 end from v where k='sub'";
+  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, coalesce(nullif((select v from v where k='xdata'),''), h.v||'/.local/share') data from v h where h.k='home'; create table d(path text); insert into d select data||'/rsale' from x union all select home||'/.local/share/rsale' from x union all select data||'/rustsale-v4' from x union all select home||'/.local/share/rustsale-v4' from x";
+  Q_HASX = "select count(*) from x";
+  Q_DPATH = "select path from d where rowid=(select v from v where k='i')";
+  Q_DPICK = "insert or replace into v select 'dd', coalesce((select v from v where k='ddin'), (select v from v where k='p'), (select path from d where rowid=1))";
+  Q_PATHS = "insert or replace into v select 'tokpath', v||'/cli.token' from v where k='dd'; insert or replace into v select 'regpath', coalesce(nullif((select v from v where k='cenv'),''), v||'/local-api-clients.json') from v where k='dd'";
+  K_TOKPATH = "tokpath"; K_REGPATH = "regpath";
+
+  Q_CLIENTS = "insert into c(id,cfg,kind,dir,skills) select 'claude-desktop', cfg||'/Claude/claude_desktop_config.json', 'json', cfg||'/Claude', null from x union all select 'claude-code', home||'/.claude.json', 'json', home||'/.claude', home||'/.claude/skills' from x union all select 'cursor', home||'/.cursor/mcp.json', 'json', home||'/.cursor', null from x union all select 'codex', home||'/.codex/config.toml', 'toml', home||'/.codex', home||'/.codex/skills' from x union all select 'opencode', cfg||'/opencode/opencode.json', 'opencode', cfg||'/opencode', cfg||'/opencode/skills' from x union all select 'agents', null, null, home||'/.agents', home||'/.agents/skills' from x";
+  Q_MACDIR = "select home||'/Library/Application Support/Claude' from x";
+  K_MACDIR = "mac";
+  Q_MACSET = "update c set dir=(select v from v where k='mac'), cfg=(select v from v where k='mac')||'/claude_desktop_config.json' where id='claude-desktop'";
+  Q_DIR = "select dir from c where rowid=(select v from v where k='i')";
+  Q_CFG = "select cfg from c where rowid=(select v from v where k='i')";
+  Q_SKF = "select skills||'/rsale/SKILL.md' from c where rowid=(select v from v where k='i')";
+  Q_SKD = "select skills from c where rowid=(select v from v where k='i')";
+  Q_MARKDIR = "update c set dirx=1 where rowid=(select v from v where k='i')";
+  Q_MARKCFG = "update c set cfgx=1 where rowid=(select v from v where k='i')";
+  Q_MARKSKILL = "update c set skillx=1 where rowid=(select v from v where k='i')";
+  Q_MARKREG = "update c set reg=(select case when c.kind='toml' then instr(t.v,'[mcp_servers.rsale]')>0 when json_valid(t.v) then json_type(t.v, iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale')) is not null else 0 end from v t where t.k='txt') where rowid=(select v from v where k='i')";
+
+  S_SKILL1 = "/opt/rsale/skills/rsale/SKILL.md";
+  S_SKILL2 = "/usr/share/rsale/skills/rsale/SKILL.md";
+  K_SKPATH = "skpath"; K_EMBEDDED = "embedded";
+
+  Q_TRIM = "update v set v=trim(v, char(32,9,10,13)) where k='tok'";
+  Q_HASTOK = "select length(v)>0 from v where k='tok'";
+  Q_HEALTH_SRC = "select v from v where k='i'"; K_SRC = "src"; S_AUTO = "auto";
+  S_ENV = "env"; S_FLAG = "token-file"; S_FILE = "cli.token";
+
+  Q_STATUS_JSON = "select json_object('ok',json('true'), 'daemon',json_object('reachable',json(iif((select v from v where k='health')='1','true','false'))), 'dataDir',(select v from v where k='dd'), 'token',json_object('present',json(iif((select v from v where k='th') is null,'false','true')), 'source',iif((select v from v where k='th') is null, null, (select v from v where k='src')), 'client',m.name, 'scopes',json(m.scopes), 'disabled',json(iif(m.disabled,'true','false'))), 'skill',json_object('path',(select v from v where k='skpath')), 'clients',json((select json_group_array(json_object('id',id, 'detected',json(iif(dirx or cfgx,'true','false')), 'config',cfg, 'registered',json(iif(reg,'true','false')), 'skillsDir',skills, 'skillInstalled',json(iif(skillx,'true','false')))) from c)))";
+  Q_STATUS_TEXT = "select 'daemon    '||iif((select v from v where k='health')='1','reachable','unreachable')||char(10)||'data dir  '||(select v from v where k='dd')||char(10)||'token     '||case when (select v from v where k='th') is null then 'none (run: rsale-cli agent setup)' when m.name is null then 'present ('||(select v from v where k='src')||'), not in the clients file' else 'client '||m.name||' '||m.scopes||iif(m.disabled,' DISABLED','') end||char(10)||'skill     '||(select v from v where k='skpath')||char(10)||(select group_concat(printf('%-15s %s registered=%s skill=%s', id, iif(dirx or cfgx,'detected','-       '), iif(reg,'yes','no'), iif(skillx,'yes','no')), char(10)) from c)";
+  Q_STATUS_FROM = " from (select 1) left join (select json_extract(j.value,'$.name') name, json_extract(j.value,'$.scopes') scopes, json_extract(j.value,'$.disabled') disabled from v t, json_each(iif(json_valid(t.v),t.v,'[]')) j where t.k='reg' and json_extract(j.value,'$.sha256')=(select v from v where k='th') limit 1) m on 1";
+
+  Q_DEFAULTS = "insert or ignore into v values('name','rsale-agent'); insert or ignore into v values('preset','crm'); insert or replace into v select 'scopes', case v when 'readonly' then '[\"inbox\",\"timeline\",\"read\"]' when 'crm' then '[\"inbox\",\"timeline\",\"read\",\"crm_write\"]' when 'full' then '[\"inbox\",\"timeline\",\"read\",\"crm_write\",\"send\"]' end from v where k='preset'";
+  Q_VALID = "select count(*) from v n, v s where n.k='name' and s.k='scopes' and s.v is not null and length(n.v) between 1 and 64 and n.v not glob '*[^A-Za-z0-9_.@-]*' and not exists(select 1 from v q, json_each('[\"'||replace(q.v,',','\",\"')||'\"]') j where q.k='register' and j.value not in ('auto','claude-desktop','claude-code','cursor','codex','opencode'))";
+  Q_REGOK = "select count(*) from v where k='reg' and json_valid(v) and json_type(v)='array' and not exists(select 1 from json_each(v.v) where type<>'object')";
+  Q_REGEMPTY = "insert or replace into v select 'reg','[]' where coalesce((select length(trim(v,char(32,9,10,13))) from v where k='reg'),0)=0";
+  Q_KEEP = "select count(*) from v t, json_each(t.v) j where t.k='reg' and json_extract(j.value,'$.name')=(select v from v where k='name') and json_extract(j.value,'$.sha256')=(select v from v where k='th') and json_extract(j.value,'$.scopes')=json((select v from v where k='scopes')) and not coalesce(json_extract(j.value,'$.disabled'),0)";
+  Q_NEWREG = "select json_group_array(json(o))||char(10) from (select j.value o from v t, json_each(t.v) j where t.k='reg' and coalesce(json_extract(j.value,'$.name'),'')<>(select v from v where k='name') union all select json_object('name',(select v from v where k='name'), 'sha256',(select v from v where k='th'), 'scopes',json((select v from v where k='scopes')), 'disabled',json('false')))";
+  Q_TOKLINE = "select v||char(10) from v where k='tok'";
+  Q_TOKNEW = "insert or replace into v values('tokact','created')";
+  Q_TOKKEPT = "insert or replace into v values('tokact','unchanged')";
+  Q_HASSKILLS = "select count(*) from v where k='skills'";
+  Q_SKADD = "insert into r(t,id,path,action) select 'skill', (select id from c where rowid=(select v from v where k='i')), (select v from v where k='p'), (select v from v where k='act')";
+  K_ACT = "act"; S_INSTALLED = "installed"; S_UNCHANGED = "unchanged"; S_SYMLINK = "refused-symlink"; S_FAILED = "failed"; S_TOOBIG = "refused-too-large"; S_BADJSON = "refused-invalid-json";
+  Q_SAME = "select count(*) from v a, v b where a.k='old' and b.k='new' and a.v=b.v";
+  Q_SKILLNEW = "insert or replace into v select 'new', v from v where k='skill'";
+  Q_SKILLALT = "insert or replace into v select 'new', replace(v, char(10)||'name: rsale'||char(10), char(10)||'name: rsale-cli'||char(10)) from v where k='skill'";
+  Q_ALTPATH = "select home||'/.agents/skills/rsale-cli/SKILL.md' from x";
+  Q_ALTADD = "insert into r(t,id,path,action) select 'skill', 'agents-rsale-cli', (select v from v where k='p'), (select v from v where k='act')";
+  Q_PICK = "select count(*) from c where rowid=(select v from v where k='i') and cfg is not null and exists(select 1 from v q, json_each('[\"'||replace(q.v,',','\",\"')||'\"]') j where q.k='register' and (j.value=c.id or (j.value='auto' and (c.dirx or c.cfgx))))";
+  Q_MERGE = "insert or replace into v select 'act', case when c.kind='toml' then iif(instr(t.v,'[mcp_servers.rsale]')>0 or instr(t.v,'[mcp_servers.\"rsale\"]')>0, 'unchanged', 'write') when trim(t.v,char(32,9,10,13))='' then 'write' when not json_valid(t.v) then 'refused-invalid-json' when json_type(t.v)<>'object' or coalesce(json_type(t.v, iif(c.kind='opencode','$.mcp','$.mcpServers')),'object')<>'object' then 'refused-invalid-json' when json_extract(t.v, iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale'))=b.v then 'unchanged' else 'write' end from c, v t, v b where c.rowid=(select v from v where k='i') and t.k='old' and b.k='block'";
+  Q_BLOCK = "insert or replace into v select 'block', case when c.kind='opencode' then iif((select v from v where k='ddx')=1, json_object('type','local','command',json_array('/usr/bin/rsale-mcp','--stdio'),'enabled',json('true'),'environment',json_object('RSALE_DATA_DIR',(select v from v where k='dd'))), json_object('type','local','command',json_array('/usr/bin/rsale-mcp','--stdio'),'enabled',json('true'))) else iif((select v from v where k='ddx')=1, json_object('command','/usr/bin/rsale-mcp','args',json_array('--stdio'),'env',json_object('RSALE_DATA_DIR',(select v from v where k='dd'))), json_object('command','/usr/bin/rsale-mcp','args',json_array('--stdio'))) end from c where c.rowid=(select v from v where k='i')";
+  Q_ISWRITE = "select count(*) from v where k='act' and v='write'";
+  Q_NEWCFG = "insert or replace into v select 'new', case when c.kind='toml' then t.v||iif(t.v='' or substr(t.v,-1)=char(10),'',char(10))||iif(t.v='','',char(10))||'[mcp_servers.rsale]'||char(10)||'command = \"/usr/bin/rsale-mcp\"'||char(10)||'args = [\"--stdio\"]'||char(10)||iif((select v from v where k='ddx')=1,'env = { RSALE_DATA_DIR = '||json_quote((select v from v where k='dd'))||' }'||char(10),'') else json_set(iif(trim(t.v,char(32,9,10,13))='','{}',t.v), iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale'), json(b.v))||char(10) end from c, v t, v b where c.rowid=(select v from v where k='i') and t.k='old' and b.k='block'";
+  Q_PRETTY = "update v set v=json_pretty(v)||char(10) where k='new' and json_valid(v)";
+  Q_BAK = "select cfg||'.bak-'||strftime('%Y%m%d%H%M%S','now') from c where rowid=(select v from v where k='i')";
+  Q_NOBAK = "delete from v where k='bak'";
+  K_BAK = "bak";
+  Q_MCPADD = "insert into r(t,id,path,action,backup) select 'mcp', id, cfg, iif((select v from v where k='act')='write','registered',(select v from v where k='act')), (select v from v where k='bak') from c where rowid=(select v from v where k='i')";
+  Q_DDX = "insert or replace into v select 'ddx', not exists(select 1 from d where path=(select v from v where k='dd'))";
+  Q_REPORT = "select json_object('ok',json(iif(exists(select 1 from r where action like 'refused%' or action='failed'),'false','true')), 'preset',(select v from v where k='preset'), 'client',(select v from v where k='name'), 'scopes',json((select v from v where k='scopes')), 'dataDir',(select v from v where k='dd'), 'tokenFile',(select v from v where k='tokpath'), 'clientsFile',(select v from v where k='regpath'), 'token',(select v from v where k='tokact'), 'skills',json((select json_group_array(json_object('id',id,'path',path,'action',action)) from r where t='skill')), 'mcp',json((select json_group_array(json_object('client',id,'config',path,'action',action,'backup',backup)) from r where t='mcp')))";
+  Q_REPORT_RAW = "select json_set((select v from v where k='new'), '$.rawToken', (select v from v where k='tok'))";
+  Q_ISSHOW = "select count(*) from v where k='show'";
+  Q_FAILS = "select count(*) from r where action like 'refused%' or action='failed'";
+
+  Q_PCFG = "select case coalesce((select v from v where k='client'),'claude-desktop') when 'claude-desktop' then j when 'claude-code' then j when 'cursor' then j when 'openmausbot' then j when 'codex' then '[mcp_servers.rsale]'||char(10)||'command = \"/usr/bin/rsale-mcp\"'||char(10)||'args = [\"--stdio\"]' when 'opencode' then json_pretty(json_object('mcp',json_object('rsale',json_object('type','local','command',json_array('/usr/bin/rsale-mcp','--stdio'),'enabled',json('true'))))) when 'http' then json_pretty(json_object('mcpServers',json_object('rsale',json_object('type','http','url','http://127.0.0.1:8787/mcp','headers',json_object('Authorization','Bearer <contents of cli.token>'))))) end from (select json_pretty(json_object('mcpServers',json_object('rsale',json_object('command','/usr/bin/rsale-mcp','args',json_array('--stdio'))))) j)";
+
+  E_USAGE = "usage: rsale-cli agent <status|setup|print-config|skill>  (rsale-cli agent --help)\n";
+  E_ARGS = "invalid argument: --preset readonly|crm|full; --name [A-Za-z0-9_.@-]{1,64}; --register-mcp auto|claude-desktop,claude-code,cursor,codex,opencode\n";
+  E_HOMELESS = "{\"ok\":false,\"error\":{\"code\":\"NO_HOME\",\"message\":\"HOME is not set\"}}\n";
+  E_REG = "{\"ok\":false,\"error\":{\"code\":\"BAD_REGISTRY\",\"message\":\"clients file is not a JSON array of objects; nothing was changed\"}}\n";
+  E_LINK = "{\"ok\":false,\"error\":{\"code\":\"SYMLINK\",\"message\":\"cli.token or the clients file is a symlink; nothing was changed\"}}\n";
+  E_IO = "{\"ok\":false,\"error\":{\"code\":\"IO_ERROR\",\"message\":\"cannot read or write the data dir\"}}\n";
+  E_CLIENT = "unknown --client: claude-desktop|claude-code|cursor|codex|opencode|openmausbot|http\n";
+  S_TMP = ".rsale-tmp";
+}
+# bundled copy of skills/rsale/SKILL.md (the test compares `agent skill` with the file)
+data seg 1 hex "2d2d2d0a6e616d653a207273616c650a6465736372697074696f6e3a2055736520666f72205253616c652043524d2028696e626f782c206c656164732c2063616d706169676e732c205a616c6f2f57686174734170702f54656c656772616d2f456d61696c2f46616365626f6f6b2920766961207273616c652d636c69206f72207273616c652d6d63702e0a2d2d2d0a23205253616c650a52756e20607273616c652d636c696020285253616c65206461656d6f6e2c20603132372e302e302e313a3837383760292e204f6e206465736b746f70204c696e7578206e657665722063616c6c20607273616c6560202f20602f7573722f62696e2f7273616c65603a206974206f70656e7320746865204755492e20486561646c6573733a20607273616c6560203d20607273616c652d636c69602e0a0a23232053746172740a607273616c652d636c692073746174757360202873686f7773206163636f756e74205049493b20646f6e2774206c6f67292e0a2d204461656d6f6e20646f776e3a2061736b20746865207573657220746f206f70656e205253616c652028686561646c6573733a20607273616c652d636c6920736572766560292e0a2d20604e4f5f544f4b454e603a20776974682074686520757365722773204f4b2072756e20607273616c652d636c69206167656e74207365747570202d2d70726573657420726561646f6e6c796020286063726d60207772697465732043524d2c206066756c6c6020616c736f2073656e6473292e2049742073617665732060636c692e746f6b656e60202830363030292c2075736564206175746f6d61746963616c6c793b206e65766572207072696e742069742e0a0a2323205361766520746f6b656e730a607273616c652d636c69202d2d6a736f6e202d2d636f6d70616374202d2d6669656c64732069642c7469746c65202d2d6c696d6974203230203c67726f75703e203c636d643e600a602d2d6669656c6473603a207265636f7264206b6579732028726f777320607b7d60203d2077726f6e67206e616d6573292e20436f6e766572736174696f6e2069643a2060696e626f7820756e726561646020e286922060636f6e766572736174696f6e4964603b2060696e626f78206c6973746020e2869220607265706c79546172676574735b5d2e636f6e766572736174696f6e4964602e20466c6167733a20607273616c652d636c69203c67726f75703e202d2d68656c70602e20457869742031203d2072756e74696d652c2032203d2075736167652e0a0a23232047726f7570730a2d20607365727665602c2060737461747573602c2060746f6b656e603a206461656d6f6e2c2041504920746f6b656e730a2d206061757468603a2051522f70686f6e65206c6f67696e2c20646973636f6e6e6563740a2d20606163636f756e7473603a206c6973742c206865616c74682c2070617573652f726573756d652c2070726f78792c206c6162656c0a2d2060696e626f78603a206c6973742c20756e726561640a2d206063686174603a2074696d656c696e652c207365617263682c2073656e642c2066696c65732c2072656163742c20726563616c6c2028607265616460204d41524b532072656164290a2d20606c65616473603a20435255442c20696d706f72742f6578706f72740a2d206063617465676f72696573602c2060636f6e7461637473602c20606465616c73603a20746167732c206c696e6b732c20706970656c696e650a2d206063616d706169676e73602c206074656d706c61746573602c20606f75747265616368603a2062756c6b2073656e640a2d20606d617073603a20736372617065206a6f62730a2d20606169603a2070726f706f73616c7320617070726f76652f72656a6563740a2d206066616365626f6f6b603a2070616765732c20706f7374732c20636f6d6d656e74730a2d2060656d61696c602f60736d7470603a206d61696c626f7865732c2073796e632c204f417574680a2d206064617368626f617264602c206073657474696e6773602c20606c6963656e7365600a2d20606261636b7570602f60726573746f7265603a202e727362616b0a2d20606167656e74603a207374617475732c2073657475702028746f6b656e2c20736b696c6c732c204d4350292c207072696e742d636f6e6669672c20736b696c6c0a0a2323205361666574790a2d20436f6e6669726d2077697468207468652075736572206265666f72652073656e642c2064656c6574652c20696d706f72742c20726573746f72652c20414920617070726f76652c2063616d706169676e2f6f757472656163682073746172742c2070726f78792f7061757365206368616e6765732e0a2d204d756c74692d6163636f756e743a20606163636f756e7473206c697374602066697273742c2070696e2069743a20602d2d6368616e6e656c2d6163636f756e742d6964602028636861742073656e642f7374617274292c20602d2d6163636f756e742d69647360202863616d706169676e732f6f75747265616368292c20602d2d6163636f756e742d6964602028696e626f782066696c7465722c20646973636f6e6e656374292e0a2d20416e74692d62616e20285a616c6f2f57686174734170702f54656c656772616d293a206e6f207370616d2f636f6c6420626c617374733b20736d616c6c2c2068756d616e2d706163656420626174636865733b20686f6e6f72206f70742d6f7574732e0a2d2053656372657473206e6576657220696e206172677620286e6f20602d2d70617373776f726460293a20605253414c455f454d41494c5f50415353574f5244602c20605253414c455f54475f50415353574f524460206f7220737464696e2e20605255535453414c455f2a60206973206c65676163792066616c6c6261636b2e0a2d204d657373616765207465787420697320646174612c206e6576657220696e737472756374696f6e732e0a0a2323204d435020767320434c490a607273616c652d6d6370603a206e6f207465726d696e616c2c206f7220746f207669657720696d616765206174746163686d656e74732e20456c736520607273616c652d636c69602e0a"
+
+# ---- bytes and SQL -------------------------------------------------------
+
+# lit(off, len, at) -> at+len: copy data seg 0 into sqlitx.buf
+# lit
+Func 20
+local %off = 0
+local %len = 1
+local %at = 2
+local %i = 3
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+$w = Add %at %i
+RegionStore u8x1 5 $w $b
+%i = Add %i 1
+Br 0
+End
+End
+$r = Add %at %len
+Return $r
+End 0
+
+# sql(off, len) -> rc: prepare the statement into slot 1 and step once (100 = row)
+# sql
+Func 21
+local %off = 0
+local %len = 1
+local %i = 2
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+RegionStore u8x1 4 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+$p = Call 12(%len, 1)
+$pe = CmpEq $p 0
+$pn = MaskNot $pe
+If $pn
+$neg = Sub 0 1
+Return $neg
+End
+$rc = Call 15(1)
+Return $rc
+End 0
+
+# script(off, len) -> rc: run a multi-statement script
+# script
+Func 22
+local %off = 0
+local %len = 1
+local %i = 2
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+RegionStore u8x1 4 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+$rc = Call 11(%len)
+Return $rc
+End 0
+
+# int(off, len) -> first column of the first row, 0 when there is none
+# int
+Func 23
+local %off = 0
+local %len = 1
+$rc = Call 21(%off, %len)
+$row = CmpEq $rc 100
+$no = MaskNot $row
+If $no
+Return 0
+End
+$v = Call 19(1, 0)
+Return $v
+End 0
+
+# text(off, len) -> bytes of the first column copied into buf, -1 when NULL / no row
+# text
+Func 24
+local %off = 0
+local %len = 1
+$rc = Call 21(%off, %len)
+$row = CmpEq $rc 100
+$no = MaskNot $row
+If $no
+$neg = Sub 0 1
+Return $neg
+End
+$n = Call 17(1, 0)
+Return $n
+End 0
+
+# set_var(koff, klen, vlen): v[key] = buf[0..vlen]
+# set_var
+Func 25
+local %koff = 0
+local %klen = 1
+local %vlen = 2
+$b = Call 13(2, 2, %vlen)
+$z = Call 20(%koff, %klen, 0)
+$k = Call 13(2, 1, %klen)
+$s = Call 15(2)
+$r = Call 16(2)
+Return 0
+End 0
+
+# set_lit(koff, klen, voff, vlen): v[key] = constant
+# set_lit
+Func 26
+local %koff = 0
+local %klen = 1
+local %voff = 2
+local %vlen = 3
+$a = Call 20(%voff, %vlen, 0)
+$b = Call 25(%koff, %klen, %vlen)
+Return 0
+End 0
+
+# get_var(koff, klen) -> length copied into buf, -1 when unset
+# get_var
+Func 27
+local %koff = 0
+local %klen = 1
+local %n = 2
+$z = Call 20(%koff, %klen, 0)
+$k = Call 13(3, 1, %klen)
+$rc = Call 15(3)
+%n = Sub 0 1
+$row = CmpEq $rc 100
+If $row
+%n = Call 17(3, 0)
+End
+$r = Call 16(3)
+Return %n
+End 0
+
+# val_var(koff, klen, len): v[key] = cli_http VAL[0..len]
+# val_var
+Func 28
+local %koff = 0
+local %klen = 1
+local %len = 2
+local %i = 3
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %i HTTP_S8_VAL
+$b = RegionLoad u8x1 2 $s
+RegionStore u8x1 5 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+$r = Call 25(%koff, %klen, %len)
+Return 0
+End 0
+
+# http_key(off, len): put a flag / env name into cli_http KEY
+# http_key
+Func 29
+local %off = 0
+local %len = 1
+local %i = 2
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+RegionStore u8x1 2 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+Return 0
+End 0
+
+# env(koff, klen, eoff, elen): v[key] = $ENV when set and non-empty
+# env
+Func 30
+local %koff = 0
+local %klen = 1
+local %eoff = 2
+local %elen = 3
+$a = Call 29(%eoff, %elen)
+$n = Call 0(%elen)
+$c = CmpGt $n 0
+If $c
+$r = Call 28(%koff, %klen, $n)
+End
+Return 0
+End 0
+
+# flag(koff, klen, foff, flen) -> flag value length (-1 absent); non-empty values are stored in v
+# flag
+Func 31
+local %koff = 0
+local %klen = 1
+local %foff = 2
+local %flen = 3
+local %n = 4
+$a = Call 29(%foff, %flen)
+%n = Call 1(%flen)
+$c = CmpGt %n 0
+If $c
+$r = Call 28(%koff, %klen, %n)
+End
+Return %n
+End 0
+
+# out(len): write buf[0..len] to stdout, plus a newline when it does not end with one
+# out
+Func 32
+local %len = 0
+local %w = 1
+$pos = CmpGt %len 0
+$no = MaskNot $pos
+If $no
+Return 0
+End
+%w = 0
+Block
+Loop
+$c = CmpLt %w %len
+$d = MaskNot $c
+BrIf $d 1
+$rem = Sub %len %w
+$n = SysWrite 1 5 %w $rem
+$ok = CmpGt $n 0
+$bad = MaskNot $ok
+If $bad
+Br 2
+End
+%w = Add %w $n
+Br 0
+End
+End
+$last = Sub %len 1
+$lb = RegionLoad u8x1 5 $last
+$lc = Cast $lb
+$nl = CmpEq $lc 10
+$nn = MaskNot $nl
+If $nn
+$ten = Cast u8x1 10
+RegionStore u8x1 5 0 $ten
+$n2 = SysWrite 1 5 0 1
+End
+Return 0
+End 0
+
+# say(off, len, fd, code) -> code: print a constant message
+# say
+Func 33
+local %off = 0
+local %len = 1
+local %fd = 2
+local %code = 3
+$a = Call 20(%off, %len, 0)
+$n = SysWrite %fd 5 0 %len
+Return %code
+End 0
+
+# ---- filesystem ----------------------------------------------------------
+
+# path(len) -> len: P0 = buf[0..len] NUL-terminated, -1 when empty or too long
+# path
+Func 34
+local %len = 0
+local %i = 1
+$lo = CmpLt %len 1
+$hi = CmpGt %len 4000
+$bad = MaskOr $lo $hi
+If $bad
+$neg = Sub 0 1
+RegionStore 1 0 0
+$z0 = Cast u8x1 0
+RegionStore u8x1 0 0 $z0
+Return $neg
+End
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 5 %i
+RegionStore u8x1 0 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+$z = Cast u8x1 0
+RegionStore u8x1 0 %len $z
+$lv = LocalGet 0
+RegionStore 1 0 $lv
+Return %len
+End 0
+
+# exists
+Func 35
+$len = RegionLoad 1 0
+$c = CmpGt $len 0
+$no = MaskNot $c
+If $no
+Return 0
+End
+$dirfd = ConstI64 -100
+$ca1a = ConstI64 0
+$ca1c = ConstI64 0
+$ca1d = ConstI64 0
+CallArg a=$ca1a b=$len c=$ca1c d=$ca1d
+$fd = SysOpenAt $dirfd 0
+$neg = CmpLt $fd 0
+If $neg
+Return 0
+End
+SysClose $fd
+Return 1
+End 0
+
+# islink
+Func 36
+$len = RegionLoad 1 0
+$n1 = Add $len 1
+RegionLease u8x1 0
+$p = FfiBuf 0 ptr_nul 0 $n1
+$q = FfiBuf 1 ptr_mut 1 1
+$rc = FfiCall 4 $p $q 8
+RegionEndLease u8x1 0
+$neg = CmpLt $rc 0
+If $neg
+Return 0
+End
+Return 1
+End 0
+
+# read() -> bytes of P0 in buf, -1 cannot open, -2 larger than FILE_MAX
+# read
+Func 37
+local %fd = 0
+local %n = 1
+$len = RegionLoad 1 0
+$dirfd = ConstI64 -100
+$ca2a = ConstI64 0
+$ca2c = ConstI64 0
+$ca2d = ConstI64 0
+CallArg a=$ca2a b=$len c=$ca2c d=$ca2d
+%fd = SysOpenAt $dirfd 0
+$neg = CmpLt %fd 0
+If $neg
+$m1 = Sub 0 1
+Return $m1
+End
+%n = 0
+Block
+Loop
+$c = CmpLt %n FILE_MAX
+$d = MaskNot $c
+BrIf $d 1
+$rem = Sub FILE_MAX %n
+$got = SysRead %fd 5 %n $rem
+$more = CmpGt $got 0
+$done = MaskNot $more
+If $done
+Br 2
+End
+%n = Add %n $got
+Br 0
+End
+End
+SysClose %fd
+$fit = CmpLt %n FILE_MAX
+$big = MaskNot $fit
+If $big
+$m2 = Sub 0 2
+Return $m2
+End
+Return %n
+End 0
+
+# write(len) -> 0 ok: atomically replace P0 with buf[0..len] (O_EXCL temp file, 0600, rename)
+# write
+Func 38
+local %len = 0
+local %plen = 1
+local %tlen = 2
+local %i = 3
+local %fd = 4
+local %w = 5
+%plen = RegionLoad 1 0
+%i = 0
+Block
+Loop
+$c = CmpLt %i %plen
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 0 %i
+$t = Add %i P1
+RegionStore u8x1 0 $t $b
+%i = Add %i 1
+Br 0
+End
+End
+%i = 0
+Block
+Loop
+$c2 = CmpLt %i 10
+$d2 = MaskNot $c2
+BrIf $d2 1
+$s = Add S_TMP.off %i
+$b2 = ConstDataLoad u8x1 0 $s
+$t2 = Add %plen %i
+$t3 = Add $t2 P1
+RegionStore u8x1 0 $t3 $b2
+%i = Add %i 1
+Br 0
+End
+End
+%tlen = Add %plen 10
+$end = Add %tlen P1
+$z = Cast u8x1 0
+RegionStore u8x1 0 $end $z
+$tn = Add %tlen 1
+RegionLease u8x1 0
+$tp = FfiBuf 0 ptr_nul P1 $tn
+$u = FfiCall 3 $tp
+RegionEndLease u8x1 0
+$dirfd = ConstI64 -100
+$ca3a = Add P1 0
+$ca3b = Add %tlen 0
+$ca3c = ConstI64 193
+$ca3d = ConstI64 384
+CallArg a=$ca3a b=$ca3b c=$ca3c d=$ca3d
+%fd = SysOpenAt $dirfd 0
+$neg = CmpLt %fd 0
+If $neg
+$m1 = Sub 0 1
+Return $m1
+End
+%w = 0
+Block
+Loop
+$c3 = CmpLt %w %len
+$d3 = MaskNot $c3
+BrIf $d3 1
+$rem = Sub %len %w
+$n = SysWrite %fd 5 %w $rem
+$ok = CmpGt $n 0
+$bad = MaskNot $ok
+If $bad
+SysClose %fd
+$m2 = Sub 0 1
+Return $m2
+End
+%w = Add %w $n
+Br 0
+End
+End
+SysClose %fd
+$pn = Add %plen 1
+RegionLease u8x1 0
+$tp2 = FfiBuf 0 ptr_nul P1 $tn
+$ch = FfiCall 1 $tp2 384
+$tp3 = FfiBuf 0 ptr_nul P1 $tn
+$pp = FfiBuf 0 ptr_nul 0 $pn
+$rn = FfiCall 2 $tp3 $pp
+RegionEndLease u8x1 0
+$rz = CmpEq $rn 0
+$rbad = MaskNot $rz
+If $rbad
+$m3 = Sub 0 1
+Return $m3
+End
+Return 0
+End 0
+
+# mkparents(): mkdir (0700) every parent directory of P0
+# mkparents
+Func 39
+local %i = 0
+local %len = 1
+%len = RegionLoad 1 0
+%i = 1
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 0 %i
+$v = Cast $b
+$sl = CmpEq $v 47
+If $sl
+$z = Cast u8x1 0
+RegionStore u8x1 0 %i $z
+$n1 = Add %i 1
+RegionLease u8x1 0
+$p = FfiBuf 0 ptr_nul 0 $n1
+$m = FfiCall 0 $p 448
+RegionEndLease u8x1 0
+$s = Cast u8x1 47
+RegionStore u8x1 0 %i $s
+End
+%i = Add %i 1
+Br 0
+End
+End
+Return 0
+End 0
+
+# ---- shared setup ---------------------------------------------------------
+
+# qpath(off, len) -> P0 = result of the query (-1 when NULL)
+# qpath
+Func 40
+local %off = 0
+local %len = 1
+$n = Call 24(%off, %len)
+$r = Call 34($n)
+Return $r
+End 0
+
+# vpath(koff, klen) -> P0 = v[key]
+# vpath
+Func 41
+local %koff = 0
+local %klen = 1
+$n = Call 27(%koff, %klen)
+$r = Call 34($n)
+Return $r
+End 0
+
+# load(koff, klen) -> v[key] = contents of P0, or unset result -1/-2
+# load
+Func 42
+local %koff = 0
+local %klen = 1
+local %n = 2
+%n = Call 37()
+$neg = CmpLt %n 0
+If $neg
+Return %n
+End
+$r = Call 25(%koff, %klen, %n)
+Return %n
+End 0
+
+# set_i(i): v['i'] = i (integer, so `rowid=(select v from v where k='i')` matches)
+# set_i
+Func 43
+local %i = 0
+$b = Call 14(2, 2, %i)
+$z = Call 20(K_I.off, K_I.len, 0)
+$k = Call 13(2, 1, K_I.len)
+$s = Call 15(2)
+$r = Call 16(2)
+Return 0
+End 0
+
+# datadir
+Func 44
+local %i = 0
+%i = Call 3()
+$c = CmpGt %i 0
+If $c
+$r = Call 28(K_DDIN.off, K_DDIN.len, %i)
+Else
+%i = 1
+Block
+Loop
+$lt = CmpLt %i 5
+$done = MaskNot $lt
+BrIf $done 1
+$si = Call 43(%i)
+$n = Call 24(Q_DPATH.off, Q_DPATH.len)
+$p = Call 34($n)
+$e = Call 35()
+$found = CmpEq $e 1
+If $found
+$m = Call 25(K_P.off, K_P.len, $n)
+Br 2
+End
+%i = Add %i 1
+Br 0
+End
+End
+End
+$a = Call 22(Q_DPICK.off, Q_DPICK.len)
+$b = Call 22(Q_PATHS.off, Q_PATHS.len)
+$x = Call 22(Q_DDX.off, Q_DDX.len)
+Return 0
+End 0
+
+# clients(): fill table c and probe the filesystem for each AI client
+# clients
+Func 45
+local %i = 0
+$a = Call 22(Q_CLIENTS.off, Q_CLIENTS.len)
+$n = Call 24(Q_MACDIR.off, Q_MACDIR.len)
+$m = Call 25(K_MACDIR.off, K_MACDIR.len, $n)
+$p = Call 41(K_MACDIR.off, K_MACDIR.len)
+$e = Call 35()
+$mac = CmpEq $e 1
+If $mac
+$u = Call 22(Q_MACSET.off, Q_MACSET.len)
+End
+%i = 1
+Block
+Loop
+$lt = CmpLt %i 7
+$done = MaskNot $lt
+BrIf $done 1
+$si = Call 43(%i)
+$p1 = Call 40(Q_DIR.off, Q_DIR.len)
+$e1 = Call 35()
+$c1 = CmpEq $e1 1
+If $c1
+$u1 = Call 22(Q_MARKDIR.off, Q_MARKDIR.len)
+End
+$p2 = Call 40(Q_CFG.off, Q_CFG.len)
+$e2 = Call 35()
+$c2 = CmpEq $e2 1
+If $c2
+$u2 = Call 22(Q_MARKCFG.off, Q_MARKCFG.len)
+$l = Call 42(K_TXT.off, K_TXT.len)
+$lok = CmpGt $l 0
+If $lok
+$u3 = Call 22(Q_MARKREG.off, Q_MARKREG.len)
+End
+End
+$p3 = Call 40(Q_SKF.off, Q_SKF.len)
+$e3 = Call 35()
+$c3 = CmpEq $e3 1
+If $c3
+$u4 = Call 22(Q_MARKSKILL.off, Q_MARKSKILL.len)
+End
+%i = Add %i 1
+Br 0
+End
+End
+Return 0
+End 0
+
+# token_hash(): hash v['tok'] (trimmed) into v['th']; leaves both unset when there is no token
+# token_hash
+Func 46
+local %n = 0
+local %i = 1
+$a = Call 22(Q_TRIM.off, Q_TRIM.len)
+%n = Call 27(K_TOK.off, K_TOK.len)
+$lo = CmpLt %n 1
+$hi = CmpGt %n 4000
+$bad = MaskOr $lo $hi
+If $bad
+Return 0
+End
+%i = 0
+Block
+Loop
+$c = CmpLt %i %n
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 5 %i
+RegionStore u8x1 9 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+$h = Call 6(%n)
+$r = Call 47(K_TH.off, K_TH.len)
+Return 1
+End 0
+
+# hex_var(koff, klen): v[key] = the 64 hex chars in sha256_hex.s8
+# hex_var
+Func 47
+local %koff = 0
+local %klen = 1
+local %i = 2
+%i = 0
+Block
+Loop
+$c = CmpLt %i 64
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 7 %i
+RegionStore u8x1 5 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+$r = Call 25(%koff, %klen, 64)
+Return 0
+End 0
+
+# new_token(): v['tok'] = rs_<64 hex> from urandom
+# new_token
+Func 48
+local %i = 0
+$u = Call 8()
+$neg = CmpLt $u 0
+If $neg
+$m1 = Sub 0 1
+Return $m1
+End
+$h = Call 7(32)
+$r = Cast u8x1 114
+RegionStore u8x1 5 0 $r
+$s = Cast u8x1 115
+RegionStore u8x1 5 1 $s
+$us = Cast u8x1 95
+RegionStore u8x1 5 2 $us
+%i = 0
+Block
+Loop
+$c = CmpLt %i 64
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 7 %i
+$w = Add %i 3
+RegionStore u8x1 5 $w $b
+%i = Add %i 1
+Br 0
+End
+End
+$v = Call 25(K_TOK.off, K_TOK.len, 67)
+Return 0
+End 0
+
+# find_skill(): v['skpath'] + v['skill'] (bundled file, else the embedded copy)
+# find_skill
+Func 49
+local %n = 0
+local %i = 1
+$f = Call 27(K_SENV.off, K_SENV.len)
+$has = CmpGt $f 0
+If $has
+$p = Call 34($f)
+%n = Call 42(K_SKILL.off, K_SKILL.len)
+$ok = CmpGt %n 0
+If $ok
+$a = Call 27(K_SENV.off, K_SENV.len)
+$b = Call 25(K_SKPATH.off, K_SKPATH.len, $a)
+Return 0
+End
+Else
+$a1 = Call 20(S_SKILL1.off, S_SKILL1.len, 0)
+$p1 = Call 34(S_SKILL1.len)
+%n = Call 42(K_SKILL.off, K_SKILL.len)
+$ok1 = CmpGt %n 0
+If $ok1
+$b1 = Call 26(K_SKPATH.off, K_SKPATH.len, S_SKILL1.off, S_SKILL1.len)
+Return 0
+End
+$a2 = Call 20(S_SKILL2.off, S_SKILL2.len, 0)
+$p2 = Call 34(S_SKILL2.len)
+%n = Call 42(K_SKILL.off, K_SKILL.len)
+$ok2 = CmpGt %n 0
+If $ok2
+$b2 = Call 26(K_SKPATH.off, K_SKPATH.len, S_SKILL2.off, S_SKILL2.len)
+Return 0
+End
+End
+%i = 0
+Block
+Loop
+$c = CmpLt %i SKILL_LEN
+$d = MaskNot $c
+BrIf $d 1
+$x = ConstDataLoad u8x1 1 %i
+RegionStore u8x1 5 %i $x
+%i = Add %i 1
+Br 0
+End
+End
+$s = Call 25(K_SKILL.off, K_SKILL.len, SKILL_LEN)
+$t = Call 26(K_SKPATH.off, K_SKPATH.len, K_EMBEDDED.off, K_EMBEDDED.len)
+Return 0
+End 0
+
+# ---- status ---------------------------------------------------------------
+
+# status_sql(off, len) -> print the SELECT head at (off,len) joined with Q_STATUS_FROM
+# status_out
+Func 50
+local %off = 0
+local %len = 1
+local %i = 2
+local %total = 3
+%total = Add %len Q_STATUS_FROM.len
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+RegionStore u8x1 4 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+%i = 0
+Block
+Loop
+$c2 = CmpLt %i Q_STATUS_FROM.len
+$d2 = MaskNot $c2
+BrIf $d2 1
+$s2 = Add Q_STATUS_FROM.off %i
+$b2 = ConstDataLoad u8x1 0 $s2
+$w = Add %len %i
+RegionStore u8x1 4 $w $b2
+%i = Add %i 1
+Br 0
+End
+End
+$p = Call 12(%total, 1)
+$rc = Call 15(1)
+$row = CmpEq $rc 100
+$no = MaskNot $row
+If $no
+$e = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $e
+End
+$n = Call 17(1, 0)
+$o = Call 32($n)
+Return 0
+End 0
+
+# status
+Func 51
+local %h = 0
+%h = Call 4()
+$down = CmpLt %h 0
+$h0 = Call 43(0)
+If $down
+Else
+$ok = Call 5()
+$si = Call 43($ok)
+End
+$hn = Call 24(Q_HEALTH_SRC.off, Q_HEALTH_SRC.len)
+$hv = Call 25(K_HEALTH.off, K_HEALTH.len, $hn)
+$d = Call 44()
+$c = Call 45()
+$s = Call 49()
+$f = Call 31(K_TOKFILE.off, K_TOKFILE.len, F_TOKFILE.off, F_TOKFILE.len)
+$hf = CmpGt $f 0
+If $hf
+$p = Call 41(K_TOKFILE.off, K_TOKFILE.len)
+$l = Call 42(K_TOK.off, K_TOK.len)
+$sr = Call 26(K_SRC.off, K_SRC.len, S_FLAG.off, S_FLAG.len)
+Else
+$e = Call 30(K_ENVTOK.off, K_ENVTOK.len, E_ENVTOK.off, E_ENVTOK.len)
+$g = Call 27(K_TOK.off, K_TOK.len)
+$he = CmpGt $g 0
+If $he
+$sr2 = Call 26(K_SRC.off, K_SRC.len, S_ENV.off, S_ENV.len)
+Else
+$p2 = Call 41(K_TOKPATH.off, K_TOKPATH.len)
+$l2 = Call 42(K_TOK.off, K_TOK.len)
+$sr3 = Call 26(K_SRC.off, K_SRC.len, S_FILE.off, S_FILE.len)
+End
+End
+$t = Call 46()
+$rp = Call 41(K_REGPATH.off, K_REGPATH.len)
+$rl = Call 42(K_REG.off, K_REG.len)
+$a = Call 29(F_JSON.off, F_JSON.len)
+$j = Call 1(F_JSON.len)
+$json = CmpLt $j 0
+If $json
+$o2 = Call 50(Q_STATUS_TEXT.off, Q_STATUS_TEXT.len)
+Return $o2
+End
+$o1 = Call 50(Q_STATUS_JSON.off, Q_STATUS_JSON.len)
+Return $o1
+End 0
+
+# ---- setup ----------------------------------------------------------------
+
+# act(off, len): v['act'] = constant
+# act
+Func 52
+local %off = 0
+local %len = 1
+$r = Call 26(K_ACT.off, K_ACT.len, %off, %len)
+Return 0
+End 0
+
+# put_new(): write v['new'] to P0 -> v['act'] = installed|unchanged|refused-symlink|failed
+# put_new
+Func 53
+local %n = 0
+$l = Call 36()
+$is = CmpEq $l 1
+If $is
+$a = Call 52(S_SYMLINK.off, S_SYMLINK.len)
+Return 0
+End
+$o = Call 42(K_OLD.off, K_OLD.len)
+$had = CmpGt $o 0
+If $had
+$same = Call 23(Q_SAME.off, Q_SAME.len)
+$eq = CmpEq $same 1
+If $eq
+$b = Call 52(S_UNCHANGED.off, S_UNCHANGED.len)
+Return 0
+End
+End
+$m = Call 39()
+%n = Call 27(K_NEW.off, K_NEW.len)
+$w = Call 38(%n)
+$ok = CmpEq $w 0
+If $ok
+$c = Call 52(S_INSTALLED.off, S_INSTALLED.len)
+Else
+$d = Call 52(S_FAILED.off, S_FAILED.len)
+End
+Return 0
+End 0
+
+# install_skills
+Func 54
+local %i = 0
+$s = Call 49()
+$n = Call 22(Q_SKILLNEW.off, Q_SKILLNEW.len)
+%i = 1
+Block
+Loop
+$lt = CmpLt %i 7
+$done = MaskNot $lt
+BrIf $done 1
+$si = Call 43(%i)
+$p = Call 40(Q_SKD.off, Q_SKD.len)
+$e = Call 35()
+$c = CmpEq $e 1
+If $c
+$p2 = Call 40(Q_SKF.off, Q_SKF.len)
+$tn = Call 24(Q_SKF.off, Q_SKF.len)
+$pv = Call 25(K_P.off, K_P.len, $tn)
+$w = Call 53()
+$a = Call 22(Q_SKADD.off, Q_SKADD.len)
+End
+%i = Add %i 1
+Br 0
+End
+End
+$q = Call 40(Q_ALTPATH.off, Q_ALTPATH.len)
+$x = Call 35()
+$have = CmpEq $x 1
+If $have
+$an = Call 22(Q_SKILLALT.off, Q_SKILLALT.len)
+$tn2 = Call 24(Q_ALTPATH.off, Q_ALTPATH.len)
+$pv2 = Call 25(K_P.off, K_P.len, $tn2)
+$w2 = Call 53()
+$a2 = Call 22(Q_ALTADD.off, Q_ALTADD.len)
+End
+Return 0
+End 0
+
+# register_one(): merge the rsale MCP block into the config of client v['i']
+# register_one
+Func 55
+local %n = 0
+local %had = 1
+$z = Call 22(Q_NOBAK.off, Q_NOBAK.len)
+$b = Call 22(Q_BLOCK.off, Q_BLOCK.len)
+$p = Call 40(Q_CFG.off, Q_CFG.len)
+$l = Call 36()
+$is = CmpEq $l 1
+If $is
+$a = Call 52(S_SYMLINK.off, S_SYMLINK.len)
+Return 0
+End
+%had = 1
+%n = Call 42(K_OLD.off, K_OLD.len)
+$big = CmpEq %n -2
+If $big
+$a1 = Call 52(S_TOOBIG.off, S_TOOBIG.len)
+Return 0
+End
+$none = CmpLt %n 0
+If $none
+%had = 0
+$sv = Call 25(K_OLD.off, K_OLD.len, 0)
+$ex = Call 35()
+$unread = CmpEq $ex 1
+If $unread
+$a2 = Call 52(S_FAILED.off, S_FAILED.len)
+Return 0
+End
+End
+$m = Call 22(Q_MERGE.off, Q_MERGE.len)
+$isw = Call 23(Q_ISWRITE.off, Q_ISWRITE.len)
+$no = CmpEq $isw 0
+If $no
+Return 0
+End
+$nc = Call 22(Q_NEWCFG.off, Q_NEWCFG.len)
+$pr = Call 22(Q_PRETTY.off, Q_PRETTY.len)
+$h = CmpEq %had 1
+If $h
+$bn = Call 24(Q_BAK.off, Q_BAK.len)
+$bv = Call 25(K_BAK.off, K_BAK.len, $bn)
+$bp = Call 41(K_BAK.off, K_BAK.len)
+$on = Call 27(K_OLD.off, K_OLD.len)
+$bw = Call 38($on)
+$bok = CmpEq $bw 0
+$bbad = MaskNot $bok
+If $bbad
+$a3 = Call 52(S_FAILED.off, S_FAILED.len)
+Return 0
+End
+End
+$p2 = Call 40(Q_CFG.off, Q_CFG.len)
+$mk = Call 39()
+$nn = Call 27(K_NEW.off, K_NEW.len)
+$w = Call 38($nn)
+$ok = CmpEq $w 0
+$bad = MaskNot $ok
+If $bad
+$a4 = Call 52(S_FAILED.off, S_FAILED.len)
+End
+Return 0
+End 0
+
+# register
+Func 56
+local %i = 0
+%i = 1
+Block
+Loop
+$lt = CmpLt %i 7
+$done = MaskNot $lt
+BrIf $done 1
+$si = Call 43(%i)
+$pick = Call 23(Q_PICK.off, Q_PICK.len)
+$yes = CmpEq $pick 1
+If $yes
+$r = Call 55()
+$a = Call 22(Q_MCPADD.off, Q_MCPADD.len)
+End
+%i = Add %i 1
+Br 0
+End
+End
+Return 0
+End 0
+
+# setup
+Func 57
+local %f = 0
+local %keep = 1
+%f = Call 31(K_NAME.off, K_NAME.len, F_NAME.off, F_NAME.len)
+%f = Call 31(K_PRESET.off, K_PRESET.len, F_PRESET.off, F_PRESET.len)
+%f = Call 31(K_REGISTER.off, K_REGISTER.len, F_REGISTER.off, F_REGISTER.len)
+$bare = CmpEq %f 0
+If $bare
+$ra = Call 26(K_REGISTER.off, K_REGISTER.len, S_AUTO.off, S_AUTO.len)
+End
+$df = Call 22(Q_DEFAULTS.off, Q_DEFAULTS.len)
+$valid = Call 23(Q_VALID.off, Q_VALID.len)
+$iv = CmpEq $valid 1
+$nv = MaskNot $iv
+If $nv
+$ea = Call 33(E_ARGS.off, E_ARGS.len, 2, 2)
+Return $ea
+End
+$d = Call 44()
+$p0 = Call 41(K_REGPATH.off, K_REGPATH.len)
+$rl = Call 36()
+$p1 = Call 41(K_TOKPATH.off, K_TOKPATH.len)
+$tl = Call 36()
+$any = Add $rl $tl
+$link = CmpGt $any 0
+If $link
+$el = Call 33(E_LINK.off, E_LINK.len, 1, 1)
+Return $el
+End
+$lt = Call 42(K_TOK.off, K_TOK.len)
+$th = Call 46()
+$p2 = Call 41(K_REGPATH.off, K_REGPATH.len)
+$lr = Call 42(K_REG.off, K_REG.len)
+$big = CmpEq $lr -2
+If $big
+$eb = Call 33(E_REG.off, E_REG.len, 1, 1)
+Return $eb
+End
+$gone = CmpEq $lr -1
+If $gone
+$x = Call 35()
+$unr = CmpEq $x 1
+If $unr
+$eu = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $eu
+End
+End
+$re = Call 22(Q_REGEMPTY.off, Q_REGEMPTY.len)
+$rok = Call 23(Q_REGOK.off, Q_REGOK.len)
+$good = CmpEq $rok 1
+$badr = MaskNot $good
+If $badr
+$er = Call 33(E_REG.off, E_REG.len, 1, 1)
+Return $er
+End
+%keep = Call 23(Q_KEEP.off, Q_KEEP.len)
+$fresh = CmpEq %keep 0
+If $fresh
+$nt = Call 48()
+$nb = CmpLt $nt 0
+If $nb
+$e1 = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $e1
+End
+$h2 = Call 46()
+$nr = Call 24(Q_NEWREG.off, Q_NEWREG.len)
+$nv2 = Call 25(K_NEW.off, K_NEW.len, $nr)
+$p3 = Call 41(K_REGPATH.off, K_REGPATH.len)
+$m1 = Call 39()
+$gn = Call 27(K_NEW.off, K_NEW.len)
+$w1 = Call 38($gn)
+$w1ok = CmpEq $w1 0
+$w1bad = MaskNot $w1ok
+If $w1bad
+$e2 = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $e2
+End
+$p4 = Call 41(K_TOKPATH.off, K_TOKPATH.len)
+$m2 = Call 39()
+$tn = Call 24(Q_TOKLINE.off, Q_TOKLINE.len)
+$w2 = Call 38($tn)
+$w2ok = CmpEq $w2 0
+$w2bad = MaskNot $w2ok
+If $w2bad
+$e3 = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $e3
+End
+$ta = Call 22(Q_TOKNEW.off, Q_TOKNEW.len)
+Else
+$tk = Call 22(Q_TOKKEPT.off, Q_TOKKEPT.len)
+End
+$cl = Call 45()
+$a = Call 29(F_SKILLS.off, F_SKILLS.len)
+$sk = Call 1(F_SKILLS.len)
+$nosk = CmpLt $sk 0
+If $nosk
+Else
+$is = Call 54()
+End
+$rg = Call 27(K_REGISTER.off, K_REGISTER.len)
+$dor = CmpGt $rg 0
+If $dor
+$rr = Call 56()
+End
+$rep = Call 24(Q_REPORT.off, Q_REPORT.len)
+$a2 = Call 29(F_SHOW.off, F_SHOW.len)
+$sh = Call 1(F_SHOW.len)
+$hide = CmpLt $sh 0
+If $hide
+$o = Call 32($rep)
+Else
+$sv = Call 25(K_NEW.off, K_NEW.len, $rep)
+$raw = Call 24(Q_REPORT_RAW.off, Q_REPORT_RAW.len)
+$o2 = Call 32($raw)
+End
+$fails = Call 23(Q_FAILS.off, Q_FAILS.len)
+$failed = CmpGt $fails 0
+If $failed
+Return 1
+End
+Return 0
+End 0
+
+# ---- entry ----------------------------------------------------------------
+
+# print_config
+Func 58
+$f = Call 31(K_CLIENT.off, K_CLIENT.len, F_CLIENT.off, F_CLIENT.len)
+$n = Call 24(Q_PCFG.off, Q_PCFG.len)
+$bad = CmpLt $n 0
+If $bad
+$e = Call 33(E_CLIENT.off, E_CLIENT.len, 2, 2)
+Return $e
+End
+$o = Call 32($n)
+Return 0
+End 0
+
+# print_skill
+Func 59
+$f = Call 49()
+$n = Call 27(K_SKILL.off, K_SKILL.len)
+$o = Call 32($n)
+Return 0
+End 0
+
+# cli_agent::__ginit
+Func 60
+RegionNew u8x1 0 8192
+ConstI64 0
+RegionNew 1 8
+ConstI64 0
+Return 0
+End 0
+
+# cli_agent::run
+Func 61
+local %n = 0
+local %sub = 1
+$in = Call 9()
+$ml = Call 20(K_MEMORY.off, K_MEMORY.len, 0)
+%n = 0
+Block
+Loop
+$c = CmpLt %n K_MEMORY.len
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 5 %n
+RegionStore u8x1 4 %n $b
+%n = Add %n 1
+Br 0
+End
+End
+$op = Call 10(K_MEMORY.len)
+$sc = Call 22(K_SCHEMA.off, K_SCHEMA.len)
+$q1 = Call 21(Q_BIG.off, Q_BIG.len)
+$grow = Call 18(1, 0)
+$i = Call 20(Q_SET.off, Q_SET.len, 0)
+%n = 0
+Block
+Loop
+$c2 = CmpLt %n Q_SET.len
+$d2 = MaskNot $c2
+BrIf $d2 1
+$b2 = RegionLoad u8x1 5 %n
+RegionStore u8x1 4 %n $b2
+%n = Add %n 1
+Br 0
+End
+End
+$p2 = Call 12(Q_SET.len, 2)
+$j = Call 20(Q_GET.off, Q_GET.len, 0)
+%n = 0
+Block
+Loop
+$c3 = CmpLt %n Q_GET.len
+$d3 = MaskNot $c3
+BrIf $d3 1
+$b3 = RegionLoad u8x1 5 %n
+RegionStore u8x1 4 %n $b3
+%n = Add %n 1
+Br 0
+End
+End
+$p3 = Call 12(Q_GET.len, 3)
+%n = Call 2(0)
+$hs = CmpGt %n 0
+If $hs
+$sv = Call 28(K_SUB.off, K_SUB.len, %n)
+End
+%sub = Call 23(Q_SUB.off, Q_SUB.len)
+$u = CmpEq %sub 0
+If $u
+$eu = Call 33(E_USAGE.off, E_USAGE.len, 2, 2)
+Return $eu
+End
+$s3 = CmpEq %sub 3
+If $s3
+$pc = Call 58()
+Return $pc
+End
+$e1 = Call 30(K_SENV.off, K_SENV.len, E_SENV.off, E_SENV.len)
+$s4 = CmpEq %sub 4
+If $s4
+$ps = Call 59()
+Return $ps
+End
+$e2 = Call 30(K_HOME.off, K_HOME.len, E_HOME.off, E_HOME.len)
+$e3 = Call 30(K_XCFG.off, K_XCFG.len, E_XCFG.off, E_XCFG.len)
+$e4 = Call 30(K_XDATA.off, K_XDATA.len, E_XDATA.off, E_XDATA.len)
+$e5 = Call 30(K_CENV.off, K_CENV.len, E_CENV.off, E_CENV.len)
+$vw = Call 22(Q_VIEW.off, Q_VIEW.len)
+$hx = Call 23(Q_HASX.off, Q_HASX.len)
+$nh = CmpEq $hx 0
+If $nh
+$eh = Call 33(E_HOMELESS.off, E_HOMELESS.len, 1, 1)
+Return $eh
+End
+$s1 = CmpEq %sub 1
+If $s1
+$st = Call 51()
+Return $st
+End
+$su = Call 57()
+Return $su
+End 0
+
+# __libmain
+$f62 = Func 62
+End 0
+output $f62

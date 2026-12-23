@@ -3,7 +3,7 @@
 `rsale-mcp` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~100 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `23/64` regions, no `bunx mcp-remote` proxy required).
 
 - **Binary & compat symlink:** `/opt/rsale/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
-- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`3,648 B`, ~990–1,020 tokens) with the **10 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 22-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~290 tokens).
+- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`3,648 B`, ~990–1,020 tokens) with the **10 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 25-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~680 tokens).
 
 ---
 

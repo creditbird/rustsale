@@ -82,7 +82,7 @@ function mockDaemon(token: string, qrAfterStartMs = 600): Mock {
 
 beforeAll(() => {
   mkdirSync(TMP, { recursive: true, mode: 0o700 });
-  build(BIN, ["../vendor/stdlib/sqlite_stmt.rul", "../util/backup_restore.rul", "cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_backup.rul", "cli_filter.rul", "cli_leads.rul", "cli_commands.rul", "cli_help.rul", "cli_main.rul"], true);
+  build(BIN, ["../vendor/stdlib/sqlite_stmt.rul", "../util/backup_restore.rul", "cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_backup.rul", "cli_filter.rul", "cli_leads.rul", "cli_commands.rul", "cli_agent.rul", "cli_help.rul", "cli_main.rul"], true);
   build(join(TMP, "sha_main"), ["sha256_hex.rul", "test/sha_main.rul"]);
   build(join(TMP, "qr_main"), ["qr_ascii.rul", "test/qr_main.rul"]);
 });

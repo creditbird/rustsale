@@ -69,7 +69,8 @@ import func clibk::run 10
 import func cli_http::req_int 11
 import func cli_http::req_str 12
 import func cli_http::val_int 13
-import func cli_http::error_json 14
+# RS #599: slots 14 and 23 (formerly the unused error_json / usage imports)
+import func cli_agent::__ginit 14
 import func cli_http::resp_len 15
 import func cli_http::rpc 16
 import func cli_http::rpc_fire 17
@@ -78,7 +79,7 @@ import func cli_http::set_resp_len 19
 import func cli_http::healthz 20
 import func cli_http::resp_is_ok 21
 import func cli_http::emit 22
-import func cli_http::usage 23
+import func cli_agent::run 23
 import func cli_http::jfind 24
 import func cli_http::jfind_from 25
 import func cli_http::jstr 26
@@ -132,6 +133,8 @@ import region bk.state 31
 import region clf.src 32
 import region clf.stk 33
 import region clli.buf 34
+import region cli_agent.p 35
+import region cli_agent.g 36
 ffi 0 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_nul,ptr_nul,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="usleep" params=i64 ret=i64
@@ -174,7 +177,7 @@ proof 35 rule=func_sig target=10 lo=1 hi=i64 witness=i64
 proof 36 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
 proof 37 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
 proof 38 rule=func_sig target=13 lo=1 hi=i64 witness=i64
-proof 39 rule=func_sig target=14 lo=1 hi=i64 witness=i64
+proof 39 rule=func_sig target=14 lo=0 hi=0 witness=i64
 proof 40 rule=func_sig target=15 lo=0 hi=0 witness=i64
 proof 41 rule=func_sig target=16 lo=1 hi=i64 witness=i64
 proof 42 rule=func_sig target=17 lo=1 hi=i64 witness=i64
@@ -183,7 +186,7 @@ proof 44 rule=func_sig target=19 lo=1 hi=i64 witness=i64
 proof 45 rule=func_sig target=20 lo=0 hi=0 witness=i64
 proof 46 rule=func_sig target=21 lo=0 hi=0 witness=i64
 proof 47 rule=func_sig target=22 lo=0 hi=0 witness=i64
-proof 48 rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof 48 rule=func_sig target=23 lo=0 hi=0 witness=i64
 proof 49 rule=func_sig target=24 lo=1 hi=i64 witness=i64
 proof 50 rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
 proof 51 rule=func_sig target=26 lo=1 hi=i64 witness=i64
@@ -324,7 +327,7 @@ func_region_effect func=10 slots=4..=6,24 pre=owned post=owned
 func_region_effect func=11 slot=9 pre=owned post=owned
 func_region_effect func=12 slots=9,5 pre=owned post=owned
 func_region_effect func=13 slot=5 pre=owned post=owned
-func_region_effect func=14 slots=4,10 pre=owned post=owned
+func_region_effect func=14 slots=35,36 pre=owned post=owned
 func_region_effect func=15 slot=4 pre=owned post=owned
 func_region_effect func=16 slots=4..=10 pre=owned post=owned
 func_region_effect func=17 slots=4..=10 pre=owned post=owned
@@ -333,7 +336,7 @@ func_region_effect func=19 slot=4 pre=owned post=owned
 func_region_effect func=20 slots=4..=7,9,10 pre=owned post=owned
 func_region_effect func=21 slots=4,10 pre=owned post=owned
 func_region_effect func=22 slots=4,8,10 pre=owned post=owned
-func_region_effect func=23 slots=8,5 pre=owned post=owned
+func_region_effect func=23 slots=4..=7,9..=13,24..=27,35,36 pre=owned post=owned
 func_region_effect func=24 slots=4,5,10 pre=owned post=owned
 func_region_effect func=25 slots=4,5,10 pre=owned post=owned
 func_region_effect func=26 slots=4,10,5 pre=owned post=owned
@@ -450,7 +453,9 @@ proof 160 rule=region_decl target=31 lo=0 hi=64 witness=i64:plain
 proof 161 rule=region_decl target=32 lo=0 hi=1048576 witness=u8:plain
 proof 162 rule=region_decl target=33 lo=0 hi=1024 witness=i64:plain
 proof 163 rule=region_decl target=34 lo=0 hi=98304 witness=u8:plain
-func_region_effect func=149 slots=24..=31 pre=owned post=owned
+proof auto rule=region_decl target=35 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=36 lo=0 hi=8 witness=i64:plain
+func_region_effect func=149 slots=24..=31,35,36 pre=owned post=owned
 func_region_effect func=127 slot=9 pre=owned post=owned
 func_region_effect func=128 slot=5 pre=owned post=owned
 func_region_effect func=129 slot=5 pre=owned post=owned
@@ -4516,6 +4521,7 @@ Call 46()
 Call 3()
 Call 28()
 Call 33()
+Call 14()
 RegionNew u8x1 0 8192
 ConstI64 0
 RegionNew u8x1 1 MAIN_S8_TOTAL
@@ -4592,6 +4598,13 @@ $28 = CmpEq $27 16
 If $28
 $29 = Call 10($27)
 SysExit $29
+End
+# RS #599: group 24 `agent`
+$g24 = LocalGet 2
+$is24 = CmpEq $g24 24
+If $is24
+$rc24 = Call 23()
+SysExit $rc24
 End
 $30 = Call 45(%2)
 SysExit $30
