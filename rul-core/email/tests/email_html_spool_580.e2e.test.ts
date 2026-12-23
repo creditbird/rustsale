@@ -1006,6 +1006,79 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         keep: ["KEEP_N3", "ok"],
         html: "<p>KEEP_N3 &#x8;&#8;&#0;&#127;&#x9F;&#150 &#x1;&#x1F; ok \x08\x01\x7f\u0085 end</p>",
       },
+      {
+        // RS #589 N1: <style> inside <svg>/<math> is parsed as markup by browsers; SVG <animate>/<set> can set javascript: URLs
+        id: "589-foreign",
+        keep: ["KEEP_F1", "KEEP_F2"],
+        html:
+          "<p>KEEP_F1</p><svg><style><img src=x onerror=alert(1)></style></svg>" +
+          '<math><style><meta http-equiv=refresh content="0;url=https://evil.test/m"></style></math>' +
+          '<svg><a><animate attributeName=href values="javascript:alert(2)"/><set attributeName=href to="javascript:alert(3)"/></a></svg>' +
+          "<p>KEEP_F2</p>",
+      },
+      {
+        // RS #589 N1: tag openers are blanked inside every <style> block; media range syntax survives
+        id: "589-style-lt",
+        keep: ["KEEP_L1", "color:teal", "(width<=600px)"],
+        html: '<p>KEEP_L1</p><style>.k{content:"<img src=x></p><<b>";color:teal}@media (width<=600px){.k{color:red}}</style>',
+      },
+      {
+        // RS #589 N2: `--!>` ends a comment, so the mail after it is kept (and still sanitized)
+        id: "589-bang-comment",
+        keep: ["KEEP_C1"],
+        html: "<!-- a --!><p>KEEP_C1</p><!-- b --!><script>alert(4)</script>",
+      },
+      {
+        // RS #589 B1: Word/Outlook wrap the stylesheet in CDO/CDC (`<!-- -->`); the first rule must survive
+        id: "589-style-cdo",
+        keep: ["KEEP_W1", ".k{color:teal}", ".j{color:navy}"],
+        html: "<p>KEEP_W1</p><style><!--\n.k{color:teal}\n.j{color:navy}\n--></style>",
+      },
+      {
+        id: "589-style-cdo-media",
+        keep: ["KEEP_W2", "@media all{.k{color:teal}"],
+        html: "<p>KEEP_W2</p><style><!-- @media all{.k{color:teal} .j{color:navy}} --></style>",
+      },
+      // RS #589 M1: an end tag hidden in an attribute must not close a raw-text element early (inert marker only)
+      ...["textarea", "title", "xmp", "noembed", "noframes"].map((el) => ({
+        id: `589-rawtext-${el}`,
+        keep: ["KEEP_R"],
+        html:
+          `<p>KEEP_R</p><${el}><img title="</${el}><img data-m1>"></${el}>` +
+          `<${el}><p style='font-family:"</${el}><img data-m1>"'>s</p></${el}>`,
+      })),
+      // RS #589 B2: a stray quote (not right after `=`) is a plain character to a browser and must not swallow the mail
+      ...(
+        [
+          ["extra-dq", '<td width="10"">'],
+          ["extra-sq", "<td width='10''>"],
+          ["tail-dq", '<td width=10">'],
+          ["bare-name", "<td nowrap'>"],
+          ["extra-href", '<td><a href="https://ok.example/x"">'],
+          ["name-quote", '<td "width=10>'],
+          ["unquoted-eq-quote", '<td data-u=a?q=">'],
+          ["spaced-eq", '<td width = "1>0"">'],
+          ["slash-quote", '<td /">'],
+          ["double-eq", '<td width=="10">'],
+        ] as const
+      ).map(([name, opener]) => ({
+        id: `589-stray-${name}`,
+        keep: ["KEEP_S1", "KEEP_S2"],
+        html: `<table><tr>${opener}KEEP_S1</td></tr></table><p class="z">KEEP_S2</p>`,
+      })),
+      {
+        // RS #589: a quote inside an attribute NAME is not a quote to a browser, so the name must not be echoed
+        id: "589-attr-name",
+        keep: ["KEEP_Q"],
+        // the `>` right after that quote really ends the <p> tag, so <img> is a real tag and goes through the filter
+        html: '<p "><img data-m1 onerror=alert(1)>">KEEP_Q</p>',
+      },
+      {
+        // RS #589 B3: `<` before a space or a digit is plain text, as in a browser, so no words are lost
+        id: "589-raw-lt",
+        keep: ["<p>Giá &lt; 500k gọi 0909123456</p>", "<p>I &lt;3 you</p>"],
+        html: "<p>Giá < 500k gọi 0909123456</p><p>I <3 you</p>",
+      },
     ];
 
     payloads.forEach((p, k) => {
@@ -1042,9 +1115,18 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         imapUsername: "user@rsale.test",
       });
       expect(saved.err).toBeUndefined();
-      const syncRes = await worker.call("email.syncNow", { accountId: saved.ok.channelAccountId });
-      expect(syncRes.err).toBeUndefined();
-      expect(syncRes.ok.fetchedMessages).toBe(payloads.length);
+      // one sync fetches a bounded chunk of mails (and may run beside a background sync), so sync until all are stored
+      const stored = () => {
+        const probe = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const n = (probe.query("SELECT count(*) AS n FROM messages WHERE provider_message_id LIKE '<r2-%'").get() as any).n;
+        probe.close();
+        return n as number;
+      };
+      for (let round = 0; round < 12 && stored() < payloads.length; round++) {
+        const syncRes = await worker.call("email.syncNow", { accountId: saved.ok.channelAccountId });
+        expect(syncRes.err).toBeUndefined();
+      }
+      expect(stored()).toBe(payloads.length);
 
       const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
       const forbidden = [
@@ -1062,6 +1144,10 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         expect(cj.htmlSpoolPath).toMatch(/^email-html-spool\/[0-9a-f]{64}\.html$/);
         const html = readFileSync(join(dataDir, cj.htmlSpoolPath), "utf8");
         spools[p.id] = html;
+        if (p.id.startsWith("589-stray-")) {
+          const text = String((db.query("SELECT text_content FROM messages WHERE provider_message_id = ?").get(`<r2-${p.id}@evil.example>`) as any).text_content);
+          for (const keep of p.keep) expect(text, `${p.id}: clean text must keep ${keep}`).toContain(keep);
+        }
         const lower = html.toLowerCase();
         for (const bad of forbidden) {
           expect(lower.includes(bad), `${p.id}: spool must not contain ${JSON.stringify(bad)}\n${html}`).toBe(false);
@@ -1074,6 +1160,21 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       }
       // benign link survives, dangerous hrefs lose only the attribute
       expect(spools["b4-bare-numeric"]).toContain('<a href="https://ok.example/p">KEEP_B4C</a>');
+      expect(spools["589-style-lt"]).not.toMatch(/<(img|b>|\/p>\s*<<)/i);
+      // the first rule is still the first thing in the stylesheet (a leftover `!--` would swallow it)
+      expect(spools["589-style-cdo"]).toMatch(/<style>\s*\.k\{/);
+      expect(spools["589-style-cdo-media"]).toMatch(/<style>\s*@media all\{/);
+      expect(spools["589-attr-name"]).toContain("<img data-m1>");
+      for (const el of ["textarea", "title", "xmp", "noembed", "noframes"]) {
+        const out = spools[`589-rawtext-${el}`]!;
+        // only the two real end tags remain, and no smuggled markup is left as markup
+        expect(out.match(new RegExp(`</${el}(?=[\\s/>])`, "gi"))?.length, out).toBe(2);
+        expect(out, out).not.toMatch(/<img[\s/]+data-m1/i);
+      }
+      // RS #589 B3: the plain-text fallback keeps the same words
+      const rawLt = db.query("SELECT text_content FROM messages WHERE provider_message_id = ?").get("<r2-589-raw-lt@evil.example>") as any;
+      expect(rawLt.text_content).toContain("Giá < 500k gọi 0909123456");
+      expect(rawLt.text_content).toContain("I <3 you");
       // the style element can never be closed early by a decoded CSS escape
       expect(spools["b4-css-escape"].match(/<\/style>/gi)?.length).toBe(1);
       db.close();

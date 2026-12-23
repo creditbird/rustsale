@@ -111,6 +111,10 @@ data K_MP_ATT_4 str "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n";
 data T_HEAD str "head";
 data T_TITLE str "title";
 data T_STYLE str "style";
+data T_SVG str "svg";
+data T_MATH str "math";
+data T_ANIMATE str "animate";
+data T_SET str "set";
 data T_SCRIPT str "script";
 data T_XML str "xml";
 data T_NOSCRIPT str "noscript";
@@ -192,6 +196,7 @@ data C_BORDER_RAD str "border-radius";
 data C_LIN_GRAD str "linear-gradient";
 data C_QUOT_ENT str "&quot;";
 data C_AMP_ENT str "&amp;";
+data C_LT_ENT str "&lt;";
 
 // Auth-Results keywords
 data A_SPF str "spf=";
@@ -1275,21 +1280,33 @@ func decode_entities_inplace(off, len) {
 
 // ---------------- HTML Helpers (Quote-Aware Tag End, Hidden Style, Block/Void Tags) ----------------
 
-// Finds closing '>' for tag starting at src+start_lt, respecting "..." and '...' quotes!
+// Finds closing '>' for tag starting at src+start_lt, respecting quoted attribute values.
+// RS #589 B2: as in the HTML5 tokenizer, a quote opens a value only where a value starts (after `name =`); anywhere
+// else (`width="10""`, `width=10">`, `nowrap'`, `href=a?q=">`) it is a plain character and must not swallow the mail.
+// States: 0 tag name, 1 before attr name, 2 attr name, 3 before value, 4 unquoted value, 5 after attr name.
 func find_tag_end(src, start_lt, slen) {
   let i = start_lt + 1;
   let lim = start_lt + 16384;
   if (lim > slen) { lim = slen; }
   let in_q = 0;
+  let ts = 0;
   let first_gt = -1;
   while (i < lim) {
     let c = mem[src + i];
     if (in_q != 0) {
-      if (c == in_q) { in_q = 0; }
+      if (c == in_q) { in_q = 0; ts = 1; }
       else if (c == 62 && first_gt < 0) { first_gt = i; }
-    } else {
-      if (c == 34 || c == 39) { in_q = c; }
-      else if (c == 62) { return i; }
+    } else if (c == 62) {
+      return i;
+    } else if (c <= 32) {
+      if (ts == 2) { ts = 5; }
+      else if (ts == 0 || ts == 4) { ts = 1; }
+    } else if (ts == 3) {
+      if (c == 34 || c == 39) { in_q = c; } else { ts = 4; }
+    } else if (ts != 4) {
+      if (c == 47) { ts = 1; }
+      else if (c == 61 && (ts == 2 || ts == 5)) { ts = 3; }
+      else if (ts != 0) { ts = 2; }
     }
     i += 1;
   }
@@ -1432,6 +1449,13 @@ func normalize_clean_text_inplace(dst, len) {
   return op;
 }
 
+// RS #589 B3: as in a browser, `<` opens markup only before a letter, `/`, `!` or `?`; in `gia < 500k` it is plain text.
+func lt_opens_markup(src, i, slen) {
+  if (i + 1 >= slen) { return 0; }
+  let nx = mem[src + i + 1];
+  return (is_ascii_alpha(nx) || nx == 47 || nx == 33 || nx == 63) ? 1 : 0;
+}
+
 // RS #580 Upgraded html_to_clean_text:
 // - Removes <head>, <title>, <style>, <script>, <xml>, <noscript>, HTML/MSO comments, hidden preheaders
 // - Quote-aware tag parsing (no `">` leak)
@@ -1450,12 +1474,16 @@ func html_to_clean_text(src, slen, dst, dcap) {
 
   while (i < slen && op < dcap) {
     let c = mem[src + i];
-    if (c == 60) {
+    if (c == 60 && lt_opens_markup(src, i, slen)) {
       // HTML / MSO comment: <!-- ... -->
       if (i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
         let j = i + 4;
         let found_end = 0;
         while (j + 2 < slen) {
+          // RS #589: HTML5 also ends a comment at `--!>`
+          if (j + 3 < slen && mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 33 && mem[src + j + 3] == 62) {
+            i = j + 4; found_end = 1; break;
+          }
           if (mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 62) {
             i = j + 3;
             found_end = 1;
@@ -1641,6 +1669,23 @@ func is_remote_http_norm_url(nlen) {
 func is_dangerous_url(off, ulen) {
   let nl = normalize_url_for_check(off, ulen);
   return is_dangerous_norm_url(nl);
+}
+
+// RS #589: blank every `<` that could open a tag (`<a`, `</`, `<!`, `<?`) in <style> block output, so the CSS stays inert
+// even where a parser reads <style> content as markup. Same length; `<= 600px` media ranges are untouched.
+// A CDO `<!--` is blanked whole: a leftover `!--` is no longer a CDO and would swallow the first CSS rule.
+func neutralize_css_lt(off, n) {
+  let i = 0;
+  while (i + 1 < n) {
+    if (mem[off + i] == 60) {
+      let nx = mem[off + i + 1];
+      if (nx == 33 && i + 3 < n && mem[off + i + 2] == 45 && mem[off + i + 3] == 45) {
+        mem[off + i] = 32; mem[off + i + 1] = 32; mem[off + i + 2] = 32; mem[off + i + 3] = 32;
+      } else if (is_ascii_alpha(nx) || nx == 47 || nx == 33 || nx == 63) { mem[off + i] = 32; }
+    }
+    i += 1;
+  }
+  return 0;
 }
 
 // Sanitizes CSS (used for both <style>...</style> and style="..." attributes).
@@ -1862,6 +1907,16 @@ func is_url_attr(off, alen) {
 
 // Sanitizes tag attributes in mem[a_st..a_en) and appends them to mem[dst+op..dst+dcap).
 // Returns updated op.
+func has_markup_char(off, n) {
+  let i = 0;
+  while (i < n) {
+    let c = mem[off + i];
+    if (c == 34 || c == 39 || c == 60 || c == 62 || c == 96) { return 1; }
+    i += 1;
+  }
+  return 0;
+}
+
 func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
   let a_st = sp_off(a_sp);
   let a_lim = a_st + sp_len(a_sp);
@@ -1898,6 +1953,11 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
       }
     }
 
+    // RS #589: browsers read `"` `'` `<` in a name as plain characters (and end the tag at `>`), so echoing such a name
+    // would put markup in the output that was never checked. Drop the attribute.
+    if (has_markup_char(an_st, an_len)) {
+      continue;
+    }
     // 1. Strip ALL on* event handlers (any casing/spacing)
     if (an_len >= 3 && to_lo(mem[an_st]) == 111 && to_lo(mem[an_st + 1]) == 110) {
       continue;
@@ -1929,6 +1989,7 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
             let sc = mem[MH_CSS_ATTR + k];
             if (sc == 34) { op = m_ap_cd(dst + op, C_QUOT_ENT.off, C_QUOT_ENT.len) - dst; }
             else if (sc == 38) { op = m_ap_cd(dst + op, C_AMP_ENT.off, C_AMP_ENT.len) - dst; }
+            else if (sc == 60) { op = m_ap_cd(dst + op, C_LT_ENT.off, C_LT_ENT.len) - dst; }
             else { mem[dst + op] = sc; op += 1; }
             k += 1;
           }
@@ -1974,6 +2035,8 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
         while (k < av_len && op + 8 <= dcap) {
           let vc = mem[av_st + k];
           if (vc == 34) { op = m_ap_cd(dst + op, C_QUOT_ENT.off, C_QUOT_ENT.len) - dst; }
+          // RS #589: a raw `<` in a value could close <textarea>/<title>/... early and turn the rest into markup
+          else if (vc == 60) { op = m_ap_cd(dst + op, C_LT_ENT.off, C_LT_ENT.len) - dst; }
           else { mem[dst + op] = vc; op += 1; }
           k += 1;
         }
@@ -1996,18 +2059,30 @@ func sanitize_html(src, slen, dst, dcap) {
   let dk_applet = 0;
   let dk_form = 0;
   let dk_noscript = 0;
-  let in_style = 0;
+  let in_style = 0; // 1 = keep sanitized CSS, 2 = drop (style inside <svg>/<math>)
   let style_st = 0;
+  let foreign = 0;
 
   let i = 0;
   let op = 0;
   while (i < slen && op < dcap) {
     let c = mem[src + i];
     if (c == 60) {
+      if (!in_style && !lt_opens_markup(src, i, slen)) {
+        if (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript == 0) {
+          if (op + 4 > dcap) { break; }
+          op = m_ap_cd(dst + op, C_LT_ENT.off, C_LT_ENT.len) - dst;
+        }
+        i += 1; continue;
+      }
       if (!in_style && i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
         let j = i + 4;
         let found = 0;
         while (j + 2 < slen) {
+          // RS #589: HTML5 also ends a comment at `--!>`
+          if (j + 3 < slen && mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 33 && mem[src + j + 3] == 62) {
+            i = j + 4; found = 1; break;
+          }
           if (mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 62) {
             i = j + 3; found = 1; break;
           }
@@ -2035,10 +2110,12 @@ func sanitize_html(src, slen, dst, dcap) {
 
       if (in_style) {
         if (is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
-          if (i > style_st) {
-            op += sanitize_css_mem(src + style_st, i - style_st, dst + op, dcap - op);
+          if (in_style == 1 && i > style_st) {
+            let n = sanitize_css_mem(src + style_st, i - style_st, dst + op, dcap - op);
+            neutralize_css_lt(dst + op, n);
+            op += n;
           }
-          if (op + 8 <= dcap) {
+          if (in_style == 1 && op + 8 <= dcap) {
             mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
             op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
             mem[dst + op] = 62; op += 1;
@@ -2090,7 +2167,19 @@ func sanitize_html(src, slen, dst, dcap) {
       if (m_eq_ci_cd(src + t_st, tlen, T_META.off, T_META.len)) {
         i = te + 1; continue;
       }
+      // RS #589: in foreign content <style> is parsed as markup, so its content is dropped there; SVG <animate>/<set>
+      // can write `javascript:` into attributes, so those tags are dropped everywhere.
+      if (m_eq_ci_cd(src + t_st, tlen, T_ANIMATE.off, T_ANIMATE.len) || m_eq_ci_cd(src + t_st, tlen, T_SET.off, T_SET.len)) {
+        i = te + 1; continue;
+      }
+      if (m_eq_ci_cd(src + t_st, tlen, T_SVG.off, T_SVG.len) || m_eq_ci_cd(src + t_st, tlen, T_MATH.off, T_MATH.len)) {
+        if (is_close) { if (foreign > 0) { foreign -= 1; } } else if (!is_sc) { foreign += 1; }
+      }
       if (!is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
+        if (foreign > 0) {
+          if (!is_sc) { in_style = 2; style_st = te + 1; }
+          i = te + 1; continue;
+        }
         st[MS_SAN_RICH] = 1;
         if (!is_sc) {
           if (op + 7 <= dcap) {
@@ -2156,8 +2245,10 @@ func sanitize_html(src, slen, dst, dcap) {
     i += 1;
   }
 
-  if (in_style && style_st < slen && op + 16 < dcap) {
-    op += sanitize_css_mem(src + style_st, slen - style_st, dst + op, dcap - op - 10);
+  if (in_style == 1 && style_st < slen && op + 16 < dcap) {
+    let n = sanitize_css_mem(src + style_st, slen - style_st, dst + op, dcap - op - 10);
+    neutralize_css_lt(dst + op, n);
+    op += n;
     mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
     op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
     mem[dst + op] = 62; op += 1;
