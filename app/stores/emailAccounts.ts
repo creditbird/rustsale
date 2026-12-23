@@ -6,7 +6,8 @@
  */
 import { Email, Templates } from "./coreBridge";
 import { subscribeCoreEvents } from "./coreEventSource";
-import { normalizeAccountColor, type AccountColorTag, type ManagedAccount } from "./accounts";
+import { isSyntheticAccountKey, normalizeAccountColor, type AccountColorTag, type ManagedAccount } from "./accounts";
+import { normalizeChannel } from "./channelRegistry";
 import type { DirectChatAccount } from "./inboxFilter";
 import type { TimelineMessage } from "./format";
 
@@ -397,10 +398,17 @@ export function emailAccountToManaged(
       : conn === "connecting" || conn === "checking"
         ? "recovering"
         : "running";
+  const resolvedId = existing?.id ?? item.channelAccountId;
+  const existingKey = existing?.providerAccountKey?.trim() ?? "";
+  const emailKey = item.fromEmail.trim() !== "" ? `email:${item.fromEmail.trim().toLowerCase()}` : "";
+  const providerAccountKey =
+    existingKey !== "" && !isSyntheticAccountKey(existingKey, resolvedId)
+      ? existingKey
+      : emailKey || existingKey;
   return {
-    id: existing?.id ?? item.channelAccountId,
+    id: resolvedId,
     channel: "email",
-    providerAccountKey: existing?.providerAccountKey ?? `email:${item.fromEmail.toLowerCase()}`,
+    providerAccountKey,
     displayName: item.name || item.fromEmail,
     label: existing?.label ?? item.label,
     colorTag: existing?.colorTag ?? item.colorTag,
@@ -421,6 +429,149 @@ export function emailAccountToManaged(
     todayFailed: existing?.todayFailed ?? 0,
     status: existing?.status ?? status,
   };
+}
+
+export interface EmailAccountBindings {
+  byItem: ReadonlyMap<EmailAccountItem, ManagedAccount>;
+  matchedManagedIds: ReadonlySet<number>;
+  extraManaged: ManagedAccount[];
+}
+
+function normEmailText(raw: string | null | undefined): string {
+  return (raw ?? "").trim().toLowerCase();
+}
+
+function stripEmailKeyPrefix(raw: string): string {
+  const lower = normEmailText(raw);
+  return lower.startsWith("email:") ? lower.slice(6).trim() : lower;
+}
+
+function managedRealEmailAddr(m: ManagedAccount): string {
+  if (isSyntheticAccountKey(m.providerAccountKey, m.id)) return "";
+  const stripped = stripEmailKeyPrefix(m.providerAccountKey);
+  return stripped.includes("@") ? stripped : "";
+}
+
+function emailRowNameCandidates(e: Pick<EmailAccountItem, "name" | "fromName" | "label">): string[] {
+  const out: string[] = [];
+  for (const raw of [e.name, e.fromName, e.label]) {
+    const n = normEmailText(raw);
+    if (n !== "" && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * RS #591: Bidirectional 1-to-1 binding between `emailRows` (including legacy `channelAccountId === 0`
+ * rows from `Templates.smtpAccounts()`) and `managedAccounts()` (including synthetic `email_<id>` rows).
+ *
+ * Matching order:
+ * 1. Exact `channelAccountId === m.id` (when `channelAccountId > 0`).
+ * 2. Normalized `fromEmail` against `m.providerAccountKey` (`email:<addr>` or `<addr>`) or `m.displayName` / `m.label`.
+ * 3. Normalized `name` / `fromName` / `label` against `m.displayName` / `m.label` (only when `m` has no
+ *    conflicting real email address key, preventing over-deduplication of distinct accounts).
+ *
+ * Every matched `m.id`, plus seen `channelAccountId`s and seen `fromEmail` addresses (`email:<addr>` and `<addr>`),
+ * is excluded from `extraManaged`.
+ */
+export function resolveEmailAccountBindings(
+  emailRows: readonly EmailAccountItem[],
+  managedList: readonly ManagedAccount[],
+): EmailAccountBindings {
+  const emailManaged = managedList.filter(
+    (a) => normalizeChannel(a.channel) === "email" && a.enabled !== false,
+  );
+  const byItem = new Map<EmailAccountItem, ManagedAccount>();
+  const matchedManagedIds = new Set<number>();
+
+  // Pass 1: exact channelAccountId
+  for (const e of emailRows) {
+    if (e.channelAccountId <= 0) continue;
+    const hit = emailManaged.find((m) => !matchedManagedIds.has(m.id) && m.id === e.channelAccountId);
+    if (hit) {
+      byItem.set(e, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  // Pass 2: normalized fromEmail
+  for (const e of emailRows) {
+    if (byItem.has(e)) continue;
+    const eAddr = normEmailText(e.fromEmail);
+    if (eAddr === "") continue;
+    const hit = emailManaged.find((m) => {
+      if (matchedManagedIds.has(m.id)) return false;
+      const mKeyAddr = isSyntheticAccountKey(m.providerAccountKey, m.id)
+        ? ""
+        : stripEmailKeyPrefix(m.providerAccountKey);
+      if (mKeyAddr !== "" && mKeyAddr === eAddr) return true;
+      if (normEmailText(m.displayName) === eAddr) return true;
+      if (normEmailText(m.label) === eAddr) return true;
+      return false;
+    });
+    if (hit) {
+      byItem.set(e, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  // Pass 3: normalized name / fromName / label
+  for (const e of emailRows) {
+    if (byItem.has(e)) continue;
+    const eAddr = normEmailText(e.fromEmail);
+    const names = emailRowNameCandidates(e);
+    if (names.length === 0) continue;
+    const hit = emailManaged.find((m) => {
+      if (matchedManagedIds.has(m.id)) return false;
+      const mRealAddr = managedRealEmailAddr(m);
+      if (mRealAddr !== "" && eAddr !== "" && mRealAddr !== eAddr) return false;
+      const mDisplay = normEmailText(m.displayName);
+      const mLabel = normEmailText(m.label);
+      const displayMatches =
+        mDisplay !== "" && !isSyntheticAccountKey(m.displayName, m.id) && names.includes(mDisplay);
+      const labelMatches = mLabel !== "" && names.includes(mLabel);
+      return displayMatches || labelMatches;
+    });
+    if (hit) {
+      byItem.set(e, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  const seenIds = new Set<number>(matchedManagedIds);
+  const seenEmails = new Set<string>();
+  for (const e of emailRows) {
+    if (e.channelAccountId > 0) seenIds.add(e.channelAccountId);
+    const addr = normEmailText(e.fromEmail);
+    if (addr !== "") {
+      seenEmails.add(addr);
+      seenEmails.add(`email:${addr}`);
+    }
+  }
+
+  const extraManaged = emailManaged.filter((a) => {
+    if (seenIds.has(a.id)) return false;
+    const keyLower = normEmailText(a.providerAccountKey);
+    const keyStripped = isSyntheticAccountKey(a.providerAccountKey, a.id) ? "" : stripEmailKeyPrefix(keyLower);
+    if (seenEmails.has(keyLower) || (keyStripped !== "" && seenEmails.has(keyStripped))) return false;
+    const displayLower = normEmailText(a.displayName);
+    if (displayLower !== "" && seenEmails.has(displayLower)) return false;
+    return true;
+  });
+
+  return { byItem, matchedManagedIds, extraManaged };
+}
+
+/**
+ * RS #591: Resolves and converts a single `EmailAccountItem` against `managedList`
+ * (including legacy `channelAccountId === 0` fallback rows).
+ */
+export function emailManagedOf(
+  item: EmailAccountItem,
+  managedList: readonly ManagedAccount[],
+): ManagedAccount {
+  const { byItem } = resolveEmailAccountBindings([item], managedList);
+  return emailAccountToManaged(item, byItem.get(item));
 }
 
 /** Converts an enabled `EmailAccountItem` into a `DirectChatAccount` entry for `NewChatDialog`. */

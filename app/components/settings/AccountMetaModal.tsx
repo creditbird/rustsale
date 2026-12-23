@@ -5,6 +5,7 @@ import {
   ACCOUNT_COLOR_SPECS,
   PICKABLE_ACCOUNT_COLORS,
   accountNickname,
+  isSyntheticAccountKey,
   maskProxyUrl,
   normalizeAccountColor,
   parseAccountHealth,
@@ -114,7 +115,17 @@ export function AccountNicknameColorModal(props: AccountNicknameColorModalProps)
       <View class="gap-3">
         <If when={props.account() !== null}>
           <Text class="text-xs text-ink-secondary">
-            {`${channelLabel(props.account()?.channel)} · ${props.account()?.displayName || props.account()?.providerAccountKey || ""}`}
+            {(() => {
+              const acc = props.account();
+              if (!acc) return "";
+              const dn = (acc.displayName ?? "").trim();
+              const pk = (acc.providerAccountKey ?? "").trim();
+              const identity =
+                (dn !== "" && !isSyntheticAccountKey(dn, acc.id) ? dn : "") ||
+                (pk !== "" && !isSyntheticAccountKey(pk, acc.id) ? pk : "") ||
+                `Tài khoản #${acc.id}`;
+              return `${channelLabel(acc.channel)} · ${identity}`;
+            })()}
           </Text>
         </If>
         <View class="gap-1.5">

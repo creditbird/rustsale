@@ -137,6 +137,7 @@ export func init() {
     s += 1;
   }
   st[ST_IMAP_TAG] = 0;
+  st[ST_UIDLIST_SLOT] = -1;
   return 0;
 }
 
@@ -219,6 +220,9 @@ export func slot_close(s) {
   st[b + 6] = 0;
   st[b + 10] = 0;
   st[b + 11] = 0;
+  let k = SS_STAGE;
+  while (k <= SS_AUTO_BF) { st[b + k] = 0; k += 1; }
+  if (st[ST_UIDLIST_SLOT] == s) { st[ST_UIDLIST_SLOT] = -1; }
   return 0;
 }
 

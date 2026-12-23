@@ -339,6 +339,7 @@ data OP_ZL_HIST       str "conversationNetwork.syncZaloGroupHistory";
 data OP_ZL_FRND       str "conversationNetwork.sendZaloFriendRequest";
 data OP_PFX_TG        str "telegram.";
 data OP_PFX_EMAIL     str "email.";
+data OP_EMAIL_LIST    str "email.list";
 data OP_TG_DISC       str "conversationNetwork.disconnectTelegramAccount";
 data OP_TG_ACCS       str "conversationNetwork.telegramAccounts";
 data OP_TG_DLM        str "telegram.downloadMedia";
@@ -2146,6 +2147,17 @@ func is_long_media_op(op_len) {
   return 0;
 }
 
+// RS #591: Fast read/metadata RPCs use a short protective timeout (8s instead of 60s)
+// so a slow/stalled worker cannot freeze the daemon event loop (accounts.list, /healthz).
+// Heavy/network ops (email.testConnection, email.sendMessage, email.syncNow, OAuth) keep 60s.
+func is_fast_meta_op(op_len) {
+  if (tx_eq_cd(op_len, OP_EMAIL_LIST.off, OP_EMAIL_LIST.len) == 1) { return 1; }
+  if (tx_eq_cd(op_len, OP_PING.off, OP_PING.len) == 1) { return 1; }
+  if (tx_eq_cd(op_len, OP_ENG_INFO.off, OP_ENG_INFO.len) == 1) { return 1; }
+  if (tx_eq_cd(op_len, OP_TG_ACCS.off, OP_TG_ACCS.len) == 1) { return 1; }
+  return 0;
+}
+
 // Send RPC (tx[0..op_len], tx[256..256+args_len]) to pool slot s.
 // Copies response JSON into rx[0..rlen] and sets meta[25] = rlen. Returns rlen (>0) or <=0 on error.
 func call_pool_slot(s, op_len, args_len) {
@@ -2164,7 +2176,11 @@ func call_pool_slot(s, op_len, args_len) {
   }
 
   let tmo = meta[111];
-  if (tmo <= 0) { tmo = 60000; }
+  if (tmo <= 0) {
+    tmo = is_fast_meta_op(op_len) == 1 ? 8000 : 60000;
+  } else if (is_fast_meta_op(op_len) == 1 && tmo > 8000) {
+    tmo = 8000;
+  }
   if (is_long_media_op(op_len) == 1 && tmo < 180000) { tmo = 180000; }
 
   let rx_base = PB_POOL_RX + s * PB_SLOT_CAP;

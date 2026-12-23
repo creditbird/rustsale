@@ -54,6 +54,7 @@ const IO_RAW_EMAIL = 0x040000;     // Raw fetched email buffer (grows on demand 
 
 // ---------------- em.aux layout (64 KiB fixed scratch for ptr_mut FFI) ----------------
 const AUX_POLL = 0x0000;           // 512 B: struct pollfd[32]
+const AUX_STDIN_POLL = 0x01E0;     // 8 B (tail of AUX_POLL): non-blocking stdin pollfd for chunked IMAP yield
 const AUX_STAT = 0x0200;           // 256 B: struct stat
 const AUX_TM = 0x0300;             // 128 B: struct tm + time_t
 const AUX_NET = 0x0400;            // 2 KiB: getaddrinfo hints/res/sockaddr/timeval
@@ -90,6 +91,8 @@ const ST_MSG_SEQ = 25;
 const ST_BACKFILLED_MSGS = 26;
 const ST_BF_MODE = 27;             // 0=normal sync, 1=explicit backfillHtml
 const ST_BF_LIMIT = 28;            // backfill UID limit (1..5000)
+const ST_UIDLIST_SLOT = 29;        // IMAP slot index currently owning M_UID_LIST (-1 = none)
+const ST_SYNC_RR_SLOT = 30;        // Round-robin cursor (0..14) for fair chunked IMAP sync
 
 // Parsed inbound MIME metadata spans: packed (off | (len << 32))
 const PM_FROM_EMAIL = 64;
@@ -270,6 +273,34 @@ const IMAP_SLOT_STRIDE = 32;
 //   +13: last_uid
 //   +14: has_idle_cap (0/1)
 //   +15: err_count
+//   +16..+28: RS #591 stateful chunked IMAP sync state (zeroed on slot_close/reset):
+//   +16: SS_STAGE (0=idle, 1=open next folder, 2=fetching UIDs in current folder)
+//   +17: SS_FOLDER_IDX (0-based folder index in sync_folders_json)
+//   +18: SS_IS_INBOX (0/1)
+//   +19: SS_SRV_UV (server UIDVALIDITY)
+//   +20: SS_DB_UV (last checkpointed DB UIDVALIDITY)
+//   +21: SS_DB_UID (last checkpointed DB last_uid)
+//   +22: SS_MAX_UID (highest UID seen in current folder)
+//   +23: SS_UID_IDX (next index in M_UID_LIST)
+//   +24: SS_N_UIDS (total UIDs in M_UID_LIST)
+//   +25: SS_BF_MODE (0=normal incremental, 1=HTML v2 backfill)
+//   +26: SS_BF_LIMIT (backfill limit 1..5000)
+//   +27: SS_LAST_UID (last UID fetched in current folder, for M_UID_LIST rebuild if evicted)
+//   +28: SS_AUTO_BF (1 if running one-time auto HTML v2 backfill pass)
+const SS_STAGE      = 16;
+const SS_FOLDER_IDX = 17;
+const SS_IS_INBOX   = 18;
+const SS_SRV_UV     = 19;
+const SS_DB_UV      = 20;
+const SS_DB_UID     = 21;
+const SS_MAX_UID    = 22;
+const SS_UID_IDX    = 23;
+const SS_N_UIDS     = 24;
+const SS_BF_MODE    = 25;
+const SS_BF_LIMIT   = 26;
+const SS_LAST_UID   = 27;
+const SS_AUTO_BF    = 28;
+const IMAP_SYNC_BATCH = 8;         // max emails fetched per non-blocking chunk
 
 // Redaction needle lengths in em.st[512..520)
 const ST_RED_N0 = 512;
