@@ -1028,6 +1028,32 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         keep: ["KEEP_C1"],
         html: "<!-- a --!><p>KEEP_C1</p><!-- b --!><script>alert(4)</script>",
       },
+      {
+        // RS #589 B1: Word/Outlook wrap the stylesheet in CDO/CDC (`<!-- -->`); the first rule must survive
+        id: "589-style-cdo",
+        keep: ["KEEP_W1", ".k{color:teal}", ".j{color:navy}"],
+        html: "<p>KEEP_W1</p><style><!--\n.k{color:teal}\n.j{color:navy}\n--></style>",
+      },
+      {
+        id: "589-style-cdo-media",
+        keep: ["KEEP_W2", "@media all{.k{color:teal}"],
+        html: "<p>KEEP_W2</p><style><!-- @media all{.k{color:teal} .j{color:navy}} --></style>",
+      },
+      // RS #589 M1: an end tag hidden in an attribute must not close a raw-text element early (inert marker only)
+      ...["textarea", "title", "xmp", "noembed", "noframes"].map((el) => ({
+        id: `589-rawtext-${el}`,
+        keep: ["KEEP_R"],
+        html:
+          `<p>KEEP_R</p><${el}><img title="</${el}><img data-m1>"></${el}>` +
+          `<${el}><p style='font-family:"</${el}><img data-m1>"'>s</p></${el}>` +
+          `<${el}><p "></${el}><img data-m1>">n</p></${el}>`,
+      })),
+      {
+        // RS #589: a quote inside an attribute NAME is not a quote to a browser, so the name must not be echoed
+        id: "589-attr-name",
+        keep: ["KEEP_Q"],
+        html: '<p "><img data-m1>">KEEP_Q</p>',
+      },
     ];
 
     payloads.forEach((p, k) => {
@@ -1106,6 +1132,16 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       // benign link survives, dangerous hrefs lose only the attribute
       expect(spools["b4-bare-numeric"]).toContain('<a href="https://ok.example/p">KEEP_B4C</a>');
       expect(spools["589-style-lt"]).not.toMatch(/<(img|b>|\/p>\s*<<)/i);
+      // the first rule is still the first thing in the stylesheet (a leftover `!--` would swallow it)
+      expect(spools["589-style-cdo"]).toMatch(/<style>\s*\.k\{/);
+      expect(spools["589-style-cdo-media"]).toMatch(/<style>\s*@media all\{/);
+      expect(spools["589-attr-name"]).not.toMatch(/<img[\s/]+data-m1/i);
+      for (const el of ["textarea", "title", "xmp", "noembed", "noframes"]) {
+        const out = spools[`589-rawtext-${el}`]!;
+        // only the three real end tags remain, and no smuggled markup is left as markup
+        expect(out.match(new RegExp(`</${el}(?=[\\s/>])`, "gi"))?.length, out).toBe(3);
+        expect(out, out).not.toMatch(/<img[\s/]+data-m1/i);
+      }
       // the style element can never be closed early by a decoded CSS escape
       expect(spools["b4-css-escape"].match(/<\/style>/gi)?.length).toBe(1);
       db.close();
