@@ -112,7 +112,7 @@ test("RS #580 unit: extended EmailMessageMeta, Email.syncNow backfill forwarding
     ["DMARC", "pass"],
   ]);
 
-  // Inline CID attachment hidden; regular PDF attachment preserved
+  // Inline CID attachment hidden (both via metadataJson.inlineCid AND localPath fallback when worker omits metadataJson); regular PDF preserved
   const atts: ConversationAttachment[] = [
     {
       id: 1,
@@ -120,6 +120,13 @@ test("RS #580 unit: extended EmailMessageMeta, Email.syncNow backfill forwarding
       mimeType: "image/png",
       fileName: "logo.png",
       metadataJson: JSON.stringify({ inlineCid: "logo@acme" }),
+    },
+    {
+      id: 3,
+      mediaType: "image",
+      mimeType: "image/png",
+      fileName: "logo-no-meta.png",
+      localPath: `attachments-spool/${SHA_B}.png`,
     },
     {
       id: 2,

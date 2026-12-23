@@ -859,6 +859,8 @@ export function extractAttachmentInlineCid(att: ConversationAttachment): string 
 /**
  * Filters out inline CID attachments that are already referenced in `meta.cidMap`,
  * keeping all genuine user-facing attachments visible in the attachment grid.
+ * Checks `metadataJson.inlineCid` first; when the core timeline omits `metadataJson`,
+ * falls back to matching `att.localPath` against `cidMap` target paths.
  */
 export function filterEmailAttachments(
   attachments: readonly ConversationAttachment[] | undefined,
@@ -866,9 +868,26 @@ export function filterEmailAttachments(
 ): ConversationAttachment[] {
   if (!attachments || attachments.length === 0) return [];
   if (!cidMap || Object.keys(cidMap).length === 0) return [...attachments];
+  const cidPaths = new Set(
+    Object.values(cidMap)
+      .map((p) => p.trim())
+      .filter((p) => p !== ""),
+  );
   return attachments.filter((att) => {
-    const cid = extractAttachmentInlineCid(att);
-    return cid === null || !(cid in cidMap);
+    const hasMeta =
+      (att.metadataJson !== undefined && att.metadataJson !== null) ||
+      (att.metadata_json !== undefined && att.metadata_json !== null);
+    if (hasMeta) {
+      const cid = extractAttachmentInlineCid(att);
+      return cid === null || !(cid in cidMap);
+    }
+    const lp = (att.localPath ?? "").trim();
+    if (lp !== "") {
+      if (cidPaths.has(lp)) return false;
+      const idx = lp.lastIndexOf("attachments-spool/");
+      if (idx >= 0 && cidPaths.has(lp.slice(idx))) return false;
+    }
+    return true;
   });
 }
 

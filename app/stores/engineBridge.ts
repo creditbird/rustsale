@@ -1337,7 +1337,9 @@ export function engineHandlers(
         backfillHtml: r.backfillHtml,
         backfillLimit: r.backfillLimit,
       });
-      return invokeDaemonEmail("email.syncNow", args, { timeoutMs: 60_000 });
+      return invokeDaemonEmail("email.syncNow", args, {
+        timeoutMs: r.backfillHtml === true ? 180_000 : 60_000,
+      });
     },
     "Email.startOAuth": ([opts]) =>
       invokeDaemonEmail("email.startOAuth", compact(asRecord(opts)), { timeoutMs: 30_000 }),
