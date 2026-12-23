@@ -73,7 +73,7 @@ Run 24/7 on a Linux VPS with **0 GTK4 / WebKitGTK / X11 / Wayland** packages (`d
 # Build from a directory containing the 16 headless Linux x86_64 binaries
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rsale-headless:0.1.0-57 \
+  -t localhost/rsale-headless:0.1.0-58 \
   /path/to/staged-16-binaries
 
 # Install and start the rootless systemd Quadlet unit
