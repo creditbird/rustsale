@@ -5,6 +5,7 @@
 import { expect, test } from "nsh/test";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore } from "./test/testCore";
+import { CoreError } from "./stores/coreError";
 import { registerRulPort, resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import {
   EMAIL_PROVIDER_PRESETS,
@@ -402,6 +403,63 @@ test("RS #571 UI: AccountsHub Email presets, IMAP switch, masked password scrub,
   expect(has(app, "100% lịch sử hội thoại")).toBe(true);
   await app.press("id:settings-smtp-confirm-del");
   await app.waitUntil(() => deletedIds.includes(501), { timeout: 4000 });
+});
+
+test("RS #571 UI (N1): Email.save unavailable never falls back to plaintext Templates.saveSmtpServer and shows Vietnamese error", async () => {
+  await Demo.prepare(dir);
+  await startTestCore(dir);
+
+  const legacySaveCalls: unknown[] = [];
+  let emailSaveAttempts = 0;
+
+  const app = await openTestApp({
+    overrides: {
+      "Email.list": () => [],
+      "Templates.smtpAccounts": () => [],
+      "Email.save": () => {
+        emailSaveAttempts += 1;
+        throw new CoreError("unavailable", "email worker unavailable");
+      },
+      "Templates.saveSmtpServer": (server: unknown) => {
+        legacySaveCalls.push(server);
+        return 999;
+      },
+    },
+  });
+
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-tab-accounts");
+  await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-email");
+  await app.press("id:settings-tab-email");
+  await app.waitFor("id:settings-smtp-add");
+  await app.press("id:settings-smtp-add");
+  await app.waitFor("id:settings-email-presets");
+
+  // Case 1: Custom SMTP (IMAP off) with plaintext password -> must NOT fall back to Templates.saveSmtpServer
+  await app.type("id:settings-smtp-name", "Sales Secure");
+  await app.type("id:settings-smtp-host", "smtp.secure.vn");
+  await app.type("id:settings-smtp-from-email", "sales@secure.vn");
+  await app.type("id:settings-smtp-password", "super-secret-plaintext");
+  await app.press("id:settings-smtp-save");
+
+  await app.waitUntil(() => emailSaveAttempts === 1, { timeout: 4000 });
+  await app.waitFor("id:settings-smtp-error");
+  expect(legacySaveCalls.length).toBe(0);
+  expect(app.shows("id:settings-email-presets")).toBe(true);
+  expect(has(app, "chưa sẵn sàng")).toBe(true);
+
+  // Case 2: Gmail preset (IMAP on) with App Password -> still 0 legacy fallback calls & clear error
+  await app.press("id:settings-email-preset-gmail");
+  await app.type("id:settings-smtp-password", "abcd-efgh-ijkl-mnop");
+  await app.press("id:settings-smtp-save");
+
+  await app.waitUntil(() => emailSaveAttempts === 2, { timeout: 4000 });
+  await app.waitFor("id:settings-smtp-error");
+  expect(legacySaveCalls.length).toBe(0);
+  expect(app.shows("id:settings-email-presets")).toBe(true);
+  expect(has(app, "chưa sẵn sàng")).toBe(true);
 });
 
 // =============================================================================

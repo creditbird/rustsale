@@ -846,26 +846,24 @@ export function AccountsHub() {
         host: smtpHost().trim(),
         port: Number(smtpPort()),
         username: smtpUserVal,
-        password: typedPassword,
+        password: "",
         from_email: fromEmailVal,
         from_name: smtpFromName().trim(),
         security: smtpSec(),
         created_at: new Date().toISOString(),
       };
       if (editingId !== null) legacyServer.id = editingId;
-      if (emailUsingLegacyFallback() && !emailImapEnabled()) {
+      // Security (N1): never write a plaintext password into legacy `smtp_servers.password`,
+      // and never fall back to `Templates.saveSmtpServer` when `Email.save` returns `unavailable`.
+      const allowLegacySmtpWrite = !emailImapEnabled() && typedPassword === "";
+      if (editingId !== null && emailUsingLegacyFallback() && allowLegacySmtpWrite) {
         await Templates.saveSmtpServer(legacyServer);
       } else {
         try {
           await Email.save(savePayload);
         } catch (primaryErr) {
           const code = (primaryErr as { code?: unknown } | null)?.code;
-          const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-          const canFallback =
-            emailUsingLegacyFallback() ||
-            code === "unsupported_op" ||
-            code === "unavailable" ||
-            /no worker handler|unsupported|not found/iu.test(msg);
+          const canFallback = allowLegacySmtpWrite && code === "unsupported_op";
           if (!canFallback) throw primaryErr;
           await Templates.saveSmtpServer(legacyServer);
         }
@@ -874,8 +872,13 @@ export function AccountsHub() {
       notify("Đã lưu tài khoản email", "success");
       await loadAll();
     } catch (e) {
-      const f = report(e, { retry: () => { void submitSmtp(); } });
-      if (f.action === "fix") smtpFormError.set(f.message);
+      const f = report(e, {
+        retry: () => { void submitSmtp(); },
+        say: {
+          unavailable: "Dịch vụ Email tạm thời chưa sẵn sàng. Chưa lưu tài khoản — vui lòng thử lại sau ít giây.",
+        },
+      });
+      smtpFormError.set(f.message);
     } finally {
       clearEmailSecret();
       if (!disposed) smtpSaving.set(false);
@@ -1919,11 +1922,11 @@ export function AccountsHub() {
         open={smtpFormOpen()}
         title={smtpEditingId() === null ? "Thêm tài khoản email" : "Sửa tài khoản email"}
         onClose={closeSmtpForm}
-        class="m-auto h-[660px] max-h-full w-[600px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+        class="m-auto h-[700px] max-h-full w-[600px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
       >
         <View class="min-h-0 flex-1 gap-3">
           <Scroll class="min-h-0 flex-1">
-            <View class="gap-3.5 pr-1">
+            <View class="gap-3.5 pb-4 pr-1">
               {/* 1-tap Provider Presets */}
               <View class="gap-1.5">
                 <Text class="text-xs font-medium text-ink-secondary">Chọn nhanh nhà cung cấp</Text>
