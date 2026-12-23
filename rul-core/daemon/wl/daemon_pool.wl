@@ -240,7 +240,7 @@ data S_SQL_ROLLBACK   str "ROLLBACK;";
 data S_SQL_CLR_DEF    str "UPDATE channel_accounts SET is_default = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel = ? AND is_default = 1";
 data S_SQL_SET_DEF    str "UPDATE channel_accounts SET is_default = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";
 data S_SQL_PAUSE      str "UPDATE channel_accounts SET paused_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";
-data S_SQL_RESUME     str "UPDATE channel_accounts SET paused_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";
+data S_SQL_RESUME     str "UPDATE channel_accounts SET paused_at = NULL, health_json = '{}', last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";
 data S_SQL_UPD_LABEL  str "UPDATE channel_accounts SET label = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";
 data S_SQL_UPD_COLOR  str "UPDATE channel_accounts SET color_tag = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";
 data S_SQL_UPD_PROXY  str "UPDATE channel_accounts SET proxy_url = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?";

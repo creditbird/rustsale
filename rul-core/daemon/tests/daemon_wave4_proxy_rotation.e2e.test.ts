@@ -977,4 +977,152 @@ describe("RS #572 Wave 4 Track 1: Proxy Engine, Vault, OAuth2 Routing, Multi-Acc
       await d2.stop();
     }
   });
+
+  test("4. QA R1 B1 Security regression: CRLF Injection / HTTP Request Smuggling in targetHost & proxyUrl rejected as bad_url with 0 proxy hits / 0 bytes", async () => {
+    const dir = join(rootTmp, "t4-b1-crlf");
+    mkdirSync(dir, { recursive: true });
+    initDb(workerBin, dir);
+
+    let hits = 0;
+    let rawBytes = 0;
+    const trapProxy = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        open() { hits++; },
+        data(s, d) {
+          rawBytes += d.byteLength;
+          s.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          s.end();
+        },
+      },
+    });
+
+    const d = new NdjsonProc(
+      [daemonBin, "--desktop", "--data-dir", dir, "--secret-store", "file", "--port", "0", "--worker-bin", workerBin],
+      { RSALE_ALLOW_LOOPBACK_PROXY: "1" },
+    );
+    try {
+      await d.waitFor((m) => m.event === "daemon-channel-state");
+      const proxyUrl = `http://127.0.0.1:${trapProxy.port}`;
+
+      // (a) Full CRLF HTTP Request Smuggling payload, (b) non-IPv6 colon, (c) slash/space & other delimiters
+      const badTargets = [
+        "example.com:443 HTTP/1.1\r\nX-Injected-Header: pwned\r\n\r\nGET http://169.254.169.254/latest/meta-data/ HTTP/1.1\r\nX-Pad: ",
+        "example.com:443",
+        "example.com/evil",
+        "example.com bad",
+        "example.com?q=1",
+        "example.com#frag",
+        "user@example.com",
+        "example.com\\evil",
+        "example.com%0d%0a",
+        "",
+      ];
+      for (let i = 0; i < badTargets.length; i++) {
+        const res = await d.rpc({
+          id: `b1-th-${i}`,
+          op: "accounts.testProxy",
+          args: { proxyUrl, targetHost: badTargets[i], targetPort: 443 },
+        });
+        expect(res.ok.ok).toBe(false);
+        expect(res.ok.code).toBe("bad_url");
+      }
+
+      // Percent-encoded CRLF / control chars in proxy credentials must also be rejected before any connect
+      for (const badPxy of [
+        `http://u%0d%0a:pass@127.0.0.1:${trapProxy.port}`,
+        `http://user:p%0aass@127.0.0.1:${trapProxy.port}`,
+        `http://user:pass@127.0.0.1%0d%0a:${trapProxy.port}`,
+      ]) {
+        const res = await d.rpc({
+          id: `b1-pxy-${badPxy.length}`,
+          op: "accounts.testProxy",
+          args: { proxyUrl: badPxy, targetHost: "example.com", targetPort: 443 },
+        });
+        expect(res.ok.ok).toBe(false);
+        expect(res.ok.code).toBe("bad_url");
+      }
+
+      // 0 connections and 0 bytes must have touched the mock HTTP proxy!
+      expect(hits).toBe(0);
+      expect(rawBytes).toBe(0);
+    } finally {
+      await d.stop();
+      trapProxy.stop(true);
+    }
+  });
+
+  test("5. QA R1 accounts.resume resets Circuit Breaker (health_json='{}', last_error=NULL, circuitState='closed')", async () => {
+    const dir = join(rootTmp, "t5-resume-cb");
+    mkdirSync(dir, { recursive: true });
+    const dbPath = initDb(workerBin, dir);
+    const nowIso = new Date().toISOString();
+
+    let accId = 0;
+    {
+      const db = new Database(dbPath);
+      db.run(
+        `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, last_error, created_at, updated_at)
+         VALUES ('zalo', 'zl-cb-res', 'Zalo CB Resume', 1, 'connected', 'Zalo error 122', ?, ?)`,
+        [nowIso, nowIso],
+      );
+      accId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+      db.close();
+    }
+
+    const d = new NdjsonProc([
+      daemonBin, "--desktop", "--data-dir", dir, "--secret-store", "file", "--port", "0", "--worker-bin", workerBin,
+    ]);
+    try {
+      await d.waitFor((m) => m.event === "daemon-channel-state");
+
+      // Trip Circuit Breaker in DB & pause account
+      {
+        const db = new Database(dbPath);
+        db.run(
+          `UPDATE channel_accounts SET health_json = ?, last_error = 'Zalo error 122' WHERE id = ?`,
+          [
+            JSON.stringify({
+              circuit_state: "open",
+              reason_code: "zalo_122",
+              reason_vi: "Zalo tạm giới hạn gửi tin (mã 122)",
+              cooldown_until: "2099-01-01T00:00:00.000Z",
+              tripped_at: nowIso,
+              consecutive_failures: 3,
+            }),
+            accId,
+          ],
+        );
+        db.close();
+      }
+      await d.rpc({ id: "res-pause", op: "accounts.pause", args: { id: accId } });
+
+      // Confirm circuitState is currently open before resume
+      const preList = await d.rpc({ id: "res-pre", op: "accounts.list", args: { channel: "zalo" } });
+      expect(preList.ok[0].circuitState).toBe("open");
+      expect(preList.ok[0].cooldownUntil).toBe("2099-01-01T00:00:00.000Z");
+
+      // Resume -> must reset paused_at=NULL, health_json='{}', last_error=NULL, circuitState='closed'
+      const resOk = await d.rpc({ id: "res-go", op: "accounts.resume", args: { id: accId } });
+      expect(resOk.ok.circuitState).toBe("closed");
+      expect(resOk.ok.cooldownUntil).toBeNull();
+      expect(resOk.ok.circuitReasonVi).toBeNull();
+      expect(resOk.ok.pausedAt).toBeNull();
+
+      const postHealth = await d.rpc({ id: "res-hl", op: "accounts.health", args: {} });
+      expect(postHealth.ok.accounts[0].circuitState).toBe("closed");
+      expect(postHealth.ok.accounts[0].cooldownUntil).toBeNull();
+      expect(postHealth.ok.accounts[0].circuitReasonVi).toBeNull();
+
+      const dbChk = new Database(dbPath, { readonly: true });
+      const row = dbChk.query("SELECT paused_at, health_json, last_error FROM channel_accounts WHERE id = ?").get(accId) as any;
+      dbChk.close();
+      expect(row.paused_at).toBeNull();
+      expect(row.health_json).toBe("{}");
+      expect(row.last_error).toBeNull();
+    } finally {
+      await d.stop();
+    }
+  });
 });

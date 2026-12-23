@@ -144,7 +144,7 @@ data seg 0 {
   S_SQL_CLR_DEF = hex "555044415445206368616e6e656c5f6163636f756e7473205345542069735f64656661756c74203d20302c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206368616e6e656c203d203f20414e442069735f64656661756c74203d2031"
   S_SQL_SET_DEF = hex "555044415445206368616e6e656c5f6163636f756e7473205345542069735f64656661756c74203d20312c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
   S_SQL_PAUSE = hex "555044415445206368616e6e656c5f6163636f756e747320534554207061757365645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f7727292c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
-  S_SQL_RESUME = hex "555044415445206368616e6e656c5f6163636f756e747320534554207061757365645f6174203d204e554c4c2c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
+  S_SQL_RESUME = hex "555044415445206368616e6e656c5f6163636f756e747320534554207061757365645f6174203d204e554c4c2c206865616c74685f6a736f6e203d20277b7d272c206c6173745f6572726f72203d204e554c4c2c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
   S_SQL_UPD_LABEL = hex "555044415445206368616e6e656c5f6163636f756e747320534554206c6162656c203d203f2c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
   S_SQL_UPD_COLOR = hex "555044415445206368616e6e656c5f6163636f756e74732053455420636f6c6f725f746167203d203f2c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
   S_SQL_UPD_PROXY = hex "555044415445206368616e6e656c5f6163636f756e7473205345542070726f78795f75726c203d203f2c20757064617465645f6174203d207374726674696d65282725592d256d2d25645425483a254d3a25665a272c276e6f772729205748455245206964203d203f"
@@ -16940,24 +16940,23 @@ local %pn_7_6 = 7
 local %t_8_7 = 8
 local %pl_9_8 = 9
 local %hn_9_9 = 9
-local %t_10_10 = 10
-local %hl_11_11 = 11
-local %ptn_11_12 = 11
-local %t_12_13 = 12
-local %pv_13_14 = 13
+local %hl_10_10 = 10
+local %ptn_10_11 = 10
+local %t_11_12 = 11
+local %pv_12_13 = 12
+local %t_13_14 = 13
 local %t_14_15 = 14
-local %t_15_16 = 15
-local %p_5_17 = 5
-local %mlen_5_18 = 5
-local %sch_kind_6_19 = 6
-local %t0_7_20 = 7
-local %i_8_21 = 8
-local %fd_9_22 = 9
-local %ec_10_23 = 10
-local %lat_11_24 = 11
-local %p_12_25 = 12
-local %t_13_26 = 13
-local %t_14_27 = 14
+local %p_5_16 = 5
+local %mlen_5_17 = 5
+local %sch_kind_6_18 = 6
+local %t0_7_19 = 7
+local %i_8_20 = 8
+local %fd_9_21 = 9
+local %ec_10_22 = 10
+local %lat_11_23 = 11
+local %p_12_24 = 12
+local %t_13_25 = 13
+local %t_14_26 = 14
 %aid_1_0 = 0
 %raw_plen_2_1 = 0
 %th_len_3_2 = 0
@@ -17055,103 +17054,102 @@ If $f166_40
 $f166_41 = Call 45(0, K_THOST_S.off, K_THOST_S.len)
 %hn_9_9 = $f166_41
 End
-%t_10_10 = 0
 $f166_43 = CmpLt %hn_9_9 0
 $f166_42 = MaskNot $f166_43
 If $f166_42
 $f166_44 = Call 1(%hn_9_9)
 $f166_45 = CmpEq $f166_44 5
 If $f166_45
-%t_10_10 = 1
-End
-End
-$f166_46 = CmpEq %t_10_10 1
-If $f166_46
-$f166_47 = Call 9(%hn_9_9, 0)
-%hl_11_11 = $f166_47
-$f166_48 = CmpGt %hl_11_11 0
-$f166_50 = CmpGt %hl_11_11 255
-$f166_49 = MaskNot $f166_50
-$f166_51 = MaskAnd $f166_48 $f166_49
-If $f166_51
+$f166_46 = Call 9(%hn_9_9, 0)
+%hl_10_10 = $f166_46
+$f166_47 = CmpGt %hl_10_10 0
+$f166_49 = CmpGt %hl_10_10 255
+$f166_48 = MaskNot $f166_49
+$f166_50 = MaskAnd $f166_47 $f166_48
+If $f166_50
 %i_5_4 = 0
 Block
 Loop proof=0
-$f166_52 = CmpLt %i_5_4 %hl_11_11
-$f166_53 = MaskNot $f166_52
-BrIf $f166_53 1
+$f166_51 = CmpLt %i_5_4 %hl_10_10
+$f166_52 = MaskNot $f166_51
+BrIf $f166_52 1
 Block
-$f166_54 = Add 5281728 %i_5_4
-$f166_55 = RegionLoad u8x1 3 %i_5_4
-$f166_56 = Cast $f166_55
-$f166_57 = Cast u8x1 $f166_56
-_ = RegionStore u8x1 11 $f166_54 $f166_57
+$f166_53 = Add 5281728 %i_5_4
+$f166_54 = RegionLoad u8x1 3 %i_5_4
+$f166_55 = Cast $f166_54
+$f166_56 = Cast u8x1 $f166_55
+_ = RegionStore u8x1 11 $f166_53 $f166_56
 %i_5_4 = Add %i_5_4 1
 End
 Br 0
 End
 End
-%th_len_3_2 = %hl_11_11
+%th_len_3_2 = %hl_10_10
+Else
+%th_len_3_2 = 0
+End
+Else
+%th_len_3_2 = 0
 End
 End
-$f166_58 = Call 45(0, K_TPORT.off, K_TPORT.len)
-%ptn_11_12 = $f166_58
-$f166_59 = CmpLt %ptn_11_12 0
-If $f166_59
-$f166_60 = Call 45(0, K_TPORT_S.off, K_TPORT_S.len)
-%ptn_11_12 = $f166_60
+$f166_57 = Call 45(0, K_TPORT.off, K_TPORT.len)
+%ptn_10_11 = $f166_57
+$f166_58 = CmpLt %ptn_10_11 0
+If $f166_58
+$f166_59 = Call 45(0, K_TPORT_S.off, K_TPORT_S.len)
+%ptn_10_11 = $f166_59
 End
-%t_12_13 = 0
-$f166_62 = CmpLt %ptn_11_12 0
-$f166_61 = MaskNot $f166_62
-If $f166_61
-$f166_63 = Call 1(%ptn_11_12)
-$f166_64 = CmpEq $f166_63 4
+%t_11_12 = 0
+$f166_61 = CmpLt %ptn_10_11 0
+$f166_60 = MaskNot $f166_61
+If $f166_60
+$f166_62 = Call 1(%ptn_10_11)
+$f166_63 = CmpEq $f166_62 4
+If $f166_63
+%t_11_12 = 1
+End
+End
+$f166_64 = CmpEq %t_11_12 1
 If $f166_64
-%t_12_13 = 1
-End
-End
-$f166_65 = CmpEq %t_12_13 1
-If $f166_65
-$f166_66 = Call 7(%ptn_11_12)
-%pv_13_14 = $f166_66
+$f166_65 = Call 7(%ptn_10_11)
+%pv_12_13 = $f166_65
+%t_13_14 = 0
 %t_14_15 = 0
-%t_15_16 = 0
-$f166_67 = Call 8()
-$f166_68 = CmpEq $f166_67 0
+$f166_66 = Call 8()
+$f166_67 = CmpEq $f166_66 0
+If $f166_67
+$f166_69 = CmpLt %pv_12_13 1
+$f166_68 = MaskNot $f166_69
 If $f166_68
-$f166_70 = CmpLt %pv_13_14 1
-$f166_69 = MaskNot $f166_70
-If $f166_69
-%t_15_16 = 1
-End
-End
-$f166_71 = CmpEq %t_15_16 1
-If $f166_71
-$f166_73 = CmpGt %pv_13_14 65535
-$f166_72 = MaskNot $f166_73
-If $f166_72
 %t_14_15 = 1
 End
 End
-$f166_74 = CmpEq %t_14_15 1
-If $f166_74
-%tport_4_3 = %pv_13_14
+$f166_70 = CmpEq %t_14_15 1
+If $f166_70
+$f166_72 = CmpGt %pv_12_13 65535
+$f166_71 = MaskNot $f166_72
+If $f166_71
+%t_13_14 = 1
+End
+End
+$f166_73 = CmpEq %t_13_14 1
+If $f166_73
+%tport_4_3 = %pv_12_13
 End
 End
 End
 %i_5_4 = 0
 Block
 Loop proof=0
-$f166_75 = CmpLt %i_5_4 %args_len_0
-$f166_76 = MaskNot $f166_75
-BrIf $f166_76 1
+$f166_74 = CmpLt %i_5_4 %args_len_0
+$f166_75 = MaskNot $f166_74
+BrIf $f166_75 1
 Block
-$f166_77 = Cast u8x1 0
-_ = RegionStore u8x1 0 %i_5_4 $f166_77
-$f166_78 = Add 256 %i_5_4
-$f166_79 = Cast u8x1 0
-_ = RegionStore u8x1 6 $f166_78 $f166_79
+$f166_76 = Cast u8x1 0
+_ = RegionStore u8x1 0 %i_5_4 $f166_76
+$f166_77 = Add 256 %i_5_4
+$f166_78 = Cast u8x1 0
+_ = RegionStore u8x1 6 $f166_77 $f166_78
 %i_5_4 = Add %i_5_4 1
 End
 Br 0
@@ -17160,252 +17158,252 @@ End
 %i_5_4 = 0
 Block
 Loop proof=0
-$f166_80 = CmpLt %i_5_4 1024
-$f166_81 = MaskNot $f166_80
-BrIf $f166_81 1
+$f166_79 = CmpLt %i_5_4 1024
+$f166_80 = MaskNot $f166_79
+BrIf $f166_80 1
 Block
-$f166_82 = Cast u8x1 0
-_ = RegionStore u8x1 3 %i_5_4 $f166_82
+$f166_81 = Cast u8x1 0
+_ = RegionStore u8x1 3 %i_5_4 $f166_81
 %i_5_4 = Add %i_5_4 1
 End
 Br 0
 End
 End
 End
-$f166_83 = CmpEq %raw_plen_2_1 0
-$f166_84 = CmpGt %aid_1_0 0
-$f166_85 = MaskAnd $f166_83 $f166_84
-If $f166_85
-$f166_86 = Call 74(%aid_1_0)
-%raw_plen_2_1 = $f166_86
+$f166_82 = CmpEq %raw_plen_2_1 0
+$f166_83 = CmpGt %aid_1_0 0
+$f166_84 = MaskAnd $f166_82 $f166_83
+If $f166_84
+$f166_85 = Call 74(%aid_1_0)
+%raw_plen_2_1 = $f166_85
 Else
-$f166_87 = CmpGt %raw_plen_2_1 0
-$f166_88 = CmpGt %aid_1_0 0
-$f166_89 = MaskAnd $f166_87 $f166_88
-If $f166_89
-$f166_90 = Call 35(5277632, 5277056, %raw_plen_2_1)
-$f166_91 = Call 163(%aid_1_0, 5277632, %raw_plen_2_1, 5277056)
-%raw_plen_2_1 = $f166_91
-$f166_92 = Call 146(5277632, 512)
+$f166_86 = CmpGt %raw_plen_2_1 0
+$f166_87 = CmpGt %aid_1_0 0
+$f166_88 = MaskAnd $f166_86 $f166_87
+If $f166_88
+$f166_89 = Call 35(5277632, 5277056, %raw_plen_2_1)
+$f166_90 = Call 163(%aid_1_0, 5277632, %raw_plen_2_1, 5277056)
+%raw_plen_2_1 = $f166_90
+$f166_91 = Call 146(5277632, 512)
 End
 End
-$f166_94 = CmpGt %raw_plen_2_1 0
-$f166_93 = MaskNot $f166_94
-If $f166_93
-$f166_95 = Call 146(5277056, 576)
-%p_5_17 = 5817600
-$f166_96 = Call 34(%p_5_17, J_TP_1.off, J_TP_1.len)
-%p_5_17 = $f166_96
-$f166_97 = Call 34(%p_5_17, J_FALSE.off, J_FALSE.len)
-%p_5_17 = $f166_97
-$f166_98 = Call 34(%p_5_17, J_TP_2.off, J_TP_2.len)
-%p_5_17 = $f166_98
-$f166_99 = Call 37(%p_5_17, 0)
-%p_5_17 = $f166_99
-$f166_100 = Call 34(%p_5_17, J_TP_3.off, J_TP_3.len)
-%p_5_17 = $f166_100
-$f166_101 = Call 34(%p_5_17, S_SCH_DIR_N.off, S_SCH_DIR_N.len)
-%p_5_17 = $f166_101
-$f166_102 = Call 34(%p_5_17, J_TP_4.off, J_TP_4.len)
-%p_5_17 = $f166_102
-$f166_103 = Call 34(%p_5_17, J_TP_5.off, J_TP_5.len)
-%p_5_17 = $f166_103
-$f166_104 = Call 34(%p_5_17, C_BAD_URL.off, C_BAD_URL.len)
-%p_5_17 = $f166_104
-$f166_105 = Call 34(%p_5_17, J_TP_6.off, J_TP_6.len)
-%p_5_17 = $f166_105
-$f166_106 = Call 34(%p_5_17, M_TP_NO_PROXY.off, M_TP_NO_PROXY.len)
-%p_5_17 = $f166_106
-$f166_107 = Call 34(%p_5_17, J_TP_7.off, J_TP_7.len)
-%p_5_17 = $f166_107
-$f166_108 = Sub %p_5_17 5817600
-_ = RegionStore i64x1 10 700 $f166_108
+$f166_93 = CmpGt %raw_plen_2_1 0
+$f166_92 = MaskNot $f166_93
+If $f166_92
+$f166_94 = Call 146(5277056, 576)
+%p_5_16 = 5817600
+$f166_95 = Call 34(%p_5_16, J_TP_1.off, J_TP_1.len)
+%p_5_16 = $f166_95
+$f166_96 = Call 34(%p_5_16, J_FALSE.off, J_FALSE.len)
+%p_5_16 = $f166_96
+$f166_97 = Call 34(%p_5_16, J_TP_2.off, J_TP_2.len)
+%p_5_16 = $f166_97
+$f166_98 = Call 37(%p_5_16, 0)
+%p_5_16 = $f166_98
+$f166_99 = Call 34(%p_5_16, J_TP_3.off, J_TP_3.len)
+%p_5_16 = $f166_99
+$f166_100 = Call 34(%p_5_16, S_SCH_DIR_N.off, S_SCH_DIR_N.len)
+%p_5_16 = $f166_100
+$f166_101 = Call 34(%p_5_16, J_TP_4.off, J_TP_4.len)
+%p_5_16 = $f166_101
+$f166_102 = Call 34(%p_5_16, J_TP_5.off, J_TP_5.len)
+%p_5_16 = $f166_102
+$f166_103 = Call 34(%p_5_16, C_BAD_URL.off, C_BAD_URL.len)
+%p_5_16 = $f166_103
+$f166_104 = Call 34(%p_5_16, J_TP_6.off, J_TP_6.len)
+%p_5_16 = $f166_104
+$f166_105 = Call 34(%p_5_16, M_TP_NO_PROXY.off, M_TP_NO_PROXY.len)
+%p_5_16 = $f166_105
+$f166_106 = Call 34(%p_5_16, J_TP_7.off, J_TP_7.len)
+%p_5_16 = $f166_106
+$f166_107 = Sub %p_5_16 5817600
+_ = RegionStore i64x1 10 700 $f166_107
 _ = RegionStore i64x1 10 701 0
 _ = RegionStore i64x1 10 702 200
 Return 200
 End
-$f166_109 = Call 162(5277056, %raw_plen_2_1, 5285824)
-%mlen_5_18 = $f166_109
-%sch_kind_6_19 = 0
-$f166_110 = Call 40(5277056, %raw_plen_2_1, S_P_HTTP.off, S_P_HTTP.len)
-$f166_111 = CmpEq $f166_110 1
-If $f166_111
-%sch_kind_6_19 = 1
+$f166_108 = Call 162(5277056, %raw_plen_2_1, 5285824)
+%mlen_5_17 = $f166_108
+%sch_kind_6_18 = 0
+$f166_109 = Call 40(5277056, %raw_plen_2_1, S_P_HTTP.off, S_P_HTTP.len)
+$f166_110 = CmpEq $f166_109 1
+If $f166_110
+%sch_kind_6_18 = 1
 Else
-$f166_112 = Call 40(5277056, %raw_plen_2_1, S_P_SOCKS5.off, S_P_SOCKS5.len)
-$f166_113 = CmpEq $f166_112 1
-If $f166_113
-%sch_kind_6_19 = 2
+$f166_111 = Call 40(5277056, %raw_plen_2_1, S_P_SOCKS5.off, S_P_SOCKS5.len)
+$f166_112 = CmpEq $f166_111 1
+If $f166_112
+%sch_kind_6_18 = 2
 Else
-$f166_114 = Call 40(5277056, %raw_plen_2_1, S_P_SOCKS5H.off, S_P_SOCKS5H.len)
-$f166_115 = CmpEq $f166_114 1
-If $f166_115
-%sch_kind_6_19 = 3
+$f166_113 = Call 40(5277056, %raw_plen_2_1, S_P_SOCKS5H.off, S_P_SOCKS5H.len)
+$f166_114 = CmpEq $f166_113 1
+If $f166_114
+%sch_kind_6_18 = 3
 Else
-$f166_116 = Call 40(5277056, %raw_plen_2_1, S_P_HTTPS.off, S_P_HTTPS.len)
-$f166_117 = CmpEq $f166_116 1
-If $f166_117
-%sch_kind_6_19 = 4
+$f166_115 = Call 40(5277056, %raw_plen_2_1, S_P_HTTPS.off, S_P_HTTPS.len)
+$f166_116 = CmpEq $f166_115 1
+If $f166_116
+%sch_kind_6_18 = 4
 End
 End
 End
 End
-$f166_118 = Call 14()
-$f166_119 = Call 26()
-%t0_7_20 = $f166_119
-%i_8_21 = 0
+$f166_117 = Call 14()
+$f166_118 = Call 26()
+%t0_7_19 = $f166_118
+%i_8_20 = 0
 Block
 Loop proof=0
-$f166_120 = CmpLt %i_8_21 %th_len_3_2
-$f166_121 = MaskNot $f166_120
-BrIf $f166_121 1
+$f166_119 = CmpLt %i_8_20 %th_len_3_2
+$f166_120 = MaskNot $f166_119
+BrIf $f166_120 1
 Block
-$f166_122 = Add 5281728 %i_8_21
-$f166_123 = RegionLoad u8x1 11 $f166_122
-$f166_124 = Cast $f166_123
-$f166_125 = Cast u8x1 $f166_124
-_ = RegionStore u8x1 12 %i_8_21 $f166_125
-%i_8_21 = Add %i_8_21 1
+$f166_121 = Add 5281728 %i_8_20
+$f166_122 = RegionLoad u8x1 11 $f166_121
+$f166_123 = Cast $f166_122
+$f166_124 = Cast u8x1 $f166_123
+_ = RegionStore u8x1 12 %i_8_20 $f166_124
+%i_8_20 = Add %i_8_20 1
 End
 Br 0
 End
 End
-$f166_126 = Call 16(0, %th_len_3_2, %tport_4_3)
-%i_8_21 = 0
+$f166_125 = Call 16(0, %th_len_3_2, %tport_4_3)
+%i_8_20 = 0
 Block
 Loop proof=0
-$f166_127 = CmpLt %i_8_21 %raw_plen_2_1
-$f166_128 = MaskNot $f166_127
-BrIf $f166_128 1
+$f166_126 = CmpLt %i_8_20 %raw_plen_2_1
+$f166_127 = MaskNot $f166_126
+BrIf $f166_127 1
 Block
-$f166_129 = Add 512 %i_8_21
-$f166_130 = Add 5277056 %i_8_21
-$f166_131 = RegionLoad u8x1 11 $f166_130
-$f166_132 = Cast $f166_131
-$f166_133 = Cast u8x1 $f166_132
-_ = RegionStore u8x1 12 $f166_129 $f166_133
-%i_8_21 = Add %i_8_21 1
+$f166_128 = Add 512 %i_8_20
+$f166_129 = Add 5277056 %i_8_20
+$f166_130 = RegionLoad u8x1 11 $f166_129
+$f166_131 = Cast $f166_130
+$f166_132 = Cast u8x1 $f166_131
+_ = RegionStore u8x1 12 $f166_128 $f166_132
+%i_8_20 = Add %i_8_20 1
 End
 Br 0
 End
 End
-$f166_134 = Call 17(512, %raw_plen_2_1)
-$f166_135 = Call 146(5277056, 576)
-$f166_136 = Call 18(0)
-%fd_9_22 = $f166_136
-$f166_137 = Call 19()
-%ec_10_23 = $f166_137
-$f166_138 = Call 15()
-$f166_139 = Call 26()
-$f166_140 = Sub $f166_139 %t0_7_20
-%lat_11_24 = $f166_140
-$f166_141 = CmpLt %lat_11_24 0
+$f166_133 = Call 17(512, %raw_plen_2_1)
+$f166_134 = Call 146(5277056, 576)
+$f166_135 = Call 18(0)
+%fd_9_21 = $f166_135
+$f166_136 = Call 19()
+%ec_10_22 = $f166_136
+$f166_137 = Call 15()
+$f166_138 = Call 26()
+$f166_139 = Sub $f166_138 %t0_7_19
+%lat_11_23 = $f166_139
+$f166_140 = CmpLt %lat_11_23 0
+If $f166_140
+%lat_11_23 = 0
+End
+$f166_142 = CmpLt %fd_9_21 0
+$f166_141 = MaskNot $f166_142
 If $f166_141
-%lat_11_24 = 0
+$f166_143 = Add %fd_9_21 0
+$f166_144 = FfiCall i64x1 a=3 b=$f166_143 c=none d=none
+$f166_145 = Shl $f166_144 32
+$f166_146 = ShrS $f166_145 32
 End
-$f166_143 = CmpLt %fd_9_22 0
-$f166_142 = MaskNot $f166_143
-If $f166_142
-$f166_144 = Add %fd_9_22 0
-$f166_145 = FfiCall i64x1 a=3 b=$f166_144 c=none d=none
-$f166_146 = Shl $f166_145 32
-$f166_147 = ShrS $f166_146 32
-End
-%p_12_25 = 5817600
-$f166_148 = Call 34(%p_12_25, J_TP_1.off, J_TP_1.len)
-%p_12_25 = $f166_148
-$f166_150 = CmpLt %fd_9_22 0
-$f166_149 = MaskNot $f166_150
-If $f166_149
-%t_13_26 = J_TRUE.off
+%p_12_24 = 5817600
+$f166_147 = Call 34(%p_12_24, J_TP_1.off, J_TP_1.len)
+%p_12_24 = $f166_147
+$f166_149 = CmpLt %fd_9_21 0
+$f166_148 = MaskNot $f166_149
+If $f166_148
+%t_13_25 = J_TRUE.off
 Else
-%t_13_26 = J_FALSE.off
+%t_13_25 = J_FALSE.off
 End
-$f166_152 = CmpLt %fd_9_22 0
-$f166_151 = MaskNot $f166_152
-If $f166_151
-%t_14_27 = J_TRUE.len
+$f166_151 = CmpLt %fd_9_21 0
+$f166_150 = MaskNot $f166_151
+If $f166_150
+%t_14_26 = J_TRUE.len
 Else
-%t_14_27 = J_FALSE.len
+%t_14_26 = J_FALSE.len
 End
-$f166_153 = Call 34(%p_12_25, %t_13_26, %t_14_27)
-%p_12_25 = $f166_153
-$f166_154 = Call 34(%p_12_25, J_TP_2.off, J_TP_2.len)
-%p_12_25 = $f166_154
-$f166_155 = Call 37(%p_12_25, %lat_11_24)
-%p_12_25 = $f166_155
-$f166_156 = Call 34(%p_12_25, J_TP_3.off, J_TP_3.len)
-%p_12_25 = $f166_156
-$f166_157 = CmpEq %sch_kind_6_19 1
-If $f166_157
-$f166_158 = Call 34(%p_12_25, S_SCH_HTTP_N.off, S_SCH_HTTP_N.len)
-%p_12_25 = $f166_158
+$f166_152 = Call 34(%p_12_24, %t_13_25, %t_14_26)
+%p_12_24 = $f166_152
+$f166_153 = Call 34(%p_12_24, J_TP_2.off, J_TP_2.len)
+%p_12_24 = $f166_153
+$f166_154 = Call 37(%p_12_24, %lat_11_23)
+%p_12_24 = $f166_154
+$f166_155 = Call 34(%p_12_24, J_TP_3.off, J_TP_3.len)
+%p_12_24 = $f166_155
+$f166_156 = CmpEq %sch_kind_6_18 1
+If $f166_156
+$f166_157 = Call 34(%p_12_24, S_SCH_HTTP_N.off, S_SCH_HTTP_N.len)
+%p_12_24 = $f166_157
 Else
-$f166_159 = CmpEq %sch_kind_6_19 2
-If $f166_159
-$f166_160 = Call 34(%p_12_25, S_SCH_S5_N.off, S_SCH_S5_N.len)
-%p_12_25 = $f166_160
+$f166_158 = CmpEq %sch_kind_6_18 2
+If $f166_158
+$f166_159 = Call 34(%p_12_24, S_SCH_S5_N.off, S_SCH_S5_N.len)
+%p_12_24 = $f166_159
 Else
-$f166_161 = CmpEq %sch_kind_6_19 3
-If $f166_161
-$f166_162 = Call 34(%p_12_25, S_SCH_S5H_N.off, S_SCH_S5H_N.len)
-%p_12_25 = $f166_162
+$f166_160 = CmpEq %sch_kind_6_18 3
+If $f166_160
+$f166_161 = Call 34(%p_12_24, S_SCH_S5H_N.off, S_SCH_S5H_N.len)
+%p_12_24 = $f166_161
 Else
-$f166_163 = CmpEq %sch_kind_6_19 4
-If $f166_163
-$f166_164 = Call 34(%p_12_25, S_SCH_HTTPS_N.off, S_SCH_HTTPS_N.len)
-%p_12_25 = $f166_164
+$f166_162 = CmpEq %sch_kind_6_18 4
+If $f166_162
+$f166_163 = Call 34(%p_12_24, S_SCH_HTTPS_N.off, S_SCH_HTTPS_N.len)
+%p_12_24 = $f166_163
 Else
-$f166_165 = Call 34(%p_12_25, S_SCH_DIR_N.off, S_SCH_DIR_N.len)
-%p_12_25 = $f166_165
+$f166_164 = Call 34(%p_12_24, S_SCH_DIR_N.off, S_SCH_DIR_N.len)
+%p_12_24 = $f166_164
 End
 End
 End
 End
-$f166_166 = Call 34(%p_12_25, J_TP_4.off, J_TP_4.len)
-%p_12_25 = $f166_166
-$f166_167 = Call 38(%p_12_25, 5285824, %mlen_5_18)
-%p_12_25 = $f166_167
-$f166_168 = Call 34(%p_12_25, J_TP_5.off, J_TP_5.len)
-%p_12_25 = $f166_168
-$f166_170 = CmpLt %fd_9_22 0
-$f166_169 = MaskNot $f166_170
-If $f166_169
-$f166_171 = Call 34(%p_12_25, C_OK.off, C_OK.len)
-%p_12_25 = $f166_171
+$f166_165 = Call 34(%p_12_24, J_TP_4.off, J_TP_4.len)
+%p_12_24 = $f166_165
+$f166_166 = Call 38(%p_12_24, 5285824, %mlen_5_17)
+%p_12_24 = $f166_166
+$f166_167 = Call 34(%p_12_24, J_TP_5.off, J_TP_5.len)
+%p_12_24 = $f166_167
+$f166_169 = CmpLt %fd_9_21 0
+$f166_168 = MaskNot $f166_169
+If $f166_168
+$f166_170 = Call 34(%p_12_24, C_OK.off, C_OK.len)
+%p_12_24 = $f166_170
 Else
-$f166_172 = CmpEq %ec_10_23 -1
-If $f166_172
-$f166_173 = Call 34(%p_12_25, C_BAD_URL.off, C_BAD_URL.len)
-%p_12_25 = $f166_173
+$f166_171 = CmpEq %ec_10_22 -1
+If $f166_171
+$f166_172 = Call 34(%p_12_24, C_BAD_URL.off, C_BAD_URL.len)
+%p_12_24 = $f166_172
 Else
-$f166_174 = CmpEq %ec_10_23 -2
-If $f166_174
-$f166_175 = Call 34(%p_12_25, C_SSRF.off, C_SSRF.len)
-%p_12_25 = $f166_175
+$f166_173 = CmpEq %ec_10_22 -2
+If $f166_173
+$f166_174 = Call 34(%p_12_24, C_SSRF.off, C_SSRF.len)
+%p_12_24 = $f166_174
 Else
-$f166_176 = CmpEq %ec_10_23 -3
-If $f166_176
-$f166_177 = Call 34(%p_12_25, C_DNS.off, C_DNS.len)
-%p_12_25 = $f166_177
+$f166_175 = CmpEq %ec_10_22 -3
+If $f166_175
+$f166_176 = Call 34(%p_12_24, C_DNS.off, C_DNS.len)
+%p_12_24 = $f166_176
 Else
-$f166_178 = CmpEq %ec_10_23 -4
-If $f166_178
-$f166_179 = Call 34(%p_12_25, C_CONNECT.off, C_CONNECT.len)
-%p_12_25 = $f166_179
+$f166_177 = CmpEq %ec_10_22 -4
+If $f166_177
+$f166_178 = Call 34(%p_12_24, C_CONNECT.off, C_CONNECT.len)
+%p_12_24 = $f166_178
 Else
-$f166_180 = CmpEq %ec_10_23 -5
-If $f166_180
-$f166_181 = Call 34(%p_12_25, C_AUTH.off, C_AUTH.len)
-%p_12_25 = $f166_181
+$f166_179 = CmpEq %ec_10_22 -5
+If $f166_179
+$f166_180 = Call 34(%p_12_24, C_AUTH.off, C_AUTH.len)
+%p_12_24 = $f166_180
 Else
-$f166_182 = CmpEq %ec_10_23 -7
-If $f166_182
-$f166_183 = Call 34(%p_12_25, C_TIMEOUT.off, C_TIMEOUT.len)
-%p_12_25 = $f166_183
+$f166_181 = CmpEq %ec_10_22 -7
+If $f166_181
+$f166_182 = Call 34(%p_12_24, C_TIMEOUT.off, C_TIMEOUT.len)
+%p_12_24 = $f166_182
 Else
-$f166_184 = Call 34(%p_12_25, C_HANDSHAKE.off, C_HANDSHAKE.len)
-%p_12_25 = $f166_184
+$f166_183 = Call 34(%p_12_24, C_HANDSHAKE.off, C_HANDSHAKE.len)
+%p_12_24 = $f166_183
 End
 End
 End
@@ -17413,58 +17411,58 @@ End
 End
 End
 End
-$f166_185 = Call 34(%p_12_25, J_TP_6.off, J_TP_6.len)
-%p_12_25 = $f166_185
-$f166_187 = CmpLt %fd_9_22 0
-$f166_186 = MaskNot $f166_187
-If $f166_186
-$f166_188 = CmpEq %sch_kind_6_19 2
-$f166_189 = CmpEq %sch_kind_6_19 3
-$f166_190 = MaskOr $f166_188 $f166_189
-If $f166_190
-$f166_191 = Call 34(%p_12_25, M_TP_OK_S5.off, M_TP_OK_S5.len)
-%p_12_25 = $f166_191
+$f166_184 = Call 34(%p_12_24, J_TP_6.off, J_TP_6.len)
+%p_12_24 = $f166_184
+$f166_186 = CmpLt %fd_9_21 0
+$f166_185 = MaskNot $f166_186
+If $f166_185
+$f166_187 = CmpEq %sch_kind_6_18 2
+$f166_188 = CmpEq %sch_kind_6_18 3
+$f166_189 = MaskOr $f166_187 $f166_188
+If $f166_189
+$f166_190 = Call 34(%p_12_24, M_TP_OK_S5.off, M_TP_OK_S5.len)
+%p_12_24 = $f166_190
 Else
-$f166_192 = Call 34(%p_12_25, M_TP_OK_HTTP.off, M_TP_OK_HTTP.len)
-%p_12_25 = $f166_192
+$f166_191 = Call 34(%p_12_24, M_TP_OK_HTTP.off, M_TP_OK_HTTP.len)
+%p_12_24 = $f166_191
 End
-$f166_193 = Call 37(%p_12_25, %lat_11_24)
-%p_12_25 = $f166_193
-$f166_194 = Call 34(%p_12_25, M_TP_OK_END.off, M_TP_OK_END.len)
-%p_12_25 = $f166_194
+$f166_192 = Call 37(%p_12_24, %lat_11_23)
+%p_12_24 = $f166_192
+$f166_193 = Call 34(%p_12_24, M_TP_OK_END.off, M_TP_OK_END.len)
+%p_12_24 = $f166_193
 Else
-$f166_195 = CmpEq %ec_10_23 -1
-If $f166_195
-$f166_196 = Call 34(%p_12_25, M_TP_BAD_URL.off, M_TP_BAD_URL.len)
-%p_12_25 = $f166_196
+$f166_194 = CmpEq %ec_10_22 -1
+If $f166_194
+$f166_195 = Call 34(%p_12_24, M_TP_BAD_URL.off, M_TP_BAD_URL.len)
+%p_12_24 = $f166_195
 Else
-$f166_197 = CmpEq %ec_10_23 -2
-If $f166_197
-$f166_198 = Call 34(%p_12_25, M_TP_SSRF.off, M_TP_SSRF.len)
-%p_12_25 = $f166_198
+$f166_196 = CmpEq %ec_10_22 -2
+If $f166_196
+$f166_197 = Call 34(%p_12_24, M_TP_SSRF.off, M_TP_SSRF.len)
+%p_12_24 = $f166_197
 Else
-$f166_199 = CmpEq %ec_10_23 -3
-If $f166_199
-$f166_200 = Call 34(%p_12_25, M_TP_DNS.off, M_TP_DNS.len)
-%p_12_25 = $f166_200
+$f166_198 = CmpEq %ec_10_22 -3
+If $f166_198
+$f166_199 = Call 34(%p_12_24, M_TP_DNS.off, M_TP_DNS.len)
+%p_12_24 = $f166_199
 Else
-$f166_201 = CmpEq %ec_10_23 -4
-If $f166_201
-$f166_202 = Call 34(%p_12_25, M_TP_CONNECT.off, M_TP_CONNECT.len)
-%p_12_25 = $f166_202
+$f166_200 = CmpEq %ec_10_22 -4
+If $f166_200
+$f166_201 = Call 34(%p_12_24, M_TP_CONNECT.off, M_TP_CONNECT.len)
+%p_12_24 = $f166_201
 Else
-$f166_203 = CmpEq %ec_10_23 -5
-If $f166_203
-$f166_204 = Call 34(%p_12_25, M_TP_AUTH.off, M_TP_AUTH.len)
-%p_12_25 = $f166_204
+$f166_202 = CmpEq %ec_10_22 -5
+If $f166_202
+$f166_203 = Call 34(%p_12_24, M_TP_AUTH.off, M_TP_AUTH.len)
+%p_12_24 = $f166_203
 Else
-$f166_205 = CmpEq %ec_10_23 -7
-If $f166_205
-$f166_206 = Call 34(%p_12_25, M_TP_TIMEOUT.off, M_TP_TIMEOUT.len)
-%p_12_25 = $f166_206
+$f166_204 = CmpEq %ec_10_22 -7
+If $f166_204
+$f166_205 = Call 34(%p_12_24, M_TP_TIMEOUT.off, M_TP_TIMEOUT.len)
+%p_12_24 = $f166_205
 Else
-$f166_207 = Call 34(%p_12_25, M_TP_HANDSHAKE.off, M_TP_HANDSHAKE.len)
-%p_12_25 = $f166_207
+$f166_206 = Call 34(%p_12_24, M_TP_HANDSHAKE.off, M_TP_HANDSHAKE.len)
+%p_12_24 = $f166_206
 End
 End
 End
@@ -17472,10 +17470,10 @@ End
 End
 End
 End
-$f166_208 = Call 34(%p_12_25, J_TP_7.off, J_TP_7.len)
-%p_12_25 = $f166_208
-$f166_209 = Sub %p_12_25 5817600
-_ = RegionStore i64x1 10 700 $f166_209
+$f166_207 = Call 34(%p_12_24, J_TP_7.off, J_TP_7.len)
+%p_12_24 = $f166_207
+$f166_208 = Sub %p_12_24 5817600
+_ = RegionStore i64x1 10 700 $f166_208
 _ = RegionStore i64x1 10 701 0
 _ = RegionStore i64x1 10 702 200
 Return 200

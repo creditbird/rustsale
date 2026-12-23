@@ -424,6 +424,12 @@ func host_dns_ssrf_blocked(hoff, hlen) {
 
 // ---------------- URL Parsing ----------------
 
+func is_bad_host_char(c) {
+  if (c <= 32 || c >= 127) { return 1; }
+  if (c == 47 || c == 63 || c == 35 || c == 64 || c == 92 || c == 91 || c == 93 || c == 37) { return 1; }
+  return 0;
+}
+
 // Parse proxy URL in buf[P_PURL..P_PURL+ulen).
 // Populates ST_SCHEME, P_PHOST/ST_PHOST_LEN, ST_PPORT, P_USER/ST_USER_LEN, P_PASS/ST_PASS_LEN, ST_HAS_CREDS.
 // Returns 0 on success, PXY_ERR_BAD_URL on invalid URL.
@@ -437,11 +443,11 @@ func parse_proxy_url(ulen) {
   if (ulen <= 0) { return 0; }
   if (ulen > 1000) { return PXY_ERR_BAD_URL; }
 
-  // Reject whitespace/control chars
+  // Reject whitespace/control/non-ASCII chars in raw proxy URL
   let i = 0;
   while (i < ulen) {
     let c = buf[P_PURL + i];
-    if (c < 33 || c == 127) { return PXY_ERR_BAD_URL; }
+    if (c <= 32 || c >= 127) { return PXY_ERR_BAD_URL; }
     i += 1;
   }
 
@@ -495,11 +501,29 @@ func parse_proxy_url(ulen) {
       let ul = pct_decode(P_PURL + pfx, col - pfx, P_USER, 500);
       let pl = pct_decode(P_PURL + col + 1, at_pos - (col + 1), P_PASS, 500);
       if (ul < 0 || pl < 0) { return PXY_ERR_BAD_URL; }
+      i = 0;
+      while (i < ul) {
+        let cu = buf[P_USER + i];
+        if (cu <= 32 || cu >= 127) { return PXY_ERR_BAD_URL; }
+        i += 1;
+      }
+      i = 0;
+      while (i < pl) {
+        let cp = buf[P_PASS + i];
+        if (cp <= 32 || cp >= 127) { return PXY_ERR_BAD_URL; }
+        i += 1;
+      }
       st[ST_USER_LEN] = ul;
       st[ST_PASS_LEN] = pl;
     } else {
       let ul = pct_decode(P_PURL + pfx, at_pos - pfx, P_USER, 500);
       if (ul < 0) { return PXY_ERR_BAD_URL; }
+      i = 0;
+      while (i < ul) {
+        let cu = buf[P_USER + i];
+        if (cu <= 32 || cu >= 127) { return PXY_ERR_BAD_URL; }
+        i += 1;
+      }
       st[ST_USER_LEN] = ul;
       st[ST_PASS_LEN] = 0;
     }
@@ -563,8 +587,23 @@ func parse_proxy_url(ulen) {
 
   let hlen = h_end - h_start;
   if (hlen <= 0 || hlen > 512) { return PXY_ERR_BAD_URL; }
+  let ph_has_colon = 0;
+  i = 0;
+  while (i < hlen) {
+    let ch = buf[P_PURL + h_start + i];
+    if (is_bad_host_char(ch) == 1) { return PXY_ERR_BAD_URL; }
+    if (ch == 58) { ph_has_colon = 1; }
+    i += 1;
+  }
   b_cpy(P_PHOST, P_PURL + h_start, hlen);
   buf[P_PHOST + hlen] = 0;
+  if (ph_has_colon == 1) {
+    st[200] = 0; st[201] = 0;
+    if (c_inetpton(AF_INET6, @buf(P_PHOST, hlen + 1), @st(200, 2)) != 1) {
+      b_zero(P_PHOST, hlen + 1);
+      return PXY_ERR_BAD_URL;
+    }
+  }
   st[ST_PHOST_LEN] = hlen;
   st[ST_PPORT] = port;
   let pe = b_put_u64(P_PPORT_S, port);
@@ -1080,8 +1119,33 @@ export func set_target(off, len, port) {
     st[ST_LAST_ERR] = PXY_ERR_BAD_URL;
     return PXY_ERR_BAD_URL;
   }
+  // B1 CRLF/HTTP Request Smuggling guard: reject control/whitespace/non-ASCII/URI-delimiter bytes
+  let has_colon = 0;
+  let i = 0;
+  while (i < n) {
+    let c = buf[s + i];
+    if (is_bad_host_char(c) == 1) {
+      st[ST_THOST_LEN] = 0;
+      st[ST_TPORT] = 0;
+      st[ST_LAST_ERR] = PXY_ERR_BAD_URL;
+      return PXY_ERR_BAD_URL;
+    }
+    if (c == 58) { has_colon = 1; }
+    i += 1;
+  }
   b_cpy(P_THOST, s, n);
   buf[P_THOST + n] = 0;
+  if (has_colon == 1) {
+    // Only valid IPv6 literals may contain ':' (rejects "example.com:443" etc.)
+    st[200] = 0; st[201] = 0;
+    if (c_inetpton(AF_INET6, @buf(P_THOST, n + 1), @st(200, 2)) != 1) {
+      b_zero(P_THOST, n + 1);
+      st[ST_THOST_LEN] = 0;
+      st[ST_TPORT] = 0;
+      st[ST_LAST_ERR] = PXY_ERR_BAD_URL;
+      return PXY_ERR_BAD_URL;
+    }
+  }
   st[ST_THOST_LEN] = n;
   st[ST_TPORT] = port;
   let pe = b_put_u64(P_TPORT_S, port);

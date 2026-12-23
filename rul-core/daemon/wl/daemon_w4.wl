@@ -735,11 +735,17 @@ func op_accounts_test_proxy(args_len) {
       }
       let hn = find_key(0, K_THOST.off, K_THOST.len);
       if (hn < 0) { hn = find_key(0, K_THOST_S.off, K_THOST_S.len); }
-      if (hn >= 0 && json::node_kind(hn) == 5) {
-        let hl = json::unescape_str(hn, 0);
-        if (hl > 0 && hl <= 255) {
-          i = 0; while (i < hl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
-          th_len = hl;
+      if (hn >= 0) {
+        if (json::node_kind(hn) == 5) {
+          let hl = json::unescape_str(hn, 0);
+          if (hl > 0 && hl <= 255) {
+            i = 0; while (i < hl) { pb[M_TMP2 + i] = jout[i]; i += 1; }
+            th_len = hl;
+          } else {
+            th_len = 0;
+          }
+        } else {
+          th_len = 0;
         }
       }
       let ptn = find_key(0, K_TPORT.off, K_TPORT.len);
