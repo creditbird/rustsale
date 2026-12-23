@@ -264,3 +264,29 @@ test("AI Agents tab: a refused token shows why and never a token; a revoked one 
   await eventually(async () => { return (await app.texts()).join("\n").includes("(something nobody translated)"); });
   expect(await app.count("id:agents-token-value")).toBe(0);
 });
+
+test("AI Agents tab: read-only, cannot-create and the 64-token limit are explained", async () => {
+  const limit = "64 active tokens already; revoke one first. Nothing was changed";
+  const d = fakeDaemon({
+    "agent.setup": report(
+      [{ id: "claude-code", path: "/home/u/.claude/skills", action: "refused-cannot-create" }],
+      [{ client: "cursor", config: "/home/u/.cursor/mcp.json", action: "refused-read-only", backup: "" }],
+      false,
+    ),
+    "agent.tokens.create": () => {
+      throw new CoreError("internal", limit);
+    },
+  });
+  const app = await openAgents(d.overrides);
+  await app.waitFor("id:agents-activate");
+  await app.press("id:agents-activate");
+  await app.waitFor("id:agents-setup-result");
+  const texts = (await app.texts()).join("\n");
+  expect(texts).toContain("Cursor: file chỉ đọc nên RSale giữ nguyên, không ghi");
+  expect(texts).toContain("Skill · Claude Code: không tạo được thư mục hoặc file skill ở đó");
+  await app.press("id:agents-token-new");
+  await app.waitFor("id:agents-token-name");
+  await app.type("id:agents-token-name", "n8n");
+  await app.press("id:agents-token-create");
+  await eventually(async () => { return (await app.texts()).join("\n").includes("Đã đủ 64 token còn hiệu lực."); });
+});

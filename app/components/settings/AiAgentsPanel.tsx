@@ -174,7 +174,7 @@ function SetupResult(props: { result: AgentSetupResult & { wantedSkills: boolean
     return good > 0 ? "partial" : "failed";
   });
   const label = (id: string) =>
-    id === "agents" ? t("settings.agents.sharedSkills") : props.clients.find((c) => c.id === id)?.label ?? id;
+    id === "agents" || id === "agents-rsale-cli" ? t("settings.agents.sharedSkills") : props.clients.find((c) => c.id === id)?.label ?? id;
   const tone = (action: string) => (isAgentStepOk(action) ? "text-ink" : "text-danger");
 
   return (

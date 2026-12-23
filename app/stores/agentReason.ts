@@ -16,6 +16,9 @@ const REASON_KEY: Record<string, I18nKey> = {
   "refused-unsupported-toml": "settings.agents.reason.toml",
   "refused-too-large": "settings.agents.reason.tooLarge",
   "refused-unreadable": "settings.agents.reason.unreadable",
+  "refused-read-only": "settings.agents.reason.readOnly",
+  "refused-cannot-create": "settings.agents.reason.cannotCreate",
+  TOKEN_LIMIT: "settings.agents.reason.tokenLimit",
   EXISTS: "settings.agents.nameTaken",
   SYMLINK: "settings.agents.reason.tokenSymlink",
   BAD_REGISTRY: "settings.agents.reason.badRegistry",
@@ -29,6 +32,7 @@ const MESSAGE_CODE: Record<string, string> = {
   "clients file is not a JSON array of objects; nothing was changed": "BAD_REGISTRY",
   "cannot read or write the data dir": "IO_ERROR",
   "HOME is not set": "NO_HOME",
+  "64 active tokens already; revoke one first. Nothing was changed": "TOKEN_LIMIT",
 };
 
 export function agentReason(code: string): string {
