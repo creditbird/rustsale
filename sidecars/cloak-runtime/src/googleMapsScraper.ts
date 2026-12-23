@@ -309,21 +309,34 @@ export async function waitForPageHealth(
   page: Page,
   timings: ScrapeTimings,
   inspectFn: typeof inspectGoogleMapsPage = inspectGoogleMapsPage,
-): Promise<{ state: GoogleMapsPageState; url: string; title: string }> {
+): Promise<{ state: GoogleMapsPageState; url: string; title: string; hasPlaceDetail?: boolean }> {
   const blankLimit = Math.max(1, timings.readyAttempts);
   const placeUnavailableLimit = Math.max(1, timings.placeUnavailableAttempts);
   const totalAttempts = blankLimit + Math.max(0, timings.slowRenderExtraAttempts);
   let placeUnavailableSeen = 0;
+  let emptyOrSingleSeen = 0;
 
   for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
     const health = await inspectFn(page);
-    if (health.state === 'place_unavailable') {
+    if (health.state === 'empty_or_single_result') {
+      // RS #551: the search shell can be visible before the feed mounts, so a
+      // 0-result verdict is only final once the whole render window passed. A
+      // single place card with data rows settles after a few observations.
+      emptyOrSingleSeen += 1;
+      const settleLimit = health.hasPlaceDetail ? placeUnavailableLimit : totalAttempts;
+      if (emptyOrSingleSeen >= settleLimit || attempt + 1 >= totalAttempts) {
+        return health;
+      }
+      placeUnavailableSeen = 0;
+    } else if (health.state === 'place_unavailable') {
+      emptyOrSingleSeen = 0;
       placeUnavailableSeen += 1;
       if (placeUnavailableSeen >= placeUnavailableLimit || attempt + 1 >= totalAttempts) {
         return health;
       }
     } else if (health.state === 'blank_page' || health.state === 'selector_changed') {
       placeUnavailableSeen = 0;
+      emptyOrSingleSeen = 0;
       const limit = health.state === 'blank_page' ? blankLimit : totalAttempts;
       if (attempt + 1 >= limit) {
         if (health.state === 'blank_page') {
@@ -479,7 +492,17 @@ async function collectPlaceUrls(page: Page): Promise<string[]> {
 export async function extractCurrentPlace(page: Page): Promise<ScrapedPlace> {
   const raw = await page.evaluate((): RawPlaceCandidate => {
     const text = (element: Element | null) => element?.textContent?.trim() || '';
-    const canonicalUrl = window.location.href;
+    // RS #551: a single result can render inline on a /maps/search/ URL. Fall
+    // back to the page's own canonical/og:url, then its first place link.
+    const locationUrl = window.location.href;
+    const placeUrlCandidates = [
+      document.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? '',
+      document.querySelector('meta[property="og:url"]')?.getAttribute('content') ?? '',
+      (document.querySelector('a[href*="/maps/place/"]') as HTMLAnchorElement | null)?.href ?? '',
+    ];
+    const canonicalUrl = locationUrl.includes('/maps/place/')
+      ? locationUrl
+      : (placeUrlCandidates.find((candidate) => candidate.includes('/maps/place/')) ?? locationUrl);
     const name = text(document.querySelector('[role="main"] h1') ?? document.querySelector('h1'));
 
     const phoneItem = document.querySelector('[data-item-id^="phone:tel:"]');
@@ -583,6 +606,21 @@ export async function extractCurrentPlace(page: Page): Promise<ScrapedPlace> {
   };
 }
 
+async function extractSinglePlaceOrNull(page: Page): Promise<ScrapedPlace | null> {
+  try {
+    return await extractCurrentPlace(page);
+  } catch (error) {
+    // A page without a usable place name or URL has nothing to extract.
+    if (
+      error instanceof RuntimeFault &&
+      (error.kind === 'place_unavailable' || error.kind === 'invalid_response')
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 export async function scrapeUnitOnPage(
   page: Page,
   payload: ScrapeUnitPayload,
@@ -627,7 +665,12 @@ export async function scrapeUnitOnPage(
         false,
       );
     }
-    if (health.state !== 'ready') {
+    // RS #551 B1: a place unit only accepts the feed-less verdict when a real place
+    // card (hasPlaceDetail) backs it; otherwise it is DOM drift.
+    if (
+      health.state !== 'ready' &&
+      !(health.state === 'empty_or_single_result' && health.hasPlaceDetail)
+    ) {
       throw new RuntimeFault(
         'selector_changed',
         `Google Maps place detail page did not become ready (state=${health.state})`,
@@ -671,6 +714,36 @@ export async function scrapeUnitOnPage(
   }
 
   if (health.state === 'empty_results' || health.state === 'place_unavailable') {
+    return {
+      place_urls: [],
+      reached_end: true,
+      raw_listing_count: 0,
+      subdivide_recommended: false,
+    };
+  }
+
+  if (health.state === 'empty_or_single_result' && !health.url.includes('/maps/place/')) {
+    // RS #551: no feed. Either one place rendered inline, or 0 results in a
+    // locale we have no phrase for. Neither is a DOM change.
+    if (health.hasPlaceDetail) {
+      const place = await extractSinglePlaceOrNull(page);
+      if (place) {
+        if (!isGridUnit) {
+          return {
+            places: [place],
+            reached_end: true,
+            raw_listing_count: 1,
+            subdivide_recommended: false,
+          };
+        }
+        return {
+          place_urls: [place.canonical_url],
+          reached_end: true,
+          raw_listing_count: 1,
+          subdivide_recommended: false,
+        };
+      }
+    }
     return {
       place_urls: [],
       reached_end: true,

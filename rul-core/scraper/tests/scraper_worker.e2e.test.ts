@@ -1493,7 +1493,15 @@ for await (const line of rl) {
     expect(existsSync(realSidecarPath)).toBe(true);
 
     // Local HTTP Google Maps HTML fixture server (no external network needed!)
-    let modeBehavior: "single_redirect" | "feed_two" | "captcha" | "consent" = "single_redirect";
+    let modeBehavior:
+      | "single_redirect"
+      | "feed_two"
+      | "captcha"
+      | "consent"
+      | "zero_en"
+      | "zero_vi"
+      | "zero_unmatched"
+      | "single_nofeed" = "single_redirect";
     const gmapsServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -1516,6 +1524,37 @@ for await (const line of rl) {
               `<!doctype html><html><head><title>Before you continue to Google</title></head><body>
                 <form action="https://consent.google.com/save"><button type="submit">Accept all</button></form>
                 <p>Before you continue to Google</p>
+              </body></html>`,
+              { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+            );
+          }
+          // RS #551: 0-result layouts (known EN/VI copy and an unrecognised locale) and a
+          // single place rendered inline on the search URL, none with div[role="feed"].
+          const zeroCopy: Record<string, string> = {
+            zero_en: "Google Maps can't find van tai",
+            zero_vi: "Google Maps không thể tìm thấy van tai",
+            zero_unmatched: "検索結果はありません",
+          };
+          if (modeBehavior in zeroCopy) {
+            return new Response(
+              `<!doctype html><html><head><title>Google Maps</title></head><body>
+                <input id="searchboxinput" name="q" value="van tai">
+                <div role="main"><p>${zeroCopy[modeBehavior]}</p></div>
+              </body></html>`,
+              { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+            );
+          }
+          if (modeBehavior === "single_nofeed") {
+            return new Response(
+              `<!doctype html><html><head><title>Google Maps</title>
+                <meta property="og:url" content="${origin}/maps/place/Tiem+Don+Le/data=!4m7!3m6!1s0xnofeed_01!8m2!3d10.7712!4d106.6991">
+              </head><body>
+                <input id="searchboxinput" name="q" value="van tai">
+                <div>
+                  <h1>Tiệm Đơn Lẻ</h1>
+                  <button data-item-id="phone:tel:0933333333" aria-label="Phone: 0933 333 333">0933 333 333</button>
+                  <button data-item-id="address" aria-label="Address: 5 Nguyễn Huệ, Q1, TP.HCM">5 Nguyễn Huệ, Q1, TP.HCM</button>
+                </div>
               </body></html>`,
               { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
             );
@@ -1711,6 +1750,60 @@ for await (const line of rl) {
         expect(results[0]).toMatchObject({ place_id: "0xgrid_01", name: "Vận Tải Alpha", phone: "0912345678", website: "https://vantaialpha.vn", import_status: "imported" });
         expect(results[1]).toMatchObject({ place_id: "0xgrid_02", name: "Vận Tải Beta", phone: "0987654321", website: "https://vantaibeta.vn", import_status: "imported" });
         expect(leads).toHaveLength(2);
+        await waitForNoProfileProcs(profileDir);
+      }
+
+      // --- Case 2b (RS #551): 0 results (EN, VI, unrecognised locale) and one place without div[role="feed"]
+      // complete the unit cleanly (no selector_changed, no failed unit, no retry) ---
+      for (const [behavior, expectedResults] of [
+        ["zero_en", 0],
+        ["zero_vi", 0],
+        ["zero_unmatched", 0],
+        ["single_nofeed", 1],
+      ] as const) {
+        modeBehavior = behavior;
+        const dataDir = join(tmpRoot, `real-e2e-551-${behavior}`);
+        mkdirSync(dataDir, { recursive: true });
+        const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+          RUSTSALE_SIDECAR_PATH: realSidecarPath,
+          RUSTSALE_GMAPS_BASE_URL: fixtureMapsBase,
+        });
+
+        const created = await w.call("googleMaps.createJob", {
+          mode: "keyword",
+          keyword: "vận tải",
+          location: "TP.HCM",
+          headless: true,
+        });
+        expect(created.err).toBeUndefined();
+        const jobId = created.ok.id as string;
+        const profileDir = created.ok.profile_dir as string;
+
+        await w.call("googleMaps.resumeJob", { job_id: jobId });
+        await w.waitForEvent(
+          (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+          45_000,
+        );
+        expect(await w.close()).toBe(0);
+
+        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const jobRow = db.query("SELECT status, processed_units, failed_units, businesses_discovered, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+        const unitRow = db.query("SELECT status, last_error_kind FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
+        const results = db.query("SELECT place_id, name, phone FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
+        db.close();
+
+        expect(jobRow.status).toBe("completed");
+        expect(jobRow.processed_units).toBe(1);
+        expect(jobRow.failed_units).toBe(0);
+        expect(jobRow.businesses_discovered).toBe(expectedResults);
+        expect(jobRow.last_error_kind).toBeNull();
+        expect(jobRow.last_error_message).toBeNull();
+        expect(unitRow.status).not.toBe("failed");
+        expect(unitRow.last_error_kind).toBeNull();
+        expect(results).toHaveLength(expectedResults);
+        if (expectedResults === 1) {
+          expect(results[0]).toMatchObject({ place_id: "0xnofeed_01", name: "Tiệm Đơn Lẻ", phone: "0933333333" });
+        }
         await waitForNoProfileProcs(profileDir);
       }
 
