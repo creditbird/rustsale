@@ -50,14 +50,26 @@ export type {
   ZaloGroupHistorySyncResult,
 } from "./engineBridge";
 export type {
+  AccountCircuitBreakerStatus,
+  RotationStrategy,
+  TestProxyArgs,
+  TestProxyResult,
+} from "./accounts";
+export type {
   EmailAccountItem,
   EmailAuthType,
+  EmailCancelOAuthResult,
   EmailDeleteResult,
   EmailMessageMeta,
+  EmailOAuthNotConfiguredInfo,
+  EmailOAuthProvider,
+  EmailOAuthStatusEvent,
   EmailProviderPreset,
   EmailProviderPresetId,
   EmailSaveArgs,
   EmailSecurity,
+  EmailStartOAuthArgs,
+  EmailStartOAuthResult,
   EmailSyncNowResult,
   EmailTestConnectionArgs,
   EmailTestConnectionResult,

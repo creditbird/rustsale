@@ -290,7 +290,7 @@ export const ENGINE_UTIL_KEYS: readonly string[] = [
   "Settings.stageBackupDiscard",
 ];
 
-/** RS #570 (Wave 2): unified multi-account management RPCs on `rsale-daemon` (`daemon_pool.wl`). */
+/** RS #570 (Wave 2) + RS #572 (Wave 4): unified multi-account management & proxy test RPCs on `rsale-daemon`. */
 export const ACCOUNTS_BRIDGE_KEYS: readonly string[] = [
   "Accounts.list",
   "Accounts.updateMeta",
@@ -298,15 +298,18 @@ export const ACCOUNTS_BRIDGE_KEYS: readonly string[] = [
   "Accounts.pause",
   "Accounts.resume",
   "Accounts.health",
+  "Accounts.testProxy",
 ];
 
-/** RS #571 (Wave 3): 2-way multi-account Email RPCs on `rsale-daemon` (`email.*`). */
+/** RS #571 (Wave 3) + RS #572 (Wave 4): 2-way multi-account Email & OAuth2 RPCs on `rsale-daemon`. */
 export const EMAIL_BRIDGE_KEYS: readonly string[] = [
   "Email.list",
   "Email.save",
   "Email.delete",
   "Email.testConnection",
   "Email.syncNow",
+  "Email.startOAuth",
+  "Email.cancelOAuth",
 ];
 
 /** All engine + zalo-worker + telegram-worker + daemon accounts + email bridged `Module.command` keys (#322 + #370 + #499 + #570 + #571). */
@@ -389,19 +392,22 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "Settings.stageBackupChunk": "backup.stageChunk",
   "Settings.stageBackupFinish": "backup.stageFinish",
   "Settings.stageBackupDiscard": "backup.stageDiscard",
-  // RS #570: multi-account management RPCs on rsale-daemon
+  // RS #570 + #572: multi-account management & proxy test RPCs on rsale-daemon
   "Accounts.list": "accounts.list",
   "Accounts.updateMeta": "accounts.updateMeta",
   "Accounts.setDefault": "accounts.setDefault",
   "Accounts.pause": "accounts.pause",
   "Accounts.resume": "accounts.resume",
   "Accounts.health": "accounts.health",
-  // RS #571: 2-way multi-account Email RPCs on rsale-daemon
+  "Accounts.testProxy": "accounts.testProxy",
+  // RS #571 + #572: 2-way multi-account Email & OAuth2 RPCs on rsale-daemon
   "Email.list": "email.list",
   "Email.save": "email.save",
   "Email.delete": "email.delete",
   "Email.testConnection": "email.testConnection",
   "Email.syncNow": "email.syncNow",
+  "Email.startOAuth": "email.startOAuth",
+  "Email.cancelOAuth": "email.cancelOAuth",
 };
 
 /** Exact NDJSON op names handled by `rsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
@@ -988,8 +994,14 @@ export function engineHandlers(
     try {
       return await resolveDaemonEmail()(op, args, opts);
     } catch (e) {
-      if (e instanceof WorkerError && (e.code === "SPAWN_FAILED" || e.code === -105) && isMissingEmailWorkerText(e.message)) {
-        throw new CoreError("unavailable", EMAIL_WORKER_MISSING_VI);
+      if (e instanceof WorkerError) {
+        if (String(e.code).toUpperCase() === "OAUTH_NOT_CONFIGURED" || e.message.toUpperCase().includes("OAUTH_NOT_CONFIGURED")) {
+          const clean = e.message.replace(/^OAUTH_NOT_CONFIGURED\s*:?\s*/iu, "").trim();
+          throw new CoreError("OAUTH_NOT_CONFIGURED", clean || e.message);
+        }
+        if ((e.code === "SPAWN_FAILED" || e.code === -105) && isMissingEmailWorkerText(e.message)) {
+          throw new CoreError("unavailable", EMAIL_WORKER_MISSING_VI);
+        }
       }
       throw mapEngineError(e);
     }
@@ -1072,7 +1084,7 @@ export function engineHandlers(
     "ConversationNetwork.importGroupMembers": ([request]) =>
       invokeMedia("conversationNetwork.importGroupMembers", normalizeImportGroupMembers(request)),
 
-    // ---- Zalo Worker (12 ops, #182 B2 + #370 pure-Rul cutover) ----
+    // ---- Zalo Worker (12 ops, #182 B2 + #370 pure-Rul cutover + #572 multi-account rotation) ----
     "Campaigns.startZaloOutreach": ([
       imeis,
       templateId,
@@ -1081,6 +1093,8 @@ export function engineHandlers(
       burstMaxMessages,
       burstDelaySeconds,
       interMessageDelaySeconds,
+      accountIds,
+      strategy,
     ]) =>
       invokeZalo(
         "campaigns.startZaloOutreach",
@@ -1092,6 +1106,8 @@ export function engineHandlers(
           burstMaxMessages,
           burstDelaySeconds,
           interMessageDelaySeconds,
+          ...(Array.isArray(accountIds) && accountIds.length > 0 ? { accountIds } : {}),
+          ...(typeof strategy === "string" && strategy !== "" ? { strategy } : {}),
         }),
         long,
       ),
@@ -1233,13 +1249,19 @@ export function engineHandlers(
         compact({ query, country_code: countryCode == null ? undefined : countryCode }),
       ),
 
-    // ---- SMTP (2 ops, #182 A -> pure-Rul rsale-util-worker #380 M4) ----
+    // ---- SMTP (2 ops, #182 A -> pure-Rul rsale-util-worker #380 M4 + #572 multi-account rotation) ----
     "Templates.testSmtpConnection": ([host, port]) =>
       invokeUtil("templates.testSmtpConnection", { host, port }),
-    "Campaigns.sendEmailOutreach": ([smtpId, templateId, leadIds]) =>
+    "Campaigns.sendEmailOutreach": ([smtpId, templateId, leadIds, accountIds, strategy]) =>
       invokeUtil(
         "campaigns.sendEmailOutreach",
-        { smtp_id: smtpId, template_id: templateId, lead_ids: leadIds },
+        compact({
+          smtp_id: smtpId,
+          template_id: templateId,
+          lead_ids: leadIds,
+          ...(Array.isArray(accountIds) && accountIds.length > 0 ? { accountIds } : {}),
+          ...(typeof strategy === "string" && strategy !== "" ? { strategy } : {}),
+        }),
         long,
       ),
 
@@ -1292,8 +1314,10 @@ export function engineHandlers(
       const args = typeof opts === "number" ? { id: opts } : compact(asRecord(opts));
       return invokeDaemonAccounts("accounts.health", args);
     },
+    "Accounts.testProxy": ([opts]) =>
+      invokeDaemonAccounts("accounts.testProxy", compact(asRecord(opts)), { timeoutMs: 30_000 }),
 
-    // ---- RS #571: 2-way multi-account Email RPCs on `rsale-daemon` (`email.*`) ----
+    // ---- RS #571 + #572: 2-way multi-account Email & OAuth2 RPCs on `rsale-daemon` (`email.*`) ----
     "Email.list": ([opts]) => invokeDaemonEmail("email.list", compact(asRecord(opts))),
     "Email.save": ([opts]) => invokeDaemonEmail("email.save", compact(asRecord(opts))),
     "Email.delete": ([opts]) => {
@@ -1305,6 +1329,12 @@ export function engineHandlers(
     "Email.syncNow": ([opts]) => {
       const args = typeof opts === "number" ? { channelAccountId: opts } : compact(asRecord(opts));
       return invokeDaemonEmail("email.syncNow", args, { timeoutMs: 60_000 });
+    },
+    "Email.startOAuth": ([opts]) =>
+      invokeDaemonEmail("email.startOAuth", compact(asRecord(opts)), { timeoutMs: 30_000 }),
+    "Email.cancelOAuth": ([opts]) => {
+      const args = typeof opts === "string" ? { attemptId: opts } : compact(asRecord(opts));
+      return invokeDaemonEmail("email.cancelOAuth", args);
     },
   };
 }
@@ -1367,6 +1397,8 @@ export const EngineCampaigns = {
     burstMaxMessages?: number,
     burstDelaySeconds?: number,
     interMessageDelaySeconds?: number,
+    accountIds?: number[],
+    strategy?: string,
   ) =>
     dispatch("Campaigns.startZaloOutreach", [
       imeis,
@@ -1376,10 +1408,17 @@ export const EngineCampaigns = {
       burstMaxMessages,
       burstDelaySeconds,
       interMessageDelaySeconds,
+      accountIds,
+      strategy,
     ]),
   startWhatsappCampaign: (campaignId: number) => dispatch("Campaigns.startWhatsappCampaign", [campaignId]),
-  sendEmailOutreach: (smtpId: number, templateId: number, leadIds: number[]) =>
-    dispatch("Campaigns.sendEmailOutreach", [smtpId, templateId, leadIds]),
+  sendEmailOutreach: (
+    smtpId: number,
+    templateId: number,
+    leadIds: number[],
+    accountIds?: number[],
+    strategy?: string,
+  ) => dispatch("Campaigns.sendEmailOutreach", [smtpId, templateId, leadIds, accountIds, strategy]),
 };
 
 export const EngineZalo = {
@@ -1433,4 +1472,7 @@ export const EngineEmailAccounts = {
   testConnection: (opts: Record<string, unknown>) => dispatch("Email.testConnection", [opts]),
   syncNow: (opts?: number | { channelAccountId?: number }) =>
     dispatch("Email.syncNow", [typeof opts === "number" ? { channelAccountId: opts } : (opts ?? {})]),
+  startOAuth: (opts: Record<string, unknown>) => dispatch("Email.startOAuth", [opts]),
+  cancelOAuth: (opts: string | { attemptId: string }) =>
+    dispatch("Email.cancelOAuth", [typeof opts === "string" ? { attemptId: opts } : opts]),
 };

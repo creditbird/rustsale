@@ -22,6 +22,8 @@ import {
   deriveAccountVisualStatus,
   formatDailyQuota,
   maskProxyUrl,
+  parseAccountHealth,
+  parseRatePolicy,
   type ManagedAccount,
 } from "../../stores/accounts";
 import { safeMediaUrl } from "../../stores/conversationAdv";
@@ -115,13 +117,38 @@ export function AccountCard(props: AccountCardProps) {
     return parts.join(" · ");
   };
   const quotaText = () => formatDailyQuota(acc().todayOutbound, acc().ratePolicyJson);
+  const policy = () => parseRatePolicy(acc().ratePolicyJson);
+  const quotaTone = (): BadgeTone => {
+    const cap = policy().dailyCap;
+    if (cap === null || cap <= 0) return "neutral";
+    if (acc().todayOutbound >= cap) return "danger";
+    if (acc().todayOutbound / cap >= 0.8) return "warning";
+    return "neutral";
+  };
+  const health = () => parseAccountHealth(acc().healthJson, acc());
+  const circuitBadgeLabel = () => {
+    const h = health();
+    if (!h.isCoolingDown) return "";
+    return h.cooldownUntilTimeLabel
+      ? `Tạm nghỉ chống chặn đến ${h.cooldownUntilTimeLabel}`
+      : "Tạm nghỉ chống chặn";
+  };
+  const circuitTooltipText = () => {
+    const h = health();
+    const parts: string[] = [];
+    if (h.reasonVi) parts.push(h.reasonVi);
+    else if (h.reasonCode) parts.push(`Mã chống chặn: ${h.reasonCode}`);
+    else parts.push("Tài khoản đang tạm nghỉ tự động để tránh bị khóa.");
+    if (h.cooldownUntilTimeLabel) parts.push(`Dự kiến mở lại lúc ${h.cooldownUntilTimeLabel}.`);
+    return parts.join(" ");
+  };
   const reloginLabel = () => (acc().channel === "whatsapp" ? "Quét lại mã QR" : acc().channel === "telegram" ? "Đăng nhập lại" : "Kết nối lại");
   const menuPopupClass = () => (reduceMotion() ? `min-w-[230px] ${POPUP}` : `min-w-[230px] ${POPUP} ${POPUP_MOTION}`);
 
   return (
     <View
       testID={props.cardTestID ?? `settings-account-${acc().id}`}
-      class={`gap-2.5 p-3.5 ${CARD} ${visual().needsRelogin ? "border-warning/45" : ""}`}
+      class={`gap-2.5 p-3.5 ${CARD} ${visual().needsRelogin || health().isCoolingDown ? "border-warning/45" : ""}`}
     >
       <View class="flex-row items-start gap-3">
         {/* 36px Avatar + ChannelCorner */}
@@ -178,9 +205,19 @@ export function AccountCard(props: AccountCardProps) {
               />
             </If>
             <If when={canDaemon()}>
-              <Text testID={`account-quota-${acc().id}`} class="text-xs tabular-nums text-ink-secondary">
-                {quotaText()}
-              </Text>
+              <Badge testID={`account-quota-${acc().id}`} label={quotaText()} tone={quotaTone()} />
+            </If>
+            <If when={health().isCoolingDown}>
+              <BaseButton
+                testID={`account-circuit-badge-${acc().id}`}
+                accessibilityLabel={circuitTooltipText()}
+                tooltip={<Tooltip text={circuitTooltipText()} placement="top" delay={200} />}
+                onPress={() => props.onEditSafety?.()}
+                class={`flex-row items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-2 py-0.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out hover:bg-warning/25 ${FOCUS}`}
+              >
+                <Icon name="triangle-alert" size={12} class="shrink-0 tint-warning" />
+                <Text class="truncate text-xs font-medium text-warning">{circuitBadgeLabel()}</Text>
+              </BaseButton>
             </If>
           </View>
         </View>
