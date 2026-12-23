@@ -223,6 +223,45 @@ describe("RS #600 agent.*", () => {
     }
   });
 
+  // Alice QA on PR #612 (M1): revoked entries must neither use up the 64 slots nor ever come back.
+  test("64 token limit: revoked entries free their slot, never revive, and TOKEN_LIMIT is explicit", async () => {
+    const registry = join(dataDir, "local-api-clients.json");
+    const saved = readFileSync(registry, "utf8");
+    const write = (list: unknown[]) => writeFileSync(registry, JSON.stringify(list), { mode: 0o600 });
+    const boss = { name: "boss", sha256: sha(TOK_ADMIN), scopes: ["admin"], disabled: false };
+    const entry = (name: string, disabled = false) => ({ name, sha256: sha(name), scopes: ["read"], disabled });
+    try {
+      // 70 revoked entries (as `rsale-cli token revoke` leaves them) ahead of the new one
+      write([boss, ...Array.from({ length: 70 }, (_, i) => entry(`old-${i}`, true))]);
+      const made = await ok("agent.tokens.create", { name: "late", preset: "readonly" });
+      expect((await rpc(made.token, "agent.status")).status).toBe(403);
+      expect(JSON.parse(readFileSync(registry, "utf8")).map((c: any) => c.name)).toEqual(["boss", "late"]);
+
+      write([boss, ...Array.from({ length: 63 }, (_, i) => entry(`live-${i}`))]);
+      const full = await rpc(TOK_ADMIN, "agent.tokens.create", { name: "one-more", preset: "readonly" });
+      expect(full.json.ok).toBe(false);
+      expect(full.json.error.code).toBe("TOKEN_LIMIT");
+      expect(JSON.parse(readFileSync(registry, "utf8")).length).toBe(64);
+
+      expect(await ok("agent.tokens.revoke", { name: "live-0" })).toEqual({ ok: true });
+      expect(JSON.parse(readFileSync(registry, "utf8")).some((c: any) => c.name === "live-0")).toBe(false);
+      expect((await rpc("live-0", "agent.status")).status).toBe(401);
+      const again = await ok("agent.tokens.create", { name: "live-0", preset: "readonly" });
+      expect((await rpc(again.token, "agent.status")).status).toBe(403);
+      expect((await rpc("live-0", "agent.status")).status).toBe(401);
+
+      // a malformed entry reusing a slot must not inherit the hash that was there before
+      write([boss, entry("ghost")]);
+      expect((await rpc("ghost", "agent.status")).status).toBe(403);
+      write([boss, { name: "broken", sha256: "x", scopes: ["read"], disabled: false }]);
+      expect((await rpc("ghost", "agent.status")).status).toBe(401);
+      write([boss, entry("ghost", true), { name: "broken2", sha256: "x", scopes: ["read"], disabled: false }]);
+      expect((await rpc("ghost", "agent.status")).status).toBe(401);
+    } finally {
+      writeFileSync(registry, saved, { mode: 0o600 });
+    }
+  });
+
   test("setup keeps a .bak, preserves other MCP servers and writes secrets 0600", async () => {
     const original = readFileSync(cursorCfg, "utf8");
     const done = await ok("agent.setup", {

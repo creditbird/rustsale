@@ -57,6 +57,7 @@ ffi 1 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64
 ffi 3 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
+ffi 5 lib="libc.so.6" sym="euidaccess" params=ptr_nul,i64 ret=i64
 
 # proofs
 proof auto rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
@@ -249,7 +250,7 @@ data seg 0 {
   Q_DIR = "select dir from c where rowid=(select v from v where k='i')";
   Q_CFG = "select cfg from c where rowid=(select v from v where k='i')";
   Q_SKF = "select skills||'/rsale/SKILL.md' from c where rowid=(select v from v where k='i')";
-  Q_SKD = "select skills from c where rowid=(select v from v where k='i') and (not exists(select 1 from v where k='skillsel') or id='agents' or instr(','||(select v from v where k='skillsel')||',', ','||id||',')>0)";
+  Q_SKD = "select skills from c where rowid=(select v from v where k='i') and (dirx or cfgx) and (not exists(select 1 from v where k='skillsel') or id='agents' or instr(','||(select v from v where k='skillsel')||',', ','||id||',')>0)";
   Q_MARKDIR = "update c set dirx=1 where rowid=(select v from v where k='i')";
   Q_MARKCFG = "update c set cfgx=1 where rowid=(select v from v where k='i')";
   Q_MARKSKILL = "update c set skillx=1 where rowid=(select v from v where k='i')";
@@ -272,14 +273,14 @@ data seg 0 {
   Q_VALID = "select count(*) from v n, v s where n.k='name' and s.k='scopes' and s.v is not null and length(n.v) between 1 and 64 and n.v not glob '*[^A-Za-z0-9_.@-]*' and not exists(select 1 from v q, json_each('[\"'||replace(q.v,',','\",\"')||'\"]') j where q.k='register' and j.value not in ('auto','claude-desktop','claude-code','cursor','codex','opencode'))";
   Q_REGOK = "select count(*) from v where k='reg' and json_valid(v) and json_type(v)='array' and not exists(select 1 from json_each(v.v) where type<>'object')";
   Q_REGEMPTY = "insert or replace into v select 'reg','[]' where coalesce((select length(trim(v,char(32,9,10,13))) from v where k='reg'),0)=0";
-  Q_KEEP = "select count(*) from v t, json_each(t.v) j where t.k='reg' and json_extract(j.value,'$.name')=(select v from v where k='name') and json_extract(j.value,'$.sha256')=(select v from v where k='th') and json_extract(j.value,'$.scopes')=json((select v from v where k='scopes')) and not coalesce(json_extract(j.value,'$.disabled'),0)";
-  Q_NEWREG = "select json_group_array(json(o))||char(10) from (select j.value o from v t, json_each(t.v) j where t.k='reg' and coalesce(json_extract(j.value,'$.name'),'')<>(select v from v where k='name') union all select json_object('name',(select v from v where k='name'), 'sha256',(select v from v where k='th'), 'scopes',json((select v from v where k='scopes')), 'disabled',json('false')))";
+  Q_KEEP = "select count(*) from v t, json_each(t.v) j where t.k='reg' and json_extract(j.value,'$.name')=(select v from v where k='name') and json_extract(j.value,'$.sha256')=(select v from v where k='th') and json_extract(j.value,'$.scopes')=json((select v from v where k='scopes')) and not coalesce(json_extract(j.value,'$.disabled'),0) and (select count(*) from json_each(t.v) e where e.key<j.key and not coalesce(json_extract(e.value,'$.disabled'),0))<64";
+  Q_NEWREG = "select json_group_array(json(o))||char(10) from (select j.value o from v t, json_each(t.v) j where t.k='reg' and coalesce(json_extract(j.value,'$.name'),'')<>(select v from v where k='name') and not coalesce(json_extract(j.value,'$.disabled'),0) union all select json_object('name',(select v from v where k='name'), 'sha256',(select v from v where k='th'), 'scopes',json((select v from v where k='scopes')), 'disabled',json('false')))";
   Q_TOKLINE = "select v||char(10) from v where k='tok'";
   Q_TOKNEW = "insert or replace into v values('tokact','created')";
   Q_TOKKEPT = "insert or replace into v values('tokact','unchanged')";
   Q_HASSKILLS = "select count(*) from v where k='skills'";
   Q_SKADD = "insert into r(t,id,path,action) select 'skill', (select id from c where rowid=(select v from v where k='i')), (select v from v where k='p'), (select v from v where k='act')";
-  K_ACT = "act"; S_INSTALLED = "installed"; S_UNCHANGED = "unchanged"; S_SYMLINK = "refused-symlink"; S_FAILED = "failed"; S_TOOBIG = "refused-too-large"; S_BADJSON = "refused-invalid-json"; S_UNREADABLE = "refused-unreadable";
+  K_ACT = "act"; S_INSTALLED = "installed"; S_UNCHANGED = "unchanged"; S_SYMLINK = "refused-symlink"; S_FAILED = "failed"; S_TOOBIG = "refused-too-large"; S_BADJSON = "refused-invalid-json"; S_UNREADABLE = "refused-unreadable"; S_READONLY = "refused-read-only"; S_NOCREATE = "refused-cannot-create";
   Q_SAME = "select count(*) from v a, v b where a.k='old' and b.k='new' and a.v=b.v";
   Q_SKILLNEW = "insert or replace into v select 'new', v from v where k='skill'";
   Q_SKILLALT = "insert or replace into v select 'new', replace(v, char(10)||'name: rsale'||char(10), char(10)||'name: rsale-cli'||char(10)) from v where k='skill'";
@@ -323,8 +324,10 @@ data seg 0 {
   Q_UI_LIST = "select json_group_array(json_object('name',json_extract(j.value,'$.name'), 'scopes',json(coalesce(json_extract(j.value,'$.scopes'),'[]')), 'disabled',json(iif(json_extract(j.value,'$.disabled'),'true','false')), 'createdAt',coalesce(json_extract(j.value,'$.createdAt'),''))) from v t, json_each(t.v) j where t.k='reg'";
   Q_UI_NAMED = "select count(*) from v where k='name' and length(v) between 1 and 64 and v not glob '*[^A-Za-z0-9_.@-]*'";
   Q_HASNAME = "select count(*) from v t, json_each(t.v) j where t.k='reg' and json_extract(j.value,'$.name')=(select v from v where k='name')";
-  Q_ADDREG = "select json_group_array(json(o))||char(10) from (select j.value o from v t, json_each(t.v) j where t.k='reg' union all select json_object('name',(select v from v where k='name'), 'sha256',(select v from v where k='th'), 'scopes',json((select v from v where k='scopes')), 'disabled',json('false'), 'createdAt',strftime('%Y-%m-%dT%H:%M:%SZ','now')))";
-  Q_REVREG = "select json_group_array(json(iif(json_extract(j.value,'$.name')=(select v from v where k='name'), json_set(j.value,'$.disabled',json('true')), j.value)))||char(10) from v t, json_each(t.v) j where t.k='reg'";
+  Q_ADDREG = "select json_group_array(json(o))||char(10) from (select j.value o from v t, json_each(t.v) j where t.k='reg' and not coalesce(json_extract(j.value,'$.disabled'),0) union all select json_object('name',(select v from v where k='name'), 'sha256',(select v from v where k='th'), 'scopes',json((select v from v where k='scopes')), 'disabled',json('false'), 'createdAt',strftime('%Y-%m-%dT%H:%M:%SZ','now')))";
+  Q_REVREG = "select json_group_array(json(j.value))||char(10) from v t, json_each(t.v) j where t.k='reg' and coalesce(json_extract(j.value,'$.name'),'')<>(select v from v where k='name') and not coalesce(json_extract(j.value,'$.disabled'),0)";
+  Q_DUP = "select count(*) from v t, json_each(t.v) j where t.k='reg' and json_extract(j.value,'$.name')=(select v from v where k='name') and not coalesce(json_extract(j.value,'$.disabled'),0)";
+  Q_FULL = "select count(*)>=64 from v t, json_each(t.v) j where t.k='reg' and coalesce(json_extract(j.value,'$.name'),'')<>(select v from v where k='name') and not coalesce(json_extract(j.value,'$.disabled'),0)";
   Q_UI_CREATED = "select json_object('name',(select v from v where k='name'), 'scopes',json((select v from v where k='scopes')), 'token',(select v from v where k='tok'))";
   Q_UI_OK = "select '{\"ok\":true}'";
   Q_UI_PCFG = "select json_object('text', replace(v,'127.0.0.1:8787','127.0.0.1:'||(select v from v where k='port'))) from v where k='cfgtxt'";
@@ -332,6 +335,7 @@ data seg 0 {
   E_BADREQ = "invalid request";
   E_UNSUP = "{\"error\":{\"code\":\"UNSUPPORTED_OP\",\"message\":\"unsupported operation\"}}";
   E_NAME = "name must match [A-Za-z0-9_.@-]{1,64} and preset must be readonly|crm|full";
+  E_LIMIT = "{\"error\":{\"code\":\"TOKEN_LIMIT\",\"message\":\"64 active tokens already; revoke one first. Nothing was changed\"}}\n";
   E_EXISTS = "{\"error\":{\"code\":\"EXISTS\",\"message\":\"a client with that name already exists\"}}";
   E_NOTFOUND = "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no client with that name\"}}";
 }
@@ -773,6 +777,25 @@ local %i = 3
 local %fd = 4
 local %w = 5
 %plen = RegionLoad 1 0
+$an = Add %plen 1
+RegionLease u8x1 0
+$ap = FfiBuf 0 ptr_nul 0 $an
+$have = FfiCall 5 $ap 0
+$aq = FfiBuf 0 ptr_nul 0 $an
+$may = FfiCall 5 $aq 2
+RegionEndLease u8x1 0
+$there = CmpEq $have 0
+$wok = CmpEq $may 0
+$locked = MaskNot $wok
+$ro = MaskAnd $there $locked
+If $ro
+$m4 = Sub 0 2
+Return $m4
+End
+$probe = CmpLt %len 0
+If $probe
+Return 0
+End
 %i = 0
 Block
 Loop
@@ -819,7 +842,7 @@ CallArg a=$ca3a b=$ca3b c=$ca3c d=$ca3d
 %fd = SysOpenAt $dirfd 0
 $neg = CmpLt %fd 0
 If $neg
-$m1 = Sub 0 1
+$m1 = Sub 0 3
 Return $m1
 End
 %w = 0
@@ -1291,9 +1314,19 @@ $w = Call 38(%n)
 $ok = CmpEq $w 0
 If $ok
 $c = Call 52(S_INSTALLED.off, S_INSTALLED.len)
-Else
-$d = Call 52(S_FAILED.off, S_FAILED.len)
+Return 0
 End
+$isro = CmpEq $w -2
+If $isro
+$r2 = Call 52(S_READONLY.off, S_READONLY.len)
+Return 0
+End
+$nodir = CmpEq $w -3
+If $nodir
+$r3 = Call 52(S_NOCREATE.off, S_NOCREATE.len)
+Return 0
+End
+$d = Call 52(S_FAILED.off, S_FAILED.len)
 Return 0
 End 0
 
@@ -1310,8 +1343,7 @@ $done = MaskNot $lt
 BrIf $done 1
 $si = Call 43(%i)
 $p = Call 40(Q_SKD.off, Q_SKD.len)
-$e = Call 35()
-$c = CmpEq $e 1
+$c = CmpGt $p 0
 If $c
 $p2 = Call 40(Q_SKF.off, Q_SKF.len)
 $tn = Call 24(Q_SKF.off, Q_SKF.len)
@@ -1376,6 +1408,13 @@ Return 0
 End
 $nc = Call 22(Q_NEWCFG.off, Q_NEWCFG.len)
 $pr = Call 22(Q_PRETTY.off, Q_PRETTY.len)
+$chk = ConstI64 -1
+$may = Call 38($chk)
+$isro = CmpEq $may -2
+If $isro
+$a5 = Call 52(S_READONLY.off, S_READONLY.len)
+Return 0
+End
 $h = CmpEq %had 1
 If $h
 $bn = Call 24(Q_BAK.off, Q_BAK.len)
@@ -1484,6 +1523,20 @@ End
 %keep = Call 23(Q_KEEP.off, Q_KEEP.len)
 $fresh = CmpEq %keep 0
 If $fresh
+$full = Call 23(Q_FULL.off, Q_FULL.len)
+$isf = CmpEq $full 1
+If $isf
+$ef = Call 33(E_LIMIT.off, E_LIMIT.len, 1, 1)
+Return $ef
+End
+$ptl = Call 41(K_TOKPATH.off, K_TOKPATH.len)
+$chk = ConstI64 -1
+$tro = Call 38($chk)
+$locked = CmpEq $tro -2
+If $locked
+$el2 = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $el2
+End
 $nt = Call 48()
 $nb = CmpLt $nt 0
 If $nb
@@ -1862,11 +1915,17 @@ $f4 = CmpEq $l4 1
 If $f4
 Return 1
 End
-$dup = Call 23(Q_HASNAME.off, Q_HASNAME.len)
+$dup = Call 23(Q_DUP.off, Q_DUP.len)
 $isd = CmpGt $dup 0
 If $isd
 $e5 = Call 33(E_EXISTS.off, E_EXISTS.len, 1, 1)
 Return $e5
+End
+$full = Call 23(Q_FULL.off, Q_FULL.len)
+$isf = CmpEq $full 1
+If $isf
+$ef = Call 33(E_LIMIT.off, E_LIMIT.len, 1, 1)
+Return $ef
 End
 $nt = Call 48()
 $nb = CmpLt $nt 0
