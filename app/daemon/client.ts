@@ -25,14 +25,15 @@ import { DaemonError, daemonSpawnMessage, resolveDaemonCommand } from "./locate"
 
 export { type Timers, realTimers };
 
-export type DaemonTarget = "wa" | "zalo" | "tg" | "daemon";
-export type DaemonChannelName = "wa" | "zalo" | "tg";
+export type DaemonTarget = "wa" | "zalo" | "tg" | "email" | "daemon";
+export type DaemonChannelName = "wa" | "zalo" | "tg" | "email";
 export type DaemonChannelStatus = "running" | "stopped" | "dead";
 
 export interface DaemonChannelStatePayload {
   wa?: DaemonChannelStatus;
   zalo?: DaemonChannelStatus;
   tg?: DaemonChannelStatus;
+  email?: DaemonChannelStatus;
   httpPort?: number;
   httpListening?: boolean;
 }
@@ -57,6 +58,7 @@ export interface DaemonInfoResult {
     wa?: DaemonChannelStatus;
     zalo?: DaemonChannelStatus;
     tg?: DaemonChannelStatus;
+    email?: DaemonChannelStatus;
   };
 }
 
@@ -145,9 +147,11 @@ function parseChannelStatePayload(raw: unknown): DaemonChannelStatePayload | nul
   const wa = parseChannelStatus(r.wa);
   const zalo = parseChannelStatus(r.zalo);
   const tg = parseChannelStatus(r.tg);
+  const email = parseChannelStatus(r.email);
   if (wa !== undefined) out.wa = wa;
   if (zalo !== undefined) out.zalo = zalo;
   if (tg !== undefined) out.tg = tg;
+  if (email !== undefined) out.email = email;
   if (typeof r.httpPort === "number" && Number.isFinite(r.httpPort)) out.httpPort = r.httpPort;
   if (typeof r.httpListening === "boolean") out.httpListening = r.httpListening;
   return out;

@@ -105,6 +105,7 @@ interface MessageRow {
   direction: string;
   contentType: string;
   textContent: string | null;
+  content?: Record<string, unknown> | null;
   mediaUrl: string | null;
   occurredAt: string;
   status: string;
@@ -122,7 +123,7 @@ interface ConversationRecord {
   accountKey: string;
   externalThreadId: string;
   title: string;
-  kind: "direct" | "group";
+  kind: "direct" | "group" | "email_thread";
   status: string;
   lastMessageAt: string;
   unreadCount: number;
@@ -186,6 +187,37 @@ interface SmtpServerRow {
   from_name: string | null;
   security: string;
   created_at: string;
+}
+
+interface EmailAccountRow {
+  id: number;
+  channelAccountId: number;
+  legacySmtpServerId: number | null;
+  name: string;
+  label: string | null;
+  colorTag: string;
+  isDefault: boolean;
+  enabled: boolean;
+  pausedAt: string | null;
+  authType: string;
+  fromEmail: string;
+  fromName: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecurity: string;
+  smtpUsername: string;
+  imapEnabled: boolean;
+  imapHost: string;
+  imapPort: number;
+  imapSecurity: string;
+  imapUsername: string;
+  syncFolders: string[];
+  signatureText: string;
+  hasPassword: boolean;
+  connectionStatus: string;
+  lastError: string | null;
+  lastUidValidity: number | null;
+  lastUid: number;
 }
 
 interface OutreachTemplateRow {
@@ -340,6 +372,8 @@ class TestCoreState {
   templates: TemplateRow[] = [];
   emailTemplates: EmailTemplateRow[] = [];
   smtpServers: SmtpServerRow[] = [];
+  emailAccounts: EmailAccountRow[] = [];
+  private nextEmailAccountId = 500;
 
   outreachTemplates: OutreachTemplateRow[] = [];
   waCampaigns: WaCampaignRow[] = [];
@@ -1062,14 +1096,18 @@ class TestCoreState {
         const c = this.conversations.find((x) => x.id === convId);
         const id = this.nextMsgId++;
         const now = nowIso();
+        const emailContent: Record<string, unknown> = {};
+        if (typeof req.subject === "string" && req.subject.trim() !== "") emailContent.subject = req.subject.trim();
+        if (typeof req.cc === "string" && req.cc.trim() !== "") emailContent.cc = req.cc.trim();
         const msg: MessageRow = {
           id,
           conversationId: convId,
           providerMessageId: `out-${id}`,
-          channel: c?.channel ?? "zalo",
+          channel: typeof req.channel === "string" && req.channel !== "" ? req.channel : (c?.channel ?? "zalo"),
           direction: "outbound",
           contentType: typeof req.contentType === "string" ? req.contentType : "text",
           textContent: typeof req.text === "string" ? req.text : typeof req.textContent === "string" ? req.textContent : null,
+          ...(Object.keys(emailContent).length > 0 ? { content: emailContent } : {}),
           mediaUrl: null,
           occurredAt: now,
           status: "sent",
@@ -1087,7 +1125,7 @@ class TestCoreState {
       }
       case "ConversationActions.sendBatch": {
         const req = asObj(args[0]);
-        const items = Array.isArray(req.items) ? req.items : [];
+        const items = Array.isArray(req.items) ? req.items : (Array.isArray(req.parts) ? req.parts : []);
         return items.map((item) => this.dispatch("ConversationActions.sendMessage", [{ ...req, ...asObj(item) }]));
       }
       case "ConversationActions.linkIdentity": {
@@ -1229,15 +1267,22 @@ class TestCoreState {
         const id = this.nextConvId++;
         const now = nowIso();
         const initialText = normStr(req.initialMessage ?? req.text);
+        const ch = normStr(req.channel) || (this.emailAccounts.some((e) => e.channelAccountId === Number(req.channelAccountId ?? 0)) ? "email" : "zalo");
+        const targetAddr = normStr(req.target ?? req.phoneOrExternalId ?? req.phone ?? `direct-${id}`);
+        const emailContent: Record<string, unknown> = {};
+        if (typeof req.subject === "string" && req.subject.trim() !== "") emailContent.subject = req.subject.trim();
+        if (typeof req.cc === "string" && req.cc.trim() !== "") emailContent.cc = req.cc.trim();
+        if (ch === "email") emailContent.to = targetAddr;
         const msgId = this.nextMsgId++;
         const firstMsg: MessageRow = {
           id: msgId,
           conversationId: id,
           providerMessageId: `direct-${msgId}`,
-          channel: normStr(req.channel) || "zalo",
+          channel: ch,
           direction: "outbound",
           contentType: "text",
           textContent: initialText || null,
+          ...(Object.keys(emailContent).length > 0 ? { content: emailContent } : {}),
           mediaUrl: null,
           occurredAt: now,
           status: "queued",
@@ -1249,12 +1294,12 @@ class TestCoreState {
         };
         const conv: ConversationRecord = {
           id,
-          channel: normStr(req.channel) || "zalo",
+          channel: ch,
           channelAccountId: Number(req.channelAccountId ?? 1),
-          accountKey: DEMO_ACCOUNT.key,
-          externalThreadId: normStr(req.phoneOrExternalId ?? req.phone ?? req.target ?? `direct-${id}`),
-          title: normStr(req.displayName ?? req.phoneOrExternalId ?? req.phone ?? `Chat #${id}`),
-          kind: "direct",
+          accountKey: ch === "email" ? `email:${targetAddr.toLowerCase()}` : DEMO_ACCOUNT.key,
+          externalThreadId: targetAddr,
+          title: normStr(req.displayName ?? req.target ?? req.phoneOrExternalId ?? req.phone ?? `Chat #${id}`),
+          kind: ch === "email" ? "email_thread" : "direct",
           status: "active",
           lastMessageAt: now,
           unreadCount: 0,
@@ -1938,6 +1983,154 @@ class TestCoreState {
         this.accountMeta.set(id, cur);
         const list = this.dispatch("Accounts.list", [{ id }]) as Array<Record<string, unknown>>;
         return list[0] ?? null;
+      }
+
+      // ---- Email (RS #571 Wave 3) ----
+      case "Email.list": {
+        const opts = asObj(args[0]);
+        const includeDisabled = opts.includeDisabled === true;
+        return this.emailAccounts
+          .filter((a) => includeDisabled || a.enabled)
+          .map((a) => {
+            const meta = this.accountMeta.get(a.channelAccountId);
+            return {
+              ...a,
+              label: meta?.label !== undefined ? meta.label : a.label,
+              colorTag: meta?.colorTag ?? a.colorTag,
+              isDefault: meta?.isDefault ?? a.isDefault,
+              pausedAt: meta?.pausedAt !== undefined ? meta.pausedAt : a.pausedAt,
+            };
+          });
+      }
+      case "Email.save": {
+        const req = asObj(args[0]);
+        const reqId = typeof req.id === "number" && req.id > 0 ? req.id : null;
+        const existing = reqId !== null ? this.emailAccounts.find((e) => e.id === reqId || e.channelAccountId === reqId) : undefined;
+        const id = existing ? existing.id : this.nextEmailAccountId++;
+        const legacyId = existing?.legacySmtpServerId ?? this.nextSmtpId++;
+        const fromEmail = normStr(req.fromEmail ?? req.from_email);
+        if (fromEmail === "") throw new CoreError("invalid_request", "Thiếu email người gửi");
+        const smtpHost = normStr(req.smtpHost ?? req.smtp_host);
+        if (smtpHost === "") throw new CoreError("invalid_request", "Thiếu SMTP host");
+        const name = normStr(req.name) || existing?.name || fromEmail;
+        const smtpPort = typeof req.smtpPort === "number" && req.smtpPort > 0 ? req.smtpPort : (existing?.smtpPort ?? 587);
+        const smtpSecurity = normStr(req.smtpSecurity) || existing?.smtpSecurity || "STARTTLS";
+        const smtpUsername = typeof req.smtpUsername === "string" ? req.smtpUsername.trim() : (existing?.smtpUsername ?? fromEmail);
+        const imapEnabled = typeof req.imapEnabled === "boolean" ? req.imapEnabled : (existing?.imapEnabled ?? false);
+        const imapHost = typeof req.imapHost === "string" ? req.imapHost.trim() : (existing?.imapHost ?? "");
+        const imapPort = typeof req.imapPort === "number" && req.imapPort > 0 ? req.imapPort : (existing?.imapPort ?? 993);
+        const imapSecurity = normStr(req.imapSecurity) || existing?.imapSecurity || "TLS";
+        const imapUsername = typeof req.imapUsername === "string" ? req.imapUsername.trim() : (existing?.imapUsername ?? (smtpUsername || fromEmail));
+        const syncFolders = Array.isArray(req.syncFolders)
+          ? (req.syncFolders as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "")
+          : (existing?.syncFolders ?? ["INBOX"]);
+        const row: EmailAccountRow = {
+          id,
+          channelAccountId: id,
+          legacySmtpServerId: legacyId,
+          name,
+          label: typeof req.label === "string" && req.label.trim() !== "" ? req.label.trim() : (existing?.label ?? null),
+          colorTag: typeof req.colorTag === "string" && req.colorTag.trim() !== "" ? req.colorTag.trim() : (existing?.colorTag ?? "slate"),
+          isDefault: existing?.isDefault ?? this.emailAccounts.length === 0,
+          enabled: true,
+          pausedAt: existing?.pausedAt ?? null,
+          authType: normStr(req.authType) || existing?.authType || "app_password",
+          fromEmail,
+          fromName: typeof req.fromName === "string" ? req.fromName.trim() : (existing?.fromName ?? ""),
+          smtpHost,
+          smtpPort,
+          smtpSecurity,
+          smtpUsername,
+          imapEnabled,
+          imapHost,
+          imapPort,
+          imapSecurity,
+          imapUsername,
+          syncFolders: syncFolders.length > 0 ? syncFolders : ["INBOX"],
+          signatureText: typeof req.signatureText === "string" ? req.signatureText : (existing?.signatureText ?? ""),
+          hasPassword: existing?.hasPassword === true || (typeof req.password === "string" && req.password !== ""),
+          connectionStatus: "connected",
+          lastError: null,
+          lastUidValidity: existing?.lastUidValidity ?? null,
+          lastUid: existing?.lastUid ?? 0,
+        };
+        const idx = this.emailAccounts.findIndex((e) => e.id === id);
+        if (idx >= 0) this.emailAccounts[idx] = row;
+        else this.emailAccounts.push(row);
+        // Keep legacy `smtpServers` in sync so EmailOutreachScreen and legacy tests stay 100% compatible.
+        const smtpRow: SmtpServerRow = {
+          id: legacyId,
+          name: row.name,
+          host: row.smtpHost,
+          port: row.smtpPort,
+          username: row.smtpUsername,
+          from_email: row.fromEmail,
+          from_name: row.fromName || null,
+          security: row.smtpSecurity,
+          created_at: nowIso(),
+        };
+        const sIdx = this.smtpServers.findIndex((s) => s.id === legacyId);
+        if (sIdx >= 0) this.smtpServers[sIdx] = smtpRow;
+        else this.smtpServers.push(smtpRow);
+        // Also mirror in `directAccounts` so `Accounts.*` and `NewChatDialog` see it seamlessly.
+        const dIdx = this.directAccounts.findIndex((a) => Number(a.id) === id);
+        const directRow = {
+          id,
+          channel: "email",
+          providerAccountKey: `email:${row.fromEmail.toLowerCase()}`,
+          displayName: row.name,
+          label: row.label,
+          colorTag: row.colorTag,
+          isDefault: row.isDefault,
+          connectionStatus: "connected",
+        };
+        if (dIdx >= 0) this.directAccounts[dIdx] = directRow;
+        else this.directAccounts.push(directRow);
+        return row;
+      }
+      case "Email.delete": {
+        const req = asObj(args[0]);
+        const id = Number(req.id ?? args[0] ?? 0);
+        const found = this.emailAccounts.find((e) => e.id === id || e.channelAccountId === id || e.legacySmtpServerId === id);
+        if (found) {
+          this.emailAccounts = this.emailAccounts.filter((e) => e.id !== found.id);
+          if (found.legacySmtpServerId !== null) {
+            this.smtpServers = this.smtpServers.filter((s) => s.id !== found.legacySmtpServerId);
+          }
+          this.directAccounts = this.directAccounts.filter((a) => Number(a.id) !== found.channelAccountId);
+        } else {
+          this.smtpServers = this.smtpServers.filter((s) => s.id !== id);
+        }
+        return { ok: true, id, historyPreserved: true };
+      }
+      case "Email.testConnection": {
+        const req = asObj(args[0]);
+        const smtpHost = normStr(req.smtpHost);
+        const imapEnabled = req.imapEnabled === true;
+        const imapHost = normStr(req.imapHost);
+        const smtpOk = smtpHost !== "" && !smtpHost.includes("fail");
+        const imapOk = !imapEnabled || (imapHost !== "" && !imapHost.includes("fail"));
+        return {
+          ok: smtpOk && imapOk,
+          smtp: {
+            ok: smtpOk,
+            replyCode: smtpOk ? 250 : 535,
+            message: smtpOk ? `SMTP OK (${smtpHost}:${Number(req.smtpPort ?? 587)})` : "SMTP xác thực thất bại",
+          },
+          imap: imapEnabled
+            ? {
+                ok: imapOk,
+                skipped: false,
+                mailboxCount: imapOk ? 42 : 0,
+                message: imapOk ? `IMAP OK (${imapHost}:${Number(req.imapPort ?? 993)}, 42 thư)` : "IMAP kết nối thất bại",
+              }
+            : { ok: true, skipped: true, message: "Chưa bật IMAP" },
+          message: smtpOk && imapOk ? "Kết nối SMTP & IMAP thành công." : "Kiểm tra kết nối thất bại.",
+        };
+      }
+      case "Email.syncNow": {
+        const active = this.emailAccounts.filter((e) => e.enabled && e.imapEnabled && !e.pausedAt);
+        return { ok: true, syncedAccounts: active.length, fetchedMessages: 0 };
       }
 
       // ---- Zalo ----
