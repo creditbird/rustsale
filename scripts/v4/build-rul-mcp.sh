@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RS-V4 #346: builds `rsale-mcp` (compat symlink `rustsale-mcp`), the standalone pure-Rul 10-tool MCP server
+# RS-V4 #346: builds `rsale-mcp` (compat symlink `rustsale-mcp`), the standalone pure-Rul 16-tool MCP server
 # supporting both stdio JSON-RPC 2.0 and Streamable HTTP POST /mcp (protocol 2025-06-18).
 # Needs only the `rul` CLI and Rul stdlib (zero Rust, zero Cargo). Output stays outside the repo.
 #

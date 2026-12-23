@@ -32,7 +32,7 @@ ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64
 ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64
 # RS #457: banner "rsale-mcp listening on http://" is 30 B + 3 NUL pad so later seg-0 offsets stay stable.
-data seg 0 "RUSTSALE_API_URL\0RUSTSALE_TOKEN_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_MCP_PORT\0--stdio--http--api-url--token-file--listen--port--help-h--version-Vrustsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 10 tools)\nUsage:\n  rustsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rustsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RUSTSALE_API_URL, RUSTSALE_TOKEN_FILE, RUSTSALE_LOCAL_API_TOKEN, RUSTSALE_MCP_PORT\nrustsale-mcp 0.1.0\nrustsale-mcp: invalid argument\nrustsale-mcp: failed to read token file\nrustsale-mcp: invalid --api-url\nrustsale-mcp: failed to bind listen socket\nrsale-mcp listening on http://\0\0\0/mcp\nlocalhosthttp://POSTGET/mcp/healthzcontent-length:origin:authorization:transfer-encoding:bearer chunkedHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 66\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"mode\":\"mcp-http\",\"version\":\"0.1.0\"}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nRSALE_URL\0RSALE_TOKEN\0RSALE_TOKEN_FILE\0RSALE_MCP_PORT\0rsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 10 tools)\nUsage:\n  rsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RSALE_URL, RSALE_TOKEN, RSALE_TOKEN_FILE, RSALE_MCP_PORT (legacy RUSTSALE_* still read)\nrsale-mcp 0.1.0\nrsale-mcp: invalid argument\nrsale-mcp: failed to read token file\nrsale-mcp: invalid --api-url\nrsale-mcp: failed to bind listen socket\n"
+data seg 0 "RUSTSALE_API_URL\0RUSTSALE_TOKEN_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_MCP_PORT\0--stdio--http--api-url--token-file--listen--port--help-h--version-Vrustsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 16 tools)\nUsage:\n  rustsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rustsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RUSTSALE_API_URL, RUSTSALE_TOKEN_FILE, RUSTSALE_LOCAL_API_TOKEN, RUSTSALE_MCP_PORT\nrustsale-mcp 0.1.0\nrustsale-mcp: invalid argument\nrustsale-mcp: failed to read token file\nrustsale-mcp: invalid --api-url\nrustsale-mcp: failed to bind listen socket\nrsale-mcp listening on http://\0\0\0/mcp\nlocalhosthttp://POSTGET/mcp/healthzcontent-length:origin:authorization:transfer-encoding:bearer chunkedHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 66\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"mode\":\"mcp-http\",\"version\":\"0.1.0\"}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nRSALE_URL\0RSALE_TOKEN\0RSALE_TOKEN_FILE\0RSALE_MCP_PORT\0rsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 16 tools)\nUsage:\n  rsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RSALE_URL, RSALE_TOKEN, RSALE_TOKEN_FILE, RSALE_MCP_PORT (legacy RUSTSALE_* still read)\nrsale-mcp 0.1.0\nrsale-mcp: invalid argument\nrsale-mcp: failed to read token file\nrsale-mcp: invalid --api-url\nrsale-mcp: failed to bind listen socket\nRSALE_DATA_DIR\0RUSTSALE_DATA_DIR\0XDG_DATA_HOME\0HOME\0/cli.token\0/rsale/cli.token\0/.local/share/rsale/cli.token\0/rustsale-v4/cli.token\0/.local/share/rustsale-v4/cli.token\0rsale-mcp: refusing cli.token (must be a regular file, not a symlink, mode 0600)\n"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=8192 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=64 witness=i64:plain
@@ -78,6 +78,10 @@ proof 43 rule=func_sig target=20 lo=1 hi=i64 witness=i64
 proof 44 rule=func_sig target=21 lo=0 hi=0 witness=i64
 proof 45 rule=func_sig target=22 lo=0 hi=0 witness=i64
 proof 46 rule=func_sig target=23 lo=2 hi=i64,i64 witness=i64
+proof 47 rule=region_decl target=21 lo=0 hi=16 witness=i64:plain
+proof 48 rule=func_sig target=24 lo=1 hi=i64 witness=i64
+proof 49 rule=func_sig target=25 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 50 rule=func_sig target=26 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=1,2,6..=13 pre=owned post=owned
@@ -100,8 +104,11 @@ func_region_effect func=18 slot=19 pre=owned post=owned
 func_region_effect func=19 slots=0,4 pre=owned post=owned
 func_region_effect func=20 slots=0..=9,11..=17,19 pre=owned post=owned
 func_region_effect func=21 slots=0..=9,11..=17,19 pre=owned post=owned
-func_region_effect func=22 slots=0..=20 pre=owned post=owned
+func_region_effect func=22 slots=0..=21 pre=owned post=owned
 func_region_effect func=23 slot=20 pre=owned post=owned
+func_region_effect func=24 slots=1,2,20,21 pre=owned post=owned
+func_region_effect func=25 slots=1,2,20,21 pre=owned post=owned
+func_region_effect func=26 slots=1,2,20,21 pre=owned post=owned
 # func 6: write_seg_fd(i64, i64, i64) -> i64
 Func 6
 %3 = 0
@@ -1793,6 +1800,22 @@ Call 6(2, 2656, 37)
 SysExit 2
 End
 End
+$t0 = CmpEq %0 0
+$t1 = RegionLoad 2 3
+$t2 = CmpEq $t1 0
+$t3 = RegionLoad 2 11
+$t4 = CmpEq $t3 0
+$t5 = MaskAnd $t0 $t2
+$t6 = MaskAnd $t5 $t4
+If $t6
+RegionNew i64x1 21 16
+$t7 = Call 26()
+$t8 = CmpLt $t7 0
+If $t8
+Call 6(2, 2931, 81)
+SysExit 2
+End
+End
 $88 = RegionLoad 2 11
 $89 = CmpEq $88 1
 If $89
@@ -1845,4 +1868,192 @@ Return %6
 End
 $w6 = Call 8(%4, %5, 0, %1)
 End $w6
+# func 24: try_token_file(i64 path_len) -> i64 : 1 loaded, 0 missing, -1 refused. Path at region 20 offset 1024.
+# SysOpenAt has no O_NOFOLLOW, so: lstat, open, fstat, and require the same inode (RS #599).
+Func 24
+$0 = LocalGet 0
+$k0 = ConstI64 1024
+$k1 = ConstI64 256
+$k2 = ConstI64 0
+$k3 = ConstI64 -100
+CallArg a=$k0 b=$0 c=$k1
+$1 = SysStat $k3 20 21 $k2
+$2 = CmpEq $1 -2
+If $2
+Return 0
+End
+$3 = CmpEq $1 -20
+If $3
+Return 0
+End
+$4 = CmpLt $1 0
+If $4
+Return -1
+End
+$5 = RegionLoad 21 1
+$7 = BitAnd $5 61440
+$8 = CmpEq $7 32768
+$9 = BitAnd $5 63
+$10 = CmpEq $9 0
+$11 = MaskAnd $8 $10
+$12 = MaskNot $11
+If $12
+Return -1
+End
+CallArg a=$k0 b=$0 c=$k2 d=$k2
+$13 = SysOpenAt $k3 20
+$14 = CmpLt $13 0
+If $14
+Return -1
+End
+$k4 = ConstI64 8
+$15 = SysStat $13 none 21 $k4
+$16 = CmpEq $15 0
+$17 = RegionLoad 21 4
+$18 = RegionLoad 21 12
+$19 = CmpEq $17 $18
+$20 = RegionLoad 21 9
+$21 = BitAnd $20 63
+$22 = CmpEq $21 0
+$23 = MaskAnd $16 $19
+$24 = MaskAnd $23 $22
+$25 = MaskNot $24
+If $25
+SysClose $13
+Return -1
+End
+%1 = 0
+Block
+Loop
+$26 = LocalGet 1
+$27 = CmpLt $26 1024
+$28 = MaskNot $27
+BrIf $28 1
+$29 = Add 256 $26
+$30 = Sub 1024 $26
+$31 = SysRead $13 1 $29 $30
+$32 = CmpGt $31 0
+$33 = MaskNot $32
+BrIf $33 1
+%1 = Add $26 $31
+Br 0
+End
+End
+SysClose $13
+Block
+Loop
+$34 = LocalGet 1
+$35 = CmpGt $34 0
+$36 = MaskNot $35
+BrIf $36 1
+$37 = Sub $34 1
+$38 = Add 256 $37
+$39 = RegionLoad u8x1 1 $38
+$40 = Cast $39
+$41 = CmpGt $40 32
+BrIf $41 1
+%1 = Sub $34 1
+Br 0
+End
+End
+$42 = LocalGet 1
+RegionStore 2 3 $42
+End 1
+# func 25: token_candidate(i64 envOff, i64 envLen, i64 sufOff, i64 sufLen) -> i64 : -2 env unset, else try_token_file
+Func 25
+$0 = Call 8(%0, %1, 1024, 2048)
+$1 = CmpGt $0 0
+$2 = CmpLt $0 2048
+$3 = MaskAnd $1 $2
+$4 = MaskNot $3
+If $4
+Return -2
+End
+$5 = Add 1024 $0
+%4 = 0
+Block
+Loop
+$6 = LocalGet 4
+$7 = CmpLt $6 %3
+$8 = MaskNot $7
+BrIf $8 1
+$9 = Add %2 $6
+$10 = ConstDataLoad u8x1 0 $9
+$11 = Cast $10
+$12 = Cast u8x1 $11
+$13 = Add $5 $6
+RegionStore u8x1 20 $13 $12
+%4 = Add $6 1
+Br 0
+End
+End
+$14 = Add $0 %3
+$15 = Sub $14 1
+$16 = Call 24($15)
+End $16
+# func 26: auto_token() -> i64 : <data-dir>/cli.token; -1 only when a file is found and refused
+Func 26
+$a1 = Call 25(2762, 15, 2814, 11)
+$a2 = CmpEq $a1 1
+If $a2
+Return 0
+End
+$a3 = CmpEq $a1 -1
+If $a3
+Return -1
+End
+$a4 = CmpEq $a1 0
+If $a4
+Return 0
+End
+$a5 = Call 25(2777, 18, 2814, 11)
+$a6 = CmpEq $a5 1
+If $a6
+Return 0
+End
+$a7 = CmpEq $a5 -1
+If $a7
+Return -1
+End
+$a8 = CmpEq $a5 0
+If $a8
+Return 0
+End
+$a9 = Call 25(2795, 14, 2825, 17)
+$a10 = CmpEq $a9 1
+If $a10
+Return 0
+End
+$a11 = CmpEq $a9 -1
+If $a11
+Return -1
+End
+$a12 = Call 25(2809, 5, 2842, 30)
+$a13 = CmpEq $a12 1
+If $a13
+Return 0
+End
+$a14 = CmpEq $a12 -1
+If $a14
+Return -1
+End
+$a15 = Call 25(2795, 14, 2872, 23)
+$a16 = CmpEq $a15 1
+If $a16
+Return 0
+End
+$a17 = CmpEq $a15 -1
+If $a17
+Return -1
+End
+$a18 = Call 25(2809, 5, 2895, 36)
+$a19 = CmpEq $a18 1
+If $a19
+Return 0
+End
+$a20 = CmpEq $a18 -1
+If $a20
+Return -1
+End
+End 0
 output $f22
