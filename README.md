@@ -70,11 +70,11 @@ See [`packaging/linux/README.md`](packaging/linux/README.md) for install verific
 Run 24/7 on a Linux VPS with **0 GTK4 / WebKitGTK / X11 / Wayland** packages (`debian:13-slim`, rootless UID 1000, loopback `127.0.0.1:8787` only). Inside the headless container (no GUI), `/usr/bin/rsale` points directly to `rsale-cli`.
 
 ```bash
-# Build from a directory containing the 13 headless Linux x86_64 binaries
+# Build from a directory containing the 16 headless Linux x86_64 binaries
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rsale-headless:0.1.0-53 \
-  /path/to/staged-13-binaries
+  -t localhost/rsale-headless:0.1.0-54 \
+  /path/to/staged-16-binaries
 
 # Install and start the rootless systemd Quadlet unit
 mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd

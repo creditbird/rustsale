@@ -70,11 +70,11 @@ Xem chi tiết đóng gói và kiểm tra gói tại [`packaging/linux/README.md
 Chạy 24/7 trên VPS Linux với **0 gói GTK4 / WebKitGTK / X11 / Wayland** (`debian:13-slim`, rootless UID 1000, chỉ lắng nghe loopback `127.0.0.1:8787`). Trong container headless (không có GUI), `/usr/bin/rsale` trỏ thẳng tới `rsale-cli`.
 
 ```bash
-# Build image từ thư mục chứa 13 binary headless Linux x86_64
+# Build image từ thư mục chứa 16 binary headless Linux x86_64
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rsale-headless:0.1.0-53 \
-  /duong/dan/toi/13-binaries
+  -t localhost/rsale-headless:0.1.0-54 \
+  /duong/dan/toi/16-binaries
 
 # Cài và khởi chạy dịch vụ systemd Quadlet (rootless)
 mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
