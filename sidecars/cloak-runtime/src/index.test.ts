@@ -285,6 +285,8 @@ describe('empty_or_single_result (RS #551)', () => {
       classifyGoogleMapsPageState({
         url: 'https://www.google.com/maps/search/van+tai',
         hasSearchBox: true,
+        // RS #587: the empty panel must carry its own message; a bare shell is feed_not_found.
+        hasEmptyPanelMessage: true,
         bodyText: '検索結果はありません',
       }),
     ).toBe('empty_or_single_result');
@@ -343,7 +345,6 @@ describe('empty_or_single_result (RS #551)', () => {
   test.each([
     ['unmatched locale (JA)', '検索結果はありません'],
     ['unmatched locale (TH)', 'ไม่พบผลลัพธ์'],
-    ['search shell with no copy', 'Van tai'],
   ])('0 results, %s: unit completes with 0 places', async (_label, copy) => {
     const html = `${SEARCH_BOX}<div role="main"><p>${copy}</p></div>`;
     expect((await inspectFixture(html, SEARCH_URL)).state).toBe('empty_or_single_result');
@@ -1683,5 +1684,134 @@ describe('result feed readiness on search pages (RS #585)', () => {
     }
     expect(caught).toBeInstanceOf(RuntimeFault);
     expect((caught as RuntimeFault).kind).toBe('selector_changed');
+  });
+});
+
+// RS #587: "Nhà hát Lớn Hà Nội" on 0.1.0-56 finished `completed` with 0 results and no
+// error. Two page states reached that silent zero without any evidence of an empty
+// result: (a) a search shell (search box, maybe a "Results" heading) that never mounts
+// a feed, and (b) a feed that is mounted but still has no place links when the first
+// stable-height observations are taken. A real empty result carries copy in the panel.
+describe('silent 0 results are not reported as completed (RS #587)', () => {
+  const FIXTURE_BASE = 'http://127.0.0.1:19999/maps';
+  const SEARCH_URL = `${FIXTURE_BASE}/search/nha+hat+lon+ha+noi`;
+  const SEARCH_BOX = '<input id="searchboxinput" name="q" value="Nhà hát Lớn Hà Nội">';
+  const HEADING_SHELL = `${SEARCH_BOX}<div role="main"><h1 class="sr-only">Results</h1><button aria-label="Zoom in">+</button></div>`;
+  const placeLink = (slug: string) =>
+    `<a href="${FIXTURE_BASE}/place/${slug}/data=!4m7!3m6!1s0x${slug}!8m2!3d21.02!4d105.85">${slug}</a>`;
+  const payload = {
+    profileDir: '/tmp/p',
+    unitType: 'keyword_search',
+    keyword: 'Nhà hát Lớn',
+    location: 'Hà Nội',
+    baseUrl: FIXTURE_BASE,
+  } as const;
+  const navigate = async (url: string) => ({ url, title: 'Google Maps' });
+  const run = (html: string, mutate?: (doc: Document) => void) =>
+    withFixturePage(html, SEARCH_URL, async (page) => {
+      if (mutate) mutate((globalThis as unknown as { document: Document }).document);
+      return scrapeUnitOnPage(page, payload as never, navigate);
+    });
+  const rejection = async (promise: Promise<unknown>) => {
+    try {
+      await promise;
+    } catch (err) {
+      return err;
+    }
+    return undefined;
+  };
+  const captureStderr = async <T,>(fn: () => Promise<T>) => {
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      lines.push(args.map(String).join(' '));
+    };
+    try {
+      return { value: await fn(), lines };
+    } finally {
+      console.error = original;
+    }
+  };
+
+  test('classifier: shell with no feed, no links and no empty-result copy is feed_not_found', () => {
+    const shell = {
+      url: 'https://www.google.com/maps/search/nha+hat+lon+ha+noi',
+      hasSearchBox: true,
+      hasPlaceHeading: true,
+      bodyText: 'Results',
+    };
+    expect(classifyGoogleMapsPageState(shell)).toBe('feed_not_found');
+    expect(classifyGoogleMapsPageState({ ...shell, hasPlaceHeading: false })).toBe('feed_not_found');
+    // Evidence of a real (unrecognised-locale) empty panel keeps the #551 verdict.
+    expect(classifyGoogleMapsPageState({ ...shell, hasEmptyPanelMessage: true })).toBe(
+      'empty_or_single_result',
+    );
+  });
+
+  test('a search shell that never mounts a feed fails with feed_not_found, not completed 0', async () => {
+    const caught = await rejection(run(HEADING_SHELL));
+    expect(caught).toBeInstanceOf(RuntimeFault);
+    expect((caught as RuntimeFault).kind).toBe('feed_not_found');
+    expect((caught as RuntimeFault).retryable).toBe(true);
+  });
+
+  test('a search shell whose only text echoes the query is not an empty result', async () => {
+    const caught = await rejection(run(`${SEARCH_BOX}<div role="main"><p>Nhà hát Lớn Hà Nội</p></div>`));
+    expect((caught as RuntimeFault | undefined)?.kind).toBe('feed_not_found');
+  });
+
+  test('an unrecognised-locale empty panel message still completes with 0 places', async () => {
+    const result = (await run(
+      `${SEARCH_BOX}<div role="main"><p>検索結果はありません</p></div>`,
+    )) as unknown as { place_urls: string[]; raw_listing_count: number };
+    expect(result.place_urls).toEqual([]);
+    expect(result.raw_listing_count).toBe(0);
+  });
+
+  test('a mounted feed that stays empty fails with feed_not_found, not completed 0', async () => {
+    const caught = await rejection(run(`${HEADING_SHELL}<div role="feed"></div>`));
+    expect(caught).toBeInstanceOf(RuntimeFault);
+    expect((caught as RuntimeFault).kind).toBe('feed_not_found');
+  });
+
+  test('a feed skeleton that fills with places shortly after mounting returns them', async () => {
+    const result = (await run(`${HEADING_SHELL}<div role="feed"></div>`, (doc) => {
+      setTimeout(() => {
+        (doc.querySelector('div[role="feed"]') as Element).innerHTML =
+          placeLink('Opera_House') + placeLink('Opera_Cafe') + '<p>You\'ve reached the end of the list.</p>';
+      }, 120);
+    })) as unknown as { place_urls: string[]; raw_listing_count: number };
+    expect(result.place_urls).toHaveLength(2);
+    expect(result.raw_listing_count).toBe(2);
+  });
+
+  test('diagnostics: one bounded stderr line with state, reason, url kind, counts, polls and wait', async () => {
+    const { value, lines } = await captureStderr(() =>
+      rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`)),
+    );
+    expect((value as RuntimeFault).kind).toBe('feed_not_found');
+    const diag = lines.filter((line) => line.includes('[gmaps-diag]'));
+    expect(diag.length).toBeGreaterThan(0);
+    expect(diag.length).toBeLessThanOrEqual(12);
+    const final = JSON.parse(diag[diag.length - 1].slice(diag[diag.length - 1].indexOf('{')));
+    expect(final).toMatchObject({
+      phase: 'ready_probe',
+      outcome: 'feed_not_found',
+      state: 'feed_not_found',
+      reason: 'search_shell_without_feed_or_empty_copy',
+      urlKind: 'search',
+      feeds: 0,
+      placeLinks: 0,
+      headings: 1,
+    });
+    expect(typeof final.polls).toBe('number');
+    expect(final.polls).toBeGreaterThan(1);
+    expect(typeof final.waitedMs).toBe('number');
+    // No page content, query or PII in the log.
+    const all = lines.join('\n');
+    expect(all).not.toContain('SECRET-PAGE-COPY');
+    expect(all).not.toContain('0901234567');
+    expect(all).not.toContain('nha+hat');
+    expect(all).not.toContain('Nhà hát');
   });
 });
