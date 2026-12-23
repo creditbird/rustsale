@@ -48,6 +48,7 @@ mkdir -p "$out"
 
 wa_dir="$root/rul-core/wa"
 wa_mods=(
+  "$root/rul-core/common/proxy_dial.rul"
   "$wa_dir/vendor/wa_crypto.rul"
   "$wa_dir/vendor/wa_proto.rul"
   "$wa_dir/vendor/wa_noise.rul"

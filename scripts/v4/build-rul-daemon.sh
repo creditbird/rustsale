@@ -30,7 +30,9 @@ target_args=()
 
 mkdir -p "$out"
 
-# Verify each pure-Rul daemon module (plus shared campaign_sched.rul) independently first.
+# Verify each pure-Rul daemon module (plus shared campaign_sched.rul, proxy_dial.rul, secret_vault.rul) independently first.
+"$rul_bin" check --module "$root/rul-core/common/proxy_dial.rul" >&2
+"$rul_bin" check --module "$root/rul-core/common/secret_vault.rul" >&2
 "$rul_bin" check --module "$root/rul-core/campaigns/campaign_sched.rul" >&2
 for m in \
   daemon_sha256.rul \
@@ -46,7 +48,7 @@ do
   "$rul_bin" check --module "$root/rul-core/daemon/$m" >&2
 done
 
-# Link stdlib + campaign scheduler core + daemon modules and compile to a standalone native binary.
+# Link stdlib + shared common/campaign modules + daemon modules and compile to a standalone native binary.
 "$rul_bin" link \
   "$stdlib/io.rul" \
   "$stdlib/json_tape.rul" \
@@ -55,6 +57,8 @@ done
   "$root/rul-core/daemon/daemon_media.rul" \
   "$root/rul-core/daemon/daemon_auth.rul" \
   "$root/rul-core/daemon/daemon_children.rul" \
+  "$root/rul-core/common/proxy_dial.rul" \
+  "$root/rul-core/common/secret_vault.rul" \
   "$root/rul-core/daemon/daemon_pool.rul" \
   "$root/rul-core/daemon/daemon_storage.rul" \
   "$root/rul-core/daemon/daemon_desktop.rul" \

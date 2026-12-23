@@ -12,16 +12,18 @@ region sql_h "sqlitx.handles" 3 i64 64 import;
 region sql_s "sqlitx.sql" 4 u8 1048576 import;
 region sql_b "sqlitx.buf" 5 u8 67108864 import;
 region sql_n "sqlitx.null" 6 u8 16 import;
+region pxy_buf "pxy.buf" 7 u8 32768 import;
+region pxy_st "pxy.st" 8 i64 256 import;
 
-import tg_crypto::init(0);
-import tg_net::net_init(0);
-import tgw_ops::init(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::set_paths(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::handle_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::line_too_long(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::tick(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::poll_fill(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
-import tgw_ops::shutdown(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import tg_crypto::init(0) @mem,io,aux;
+import tg_net::net_init(0) @mem,io,aux;
+import tgw_ops::init(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import tgw_ops::set_paths(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import tgw_ops::handle_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import tgw_ops::line_too_long(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import tgw_ops::tick(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import tgw_ops::poll_fill(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import tgw_ops::shutdown(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;

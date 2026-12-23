@@ -3,7 +3,29 @@
 // refresh_campaign_counters, recover_interrupted_campaigns_all). One recipient is turned into conversation + identity + participant +
 // queued message + outbox job per step; the outbox drain does the sending and updates the recipient via message_id.
 
-data QC_PICK str "SELECT c.id, c.status, c.rate_limit_min_delay_secs, c.rate_limit_max_delay_secs, c.burst_limit_per_batch, c.burst_pause_secs, CASE WHEN c.quiet_hours_enabled = 1 AND c.quiet_hours_start <> c.quiet_hours_end AND (CASE WHEN c.quiet_hours_start < c.quiet_hours_end THEN strftime('%H:%M', 'now', 'localtime') >= c.quiet_hours_start AND strftime('%H:%M', 'now', 'localtime') < c.quiet_hours_end ELSE strftime('%H:%M', 'now', 'localtime') >= c.quiet_hours_start OR strftime('%H:%M', 'now', 'localtime') < c.quiet_hours_end END) THEN 1 ELSE 0 END FROM whatsapp_outreach_campaigns c WHERE c.status IN ('queued', 'running') AND EXISTS (SELECT 1 FROM json_each(c.assigned_account_ids_json) j WHERE j.value = ?1) ORDER BY c.id LIMIT 1;";
+data QC_PICK str "SELECT c.id, c.status, c.rate_limit_min_delay_secs, c.rate_limit_max_delay_secs, c.burst_limit_per_batch, c.burst_pause_secs, CASE WHEN c.quiet_hours_enabled = 1 AND c.quiet_hours_start <> c.quiet_hours_end AND (CASE WHEN c.quiet_hours_start < c.quiet_hours_end THEN strftime('%H:%M', 'now', 'localtime') >= c.quiet_hours_start AND strftime('%H:%M', 'now', 'localtime') < c.quiet_hours_end ELSE strftime('%H:%M', 'now', 'localtime') >= c.quiet_hours_start OR strftime('%H:%M', 'now', 'localtime') < c.quiet_hours_end END) THEN 1 ELSE 0 END, CASE WHEN COALESCE(c.rotation_strategy, 'round_robin') = 'sticky' THEN 1 ELSE 0 END, COALESCE(c.rr_cursor, 0) FROM whatsapp_outreach_campaigns c WHERE c.status IN ('queued', 'running') AND EXISTS (SELECT 1 FROM json_each(c.assigned_account_ids_json) j WHERE j.value = ?1) ORDER BY c.id LIMIT 1;";
+data QC_HEALTHY str "SELECT ca.id FROM json_each((SELECT assigned_account_ids_json FROM whatsapp_outreach_campaigns WHERE id = ?1)) j JOIN channel_accounts ca ON ca.id = CAST(j.value AS INTEGER) LEFT JOIN account_daily_counters dc ON dc.channel_account_id = ca.id AND dc.day_utc = strftime('%Y-%m-%d','now') WHERE ca.channel = 'whatsapp' AND ca.enabled = 1 AND ca.paused_at IS NULL AND ca.connection_status IN ('connected','synced') AND NOT (COALESCE(json_extract(COALESCE(NULLIF(ca.health_json,''),'{}'), '$.circuit_state'), '') = 'open' AND (json_extract(COALESCE(NULLIF(ca.health_json,''),'{}'), '$.cooldown_until') IS NULL OR json_extract(COALESCE(NULLIF(ca.health_json,''),'{}'), '$.cooldown_until') > strftime('%Y-%m-%dT%H:%M:%fZ','now'))) AND (COALESCE(CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.dailyCap') AS INTEGER), CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.daily_limit') AS INTEGER), 0) <= 0 OR COALESCE(dc.outbound_count, 0) < COALESCE(CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.dailyCap') AS INTEGER), CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.daily_limit') AS INTEGER))) AND (COALESCE(CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.coldDailyCap') AS INTEGER), CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.cold_daily_limit') AS INTEGER), 0) <= 0 OR COALESCE(dc.cold_outbound_count, 0) < COALESCE(CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.coldDailyCap') AS INTEGER), CAST(json_extract(COALESCE(NULLIF(ca.rate_policy_json,''),'{}'), '$.cold_daily_limit') AS INTEGER))) ORDER BY ca.id ASC LIMIT 32;";
+data QC_STICKY str "SELECT cc.channel_account_id FROM whatsapp_campaign_recipients r JOIN channel_conversations cc ON cc.kind = 'direct' AND (cc.external_thread_id = r.recipient_jid OR EXISTS (SELECT 1 FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cp.conversation_id = cc.id AND ((r.lead_id IS NOT NULL AND ci.lead_id = r.lead_id) OR ci.external_id = r.recipient_phone_e164))) WHERE r.id = ?1 AND cc.channel_account_id IN (SELECT CAST(j.value AS INTEGER) FROM json_each((SELECT assigned_account_ids_json FROM whatsapp_outreach_campaigns WHERE id = ?2)) j) ORDER BY COALESCE(cc.last_message_at, cc.updated_at) DESC, cc.id DESC LIMIT 1;";
+data QC_ADV_RR str "UPDATE whatsapp_outreach_campaigns SET rr_cursor = COALESCE(rr_cursor, 0) + 1, last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data QC_AUTOPAUSE str "UPDATE whatsapp_outreach_campaigns SET status = 'paused', pause_reason = 'Tất cả tài khoản WhatsApp đã chạm hạn mức hoặc đang tạm khóa chống chặn (Circuit Breaker)', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND status IN ('queued','running');";
+data QC_DDL_DAILY str "CREATE TABLE IF NOT EXISTS account_daily_counters (channel_account_id INTEGER NOT NULL REFERENCES channel_accounts(id) ON DELETE CASCADE, day_utc TEXT NOT NULL, outbound_count INTEGER NOT NULL DEFAULT 0, cold_outbound_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, PRIMARY KEY (channel_account_id, day_utc));";
+data QC_DDL_ROT str "ALTER TABLE whatsapp_outreach_campaigns ADD COLUMN rotation_strategy TEXT NOT NULL DEFAULT 'round_robin';";
+data QC_DDL_RRC str "ALTER TABLE whatsapp_outreach_campaigns ADD COLUMN rr_cursor INTEGER NOT NULL DEFAULT 0;";
+data QC_DDL_PRS str "ALTER TABLE whatsapp_outreach_campaigns ADD COLUMN pause_reason TEXT;";
+data QC_DDL_PAU str "ALTER TABLE channel_accounts ADD COLUMN paused_at TEXT;";
+data QC_DDL_RP str "ALTER TABLE channel_accounts ADD COLUMN rate_policy_json TEXT NOT NULL DEFAULT '{}';";
+data QC_DDL_HL str "ALTER TABLE channel_accounts ADD COLUMN health_json TEXT NOT NULL DEFAULT '{}';";
+
+func cp_ensure_schema() {
+  exec_cd(QC_DDL_DAILY.off, QC_DDL_DAILY.len);
+  exec_cd(QC_DDL_ROT.off, QC_DDL_ROT.len);
+  exec_cd(QC_DDL_RRC.off, QC_DDL_RRC.len);
+  exec_cd(QC_DDL_PRS.off, QC_DDL_PRS.len);
+  exec_cd(QC_DDL_PAU.off, QC_DDL_PAU.len);
+  exec_cd(QC_DDL_RP.off, QC_DDL_RP.len);
+  exec_cd(QC_DDL_HL.off, QC_DDL_HL.len);
+  return 0;
+}
 data QC_RUN str "UPDATE whatsapp_outreach_campaigns SET status = 'running', started_at = COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status = 'queued';";
 data QC_BUSY str "SELECT 1 FROM whatsapp_campaign_recipients r JOIN message_outbox_jobs j ON j.id = r.outbox_job_id WHERE r.campaign_id = ?1 AND r.status = 'running' AND j.status IN ('pending', 'running', 'retry_wait') LIMIT 1;";
 data QC_NEXT str "SELECT r.id, EXISTS (SELECT 1 FROM contact_suppression_list s WHERE s.channel = 'whatsapp' AND s.phone_or_email IN (r.recipient_phone_e164, '+' || r.recipient_phone_e164)) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status = 'pending' ORDER BY r.id LIMIT 1;";
@@ -66,6 +88,7 @@ export func db_camp_start(cid) {
 // Boot: recipients left 'running' without any message/job by an interrupted run go back to 'pending'. 0 / <0
 export func db_camp_recover() {
   if (db_open() < 0) { return WADB_ERR_SQL; }
+  cp_ensure_schema();
   ing_settle();
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
   let pin = ld64le(ST_PIN_ACC);
@@ -77,8 +100,8 @@ export func db_camp_recover() {
   return 0;
 }
 
-// Enqueues one pending recipient of `rid` for the account in one transaction. 0 / <0
-func cp_enqueue(rid, acc) {
+// Enqueues one pending recipient of `rid` for the account and advances rr_cursor in one transaction. 0 / <0
+func cp_enqueue(rid, acc, cid) {
   ing_settle();
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
   let r = cp_run_ii(QE_CONV.off, QE_CONV.len, rid, acc);
@@ -88,6 +111,7 @@ func cp_enqueue(rid, acc) {
   if (r >= 0) { r = cp_run_ii(QE_LINK.off, QE_LINK.len, rid, acc); }
   if (r >= 0) { r = cp_run_ii(QE_JOB.off, QE_JOB.len, rid, acc); }
   if (r >= 0) { r = cp_run_i(QE_JLINK.off, QE_JLINK.len, rid); }
+  if (r >= 0) { r = cp_run_i(QC_ADV_RR.off, QC_ADV_RR.len, cid); }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   return 0;
@@ -106,11 +130,14 @@ func cp_conv_of(rid) {
 // 2 a recipient was skipped (suppression) / 3 waiting (quiet hours or a send in flight) / <0 error
 export func db_camp_step(acc) {
   if (db_open() < 0) { return WADB_ERR_SQL; }
+  if (ld64le(CP_CID) == 0) { cp_ensure_schema(); }
   if (prep_cd(QC_PICK.off, QC_PICK.len, 1) < 0) { return WADB_ERR_SQL; }
   let r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL;
   let cid = 0;
   let queued = 0;
   let quiet = 0;
+  let is_sticky = 0;
+  let rr_cur = 0;
   if (r >= 0) {
     let s = sqlitx::step(1);
     if (s == SQLITE_ROW) {
@@ -121,6 +148,8 @@ export func db_camp_step(acc) {
       st64le(CP_BURST, sqlitx::column_int64(1, 4));
       st64le(CP_PAUSE, sqlitx::column_int64(1, 5));
       quiet = sqlitx::column_int64(1, 6);
+      is_sticky = sqlitx::column_int64(1, 7);
+      rr_cur = sqlitx::column_int64(1, 8);
       queued = 0;
     } else if (s != SQLITE_DONE) { r = WADB_ERR_SQL; }
   }
@@ -167,7 +196,63 @@ export func db_camp_step(acc) {
     if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
     return 2;
   }
-  r = cp_enqueue(rid, acc);
+
+  // RS #572 Wave 4: Collect healthy assigned accounts for `cid` into L_TMP2 (up to 32 x 8 B)
+  let h_cnt = 0;
+  if (prep_cd(QC_HEALTHY.off, QC_HEALTHY.len, 1) < 0) { return WADB_ERR_SQL; }
+  r = sqlitx::bind_int64(1, 1, cid) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) {
+    while (h_cnt < 32) {
+      let hs = sqlitx::step(1);
+      if (hs == SQLITE_ROW) {
+        st64le(L_TMP2 + h_cnt * 8, sqlitx::column_int64(1, 0));
+        h_cnt += 1;
+      } else {
+        if (hs != SQLITE_DONE) { r = WADB_ERR_SQL; }
+        break;
+      }
+    }
+  }
+  sqlitx::finalize(1);
+  if (r < 0) { return r; }
+
+  // If 0 healthy assigned accounts remain -> safely auto-pause campaign!
+  if (h_cnt == 0) {
+    ing_settle();
+    if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) == 0) {
+      cp_run_i(QC_AUTOPAUSE.off, QC_AUTOPAUSE.len, cid);
+      exec_cd(Q_COMMIT.off, Q_COMMIT.len);
+    }
+    return 0;
+  }
+
+  // Choose target account: sticky (prior conversation if healthy) -> fallback round_robin
+  let chosen = 0;
+  if (is_sticky == 1) {
+    let st_acc = 0;
+    if (prep_cd(QC_STICKY.off, QC_STICKY.len, 1) == 0) {
+      if (sqlitx::bind_int64(1, 1, rid) == SQLITE_OK && sqlitx::bind_int64(1, 2, cid) == SQLITE_OK) {
+        if (sqlitx::step(1) == SQLITE_ROW) { st_acc = sqlitx::column_int64(1, 0); }
+      }
+      sqlitx::finalize(1);
+    }
+    if (st_acc > 0) {
+      let hi = 0;
+      while (hi < h_cnt) {
+        if (ld64le(L_TMP2 + hi * 8) == st_acc) { chosen = st_acc; break; }
+        hi += 1;
+      }
+    }
+  }
+  if (chosen == 0) {
+    let ridx = rr_cur >= 0 ? (rr_cur % h_cnt) : 0;
+    chosen = ld64le(L_TMP2 + ridx * 8);
+  }
+
+  // Only claim & enqueue when `acc` is the selected account for this recipient!
+  if (chosen != acc) { return 3; }
+
+  r = cp_enqueue(rid, acc, cid);
   if (r < 0) { return r; }
   ing_emit_inv(cp_conv_of(rid), XI_R_MSG.off, XI_R_MSG.len);
   return 1;

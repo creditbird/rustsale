@@ -11,14 +11,14 @@ export func dmed::base64_encode 3
 export func dmed::inspect_image 4
 export func dmed::validate_and_spool 5
 export func dmed::read_attachment_file 6
-ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64
-ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
-ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
-ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
-ffi 4 lib="libc.so.6" sym="realpath" params=ptr_nul,ptr_mut ret=i64
-ffi 5 lib="libc.so.6" sym="strlen" params=i64 ret=i64
-ffi 6 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64
-ffi 7 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="realpath" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
 data seg 0 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+//p3-.jpg.png.webp"
 proof 2 rule=region_decl target=0 lo=0 hi=10485760 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=11534336 witness=u8:plain

@@ -141,6 +141,7 @@ jobs:
           [ "$rc_missing" = 64 ]
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
+          echo "RSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Build & verify rsale-email-worker (0 GUI libs, --version, ping, engine.info, exit codes)
         run: |
@@ -188,26 +189,38 @@ jobs:
           test -x "$daemon_bin"
           worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
           test -x "$worker_bin"
+          echo "RSALE_DAEMON_BIN=$daemon_bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_DAEMON_BIN=$daemon_bin" >> "$GITHUB_ENV"
+          echo "RSALE_WORKER_BIN=$worker_bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_WORKER_BIN=$worker_bin" >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-campaign-scheduler.sh ]; then
+            csched_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-campaign-scheduler.sh "$RUNNER_TEMP/campaign-scheduler" | tail -n 1)"
+            test -x "$csched_bin"
+            echo "RSALE_CAMPAIGN_SCHEDULER_BIN=$csched_bin" >> "$GITHUB_ENV"
+            echo "RUSTSALE_CAMPAIGN_SCHEDULER_BIN=$csched_bin" >> "$GITHUB_ENV"
+          fi
           if [ -x scripts/v4/build-rul-media-worker.sh ]; then
             media_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-worker.sh "$RUNNER_TEMP/media-worker" | tail -n 1)"
             test -x "$media_bin"
+            echo "RSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
             echo "RUSTSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
           fi
           if [ -x scripts/v4/build-rul-cli.sh ]; then
             cli_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-cli.sh "$RUNNER_TEMP/cli" | tail -n 1)"
             test -x "$cli_bin"
+            echo "RSALE_CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
             echo "RUSTSALE_CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
           fi
           if [ -x scripts/v4/build-rul-mcp.sh ]; then
             mcp_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-mcp.sh "$RUNNER_TEMP/mcp" | tail -n 1)"
             test -x "$mcp_bin"
+            echo "RSALE_MCP_BIN=$mcp_bin" >> "$GITHUB_ENV"
             echo "RUSTSALE_MCP_BIN=$mcp_bin" >> "$GITHUB_ENV"
           fi
           if [ -x scripts/v4/build-rul-zalo-worker.sh ]; then
             zalo_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
             test -x "$zalo_bin"
+            echo "RSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
             echo "RUSTSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
           fi
       - name: Run RS #536 unified desktop daemon, locks & launcher migration E2E (fail on silent skip)
@@ -274,6 +287,24 @@ jobs:
             echo "### rul-core/email/tests"
             echo '```'
             tail -n 30 "$RUNNER_TEMP/email-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run RS #572 Wave 4 proxy, rotation, circuit breaker & cross-track E2E (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test \
+            rul-core/daemon/tests/daemon_wave4_proxy_rotation.e2e.test.ts \
+            rul-core/daemon/tests/daemon_wave4_cross_track.e2e.test.ts \
+            rul-core/campaigns/tests/campaign_wave4_rotation.test.ts 2>&1 | tee "$RUNNER_TEMP/wave4-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/wave4-tests.log"; then
+            echo "::error::One or more RS #572 Wave 4 E2E cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          {
+            echo "### RS #572 Wave 4 proxy, rotation & cross-track E2E"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/wave4-tests.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -371,6 +402,7 @@ jobs:
           [ "$rc_missing" = 64 ]
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
+          echo "RSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Build & verify rsale-email-worker (0 GUI libs, --version, ping, engine.info, exit codes)
         run: |
@@ -481,6 +513,7 @@ jobs:
             rul-core/util/tests/util_worker.e2e.test.ts
             rul-core/cli/backup_restore.cli.test.ts
             rul-core/cli/rsale_cli.test.ts
+            rul-core/cli/rsale_cli_wave4.test.ts
             rul-core/kelvot-sync/tests/kelvot_sync.test.ts
           )
           NO_COLOR=1 bun test "${suites[@]}" 2>&1 | tee "$RUNNER_TEMP/util-cli-tests.log"

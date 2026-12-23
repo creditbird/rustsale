@@ -1,10 +1,15 @@
 import { computed, signal } from "nsh";
-import { Campaigns } from "./coreBridge";
+import { Accounts, Campaigns, ConversationNetwork } from "./coreBridge";
 import { leadsByIds } from "./crmPages";
-import { ConversationNetwork } from "./coreBridge";
 import { startCore } from "./core";
 import { useOutreachLeads, type OutreachPicker } from "./outreach";
 import { notify, report } from "./toast";
+import {
+  normalizeManagedAccount,
+  type ManagedAccount,
+  type RotationStrategy,
+} from "./accounts";
+import { whatsappCircuitBreakerEvents } from "./campaign";
 
 /** A connected WhatsApp account as `ConversationNetwork.whatsappAccounts` returns it. */
 export interface WhatsAppAccount {
@@ -27,6 +32,10 @@ export interface WhatsAppCampaign {
   failed_count: number;
   skipped_count: number;
   assigned_account_ids: number[];
+  /** RS #572 Wave 4: multi-account rotation strategy (`"round_robin"` | `"sticky"`). */
+  rotation_strategy?: RotationStrategy;
+  /** RS #572 Wave 4: pause / circuit-breaker reason returned by backend when paused automatically. */
+  pause_reason?: string | null;
   rate_limit_min_delay_secs: number;
   rate_limit_max_delay_secs: number;
   burst_limit_per_batch: number;
@@ -172,6 +181,7 @@ function validateNumber(value: string, min: number, max: number): number | null 
  */
 export function useWhatsAppOutreach() {
   const accounts = signal<WhatsAppAccount[]>([]);
+  const managedAccountsMeta = signal<ManagedAccount[]>([]);
   const campaigns = signal<WhatsAppCampaign[]>([]);
   const ready = signal(false);
   const loading = signal(false);
@@ -185,6 +195,7 @@ export function useWhatsAppOutreach() {
   const createError = signal<string | null>(null);
   const name = signal("");
   const chosenAccounts = signal<number[]>([]);
+  const rotationStrategy = signal<RotationStrategy>("round_robin");
   const template = signal("{Xin chào|Chào bạn|Hello} [name], chúng tôi gửi ưu đãi dành riêng cho [company]!");
   const previewSeed = signal(0);
   const minDelay = signal("8");
@@ -263,8 +274,16 @@ export function useWhatsAppOutreach() {
     loadFailed.set(false);
     try {
       await startCore();
-      const accs = (await ConversationNetwork.whatsappAccounts().catch(() => [])) as WhatsAppAccount[];
+      const [accs, rawMeta] = await Promise.all([
+        (ConversationNetwork.whatsappAccounts().catch(() => [])) as Promise<WhatsAppAccount[]>,
+        (Accounts.list({ channel: "whatsapp" }).catch(() => [])) as Promise<unknown[]>,
+      ]);
       accounts.set(accs);
+      managedAccountsMeta.set(
+        Array.isArray(rawMeta)
+          ? rawMeta.map(normalizeManagedAccount).filter((a): a is ManagedAccount => a !== null)
+          : [],
+      );
       if (accs.length > 0 && chosenAccounts().length === 0) chosenAccounts.set([accs[0].id]);
       await loadCampaigns();
     } finally {
@@ -280,6 +299,7 @@ export function useWhatsAppOutreach() {
     name.set("");
     createError.set(null);
     if (accounts().length > 0 && chosenAccounts().length === 0) chosenAccounts.set([accounts()[0].id]);
+    rotationStrategy.set("round_robin");
     if (pick.categoryId() !== null) pick.setCategory(null);
     pick.selectAll();
     manualPhones.set("");
@@ -361,6 +381,7 @@ export function useWhatsAppOutreach() {
         name: name().trim(),
         template_id: null,
         assigned_account_ids: chosenAccounts(),
+        rotation_strategy: rotationStrategy(),
         rate_limit_min_delay_secs: min,
         rate_limit_max_delay_secs: max,
         burst_limit_per_batch: burst,
@@ -458,11 +479,12 @@ export function useWhatsAppOutreach() {
   void load();
 
   return {
-    accounts, campaigns, ready, loading, loadFailed,
+    accounts, managedAccountsMeta, campaigns, ready, loading, loadFailed,
+    circuitBreakerEvents: whatsappCircuitBreakerEvents,
     statusFilter, searchQuery, filtered, statusCount,
     totalCampaigns, runningCampaigns, totalSent, totalDelivered, totalRead, totalSkipped, deliveryReadRate,
     pick,
-    createOpen, creating, createError, name, chosenAccounts, template, minDelay, maxDelay,
+    createOpen, creating, createError, name, chosenAccounts, rotationStrategy, template, minDelay, maxDelay,
     burstLimit, burstPause, quietEnabled, quietStart, quietEnd, timezone,
     recipientMode, manualPhones, parsedManual, recipientCount, renderedPreview,
     openCreate, closeCreate, toggleAccount, setTemplate: (v: string) => template.set(v),

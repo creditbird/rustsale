@@ -536,7 +536,10 @@ func sup_check_rpc_fatal(r, now) {
     tdl_log(TDL_E_AUTH.off, TDL_E_AUTH.len, r);
     // Never delete the session file on AUTH_KEY_DUPLICATED / fatal auth error
     sup_stop();
-    if (acc > 0) { tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el)); }
+    if (acc > 0) {
+      tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el));
+      tgw_db_bridge::db_cb_trip(acc, 2, 3600);
+    }
     return -1;
   }
   if (r != E_RPC) { return 0; }
@@ -545,6 +548,8 @@ func sup_check_rpc_fatal(r, now) {
   if (code == 420 || msg_pfx(X_FLOOD.off, X_FLOOD.len)) {
     let secs = arg < 1 ? 1 : (arg > 86400 ? 86400 : arg);
     st64le(SUP_FLOOD, now + secs * 1000);
+    let facc = ld64le(SUP_ACC);
+    if (facc > 0) { tgw_db_bridge::db_cb_trip(facc, 1, secs); }
     return secs;
   }
   if (msg_is(X_DUP.off, X_DUP.len) || msg_is(X_UNREG.off, X_UNREG.len) || msg_is(X_REVOKED.off, X_REVOKED.len)) {
@@ -553,7 +558,10 @@ func sup_check_rpc_fatal(r, now) {
     let el = ap_cd(eo, S_INV_ERR.off, S_INV_ERR.len) - eo;
     // Never delete the session file on AUTH_KEY_DUPLICATED / revocation
     sup_stop();
-    if (acc > 0) { tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el)); }
+    if (acc > 0) {
+      tgw_db_bridge::db_set_acct_status(acc, 2, sp_mk(eo, el));
+      tgw_db_bridge::db_cb_trip(acc, 2, 3600);
+    }
     return -1;
   }
   return 0;

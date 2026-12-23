@@ -65,6 +65,8 @@ import region zdb.s64 40
 import region zdom.s8 41
 import region zdom.meta 42
 export region zw.s8 43
+import region pxy.buf 44
+import region pxy.st 45
 
 import func base64::init 0
 import func base64::decode 1
@@ -420,6 +422,34 @@ func_region_effect func=114 slot=43 pre=owned post=owned
 func_region_effect func=115 slots=40,43 pre=owned post=owned
 func_region_effect func=116 slot=43 pre=owned post=owned
 func_region_effect func=117 slots=40,43 pre=owned post=owned
+proof auto rule=region_decl target=44 lo=0 hi=32768 witness=u8:plain
+proof auto rule=region_decl target=45 lo=0 hi=256 witness=i64:plain
+func_region_effect func=zcaa::qr_start slot=44 pre=owned post=owned
+func_region_effect func=zcaa::qr_start slot=45 pre=owned post=owned
+func_region_effect func=zcaa::qr_poll_step slot=44 pre=owned post=owned
+func_region_effect func=zcaa::qr_poll_step slot=45 pre=owned post=owned
+func_region_effect func=zcaa::login_cookie slot=44 pre=owned post=owned
+func_region_effect func=zcaa::login_cookie slot=45 pre=owned post=owned
+func_region_effect func=zcaws::connect slot=44 pre=owned post=owned
+func_region_effect func=zcaws::connect slot=45 pre=owned post=owned
+func_region_effect func=zdom::dispatch_op slot=44 pre=owned post=owned
+func_region_effect func=zdom::dispatch_op slot=45 pre=owned post=owned
+func_region_effect func=63 slot=44 pre=owned post=owned
+func_region_effect func=63 slot=45 pre=owned post=owned
+func_region_effect func=64 slot=44 pre=owned post=owned
+func_region_effect func=64 slot=45 pre=owned post=owned
+func_region_effect func=65 slot=44 pre=owned post=owned
+func_region_effect func=65 slot=45 pre=owned post=owned
+func_region_effect func=67 slot=44 pre=owned post=owned
+func_region_effect func=67 slot=45 pre=owned post=owned
+func_region_effect func=68 slot=44 pre=owned post=owned
+func_region_effect func=68 slot=45 pre=owned post=owned
+func_region_effect func=zalo_worker::main slot=44 pre=owned post=owned
+func_region_effect func=zalo_worker::main slot=45 pre=owned post=owned
+func_region_effect func=75 slot=44 pre=owned post=owned
+func_region_effect func=75 slot=45 pre=owned post=owned
+func_region_effect func=89 slot=44 pre=owned post=owned
+func_region_effect func=89 slot=45 pre=owned post=owned
 
 Func 42
 local %v = 0

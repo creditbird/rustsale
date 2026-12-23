@@ -33,6 +33,8 @@ import region zcactx.idx 14
 export region zcah.req 15
 export region zcah.resp 16
 export region zcah.meta 17
+import region pxy.buf 18
+import region pxy.st 19
 import func tls::init 0
 import func tls::ctx_client_new 1
 import func tls::session_new 2
@@ -68,6 +70,10 @@ export func zcah::init 61
 export func zcah::request_raw 62
 export func zcah::request_encrypted 63
 export func zcah::upload_chunk_multipart 64
+import func pxy::init 65
+import func pxy::has_env_proxy 66
+import func pxy::set_target 67
+import func pxy::dial_env 68
 
 ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="freeaddrinfo" params=i64 ret=void worker_safe=true
@@ -534,6 +540,32 @@ proof 396 rule=func_region_effect func=64 slot=14 pre=owned post=owned
 proof 397 rule=func_region_effect func=64 slot=15 pre=owned post=owned
 proof 398 rule=func_region_effect func=64 slot=16 pre=owned post=owned
 proof 399 rule=func_region_effect func=64 slot=17 pre=owned post=owned
+proof 400 rule=region_decl target=18 lo=0 hi=32768 witness=u8:plain
+proof 401 rule=region_decl target=19 lo=0 hi=256 witness=i64:plain
+proof 402 rule=func_sig target=65 lo=0 hi=0 witness=i64
+proof 403 rule=func_sig target=66 lo=0 hi=0 witness=i64
+proof 404 rule=func_sig target=67 lo=3 hi=i64,i64,i64 witness=i64
+proof 405 rule=func_sig target=68 lo=1 hi=i64 witness=i64
+proof 406 rule=func_region_effect func=65 slot=18 pre=owned post=owned
+proof 407 rule=func_region_effect func=65 slot=19 pre=owned post=owned
+proof 408 rule=func_region_effect func=66 slot=18 pre=owned post=owned
+proof 409 rule=func_region_effect func=66 slot=19 pre=owned post=owned
+proof 410 rule=func_region_effect func=67 slot=18 pre=owned post=owned
+proof 411 rule=func_region_effect func=67 slot=19 pre=owned post=owned
+proof 412 rule=func_region_effect func=68 slot=18 pre=owned post=owned
+proof 413 rule=func_region_effect func=68 slot=19 pre=owned post=owned
+proof 414 rule=func_region_effect func=45 slot=18 pre=owned post=owned
+proof 415 rule=func_region_effect func=45 slot=19 pre=owned post=owned
+proof 416 rule=func_region_effect func=49 slot=18 pre=owned post=owned
+proof 417 rule=func_region_effect func=49 slot=19 pre=owned post=owned
+proof 418 rule=func_region_effect func=51 slot=18 pre=owned post=owned
+proof 419 rule=func_region_effect func=51 slot=19 pre=owned post=owned
+proof 420 rule=func_region_effect func=62 slot=18 pre=owned post=owned
+proof 421 rule=func_region_effect func=62 slot=19 pre=owned post=owned
+proof 422 rule=func_region_effect func=63 slot=18 pre=owned post=owned
+proof 423 rule=func_region_effect func=63 slot=19 pre=owned post=owned
+proof 424 rule=func_region_effect func=64 slot=18 pre=owned post=owned
+proof 425 rule=func_region_effect func=64 slot=19 pre=owned post=owned
 
 # func 31: _ens(i64, i64, i64) -> i64
 $fn_31 = Func 31
@@ -1200,6 +1232,54 @@ End 0
 $fn_45 = Func 45
 $f45_w1 = RegionLoad i64x1 17 31
 $f45_w2 = RegionLoad i64x1 17 32
+$f45_pxy = Call 66()
+$f45_pxy_on = CmpEq $f45_pxy 1
+If $f45_pxy_on
+  _ = Call 65()
+  local %pi = 5
+  local %pport = 6
+  %pi = 0
+  Block
+    Loop proof=0
+      $f45_pl1 = CmpLt %pi $f45_w1
+      $f45_pd1 = MaskNot $f45_pl1
+      BrIf $f45_pd1 1
+      $f45_ps1 = Add 32768 %pi
+      $f45_pb1 = RegionLoad u8x1 7 $f45_ps1
+      _ = RegionStore u8x1 18 %pi $f45_pb1
+      %pi = Add %pi 1
+      Br 0
+    End
+  End
+  %pport = 0
+  %pi = 0
+  Block
+    Loop proof=0
+      $f45_pl2 = CmpLt %pi $f45_w2
+      $f45_pd2 = MaskNot $f45_pl2
+      BrIf $f45_pd2 1
+      $f45_ps2 = Add 33280 %pi
+      $f45_pb2 = RegionLoad u8x1 7 $f45_ps2
+      $f45_pc2 = Cast i64x1 $f45_pb2
+      $f45_dg2 = Sub $f45_pc2 48
+      $f45_m10 = Mul %pport 10
+      %pport = Add $f45_m10 $f45_dg2
+      %pi = Add %pi 1
+      Br 0
+    End
+  End
+  $f45_st_rc = Call 67(0, $f45_w1, %pport)
+  $f45_st_bad = CmpLt $f45_st_rc 0
+  If $f45_st_bad
+    Return -6
+  End
+  $f45_pfd = Call 68(0)
+  $f45_pfd_bad = CmpLt $f45_pfd 0
+  If $f45_pfd_bad
+    Return -6
+  End
+  Return $f45_pfd
+End
 local %i = 0
 %i = 0
 Block

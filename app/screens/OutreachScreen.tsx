@@ -1,13 +1,20 @@
-import { cleanup, signal, Text, View, Scroll } from "nsh";
-import { Button as Base, Progress } from "nsh/base";
-import { Campaigns } from "../stores/coreBridge";
-import { Zalo } from "../stores/coreBridge";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, Modal, ROW, Skeleton } from "../ui";
+import { cleanup, computed, signal, Text, View, Scroll } from "nsh";
+import { Progress } from "nsh/base";
+import { Accounts, Campaigns, Zalo } from "../stores/coreBridge";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Icon, IconButton, Input, Modal, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
 import { zaloCampaign } from "../stores/campaign";
 import { parseZaloOutreachResult } from "../stores/zaloTarget";
+import {
+  accountNickname,
+  normalizeManagedAccount,
+  parseAccountHealth,
+  type ManagedAccount,
+  type RotationStrategy,
+} from "../stores/accounts";
+import { MultiAccountSelector, type MultiAccountOption } from "../components/outreach/MultiAccountSelector";
 import { OutreachLeads } from "./OutreachLeads";
 
 interface ZaloAccount {
@@ -70,9 +77,11 @@ function runtimeLabel(status: string): string {
 /** Zalo outreach: accounts, templates, lead selection, delay and a campaign that reports through events. */
 export function OutreachScreen() {
   const accounts = signal<ZaloAccount[]>([]);
+  const managedZalo = signal<ManagedAccount[]>([]);
   const accountsReady = signal(false);
   const accountsFailed = signal(false);
   const chosenAccounts = signal<string[]>([]);
+  const rotationStrategy = signal<RotationStrategy>("round_robin");
   const templates = signal<OutreachTemplate[]>([]);
   const templatesReady = signal(false);
   const templatesFailed = signal(false);
@@ -100,11 +109,18 @@ export function OutreachScreen() {
   const loadAccounts = async () => {
     try {
       await startCore();
-      const rawRows = (await Zalo.accounts()) as unknown[];
+      const [rawRows, rawManaged] = await Promise.all([
+        Zalo.accounts() as Promise<unknown[]>,
+        (Accounts.list({ channel: "zalo" }) as Promise<unknown[]>).catch(() => [] as unknown[]),
+      ]);
       const rows = (Array.isArray(rawRows) ? rawRows : [])
         .map(normalizeZaloAccount)
         .filter((row): row is ZaloAccount => row !== null);
+      const managed = (Array.isArray(rawManaged) ? rawManaged : [])
+        .map(normalizeManagedAccount)
+        .filter((row): row is ManagedAccount => row !== null);
       accounts.set(rows);
+      managedZalo.set(managed);
       accountsFailed.set(false);
       if (rows.length > 0 && chosenAccounts().length === 0) {
         chosenAccounts.set([rows[0].account_key]);
@@ -116,6 +132,35 @@ export function OutreachScreen() {
       accountsReady.set(true);
     }
   };
+
+  const managedZaloByKey = computed(() => {
+    const map = new Map<string, ManagedAccount>();
+    for (const m of managedZalo()) map.set(m.providerAccountKey, m);
+    return map;
+  });
+
+  const zaloAccountOptions = computed<MultiAccountOption[]>(() =>
+    accounts().map((a) => {
+      const meta = managedZaloByKey().get(a.account_key);
+      const paused = meta ? (meta.pausedAt !== null && meta.pausedAt !== "") || meta.status === "paused" : false;
+      const health = meta ? parseAccountHealth(meta.healthJson, meta) : null;
+      const online = a.runtime_status === "connected" && !paused;
+      return {
+        key: a.account_key,
+        accountId: meta?.id ?? null,
+        label: meta ? accountNickname(meta) : accountLabel(a),
+        subtitle: meta?.label ? a.display_name || a.account_key : null,
+        colorTag: meta?.colorTag ?? "blue",
+        todayOutbound: meta?.todayOutbound,
+        ratePolicyJson: meta?.ratePolicyJson,
+        online,
+        paused,
+        statusLabel: runtimeLabel(a.runtime_status),
+        health,
+        testID: `zalo-account-${a.account_key}`,
+      };
+    }),
+  );
   const loadTemplates = async () => {
     try {
       await startCore();
@@ -257,11 +302,23 @@ export function OutreachScreen() {
         return;
       }
       campaign.begin();
+      const chosenKeys = chosenAccounts();
+      const byKey = managedZaloByKey();
+      const resolvedAccountIds = chosenKeys
+        .map((k) => byKey.get(k)?.id ?? 0)
+        .filter((id) => id > 0);
       const result = parseZaloOutreachResult(
-        await Campaigns.startZaloOutreach(
-          chosenAccounts(), template, ids,
-          burstEnabled(), delays.burstMax, delays.burstDelay, delays.inter,
-        ),
+        resolvedAccountIds.length > 0 || rotationStrategy() !== "round_robin"
+          ? await Campaigns.startZaloOutreach(
+              chosenKeys, template, ids,
+              burstEnabled(), delays.burstMax, delays.burstDelay, delays.inter,
+              resolvedAccountIds.length > 0 ? resolvedAccountIds : undefined,
+              rotationStrategy(),
+            )
+          : await Campaigns.startZaloOutreach(
+              chosenKeys, template, ids,
+              burstEnabled(), delays.burstMax, delays.burstDelay, delays.inter,
+            ),
       );
       if (result.queued <= 0) {
         campaign.abort();
@@ -307,28 +364,29 @@ export function OutreachScreen() {
         <Scroll class="min-h-0 flex-1">
           <View class="gap-3">
             <View class={`gap-2 p-3 ${CARD}`}>
-              <Text class="text-xs font-medium text-ink-secondary">Tài khoản Zalo</Text>
-              <If when={!accountsReady()}><Skeleton /></If>
+              <If when={!accountsReady()}>
+                <Text class="text-xs font-medium text-ink-secondary">Tài khoản Zalo</Text>
+                <Skeleton />
+              </If>
               <If when={accountsReady() && accountsFailed() && accounts().length === 0}>
+                <Text class="text-xs font-medium text-ink-secondary">Tài khoản Zalo</Text>
                 <ErrorState testID="zalo-accounts-error" message="Chưa tải được tài khoản Zalo."
                   onRetry={() => { void loadAccounts(); }} />
               </If>
-              <If when={accountsReady() && !accountsFailed() && accounts().length === 0}>
-                <Text testID="zalo-accounts-empty" class="text-[13px] text-ink-secondary">
-                  Chưa có tài khoản Zalo. Vào Cài đặt để kết nối.
-                </Text>
+              <If when={accountsReady() && (!accountsFailed() || accounts().length > 0)}>
+                <MultiAccountSelector
+                  title="Tài khoản Zalo"
+                  items={zaloAccountOptions}
+                  selectedKeys={chosenAccounts}
+                  onToggle={toggleAccount}
+                  strategy={rotationStrategy}
+                  onStrategyChange={(s) => rotationStrategy.set(s)}
+                  testIDPrefix="zalo-multi"
+                  emptyText="Chưa có tài khoản Zalo. Vào Cài đặt để kết nối."
+                  emptyTestID="zalo-accounts-empty"
+                  compact
+                />
               </If>
-              <Each of={accounts()} key={(account) => account.account_key}>
-                {(account) => (
-                  <Base testID={`zalo-account-${account().account_key}`} onPress={() => toggleAccount(account().account_key)}
-                    selected={chosenAccounts().includes(account().account_key)}
-                    class={`flex-row items-center gap-2 px-2 py-1.5 cursor-pointer disabled:cursor-default ${ROW}`}>
-                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{accountLabel(account())}</Text>
-                    <Badge label={runtimeLabel(account().runtime_status)}
-                      tone={account().runtime_status === "connected" ? "success" : "neutral"} />
-                  </Base>
-                )}
-              </Each>
             </View>
 
             <View class={`gap-2 p-3 ${CARD}`}>
@@ -389,9 +447,39 @@ export function OutreachScreen() {
               trackClass="h-2 rounded-full bg-ink/8" indicatorClass="h-2 rounded-full bg-ink" />
           </If>
           <Text testID="zalo-status" class="text-xs text-ink-secondary">{status() || "Chưa chạy"}</Text>
-          <View testID="zalo-log" class="gap-0.5">
-            <Each of={logs().slice(-4)} key={(line) => String(line.id)}>
-              {(line) => <Text class="truncate text-xs text-ink-secondary">{line().text}</Text>}
+          <View testID="zalo-log" class="gap-1">
+            <Each of={logs().slice(-5)} key={(line) => String(line.id)}>
+              {(line) => (
+                <View>
+                  <If when={line().isCircuitBreaker === true}>
+                    <View
+                      testID={`zalo-cb-log-${line().id}`}
+                      class={`flex-row items-start gap-1.5 rounded-[6px] border px-2 py-1 ${
+                        line().tone === "danger"
+                          ? "border-danger/35 bg-danger/10"
+                          : "border-warning/35 bg-warning/10"
+                      }`}
+                    >
+                      <Icon
+                        name="triangle-alert"
+                        size={12}
+                        class={`mt-0.5 shrink-0 ${line().tone === "danger" ? "tint-danger" : "tint-warning"}`}
+                      />
+                      <Badge label="Chống chặn" tone={line().tone === "danger" ? "danger" : "warning"} />
+                      <Text
+                        class={`min-w-0 flex-1 text-xs font-medium ${
+                          line().tone === "danger" ? "text-danger" : "text-warning"
+                        }`}
+                      >
+                        {line().text}
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={line().isCircuitBreaker !== true}>
+                    <Text class="truncate text-xs text-ink-secondary">{line().text}</Text>
+                  </If>
+                </View>
+              )}
             </Each>
           </View>
         </View>

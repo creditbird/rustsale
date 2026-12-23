@@ -49,6 +49,7 @@ mkdir -p "$out"
 
 zalo_dir="$root/rul-core/zalo"
 zalo_mods=(
+  "$root/rul-core/common/proxy_dial.rul"
   "$zalo_dir/vendor/zca_crypto.rul"
   "$zalo_dir/vendor/zca_context.rul"
   "$zalo_dir/vendor/zca_http.rul"

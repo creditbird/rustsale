@@ -27,13 +27,20 @@ import { ConversationNetwork, Conversations, Email, Facebook, Templates, Zalo } 
 import {
   EMAIL_PROVIDER_PRESETS,
   EMAIL_SECURITIES,
+  cancelEmailOAuth,
   detectEmailPreset,
   emailAccountToManaged,
+  emailAuthTypeLabel,
+  extractOAuthNotConfigured,
   loadEmailAccountsWithFallback,
   normalizeEmailTestResult,
+  parseEmailOAuthStatusEvent,
   presetById,
+  startEmailOAuth,
   validateEmailAccountForm,
   type EmailAccountItem,
+  type EmailOAuthNotConfiguredInfo,
+  type EmailOAuthProvider,
   type EmailProviderPresetId,
   type EmailSecurity,
   type EmailTestConnectionResult,
@@ -289,6 +296,15 @@ export function AccountsHub() {
   const smtpTesting = signal(false);
   const emailTestResult = signal<EmailTestConnectionResult | null>(null);
   const removingEmail = signal<EmailAccountItem | null>(null);
+  // ---- RS #572 Wave 4: Email OAuth2 (Google / Microsoft 365) state ----
+  const oauthStarting = signal<EmailOAuthProvider | null>(null);
+  const oauthAttemptId = signal<string | null>(null);
+  const oauthProvider = signal<EmailOAuthProvider | null>(null);
+  const oauthAuthUrl = signal<string | null>(null);
+  const oauthStatusMessage = signal<string | null>(null);
+  const oauthError = signal<string | null>(null);
+  const oauthNotConfigured = signal<EmailOAuthNotConfiguredInfo | null>(null);
+  const oauthCancelling = signal(false);
 
   // ---- Facebook add & remove state ----
   const fbFormOpen = signal(false);
@@ -742,11 +758,92 @@ export function AccountsHub() {
     smtpPass.set("");
   };
 
+  const resetOAuthState = () => {
+    oauthStarting.set(null);
+    oauthAttemptId.set(null);
+    oauthProvider.set(null);
+    oauthAuthUrl.set(null);
+    oauthStatusMessage.set(null);
+    oauthError.set(null);
+    oauthNotConfigured.set(null);
+    oauthCancelling.set(false);
+  };
+
   const closeSmtpForm = () => {
+    const activeAttempt = oauthAttemptId();
+    if (activeAttempt !== null) {
+      void cancelEmailOAuth(activeAttempt).catch(() => undefined);
+    }
+    resetOAuthState();
     clearEmailSecret();
     smtpFormOpen.set(false);
     smtpFormError.set(null);
     emailTestResult.set(null);
+  };
+
+  const beginEmailOAuth = async (provider: EmailOAuthProvider) => {
+    if (oauthStarting() !== null || oauthAttemptId() !== null) return;
+    oauthStarting.set(provider);
+    oauthProvider.set(provider);
+    oauthError.set(null);
+    oauthNotConfigured.set(null);
+    oauthStatusMessage.set(
+      provider === "microsoft"
+        ? "Đang khởi tạo đăng nhập Microsoft 365…"
+        : "Đang khởi tạo đăng nhập Google…",
+    );
+    try {
+      const res = await startEmailOAuth({
+        provider,
+        label: smtpName().trim() || undefined,
+      });
+      if (disposed) return;
+      oauthAttemptId.set(res.attemptId);
+      oauthAuthUrl.set(res.authUrl || null);
+      oauthStatusMessage.set("Đang chờ xác nhận trong trình duyệt…");
+    } catch (e) {
+      if (disposed) return;
+      const notCfg = extractOAuthNotConfigured(e, provider);
+      if (notCfg !== null) {
+        oauthNotConfigured.set(notCfg);
+        oauthStatusMessage.set(null);
+      } else {
+        const f = report(e, { retry: () => { void beginEmailOAuth(provider); } });
+        oauthError.set(f.message);
+        oauthStatusMessage.set(null);
+      }
+    } finally {
+      if (!disposed) oauthStarting.set(null);
+    }
+  };
+
+  const cancelActiveEmailOAuth = async () => {
+    const attempt = oauthAttemptId();
+    if (attempt === null || oauthCancelling()) return;
+    oauthCancelling.set(true);
+    try {
+      await cancelEmailOAuth(attempt);
+    } catch {
+      /* ignore cancel error */
+    } finally {
+      if (!disposed) {
+        resetOAuthState();
+        notify("Đã huỷ đăng nhập OAuth2", "info");
+      }
+    }
+  };
+
+  const switchToAppPasswordFallback = () => {
+    const info = oauthNotConfigured();
+    const targetPreset: EmailProviderPresetId = info?.provider === "microsoft" ? "outlook" : "gmail";
+    applyEmailPreset(targetPreset);
+    oauthNotConfigured.set(null);
+    oauthError.set(null);
+    oauthStatusMessage.set(null);
+    notify(
+      `Đã điền sẵn cấu hình ${targetPreset === "outlook" ? "Outlook / Microsoft 365" : "Gmail"} — hãy nhập Mật khẩu ứng dụng bên dưới.`,
+      "info",
+    );
   };
 
   const applyEmailPreset = (id: EmailProviderPresetId) => {
@@ -767,6 +864,7 @@ export function AccountsHub() {
   };
 
   const openSmtpForm = (account?: EmailAccountItem) => {
+    resetOAuthState();
     clearEmailSecret();
     smtpEditingId.set(account?.id ?? null);
     emailPreset.set(account ? detectEmailPreset(account.smtpHost, account.imapHost) : "custom");
@@ -1162,6 +1260,42 @@ export function AccountsHub() {
     if (name === "account-status-changed") {
       const patched = applyAccountStatusChangedEvent(payload);
       if (!patched) void loadAll();
+      return;
+    }
+
+    if (name === "email-oauth-status") {
+      const ev = parseEmailOAuthStatusEvent(payload);
+      const currentAttempt = oauthAttemptId();
+      if (ev === null || currentAttempt === null || ev.attemptId !== currentAttempt) return;
+      if (ev.status === "pending") {
+        oauthStatusMessage.set(ev.message || "Đang chờ xác nhận trong trình duyệt…");
+        return;
+      }
+      if (ev.status === "success") {
+        const who = ev.email ? ` (${ev.email})` : "";
+        resetOAuthState();
+        clearEmailSecret();
+        smtpFormOpen.set(false);
+        notify(ev.message || `Đã kết nối tài khoản email OAuth2${who}`, "success");
+        void loadAll();
+        return;
+      }
+      const notCfg = extractOAuthNotConfigured(
+        { code: ev.errorCode, message: ev.message },
+        oauthProvider() ?? "google",
+      );
+      oauthAttemptId.set(null);
+      oauthAuthUrl.set(null);
+      oauthStatusMessage.set(null);
+      if (notCfg !== null) {
+        oauthNotConfigured.set(notCfg);
+      } else if (ev.status === "cancelled") {
+        notify(ev.message || "Đã huỷ đăng nhập OAuth2", "info");
+      } else if (ev.status === "timeout") {
+        oauthError.set(ev.message || "Hết thời gian chờ xác nhận OAuth2 trong trình duyệt. Vui lòng thử lại.");
+      } else {
+        oauthError.set(ev.message || "Đăng nhập OAuth2 thất bại. Vui lòng thử lại hoặc dùng Mật khẩu ứng dụng.");
+      }
       return;
     }
 
@@ -1742,9 +1876,11 @@ export function AccountsHub() {
                       deleteTestID={`settings-smtp-del-${domId()}`}
                       subtitle={sub}
                       extraBadge={() =>
-                        a().imapEnabled
-                          ? { label: "IMAP 2 chiều", tone: "success" }
-                          : { label: `SMTP · ${a().smtpSecurity}`, tone: "neutral" }
+                        a().authType === "oauth2_google" || a().authType === "oauth2_microsoft"
+                          ? { label: emailAuthTypeLabel(a().authType), tone: "accent" }
+                          : a().imapEnabled
+                            ? { label: "IMAP 2 chiều", tone: "success" }
+                            : { label: `SMTP · ${a().smtpSecurity}`, tone: "neutral" }
                       }
                       errorText={() => localizeChannelError(a().lastError)}
                       supportsDaemonMeta={managed().id > 0}
@@ -1927,9 +2063,117 @@ export function AccountsHub() {
         <View class="min-h-0 flex-1 gap-3">
           <Scroll class="min-h-0 flex-1">
             <View class="gap-3.5 pb-4 pr-1">
-              {/* 1-tap Provider Presets */}
+              {/* RS #572 Wave 4: Quick OAuth2 Login (Google & Microsoft 365) */}
+              <View testID="settings-email-oauth-section" class="gap-2 rounded-[10px] border border-edge bg-inset p-3">
+                <View class="gap-0.5">
+                  <Text class="text-xs font-semibold text-ink">Đăng nhập nhanh bằng OAuth2</Text>
+                  <Text class="text-[11px] text-ink-secondary">
+                    Kết nối an toàn không cần lưu mật khẩu (hỗ trợ gửi SMTP XOAUTH2 & nhận IMAP 2 chiều).
+                  </Text>
+                </View>
+
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <Button
+                    testID="settings-email-oauth-google"
+                    variant="secondary"
+                    size="sm"
+                    icon="mail"
+                    tooltip="Đăng nhập tài khoản Gmail / Google Workspace qua OAuth2 PKCE"
+                    label={oauthStarting() === "google" ? "Đang mở Google…" : "Đăng nhập Google"}
+                    disabled={oauthStarting() !== null || oauthAttemptId() !== null || smtpSaving()}
+                    onPress={() => { void beginEmailOAuth("google"); }}
+                  />
+                  <Button
+                    testID="settings-email-oauth-microsoft"
+                    variant="secondary"
+                    size="sm"
+                    icon="globe"
+                    tooltip="Đăng nhập tài khoản Outlook / Microsoft 365 qua OAuth2 PKCE"
+                    label={oauthStarting() === "microsoft" ? "Đang mở Microsoft 365…" : "Đăng nhập Microsoft 365"}
+                    disabled={oauthStarting() !== null || oauthAttemptId() !== null || smtpSaving()}
+                    onPress={() => { void beginEmailOAuth("microsoft"); }}
+                  />
+                </View>
+
+                {/* Live waiting state + Cancel button */}
+                <If when={oauthAttemptId() !== null || oauthStarting() !== null}>
+                  <View
+                    testID="settings-email-oauth-waiting"
+                    class="flex-row items-center justify-between gap-2 rounded-[8px] border border-accent/30 bg-accent/10 px-2.5 py-2"
+                  >
+                    <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                      <Icon name="clock" size={14} class="shrink-0 tint-accent-text" />
+                      <View class="min-w-0 flex-1 gap-0.5">
+                        <Text class="text-xs font-medium text-accent-text">
+                          {oauthStatusMessage() ?? "Đang chờ xác nhận trong trình duyệt…"}
+                        </Text>
+                        <If when={oauthAuthUrl() !== null}>
+                          <Text class="truncate font-mono text-[11px] text-ink-secondary">
+                            {oauthAuthUrl() ?? ""}
+                          </Text>
+                        </If>
+                      </View>
+                    </View>
+                    <If when={oauthAttemptId() !== null}>
+                      <Button
+                        testID="settings-email-oauth-cancel"
+                        variant="ghost"
+                        size="sm"
+                        label={oauthCancelling() ? "Đang huỷ…" : "Huỷ"}
+                        disabled={oauthCancelling()}
+                        onPress={() => { void cancelActiveEmailOAuth(); }}
+                      />
+                    </If>
+                  </View>
+                </If>
+
+                {/* Graceful Vietnamese notice when OAUTH_NOT_CONFIGURED + 1-tap switch to App Password */}
+                <If when={oauthNotConfigured() !== null}>
+                  <View
+                    testID="settings-email-oauth-not-configured"
+                    class="gap-2 rounded-[8px] border border-warning/35 bg-warning/10 p-2.5"
+                  >
+                    <View class="flex-row items-start gap-2">
+                      <Icon name="info" size={14} class="mt-0.5 shrink-0 tint-warning" />
+                      <View class="min-w-0 flex-1 gap-1">
+                        <Text class="text-xs font-semibold text-warning">
+                          Chưa cấu hình OAuth2 Client ID trên máy này
+                        </Text>
+                        <Text class="text-xs text-ink">
+                          {oauthNotConfigured()?.message ?? ""}
+                        </Text>
+                        <Text class="text-[11px] text-ink-secondary">
+                          {`Gợi ý cấu hình: đặt biến môi trường ${oauthNotConfigured()?.envVar ?? "RSALE_GOOGLE_OAUTH_CLIENT_ID"} hoặc tạo tệp email-oauth.json trong thư mục dữ liệu RSale.`}
+                        </Text>
+                      </View>
+                    </View>
+                    <View class="flex-row justify-end">
+                      <Button
+                        testID="settings-email-oauth-fallback-app-password"
+                        variant="secondary"
+                        size="sm"
+                        icon="key-round"
+                        label="Dùng Mật khẩu ứng dụng (App Password)"
+                        onPress={switchToAppPasswordFallback}
+                      />
+                    </View>
+                  </View>
+                </If>
+
+                <If when={oauthError() !== null}>
+                  <View
+                    testID="settings-email-oauth-error"
+                    class="flex-row items-center gap-2 rounded-[8px] border border-danger/35 bg-danger/10 px-2.5 py-1.5"
+                  >
+                    <Icon name="circle-alert" size={14} class="shrink-0 tint-danger" />
+                    <Text class="min-w-0 flex-1 text-xs text-danger">{oauthError() ?? ""}</Text>
+                  </View>
+                </If>
+              </View>
+
+              {/* 1-tap Provider Presets (App Password / Custom SMTP+IMAP) */}
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-ink-secondary">Chọn nhanh nhà cung cấp</Text>
+                <Text class="text-xs font-medium text-ink-secondary">Hoặc chọn nhanh nhà cung cấp (Mật khẩu ứng dụng)</Text>
                 <View testID="settings-email-presets" class="flex-row flex-wrap gap-1.5">
                   <Each of={EMAIL_PROVIDER_PRESETS} key={(p) => p.id}>
                     {(p) => (

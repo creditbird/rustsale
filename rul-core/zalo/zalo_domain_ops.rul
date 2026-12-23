@@ -101,6 +101,8 @@ import region sqlitx.buf 29
 import region sqlitx.null 30
 import region zdb.s8 31
 import region zdb.s64 32
+import region pxy.buf 33
+import region pxy.st 34
 
 import func json::init 0
 import func json::parse 1
@@ -476,6 +478,68 @@ func_region_effect func=147 slots=0,1,30 pre=owned post=owned
 func_region_effect func=148 slots=0..=32 pre=owned post=owned
 func_region_effect func=150 slots=0,1 pre=owned post=owned
 func_region_effect func=151 slots=0,1 pre=owned post=owned
+proof 131 rule=region_decl target=33 lo=0 hi=32768 witness=u8:plain
+proof 132 rule=region_decl target=34 lo=0 hi=256 witness=i64:plain
+proof 133 rule=func_region_effect func=100 slot=33 pre=owned post=owned
+proof 134 rule=func_region_effect func=100 slot=34 pre=owned post=owned
+proof 135 rule=func_region_effect func=101 slot=33 pre=owned post=owned
+proof 136 rule=func_region_effect func=101 slot=34 pre=owned post=owned
+proof 137 rule=func_region_effect func=102 slot=33 pre=owned post=owned
+proof 138 rule=func_region_effect func=102 slot=34 pre=owned post=owned
+proof 139 rule=func_region_effect func=103 slot=33 pre=owned post=owned
+proof 140 rule=func_region_effect func=103 slot=34 pre=owned post=owned
+proof 141 rule=func_region_effect func=104 slot=33 pre=owned post=owned
+proof 142 rule=func_region_effect func=104 slot=34 pre=owned post=owned
+proof 143 rule=func_region_effect func=zdom::dispatch_op slot=33 pre=owned post=owned
+proof 144 rule=func_region_effect func=zdom::dispatch_op slot=34 pre=owned post=owned
+proof 145 rule=func_region_effect func=108 slot=33 pre=owned post=owned
+proof 146 rule=func_region_effect func=108 slot=34 pre=owned post=owned
+proof 147 rule=func_region_effect func=zdom::sync_group_history_conv slot=33 pre=owned post=owned
+proof 148 rule=func_region_effect func=zdom::sync_group_history_conv slot=34 pre=owned post=owned
+proof 149 rule=func_region_effect func=110 slot=33 pre=owned post=owned
+proof 150 rule=func_region_effect func=110 slot=34 pre=owned post=owned
+proof 151 rule=func_region_effect func=111 slot=33 pre=owned post=owned
+proof 152 rule=func_region_effect func=111 slot=34 pre=owned post=owned
+proof 153 rule=func_region_effect func=117 slot=33 pre=owned post=owned
+proof 154 rule=func_region_effect func=117 slot=34 pre=owned post=owned
+proof 155 rule=func_region_effect func=118 slot=33 pre=owned post=owned
+proof 156 rule=func_region_effect func=118 slot=34 pre=owned post=owned
+proof 157 rule=func_region_effect func=119 slot=33 pre=owned post=owned
+proof 158 rule=func_region_effect func=119 slot=34 pre=owned post=owned
+proof 159 rule=func_region_effect func=120 slot=33 pre=owned post=owned
+proof 160 rule=func_region_effect func=120 slot=34 pre=owned post=owned
+proof 161 rule=func_region_effect func=123 slot=33 pre=owned post=owned
+proof 162 rule=func_region_effect func=123 slot=34 pre=owned post=owned
+proof 163 rule=func_region_effect func=131 slot=33 pre=owned post=owned
+proof 164 rule=func_region_effect func=131 slot=34 pre=owned post=owned
+proof 165 rule=func_region_effect func=zcaapi::dispatch slot=33 pre=owned post=owned
+proof 166 rule=func_region_effect func=zcaapi::dispatch slot=34 pre=owned post=owned
+proof 167 rule=func_region_effect func=141 slot=33 pre=owned post=owned
+proof 168 rule=func_region_effect func=141 slot=34 pre=owned post=owned
+proof 169 rule=func_region_effect func=142 slot=33 pre=owned post=owned
+proof 170 rule=func_region_effect func=142 slot=34 pre=owned post=owned
+proof 171 rule=func_region_effect func=143 slot=33 pre=owned post=owned
+proof 172 rule=func_region_effect func=143 slot=34 pre=owned post=owned
+proof 173 rule=func_region_effect func=148 slot=33 pre=owned post=owned
+proof 174 rule=func_region_effect func=148 slot=34 pre=owned post=owned
+proof 175 rule=func_region_effect func=86 slot=33 pre=owned post=owned
+proof 176 rule=func_region_effect func=86 slot=34 pre=owned post=owned
+proof 177 rule=func_region_effect func=92 slot=33 pre=owned post=owned
+proof 178 rule=func_region_effect func=92 slot=34 pre=owned post=owned
+proof 179 rule=func_region_effect func=93 slot=33 pre=owned post=owned
+proof 180 rule=func_region_effect func=93 slot=34 pre=owned post=owned
+proof 181 rule=func_region_effect func=94 slot=33 pre=owned post=owned
+proof 182 rule=func_region_effect func=94 slot=34 pre=owned post=owned
+proof 183 rule=func_region_effect func=95 slot=33 pre=owned post=owned
+proof 184 rule=func_region_effect func=95 slot=34 pre=owned post=owned
+proof 185 rule=func_region_effect func=96 slot=33 pre=owned post=owned
+proof 186 rule=func_region_effect func=96 slot=34 pre=owned post=owned
+proof 187 rule=func_region_effect func=97 slot=33 pre=owned post=owned
+proof 188 rule=func_region_effect func=97 slot=34 pre=owned post=owned
+proof 189 rule=func_region_effect func=98 slot=33 pre=owned post=owned
+proof 190 rule=func_region_effect func=98 slot=34 pre=owned post=owned
+proof 191 rule=func_region_effect func=99 slot=33 pre=owned post=owned
+proof 192 rule=func_region_effect func=99 slot=34 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"

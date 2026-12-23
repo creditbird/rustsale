@@ -1,18 +1,21 @@
-import { effect, signal, Text, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
-import { Button, FOCUS, Icon, Input, Modal, Tooltip } from "../../ui";
+import { effect, Scroll, signal, Text, View } from "nsh";
+import { Button as BaseButton, Progress } from "nsh/base";
+import { Badge, Button, FOCUS, Icon, Input, Modal, Tooltip } from "../../ui";
 import {
   ACCOUNT_COLOR_SPECS,
   PICKABLE_ACCOUNT_COLORS,
   accountNickname,
   maskProxyUrl,
   normalizeAccountColor,
+  parseAccountHealth,
   parseRatePolicy,
   serializeRatePolicy,
+  testAccountProxy,
   updateAccountMeta,
   validateProxyUrl,
   type AccountColorTag,
   type ManagedAccount,
+  type TestProxyResult,
 } from "../../stores/accounts";
 import { channelLabel } from "../../stores/channelRegistry";
 import { notify, report } from "../../stores/toast";
@@ -153,13 +156,20 @@ export interface AccountSafetyModalProps {
   onSaved?: (updated: ManagedAccount) => void;
 }
 
-/** Modal 2: Sending & anti-ban safety settings (`proxyUrl`, daily cap in `ratePolicyJson`). */
+const QUIET_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+/** Modal 2: Sending & anti-ban safety settings (Proxy + live test, daily/cold caps, min delay, quiet hours, Circuit Breaker status). */
 export function AccountSafetyModal(props: AccountSafetyModalProps) {
   const proxyInput = signal("");
   const clearProxy = signal(false);
   const dailyCapInput = signal("");
   const coldCapInput = signal("");
+  const minDelayInput = signal("");
+  const quietStartInput = signal("");
+  const quietEndInput = signal("");
   const saving = signal(false);
+  const testingProxy = signal(false);
+  const proxyTestResult = signal<TestProxyResult | null>(null);
   const error = signal<string | null>(null);
 
   effect(() => {
@@ -171,8 +181,55 @@ export function AccountSafetyModal(props: AccountSafetyModalProps) {
     const policy = parseRatePolicy(acc.ratePolicyJson);
     dailyCapInput.set(policy.dailyCap !== null ? String(policy.dailyCap) : "");
     coldCapInput.set(policy.coldDailyCap !== null ? String(policy.coldDailyCap) : "");
+    minDelayInput.set(policy.minDelaySecs !== null ? String(policy.minDelaySecs) : "");
+    quietStartInput.set(policy.quietHoursStart ?? "");
+    quietEndInput.set(policy.quietHoursEnd ?? "");
+    proxyTestResult.set(null);
     error.set(null);
   });
+
+  const testProxy = async () => {
+    const acc = props.account();
+    if (!acc || testingProxy()) return;
+    const rawProxy = proxyInput().trim();
+    if (rawProxy !== "") {
+      const proxyErr = validateProxyUrl(rawProxy);
+      if (proxyErr !== null) {
+        error.set(proxyErr);
+        return;
+      }
+    } else if (clearProxy() || !acc.proxyUrl) {
+      error.set("Cần nhập địa chỉ Proxy hoặc giữ Proxy hiện tại để kiểm tra.");
+      return;
+    }
+    error.set(null);
+    proxyTestResult.set(null);
+    testingProxy.set(true);
+    try {
+      const res = await testAccountProxy({
+        id: acc.id,
+        ...(rawProxy !== "" ? { proxyUrl: rawProxy } : {}),
+      });
+      proxyTestResult.set(res);
+      notify(
+        res.ok
+          ? `Proxy hoạt động tốt (${res.latencyMs} ms)`
+          : res.message || "Kiểm tra proxy thất bại",
+        res.ok ? "success" : "warning",
+      );
+    } catch (e) {
+      const f = report(e, { retry: () => { void testProxy(); } });
+      proxyTestResult.set({
+        ok: false,
+        latencyMs: 0,
+        scheme: "",
+        maskedProxy: maskProxyUrl(rawProxy || acc.proxyUrl),
+        message: f.message,
+      });
+    } finally {
+      testingProxy.set(false);
+    }
+  };
 
   const save = async () => {
     const acc = props.account();
@@ -205,10 +262,41 @@ export function AccountSafetyModal(props: AccountSafetyModalProps) {
       }
       coldDailyCap = n;
     }
+    const rawMinDelay = minDelayInput().trim();
+    let minDelaySecs: number | null = null;
+    if (rawMinDelay !== "") {
+      const n = Number(rawMinDelay);
+      if (!Number.isInteger(n) || n < 0 || n > 3600) {
+        error.set("Trễ tối thiểu giữa các tin phải là số nguyên từ 0 đến 3.600 giây.");
+        return;
+      }
+      minDelaySecs = n;
+    }
+    const qStart = quietStartInput().trim();
+    const qEnd = quietEndInput().trim();
+    if ((qStart !== "" && qEnd === "") || (qStart === "" && qEnd !== "")) {
+      error.set("Cần nhập đầy đủ cả giờ bắt đầu và giờ kết thúc yên tĩnh (HH:MM).");
+      return;
+    }
+    if (qStart !== "" && !QUIET_TIME_RE.test(qStart)) {
+      error.set("Giờ bắt đầu yên tĩnh phải đúng định dạng HH:MM (00:00–23:59).");
+      return;
+    }
+    if (qEnd !== "" && !QUIET_TIME_RE.test(qEnd)) {
+      error.set("Giờ kết thúc yên tĩnh phải đúng định dạng HH:MM (00:00–23:59).");
+      return;
+    }
+
     saving.set(true);
     error.set(null);
     try {
-      const nextRateJson = serializeRatePolicy(acc.ratePolicyJson, { dailyCap, coldDailyCap });
+      const nextRateJson = serializeRatePolicy(acc.ratePolicyJson, {
+        dailyCap,
+        coldDailyCap,
+        minDelaySecs,
+        quietHoursStart: qStart === "" ? null : qStart,
+        quietHoursEnd: qEnd === "" ? null : qEnd,
+      });
       const patch: { id: number; proxyUrl?: string | null; ratePolicyJson: string } = {
         id: acc.id,
         ratePolicyJson: nextRateJson,
@@ -228,6 +316,28 @@ export function AccountSafetyModal(props: AccountSafetyModalProps) {
   };
 
   const currentMaskedProxy = () => maskProxyUrl(props.account()?.proxyUrl);
+  const currentPolicy = () => parseRatePolicy(props.account()?.ratePolicyJson);
+  const currentHealth = () => {
+    const acc = props.account();
+    return parseAccountHealth(acc?.healthJson, acc);
+  };
+  const dailyPct = () => {
+    const acc = props.account();
+    const cap = currentPolicy().dailyCap;
+    if (!acc || cap === null || cap <= 0) return 0;
+    return Math.min(100, Math.round((Math.max(0, acc.todayOutbound) / cap) * 100));
+  };
+  const coldPct = () => {
+    const acc = props.account();
+    const cap = currentPolicy().coldDailyCap;
+    if (!acc || cap === null || cap <= 0) return 0;
+    return Math.min(100, Math.round((Math.max(0, acc.todayColdOutbound) / cap) * 100));
+  };
+  const canTestProxy = () => {
+    if (testingProxy() || saving()) return false;
+    if (proxyInput().trim() !== "") return true;
+    return !clearProxy() && currentMaskedProxy() !== null;
+  };
 
   return (
     <Modal
@@ -235,85 +345,250 @@ export function AccountSafetyModal(props: AccountSafetyModalProps) {
       open={props.account() !== null}
       title="Cài đặt gửi & an toàn"
       onClose={props.onClose}
-      preventClose={saving()}
+      preventClose={saving() || testingProxy()}
+      class="m-auto h-[640px] max-h-full w-[560px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
     >
-      <View class="gap-3">
+      <View class="min-h-0 flex-1 gap-3">
         <If when={props.account() !== null}>
-          <Text class="text-xs text-ink-secondary">
+          <Text class="shrink-0 text-xs text-ink-secondary">
             {`${channelLabel(props.account()?.channel)} · ${accountNickname(props.account()!)}`}
           </Text>
         </If>
 
-        <View class="gap-1.5">
-          <Text class="text-xs font-medium text-ink-secondary">Proxy riêng cho tài khoản (tuỳ chọn)</Text>
-          <If when={currentMaskedProxy() !== null && !clearProxy()}>
-            <View class="flex-row items-center justify-between gap-2 rounded-[8px] border border-edge bg-inset px-2.5 py-1.5">
-              <Text testID="account-safety-current-proxy" class="min-w-0 flex-1 truncate font-mono text-xs text-ink-secondary">
-                {`Hiện tại: ${currentMaskedProxy() ?? ""}`}
-              </Text>
-              <Button
-                testID="account-safety-clear-proxy"
-                variant="ghost"
-                size="sm"
-                label="Gỡ proxy"
-                onPress={() => {
-                  clearProxy.set(true);
-                  proxyInput.set("");
-                }}
-              />
-            </View>
-          </If>
-          <If when={clearProxy()}>
-            <Text testID="account-safety-proxy-cleared" class="text-xs text-warning">
-              Proxy sẽ bị gỡ khi bạn bấm Lưu.
-            </Text>
-          </If>
-          <Input
-            testID="account-safety-proxy-input"
-            value={proxyInput()}
-            placeholder="socks5://user:pass@host:1080 hoặc http://host:8080"
-            onValue={(v) => {
-              proxyInput.set(v);
-              if (v.trim() !== "") clearProxy.set(false);
-            }}
-          />
-          <Text class="text-[11px] text-ink-tertiary">
-            Mật khẩu proxy luôn được ẩn khi hiển thị lại để bảo mật.
-          </Text>
-        </View>
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-3.5 pb-3 pr-1">
+            {/* Today's Safety Status & Circuit Breaker Card */}
+            <If when={props.account() !== null}>
+              <View testID="account-safety-status-card" class="gap-2 rounded-[10px] border border-edge bg-inset p-3">
+                <View class="flex-row items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-1.5">
+                    <Icon name="shield-check" size={14} class="tint-ink-secondary" />
+                    <Text class="text-xs font-semibold text-ink">Trạng thái an toàn hôm nay</Text>
+                  </View>
+                  <Badge
+                    testID="account-safety-circuit-badge"
+                    label={
+                      currentHealth().isCoolingDown
+                        ? currentHealth().cooldownUntilTimeLabel
+                          ? `Đang tạm nghỉ chống chặn đến ${currentHealth().cooldownUntilTimeLabel}`
+                          : "Đang tạm nghỉ chống chặn"
+                        : "Bình thường"
+                    }
+                    tone={currentHealth().isCoolingDown ? "warning" : "success"}
+                  />
+                </View>
 
-        <View class="flex-row gap-2">
-          <View class="min-w-0 flex-1 gap-1.5">
-            <Text class="text-xs font-medium text-ink-secondary">Giới hạn tin / ngày</Text>
-            <Input
-              testID="account-safety-daily-cap"
-              value={dailyCapInput()}
-              placeholder="Ví dụ: 50 (trống = không giới hạn)"
-              onValue={(v) => dailyCapInput.set(v)}
-            />
+                {/* Quota summary */}
+                <View class="flex-row gap-3">
+                  <View class="min-w-0 flex-1 gap-1">
+                    <View class="flex-row items-center justify-between gap-1">
+                      <Text class="text-[11px] text-ink-secondary">Tổng tin hôm nay</Text>
+                      <Text testID="account-safety-today-outbound" class="text-xs font-semibold tabular-nums text-ink">
+                        {currentPolicy().dailyCap !== null
+                          ? `${props.account()?.todayOutbound ?? 0}/${currentPolicy().dailyCap} tin`
+                          : `${props.account()?.todayOutbound ?? 0} tin`}
+                      </Text>
+                    </View>
+                    <If when={currentPolicy().dailyCap !== null}>
+                      <Progress
+                        value={dailyPct()}
+                        accessibilityLabel="Tiến độ giới hạn tin hôm nay"
+                        trackClass="h-1.5 rounded-full bg-ink/10"
+                        indicatorClass={`h-1.5 rounded-full ${dailyPct() >= 90 ? "bg-warning" : "bg-accent"}`}
+                      />
+                    </If>
+                  </View>
+                  <View class="min-w-0 flex-1 gap-1">
+                    <View class="flex-row items-center justify-between gap-1">
+                      <Text class="text-[11px] text-ink-secondary">Tin lạnh hôm nay</Text>
+                      <Text testID="account-safety-today-cold" class="text-xs font-semibold tabular-nums text-ink">
+                        {currentPolicy().coldDailyCap !== null
+                          ? `${props.account()?.todayColdOutbound ?? 0}/${currentPolicy().coldDailyCap} tin lạnh`
+                          : `${props.account()?.todayColdOutbound ?? 0} tin lạnh`}
+                      </Text>
+                    </View>
+                    <If when={currentPolicy().coldDailyCap !== null}>
+                      <Progress
+                        value={coldPct()}
+                        accessibilityLabel="Tiến độ giới hạn tin lạnh hôm nay"
+                        trackClass="h-1.5 rounded-full bg-ink/10"
+                        indicatorClass={`h-1.5 rounded-full ${coldPct() >= 90 ? "bg-warning" : "bg-success"}`}
+                      />
+                    </If>
+                  </View>
+                </View>
+
+                <If when={currentHealth().isCoolingDown}>
+                  <View
+                    testID="account-safety-circuit-reason"
+                    class="flex-row items-start gap-2 rounded-[8px] border border-warning/35 bg-warning/10 px-2.5 py-2"
+                  >
+                    <Icon name="triangle-alert" size={14} class="mt-0.5 shrink-0 tint-warning" />
+                    <Text class="min-w-0 flex-1 text-xs text-warning">
+                      {currentHealth().reasonVi ??
+                        (currentHealth().reasonCode
+                          ? `Kích hoạt chống chặn (${currentHealth().reasonCode}).`
+                          : "Tài khoản đang tạm nghỉ tự động để bảo vệ chống khóa.")}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+            </If>
+
+            {/* Per-Account Proxy + Test Proxy */}
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-ink-secondary">Proxy riêng cho tài khoản (tuỳ chọn)</Text>
+              <If when={currentMaskedProxy() !== null && !clearProxy()}>
+                <View class="flex-row items-center justify-between gap-2 rounded-[8px] border border-edge bg-inset px-2.5 py-1.5">
+                  <Text testID="account-safety-current-proxy" class="min-w-0 flex-1 truncate font-mono text-xs text-ink-secondary">
+                    {`Hiện tại: ${currentMaskedProxy() ?? ""}`}
+                  </Text>
+                  <Button
+                    testID="account-safety-clear-proxy"
+                    variant="ghost"
+                    size="sm"
+                    label="Gỡ proxy"
+                    onPress={() => {
+                      clearProxy.set(true);
+                      proxyInput.set("");
+                      proxyTestResult.set(null);
+                    }}
+                  />
+                </View>
+              </If>
+              <If when={clearProxy()}>
+                <Text testID="account-safety-proxy-cleared" class="text-xs text-warning">
+                  Proxy sẽ bị gỡ khi bạn bấm Lưu.
+                </Text>
+              </If>
+              <View class="flex-row items-center gap-2">
+                <View class="min-w-0 flex-1">
+                  <Input
+                    testID="account-safety-proxy-input"
+                    value={proxyInput()}
+                    placeholder="socks5://user:pass@host:1080 hoặc http://host:8080"
+                    onValue={(v) => {
+                      proxyInput.set(v);
+                      proxyTestResult.set(null);
+                      if (v.trim() !== "") clearProxy.set(false);
+                    }}
+                  />
+                </View>
+                <Button
+                  testID="account-safety-test-proxy"
+                  variant="secondary"
+                  size="sm"
+                  icon="globe"
+                  tooltip="Kiểm tra kết nối & độ trễ Proxy"
+                  label={testingProxy() ? "Đang kiểm tra…" : "Kiểm tra proxy"}
+                  disabled={!canTestProxy()}
+                  onPress={() => { void testProxy(); }}
+                />
+              </View>
+              <If when={proxyTestResult() !== null}>
+                <View
+                  testID="account-safety-proxy-result"
+                  class={`flex-row items-center gap-2 rounded-[8px] border px-2.5 py-1.5 ${
+                    proxyTestResult()?.ok
+                      ? "border-success/35 bg-success/10"
+                      : "border-danger/35 bg-danger/10"
+                  }`}
+                >
+                  <Icon
+                    name={proxyTestResult()?.ok ? "circle-check" : "circle-alert"}
+                    size={14}
+                    class={proxyTestResult()?.ok ? "shrink-0 tint-success" : "shrink-0 tint-danger"}
+                  />
+                  <Text
+                    class={`min-w-0 flex-1 text-xs font-medium ${
+                      proxyTestResult()?.ok ? "text-success" : "text-danger"
+                    }`}
+                  >
+                    {proxyTestResult()?.ok
+                      ? `${proxyTestResult()?.message ?? "Kết nối proxy thành công"}${
+                          (proxyTestResult()?.latencyMs ?? 0) > 0 && !(proxyTestResult()?.message ?? "").includes("ms")
+                            ? ` · ${proxyTestResult()?.latencyMs} ms`
+                            : ""
+                        }`
+                      : (proxyTestResult()?.message ?? "Không kết nối được tới proxy.")}
+                  </Text>
+                </View>
+              </If>
+              <Text class="text-[11px] text-ink-tertiary">
+                Mật khẩu proxy luôn được ẩn khi hiển thị lại để bảo mật.
+              </Text>
+            </View>
+
+            {/* Daily Cap & Cold Cap */}
+            <View class="flex-row gap-2">
+              <View class="min-w-0 flex-1 gap-1.5">
+                <Text class="text-xs font-medium text-ink-secondary">Giới hạn tin / ngày</Text>
+                <Input
+                  testID="account-safety-daily-cap"
+                  value={dailyCapInput()}
+                  placeholder="Ví dụ: 50 (trống = không giới hạn)"
+                  onValue={(v) => dailyCapInput.set(v)}
+                />
+              </View>
+              <View class="min-w-0 flex-1 gap-1.5">
+                <Text class="text-xs font-medium text-ink-secondary">Giới hạn tin lạnh / ngày</Text>
+                <Input
+                  testID="account-safety-cold-cap"
+                  value={coldCapInput()}
+                  placeholder="Ví dụ: 20"
+                  onValue={(v) => coldCapInput.set(v)}
+                />
+              </View>
+            </View>
+
+            {/* Min Delay & Quiet Hours */}
+            <View class="flex-row gap-2">
+              <View class="min-w-0 flex-1 gap-1.5">
+                <Text class="text-xs font-medium text-ink-secondary">Trễ tối thiểu giữa các tin (giây)</Text>
+                <Input
+                  testID="account-safety-min-delay"
+                  value={minDelayInput()}
+                  placeholder="Ví dụ: 8"
+                  onValue={(v) => minDelayInput.set(v)}
+                />
+              </View>
+              <View class="min-w-0 flex-1 gap-1.5">
+                <Text class="text-xs font-medium text-ink-secondary">Giờ yên tĩnh (từ – đến)</Text>
+                <View class="flex-row items-center gap-1.5">
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="account-safety-quiet-start"
+                      value={quietStartInput()}
+                      placeholder="22:00"
+                      onValue={(v) => quietStartInput.set(v)}
+                    />
+                  </View>
+                  <Text class="text-xs text-ink-tertiary">–</Text>
+                  <View class="min-w-0 flex-1">
+                    <Input
+                      testID="account-safety-quiet-end"
+                      value={quietEndInput()}
+                      placeholder="07:30"
+                      onValue={(v) => quietEndInput.set(v)}
+                    />
+                  </View>
+                </View>
+              </View>
+            </View>
           </View>
-          <View class="min-w-0 flex-1 gap-1.5">
-            <Text class="text-xs font-medium text-ink-secondary">Giới hạn tin lạnh / ngày</Text>
-            <Input
-              testID="account-safety-cold-cap"
-              value={coldCapInput()}
-              placeholder="Ví dụ: 20"
-              onValue={(v) => coldCapInput.set(v)}
-            />
-          </View>
-        </View>
+        </Scroll>
 
         <If when={error() !== null}>
-          <Text testID="account-safety-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
+          <Text testID="account-safety-error" class="shrink-0 text-[13px] text-danger">{error() ?? ""}</Text>
         </If>
 
-        <View class="flex-row justify-end gap-2 pt-1">
-          <Button testID="account-safety-cancel" variant="ghost" label="Huỷ" disabled={saving()} onPress={props.onClose} />
+        <View class="shrink-0 flex-row justify-end gap-2 border-t border-edge pt-2.5">
+          <Button testID="account-safety-cancel" variant="ghost" label="Huỷ" disabled={saving() || testingProxy()} onPress={props.onClose} />
           <Button
             testID="account-safety-save"
             variant="primary"
             label={saving() ? "Đang lưu…" : "Lưu cài đặt"}
-            disabled={saving()}
+            disabled={saving() || testingProxy()}
             onPress={() => { void save(); }}
           />
         </View>

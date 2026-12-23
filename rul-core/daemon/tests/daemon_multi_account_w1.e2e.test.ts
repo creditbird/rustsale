@@ -1473,19 +1473,27 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
       const dList = await d.rpc({ id: "b3-dlist", op: "accounts.list", args: {} });
       expect(dList.ok[0].proxyUrl).toBe(maskedProxy);
 
-      // DB still holds raw credential & respawned worker receives full RSALE_PROXY_URL!
+      // Wave 4 (#572): DB holds ONLY maskedProxy (0 plaintext credential!), vault stores encrypted user:pass,
+      // AND changing proxyUrl via accounts.updateMeta automatically restarts the running worker cleanly so
+      // the worker immediately receives full RSALE_PROXY_URL === secretProxy without manual pause/resume!
       {
         const db = new Database(dbPath, { readonly: true });
         const row = db.query("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(accId) as any;
-        expect(row.proxy_url).toBe(secretProxy);
+        expect(row.proxy_url).toBe(maskedProxy);
+        expect(row.proxy_url).not.toContain("SuperSecret99");
+        expect(row.proxy_url).not.toContain("alice:");
         db.close();
       }
+      const wStatusAuto = await d.rpc({ id: "b3-wstat-auto", op: "zalo.status", args: { channelAccountId: accId } });
+      expect(wStatusAuto.ok.proxyUrl).toBe(secretProxy);
+
+      // Pause/resume also decrypts from vault and restores full RSALE_PROXY_URL
       await d.rpc({ id: "b3-pause", op: "accounts.pause", args: { id: accId } });
       await d.rpc({ id: "b3-resume", op: "accounts.resume", args: { id: accId } });
       const wStatus = await d.rpc({ id: "b3-wstat", op: "zalo.status", args: { channelAccountId: accId } });
       expect(wStatus.ok.proxyUrl).toBe(secretProxy);
 
-      // Proxy URL without '@' remains unchanged
+      // Proxy URL without '@' remains unchanged and clears vaulted auth on restart
       const updNoAuth = await httpRpc(tokCrm, {
         target: "daemon",
         op: "accounts.updateMeta",
@@ -1493,6 +1501,8 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
       });
       expect(updNoAuth.status).toBe(200);
       expect(updNoAuth.json.result.proxyUrl).toBe("socks5://127.0.0.1:1080");
+      const wStatusNoAuth = await d.rpc({ id: "b3-wstat-noauth", op: "zalo.status", args: { channelAccountId: accId } });
+      expect(wStatusNoAuth.ok.proxyUrl).toBe("socks5://127.0.0.1:1080");
     } finally {
       await d.stop();
     }

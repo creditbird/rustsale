@@ -23,6 +23,13 @@ data QO_DUK_MSG_ACC str "UPDATE messages SET status = 'failed', error_code = 'de
 data QO_DUK_JOB_ACC str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id = ?1;";
 data QO_ATT_GET str "SELECT a.id, a.attachment_type, a.mime_type, a.file_name, a.local_path, json_extract(a.metadata_json, '$.tg_locator'), json_extract(a.metadata_json, '$.tg_thumb_locator'), cc.external_thread_id, m.provider_message_id, COALESCE(a.size_bytes, 0) FROM message_attachments a JOIN messages m ON m.id = a.message_id JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE a.id = ?1 AND ca.channel = 'telegram' LIMIT 1;";
 data QO_ATT_LP str "UPDATE message_attachments SET local_path = ?2 WHERE id = ?1;";
+data QO_CNT_OK str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, strftime('%Y-%m-%d','now'), 1, CASE WHEN (SELECT COUNT(*) FROM messages m2 WHERE m2.conversation_id = ?2 AND m2.direction = 'inbound') = 0 THEN 1 ELSE 0 END, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET outbound_count = outbound_count + 1, cold_outbound_count = cold_outbound_count + excluded.cold_outbound_count, last_sent_at = excluded.last_sent_at;";
+data QO_CNT_FAIL str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, strftime('%Y-%m-%d','now'), 0, 0, 1, NULL) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET failed_count = failed_count + 1;";
+data QO_CB_UPD str "UPDATE channel_accounts SET health_json = json_object('circuit_state','open','reason_code',?2,'reason_vi',?3,'cooldown_until',strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || ?4 || ' seconds'),'tripped_at',strftime('%Y-%m-%dT%H:%M:%fZ','now'),'consecutive_failures',COALESCE(CAST(json_extract(COALESCE(NULLIF(health_json,''),'{}'),'$.consecutive_failures') AS INTEGER),0)+1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data S_TGCB_RC_FL str "flood_wait";
+data S_TGCB_RV_FL str "Telegram giới hạn tốc độ gửi tin (FLOOD_WAIT) — tự động tạm ngưng";
+data S_TGCB_RC_401 str "auth_401";
+data S_TGCB_RV_401 str "Phiên Telegram bị thu hồi hoặc hết hạn (401 AUTH_KEY_UNREGISTERED) — cần đăng nhập lại";
 
 func ob_alloc(n) {
   let p = ld64le(OB_SP);
@@ -175,6 +182,14 @@ export func db_ob_complete(pmid_sp) {
   if (r >= 0) { r = ob_run_ist(sp_mk(QO_CMSG.off, QO_CMSG.len), ld64le(OB_MID), pmid_sp, 0); }
   if (r >= 0) { r = ob_batch_recalc(); }
   if (r >= 0) { r = ob_run_i(QO_CCONV.off, QO_CCONV.len, ld64le(OB_CID)); }
+  if (r >= 0 && ld64le(OB_ACC) > 0) {
+    if (prep_cd(QO_CNT_OK.off, QO_CNT_OK.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, ld64le(OB_ACC));
+      sqlitx::bind_int64(2, 2, ld64le(OB_CID));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   tg_emit_inv_acc(ld64le(OB_CID), ld64le(OB_ACC), XT_R_MSG.off, XT_R_MSG.len);
@@ -195,6 +210,13 @@ export func db_ob_retry(err_sp, delay_s) {
   sqlitx::finalize(2);
   if (r >= 0) { r = ob_run_ist(sp_mk(QO_RMSG.off, QO_RMSG.len), ld64le(OB_MID), err_sp, 0); }
   if (r >= 0) { r = ob_batch_recalc(); }
+  if (r >= 0 && ld64le(OB_ACC) > 0) {
+    if (prep_cd(QO_CNT_FAIL.off, QO_CNT_FAIL.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, ld64le(OB_ACC));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   return 0;
@@ -211,6 +233,13 @@ export func db_ob_fail(code_sp, err_sp) {
   sqlitx::finalize(2);
   if (r >= 0) { r = ob_run_ist(sp_mk(QO_FMSG.off, QO_FMSG.len), ld64le(OB_MID), code_sp, err_sp); }
   if (r >= 0) { r = ob_batch_recalc(); }
+  if (r >= 0 && ld64le(OB_ACC) > 0) {
+    if (prep_cd(QO_CNT_FAIL.off, QO_CNT_FAIL.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, ld64le(OB_ACC));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   tg_emit_inv_acc(ld64le(OB_CID), ld64le(OB_ACC), XT_R_MSG.off, XT_R_MSG.len);
@@ -252,6 +281,34 @@ export func db_att_set_local(att_id, path_sp) {
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return TGDB_ERR_SQL; }
   let r = ob_run_ist(sp_mk(QO_ATT_LP.off, QO_ATT_LP.len), att_id, path_sp, 0);
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
+  return 0;
+}
+
+// RS #572 Wave 4: Open Circuit Breaker in channel_accounts.health_json for Telegram FLOOD_WAIT_X (kind=1) or 401 AUTH (kind=2).
+export func db_cb_trip(acc, kind, wait_secs) {
+  if (acc <= 0) { return 0; }
+  if (db_open() < 0) { return TGDB_ERR_SQL; }
+  if (wait_secs < 1) { wait_secs = 1; }
+  if (wait_secs > 86400) { wait_secs = 86400; }
+  let rc_o = kind == 2 ? S_TGCB_RC_401.off : S_TGCB_RC_FL.off;
+  let rc_n = kind == 2 ? S_TGCB_RC_401.len : S_TGCB_RC_FL.len;
+  let rv_o = kind == 2 ? S_TGCB_RV_401.off : S_TGCB_RV_FL.off;
+  let rv_n = kind == 2 ? S_TGCB_RV_401.len : S_TGCB_RV_FL.len;
+  let d1 = L_TMP2 + 1024;
+  let i = 0; while (i < rc_n) { mem[d1 + i] = cd[rc_o + i]; i += 1; }
+  let d2 = L_TMP2 + 1280;
+  i = 0; while (i < rv_n) { mem[d2 + i] = cd[rv_o + i]; i += 1; }
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return TGDB_ERR_SQL; }
+  if (prep_cd(QO_CB_UPD.off, QO_CB_UPD.len, 2) == 0) {
+    if (sqlitx::bind_int64(2, 1, acc) == SQLITE_OK &&
+        bind_span(2, 2, d1, rc_n) >= 0 &&
+        bind_span(2, 3, d2, rv_n) >= 0 &&
+        sqlitx::bind_int64(2, 4, wait_secs) == SQLITE_OK) {
+      sqlitx::step(2);
+    }
+    sqlitx::finalize(2);
+  }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return TGDB_ERR_SQL; }
   return 0;
 }

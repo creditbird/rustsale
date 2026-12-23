@@ -5,6 +5,8 @@ default fg=1 pol=simd
 import region tgm.mem 0
 import region tgm.io 1
 import region tgm.aux 2
+import region pxy.buf 3
+import region pxy.st 4
 export func tg_net::net_init 37
 export func tg_net::net_fd 38
 export func tg_net::net_srverr 39
@@ -20,6 +22,11 @@ export func tg_net::net_recv 49
 export func tg_net::tp_connect 50
 export func tg_net::tp_send 51
 export func tg_net::tp_recv 52
+import func pxy::init 53
+import func pxy::has_env_proxy 54
+import func pxy::set_target 55
+import func pxy::dial_env 56
+import func pxy::last_err_code 57
 
 ffi 0 lib="libc.so.6" sym="socket" params=i64,i64,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="setsockopt" params=i64,i64,i64,ptr_ro,i64 ret=i64 worker_safe=true
@@ -249,6 +256,27 @@ proof 212 rule=func_region_effect func=51 slot=2 pre=owned post=owned
 proof 213 rule=func_region_effect func=52 slot=0 pre=owned post=owned
 proof 214 rule=func_region_effect func=52 slot=1 pre=owned post=owned
 proof 215 rule=func_region_effect func=52 slot=2 pre=owned post=owned
+proof 216 rule=region_decl target=3 lo=0 hi=32768 witness=u8:plain
+proof 217 rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
+proof 218 rule=func_sig target=53 lo=0 hi=0 witness=i64
+proof 219 rule=func_sig target=54 lo=0 hi=0 witness=i64
+proof 220 rule=func_sig target=55 lo=3 hi=i64,i64,i64 witness=i64
+proof 221 rule=func_sig target=56 lo=1 hi=i64 witness=i64
+proof 222 rule=func_sig target=57 lo=0 hi=0 witness=i64
+proof 223 rule=func_region_effect func=53 slot=3 pre=owned post=owned
+proof 224 rule=func_region_effect func=53 slot=4 pre=owned post=owned
+proof 225 rule=func_region_effect func=54 slot=3 pre=owned post=owned
+proof 226 rule=func_region_effect func=54 slot=4 pre=owned post=owned
+proof 227 rule=func_region_effect func=55 slot=3 pre=owned post=owned
+proof 228 rule=func_region_effect func=55 slot=4 pre=owned post=owned
+proof 229 rule=func_region_effect func=56 slot=3 pre=owned post=owned
+proof 230 rule=func_region_effect func=56 slot=4 pre=owned post=owned
+proof 231 rule=func_region_effect func=57 slot=3 pre=owned post=owned
+proof 232 rule=func_region_effect func=57 slot=4 pre=owned post=owned
+proof 233 rule=func_region_effect func=47 slot=3 pre=owned post=owned
+proof 234 rule=func_region_effect func=47 slot=4 pre=owned post=owned
+proof 235 rule=func_region_effect func=50 slot=3 pre=owned post=owned
+proof 236 rule=func_region_effect func=50 slot=4 pre=owned post=owned
 
 # func 0: sp_off
 $fn_0 = Func 0
@@ -1311,6 +1339,70 @@ $f47_12 = CmpLt $f47_10 0
 $f47_11 = MaskNot $f47_12
 If $f47_11
 $f47_13 = Call 40()
+End
+$f47_hpxy = Call 54()
+$f47_upxy = CmpEq $f47_hpxy 1
+If $f47_upxy
+_ = Call 53()
+local %pxy_i = 15
+%pxy_i = 0
+Block
+Loop proof=0
+$f47_pl1 = CmpLt %pxy_i %hl_5_1
+$f47_pd1 = MaskNot $f47_pl1
+BrIf $f47_pd1 1
+$f47_ps1 = Add %ho_4_0 %pxy_i
+$f47_pb1 = RegionLoad u8x1 0 $f47_ps1
+_ = RegionStore u8x1 3 %pxy_i $f47_pb1
+%pxy_i = Add %pxy_i 1
+Br 0
+End
+End
+$f47_pst = Call 55(0, %hl_5_1, %port_1)
+$f47_pste = CmpLt $f47_pst 0
+If $f47_pste
+Return -10
+End
+$f47_pfd = Call 56(0)
+%fd_7_3 = $f47_pfd
+$f47_pfde = CmpLt %fd_7_3 0
+If $f47_pfde
+$f47_pec = Call 57()
+$f47_pto = CmpEq $f47_pec -7
+If $f47_pto
+Return -11
+End
+Return -10
+End
+_ = Call 11(8192, %fd_7_3)
+_ = Call 10(8240, 1)
+$f47_pnd_fd = Add %fd_7_3 0
+$f47_pnd_6 = ConstI64 i64x1 const_i64=6
+$f47_pnd_1 = ConstI64 i64x1 const_i64=1
+$f47_pnd_o = ConstI64 i64x1 const_i64=8240
+$f47_pnd_4 = ConstI64 i64x1 const_i64=4
+$f47_pnd_4b = ConstI64 i64x1 const_i64=4
+RegionLease u8x1 0
+$f47_pnd_fb = FfiBuf i64x1 a=0 b=ptr_ro c=$f47_pnd_o d=$f47_pnd_4
+_ = CallArg i64x1 proof=1 a=$f47_pnd_fb b=$f47_pnd_4b c=none
+_ = FfiCall i64x1 a=1 b=$f47_pnd_fd c=$f47_pnd_6 d=$f47_pnd_1
+RegionEndLease u8x1 0
+$f47_pfl_fd = Add %fd_7_3 0
+$f47_pfl_3 = ConstI64 i64x1 const_i64=3
+$f47_pfl_0 = ConstI64 i64x1 const_i64=0
+$f47_pfl_r = FfiCall i64x1 a=8 b=$f47_pfl_fd c=$f47_pfl_3 d=$f47_pfl_0
+$f47_pfl_s1 = Shl $f47_pfl_r 32
+$f47_pfl_s2 = ShrS $f47_pfl_s1 32
+%fl_8_4 = $f47_pfl_s2
+$f47_pfl_lt = CmpLt %fl_8_4 0
+$f47_pfl_ok = MaskNot $f47_pfl_lt
+If $f47_pfl_ok
+$f47_pfl_fd2 = Add %fd_7_3 0
+$f47_pfl_4 = ConstI64 i64x1 const_i64=4
+$f47_pfl_nb = BitOr %fl_8_4 2048
+_ = FfiCall i64x1 a=8 b=$f47_pfl_fd2 c=$f47_pfl_4 d=$f47_pfl_nb
+End
+Return 0
 End
 $f47_14 = Call 15(8208, 16)
 $f47_15 = Cast u8x1 2

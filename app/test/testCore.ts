@@ -234,6 +234,8 @@ interface WaCampaignRow {
   status: string;
   template_id: number | null;
   assigned_account_ids: number[];
+  rotation_strategy?: "round_robin" | "sticky";
+  pause_reason?: string | null;
   rate_limit_min_delay_secs: number;
   rate_limit_max_delay_secs: number;
   burst_limit_per_batch: number;
@@ -270,6 +272,7 @@ interface UnifiedCampaignRow {
   description: string | null;
   status: string;
   channel_strategy: string;
+  schedule_config_json: string | null;
   created_at: string;
   updated_at: string;
   steps: Array<Record<string, unknown>>;
@@ -1557,6 +1560,8 @@ class TestCoreState {
           status: "draft",
           template_id: typeof req.template_id === "number" ? req.template_id : null,
           assigned_account_ids: assigned,
+          rotation_strategy: req.rotation_strategy === "sticky" ? "sticky" : "round_robin",
+          pause_reason: typeof req.pause_reason === "string" ? req.pause_reason : null,
           rate_limit_min_delay_secs: typeof req.rate_limit_min_delay_secs === "number" ? req.rate_limit_min_delay_secs : 10,
           rate_limit_max_delay_secs: typeof req.rate_limit_max_delay_secs === "number" ? req.rate_limit_max_delay_secs : 30,
           burst_limit_per_batch: typeof req.burst_limit_per_batch === "number" ? req.burst_limit_per_batch : 10,
@@ -1697,6 +1702,9 @@ class TestCoreState {
           existing.description = typeof c.description === "string" ? c.description : null;
           existing.status = typeof c.status === "string" ? c.status : existing.status;
           existing.channel_strategy = typeof c.channel_strategy === "string" ? c.channel_strategy : existing.channel_strategy;
+          if ("schedule_config_json" in c) {
+            existing.schedule_config_json = typeof c.schedule_config_json === "string" ? c.schedule_config_json : null;
+          }
           existing.steps = steps;
           existing.updated_at = now;
         } else {
@@ -1706,6 +1714,7 @@ class TestCoreState {
             description: typeof c.description === "string" ? c.description : null,
             status: typeof c.status === "string" ? c.status : "DRAFT",
             channel_strategy: typeof c.channel_strategy === "string" ? c.channel_strategy : "sequential",
+            schedule_config_json: typeof c.schedule_config_json === "string" ? c.schedule_config_json : null,
             created_at: now,
             updated_at: now,
             steps,
@@ -1916,7 +1925,10 @@ class TestCoreState {
               pausedAt,
               proxyUrl: meta.proxyUrl !== undefined ? meta.proxyUrl : (typeof raw.proxyUrl === "string" ? raw.proxyUrl : null),
               ratePolicyJson: meta.ratePolicyJson ?? (typeof raw.ratePolicyJson === "string" ? raw.ratePolicyJson : "{}"),
-              healthJson: "{}",
+              healthJson: typeof raw.healthJson === "string" ? raw.healthJson : "{}",
+              circuitState: typeof raw.circuitState === "string" ? raw.circuitState : "closed",
+              cooldownUntil: typeof raw.cooldownUntil === "string" ? raw.cooldownUntil : null,
+              circuitReasonVi: typeof raw.circuitReasonVi === "string" ? raw.circuitReasonVi : null,
               connectionStatus: pausedAt !== null ? "paused" : conn,
               workerRunning: running,
               workerPid: running ? 1000 + id : 0,
@@ -1983,6 +1995,32 @@ class TestCoreState {
         this.accountMeta.set(id, cur);
         const list = this.dispatch("Accounts.list", [{ id }]) as Array<Record<string, unknown>>;
         return list[0] ?? null;
+      }
+      case "Accounts.testProxy": {
+        const req = asObj(args[0]);
+        const id = Number(req.id ?? 0);
+        const rawUrl = normStr(req.proxyUrl) || (id > 0 ? normStr(this.accountMeta.get(id)?.proxyUrl) : "");
+        if (rawUrl === "") {
+          return {
+            ok: false,
+            latencyMs: 0,
+            scheme: "",
+            maskedProxy: null,
+            code: "PROXY_MISSING",
+            message: "Chưa nhập địa chỉ Proxy để kiểm tra.",
+          };
+        }
+        const masked = rawUrl.replace(/\b((?:https?|socks5h?):\/\/)[^\s/@:]+:[^\s/@]+@/giu, "$1***@");
+        const scheme = rawUrl.split("://")[0]?.toLowerCase() ?? "http";
+        const fail = rawUrl.includes("fail") || rawUrl.includes("dead");
+        return {
+          ok: !fail,
+          latencyMs: fail ? 0 : 42,
+          scheme,
+          maskedProxy: masked,
+          ...(fail ? { code: "PROXY_CONNECT_FAILED" } : {}),
+          message: fail ? `Không kết nối được proxy ${masked}.` : `Kết nối proxy ${masked} thành công (42 ms).`,
+        };
       }
 
       // ---- Email (RS #571 Wave 3) ----
@@ -2131,6 +2169,20 @@ class TestCoreState {
       case "Email.syncNow": {
         const active = this.emailAccounts.filter((e) => e.enabled && e.imapEnabled && !e.pausedAt);
         return { ok: true, syncedAccounts: active.length, fetchedMessages: 0 };
+      }
+      case "Email.startOAuth": {
+        const req = asObj(args[0]);
+        const provider = normStr(req.provider).toLowerCase() === "microsoft" ? "microsoft" : "google";
+        return {
+          attemptId: `oauth-test-${Date.now().toString(36)}`,
+          provider: provider === "microsoft" ? "oauth2_microsoft" : "oauth2_google",
+          authUrl: `http://127.0.0.1:43111/oauth2/mock-authorize?provider=${provider}`,
+          redirectUri: "http://127.0.0.1:43111/oauth2/callback",
+          expiresInSecs: 180,
+        };
+      }
+      case "Email.cancelOAuth": {
+        return { cancelled: true };
       }
 
       // ---- Zalo ----

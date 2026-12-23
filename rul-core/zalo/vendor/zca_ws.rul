@@ -149,6 +149,8 @@ import region zcactx.buf 23
 import region zcactx.idx 24
 export region zcaws.ev 25
 export region zcaws.state 26
+import region pxy.buf 27
+import region pxy.st 28
 
 # ---- Function Imports ----
 import func base64::init 0
@@ -203,6 +205,10 @@ export func zcaws::request_old_reactions 64
 export func zcaws::disconnect 65
 export func zcaws::request_old_messages_since 68
 export func zcaws::request_old_reactions_since 69
+import func pxy::init 70
+import func pxy::has_env_proxy 71
+import func pxy::set_target 72
+import func pxy::dial_env 73
 
 # ---- C ABI POSIX FFI Imports ----
 ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64 worker_safe=true
@@ -388,7 +394,17 @@ func_region_effect func=58 slots=2..=8,16..=26 pre=owned post=owned
 
 # ---- Exported Function Region Effects ----
 func_region_effect func=zcaws::init slots=0..=18,25,26 pre=owned post=owned
-func_region_effect func=zcaws::connect slots=0..=18,23..=26 pre=owned post=owned
+func_region_effect func=zcaws::connect slots=0..=18,23..=28 pre=owned post=owned
+proof auto rule=region_decl target=27 lo=0 hi=32768 witness=u8:plain
+proof auto rule=region_decl target=28 lo=0 hi=256 witness=i64:plain
+proof auto rule=func_sig target=pxy::init lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=pxy::has_env_proxy lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=pxy::set_target lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=pxy::dial_env lo=1 hi=i64 witness=i64
+func_region_effect func=pxy::init slots=27,28 pre=owned post=owned
+func_region_effect func=pxy::has_env_proxy slots=27,28 pre=owned post=owned
+func_region_effect func=pxy::set_target slots=27,28 pre=owned post=owned
+func_region_effect func=pxy::dial_env slots=27,28 pre=owned post=owned
 func_region_effect func=zcaws::get_fd slots=26 pre=owned post=owned
 func_region_effect func=zcaws::poll_step slots=2..=8,15..=26 pre=owned post=owned
 func_region_effect func=zcaws::request_old_messages slots=6..=8,16..=18,25,26 pre=owned post=owned
@@ -2280,6 +2296,54 @@ End
 %plen = RegionLoad i64x1 26 WS_ST_PORT_LEN
 %path_len = RegionLoad i64x1 26 WS_ST_PATH_LEN
 
+# RS #572: If RSALE_PROXY_URL is set, dial TCP tunnel via shared proxy_dial.rul
+$f60_z0 = Cast u8x1 0
+$f60_has_pxy = Call pxy::has_env_proxy()
+$f60_use_pxy = CmpEq $f60_has_pxy 1
+If $f60_use_pxy
+  _ = Call pxy::init()
+  %i = 0
+  Block
+    Loop
+      $f60_pl1 = CmpLt %i %hlen
+      $f60_pd1 = MaskNot $f60_pl1
+      BrIf $f60_pd1 1
+      $f60_ps1 = Add W_OFF_HOST %i
+      $f60_pb1 = RegionLoad u8x1 25 $f60_ps1
+      RegionStore u8x1 27 %i $f60_pb1
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  local %pport = 24
+  %pport = 0
+  %i = 0
+  Block
+    Loop
+      $f60_pl2 = CmpLt %i %plen
+      $f60_pd2 = MaskNot $f60_pl2
+      BrIf $f60_pd2 1
+      $f60_ps2 = Add W_OFF_PORT %i
+      $f60_pb2 = RegionLoad u8x1 25 $f60_ps2
+      $f60_pc2 = Cast i64x1 $f60_pb2
+      $f60_dg2 = Sub $f60_pc2 48
+      $f60_m10 = Mul %pport 10
+      %pport = Add $f60_m10 $f60_dg2
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f60_pst = Call pxy::set_target(0, %hlen, %pport)
+  $f60_pst_e = CmpLt $f60_pst 0
+  If $f60_pst_e
+    Return ZCA_ERR_NET
+  End
+  %fd = Call pxy::dial_env(0)
+  $f60_pfd_e = CmpLt %fd 0
+  If $f60_pfd_e
+    Return ZCA_ERR_NET
+  End
+Else
 # Prepare struct addrinfo hints (48B zeroed, ai_socktype=SOCK_STREAM at offset 8)
 %i = 0
 Block
@@ -2355,7 +2419,6 @@ RegionStore u8x1 25 W_OFF_OPTVAL $f60_u1
 $f60_o1 = Add W_OFF_OPTVAL 1
 $f60_o2 = Add W_OFF_OPTVAL 2
 $f60_o3 = Add W_OFF_OPTVAL 3
-$f60_z0 = Cast u8x1 0
 RegionStore u8x1 25 $f60_o1 $f60_z0
 RegionStore u8x1 25 $f60_o2 $f60_z0
 RegionStore u8x1 25 $f60_o3 $f60_z0
@@ -2375,6 +2438,7 @@ $f60_ce = CmpLt $f60_cn 0
 If $f60_ce
   _ = FfiCall 7 %fd none none
   Return ZCA_ERR_NET
+End
 End
 
 # Switch socket to O_NONBLOCK via fcntl(F_GETFL/F_SETFL)

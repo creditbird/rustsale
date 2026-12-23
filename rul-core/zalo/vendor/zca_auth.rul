@@ -135,6 +135,8 @@ import region zcah.resp 20
 import region zcah.meta 21
 export region zcaa.buf 22
 export region zcaa.state 23
+import region pxy.buf 24
+import region pxy.st 25
 
 # ---- Function Imports ----
 import func json::init 0
@@ -321,6 +323,28 @@ func_region_effect func=56 slots=0..=23 pre=owned post=owned
 func_region_effect func=57 slots=0..=23 pre=owned post=owned
 func_region_effect func=58 slots=0..=23 pre=owned post=owned
 func_region_effect func=59 slots=0..=23 pre=owned post=owned
+proof auto rule=region_decl target=24 lo=0 hi=32768 witness=u8:plain
+proof auto rule=region_decl target=25 lo=0 hi=256 witness=i64:plain
+func_region_effect func=zcah::request_raw slot=24 pre=owned post=owned
+func_region_effect func=zcah::request_raw slot=25 pre=owned post=owned
+func_region_effect func=zcah::request_encrypted slot=24 pre=owned post=owned
+func_region_effect func=zcah::request_encrypted slot=25 pre=owned post=owned
+func_region_effect func=32 slot=24 pre=owned post=owned
+func_region_effect func=32 slot=25 pre=owned post=owned
+func_region_effect func=zcaa::qr_start slot=24 pre=owned post=owned
+func_region_effect func=zcaa::qr_start slot=25 pre=owned post=owned
+func_region_effect func=zcaa::qr_poll_step slot=24 pre=owned post=owned
+func_region_effect func=zcaa::qr_poll_step slot=25 pre=owned post=owned
+func_region_effect func=zcaa::login_cookie slot=24 pre=owned post=owned
+func_region_effect func=zcaa::login_cookie slot=25 pre=owned post=owned
+func_region_effect func=41 slot=24 pre=owned post=owned
+func_region_effect func=41 slot=25 pre=owned post=owned
+func_region_effect func=42 slot=24 pre=owned post=owned
+func_region_effect func=42 slot=25 pre=owned post=owned
+func_region_effect func=46 slot=24 pre=owned post=owned
+func_region_effect func=46 slot=25 pre=owned post=owned
+func_region_effect func=51 slot=24 pre=owned post=owned
+func_region_effect func=51 slot=25 pre=owned post=owned
 
 # ---- Read-Only Constant Data Segment ----
 data seg 0 {

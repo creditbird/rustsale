@@ -53,6 +53,7 @@ const WA_CREATE_MEMBERS = [
   "name",
   "template_id",
   "assigned_account_ids",
+  "rotation_strategy",
   "rate_limit_min_delay_secs",
   "rate_limit_max_delay_secs",
   "burst_limit_per_batch",

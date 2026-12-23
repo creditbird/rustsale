@@ -143,6 +143,7 @@ ffi oc_rpath "libc.so.6" "realpath" (nul, mut) -> i64;
 ffi oc_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi oc_sock "libc.so.6" "socket" (i, i, i) -> i32;
 ffi oc_conn "libc.so.6" "connect" (i, ro, i) -> i32;
+ffi oc_fcntl "libc.so.6" "fcntl" (i, i, i) -> i32;
 ffi oc_send "libc.so.6" "send" (i, ro, i, i) -> i64;
 ffi oc_recv "libc.so.6" "recv" (i, mut, i, i) -> i64;
 ffi oc_poll "libc.so.6" "poll" (mut, i, i) -> i32;
@@ -277,6 +278,30 @@ func rx_start(now) {
   return 1;
 }
 
+// RS #572: Check if error span contains 429/FloodWait/403/blocked for WA Circuit Breaker
+data OE_PAT_429 str "429";
+data OE_PAT_FLW str "FloodWait";
+data OE_PAT_403 str "403";
+data OE_PAT_BLK str "blocked";
+
+func ob_has_cd(es, soff, slen) {
+  let o = sp_off(es);
+  let n = sp_len(es);
+  if (n < slen || slen <= 0) { return 0; }
+  let i = 0;
+  while (i + slen <= n) {
+    let j = 0;
+    let ok = 1;
+    while (j < slen) {
+      if (mem[o + i + j] != cd[soff + j]) { ok = 0; break; }
+      j += 1;
+    }
+    if (ok == 1) { return 1; }
+    i += 1;
+  }
+  return 0;
+}
+
 // Ends the current job (retry / failure), releases the machine. Always returns -1.
 func ob_finish(cls) {
   if (ld64le(OB_MKIND) == 9) { return rx_finish(cls); }
@@ -284,18 +309,26 @@ func ob_finish(cls) {
   let acc = ld64le(OB_ACC);
   let att = ld64le(OB_ATTEMPT);
   if (cls == 0) {
-    if (att < 3) { wa_db_bridge::db_ob_retry(es, 5 << att); }
+    if (ob_has_cd(es, OE_PAT_429.off, OE_PAT_429.len) == 1 || ob_has_cd(es, OE_PAT_FLW.off, OE_PAT_FLW.len) == 1) {
+      wa_db_bridge::db_ob_fail(0, es, 0);
+      wa_db_bridge::db_cb_trip(acc, 2, 1800);
+    } else if (att < 3) { wa_db_bridge::db_ob_retry(es, 5 << att); }
     else {
       let p = ap_cd(OB_ERRB2, OE_MAXR.off, OE_MAXR.len);
       p = ap_mem(p, sp_off(es), sp_len(es));
       wa_db_bridge::db_ob_fail(0, sp_mk(OB_ERRB2, p - OB_ERRB2), 0);
     }
-  } else if (cls == 1) { wa_db_bridge::db_ob_fail(0, es, 0); }
-  else if (cls == 2) { wa_db_bridge::db_ob_fail(0, es, 1); }
+  } else if (cls == 1) {
+    wa_db_bridge::db_ob_fail(0, es, 0);
+    if (ob_has_cd(es, OE_PAT_403.off, OE_PAT_403.len) == 1 || ob_has_cd(es, OE_PAT_BLK.off, OE_PAT_BLK.len) == 1) {
+      wa_db_bridge::db_cb_trip(acc, 3, 3600);
+    }
+  } else if (cls == 2) { wa_db_bridge::db_ob_fail(0, es, 1); }
   else if (cls == 3) { wa_db_bridge::db_ob_fail(1, es, 0); }
   else {
     wa_db_bridge::db_ob_fail(2, es, 0);
     wa_db_bridge::db_ob_auth_invalid(acc, es);
+    wa_db_bridge::db_cb_trip(acc, 1, 3600);
     st64le(OB_HALT, 1);
   }
   wa_db_bridge::db_close();
@@ -856,6 +889,18 @@ func ob_ip_internal(fam) {
 // resolves OB_UHOST:OB_UPORT (getaddrinfo, numeric or DNS) and connects to the first reachable candidate. fd or -1.
 func ob_net_open(dl) {
   let hl = ld64le(OB_UHL);
+  if (pxy::has_env_proxy() == 1) {
+    pxy::init();
+    if (hl <= 0 || hl > 512) { return 0 - 1; }
+    let pi = 0;
+    while (pi < hl) { pxy_buf[pi] = mem[OB_UHOST + pi]; pi += 1; }
+    if (pxy::set_target(0, hl, ld64le(OB_UPORT)) < 0) { return 0 - 1; }
+    let pfd = pxy::dial_env(ld64le(OB_USSRF) == 0 ? 1 : 0);
+    if (pfd < 0) { return 0 - 1; }
+    let pfl = ob_i32(oc_fcntl(pfd, 3, 0));
+    if (pfl >= 0) { oc_fcntl(pfd, 4, pfl | 2048); }
+    return pfd;
+  }
   let pe = ap_i(OB_UPORTS, ld64le(OB_UPORT));
   mem[pe] = 0;
   zero(OB_UHINT, 48);

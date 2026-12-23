@@ -150,6 +150,7 @@ EOF
 
 tg_dir="$root/rul-core/tg"
 tg_mods=(
+  "$root/rul-core/common/proxy_dial.rul"
   "$tg_dir/vendor/tg_crypto.rul"
   "$tg_dir/vendor/tg_net.rul"
   "$tg_dir/vendor/tg_auth.rul"

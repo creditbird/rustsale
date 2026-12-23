@@ -1,8 +1,7 @@
-import { cleanup, Scroll, signal, Text, View } from "nsh";
-import { Campaigns, Leads } from "../stores/coreBridge";
-import { Templates } from "../stores/coreBridge";
+import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
+import { Accounts, Campaigns, Leads, Templates } from "../stores/coreBridge";
 import { categoriesPage, readPages } from "../stores/crmPages";
-import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
 import { Button as Base } from "nsh/base";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
@@ -10,10 +9,20 @@ import { onLocalEvent } from "../stores/coreEvents";
 import { notify, report } from "../stores/toast";
 import { tickUnifiedCampaignsOnce, UNIFIED_CAMPAIGN_UPDATED_EVENT } from "../stores/unifiedCampaignScheduler";
 import {
-  CHANNELS, CONDITIONS, DELAYS, PLACEHOLDERS, TEMPLATE_CHANNELS, TEMPLATE_STAGES,
-  buildPayload, delayLabel, describeRemoved, filterTemplates, formatStepAnalytics, moveStep, newStep, parseTags, percent, previewSpintax, renumber,
+  accountNickname,
+  normalizeManagedAccount,
+  parseAccountHealth,
+  type ManagedAccount,
+  type RotationStrategy,
+} from "../stores/accounts";
+import { channelLabel, normalizeChannel } from "../stores/channelRegistry";
+import { formatCircuitBreakerLine, unifiedCircuitBreakerEvents } from "../stores/campaign";
+import { MultiAccountSelector, RotationStrategyPicker, type MultiAccountOption } from "../components/outreach/MultiAccountSelector";
+import {
+  CHANNELS, CONDITIONS, DELAYS, PLACEHOLDERS, ROTATION_CHANNELS, TEMPLATE_CHANNELS, TEMPLATE_STAGES,
+  buildPayload, delayLabel, describeRemoved, filterTemplates, formatStepAnalytics, moveStep, newStep, parseTags, parseUnifiedRotation, percent, previewSpintax, renumber,
   statusLabel, stepsToDrafts, stringifyTags, validateCampaign, validateTemplateDraft,
-  type CampaignAnalytics, type RemovedStepImpact, type StepDraft, type StepRecord, type TemplateFolder, type TemplateRecord, type UnifiedCampaign,
+  type CampaignAnalytics, type RemovedStepImpact, type RotationChannelId, type StepDraft, type StepRecord, type TemplateFolder, type TemplateRecord, type UnifiedCampaign, type UnifiedCampaignRotation,
 } from "../stores/campaigns";
 
 interface PickLead { id: number; name: string; phone: string; company: string }
@@ -60,6 +69,61 @@ export function CampaignCenterScreen() {
   const steps = signal<StepDraft[]>([]);
   const buildError = signal<string | null>(null);
   const saving = signal(false);
+  // RS #572 Wave 4: multi-account rotation state for unified campaigns (`schedule_config_json.rotation`).
+  const allAccounts = signal<ManagedAccount[]>([]);
+  const rotationStrategy = signal<RotationStrategy>("round_robin");
+  const rotationAccountIds = signal<Partial<Record<RotationChannelId, number[]>>>({});
+  const rotationTouched = signal(false);
+
+  const loadAccountsForBuilder = async () => {
+    try {
+      await startCore();
+      const raw = (await Accounts.list({ includeDisabled: false })) as unknown[];
+      allAccounts.set(
+        Array.isArray(raw)
+          ? raw.map(normalizeManagedAccount).filter((a): a is ManagedAccount => a !== null)
+          : [],
+      );
+    } catch {
+      /* non-fatal if Accounts.list is unavailable in older harness stubs */
+    }
+  };
+
+  const activeRotationChannels = computed<RotationChannelId[]>(() => {
+    const used = new Set(steps().map((s) => normalizeChannel(s.channel)));
+    return ROTATION_CHANNELS.filter((ch) => used.has(ch));
+  });
+
+  const optionsForChannel = (ch: RotationChannelId): MultiAccountOption[] =>
+    allAccounts()
+      .filter((a) => normalizeChannel(a.channel) === ch && a.enabled !== false)
+      .map((a) => {
+        const paused = (a.pausedAt !== null && a.pausedAt !== "") || a.status === "paused";
+        const health = parseAccountHealth(a.healthJson, a);
+        const online = !paused && (a.workerRunning || a.status === "running" || a.connectionStatus === "connected" || a.connectionStatus === "synced");
+        return {
+          key: String(a.id),
+          accountId: a.id,
+          label: accountNickname(a),
+          subtitle: a.label ? a.displayName : null,
+          colorTag: a.colorTag,
+          todayOutbound: a.todayOutbound,
+          ratePolicyJson: a.ratePolicyJson,
+          online,
+          paused,
+          health,
+          testID: `cc-rot-${ch}-acc-${a.id}`,
+        };
+      });
+
+  const toggleChannelAccount = (ch: RotationChannelId, key: string) => {
+    const id = Number(key);
+    if (!Number.isInteger(id) || id <= 0) return;
+    const cur = rotationAccountIds()[ch] ?? [];
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : cur.concat([id]);
+    rotationAccountIds.set({ ...rotationAccountIds(), [ch]: next });
+    rotationTouched.set(true);
+  };
 
   // editing: the campaign being edited (null = a new one) and where its stored steps are in loading
   const editing = signal<UnifiedCampaign | null>(null);
@@ -73,8 +137,12 @@ export function CampaignCenterScreen() {
     name.set("");
     description.set("");
     steps.set([newStep(1)]);
+    rotationStrategy.set("round_robin");
+    rotationAccountIds.set({});
+    rotationTouched.set(false);
     buildError.set(null);
     building.set(true);
+    void loadAccountsForBuilder();
   };
   const loadEditSteps = async (c: UnifiedCampaign) => {
     editGen += 1;
@@ -98,8 +166,13 @@ export function CampaignCenterScreen() {
     name.set(c.name);
     description.set(c.description ?? "");
     steps.set([]);
+    const parsedRot = parseUnifiedRotation(c.schedule_config_json);
+    rotationStrategy.set(parsedRot.strategy);
+    rotationAccountIds.set(parsedRot.account_ids);
+    rotationTouched.set(false);
     building.set(true);
     void loadEditSteps(c);
+    void loadAccountsForBuilder();
   };
   const closeBuilder = () => {
     editGen += 1;
@@ -136,7 +209,20 @@ export function CampaignCenterScreen() {
     buildError.set(null);
     try {
       const target = editing();
-      const body = buildPayload(name(), description(), steps(), target ?? undefined);
+      const activeChs = activeRotationChannels();
+      const filteredAccIds: Partial<Record<RotationChannelId, number[]>> = {};
+      for (const ch of activeChs) {
+        const ids = rotationAccountIds()[ch];
+        if (Array.isArray(ids) && ids.length > 0) filteredAccIds[ch] = ids;
+      }
+      const hasAnyRotation =
+        rotationTouched() ||
+        Object.keys(filteredAccIds).length > 0 ||
+        rotationStrategy() !== "round_robin";
+      const rotationPayload: UnifiedCampaignRotation | undefined = hasAnyRotation
+        ? { strategy: rotationStrategy(), account_ids: filteredAccIds }
+        : undefined;
+      const body = buildPayload(name(), description(), steps(), target ?? undefined, rotationPayload);
       if (target !== null) {
         const impact = (await Campaigns.unifiedCampaignSaveImpact(target.id, body.steps)) as RemovedStepImpact[];
         if (impact.length > 0) {
@@ -447,6 +533,36 @@ export function CampaignCenterScreen() {
         </View>
       }
     >
+      <If when={unifiedCircuitBreakerEvents().length > 0}>
+        <View testID="cc-circuit-alerts" class="gap-1.5 px-6 pb-3">
+          <Each of={unifiedCircuitBreakerEvents().slice(-3)} key={(ev) => String(ev.id)}>
+            {(ev) => (
+              <View
+                class={`flex-row items-center gap-2 rounded-[10px] border px-3 py-2 ${
+                  ev().campaignPaused
+                    ? "border-danger/35 bg-danger/10"
+                    : "border-warning/35 bg-warning/10"
+                }`}
+              >
+                <Icon
+                  name="triangle-alert"
+                  size={14}
+                  class={ev().campaignPaused ? "shrink-0 tint-danger" : "shrink-0 tint-warning"}
+                />
+                <Badge label="Chống chặn" tone={ev().campaignPaused ? "danger" : "warning"} />
+                <Text
+                  class={`min-w-0 flex-1 text-xs font-medium ${
+                    ev().campaignPaused ? "text-danger" : "text-warning"
+                  }`}
+                >
+                  {formatCircuitBreakerLine(ev())}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
       <If when={!loaded()}><LoadingState rows={4} /></If>
       <If when={loaded() && failed() && campaigns().length === 0}>
         <ErrorState message="Chưa tải được danh sách chiến dịch. Kiểm tra kết nối dữ liệu rồi thử lại." onRetry={() => { void loadList(); }} />
@@ -465,7 +581,16 @@ export function CampaignCenterScreen() {
                     <Text class="truncate text-[13px] font-semibold text-ink">{c().name}</Text>
                     <Text class="truncate text-xs text-ink-secondary">{c().description ?? "Không có mô tả"}</Text>
                   </View>
-                  <Badge label={statusLabel(c().status)} tone={tone(c().status)} />
+                  <View class="shrink-0 flex-row items-center gap-1">
+                    <If when={c().schedule_config_json !== null && c().schedule_config_json !== "" && (parseUnifiedRotation(c().schedule_config_json).strategy === "sticky" || Object.keys(parseUnifiedRotation(c().schedule_config_json).account_ids).length > 0)}>
+                      <Badge
+                        testID={`cc-rotation-badge-${c().id}`}
+                        label={parseUnifiedRotation(c().schedule_config_json).strategy === "sticky" ? "Sticky" : "Round-Robin"}
+                        tone="accent"
+                      />
+                    </If>
+                    <Badge label={statusLabel(c().status)} tone={tone(c().status)} />
+                  </View>
                 </View>
                 <View class="flex-row flex-wrap gap-2">
                   <Button testID={`cc-toggle-${c().id}`} size="sm" disabled={busy() !== null}
@@ -484,7 +609,7 @@ export function CampaignCenterScreen() {
       </If>
 
       <Modal open={building() && pickFor() === null && saveTplFor() === null} title={editing() === null ? "Kịch bản chiến dịch mới" : "Sửa kịch bản chiến dịch"} onClose={closeBuilder}
-        class="m-auto h-[560px] max-h-full w-[720px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+        class="m-auto h-[660px] max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="flex-1 gap-3">
           <Input testID="cc-name" value={name()} placeholder="Tên chiến dịch" onValue={(v) => name.set(v)} />
           <Input testID="cc-desc" value={description()} placeholder="Mô tả (không bắt buộc)" onValue={(v) => description.set(v)} />
@@ -557,6 +682,39 @@ export function CampaignCenterScreen() {
                   </View>
                 )}
               </Each>
+
+              {/* RS #572 Wave 4: Multi-Account Rotation & Anti-Ban per active channel */}
+              <If when={activeRotationChannels().length > 0}>
+                <View testID="cc-rotation-section" class={`gap-3 p-3 ${CARD}`}>
+                  <View class="gap-0.5">
+                    <Text class="text-xs font-semibold text-ink">Phân phối đa tài khoản & chống chặn</Text>
+                    <Text class="text-[11px] text-ink-secondary">
+                      Chọn tài khoản gửi cho từng kênh đang dùng trong kịch bản và chiến lược xoay vòng tự động.
+                    </Text>
+                  </View>
+                  <RotationStrategyPicker
+                    value={rotationStrategy}
+                    onChange={(s) => {
+                      rotationStrategy.set(s);
+                      rotationTouched.set(true);
+                    }}
+                    testIDPrefix="cc-rotation"
+                  />
+                  <Each of={activeRotationChannels()} key={(ch) => ch}>
+                    {(ch) => (
+                      <MultiAccountSelector
+                        title={`Tài khoản ${channelLabel(ch())}`}
+                        items={() => optionsForChannel(ch())}
+                        selectedKeys={() => (rotationAccountIds()[ch()] ?? []).map(String)}
+                        onToggle={(key) => toggleChannelAccount(ch(), key)}
+                        testIDPrefix={`cc-rot-${ch()}`}
+                        showStrategy={false}
+                        emptyText={`Chưa có tài khoản ${channelLabel(ch())} nào (sẽ dùng tài khoản mặc định).`}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </If>
             </View>
           </Scroll>
           <Button testID="cc-add-step" label="Thêm bước" icon="plus" size="sm" disabled={stepsState() !== "ready"} onPress={addStep} />

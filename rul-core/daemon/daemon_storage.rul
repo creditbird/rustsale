@@ -26,34 +26,34 @@ export func dstore::rpc_summary 93
 export func dstore::rpc_clear_cache 95
 export func dstore::rpc_set_limit 97
 
-ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64
-ffi 1 lib="libc.so.6" sym="openat" params=i64,ptr_nul,i64,i64 ret=i64
-ffi 2 lib="libc.so.6" sym="close" params=i64 ret=i64
-ffi 3 lib="libc.so.6" sym="statx" params=i64,ptr_nul,i64,i64,ptr_mut ret=i64
-ffi 4 lib="libc.so.6" sym="unlinkat" params=i64,ptr_nul,i64 ret=i64
-ffi 5 lib="libc.so.6" sym="renameat" params=i64,ptr_nul,i64,ptr_nul ret=i64
-ffi 6 lib="libc.so.6" sym="mkdirat" params=i64,ptr_nul,i64 ret=i64
-ffi 7 lib="libc.so.6" sym="fdopendir" params=i64 ret=i64
-ffi 8 lib="libc.so.6" sym="readdir" params=i64 ret=i64
-ffi 9 lib="libc.so.6" sym="closedir" params=i64 ret=i64
-ffi 10 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
-ffi 11 lib="libc.so.6" sym="strlen" params=i64 ret=i64
-ffi 12 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
-ffi 13 lib="libc.so.6" sym="time" params=i64 ret=i64
-ffi 14 lib="libc.so.6" sym="statvfs" params=ptr_nul,ptr_mut ret=i64
-ffi 15 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,i64 ret=i64
-ffi 16 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64
-ffi 17 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64
-ffi 18 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_nul,i64,i64,i64 ret=i64
-ffi 19 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64
-ffi 20 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64
-ffi 21 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
-ffi 22 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
-ffi 23 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64
-ffi 24 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64
-ffi 25 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
-ffi 26 lib="libsqlite3.so.0" sym="sqlite3_changes" params=i64 ret=i64
-ffi 27 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="openat" params=i64,ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="statx" params=i64,ptr_nul,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="unlinkat" params=i64,ptr_nul,i64 ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="renameat" params=i64,ptr_nul,i64,ptr_nul ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="mkdirat" params=i64,ptr_nul,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="fdopendir" params=i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="readdir" params=i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="closedir" params=i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 13 lib="libc.so.6" sym="time" params=i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="statvfs" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 15 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 16 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64 worker_safe=true
+ffi 17 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64 worker_safe=true
+ffi 18 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_nul,i64,i64,i64 ret=i64 worker_safe=true
+ffi 19 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 20 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
+ffi 21 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 22 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64 worker_safe=true
+ffi 23 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64 worker_safe=true
+ffi 24 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64 worker_safe=true
+ffi 25 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64 worker_safe=true
+ffi 26 lib="libsqlite3.so.0" sym="sqlite3_changes" params=i64 ret=i64 worker_safe=true
+ffi 27 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_safe=true
 
 data seg 0 {
   S_DB_SFX = hex "2f7275737473616c652e6462"
