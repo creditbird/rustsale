@@ -9,33 +9,51 @@ const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
 const TOKEN = "rs603-test-token-0123456789abcdef";
 const FAST_MS = 1000;
+const CLK_TCK = (() => {
+  const r = Bun.spawnSync(["getconf", "CLK_TCK"]);
+  const n = Number(r.stdout.toString().trim());
+  return Number.isFinite(n) && n > 0 ? n : 100;
+})();
 
 let root = "";
+let daemonBin = "";
 let port = 0;
 let proc: ReturnType<typeof Bun.spawn> | undefined;
 const open: Socket[] = [];
 
+async function waitListeningPort(log: string, timeoutMs = 10_000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const m = existsSync(log) && readFileSync(log, "utf8").match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
+    if (m) return Number(m[1]);
+    await Bun.sleep(50);
+  }
+  throw new Error("rsale-daemon did not start");
+}
+
+function readCpuSeconds(pid: number): number {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  const rest = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/);
+  // Fields after "(comm) ": 0=state(3), ..., 11=utime(14), 12=stime(15).
+  const ticks = Number(rest[11]) + Number(rest[12]);
+  return ticks / CLK_TCK;
+}
+
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "rsale-603-"));
-  let bin = process.env.RSALE_DAEMON_BIN || process.env.RUSTSALE_DAEMON_BIN || "";
-  if (!bin) {
+  daemonBin = process.env.RSALE_DAEMON_BIN || process.env.RUSTSALE_DAEMON_BIN || "";
+  if (!daemonBin) {
     const b = Bun.spawnSync([BUILD_SCRIPT, join(root, "build")]);
     if (b.exitCode !== 0) throw new Error(b.stderr.toString());
-    bin = b.stdout.toString().trim().split("\n").pop()!;
+    daemonBin = b.stdout.toString().trim().split("\n").pop()!;
   }
   mkdirSync(join(root, "data"));
   const log = join(root, "stderr.log");
   proc = Bun.spawn(
-    [bin, "--data-dir", join(root, "data"), "--secret-store", "env", "--port", "0", "--worker-bin", "/bin/false", "--engine-bin", "/bin/false"],
+    [daemonBin, "--data-dir", join(root, "data"), "--secret-store", "env", "--port", "0", "--worker-bin", "/bin/false", "--engine-bin", "/bin/false"],
     { stdin: "ignore", stdout: "ignore", stderr: Bun.file(log), env: { ...process.env, RSALE_LOCAL_API_TOKEN: TOKEN } },
   );
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline && !port) {
-    const m = existsSync(log) && readFileSync(log, "utf8").match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
-    if (m) port = Number(m[1]);
-    else await Bun.sleep(50);
-  }
-  if (!port) throw new Error("rsale-daemon did not start");
+  port = await waitListeningPort(log);
 }, 120_000);
 
 afterAll(async () => {
@@ -140,11 +158,119 @@ describe("RS #603 slow clients do not stall the daemon", () => {
     expect(await c.response).toStartWith("HTTP/1.1 413");
   });
 
-  test("half-closed partial request is 400", async () => {
-    const c = await client();
-    c.socket.end("GET /healthz HT");
-    expect(await c.response).toStartWith("HTTP/1.1 400");
+  test("half-closed partial request is 400", () => {
+    // Use a raw OS socket (Python) so half-close (SHUT_WR) is not truncated by
+    // bun 1.3.x node:net shutdown handling before the server's 400 response arrives.
+    const py = [
+      "import socket, sys",
+      "s = socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=5.0)",
+      "s.sendall(b'GET /healthz HT')",
+      "s.shutdown(socket.SHUT_WR)",
+      "chunks = []",
+      "while True:",
+      "    d = s.recv(4096)",
+      "    if not d:",
+      "        break",
+      "    chunks.append(d)",
+      "s.close()",
+      "sys.stdout.buffer.write(b''.join(chunks))",
+    ].join("\n");
+    const r = Bun.spawnSync(["python3", "-c", py, String(port)]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString()).toStartWith("HTTP/1.1 400");
   });
+
+  async function assertPostTickIdleAndFast(stdinMode: "ignore" | "pipe") {
+    const dir = mkdtempSync(join(root, `tick-${stdinMode}-`));
+    const dataDir = join(dir, "data");
+    mkdirSync(dataDir);
+    const log = join(dir, "stderr.log");
+    const tickMs = 800;
+    const child = Bun.spawn(
+      [
+        daemonBin,
+        "--data-dir",
+        dataDir,
+        "--secret-store",
+        "env",
+        "--port",
+        "0",
+        "--worker-bin",
+        "/bin/false",
+        "--engine-bin",
+        "/bin/false",
+      ],
+      {
+        stdin: stdinMode,
+        stdout: "ignore",
+        stderr: Bun.file(log),
+        env: {
+          ...process.env,
+          RSALE_LOCAL_API_TOKEN: TOKEN,
+          RSALE_CAMPAIGN_TICK_MS: String(tickMs),
+        },
+      },
+    );
+    try {
+      const childPort = await waitListeningPort(log);
+
+      // Wait past tick 1 (first tick passes 60 to Call 29) and measure idle CPU.
+      await Bun.sleep(tickMs + 150);
+      const cpu1Start = readCpuSeconds(child.pid);
+      const wall1Start = performance.now();
+      await Bun.sleep(500);
+      const cpu1Delta = readCpuSeconds(child.pid) - cpu1Start;
+      const wall1Sec = (performance.now() - wall1Start) / 1000;
+      const cpu1Ratio = cpu1Delta / wall1Sec;
+
+      // Wait past tick 2 (subsequent ticks pass 0 to Call 29) and measure idle CPU.
+      await Bun.sleep(Math.max(250, tickMs - 400));
+      const cpu2Start = readCpuSeconds(child.pid);
+      const wall2Start = performance.now();
+      await Bun.sleep(500);
+      const cpu2Delta = readCpuSeconds(child.pid) - cpu2Start;
+      const wall2Sec = (performance.now() - wall2Start) / 1000;
+      const cpu2Ratio = cpu2Delta / wall2Sec;
+
+      // Probe /healthz 5 times sequentially after tick 2: if poll() is watching
+      // stdin (fd 0) on an open pipe instead of epoll_fd, each probe stalls up to 500 ms.
+      const latencies: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        const res = await fetch(`http://127.0.0.1:${childPort}/healthz`, {
+          signal: AbortSignal.timeout(2_000),
+        });
+        await res.text();
+        expect([200, 503]).toContain(res.status);
+        latencies.push(performance.now() - t0);
+      }
+      latencies.sort((a, b) => a - b);
+      const medianMs = latencies[Math.floor(latencies.length / 2)]!;
+
+      expect(cpu1Ratio).toBeLessThan(0.25);
+      expect(cpu2Ratio).toBeLessThan(0.25);
+      expect(medianMs).toBeLessThan(100);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }
+
+  test(
+    "stays idle and fast after campaign ticks (stdin=/dev/null)",
+    async () => {
+      await assertPostTickIdleAndFast("ignore");
+    },
+    15_000,
+  );
+
+  test(
+    "stays idle and fast after campaign ticks (stdin=pipe)",
+    async () => {
+      await assertPostTickIdleAndFast("pipe");
+    },
+    15_000,
+  );
 
   test(
     "a request still incomplete after 10 s is answered 400 and closed",

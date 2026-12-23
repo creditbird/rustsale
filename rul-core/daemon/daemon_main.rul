@@ -3546,7 +3546,7 @@ Func 30
 $0 = LocalGet 0
 $1 = LocalGet 1
 %2 = 1
-%6 = Call 44($0)
+%7 = Call 44($0)
 $2 = SysClockGettime 1
 %4 = Div $2 1000000
 %3 = Add %4 $1
@@ -3582,7 +3582,7 @@ If $11
 %5 = 500
 End
 End
-$ready = Call 36(%6, %5)
+$ready = Call 36(%7, %5)
 $no_h = CmpLt $0 0
 $has_h = MaskNot $no_h
 If $has_h
