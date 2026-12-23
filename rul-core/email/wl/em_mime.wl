@@ -191,6 +191,7 @@ data C_URL str "url";
 data C_BORDER_RAD str "border-radius";
 data C_LIN_GRAD str "linear-gradient";
 data C_QUOT_ENT str "&quot;";
+data C_AMP_ENT str "&amp;";
 
 // Auth-Results keywords
 data A_SPF str "spf=";
@@ -1166,6 +1167,39 @@ func decode_entity_at(src, pos, slen) {
   return (consumed << 32) | ((cp + 2) & 0xFFFFFFFF);
 }
 
+// RS #580 R2 (B4.3/N3): lenient numeric character reference at mem[src+pos] == '&' followed by '#'.
+// Browsers (HTML5) decode `&#106avascript:` and `&#x6a` even WITHOUT the closing ';', so the sanitizer must too.
+// Returns packed (consumed << 32) | (codepoint + 2), or 0 when mem[src+pos..] is not a numeric reference.
+func decode_num_ref_lenient(src, pos, slen) {
+  let j = pos + 2;
+  if (j >= slen) { return 0; }
+  let hex = 0;
+  if (mem[src + j] == 120 || mem[src + j] == 88) { hex = 1; j += 1; }
+  let ds = j;
+  let cp = 0;
+  while (j < slen && j - ds < 16) {
+    let ch = mem[src + j];
+    let dv = -1;
+    if (hex == 1) { dv = hex_val(ch); }
+    else if (ch >= 48 && ch <= 57) { dv = ch - 48; }
+    if (dv < 0) { break; }
+    if (cp <= 0x10FFFF) {
+      if (hex == 1) { cp = (cp << 4) | dv; } else { cp = cp * 10 + dv; }
+    }
+    j += 1;
+  }
+  if (j == ds) { return 0; }
+  if (j < slen && mem[src + j] == 59) { j += 1; }
+  return ((j - pos) << 32) | ((cp + 2) & 0xFFFFFFFF);
+}
+
+// RS #580 R2 (N3): 1 when codepoint is a C0 control (except TAB/LF/FF/CR), NUL, DEL or C1 control.
+func is_ctl_cp(cp) {
+  if (cp == 9 || cp == 10 || cp == 12 || cp == 13) { return 0; }
+  if (cp < 32 || cp == 127 || (cp >= 0x80 && cp <= 0x9F)) { return 1; }
+  return 0;
+}
+
 // Emits a Unicode codepoint as UTF-8 into mem[dst+op..dst+dcap), filtering control & invisible chars.
 func emit_utf8_clean(dst, op, dcap, cp) {
   if (cp == 9 || cp == 0xA0) {
@@ -1210,6 +1244,35 @@ func emit_utf8_clean(dst, op, dcap, cp) {
   return op;
 }
 
+// RS #580 R2 (B4.1): decodes HTML character references of an attribute VALUE in place, exactly once like a browser
+// does, so the CSS sanitizer sees what the browser will see (`position&#58;fixed`, `expr&#101;ssion`, `behavior&#x3a;`).
+// Output never grows (each reference is longer than its UTF-8 encoding). Returns the new length.
+func decode_entities_inplace(off, len) {
+  let r = 0;
+  let w = 0;
+  while (r < len) {
+    let c = mem[off + r];
+    if (c == 38 && r + 1 < len) {
+      let dec = 0;
+      if (mem[off + r + 1] == 35) { dec = decode_num_ref_lenient(off, r, len); }
+      else { dec = decode_entity_at(off, r, len); }
+      let consumed = (dec >> 32) & 0xFFFFFFFF;
+      let tag = dec & 0xFFFFFFFF;
+      if (consumed > 0) {
+        if (tag >= 2) {
+          w = emit_utf8_clean(off, w, r + consumed, tag - 2);
+        }
+        r += consumed;
+        continue;
+      }
+    }
+    mem[off + w] = c;
+    w += 1;
+    r += 1;
+  }
+  return w;
+}
+
 // ---------------- HTML Helpers (Quote-Aware Tag End, Hidden Style, Block/Void Tags) ----------------
 
 // Finds closing '>' for tag starting at src+start_lt, respecting "..." and '...' quotes!
@@ -1230,6 +1293,9 @@ func find_tag_end(src, start_lt, slen) {
     }
     i += 1;
   }
+  // RS #580 R2 (B3): quote still open at EOF -> a browser drops the whole tail, so do the same (never leak the tail
+  // of `<meta name='>' http-equiv=... a=">` as text). Only when the 16 KiB cap was hit first keep the lenient fallback.
+  if (in_q != 0 && i >= slen) { return slen - 1; }
   if (first_gt >= 0) { return first_gt; }
   return i < slen ? i : (slen - 1);
 }
@@ -1531,7 +1597,10 @@ func normalize_url_for_check(off, ulen) {
   while (i < ulen && op < 512) {
     let c = mem[off + i];
     if (c == 38) {
-      let dec = decode_entity_at(off, i, ulen);
+      // RS #580 R2 (B4.3): numeric references decode even without the closing ';' (&#106avascript:, &#x6a).
+      let dec = 0;
+      if (i + 1 < ulen && mem[off + i + 1] == 35) { dec = decode_num_ref_lenient(off, i, ulen); }
+      else { dec = decode_entity_at(off, i, ulen); }
       let consumed = (dec >> 32) & 0xFFFFFFFF;
       let tag = dec & 0xFFFFFFFF;
       if (consumed > 0) {
@@ -1579,22 +1648,67 @@ func is_dangerous_url(off, ulen) {
 // and dangerous url(javascript:|vbscript:|data:text/html|data:image/svg+xml).
 // Sets st[MS_SAN_RICH]=1 on background/border-radius/linear-gradient and st[MS_SAN_REMOTE]=1 on url(http(s)://...).
 func sanitize_css_mem(src, slen, dst, dcap) {
-  // Pre-pass: strip CSS comments /* ... */ in-place in mem[src..src+slen) so comment-split obfuscation
-  // like `pos/*x*/ition: fixed` or `expr/*x*/ession(` is completely defeated!
-  let ri = 0;
-  let wi = 0;
-  while (ri < slen) {
-    if (mem[src + ri] == 47 && ri + 1 < slen && mem[src + ri + 1] == 42) {
-      ri += 2;
-      while (ri + 1 < slen && !(mem[src + ri] == 42 && mem[src + ri + 1] == 47)) { ri += 1; }
-      if (ri + 1 < slen) { ri += 2; } else { ri = slen; }
-      continue;
+  // Pre-pass (RS #580 R2 B4.2): strip CSS comments /* ... */ AND decode CSS backslash escapes in place in
+  // mem[src..src+slen) so obfuscation like `pos/*x*/ition`, `pos\69tion: fixed`, `\40import`, `expr\65ssion(` and
+  // `url(javascript\3a ...)` is completely defeated. Only printable ASCII escapes are decoded; escapes of `\`, `<`,
+  // `>`, controls and non-ASCII stay verbatim (they are inert and must never be able to close <style> or re-escape).
+  // Every transformation shrinks the text, so the pass repeats (max 4) until stable (`\2f*` -> `/*` nesting).
+  let rounds = 0;
+  while (rounds < 4) {
+    let ri = 0;
+    let wi = 0;
+    while (ri < slen) {
+      let c0 = mem[src + ri];
+      if (c0 == 47 && ri + 1 < slen && mem[src + ri + 1] == 42) {
+        ri += 2;
+        while (ri + 1 < slen && !(mem[src + ri] == 42 && mem[src + ri + 1] == 47)) { ri += 1; }
+        if (ri + 1 < slen) { ri += 2; } else { ri = slen; }
+        continue;
+      }
+      if (c0 == 92) {
+        let es = ri;
+        ri += 1;
+        if (ri >= slen) { break; }
+        let e = mem[src + ri];
+        let cp = -1;
+        if (hex_val(e) >= 0) {
+          cp = 0;
+          let nd = 0;
+          while (ri < slen && nd < 6 && hex_val(mem[src + ri]) >= 0) {
+            cp = (cp << 4) | hex_val(mem[src + ri]);
+            ri += 1;
+            nd += 1;
+          }
+          if (ri < slen) {
+            let ws = mem[src + ri];
+            if (ws == 13 && ri + 1 < slen && mem[src + ri + 1] == 10) { ri += 2; }
+            else if (ws == 32 || ws == 9 || ws == 10 || ws == 13 || ws == 12) { ri += 1; }
+          }
+        } else if (e >= 32 && e < 127) {
+          cp = e;
+          ri += 1;
+        } else {
+          // `\` + newline/control/non-ASCII: keep the 2 bytes verbatim
+          cp = -1;
+          ri += 1;
+        }
+        if (cp >= 32 && cp < 127 && cp != 92 && cp != 60 && cp != 62) {
+          mem[src + wi] = cp;
+          wi += 1;
+        } else {
+          let q = es;
+          while (q < ri) { mem[src + wi] = mem[src + q]; wi += 1; q += 1; }
+        }
+        continue;
+      }
+      mem[src + wi] = c0;
+      wi += 1;
+      ri += 1;
     }
-    mem[src + wi] = mem[src + ri];
-    wi += 1;
-    ri += 1;
+    if (wi >= slen) { break; }
+    slen = wi;
+    rounds += 1;
   }
-  slen = wi;
 
   let i = 0;
   let op = 0;
@@ -1695,13 +1809,19 @@ func sanitize_css_mem(src, slen, dst, dcap) {
         let u_st = k + 1;
         let q = 0;
         let u_en = u_st;
+        let u_dep = 0;
         while (u_en < slen) {
           let uc = mem[src + u_en];
           if (q != 0) {
             if (uc == q) { q = 0; }
           } else {
             if (uc == 34 || uc == 39) { q = uc; }
-            else if (uc == 41) { break; }
+            else if (uc == 40) { u_dep += 1; }
+            else if (uc == 41) {
+              // RS #580 R2 (B4.2): nested parens inside url(...) (`url(javascript:alert(2))`) must be balanced
+              if (u_dep == 0) { break; }
+              u_dep -= 1;
+            }
           }
           u_en += 1;
         }
@@ -1726,32 +1846,6 @@ func sanitize_css_mem(src, slen, dst, dcap) {
     i += 1;
   }
   return op;
-}
-
-// Checks if tag attribute range [off..en) contains `http-equiv` attribute name.
-func tag_has_http_equiv(off, en) {
-  let i = off;
-  while (i < en) {
-    while (i < en && mem[i] <= 32) { i += 1; }
-    if (i >= en || mem[i] == 47 || mem[i] == 62) { break; }
-    let an_st = i;
-    while (i < en && mem[i] > 32 && mem[i] != 61 && mem[i] != 47 && mem[i] != 62) { i += 1; }
-    let an_len = i - an_st;
-    if (m_eq_ci_cd(an_st, an_len, C_HTTP_EQUIV.off, C_HTTP_EQUIV.len)) { return 1; }
-    while (i < en && mem[i] <= 32) { i += 1; }
-    if (i < en && mem[i] == 61) {
-      i += 1;
-      while (i < en && mem[i] <= 32) { i += 1; }
-      if (i < en && (mem[i] == 34 || mem[i] == 39)) {
-        let q = mem[i]; i += 1;
-        while (i < en && mem[i] != q) { i += 1; }
-        if (i < en) { i += 1; }
-      } else {
-        while (i < en && mem[i] > 32 && mem[i] != 62) { i += 1; }
-      }
-    }
-  }
-  return 0;
 }
 
 func is_url_attr(off, alen) {
@@ -1823,6 +1917,8 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
       st[MS_SAN_STYLE_CNT] = st[MS_SAN_STYLE_CNT] + 1;
       if (has_val && av_len > 0) {
         let cap_s = av_len < 7600 ? av_len : 7600;
+        // RS #580 R2 (B4.1): decode HTML entities of the style value (in place, once like a browser) BEFORE sanitizing
+        cap_s = decode_entities_inplace(av_st, cap_s);
         let sl = sanitize_css_mem(av_st, cap_s, MH_CSS_ATTR, 7600);
         if (sl > 0 && op + an_len + sl + 8 <= dcap) {
           mem[dst + op] = 32; op += 1;
@@ -1832,6 +1928,7 @@ func sanitize_tag_attrs(a_sp, dst, op, dcap_img) {
           while (k < sl && op + 8 <= dcap) {
             let sc = mem[MH_CSS_ATTR + k];
             if (sc == 34) { op = m_ap_cd(dst + op, C_QUOT_ENT.off, C_QUOT_ENT.len) - dst; }
+            else if (sc == 38) { op = m_ap_cd(dst + op, C_AMP_ENT.off, C_AMP_ENT.len) - dst; }
             else { mem[dst + op] = sc; op += 1; }
             k += 1;
           }
@@ -1920,12 +2017,11 @@ func sanitize_html(src, slen, dst, dcap) {
         continue;
       }
       if (!in_style && i + 1 < slen && mem[src + i + 1] == 33) {
-        let te = find_tag_end(src, i, slen);
-        if (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript == 0) {
-          let tlen_d = te - i + 1;
-          if (op + tlen_d <= dcap) { m_cpy(dst + op, src + i, tlen_d); op += tlen_d; }
-        }
-        i = te + 1;
+        // RS #580 R2 (B3): `<!...>` (doctype, CDATA, bogus comment) is DROPPED, never passed through. HTML5 ends a bogus
+        // comment at the FIRST '>' regardless of quotes (`<!x "> <script>...`), so scan to it without quote tracking.
+        let j = i + 2;
+        while (j < slen && mem[src + j] != 62) { j += 1; }
+        i = j + 1;
         continue;
       }
 
@@ -1990,7 +2086,8 @@ func sanitize_html(src, slen, dst, dcap) {
       if (m_eq_ci_cd(src + t_st, tlen, T_EMBED.off, T_EMBED.len) || m_eq_ci_cd(src + t_st, tlen, T_BASE.off, T_BASE.len) || m_eq_ci_cd(src + t_st, tlen, T_LINK.off, T_LINK.len)) {
         i = te + 1; continue;
       }
-      if (m_eq_ci_cd(src + t_st, tlen, T_META.off, T_META.len) && tag_has_http_equiv(src + t_en, src + te)) {
+      // RS #580 R2 (B3): EVERY <meta> is dropped (not only http-equiv ones): quote tricks hid http-equiv from the scan
+      if (m_eq_ci_cd(src + t_st, tlen, T_META.off, T_META.len)) {
         i = te + 1; continue;
       }
       if (!is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
@@ -2043,6 +2140,17 @@ func sanitize_html(src, slen, dst, dcap) {
     if (in_style || (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript > 0)) {
       i += 1; continue;
     }
+    // RS #580 R2 (N3): drop control characters (raw, UTF-8 C1 and numeric references like &#x8;) so the spool never
+    // renders a tofu box.
+    if (c == 38 && i + 1 < slen && mem[src + i + 1] == 35) {
+      let nd = decode_num_ref_lenient(src, i, slen);
+      let nconsumed = (nd >> 32) & 0xFFFFFFFF;
+      if (nconsumed > 0 && is_ctl_cp((nd & 0xFFFFFFFF) - 2) == 1) {
+        i += nconsumed; continue;
+      }
+    }
+    if ((c < 32 && c != 9 && c != 10 && c != 12 && c != 13) || c == 127) { i += 1; continue; }
+    if (c == 0xC2 && i + 1 < slen && mem[src + i + 1] >= 0x80 && mem[src + i + 1] <= 0x9F) { i += 2; continue; }
     mem[dst + op] = c;
     op += 1;
     i += 1;
