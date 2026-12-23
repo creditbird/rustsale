@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-58
+- RS #591 (PR #592): non-blocking chunked IMAP sync, directChatAccounts providerAccountKey, and AccountsHub deduplication (0 Rust)
+
 * Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-57
 - RS #580 (PR #581): enterprise email reader — MIME spool, zero-XSS sanitizer, RFC 5322 Date, Gmail-style card (0 Rust)
 
