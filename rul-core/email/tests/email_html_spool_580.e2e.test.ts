@@ -1079,6 +1079,35 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         keep: ["<p>Giá &lt; 500k gọi 0909123456</p>", "<p>I &lt;3 you</p>"],
         html: "<p>Giá < 500k gọi 0909123456</p><p>I <3 you</p>",
       },
+      // RS #602: <script>/<style> content is raw text, so a tag name inside it neither opens nor closes anything
+      {
+        id: "602-script-string",
+        keep: ["KEEP_T1", "KEEP_T2"],
+        html: '<p>KEEP_T1</p><script>var a = "<style>", b = "<!--", c = "</div>";</script><p>KEEP_T2</p>',
+      },
+      {
+        // `</script>` inside `<!-- <script> ... -->` does not end the script, as in a browser
+        id: "602-script-escaped",
+        keep: ["KEEP_T1", "KEEP_T2"],
+        html: "<p>KEEP_T1</p><script><!--\nw('<script></script>SMUGGLED_602')\n--></script><p>KEEP_T2</p>",
+      },
+      {
+        id: "602-style-raw",
+        keep: ["KEEP_T1", "KEEP_T2", '.k{content:"'],
+        html: '<p>KEEP_T1</p><style>.k{content:"<a x=\'</styles><script>"}</style><p>KEEP_T2</p>',
+      },
+      {
+        id: "602-empty-names",
+        keep: ["KEEP_T1", "&lt;/</p>", "&lt;?</p>"],
+        html: "<p>KEEP_T1 </</p><p><?</p>",
+      },
+      {
+        id: "602-css-url",
+        keep: ["KEEP_T1", "url(url(a)", "url(https://ok.example/b.png)"],
+        html:
+          "<p>KEEP_T1</p><style>.a{x:url(url(a)}.b{background:url(https://ok.example/b.png)}" +
+          ".c{background:url(a url( ' java\tscript:alert(1)' ) b)}</style>",
+      },
     ];
 
     payloads.forEach((p, k) => {
@@ -1172,6 +1201,13 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         expect(out, out).not.toMatch(/<img[\s/]+data-m1/i);
       }
       // RS #589 B3: the plain-text fallback keeps the same words
+      // RS #602: the plain-text fallback keeps the words after a script that mentions a tag, and no script source
+      for (const id of ["602-script-string", "602-script-escaped", "602-style-raw"]) {
+        const row = db.query("SELECT text_content FROM messages WHERE provider_message_id = ?").get(`<r2-${id}@evil.example>`) as any;
+        expect(String(row.text_content), id).toContain("KEEP_T2");
+        expect(String(row.text_content), id).not.toContain("SMUGGLED_602");
+      }
+      expect(spools["602-script-escaped"]).not.toContain("SMUGGLED_602");
       const rawLt = db.query("SELECT text_content FROM messages WHERE provider_message_id = ?").get("<r2-589-raw-lt@evil.example>") as any;
       expect(rawLt.text_content).toContain("Giá < 500k gọi 0909123456");
       expect(rawLt.text_content).toContain("I <3 you");
@@ -1183,4 +1219,74 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       await imap.stop();
     }
   });
+
+  // RS #602: each of these kept the worker busy for tens of seconds at this size; all are linear now (well under 1 s).
+  test("5. crafted HTML cannot occupy the sanitizer (RS #602)", async () => {
+    const dataDir = join(tmpRoot, "data-602");
+    mkdirSync(dataDir, { recursive: true });
+    createBaseDb(dataDir).close();
+    const imap = new SimpleMockImap("user@rsale.test", "secret-pass-580");
+    const imapPort = await imap.start();
+    const size = 512 * 1024;
+    const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const bodies = [
+      "<style>" + fill("<"),
+      "<svg><style>" + fill("<"),
+      fill("</"),
+      fill('<a x=">" '),
+      "<style>" + fill("url("),
+    ];
+    bodies.forEach((body, k) => {
+      imap.addMail(
+        k + 1,
+        [
+          "From: attacker@evil.example",
+          "To: user@rsale.test",
+          `Subject: 602 ${k}`,
+          "Date: Wed, 23 Dec 2026 10:00:00 +0700",
+          `Message-ID: <r602-${k}@evil.example>`,
+          "MIME-Version: 1.0",
+          "Content-Type: text/html; charset=UTF-8",
+          "Content-Transfer-Encoding: base64",
+          "",
+          Buffer.from("<p>KEEP_602</p>" + body).toString("base64").replace(/.{76}/g, "$&\r\n"),
+          "",
+        ].join("\r\n"),
+      );
+    });
+    const worker = new NdjsonClient(emailBin, ["--data-dir", dataDir, "--secret-store", "file", "--stdio"]);
+    try {
+      const started = performance.now();
+      const saved = await worker.call("email.save", {
+        fromEmail: "user@rsale.test",
+        fromName: "User RSale",
+        smtpHost: "127.0.0.1",
+        smtpPort: 2525,
+        smtpSecurity: "NONE",
+        smtpUsername: "user@rsale.test",
+        password: "secret-pass-580",
+        imapEnabled: true,
+        imapHost: "127.0.0.1",
+        imapPort,
+        imapSecurity: "NONE",
+        imapUsername: "user@rsale.test",
+      });
+      expect(saved.err).toBeUndefined();
+      const stored = () => {
+        const probe = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const n = (probe.query("SELECT count(*) AS n FROM messages WHERE text_content LIKE '%KEEP_602%'").get() as any).n;
+        probe.close();
+        return n as number;
+      };
+      for (let round = 0; round < 12 && stored() < bodies.length; round++) {
+        const syncRes = await worker.call("email.syncNow", { accountId: saved.ok.channelAccountId }, undefined, 15_000);
+        expect(syncRes.err).toBeUndefined();
+      }
+      expect(stored()).toBe(bodies.length);
+      expect(performance.now() - started).toBeLessThan(15_000);
+    } finally {
+      await worker.stop();
+      await imap.stop();
+    }
+  }, 30_000);
 });
