@@ -47,6 +47,8 @@ import region sv.cfg 42
 import region sv.name 43
 import region sv.val 44
 import region sv.meta 45
+import region dintake.buf 46
+import region dintake.st 47
 import func io::write_all_out 0
 import func io::fmt_u64_out 1
 import func dmed::init 2
@@ -74,6 +76,8 @@ import func ddesk::accept_http 38
 import func dpool::init 40
 import func dskill::route 41
 import func dskill::serve 42
+import func dintake::next 43
+import func dintake::init 44
 export func daemon::main 27
 ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
@@ -149,7 +153,7 @@ proof 59 rule=func_sig target=22 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 60 rule=func_sig target=23 lo=1 hi=i64 witness=i64
 proof 61 rule=func_sig target=24 lo=2 hi=i64,i64 witness=i64
 proof 62 rule=func_sig target=25 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 63 rule=func_sig target=26 lo=1 hi=i64 witness=i64
+proof 63 rule=func_sig target=26 lo=2 hi=i64,i64 witness=i64
 proof 64 rule=func_sig target=27 lo=0 hi=0 witness=i64
 proof 65 rule=func_sig target=28 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 66 rule=func_sig target=29 lo=1 hi=i64 witness=i64
@@ -177,6 +181,10 @@ proof 87 rule=region_decl target=44 lo=0 hi=131072 witness=u8:plain
 proof 88 rule=region_decl target=45 lo=0 hi=64 witness=i64:plain
 proof 89 rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
 proof 90 rule=func_sig target=42 lo=3 hi=i64,i64,i64 witness=i64
+proof 91 rule=region_decl target=46 lo=0 hi=17825856 witness=u8:plain
+proof 92 rule=region_decl target=47 lo=0 hi=136 witness=i64:plain
+proof 93 rule=func_sig target=43 lo=0 hi=0 witness=i64
+proof 94 rule=func_sig target=44 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=10..=13 pre=owned post=owned
@@ -204,10 +212,10 @@ func_region_effect func=23 slot=33 pre=owned post=owned
 func_region_effect func=24 slot=33 pre=owned post=owned
 func_region_effect func=25 slots=0,24 pre=owned post=owned
 func_region_effect func=26 slots=0..=33,36..=45 pre=owned post=owned
-func_region_effect func=27 slots=0..=45 pre=owned post=owned
+func_region_effect func=27 slots=0..=47 pre=owned post=owned
 func_region_effect func=28 slots=0,12..=15,17..=20,34,36,37 pre=owned post=owned
 func_region_effect func=29 slots=1..=4,17..=22,24..=32,36,37,40..=45 pre=owned post=owned
-func_region_effect func=30 slots=0..=45 pre=owned post=owned
+func_region_effect func=30 slots=0..=47 pre=owned post=owned
 func_region_effect func=31 slots=1..=4,17..=22,35..=45 pre=owned post=owned
 func_region_effect func=32 slots=1..=4,17..=22,35..=45 pre=owned post=owned
 func_region_effect func=33 slots=1..=4,17..=22,35..=45 pre=owned post=owned
@@ -220,6 +228,8 @@ func_region_effect func=39 slot=0 pre=owned post=owned
 func_region_effect func=40 slots=1..=4,17..=22,36,37,40..=45 pre=owned post=owned
 func_region_effect func=41 slot=33 pre=owned post=owned
 func_region_effect func=42 slots=0,33 pre=owned post=owned
+func_region_effect func=43 slots=33,46,47 pre=owned post=owned
+func_region_effect func=44 slots=46,47 pre=owned post=owned
 # func 15: write_seg_fd(i64, i64, i64) -> i64
 Func 15
 %3 = 0
@@ -905,35 +915,12 @@ If $100
 Call 20($0, $2)
 End
 End 0
-# func 26: handle_http_conn(i64) -> i64
+# func 26: handle_http_conn(fd, len) -> i64; request bytes are in hrx (RS #603)
 Func 26
 $0 = LocalGet 0
-%1 = 0
-%2 = -1
-Block
-Loop
-$1 = LocalGet 1
-$2 = CmpLt $1 32768
-$3 = MaskNot $2
-BrIf $3 1
-$4 = Sub 32768 $1
-$r26_b1 = FfiBuf 33 ptr_mut $1 $4
-$5 = FfiCall 9 $0 $r26_b1 $4
-$7 = CmpGt $5 0
-$8 = MaskNot $7
-BrIf $8 1
-$9 = Add $1 $5
-%1 = $9
-$10 = Call 23($9)
-$11 = CmpLt $10 0
-$12 = MaskNot $11
-If $12
+%1 = LocalGet 1
+$10 = Call 23(%1)
 %2 = $10
-Br 2
-End
-Br 0
-End
-End
 $13 = CmpLt %2 0
 If $13
 Call 15($0, 1845, 166)
@@ -1319,22 +1306,6 @@ Call 15($0, 2728, 181)
 Return 0
 End
 $178 = Add $14 $176
-Block
-Loop
-$179 = LocalGet 1
-$180 = CmpLt $179 $178
-$181 = MaskNot $180
-BrIf $181 1
-$182 = Sub $178 $179
-$r26_b2 = FfiBuf 33 ptr_mut $179 $182
-$183 = FfiCall 9 $0 $r26_b2 $182
-$185 = CmpGt $183 0
-$186 = MaskNot $185
-BrIf $186 1
-%1 = Add $179 $183
-Br 0
-End
-End
 $187 = CmpLt %1 $178
 If $187
 Call 15($0, 1845, 166)
@@ -3575,6 +3546,7 @@ Func 30
 $0 = LocalGet 0
 $1 = LocalGet 1
 %2 = 1
+%7 = Call 44($0)
 $2 = SysClockGettime 1
 %4 = Div $2 1000000
 %3 = Add %4 $1
@@ -3610,17 +3582,16 @@ If $11
 %5 = 500
 End
 End
-$ready = Call 36($0, %5)
-$is_rd = CmpEq $ready 1
-$has_h = CmpLt $0 0
-$nhas_h = MaskNot $has_h
-$do_ac = MaskAnd $is_rd $nhas_h
-If $do_ac
-$41 = Call 38($0)
+$ready = Call 36(%7, %5)
+$no_h = CmpLt $0 0
+$has_h = MaskNot $no_h
+If $has_h
+$41 = Call 43()
 $43 = CmpLt $41 0
 $44 = MaskNot $43
 If $44
-Call 26($41)
+$len = RegionLoad i64x1 47 3
+Call 26($41, $len)
 FfiCall 11 $41
 End
 End

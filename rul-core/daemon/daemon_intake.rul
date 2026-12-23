@@ -1,0 +1,573 @@
+# RS #603: non-blocking HTTP intake for rsale-daemon. A connection reaches the serial
+# handler only once its request has fully arrived, so a slow or silent client never
+# stalls the daemon loop. 32 slots; the oldest is evicted when all are busy; a request
+# still incomplete after 10 s is handed over as is (the handler answers 4xx).
+# dintake.buf: 32 x 557056 request bytes (32 KiB header + 512 KiB body), then
+#   17825792 epoll_event {events = EPOLLIN}, 17825824 struct timeval {5 s, 0}.
+# dintake.st: [0] scan cursor, [1] listen fd, [2] epoll fd, [3] delivered length,
+#   then 4 words per slot at 8 + slot*4: fd+1 (0 = free), length, needed (0 = unknown), deadline ms.
+cap FFI|CLOCK|DIVERGE
+import region dmain.hrx 0
+export region dintake.buf 1
+export region dintake.st 2
+export func dintake::init 0
+export func dintake::next 1
+ffi 0 lib="libc.so.6" sym="recv" params=i64,ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="accept4" params=i64,i64,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="fcntl" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="epoll_create1" params=i64 ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="epoll_ctl" params=i64,i64,i64,ptr_ro ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="setsockopt" params=i64,i64,i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="__errno_location" params=none ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+data seg 0 "content-length:"
+proof 2 rule=region_decl target=0 lo=0 hi=557056 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=17825856 witness=u8:plain
+proof 4 rule=region_decl target=2 lo=0 hi=136 witness=i64:plain
+proof 5 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 6 rule=func_sig target=1 lo=0 hi=0 witness=i64
+proof 7 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 8 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 9 rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof 10 rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
+proof 11 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof 12 rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
+proof 13 rule=func_sig target=8 lo=2 hi=i64,i64 witness=i64
+proof 14 rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof 15 rule=func_sig target=10 lo=0 hi=0 witness=i64
+func_region_effect func=0 slots=1,2 pre=owned post=owned
+func_region_effect func=1 slots=0..=2 pre=owned post=owned
+func_region_effect func=2 slots=0..=2 pre=owned post=owned
+func_region_effect func=3 slots=1,2 pre=owned post=owned
+func_region_effect func=4 slots=1,2 pre=owned post=owned
+func_region_effect func=5 slot=1 pre=owned post=owned
+func_region_effect func=6 slot=1 pre=owned post=owned
+func_region_effect func=7 slot=1 pre=owned post=owned
+func_region_effect func=8 slots=0,1 pre=owned post=owned
+func_region_effect func=9 slot=none pre=owned post=owned
+func_region_effect func=10 slot=1 pre=owned post=owned
+# func 0: init(listen_fd) -> fd the daemon loop should poll (epoll set, or listen_fd as fallback)
+Func 0
+$lfd = LocalGet 0
+RegionNew u8x1 1 17825856
+RegionNew i64x1 2 136
+$none = CmpLt $lfd 0
+If $none
+Return $lfd
+End
+$one = Cast u8x1 1
+RegionStore u8x1 1 17825792 $one
+$five = Cast u8x1 5
+RegionStore u8x1 1 17825824 $five
+# F_SETFL O_NONBLOCK: accept4 returns instead of waiting when nothing is queued.
+$nb = FfiCall 3 $lfd 4 2048
+$ep = FfiCall 4 524288
+$ep32 = Shl $ep 32
+$epfd = ShrS $ep32 32
+$bad = CmpLt $epfd 0
+If $bad
+RegionStore i64x1 2 1 $lfd
+RegionStore i64x1 2 2 -1
+Return $lfd
+End
+RegionStore i64x1 2 1 $lfd
+RegionStore i64x1 2 2 $epfd
+RegionLease u8x1 1
+$ev = FfiBuf 1 ptr_ro 17825792 16
+$k1 = ConstI64 1
+CallArg proof=1 $ev none none
+$add = FfiCall 5 $epfd $k1 $lfd
+RegionEndLease u8x1 1
+End $epfd
+# func 1: next() -> fd with its request in dmain.hrx (length in dintake.st[3]), or -1
+Func 1
+%0 = 0
+Block
+Loop
+$k = LocalGet 0
+$more = CmpLt $k 32
+$done = MaskNot $more
+BrIf $done 1
+$cur = RegionLoad i64x1 2 0
+$sum = Add $cur $k
+$q = Div $sum 32
+$qm = Mul $q 32
+$slot = Sub $sum $qm
+$r = Call 2($slot)
+$got = CmpLt $r 0
+$ready = MaskNot $got
+If $ready
+$nx = Add $slot 1
+RegionStore i64x1 2 0 $nx
+Return $r
+End
+%0 = Add $k 1
+Br 0
+End
+End
+%1 = 0
+Block
+Loop
+$n = LocalGet 1
+$more2 = CmpLt $n 64
+$done2 = MaskNot $more2
+BrIf $done2 1
+$lfd = RegionLoad i64x1 2 1
+$cx = ConstI64 524288
+$k2 = ConstI64 0
+$k3 = ConstI64 0
+CallArg proof=1 $cx none none
+$a = FfiCall 2 $lfd $k2 $k3
+$a32 = Shl $a 32
+$c = ShrS $a32 32
+$fail = CmpLt $c 0
+BrIf $fail 1
+$s = Call 3($c)
+$r2 = Call 2($s)
+$got2 = CmpLt $r2 0
+$ready2 = MaskNot $got2
+If $ready2
+Return $r2
+End
+%1 = Add $n 1
+Br 0
+End
+End
+End -1
+# func 2: pump(slot) -> fd when the slot's request can be handled (copied to dmain.hrx), else -1
+Func 2
+$slot = LocalGet 0
+$m = Mul $slot 4
+$w = Add $m 8
+$fd1 = RegionLoad i64x1 2 $w
+$free = CmpEq $fd1 0
+If $free
+Return -1
+End
+$state = Call 4($slot)
+# 1 = hand over to the handler, 0 = keep waiting, -1 = drop.
+$wait = CmpEq $state 0
+If $wait
+Return -1
+End
+$fd = Sub $fd1 1
+$epfd = RegionLoad i64x1 2 2
+$has = CmpLt $epfd 0
+$use = MaskNot $has
+If $use
+RegionLease u8x1 1
+$ev = FfiBuf 1 ptr_ro 17825792 16
+$k4 = ConstI64 2
+CallArg proof=1 $ev none none
+$del = FfiCall 5 $epfd $k4 $fd
+RegionEndLease u8x1 1
+End
+RegionStore i64x1 2 $w 0
+$drop = CmpLt $state 0
+If $drop
+$cl = FfiCall 1 $fd
+Return -1
+End
+$wl = Add $w 1
+$len = RegionLoad i64x1 2 $wl
+$base = Mul $slot 557056
+$cp = Call 8($base, $len)
+RegionStore i64x1 2 3 $len
+RegionLease u8x1 1
+$tv = FfiBuf 1 ptr_ro 17825824 16
+$tl = ConstI64 16
+$k5 = ConstI64 1
+$k6 = ConstI64 21
+CallArg proof=1 $tv $tl none
+$so = FfiCall 6 $fd $k5 $k6
+RegionEndLease u8x1 1
+End $fd
+# func 3: admit(fd) -> slot, evicting the oldest pending connection when all 32 are busy
+Func 3
+$fd = LocalGet 0
+%0 = 0
+%1 = 0
+%2 = 9223372036854775807
+%3 = -1
+Block
+Loop
+$i = LocalGet 0
+$more = CmpLt $i 32
+$done = MaskNot $more
+BrIf $done 1
+$m = Mul $i 4
+$w = Add $m 8
+$cur = RegionLoad i64x1 2 $w
+$isfree = CmpEq $cur 0
+If $isfree
+%3 = Add $i 0
+Br 2
+End
+$wd = Add $w 3
+$dl = RegionLoad i64x1 2 $wd
+$best = LocalGet 2
+$older = CmpLt $dl $best
+If $older
+%1 = Add $i 0
+%2 = Add $dl 0
+End
+%0 = Add $i 1
+Br 0
+End
+End
+$found = LocalGet 3
+$full = CmpLt $found 0
+%4 = Add $found 0
+If $full
+%4 = Add %1 0
+End
+$slot = LocalGet 4
+$m2 = Mul $slot 4
+$w2 = Add $m2 8
+If $full
+$old1 = RegionLoad i64x1 2 $w2
+$old = Sub $old1 1
+$cl = FfiCall 1 $old
+End
+$fd1 = Add $fd 1
+RegionStore i64x1 2 $w2 $fd1
+$wl = Add $w2 1
+RegionStore i64x1 2 $wl 0
+$wn = Add $w2 2
+RegionStore i64x1 2 $wn 0
+$now = Call 9()
+$dead = Add $now 10000
+$wd2 = Add $w2 3
+RegionStore i64x1 2 $wd2 $dead
+$epfd = RegionLoad i64x1 2 2
+$no = CmpLt $epfd 0
+$use = MaskNot $no
+If $use
+RegionLease u8x1 1
+$ev = FfiBuf 1 ptr_ro 17825792 16
+$k7 = ConstI64 1
+CallArg proof=1 $ev none none
+$add = FfiCall 5 $epfd $k7 $fd
+RegionEndLease u8x1 1
+End
+End $slot
+# func 4: fill(slot) -> 1 hand over (complete, EOF or deadline), 0 wait, -1 drop (socket error)
+Func 4
+$slot = LocalGet 0
+$m = Mul $slot 4
+$w = Add $m 8
+$wl = Add $w 1
+$wn = Add $w 2
+$wd = Add $w 3
+$fd1 = RegionLoad i64x1 2 $w
+$fd = Sub $fd1 1
+$base = Mul $slot 557056
+Block
+Loop
+$len = RegionLoad i64x1 2 $wl
+$need = RegionLoad i64x1 2 $wn
+$known = CmpGt $need 0
+%0 = 32768
+If $known
+%0 = Add $need 0
+End
+$goal = LocalGet 0
+$full = CmpLt $len $goal
+$stop = MaskNot $full
+If $stop
+Return 1
+End
+$left = Sub $goal $len
+$off = Add $base $len
+$buf = FfiBuf 1 ptr_mut $off $left
+$fl = ConstI64 64
+CallArg proof=1 $fl none none
+$raw = FfiCall 0 $fd $buf $left
+$neg = CmpLt $raw 0
+If $neg
+$err = Call 10()
+$again = CmpEq $err 11
+$intr = CmpEq $err 4
+$soft = MaskOr $again $intr
+$hard = MaskNot $soft
+If $hard
+Return -1
+End
+Br 2
+End
+$eof = CmpEq $raw 0
+If $eof
+Return 1
+End
+$nlen = Add $len $raw
+RegionStore i64x1 2 $wl $nlen
+$nk = CmpEq $need 0
+If $nk
+$he = Call 5($base, $nlen)
+$nohe = CmpLt $he 0
+$havehe = MaskNot $nohe
+If $havehe
+$cl = Call 6($base, $he)
+$small = CmpGt $cl 524288
+%1 = Add $cl 0
+If $small
+%1 = 0
+End
+$body = LocalGet 1
+$total = Add $he $body
+RegionStore i64x1 2 $wn $total
+$enough = CmpLt $nlen $total
+$ok = MaskNot $enough
+If $ok
+RegionStore i64x1 2 $wl $total
+Return 1
+End
+End
+End
+Br 0
+End
+End
+$dl = RegionLoad i64x1 2 $wd
+$now = Call 9()
+$late = CmpGt $now $dl
+If $late
+Return 1
+End
+End 0
+# func 5: hdr_end(base, len) -> offset just past CRLFCRLF, relative to base, or -1
+Func 5
+$base = LocalGet 0
+$len = LocalGet 1
+%2 = 0
+$last = Sub $len 3
+Block
+Loop
+$i = LocalGet 2
+$more = CmpLt $i $last
+$done = MaskNot $more
+BrIf $done 1
+$p0 = Add $base $i
+$b0 = RegionLoad u8x1 1 $p0
+$c0 = Cast $b0
+$p1 = Add $p0 1
+$b1 = RegionLoad u8x1 1 $p1
+$c1 = Cast $b1
+$p2 = Add $p0 2
+$b2 = RegionLoad u8x1 1 $p2
+$c2 = Cast $b2
+$p3 = Add $p0 3
+$b3 = RegionLoad u8x1 1 $p3
+$c3 = Cast $b3
+$e0 = CmpEq $c0 13
+$e1 = CmpEq $c1 10
+$e2 = CmpEq $c2 13
+$e3 = CmpEq $c3 10
+$a = MaskAnd $e0 $e1
+$b = MaskAnd $e2 $e3
+$hit = MaskAnd $a $b
+If $hit
+$r = Add $i 4
+Return $r
+End
+%2 = Add $i 1
+Br 0
+End
+End
+End -1
+# func 6: content_length(base, hdr_end) -> value of the last valid Content-Length line, else 0.
+# Line rules and number parsing mirror handle_http_conn in daemon_main.
+Func 6
+$base = LocalGet 0
+$end = LocalGet 1
+%2 = 0
+%3 = 0
+Block
+Loop
+$s = LocalGet 2
+$more = CmpLt $s $end
+$done = MaskNot $more
+BrIf $done 1
+$ps = Add $base $s
+$b = RegionLoad u8x1 1 $ps
+$c = Cast $b
+$cr = CmpEq $c 13
+$lf = CmpEq $c 10
+$eol = MaskOr $cr $lf
+If $eol
+%2 = Add $s 1
+Br 1
+End
+# A line starts at s (the request line can never match the header name).
+$rest = Sub $end $s
+$q = Call 7($ps, $rest)
+$isnum = CmpLt $q 0
+$valid = MaskNot $isnum
+If $valid
+%3 = Add $q 0
+End
+# Skip to the end of this line.
+Block
+Loop
+$t = LocalGet 2
+$m2 = CmpLt $t $end
+$d2 = MaskNot $m2
+BrIf $d2 1
+$pt = Add $base $t
+$bt = RegionLoad u8x1 1 $pt
+$ct = Cast $bt
+$cr2 = CmpEq $ct 13
+$lf2 = CmpEq $ct 10
+$eol2 = MaskOr $cr2 $lf2
+BrIf $eol2 1
+%2 = Add $t 1
+Br 0
+End
+End
+Br 0
+End
+End
+$v = LocalGet 3
+End $v
+# func 7: line_value(line_ptr, max) -> Content-Length value of this line, or -1
+Func 7
+$p = LocalGet 0
+$max = LocalGet 1
+%2 = 0
+Block
+Loop
+$n = LocalGet 2
+$more = CmpLt $n $max
+$done = MaskNot $more
+BrIf $done 1
+$pn = Add $p $n
+$b = RegionLoad u8x1 1 $pn
+$c = Cast $b
+$cr = CmpEq $c 13
+$lf = CmpEq $c 10
+$eol = MaskOr $cr $lf
+BrIf $eol 1
+%2 = Add $n 1
+Br 0
+End
+End
+$len = LocalGet 2
+$short = CmpLt $len 15
+If $short
+Return -1
+End
+%3 = 0
+Block
+Loop
+$i = LocalGet 3
+$more2 = CmpLt $i 15
+$done2 = MaskNot $more2
+BrIf $done2 1
+$pi = Add $p $i
+$v = RegionLoad u8x1 1 $pi
+$w = Cast $v
+$ge = CmpGt $w 64
+$le = CmpLt $w 91
+$up = MaskAnd $ge $le
+$low = Add $w 32
+%0 = Add $w 0
+If $up
+%0 = Add $low 0
+End
+$x = LocalGet 0
+$k = ConstDataLoad u8x1 0 $i
+$kw = Cast $k
+$eq = CmpEq $x $kw
+$ne = MaskNot $eq
+If $ne
+Return -1
+End
+%3 = Add $i 1
+Br 0
+End
+End
+# Skip blanks, then read digits.
+%3 = 15
+Block
+Loop
+$j = LocalGet 3
+$more3 = CmpLt $j $len
+$done3 = MaskNot $more3
+BrIf $done3 1
+$pj = Add $p $j
+$bj = RegionLoad u8x1 1 $pj
+$cj = Cast $bj
+$sp = CmpEq $cj 32
+$tab = CmpEq $cj 9
+$blank = MaskOr $sp $tab
+$stop = MaskNot $blank
+BrIf $stop 1
+%3 = Add $j 1
+Br 0
+End
+End
+%1 = 0
+%2 = 0
+Block
+Loop
+$d = LocalGet 3
+$more4 = CmpLt $d $len
+$done4 = MaskNot $more4
+BrIf $done4 1
+$pd = Add $p $d
+$bd = RegionLoad u8x1 1 $pd
+$cd = Cast $bd
+$lo = CmpLt $cd 48
+$hi = CmpGt $cd 57
+$nd = MaskOr $lo $hi
+BrIf $nd 1
+$acc = LocalGet 1
+$t = Mul $acc 10
+$dg = Sub $cd 48
+%1 = Add $t $dg
+%2 = 1
+%3 = Add $d 1
+Br 0
+End
+End
+$any = LocalGet 2
+$none = CmpEq $any 0
+If $none
+Return -1
+End
+$val = LocalGet 1
+End $val
+# func 8: to_hrx(base, len)
+Func 8
+$base = LocalGet 0
+$len = LocalGet 1
+%2 = 0
+Block
+Loop
+$i = LocalGet 2
+$more = CmpLt $i $len
+$done = MaskNot $more
+BrIf $done 1
+$s = Add $base $i
+$v = RegionLoad u8x1 1 $s
+$w = Cast $v
+$x = Cast u8x1 $w
+RegionStore u8x1 0 $i $x
+%2 = Add $i 1
+Br 0
+End
+End
+End 0
+# func 9: now_ms()
+Func 9
+$ns = SysClockGettime 1
+$ms = Div $ns 1000000
+End $ms
+# func 10: errno()
+Func 10
+$loc = FfiCall 7
+$dst = FfiBuf 1 ptr_mut 17825840 4
+$cp = FfiCall 8 $dst $loc 4
+$b = RegionLoad u8x1 1 17825840
+$e = Cast $b
+End $e
