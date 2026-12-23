@@ -45,7 +45,7 @@ The Linux desktop app renders natively on **GTK 4 / NSH `0.10.1`** with pure Typ
 | **Native UI (GTK 4 / NSH `0.10.1`)** | Crisp `150ms` motion (`<= 200ms` cap, honors `reduceMotion()`), iOS-style frosted glass surfaces (`backdropFilter <= 16px`, zero glass inside `<List>` rows), and bundled chime notification sound. |
 | **Local-First SQLite & Low RAM** | Isolated SQLite WAL store (`~/.local/share/rsale/rustsale.db`), `rsale-zalo-worker` ~12–13 MiB RSS (THP disabled + scratch trim), and `rsale-media-worker` ~18 MiB RSS with `<= 320px` local thumbnail cache (`thumbs/`). |
 | **Lead Gen & CRM Pipeline** | Google Maps headless scraping (`cloak-runtime`), leads/categories/contacts/deals Kanban pipeline, multi-step campaigns, quick replies & templates, `.csv`/`.xlsx` lead import & `.csv` export, and `.rsbak` backup/restore. |
-| **CLI-First + Thin MCP** | Full-coverage `rsale-cli` (25 groups, `--json --compact --fields ... --limit 20`), thin 10-tool `rsale-mcp` (~990 tokens), and compact AI skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 tokens). |
+| **CLI-First + Thin MCP** | Full-coverage `rsale-cli` (25 groups, `--json --compact --fields ... --limit 20`), thin 16-tool `rsale-mcp` (~1,211 cl100k tokens), and compact AI skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 tokens). |
 
 ## Quick Start
 
@@ -114,7 +114,7 @@ rsale-cli agent print-config --client codex   # prints only, writes nothing
 
 Command-specific secret env fallbacks (flags override env): `RSALE_SMTP_PASSWORD` (`smtp create`) and `RSALE_FB_TOKEN` (`facebook pages`).
 
-Connect the **thin 10-tool `rsale-mcp`** (~990 tokens) directly over stdio — no `mcp-remote` proxy required — and pair it with [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 tokens) for full CLI coverage:
+Connect the **thin 16-tool `rsale-mcp`** (~1,211 cl100k tokens) directly over stdio — no `mcp-remote` proxy required — and pair it with [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 tokens) for full CLI coverage:
 
 ```json
 {
@@ -137,7 +137,7 @@ app/  (NSH 0.10.1 pure TSX, 0 Rust)
   ├── stdio NDJSON ──▶ rul-core/ (12 pure-Rul v1.3.1 Compact .rul binaries, 0 GUI libs)
   │                      • rsale-rul-worker          SQLite WAL CRM, inbox/timelines, AI rules
   │                      • rsale-daemon              Loopback HTTP /healthz, /v1/rpc, /mcp supervisor
-  │                      • rsale-cli / rsale-mcp        25-group CLI + thin 10-tool MCP server
+  │                      • rsale-cli / rsale-mcp        25-group CLI + thin 16-tool MCP server
   │                      • rsale-zalo-worker         Pure-Rul Zalo worker (zca-rl)
   │                      • rsale-wa-worker           Thin pure-Rul WhatsApp worker sidecar (wa-rl)
   │                      • rsale-media-worker        Spool, <=320px thumbnails, QR PNG, FB/Email/WA outbox
@@ -179,7 +179,7 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 | [docs/README.md](docs/README.md) | Full documentation index & archive boundary |
 | [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md) | 3-layer architecture, RAM/perf benchmarks, security controls, CI |
 | [docs/v4/rul-cli.md](docs/v4/rul-cli.md) | `rsale-cli` 25 groups, `--fields`/`--compact`/`--limit`, env precedence |
-| [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | Thin 10-tool `rsale-mcp` (`--stdio` & `--http`, MCP `2025-06-18`) |
+| [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | Thin 16-tool `rsale-mcp` (`--stdio` & `--http`, MCP `2025-06-18`) |
 | [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, scopes, rate limits |
 | [docs/local-api.md](docs/local-api.md) | Local API HTTP & RPC reference, scopes, image safety, audit log |
 | [docs/v4/WORKER_PROTOCOL.md](docs/v4/WORKER_PROTOCOL.md) | NDJSON framing, op groups, handle table, limits, idempotency |

@@ -221,7 +221,7 @@ data seg 0 {
   K_SKILLS = "skills"; K_SHOW = "show"; K_HEALTH = "health"; K_REG = "reg"; K_SKILL = "skill"; K_OLD = "old"; K_NEW = "new";
 
   Q_SUB = "select case v when 'status' then 1 when 'setup' then 2 when 'print-config' then 3 when 'skill' then 4 else 0 end from v where k='sub'";
-  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, coalesce(nullif((select v from v where k='xdata'),''), h.v||'/.local/share') data from v h where h.k='home'; create table d(path text); insert into d select data||'/rsale' from x union all select home||'/.local/share/rsale' from x union all select data||'/rustsale-v4' from x union all select home||'/.local/share/rustsale-v4' from x";
+  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, coalesce(nullif((select v from v where k='xdata'),''), h.v||'/.local/share') data from v h where h.k='home'; create table d(path text); insert into d select data||'/rsale' from x union all select home||'/.local/share/rsale' from x union all select data||'/rustsale-v4' from x union all select home||'/.local/share/rustsale-v4' from x; create view tn as select char(10)||replace(replace(replace(replace(replace(replace(v,' ',''),char(9),''),char(13),''),'\"',''),'''',''),char(65279),'') n, v raw from v where k='old'; create view ts as select n, raw, case when instr(n,char(10)||'[mcp_servers]')>0 then substr(a, 1, case when instr(a,char(10)||'[')>0 then instr(a,char(10)||'[') else length(a) end) else '' end s from (select n, raw, substr(n, instr(n,char(10)||'[mcp_servers]')+1) a from tn); create view tv as select case when (instr(raw,'\"\"\"')>0 or instr(raw,'''''''')>0) and instr(raw,'rsale')>0 then 'refused-unsupported-toml' when instr(n,char(10)||'[mcp_servers.rsale]')>0 or instr(n,char(10)||'[mcp_servers.rsale.')>0 or instr(n,char(10)||'mcp_servers.rsale')>0 or instr(s,char(10)||'rsale=')>0 or instr(s,char(10)||'rsale.')>0 or (instr(n,char(10)||'mcp_servers={')>0 and instr(n,'rsale={')>0) then 'unchanged' when instr(n,char(10)||'mcp_servers={')>0 or instr(n,char(10)||'rsale=')>0 or instr(n,char(10)||'rsale.')>0 or instr(n,char(10)||'[[mcp_servers')>0 then 'refused-unsupported-toml' else 'write' end st from ts";
   Q_HASX = "select count(*) from x";
   Q_DPATH = "select path from d where rowid=(select v from v where k='i')";
   Q_DPICK = "insert or replace into v select 'dd', coalesce((select v from v where k='ddin'), (select v from v where k='p'), (select path from d where rowid=1))";
@@ -231,6 +231,8 @@ data seg 0 {
   Q_CLIENTS = "insert into c(id,cfg,kind,dir,skills) select 'claude-desktop', cfg||'/Claude/claude_desktop_config.json', 'json', cfg||'/Claude', null from x union all select 'claude-code', home||'/.claude.json', 'json', home||'/.claude', home||'/.claude/skills' from x union all select 'cursor', home||'/.cursor/mcp.json', 'json', home||'/.cursor', null from x union all select 'codex', home||'/.codex/config.toml', 'toml', home||'/.codex', home||'/.codex/skills' from x union all select 'opencode', cfg||'/opencode/opencode.json', 'opencode', cfg||'/opencode', cfg||'/opencode/skills' from x union all select 'agents', null, null, home||'/.agents', home||'/.agents/skills' from x";
   Q_MACDIR = "select home||'/Library/Application Support/Claude' from x";
   K_MACDIR = "mac";
+  Q_JSONC = "select cfg||'/opencode/opencode.jsonc' from x";
+  Q_JSONCSET = "update c set cfg=(select cfg||'/opencode/opencode.jsonc' from x) where id='opencode'";
   Q_MACSET = "update c set dir=(select v from v where k='mac'), cfg=(select v from v where k='mac')||'/claude_desktop_config.json' where id='claude-desktop'";
   Q_DIR = "select dir from c where rowid=(select v from v where k='i')";
   Q_CFG = "select cfg from c where rowid=(select v from v where k='i')";
@@ -239,7 +241,7 @@ data seg 0 {
   Q_MARKDIR = "update c set dirx=1 where rowid=(select v from v where k='i')";
   Q_MARKCFG = "update c set cfgx=1 where rowid=(select v from v where k='i')";
   Q_MARKSKILL = "update c set skillx=1 where rowid=(select v from v where k='i')";
-  Q_MARKREG = "update c set reg=(select case when c.kind='toml' then instr(t.v,'[mcp_servers.rsale]')>0 when json_valid(t.v) then json_type(t.v, iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale')) is not null else 0 end from v t where t.k='txt') where rowid=(select v from v where k='i')";
+  Q_MARKREG = "update c set reg=(select case when c.kind='toml' then (select st='unchanged' from tv) when json_valid(t.v) then json_type(t.v, iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale')) is not null else 0 end from v t where t.k='old') where rowid=(select v from v where k='i')";
 
   S_SKILL1 = "/opt/rsale/skills/rsale/SKILL.md";
   S_SKILL2 = "/usr/share/rsale/skills/rsale/SKILL.md";
@@ -265,14 +267,14 @@ data seg 0 {
   Q_TOKKEPT = "insert or replace into v values('tokact','unchanged')";
   Q_HASSKILLS = "select count(*) from v where k='skills'";
   Q_SKADD = "insert into r(t,id,path,action) select 'skill', (select id from c where rowid=(select v from v where k='i')), (select v from v where k='p'), (select v from v where k='act')";
-  K_ACT = "act"; S_INSTALLED = "installed"; S_UNCHANGED = "unchanged"; S_SYMLINK = "refused-symlink"; S_FAILED = "failed"; S_TOOBIG = "refused-too-large"; S_BADJSON = "refused-invalid-json";
+  K_ACT = "act"; S_INSTALLED = "installed"; S_UNCHANGED = "unchanged"; S_SYMLINK = "refused-symlink"; S_FAILED = "failed"; S_TOOBIG = "refused-too-large"; S_BADJSON = "refused-invalid-json"; S_UNREADABLE = "refused-unreadable";
   Q_SAME = "select count(*) from v a, v b where a.k='old' and b.k='new' and a.v=b.v";
   Q_SKILLNEW = "insert or replace into v select 'new', v from v where k='skill'";
   Q_SKILLALT = "insert or replace into v select 'new', replace(v, char(10)||'name: rsale'||char(10), char(10)||'name: rsale-cli'||char(10)) from v where k='skill'";
   Q_ALTPATH = "select home||'/.agents/skills/rsale-cli/SKILL.md' from x";
   Q_ALTADD = "insert into r(t,id,path,action) select 'skill', 'agents-rsale-cli', (select v from v where k='p'), (select v from v where k='act')";
   Q_PICK = "select count(*) from c where rowid=(select v from v where k='i') and cfg is not null and exists(select 1 from v q, json_each('[\"'||replace(q.v,',','\",\"')||'\"]') j where q.k='register' and (j.value=c.id or (j.value='auto' and (c.dirx or c.cfgx))))";
-  Q_MERGE = "insert or replace into v select 'act', case when c.kind='toml' then iif(instr(t.v,'[mcp_servers.rsale]')>0 or instr(t.v,'[mcp_servers.\"rsale\"]')>0, 'unchanged', 'write') when trim(t.v,char(32,9,10,13))='' then 'write' when not json_valid(t.v) then 'refused-invalid-json' when json_type(t.v)<>'object' or coalesce(json_type(t.v, iif(c.kind='opencode','$.mcp','$.mcpServers')),'object')<>'object' then 'refused-invalid-json' when json_extract(t.v, iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale'))=b.v then 'unchanged' else 'write' end from c, v t, v b where c.rowid=(select v from v where k='i') and t.k='old' and b.k='block'";
+  Q_MERGE = "insert or replace into v select 'act', case when c.kind='toml' then (select st from tv) when trim(t.v,char(32,9,10,13))='' then 'write' when not json_valid(t.v) then iif(c.cfg like '%.jsonc', 'refused-jsonc-comments', 'refused-invalid-json') when json_type(t.v)<>'object' or coalesce(json_type(t.v, iif(c.kind='opencode','$.mcp','$.mcpServers')),'object')<>'object' then 'refused-invalid-json' when json_extract(t.v, iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale'))=b.v then 'unchanged' else 'write' end from c, v t, v b where c.rowid=(select v from v where k='i') and t.k='old' and b.k='block'";
   Q_BLOCK = "insert or replace into v select 'block', case when c.kind='opencode' then iif((select v from v where k='ddx')=1, json_object('type','local','command',json_array('/usr/bin/rsale-mcp','--stdio'),'enabled',json('true'),'environment',json_object('RSALE_DATA_DIR',(select v from v where k='dd'))), json_object('type','local','command',json_array('/usr/bin/rsale-mcp','--stdio'),'enabled',json('true'))) else iif((select v from v where k='ddx')=1, json_object('command','/usr/bin/rsale-mcp','args',json_array('--stdio'),'env',json_object('RSALE_DATA_DIR',(select v from v where k='dd'))), json_object('command','/usr/bin/rsale-mcp','args',json_array('--stdio'))) end from c where c.rowid=(select v from v where k='i')";
   Q_ISWRITE = "select count(*) from v where k='act' and v='write'";
   Q_NEWCFG = "insert or replace into v select 'new', case when c.kind='toml' then t.v||iif(t.v='' or substr(t.v,-1)=char(10),'',char(10))||iif(t.v='','',char(10))||'[mcp_servers.rsale]'||char(10)||'command = \"/usr/bin/rsale-mcp\"'||char(10)||'args = [\"--stdio\"]'||char(10)||iif((select v from v where k='ddx')=1,'env = { RSALE_DATA_DIR = '||json_quote((select v from v where k='dd'))||' }'||char(10),'') else json_set(iif(trim(t.v,char(32,9,10,13))='','{}',t.v), iif(c.kind='opencode','$.mcp.rsale','$.mcpServers.rsale'), json(b.v))||char(10) end from c, v t, v b where c.rowid=(select v from v where k='i') and t.k='old' and b.k='block'";
@@ -283,7 +285,7 @@ data seg 0 {
   K_BAK = "bak";
   Q_MCPADD = "insert into r(t,id,path,action,backup) select 'mcp', id, cfg, iif((select v from v where k='act')='write','registered',(select v from v where k='act')), (select v from v where k='bak') from c where rowid=(select v from v where k='i')";
   Q_DDX = "insert or replace into v select 'ddx', not exists(select 1 from d where path=(select v from v where k='dd'))";
-  Q_REPORT = "select json_object('ok',json(iif(exists(select 1 from r where action like 'refused%' or action='failed'),'false','true')), 'preset',(select v from v where k='preset'), 'client',(select v from v where k='name'), 'scopes',json((select v from v where k='scopes')), 'dataDir',(select v from v where k='dd'), 'tokenFile',(select v from v where k='tokpath'), 'clientsFile',(select v from v where k='regpath'), 'token',(select v from v where k='tokact'), 'skills',json((select json_group_array(json_object('id',id,'path',path,'action',action)) from r where t='skill')), 'mcp',json((select json_group_array(json_object('client',id,'config',path,'action',action,'backup',backup)) from r where t='mcp')))";
+  Q_REPORT = "select json_object('ok',json(iif(exists(select 1 from r where action like 'refused%' or action='failed'),'false','true')), 'preset',(select v from v where k='preset'), 'client',(select v from v where k='name'), 'scopes',json((select v from v where k='scopes')), 'dataDir',(select v from v where k='dd'), 'tokenFile',(select v from v where k='tokpath'), 'clientsFile',(select v from v where k='regpath'), 'token',(select v from v where k='tokact'), 'skills',json((select json_group_array(json_object('id',id,'path',path,'action',action)) from r where t='skill')), 'mcp',json((select json_group_array(json_patch(json_object('client',id,'config',path,'action',action,'backup',backup), case action when 'refused-unsupported-toml' then json_object('paste','[mcp_servers.rsale]'||char(10)||'command = \"/usr/bin/rsale-mcp\"'||char(10)||'args = [\"--stdio\"]'||iif((select v from v where k='ddx')=1, char(10)||'env = { RSALE_DATA_DIR = '||json_quote((select v from v where k='dd'))||' }', '')) when 'refused-jsonc-comments' then json_object('paste','\"rsale\": '||json_patch(json_object('type','local','command',json_array('/usr/bin/rsale-mcp','--stdio'),'enabled',json('true')), iif((select v from v where k='ddx')=1, json_object('environment',json_object('RSALE_DATA_DIR',(select v from v where k='dd'))), '{}'))) else '{}' end)) from r where t='mcp')))";
   Q_REPORT_RAW = "select json_set((select v from v where k='new'), '$.rawToken', (select v from v where k='tok'))";
   Q_ISSHOW = "select count(*) from v where k='show'";
   Q_FAILS = "select count(*) from r where action like 'refused%' or action='failed'";
@@ -641,7 +643,14 @@ CallArg a=$ca1a b=$len c=$ca1c d=$ca1d
 $fd = SysOpenAt $dirfd 0
 $neg = CmpLt $fd 0
 If $neg
+# only ENOENT / ENOTDIR mean "not there"; any other open error (EACCES, ...) is a file we cannot read
+$enoent = CmpEq $fd -2
+$enotdir = CmpEq $fd -20
+$gone = MaskOr $enoent $enotdir
+If $gone
 Return 0
+End
+Return 1
 End
 SysClose $fd
 Return 1
@@ -688,6 +697,12 @@ $d = MaskNot $c
 BrIf $d 1
 $rem = Sub FILE_MAX %n
 $got = SysRead %fd 5 %n $rem
+$err = CmpLt $got 0
+If $err
+SysClose %fd
+$m3 = Sub 0 1
+Return $m3
+End
 $more = CmpGt $got 0
 $done = MaskNot $more
 If $done
@@ -932,6 +947,14 @@ $mac = CmpEq $e 1
 If $mac
 $u = Call 22(Q_MACSET.off, Q_MACSET.len)
 End
+$jn = Call 24(Q_JSONC.off, Q_JSONC.len)
+$jm = Call 25(K_MACDIR.off, K_MACDIR.len, $jn)
+$jp = Call 41(K_MACDIR.off, K_MACDIR.len)
+$je = Call 35()
+$jc = CmpEq $je 1
+If $jc
+$ju = Call 22(Q_JSONCSET.off, Q_JSONCSET.len)
+End
 %i = 1
 Block
 Loop
@@ -950,7 +973,7 @@ $e2 = Call 35()
 $c2 = CmpEq $e2 1
 If $c2
 $u2 = Call 22(Q_MARKCFG.off, Q_MARKCFG.len)
-$l = Call 42(K_TXT.off, K_TXT.len)
+$l = Call 42(K_OLD.off, K_OLD.len)
 $lok = CmpGt $l 0
 If $lok
 $u3 = Call 22(Q_MARKREG.off, Q_MARKREG.len)
@@ -1226,6 +1249,15 @@ $a = Call 52(S_SYMLINK.off, S_SYMLINK.len)
 Return 0
 End
 $o = Call 42(K_OLD.off, K_OLD.len)
+$miss = CmpEq $o -1
+If $miss
+$ex = Call 35()
+$unread = CmpEq $ex 1
+If $unread
+$u = Call 52(S_UNREADABLE.off, S_UNREADABLE.len)
+Return 0
+End
+End
 $had = CmpGt $o 0
 If $had
 $same = Call 23(Q_SAME.off, Q_SAME.len)
@@ -1314,7 +1346,7 @@ $sv = Call 25(K_OLD.off, K_OLD.len, 0)
 $ex = Call 35()
 $unread = CmpEq $ex 1
 If $unread
-$a2 = Call 52(S_FAILED.off, S_FAILED.len)
+$a2 = Call 52(S_UNREADABLE.off, S_UNREADABLE.len)
 Return 0
 End
 End

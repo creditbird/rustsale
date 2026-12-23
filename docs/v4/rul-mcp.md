@@ -1,9 +1,9 @@
-# `rsale-mcp` — Thin 10-Tool Pure-Rul MCP Server
+# `rsale-mcp` — Thin 16-Tool Pure-Rul MCP Server
 
 `rsale-mcp` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~100 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `23/64` regions, no `bunx mcp-remote` proxy required).
 
 - **Binary & compat symlink:** `/opt/rsale/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
-- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`3,648 B`, ~990–1,020 tokens) with the **10 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 25-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~680 tokens).
+- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`5,453 B`, ~1,211 cl100k tokens) with the **16 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 25-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~680 tokens).
 
 ---
 
@@ -70,7 +70,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 
 ---
 
-## 3. The 10 Front-Line Tools (`tools/list` & `tools/call`)
+## 3. The 16 Front-Line Tools (`tools/list` & `tools/call`)
 
 | # | Tool | Scope | `POST /v1/rpc` Mapping | Input Constraints & Behavior |
 |---|---|---|---|---|
@@ -84,6 +84,14 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 | 8 | `lead_upsert` | `crm_write` | `daemon` / `daemon.leadUpsert` | `{id?: int, name: string, company?, phone?, email?, address?, status?, value?, currency?, about?, category_id?: int}` |
 | 9 | `deal_upsert` | `crm_write` | `daemon` / `daemon.dealUpsert` | `{id?: int, lead_id: int, title: string, value?: number, stage?, currency?, notes?}` |
 | 10 | `ai_proposals` | `read` / `crm_write` / `send` | `worker` / `ai.proposals` (`list`), `ai.editProposal` (`edit`), `ai.reviewProposal` (`reject` / `approve`) | `{action?: "list"\|"approve"\|"reject"\|"edit", proposal_id?: int, status?, edited_text?: string (1..8000), limit?: 1..200}`. `approve` requires `send`; `reject` and `edit` require `crm_write`. |
+| 11 | `accounts_list` | readonly | `daemon` / `accounts.list` | `{channel?, status?}` |
+| 12 | `inbox_list` | readonly | `daemon` / inbox query (all chats, including those not linked to a lead) | `{limit?: 1..200, channel?, account_id?: int}` |
+| 13 | `chat_start` | `send` | `engine` / `conversationNetwork.startDirect` | `{channel, text: string (1..4000), target?` (alias `phone`)`, subject?, cc?, channel_account_id?: int}` |
+| 14 | `templates_list` | readonly | `templates.list` | `{}` |
+| 15 | `campaigns_list` | readonly | `campaigns.unifiedCampaigns` | `{limit?: 1..200}` |
+| 16 | `dashboard_summary` | readonly | `dashboard.summary` | `{since?: string (days, e.g. "30")}` |
+
+`readonly` = works with a token from `rsale-cli agent setup --preset readonly`.
 
 ### Multi-Account `inbox_unread` Example
 

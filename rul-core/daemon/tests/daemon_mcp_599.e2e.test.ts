@@ -301,6 +301,47 @@ describe("RS #599 MCP", () => {
     ]);
   });
 
+  // Alice QA on PR #605, B3: an explicit data dir without a usable token must not fall back to HOME's token.
+  test("RSALE_DATA_DIR without a usable token exits 2 instead of using another token", () => {
+    const empty = join(root, "no-token");
+    mkdirSync(empty, { recursive: true });
+    const blank = join(root, "blank-token");
+    mkdirSync(blank, { recursive: true });
+    writeFileSync(join(blank, "cli.token"), "\n", { mode: 0o600 });
+    for (const dir of [join(root, "does-not-exist"), empty, blank, tokenFile, "/" + "x".repeat(3000)]) {
+      for (const key of ["RSALE_DATA_DIR", "RUSTSALE_DATA_DIR"]) {
+        const r = stdio([call("accounts_list")], { [key]: dir });
+        expect({ key, dir: dir.slice(0, 80), code: r.exitCode, replies: r.replies }).toMatchObject({ code: 2, replies: [] });
+        expect(r.stderr).toContain("not falling back");
+      }
+    }
+    // An explicit token still wins over a broken data dir.
+    const ok = stdio([call("accounts_list")], { RSALE_DATA_DIR: empty, RSALE_TOKEN: TOK_FULL });
+    expect(ok.replies[0].result.isError).toBeFalsy();
+  });
+
+  // Alice QA on PR #605, B4: chats that are not linked to a lead must be listed without any filter.
+  test("inbox_list without filters includes every unread chat, linked to a lead or not", async () => {
+    const db = new Database(join(dataDir, "rustsale.db"));
+    const acc = (db.query("SELECT id FROM channel_accounts ORDER BY id LIMIT 1").get() as any).id;
+    const ids: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const row = db
+        .query(
+          "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, is_manual_unread, created_at, updated_at) VALUES (?1, ?2, 'direct', 1, datetime('now'), datetime('now')) RETURNING id",
+        )
+        .get(acc, `b4-${i}@example.test`) as any;
+      ids.push(row.id);
+    }
+    db.close();
+    const listed = async (name: string, args: unknown) =>
+      (await both(TOK_RO, name, args)).map((r) => (JSON.parse(r.text).items as any[]).map((c) => c.conversationId));
+    for (const args of [{}, { limit: 200 }, { channel: "email" }, { account_id: acc }]) {
+      for (const got of await listed("inbox_list", args)) expect(got).toEqual(expect.arrayContaining(ids));
+    }
+    for (const got of await listed("inbox_unread", {})) expect(got).toEqual(expect.arrayContaining(ids));
+  });
+
   // Keep last: exhausts the send bucket (14/min).
   test("chat_start and send_message pass scope with a full token and share the send rate limit", async () => {
     const seen: string[] = [];

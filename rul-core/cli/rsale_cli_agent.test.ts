@@ -229,6 +229,117 @@ describe("agent setup --register-mcp", () => {
   });
 });
 
+// Alice QA on PR #605: regressions for B1 (unreadable config overwritten) and B2 (broken Codex TOML).
+describe("agent setup --register-mcp never destroys a config", () => {
+  const toml = (body: string) =>
+    Bun.spawnSync(["python3", "-I", "-c", "import sys,tomllib; tomllib.loads(sys.stdin.read())"], { stdin: Buffer.from(body) }).exitCode === 0;
+
+  for (const [client, rel] of [["claude-code", ".claude.json"], ["cursor", ".cursor/mcp.json"], ["codex", ".codex/config.toml"]] as const) {
+    test(`B1: an unreadable ${rel} is refused, not replaced`, () => {
+      const w = world();
+      mkdirSync(join(w.home, client === "claude-code" ? ".claude" : dirname(rel)), { recursive: true });
+      const body = client === "codex" ? 'model = "keep"\n' : '{"keep":1}';
+      const f = w.put(rel, body);
+      chmodSync(f, 0o000);
+      try {
+        for (const which of [client, "auto"]) {
+          const r = w.run("agent", "setup", "--register-mcp", which);
+          expect(r.code).toBe(1);
+          expect(JSON.parse(r.out).mcp[0]).toMatchObject({ client, action: "refused-unreadable", backup: null });
+        }
+      } finally {
+        chmodSync(f, 0o600);
+      }
+      expect(readFileSync(f, "utf8")).toBe(body);
+      expect(mode(f)).toBe(0o600);
+    });
+  }
+
+  test("B1: a config inside a directory that cannot be searched is refused", () => {
+    const w = world();
+    const f = w.put(".cursor/mcp.json", '{"keep":1}');
+    chmodSync(dirname(f), 0o000);
+    try {
+      const r = w.run("agent", "setup", "--register-mcp", "cursor");
+      expect(r.code).toBe(1);
+      expect(JSON.parse(r.out).mcp[0].action).toBe("refused-unreadable");
+    } finally {
+      chmodSync(dirname(f), 0o700);
+    }
+    expect(readFileSync(f, "utf8")).toBe('{"keep":1}');
+  });
+
+  const cases: [string, string, "unchanged" | "refused-unsupported-toml" | "registered"][] = [
+    ["inline table in [mcp_servers]", '[mcp_servers]\nrsale = { command = "x" }\n', "unchanged"],
+    ["dotted key in [mcp_servers]", '[mcp_servers]\n"rsale".command = "x"\n', "unchanged"],
+    ["root inline table with rsale", 'mcp_servers = { rsale = { command = "x" } }\n', "unchanged"],
+    ["root inline table without rsale", 'mcp_servers = { other = { command = "x" } }\n', "refused-unsupported-toml"],
+    ["root dotted key", 'mcp_servers.rsale.command = "x"\n', "unchanged"],
+    ["spaced header", '[ mcp_servers . rsale ] # mine\ncommand = "x"\n', "unchanged"],
+    ["quoted header", '["mcp_servers".\'rsale\']\ncommand = "x"\n', "unchanged"],
+    ["array of tables", '[[mcp_servers]]\nname = "x"\n', "refused-unsupported-toml"],
+    ["header inside a multi-line string", 'note = """\n[mcp_servers.rsale]\n"""\n', "refused-unsupported-toml"],
+    ["rsale key outside [mcp_servers]", '[other]\nrsale = 1\n', "refused-unsupported-toml"],
+    ["commented header", '# [mcp_servers.rsale]\n#rsale = {}\nmodel = "m"\n', "registered"],
+    ["CRLF with another server", '[mcp_servers.other]\r\ncommand = "o"\r\n', "registered"],
+  ];
+  for (const [name, body, action] of cases) {
+    test(`B2: codex ${name} -> ${action}, TOML stays valid`, () => {
+      const w = world();
+      w.put(".codex/config.toml", body);
+      const r = w.run("agent", "setup", "--register-mcp", "codex");
+      const entry = JSON.parse(r.out).mcp[0];
+      expect(entry.action).toBe(action);
+      const after = w.read(".codex/config.toml");
+      expect(toml(after)).toBe(true);
+      const status = JSON.parse(w.run("--json", "agent", "status").out);
+      const reg = status.clients.find((c: any) => c.id === "codex").registered;
+      if (action === "registered") {
+        expect(r.code).toBe(0);
+        expect(after.startsWith(body)).toBe(true);
+        expect(reg).toBe(true);
+      } else {
+        expect(after).toBe(body);
+        expect(r.code).toBe(action === "unchanged" ? 0 : 1);
+        expect(reg).toBe(action === "unchanged");
+      }
+      if (action === "refused-unsupported-toml") {
+        expect(entry.paste).toContain("[mcp_servers.rsale]\n");
+        expect(toml(entry.paste)).toBe(true);
+      }
+    });
+  }
+
+  test("B2: a commented header alone is not reported as registered", () => {
+    const w = world();
+    w.put(".codex/config.toml", "# [mcp_servers.rsale]\n");
+    const status = JSON.parse(w.run("--json", "agent", "status").out);
+    expect(status.clients.find((c: any) => c.id === "codex").registered).toBe(false);
+  });
+
+  test("opencode.jsonc is the file written; no opencode.json is created next to it", () => {
+    const w = world();
+    w.put(".config/opencode/opencode.jsonc", '{"theme":"t"}');
+    const r = w.run("agent", "setup", "--register-mcp", "opencode");
+    expect(r.code).toBe(0);
+    expect(JSON.parse(w.read(".config/opencode/opencode.jsonc")).mcp.rsale.command).toEqual(["/usr/bin/rsale-mcp", "--stdio"]);
+    expect(existsSync(join(w.home, ".config/opencode/opencode.json"))).toBe(false);
+  });
+
+  test("a commented opencode.jsonc is left alone and the block is printed", () => {
+    const w = world();
+    const body = '{\n  // mine\n  "theme": "t",\n}\n';
+    w.put(".config/opencode/opencode.jsonc", body);
+    const r = w.run("agent", "setup", "--register-mcp", "opencode");
+    expect(r.code).toBe(1);
+    const entry = JSON.parse(r.out).mcp[0];
+    expect(entry.action).toBe("refused-jsonc-comments");
+    expect(JSON.parse(`{${entry.paste}}`).rsale.command).toEqual(["/usr/bin/rsale-mcp", "--stdio"]);
+    expect(w.read(".config/opencode/opencode.jsonc")).toBe(body);
+    expect(existsSync(join(w.home, ".config/opencode/opencode.json"))).toBe(false);
+  });
+});
+
 describe("agent setup --install-skills", () => {
   test("writes only into skill dirs that already exist, updates the rsale-cli mirror", () => {
     const w = world();
