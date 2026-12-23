@@ -234,6 +234,7 @@ async function makeRig(name: string, opts: { share?: boolean } = {}): Promise<Ri
   const dataDir = path.join(suiteTmpDir, name);
   const dbPath = initLegacyDb(dataDir);
   const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondMediaConn: true, autoRespondPreKey: true });
+  edge.holdAppState(); // RS #595: every test of this file assigns appStateHandler after makeRig
   const worker = spawnWaWorker(
     waWorkerBin!,
     dataDir,
@@ -647,6 +648,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
         regular_low: mk(3, { badIndexMac: true }),
         regular: mk(4, { version: 5 }), // gap: the server skips versions
       };
+      await sleep(1500); // RS #595: the handler is late on purpose (warm-up 300 ms + 4 gaps of 100 ms are over)
       rig.edge.appStateHandler = (req) => (req.version === 0 && bad[req.collection] ? { patches: [bad[req.collection]!], version: 5 } : undefined);
       await pollUntil(() => rig.asErr().length >= 5, 30000, 100, "5 as_err lines");
       const errs = rig.asErr();

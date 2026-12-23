@@ -1915,6 +1915,10 @@ export interface MockWaEdgeOptions {
   onConn?: (conn: MockWaEdgeConn) => Promise<void>;
 }
 
+type AppStateHandler = (req: { iqId: string; collection: string; version: number; returnSnapshot: string }) =>
+  | { patches?: Buffer[]; hasMore?: boolean; version?: number; snapshot?: boolean; snapshotRef?: Buffer; error?: number; ignore?: boolean }
+  | undefined;
+
 export class MockWaEdgeServer {
   readonly tmpDir: string;
   readonly certPath: string;
@@ -1950,10 +1954,24 @@ export class MockWaEdgeServer {
   /** RS #479 A1: every `<iq xmlns="w:sync:app:state" type="set"><sync><collection name version return_snapshot/>` the worker sent (in order). */
   readonly appStateRequests: Array<{ iqId: string; collection: string; version: number; returnSnapshot: string; atMs: number }> = [];
   /** RS #479 A1: how the edge answers a collection request. Default: no patches (empty `<collection/>`). `ignore` = no answer, `error` = type="error" iq.
-   *  A2: `snapshot: true` adds a `<snapshot>` child whose content is `snapshotRef` (an ExternalBlobReference protobuf; default the unusable byte 0x00). */
-  appStateHandler: (req: { iqId: string; collection: string; version: number; returnSnapshot: string }) =>
-    | { patches?: Buffer[]; hasMore?: boolean; version?: number; snapshot?: boolean; snapshotRef?: Buffer; error?: number; ignore?: boolean }
-    | undefined = () => undefined;
+   *  A2: `snapshot: true` adds a `<snapshot>` child whose content is `snapshotRef` (an ExternalBlobReference protobuf; default the unusable byte 0x00).
+   *  After `holdAppState()`, requests wait until a handler is assigned. */
+  get appStateHandler(): AppStateHandler {
+    return this.appStateReply;
+  }
+  set appStateHandler(handler: AppStateHandler) {
+    this.appStateReply = handler;
+    const held = this.appStateHeld;
+    this.appStateHeld = null;
+    for (const answer of held ?? []) answer();
+  }
+  private appStateReply: AppStateHandler = () => undefined;
+  private appStateHeld: Array<() => void> | null = null;
+  /** RS #595: the worker asks each collection once per connection, on its own timer (warm-up after login), and an empty answer is final.
+   *  A test that assigns `appStateHandler` after the login holds the requests until then, so a slow machine cannot lose them to the default answer. */
+  holdAppState() {
+    this.appStateHeld = [];
+  }
   /** RS #465: groups the account is in, answered to `<iq xmlns="w:g2" to="g.us"><participating/></iq>` (jid, subject, optional participants). */
   readonly participatingGroups: Array<{ jid: string; subject: string; participants?: string[] }> = [];
   /** RS #480: parent groups of communities, answered in a `<communities><community/></communities>` sibling of `<groups>` (like whatsapp-rust expects). */
@@ -2417,22 +2435,28 @@ export class MockWaEdgeServer {
               const iqId = n.attrs.id ?? "as";
               const req = { iqId, collection: co.attrs.name ?? "", version: Number(co.attrs.version ?? "0"), returnSnapshot: co.attrs.return_snapshot ?? "" };
               instanceRef.appStateRequests.push({ ...req, atMs: Date.now() });
-              const rep = instanceRef.appStateHandler(req);
-              if (rep?.ignore) return;
-              if (rep?.error) {
-                activeConn.sendNode({ tag: "iq", attrs: { id: iqId, from: "s.whatsapp.net", type: "error" }, content: [{ tag: "error", attrs: { code: String(rep.error), text: "err" } }] });
-                return;
-              }
-              const cattrs: Record<string, string> = { name: req.collection, version: String(rep?.version ?? req.version) };
-              if (rep?.hasMore) cattrs.has_more_patches = "true";
-              const kids: WaNode[] = [];
-              if (rep?.snapshot || rep?.snapshotRef) kids.push({ tag: "snapshot", attrs: {}, content: rep.snapshotRef ?? Buffer.from("00", "hex") });
-              if (rep?.patches && rep.patches.length > 0) kids.push({ tag: "patches", attrs: {}, content: rep.patches.map((b) => ({ tag: "patch", attrs: {}, content: b })) });
-              activeConn.sendNode({
-                tag: "iq",
-                attrs: { id: iqId, from: "s.whatsapp.net", type: "result" },
-                content: [{ tag: "sync", attrs: {}, content: [{ tag: "collection", attrs: cattrs, content: kids.length > 0 ? kids : undefined }] }],
-              });
+              const edge = instanceRef;
+              const conn = activeConn;
+              const answer = () => {
+                const rep = edge.appStateHandler(req);
+                if (rep?.ignore) return;
+                if (rep?.error) {
+                  conn.sendNode({ tag: "iq", attrs: { id: iqId, from: "s.whatsapp.net", type: "error" }, content: [{ tag: "error", attrs: { code: String(rep.error), text: "err" } }] });
+                  return;
+                }
+                const cattrs: Record<string, string> = { name: req.collection, version: String(rep?.version ?? req.version) };
+                if (rep?.hasMore) cattrs.has_more_patches = "true";
+                const kids: WaNode[] = [];
+                if (rep?.snapshot || rep?.snapshotRef) kids.push({ tag: "snapshot", attrs: {}, content: rep.snapshotRef ?? Buffer.from("00", "hex") });
+                if (rep?.patches && rep.patches.length > 0) kids.push({ tag: "patches", attrs: {}, content: rep.patches.map((b) => ({ tag: "patch", attrs: {}, content: b })) });
+                conn.sendNode({
+                  tag: "iq",
+                  attrs: { id: iqId, from: "s.whatsapp.net", type: "result" },
+                  content: [{ tag: "sync", attrs: {}, content: [{ tag: "collection", attrs: cattrs, content: kids.length > 0 ? kids : undefined }] }],
+                });
+              };
+              if (edge.appStateHeld) edge.appStateHeld.push(answer);
+              else answer();
               return;
             }
           }
