@@ -17,6 +17,7 @@ import {
   resolveWaWorkerBin,
   SAMPLE_JPEG_BYTES,
   spawnWaWorker,
+  openSqlite,
 } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
@@ -170,6 +171,7 @@ async function runCase(o: CaseOpts) {
   let spyHits = 0;
   const spy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { spyHits++; return new Response("spy"); } });
   let stopResponder = false;
+  let db: Database | null = null;
   try {
     const { conn1, accountId } = await pair(worker, edge, `att-${o.name}`);
     if (o.mediaConn) {
@@ -192,11 +194,12 @@ async function runCase(o: CaseOpts) {
       session: peerSess,
       protoBytes: encodeWaTextMessage("xin chao"),
     });
-    const db = new Database(dbPath);
+    const sdb = openSqlite(dbPath);
+    db = sdb;
     let convId = 0;
     await pollUntil(
       () => {
-        const c = db
+        const c = sdb
           .query("SELECT id FROM channel_conversations WHERE channel_account_id = ? AND external_thread_id = ?")
           .get(accountId, peerJid) as { id: number } | null;
         if (c) convId = c.id;
@@ -219,25 +222,25 @@ async function runCase(o: CaseOpts) {
       else fs.writeFileSync(file, SAMPLE_JPEG_BYTES, { mode: 0o600 });
       const now = new Date().toISOString();
       const mid = Number(
-        db
+        sdb
           .query(
             `INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, ingested_at, status)
              VALUES (?, 'outbound', 'image', 'cdn tls', ?, ?, 'queued')`,
           )
           .run(convId, JSON.stringify({ local_path: file, caption: "cdn tls" }), now).lastInsertRowid,
       );
-      db.query(
+      sdb.query(
         `INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, local_path, metadata_json, created_at)
          VALUES (?, 'image', ?, 'image/jpeg', ?, '{}', ?)`,
       ).run(mid, `cdn-${k}.jpg`, file, now);
-      db.query(
+      sdb.query(
         `INSERT INTO message_outbox_jobs (id, message_id, channel_account_id, status, attempt_count, created_at, updated_at)
          VALUES (?, ?, ?, 'pending', 0, ?, ?)`,
       ).run(`job-cdn-${k}`, mid, accountId, now, now);
       msgIds.push(mid);
       if (o.expectUploads) {
         await pollUntil(
-          () => (db.query("SELECT COUNT(*) c FROM message_outbox_jobs WHERE status='completed'").get() as { c: number }).c === k + 1,
+          () => (sdb.query("SELECT COUNT(*) c FROM message_outbox_jobs WHERE status='completed'").get() as { c: number }).c === k + 1,
           12000,
           100,
           `job ${k} completed`,
@@ -260,17 +263,17 @@ async function runCase(o: CaseOpts) {
         expect(up.bytes.includes(SAMPLE_JPEG_BYTES.subarray(0, 32))).toBe(false); // ciphertext, not plaintext
       }
       expect(edge.cdnUploads.length).toBe(0); // nothing went to the plain-HTTP mock CDN
-      const rows = db.query("SELECT status FROM messages WHERE id IN (" + msgIds.join(",") + ")").all() as Array<{ status: string }>;
+      const rows = sdb.query("SELECT status FROM messages WHERE id IN (" + msgIds.join(",") + ")").all() as Array<{ status: string }>;
       for (const r of rows) expect(["sent", "delivered", "read"]).toContain(r.status);
     } else {
       await pollUntil(
         () =>
-          (db.query("SELECT COUNT(*) c FROM message_outbox_jobs WHERE last_error LIKE ?").get(`%${o.expectErr ?? "media upload failed"}%`) as { c: number }).c >= 1,
+          (sdb.query("SELECT COUNT(*) c FROM message_outbox_jobs WHERE last_error LIKE ?").get(`%${o.expectErr ?? "media upload failed"}%`) as { c: number }).c >= 1,
         12000,
         100,
         "upload failure recorded",
       );
-      const j = db.query("SELECT status FROM message_outbox_jobs WHERE id = 'job-cdn-0'").get() as { status: string };
+      const j = sdb.query("SELECT status FROM message_outbox_jobs WHERE id = 'job-cdn-0'").get() as { status: string };
       expect(j.status).not.toBe("completed");
       expect(cdn.uploads.length).toBe(0); // fail-closed: no HTTP request ever reached the server
       expect(edge.cdnUploads.length).toBe(0);
@@ -280,10 +283,10 @@ async function runCase(o: CaseOpts) {
     await pollUntil(() => fdCount(pid) <= baselineFds, 3000, 50, "worker fd count back to baseline");
     // 0 leaked FD (socket / TLS ctx / session slots are released on success and on every error branch)
     expect(fdCount(pid)).toBe(baselineFds);
-    db.close();
     return { uploads: cdn.uploads };
   } finally {
     stopResponder = true;
+    try { db?.close(); } catch { /* handle already closed */ }
     await worker.close().catch(() => {});
     cdn.server.stop(true);
     spy.stop(true);

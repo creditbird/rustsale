@@ -1980,7 +1980,7 @@ export class MockWaEdgeServer {
   /** RS #483: every `<iq xmlns="passive">` received (child tag `active` / `passive`) and when. */
   readonly passiveIqs: Array<{ iqId: string; child: string; atMs: number; connIndex: number }> = [];
   /** RS #483: every `<ib>` received from the worker (unified_session, offline_batch ...). */
-  readonly ibReceived: Array<{ child: string; attrs: Record<string, string>; atMs: number; connIndex: number }> = [];
+  readonly ibReceived: Array<{ child: string; attrs: Record<string, string>; atMs: number; connIndex: number; offlineSentBefore?: number }> = [];
   /** RS #483: stanzas released so far per connection index (backlog sent). */
   readonly offlineSent = new Map<number, number>();
   private readonly server: tls.Server;
@@ -2274,7 +2274,15 @@ export class MockWaEdgeServer {
         const pushNode = (n: WaNode) => {
           if (n.tag === "ib" && instanceRef) {
             const kid = Array.isArray(n.content) ? n.content[0] : undefined;
-            instanceRef.ibReceived.push({ child: kid?.tag ?? "", attrs: { ...(kid?.attrs ?? {}) }, atMs: Date.now(), connIndex: activeConn?.index ?? -1 });
+            // offlineSentBefore: backlog stanzas this edge had already released when the request arrived (before it releases the next batch).
+            // It is the edge's own count, so tests can bound the worker's `proc` log field by it without depending on the worker's speed.
+            instanceRef.ibReceived.push({
+              child: kid?.tag ?? "",
+              attrs: { ...(kid?.attrs ?? {}) },
+              atMs: Date.now(),
+              connIndex: activeConn?.index ?? -1,
+              offlineSentBefore: kid?.tag === "offline_batch" ? offl.sent : undefined,
+            });
             if (kid?.tag === "offline_batch" && offl.activeSeen && opts.offlineSync) {
               const want = Math.max(1, Number(kid.attrs.count ?? "0") || 0);
               offlineFlush(offl.sent + Math.min(want, opts.offlineSync.batchSize ?? 200));
@@ -3683,10 +3691,10 @@ export function spawnWaWorker(
   };
 }
 
-/** Opens SQLite with `PRAGMA busy_timeout = 5000;` applied immediately (both read & write). */
+/** Opens SQLite with `PRAGMA busy_timeout = 30000;` applied immediately (both read & write). RS #583: the Rul worker writes the same WAL file concurrently; a 0 ms default timeout surfaced `SQLITE_BUSY` on loaded CI runners. */
 export function openSqlite(dbPath: string, opts?: { readonly?: boolean }): Database {
   const db = opts ? new Database(dbPath, opts) : new Database(dbPath);
-  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA busy_timeout = 30000;");
   return db;
 }
 

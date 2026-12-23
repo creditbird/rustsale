@@ -23,6 +23,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openSqlite } from "./mock_wa_edge";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -130,10 +131,9 @@ function loadLegacySchemaStatements(): string[] {
 }
 
 function initFullCrmDb(dbPath: string): Database {
-  const db = new Database(dbPath);
+  const db = openSqlite(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA busy_timeout = 5000;");
   for (const stmt of loadLegacySchemaStatements()) {
     db.exec(stmt);
   }
@@ -203,7 +203,7 @@ function seedDaemonWorkspace(opts: { withLegacyV1WaAccount?: boolean } = {}): Se
     const sessionsDir = join(dataDir, "whatsapp-sessions");
     mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
     sessionDbPath = join(sessionsDir, sessionFilename);
-    const sdb = new Database(sessionDbPath);
+    const sdb = openSqlite(sessionDbPath);
     sdb.exec("PRAGMA journal_mode = WAL;");
     sdb.exec("PRAGMA user_version = 1;");
     sdb.exec("CREATE TABLE IF NOT EXISTS device (id INTEGER PRIMARY KEY);");
@@ -443,7 +443,7 @@ describe("wa_daemon_integration: offline workspace & legacy v1 fixture self-chec
     expect(ws.sessionWalPath && existsSync(ws.sessionWalPath)).toBe(true);
     expect(ws.sessionShmPath && existsSync(ws.sessionShmPath)).toBe(true);
 
-    const db = new Database(ws.dbPath, { readonly: true });
+    const db = openSqlite(ws.dbPath, { readonly: true });
     try {
       const tables = db
         .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -646,7 +646,7 @@ describe("3. Gate 0 B1 legacy v1 boot event collected in daemon.events", () => {
     expect(existsSync(ws.sessionWalPath!)).toBe(false);
     expect(existsSync(ws.sessionShmPath!)).toBe(false);
 
-    const db = new Database(ws.dbPath, { readonly: true });
+    const db = openSqlite(ws.dbPath, { readonly: true });
     try {
       const acc = db
         .query("SELECT enabled, connection_status, last_error FROM channel_accounts WHERE id = ?")

@@ -6,7 +6,8 @@
  */
 import { Email, Templates } from "./coreBridge";
 import { subscribeCoreEvents } from "./coreEventSource";
-import { normalizeAccountColor, type AccountColorTag, type ManagedAccount } from "./accounts";
+import { isSyntheticAccountKey, normalizeAccountColor, type AccountColorTag, type ManagedAccount } from "./accounts";
+import { normalizeChannel } from "./channelRegistry";
 import type { DirectChatAccount } from "./inboxFilter";
 import type { TimelineMessage } from "./format";
 
@@ -105,10 +106,18 @@ export interface EmailTestConnectionResult {
   message: string;
 }
 
+export interface EmailSyncNowArgs {
+  accountId?: number;
+  channelAccountId?: number;
+  backfillHtml?: boolean;
+  backfillLimit?: number;
+}
+
 export interface EmailSyncNowResult {
   ok: boolean;
   syncedAccounts: number;
   fetchedMessages: number;
+  backfilledMessages?: number;
 }
 
 export type EmailOAuthProvider = "google" | "microsoft";
@@ -389,10 +398,17 @@ export function emailAccountToManaged(
       : conn === "connecting" || conn === "checking"
         ? "recovering"
         : "running";
+  const resolvedId = existing?.id ?? item.channelAccountId;
+  const existingKey = existing?.providerAccountKey?.trim() ?? "";
+  const emailKey = item.fromEmail.trim() !== "" ? `email:${item.fromEmail.trim().toLowerCase()}` : "";
+  const providerAccountKey =
+    existingKey !== "" && !isSyntheticAccountKey(existingKey, resolvedId)
+      ? existingKey
+      : emailKey || existingKey;
   return {
-    id: existing?.id ?? item.channelAccountId,
+    id: resolvedId,
     channel: "email",
-    providerAccountKey: existing?.providerAccountKey ?? `email:${item.fromEmail.toLowerCase()}`,
+    providerAccountKey,
     displayName: item.name || item.fromEmail,
     label: existing?.label ?? item.label,
     colorTag: existing?.colorTag ?? item.colorTag,
@@ -413,6 +429,149 @@ export function emailAccountToManaged(
     todayFailed: existing?.todayFailed ?? 0,
     status: existing?.status ?? status,
   };
+}
+
+export interface EmailAccountBindings {
+  byItem: ReadonlyMap<EmailAccountItem, ManagedAccount>;
+  matchedManagedIds: ReadonlySet<number>;
+  extraManaged: ManagedAccount[];
+}
+
+function normEmailText(raw: string | null | undefined): string {
+  return (raw ?? "").trim().toLowerCase();
+}
+
+function stripEmailKeyPrefix(raw: string): string {
+  const lower = normEmailText(raw);
+  return lower.startsWith("email:") ? lower.slice(6).trim() : lower;
+}
+
+function managedRealEmailAddr(m: ManagedAccount): string {
+  if (isSyntheticAccountKey(m.providerAccountKey, m.id)) return "";
+  const stripped = stripEmailKeyPrefix(m.providerAccountKey);
+  return stripped.includes("@") ? stripped : "";
+}
+
+function emailRowNameCandidates(e: Pick<EmailAccountItem, "name" | "fromName" | "label">): string[] {
+  const out: string[] = [];
+  for (const raw of [e.name, e.fromName, e.label]) {
+    const n = normEmailText(raw);
+    if (n !== "" && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * RS #591: Bidirectional 1-to-1 binding between `emailRows` (including legacy `channelAccountId === 0`
+ * rows from `Templates.smtpAccounts()`) and `managedAccounts()` (including synthetic `email_<id>` rows).
+ *
+ * Matching order:
+ * 1. Exact `channelAccountId === m.id` (when `channelAccountId > 0`).
+ * 2. Normalized `fromEmail` against `m.providerAccountKey` (`email:<addr>` or `<addr>`) or `m.displayName` / `m.label`.
+ * 3. Normalized `name` / `fromName` / `label` against `m.displayName` / `m.label` (only when `m` has no
+ *    conflicting real email address key, preventing over-deduplication of distinct accounts).
+ *
+ * Every matched `m.id`, plus seen `channelAccountId`s and seen `fromEmail` addresses (`email:<addr>` and `<addr>`),
+ * is excluded from `extraManaged`.
+ */
+export function resolveEmailAccountBindings(
+  emailRows: readonly EmailAccountItem[],
+  managedList: readonly ManagedAccount[],
+): EmailAccountBindings {
+  const emailManaged = managedList.filter(
+    (a) => normalizeChannel(a.channel) === "email" && a.enabled !== false,
+  );
+  const byItem = new Map<EmailAccountItem, ManagedAccount>();
+  const matchedManagedIds = new Set<number>();
+
+  // Pass 1: exact channelAccountId
+  for (const e of emailRows) {
+    if (e.channelAccountId <= 0) continue;
+    const hit = emailManaged.find((m) => !matchedManagedIds.has(m.id) && m.id === e.channelAccountId);
+    if (hit) {
+      byItem.set(e, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  // Pass 2: normalized fromEmail
+  for (const e of emailRows) {
+    if (byItem.has(e)) continue;
+    const eAddr = normEmailText(e.fromEmail);
+    if (eAddr === "") continue;
+    const hit = emailManaged.find((m) => {
+      if (matchedManagedIds.has(m.id)) return false;
+      const mKeyAddr = isSyntheticAccountKey(m.providerAccountKey, m.id)
+        ? ""
+        : stripEmailKeyPrefix(m.providerAccountKey);
+      if (mKeyAddr !== "" && mKeyAddr === eAddr) return true;
+      if (normEmailText(m.displayName) === eAddr) return true;
+      if (normEmailText(m.label) === eAddr) return true;
+      return false;
+    });
+    if (hit) {
+      byItem.set(e, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  // Pass 3: normalized name / fromName / label
+  for (const e of emailRows) {
+    if (byItem.has(e)) continue;
+    const eAddr = normEmailText(e.fromEmail);
+    const names = emailRowNameCandidates(e);
+    if (names.length === 0) continue;
+    const hit = emailManaged.find((m) => {
+      if (matchedManagedIds.has(m.id)) return false;
+      const mRealAddr = managedRealEmailAddr(m);
+      if (mRealAddr !== "" && eAddr !== "" && mRealAddr !== eAddr) return false;
+      const mDisplay = normEmailText(m.displayName);
+      const mLabel = normEmailText(m.label);
+      const displayMatches =
+        mDisplay !== "" && !isSyntheticAccountKey(m.displayName, m.id) && names.includes(mDisplay);
+      const labelMatches = mLabel !== "" && names.includes(mLabel);
+      return displayMatches || labelMatches;
+    });
+    if (hit) {
+      byItem.set(e, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  const seenIds = new Set<number>(matchedManagedIds);
+  const seenEmails = new Set<string>();
+  for (const e of emailRows) {
+    if (e.channelAccountId > 0) seenIds.add(e.channelAccountId);
+    const addr = normEmailText(e.fromEmail);
+    if (addr !== "") {
+      seenEmails.add(addr);
+      seenEmails.add(`email:${addr}`);
+    }
+  }
+
+  const extraManaged = emailManaged.filter((a) => {
+    if (seenIds.has(a.id)) return false;
+    const keyLower = normEmailText(a.providerAccountKey);
+    const keyStripped = isSyntheticAccountKey(a.providerAccountKey, a.id) ? "" : stripEmailKeyPrefix(keyLower);
+    if (seenEmails.has(keyLower) || (keyStripped !== "" && seenEmails.has(keyStripped))) return false;
+    const displayLower = normEmailText(a.displayName);
+    if (displayLower !== "" && seenEmails.has(displayLower)) return false;
+    return true;
+  });
+
+  return { byItem, matchedManagedIds, extraManaged };
+}
+
+/**
+ * RS #591: Resolves and converts a single `EmailAccountItem` against `managedList`
+ * (including legacy `channelAccountId === 0` fallback rows).
+ */
+export function emailManagedOf(
+  item: EmailAccountItem,
+  managedList: readonly ManagedAccount[],
+): ManagedAccount {
+  const { byItem } = resolveEmailAccountBindings([item], managedList);
+  return emailAccountToManaged(item, byItem.get(item));
 }
 
 /** Converts an enabled `EmailAccountItem` into a `DirectChatAccount` entry for `NewChatDialog`. */
@@ -593,6 +752,45 @@ export interface EmailMessageMeta {
   messageId: string | null;
   inReplyTo: string | null;
   references: string | null;
+  /** RS #580: Enterprise Email Reader extended metadata (optional for legacy messages). */
+  fromName?: string | null;
+  dateHeader?: string | null;
+  htmlSpoolPath?: string | null;
+  hasHtml?: boolean;
+  isRichHtml?: boolean;
+  hasRemoteImages?: boolean;
+  cidMap?: Record<string, string>;
+  listUnsubscribe?: string | null;
+  authSummary?: string | null;
+  htmlVersion?: number;
+}
+
+function normalizeCidMap(raw: unknown): Record<string, string> | undefined {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === "string" && raw.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return undefined;
+    }
+  } else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v !== "string" || v.trim() === "") continue;
+    const normKey = k.trim().replace(/^<|>$/gu, "").toLowerCase();
+    if (normKey !== "") {
+      out[normKey] = v.trim();
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
 }
 
 /**
@@ -632,6 +830,21 @@ export function parseEmailMessageMeta(
     }
     return null;
   };
+  const pickOptBool = (...keys: string[]): boolean | undefined => {
+    for (const k of keys) {
+      const v = obj![k];
+      if (typeof v === "boolean") return v;
+      if (typeof v === "number") return v !== 0;
+    }
+    return undefined;
+  };
+  const pickOptInt = (...keys: string[]): number | undefined => {
+    for (const k of keys) {
+      const v = obj![k];
+      if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
+    }
+    return undefined;
+  };
 
   const subject = pickStr("subject", "Subject");
   const cc = pickStr("cc", "CC", "Cc");
@@ -642,10 +855,72 @@ export function parseEmailMessageMeta(
   const inReplyTo = pickStr("inReplyTo", "in_reply_to", "In-Reply-To");
   const references = pickStr("references", "References");
 
-  if (!subject && !cc && !from && !to && !replyTo && !messageId && !inReplyTo && !references) {
+  const fromName = pickStr("fromName", "from_name");
+  const dateHeader = pickStr("dateHeader", "date_header", "Date");
+  const htmlSpoolPath = pickStr("htmlSpoolPath", "html_spool_path");
+  const hasHtml = pickOptBool("hasHtml", "has_html");
+  const isRichHtml = pickOptBool("isRichHtml", "is_rich_html");
+  const hasRemoteImages = pickOptBool("hasRemoteImages", "has_remote_images");
+  const cidMap = normalizeCidMap(obj.cidMap ?? obj.cid_map);
+  const listUnsubscribe = pickStr("listUnsubscribe", "list_unsubscribe", "List-Unsubscribe");
+  const authSummary = pickStr("authSummary", "auth_summary");
+  const htmlVersion = pickOptInt("htmlVersion", "html_version");
+
+  const hasExtended =
+    fromName !== null ||
+    dateHeader !== null ||
+    htmlSpoolPath !== null ||
+    hasHtml !== undefined ||
+    isRichHtml !== undefined ||
+    hasRemoteImages !== undefined ||
+    cidMap !== undefined ||
+    listUnsubscribe !== null ||
+    authSummary !== null ||
+    htmlVersion !== undefined;
+
+  if (!subject && !cc && !from && !to && !replyTo && !messageId && !inReplyTo && !references && !hasExtended) {
     return null;
   }
-  return { subject, cc, from, to, replyTo, messageId, inReplyTo, references };
+  return {
+    subject,
+    cc,
+    from,
+    to,
+    replyTo,
+    messageId,
+    inReplyTo,
+    references,
+    ...(fromName !== null ? { fromName } : {}),
+    ...(dateHeader !== null ? { dateHeader } : {}),
+    ...(htmlSpoolPath !== null ? { htmlSpoolPath } : {}),
+    ...(hasHtml !== undefined ? { hasHtml } : {}),
+    ...(isRichHtml !== undefined ? { isRichHtml } : {}),
+    ...(hasRemoteImages !== undefined ? { hasRemoteImages } : {}),
+    ...(cidMap !== undefined ? { cidMap } : {}),
+    ...(listUnsubscribe !== null ? { listUnsubscribe } : {}),
+    ...(authSummary !== null ? { authSummary } : {}),
+    ...(htmlVersion !== undefined ? { htmlVersion } : {}),
+  };
+}
+
+/**
+ * RS #580 B1: `true` only for a *real* enterprise email row — one whose stored metadata carries an email header
+ * (`subject` / `from` / `fromName` / `to` / `messageId` / `dateHeader`) or the pure-Rul MIME v2 marker (`htmlVersion >= 2`,
+ * `htmlSpoolPath`). Rows tagged `channel === "email"` without that metadata (legacy / stub rows) keep the regular
+ * `MessageBubble` so video bubbles, collage, link cards, reactions, @mentions and reply quotes keep working.
+ */
+export function hasEnterpriseEmailMeta(meta: EmailMessageMeta | null | undefined): boolean {
+  if (!meta) return false;
+  if (typeof meta.htmlVersion === "number" && meta.htmlVersion >= 2) return true;
+  return (
+    meta.subject !== null ||
+    meta.from !== null ||
+    meta.to !== null ||
+    meta.messageId !== null ||
+    meta.fromName !== undefined ||
+    meta.dateHeader !== undefined ||
+    meta.htmlSpoolPath !== undefined
+  );
 }
 
 const RE_PREFIX_RE = /^(?:re(?:\[\d+\])?:\s*)+/iu;

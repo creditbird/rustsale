@@ -21,6 +21,7 @@ import {
   accountNickname,
   deriveAccountVisualStatus,
   formatDailyQuota,
+  isSyntheticAccountKey,
   maskProxyUrl,
   parseAccountHealth,
   parseRatePolicy,
@@ -103,16 +104,17 @@ export function AccountCard(props: AccountCardProps) {
   const canDaemon = () => props.supportsDaemonMeta !== false && acc().id > 0;
   const subline = () => {
     const parts: string[] = [];
+    const cur = acc();
     const custom = props.subtitle?.().trim() ?? "";
     if (custom !== "") {
-      parts.push(custom);
+      if (!isSyntheticAccountKey(custom, cur.id)) parts.push(custom);
     } else {
-      const dn = acc().displayName.trim();
-      if (dn !== "" && dn !== nick()) parts.push(dn);
-      const pk = acc().providerAccountKey.trim();
-      if (pk !== "" && pk !== dn && pk !== nick()) parts.push(pk);
+      const dn = cur.displayName.trim();
+      if (dn !== "" && dn !== nick() && !isSyntheticAccountKey(dn, cur.id)) parts.push(dn);
+      const pk = cur.providerAccountKey.trim();
+      if (pk !== "" && pk !== dn && pk !== nick() && !isSyntheticAccountKey(pk, cur.id)) parts.push(pk);
     }
-    const proxy = maskProxyUrl(acc().proxyUrl);
+    const proxy = maskProxyUrl(cur.proxyUrl);
     if (proxy !== null) parts.push(`Proxy: ${proxy}`);
     return parts.join(" · ");
   };

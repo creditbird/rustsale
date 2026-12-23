@@ -113,9 +113,7 @@ const IMAP_ERR_AUTH = -7;
 const IMAP_ERR_SELECT = -8;
 const IMAP_ERR_OVERFLOW = -9;
 
-// IMAP UID list buffer in em.st[4096..4608) (up to 512 UIDs)
-const IMAP_UID_LIST = 4096;
-const IMAP_UID_MAX = 512;
+// IMAP UID list stored in em.mem[M_UID_LIST..] (up to IMAP_UID_MAX = 8192 newest UIDs, 64 KiB)
 // Transient host span for slot_connect passed via st[ST_IMAP_HOST_SP]
 const ST_IMAP_HOST_SP = 40;
 // Last tag stored at mem[M_TMP3..M_TMP3+16), length in st[ST_IMAP_TAG_LEN]
@@ -139,6 +137,7 @@ export func init() {
     s += 1;
   }
   st[ST_IMAP_TAG] = 0;
+  st[ST_UIDLIST_SLOT] = -1;
   return 0;
 }
 
@@ -221,6 +220,9 @@ export func slot_close(s) {
   st[b + 6] = 0;
   st[b + 10] = 0;
   st[b + 11] = 0;
+  let k = SS_STAGE;
+  while (k <= SS_AUTO_BF) { st[b + k] = 0; k += 1; }
+  if (st[ST_UIDLIST_SLOT] == s) { st[ST_UIDLIST_SLOT] = -1; }
   return 0;
 }
 
@@ -775,8 +777,11 @@ export func slot_select(s, folder_sp) {
   return IMAP_ERR_SELECT;
 }
 
-// Searches UIDs >= min_uid into st[IMAP_UID_LIST..]. Returns count (>=0) or <0.
+// Searches UIDs >= min_uid into em.mem[M_UID_LIST..] (streaming parser: handles 5000+ / arbitrarily long
+// `* SEARCH ...` lines with zero truncation, keeping up to IMAP_UID_MAX=8192 newest UIDs in chronological order).
+// Returns count (0..IMAP_UID_MAX) or <0 on error.
 export func slot_uid_search(s, min_uid) {
+  if (em_ensure_mem(M_UID_LIST + IMAP_UID_MAX * 8 + 64) < 0) { return IMAP_ERR_OVERFLOW; }
   let tp = next_tag();
   let p = IO_IMAP_TX + tp;
   if (min_uid <= 1) {
@@ -789,34 +794,82 @@ export func slot_uid_search(s, min_uid) {
     p = io_ap_cd(p, K_COLON_STAR.off, K_COLON_STAR.len);
   }
   if (slot_write_all(s, IO_IMAP_TX, p - IO_IMAP_TX, 0) < 0) { return IMAP_ERR_IO; }
-  let cnt = 0;
+
+  let b = slot_base(s);
+  let rbase = slot_rx_base(s);
+  let total_seen = 0;
   let lines = 0;
-  while (lines < 128) {
-    let l = slot_read_line(s, M_TMP2, 8192, 15000);
-    if (l < 0) { return l; }
-    if (l >= K_SEARCH.len && m_eq_ci_cd(M_TMP2, K_SEARCH.len, K_SEARCH.off, K_SEARCH.len)) {
-      let i = K_SEARCH.len;
-      while (i < l && cnt < IMAP_UID_MAX) {
-        while (i < l && mem[M_TMP2 + i] == 32) { i += 1; }
-        if (i >= l) { break; }
-        let v = 0; let any = 0;
-        while (i < l && mem[M_TMP2 + i] >= 48 && mem[M_TMP2 + i] <= 57) {
-          v = v * 10 + (mem[M_TMP2 + i] - 48);
-          any = 1;
-          i += 1;
+  while (lines < 256) {
+    // Stream line: capture first 4096 bytes into M_TMP2, and once prefix matches "* SEARCH",
+    // stream ALL UIDs directly from rx buffer until LF with zero line-length truncation!
+    let op = 0;
+    let is_search = 0;
+    let cur_v = 0;
+    let has_dig = 0;
+    let line_done = 0;
+    while (!line_done) {
+      let rp = st[b + 10];
+      let re = st[b + 11];
+      while (rp < re) {
+        let c = io[rbase + rp];
+        rp += 1;
+        if (c == 10) {
+          st[b + 10] = rp;
+          if (is_search && has_dig && cur_v >= min_uid) {
+            uid_list_set(total_seen % IMAP_UID_MAX, cur_v);
+            total_seen += 1;
+          }
+          if (!is_search && op > 0 && mem[M_TMP2 + op - 1] == 13) { op -= 1; }
+          mem[M_TMP2 + op] = 0;
+          line_done = 1;
+          break;
         }
-        if (any && v >= min_uid) {
-          st[IMAP_UID_LIST + cnt] = v;
-          cnt += 1;
+        if (is_search) {
+          if (c >= 48 && c <= 57) {
+            cur_v = cur_v * 10 + (c - 48);
+            has_dig = 1;
+          } else if (has_dig) {
+            if (cur_v >= min_uid) {
+              uid_list_set(total_seen % IMAP_UID_MAX, cur_v);
+              total_seen += 1;
+            }
+            cur_v = 0;
+            has_dig = 0;
+          }
+        } else {
+          if (op < 4096) { mem[M_TMP2 + op] = c; op += 1; }
+          if (op == K_SEARCH.len && m_eq_ci_cd(M_TMP2, K_SEARCH.len, K_SEARCH.off, K_SEARCH.len)) {
+            is_search = 1;
+            cur_v = 0;
+            has_dig = 0;
+          }
         }
       }
+      if (!line_done) {
+        st[b + 10] = rp;
+        let rf = slot_rx_refill(s, 15000);
+        if (rf <= 0) { return rf < 0 ? rf : IMAP_ERR_TIMEOUT; }
+      }
     }
-    let tr = check_tagged_line(M_TMP2, l);
-    if (tr == 1) { return cnt; }
-    if (tr < 0) { return IMAP_ERR_PROTO; }
+    if (!is_search) {
+      let tr = check_tagged_line(M_TMP2, op);
+      if (tr == 1) { break; }
+      if (tr < 0) { return IMAP_ERR_PROTO; }
+    }
     lines += 1;
   }
-  return cnt;
+
+  // Linearize ring buffer if mailbox had > IMAP_UID_MAX UIDs so uid_list_get(0..cnt-1) is oldest->newest of newest 8192
+  if (total_seen <= IMAP_UID_MAX) { return total_seen; }
+  if (em_ensure_mem(M_DYNAMIC + IMAP_UID_MAX * 8 + 64) < 0) { return IMAP_ERR_OVERFLOW; }
+  let head = total_seen % IMAP_UID_MAX;
+  let tail_n = IMAP_UID_MAX - head;
+  m_cpy(M_DYNAMIC, M_UID_LIST + head * 8, tail_n * 8);
+  if (head > 0) {
+    m_cpy(M_DYNAMIC + tail_n * 8, M_UID_LIST, head * 8);
+  }
+  m_cpy(M_UID_LIST, M_DYNAMIC, IMAP_UID_MAX * 8);
+  return IMAP_UID_MAX;
 }
 
 // Fetches raw RFC 5322 message for `uid` into io[IO_RAW_EMAIL..]. Returns byte len (>0) or <0.

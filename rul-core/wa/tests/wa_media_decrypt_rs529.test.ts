@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { encodeWaTextMessage, initLegacyDb, MockSignalSession, MockWaEdgeServer, resolveWaWorkerBin, spawnWaWorker } from "./mock_wa_edge";
+import { encodeWaTextMessage, initLegacyDb, MockSignalSession, MockWaEdgeServer, resolveWaWorkerBin, spawnWaWorker, openSqlite } from "./mock_wa_edge";
 
 const OP = "conversationNetwork.downloadWhatsappMedia";
 const INFO: Record<string, string> = {
@@ -154,7 +154,7 @@ beforeAll(async () => {
   }
   dataDir = path.join(tmp, "data");
   const dbPath = initLegacyDb(dataDir);
-  db = new Database(dbPath);
+  db = openSqlite(dbPath);
   const now = new Date().toISOString();
   waAccountId = Number(db.query(`INSERT INTO channel_accounts (channel, provider_account_key, created_at, updated_at) VALUES ('whatsapp', '84900000001', ?, ?)`).run(now, now).lastInsertRowid);
   const zaloId = Number(db.query(`INSERT INTO channel_accounts (channel, provider_account_key, created_at, updated_at) VALUES ('zalo', 'z1', ?, ?)`).run(now, now).lastInsertRowid);
@@ -522,7 +522,7 @@ describe("RS #529 downloadWhatsappMedia: secrecy", () => {
     const subDir = path.join(tmp, "b1-live");
     const subData = path.join(subDir, "data");
     const subDbPath = initLegacyDb(subData);
-    const subDb = new Database(subDbPath);
+    const subDb = openSqlite(subDbPath);
     const c = makeCert(subDir);
     const subCdn = startCdn(c.cert, c.key);
     const edge = await MockWaEdgeServer.start({

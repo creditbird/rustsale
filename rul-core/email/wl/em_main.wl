@@ -97,6 +97,7 @@ data N_LOCK_FILE str "/locks/email-worker.lock";
 data N_DB str "/rustsale.db";
 data N_SECRETS str "/secrets";
 data N_SPOOL str "/attachments-spool";
+data N_HTML_SPOOL str "/email-html-spool";
 data N_LOGS str "/logs";
 data L_VER str "rsale-email-worker 0.1.0\n";
 data L_USAGE str "rsale-email-worker: usage: rsale-email-worker --data-dir <abs> [--secret-store file|env|keyring] [--secrets-dir <abs>] [--stdio]\n";
@@ -318,6 +319,7 @@ export func main() {
 
   ensure_subdir(dd, N_LOGS.off, N_LOGS.len);
   ensure_subdir(dd, N_SPOOL.off, N_SPOOL.len);
+  ensure_subdir(dd, N_HTML_SPOOL.off, N_HTML_SPOOL.len);
   if (st[ST_SSTORE] == 2) {
     c_mkdir(@mem(M_SECRETS_DIR, st[ST_SDIR_LEN] + 1), 0x1C0);
     c_chmod(@mem(M_SECRETS_DIR, st[ST_SDIR_LEN] + 1), 0x1C0);
@@ -330,16 +332,35 @@ export func main() {
 
   let fill = 0; let over = 0;
   while (1) {
+    // 1. RS #591: Drain any ready stdin RPC lines BEFORE running background tick work!
+    while (1) {
+      aux_st32le(AUX_POLL, 0);
+      aux_st16le(AUX_POLL + 4, 1); // POLLIN
+      aux_st16le(AUX_POLL + 6, 0);
+      let sp = c_poll(@aux(AUX_POLL, 8), 1, 0);
+      if (sp <= 0) { break; }
+      let rev0 = aux_ld16le(AUX_POLL + 6);
+      if ((rev0 & 0x19) == 0) { break; }
+      let p = pump_stdin(fill, over);
+      if (p < 0 || st[ST_EXIT_NOW] != 0) { st[ST_EXIT_NOW] = 1; break; }
+      fill = p >> 1; over = p & 1;
+    }
+    if (st[ST_EXIT_NOW] != 0) { break; }
+
+    // 2. Run one bounded non-blocking tick (OAuth timeout + outbox + at most 1 IMAP chunk)
     let now = now_ms();
     let act = em_ops::tick(now);
     if (st[ST_EXIT_NOW] != 0) { break; }
 
-    // pollfd[0] = stdin (fd 0), pollfd[1..nfds-1] = active IMAP IDLE sockets
+    // 3. pollfd[0] = stdin (fd 0), pollfd[1..nfds-1] = active IMAP IDLE sockets + OAuth listener
+    // When act == 2 (chunked IMAP sync in progress), use 0ms timeout to service stdin immediately & continue seamlessly.
     aux_st32le(AUX_POLL, 0);
     aux_st16le(AUX_POLL + 4, 1); // POLLIN
     aux_st16le(AUX_POLL + 6, 0);
     let nfds = em_ops::poll_fill();
-    let tmo = act ? 50 : 200;
+    let tmo = 200;
+    if (act == 2) { tmo = 0; }
+    else if (act != 0) { tmo = 50; }
     let rc = c_poll(@aux(AUX_POLL, nfds * 8), nfds, tmo);
     if (rc > 0) {
       let rev0 = aux_ld16le(AUX_POLL + 6);

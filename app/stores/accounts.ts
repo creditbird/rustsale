@@ -246,16 +246,44 @@ export function accountColorSpec(raw: unknown): AccountColorSpec {
   return ACCOUNT_COLOR_SPECS[normalizeAccountColor(raw)];
 }
 
-/** Human-facing short nickname: `label` -> `displayName` -> `providerAccountKey` -> `#id`. */
+const SYNTHETIC_FULL_CHANNEL_KEY_RE = /^(?:zalo|whatsapp|telegram|email|messenger|facebook|other)_(\d+)$/iu;
+const SYNTHETIC_SHORT_CHANNEL_KEY_RE = /^(?:wa|tg)_(\d+)$/iu;
+
+/**
+ * RS #591: Identifies internal synthetic fallback keys generated when `providerAccountKey` is missing
+ * (e.g. `zalo_2`, `whatsapp_3`, `telegram_5`, `email_6`, `wa_3`, `tg_5`).
+ *
+ * Real Telegram keys use `tg_<uid>` with a large numeric UID (e.g. `tg_1635211651` on `id = 5`).
+ * When `accountId` is supplied, short-prefix `tg_<n>` / `wa_<n>` is only synthetic if `<n> === accountId`;
+ * without `accountId`, long suffixes (>= 6 digits) are treated as real provider UIDs/phones.
+ */
+export function isSyntheticAccountKey(
+  key: string | null | undefined,
+  accountId?: number | null,
+): boolean {
+  if (typeof key !== "string") return false;
+  const trimmed = key.trim();
+  if (trimmed === "") return false;
+  if (SYNTHETIC_FULL_CHANNEL_KEY_RE.test(trimmed)) return true;
+  const shortMatch = SYNTHETIC_SHORT_CHANNEL_KEY_RE.exec(trimmed);
+  if (shortMatch === null) return false;
+  const digits = shortMatch[1]!;
+  if (typeof accountId === "number" && Number.isFinite(accountId) && accountId > 0) {
+    return Number(digits) === Math.trunc(accountId);
+  }
+  return digits.length <= 5;
+}
+
+/** Human-facing short nickname: `label` -> real `displayName` -> real `providerAccountKey` -> `#id`. */
 export function accountNickname(
   acc: Pick<ManagedAccount, "id" | "label" | "displayName"> & { providerAccountKey?: string | null },
 ): string {
   const lbl = (acc.label ?? "").trim();
   if (lbl !== "") return lbl;
   const dn = (acc.displayName ?? "").trim();
-  if (dn !== "") return dn;
+  if (dn !== "" && !isSyntheticAccountKey(dn, acc.id)) return dn;
   const key = (acc.providerAccountKey ?? "").trim();
-  if (key !== "") return key;
+  if (key !== "" && !isSyntheticAccountKey(key, acc.id)) return key;
   return `Tài khoản #${acc.id}`;
 }
 
@@ -522,8 +550,10 @@ export function normalizeManagedAccount(raw: unknown): ManagedAccount | null {
   const id = asInt(r.id ?? r.channelAccountId ?? r.channel_account_id, 0);
   if (id <= 0) return null;
   const channel = normalizeChannel(asStr(r.channel, "other"));
-  const providerAccountKey = asStr(r.providerAccountKey ?? r.provider_account_key, `${channel}_${id}`);
-  const displayName = asStr(r.displayName ?? r.display_name, providerAccountKey);
+  const rawKey = asNullableStr(r.providerAccountKey ?? r.provider_account_key);
+  const providerAccountKey = rawKey ?? `${channel}_${id}`;
+  const rawDisplay = asNullableStr(r.displayName ?? r.display_name);
+  const displayName = rawDisplay ?? (rawKey !== null && !isSyntheticAccountKey(rawKey, id) ? rawKey : "");
   const pausedAt = asNullableStr(r.pausedAt ?? r.paused_at);
   const connectionStatus = asStr(r.connectionStatus ?? r.connection_status, "disconnected");
   const workerRunning = r.workerRunning === true || r.worker_running === true;

@@ -33,14 +33,17 @@ const M_JSON_REQ = 0x02F000;       // 512 KiB: NDJSON stdin accumulator (up to 5
 const M_JSON_RESP = 0x0AF000;      // 512 KiB: NDJSON stdout response/event builder
 const M_MIME_HDRS = 0x12F000;      // 128 KiB: parsed inbound email headers (From/To/Cc/Subj/MsgId/IRT/Refs/etc)
 const M_MIME_TEXT = 0x14F000;      // 512 KiB: parsed inbound plain/cleaned text body
-const M_MIME_ATTS = 0x1CF000;      // 128 KiB: parsed inbound attachment metadata strings (up to 8 atts)
+const M_MIME_ATTS = 0x1CF000;      // 128 KiB: parsed inbound attachment metadata strings (up to 32 atts/inline)
 const M_OAUTH = 0x1EF000;          // 34 KiB: Wave 4 OAuth2 PKCE state, config & token buffers (zeroized!)
 const M_PROXY = 0x1F7800;          // 4 KiB: Wave 4 transient per-account proxy URL/secret (zeroized!)
 const M_OUTREACH = 0x1F8800;       // 30 KiB: Wave 4 multi-account email outreach scratch
-const M_DYNAMIC = 0x200000;        // Remaining space up to 32 MiB (dynamic decode scratch for large attachments)
+const M_UID_LIST = 0x200000;       // 64 KiB: IMAP UID list (up to 8192 i64 UIDs, LE)
+const M_DYNAMIC = 0x210000;        // Remaining space up to 32 MiB (dynamic decode/HTML sanitize scratch)
 
 const LINE_MAX = 500000;
 const MAX_ATT_BYTES = 26214400;    // 25 MiB strict attachment limit
+const MAX_HTML_BYTES = 2097152;    // 2 MiB strict HTML spool limit
+const IMAP_UID_MAX = 8192;
 
 // ---------------- em.io layout (initial 512 KiB = 0x80000) ----------------
 const IO_IMAP_TX = 0x000000;       // 32 KiB: IMAP outbound command scratch
@@ -51,6 +54,7 @@ const IO_RAW_EMAIL = 0x040000;     // Raw fetched email buffer (grows on demand 
 
 // ---------------- em.aux layout (64 KiB fixed scratch for ptr_mut FFI) ----------------
 const AUX_POLL = 0x0000;           // 512 B: struct pollfd[32]
+const AUX_STDIN_POLL = 0x01E0;     // 8 B (tail of AUX_POLL): non-blocking stdin pollfd for chunked IMAP yield
 const AUX_STAT = 0x0200;           // 256 B: struct stat
 const AUX_TM = 0x0300;             // 128 B: struct tm + time_t
 const AUX_NET = 0x0400;            // 2 KiB: getaddrinfo hints/res/sockaddr/timeval
@@ -84,6 +88,11 @@ const ST_IMAP_UIDVAL = 22;
 const ST_IMAP_LAST_UID = 23;
 const ST_IMAP_TAG = 24;
 const ST_MSG_SEQ = 25;
+const ST_BACKFILLED_MSGS = 26;
+const ST_BF_MODE = 27;             // 0=normal sync, 1=explicit backfillHtml
+const ST_BF_LIMIT = 28;            // backfill UID limit (1..5000)
+const ST_UIDLIST_SLOT = 29;        // IMAP slot index currently owning M_UID_LIST (-1 = none)
+const ST_SYNC_RR_SLOT = 30;        // Round-robin cursor (0..14) for fair chunked IMAP sync
 
 // Parsed inbound MIME metadata spans: packed (off | (len << 32))
 const PM_FROM_EMAIL = 64;
@@ -101,11 +110,21 @@ const PM_BODY_OFF = 75;
 const PM_BODY_LEN = 76;
 const PM_ATT_COUNT = 77;
 const PM_ATT_STR_POS = 78;
-// Per-attachment parsed descriptors: up to 8 attachments, 8 i64 words each at em.st[128..192)
-//   +0: fname_sp, +1: mime_sp, +2: type_sp, +3: relpath_sp, +4: size_bytes, +5: sha_sp
-const PM_ATT_BASE = 128;
+// RS #580 v2 parsed email metadata in em.st[96..112)
+const PM_DATE_ISO = 96;            // span: ISO-8601 UTC YYYY-MM-DDTHH:MM:SS.000Z (or 0)
+const PM_HTML_PATH = 97;           // span: "email-html-spool/<64hex>.html" (or 0)
+const PM_HAS_HTML = 98;            // 0/1
+const PM_IS_RICH_HTML = 99;        // 0/1
+const PM_HAS_REMOTE_IMG = 100;     // 0/1
+const PM_LIST_UNSUB = 101;         // span: first https:// or mailto: URL from List-Unsubscribe (or 0)
+const PM_AUTH_SUMMARY = 102;       // span: "spf=...; dkim=...; dmarc=..." (or 0)
+const PM_HTML_VERSION = 103;       // 2
+// Per-attachment/inline parsed descriptors: up to 32 slots, 8 i64 words each at em.st[560..816)
+//   +0: fname_sp, +1: mime_sp, +2: type_sp, +3: relpath_sp, +4: size_bytes, +5: sha_sp,
+//   +6: inline_cid_sp, +7: is_inline (0/1)
+const PM_ATT_BASE = 560;
 const PM_ATT_STRIDE = 8;
-const PM_MAX_ATTS = 8;
+const PM_MAX_ATTS = 32;
 
 // Claimed outbox job descriptors in em.st[256..320)
 const OB_JOB_SP = 256;
@@ -254,6 +273,34 @@ const IMAP_SLOT_STRIDE = 32;
 //   +13: last_uid
 //   +14: has_idle_cap (0/1)
 //   +15: err_count
+//   +16..+28: RS #591 stateful chunked IMAP sync state (zeroed on slot_close/reset):
+//   +16: SS_STAGE (0=idle, 1=open next folder, 2=fetching UIDs in current folder)
+//   +17: SS_FOLDER_IDX (0-based folder index in sync_folders_json)
+//   +18: SS_IS_INBOX (0/1)
+//   +19: SS_SRV_UV (server UIDVALIDITY)
+//   +20: SS_DB_UV (last checkpointed DB UIDVALIDITY)
+//   +21: SS_DB_UID (last checkpointed DB last_uid)
+//   +22: SS_MAX_UID (highest UID seen in current folder)
+//   +23: SS_UID_IDX (next index in M_UID_LIST)
+//   +24: SS_N_UIDS (total UIDs in M_UID_LIST)
+//   +25: SS_BF_MODE (0=normal incremental, 1=HTML v2 backfill)
+//   +26: SS_BF_LIMIT (backfill limit 1..5000)
+//   +27: SS_LAST_UID (last UID fetched in current folder, for M_UID_LIST rebuild if evicted)
+//   +28: SS_AUTO_BF (1 if running one-time auto HTML v2 backfill pass)
+const SS_STAGE      = 16;
+const SS_FOLDER_IDX = 17;
+const SS_IS_INBOX   = 18;
+const SS_SRV_UV     = 19;
+const SS_DB_UV      = 20;
+const SS_DB_UID     = 21;
+const SS_MAX_UID    = 22;
+const SS_UID_IDX    = 23;
+const SS_N_UIDS     = 24;
+const SS_BF_MODE    = 25;
+const SS_BF_LIMIT   = 26;
+const SS_LAST_UID   = 27;
+const SS_AUTO_BF    = 28;
+const IMAP_SYNC_BATCH = 8;         // max emails fetched per non-blocking chunk
 
 // Redaction needle lengths in em.st[512..520)
 const ST_RED_N0 = 512;
@@ -433,4 +480,20 @@ func m_st64le(off, v) {
     i += 1;
   }
   return 0;
+}
+
+func m_ld32le(off) {
+  return mem[off] | (mem[off + 1] << 8) | (mem[off + 2] << 16) | (mem[off + 3] << 24);
+}
+
+func m_ld64le(off) {
+  return m_ld32le(off) | (m_ld32le(off + 4) << 32);
+}
+
+func uid_list_set(idx, val) {
+  return m_st64le(M_UID_LIST + idx * 8, val);
+}
+
+func uid_list_get(idx) {
+  return m_ld64le(M_UID_LIST + idx * 8);
 }
