@@ -1006,6 +1006,28 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         keep: ["KEEP_N3", "ok"],
         html: "<p>KEEP_N3 &#x8;&#8;&#0;&#127;&#x9F;&#150 &#x1;&#x1F; ok \x08\x01\x7f\u0085 end</p>",
       },
+      {
+        // RS #589 N1: <style> inside <svg>/<math> is parsed as markup by browsers; SVG <animate>/<set> can set javascript: URLs
+        id: "589-foreign",
+        keep: ["KEEP_F1", "KEEP_F2"],
+        html:
+          "<p>KEEP_F1</p><svg><style><img src=x onerror=alert(1)></style></svg>" +
+          '<math><style><meta http-equiv=refresh content="0;url=https://evil.test/m"></style></math>' +
+          '<svg><a><animate attributeName=href values="javascript:alert(2)"/><set attributeName=href to="javascript:alert(3)"/></a></svg>' +
+          "<p>KEEP_F2</p>",
+      },
+      {
+        // RS #589 N1: tag openers are blanked inside every <style> block; media range syntax survives
+        id: "589-style-lt",
+        keep: ["KEEP_L1", "color:teal", "(width<=600px)"],
+        html: '<p>KEEP_L1</p><style>.k{content:"<img src=x></p><<b>";color:teal}@media (width<=600px){.k{color:red}}</style>',
+      },
+      {
+        // RS #589 N2: `--!>` ends a comment, so the mail after it is kept (and still sanitized)
+        id: "589-bang-comment",
+        keep: ["KEEP_C1"],
+        html: "<!-- a --!><p>KEEP_C1</p><!-- b --!><script>alert(4)</script>",
+      },
     ];
 
     payloads.forEach((p, k) => {
@@ -1042,9 +1064,18 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         imapUsername: "user@rsale.test",
       });
       expect(saved.err).toBeUndefined();
-      const syncRes = await worker.call("email.syncNow", { accountId: saved.ok.channelAccountId });
-      expect(syncRes.err).toBeUndefined();
-      expect(syncRes.ok.fetchedMessages).toBe(payloads.length);
+      // one sync fetches a bounded chunk of mails (and may run beside a background sync), so sync until all are stored
+      const stored = () => {
+        const probe = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const n = (probe.query("SELECT count(*) AS n FROM messages WHERE provider_message_id LIKE '<r2-%'").get() as any).n;
+        probe.close();
+        return n as number;
+      };
+      for (let round = 0; round < 5 && stored() < payloads.length; round++) {
+        const syncRes = await worker.call("email.syncNow", { accountId: saved.ok.channelAccountId });
+        expect(syncRes.err).toBeUndefined();
+      }
+      expect(stored()).toBe(payloads.length);
 
       const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
       const forbidden = [
@@ -1074,6 +1105,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       }
       // benign link survives, dangerous hrefs lose only the attribute
       expect(spools["b4-bare-numeric"]).toContain('<a href="https://ok.example/p">KEEP_B4C</a>');
+      expect(spools["589-style-lt"]).not.toMatch(/<(img|b>|\/p>\s*<<)/i);
       // the style element can never be closed early by a decoded CSS escape
       expect(spools["b4-css-escape"].match(/<\/style>/gi)?.length).toBe(1);
       db.close();

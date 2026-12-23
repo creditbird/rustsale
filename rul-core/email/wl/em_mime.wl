@@ -111,6 +111,10 @@ data K_MP_ATT_4 str "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n";
 data T_HEAD str "head";
 data T_TITLE str "title";
 data T_STYLE str "style";
+data T_SVG str "svg";
+data T_MATH str "math";
+data T_ANIMATE str "animate";
+data T_SET str "set";
 data T_SCRIPT str "script";
 data T_XML str "xml";
 data T_NOSCRIPT str "noscript";
@@ -1456,6 +1460,10 @@ func html_to_clean_text(src, slen, dst, dcap) {
         let j = i + 4;
         let found_end = 0;
         while (j + 2 < slen) {
+          // RS #589: HTML5 also ends a comment at `--!>`
+          if (j + 3 < slen && mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 33 && mem[src + j + 3] == 62) {
+            i = j + 4; found_end = 1; break;
+          }
           if (mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 62) {
             i = j + 3;
             found_end = 1;
@@ -1641,6 +1649,20 @@ func is_remote_http_norm_url(nlen) {
 func is_dangerous_url(off, ulen) {
   let nl = normalize_url_for_check(off, ulen);
   return is_dangerous_norm_url(nl);
+}
+
+// RS #589: blank every `<` that could open a tag (`<a`, `</`, `<!`, `<?`) in <style> block output, so the CSS stays inert
+// even where a parser reads <style> content as markup. Same length; `<= 600px` media ranges are untouched.
+func neutralize_css_lt(off, n) {
+  let i = 0;
+  while (i + 1 < n) {
+    if (mem[off + i] == 60) {
+      let nx = mem[off + i + 1];
+      if (is_ascii_alpha(nx) || nx == 47 || nx == 33 || nx == 63) { mem[off + i] = 32; }
+    }
+    i += 1;
+  }
+  return 0;
 }
 
 // Sanitizes CSS (used for both <style>...</style> and style="..." attributes).
@@ -1996,8 +2018,9 @@ func sanitize_html(src, slen, dst, dcap) {
   let dk_applet = 0;
   let dk_form = 0;
   let dk_noscript = 0;
-  let in_style = 0;
+  let in_style = 0; // 1 = keep sanitized CSS, 2 = drop (style inside <svg>/<math>)
   let style_st = 0;
+  let foreign = 0;
 
   let i = 0;
   let op = 0;
@@ -2008,6 +2031,10 @@ func sanitize_html(src, slen, dst, dcap) {
         let j = i + 4;
         let found = 0;
         while (j + 2 < slen) {
+          // RS #589: HTML5 also ends a comment at `--!>`
+          if (j + 3 < slen && mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 33 && mem[src + j + 3] == 62) {
+            i = j + 4; found = 1; break;
+          }
           if (mem[src + j] == 45 && mem[src + j + 1] == 45 && mem[src + j + 2] == 62) {
             i = j + 3; found = 1; break;
           }
@@ -2035,10 +2062,12 @@ func sanitize_html(src, slen, dst, dcap) {
 
       if (in_style) {
         if (is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
-          if (i > style_st) {
-            op += sanitize_css_mem(src + style_st, i - style_st, dst + op, dcap - op);
+          if (in_style == 1 && i > style_st) {
+            let n = sanitize_css_mem(src + style_st, i - style_st, dst + op, dcap - op);
+            neutralize_css_lt(dst + op, n);
+            op += n;
           }
-          if (op + 8 <= dcap) {
+          if (in_style == 1 && op + 8 <= dcap) {
             mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
             op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
             mem[dst + op] = 62; op += 1;
@@ -2090,7 +2119,19 @@ func sanitize_html(src, slen, dst, dcap) {
       if (m_eq_ci_cd(src + t_st, tlen, T_META.off, T_META.len)) {
         i = te + 1; continue;
       }
+      // RS #589: in foreign content <style> is parsed as markup, so its content is dropped there; SVG <animate>/<set>
+      // can write `javascript:` into attributes, so those tags are dropped everywhere.
+      if (m_eq_ci_cd(src + t_st, tlen, T_ANIMATE.off, T_ANIMATE.len) || m_eq_ci_cd(src + t_st, tlen, T_SET.off, T_SET.len)) {
+        i = te + 1; continue;
+      }
+      if (m_eq_ci_cd(src + t_st, tlen, T_SVG.off, T_SVG.len) || m_eq_ci_cd(src + t_st, tlen, T_MATH.off, T_MATH.len)) {
+        if (is_close) { if (foreign > 0) { foreign -= 1; } } else if (!is_sc) { foreign += 1; }
+      }
       if (!is_close && m_eq_ci_cd(src + t_st, tlen, T_STYLE.off, T_STYLE.len)) {
+        if (foreign > 0) {
+          if (!is_sc) { in_style = 2; style_st = te + 1; }
+          i = te + 1; continue;
+        }
         st[MS_SAN_RICH] = 1;
         if (!is_sc) {
           if (op + 7 <= dcap) {
@@ -2156,8 +2197,10 @@ func sanitize_html(src, slen, dst, dcap) {
     i += 1;
   }
 
-  if (in_style && style_st < slen && op + 16 < dcap) {
-    op += sanitize_css_mem(src + style_st, slen - style_st, dst + op, dcap - op - 10);
+  if (in_style == 1 && style_st < slen && op + 16 < dcap) {
+    let n = sanitize_css_mem(src + style_st, slen - style_st, dst + op, dcap - op - 10);
+    neutralize_css_lt(dst + op, n);
+    op += n;
     mem[dst + op] = 60; mem[dst + op + 1] = 47; op += 2;
     op = m_ap_cd(dst + op, T_STYLE.off, T_STYLE.len) - dst;
     mem[dst + op] = 62; op += 1;
