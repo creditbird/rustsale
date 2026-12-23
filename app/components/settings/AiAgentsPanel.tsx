@@ -12,6 +12,7 @@ import {
   DEFAULT_AGENT_PRESET,
   agentConfigText,
   createAgentToken,
+  isAgentStepOk,
   isAgentUnsupportedError,
   listAgentTokens,
   loadAgentStatus,
@@ -24,6 +25,7 @@ import {
   type AgentStatus,
   type AgentToken,
 } from "../../stores/agentOps";
+import { agentErrorText, agentReason } from "../../stores/agentReason";
 import { failure } from "../../stores/core";
 import { t, type I18nKey } from "../../stores/i18n";
 import { notify, report } from "../../stores/toast";
@@ -142,6 +144,80 @@ function StatusCard(props: { status: AgentStatus; onRefresh: () => void; busy: b
   );
 }
 
+type SetupOutcome = "done" | "partial" | "failed";
+
+const OUTCOME_TITLE: Record<SetupOutcome, I18nKey> = {
+  done: "settings.agents.activated",
+  partial: "settings.agents.partial",
+  failed: "settings.agents.activateFailed",
+};
+
+const OUTCOME_BOX: Record<SetupOutcome, string> = {
+  done: "bg-success/15",
+  partial: "bg-warning/15",
+  failed: "bg-danger/15",
+};
+
+const OUTCOME_TEXT: Record<SetupOutcome, string> = {
+  done: "text-success",
+  partial: "text-warning",
+  failed: "text-danger",
+};
+
+/** What happened to each app and skill folder. "Activated" only when every requested step is in place. */
+function SetupResult(props: { result: AgentSetupResult & { wantedSkills: boolean }; clients: AgentStatus["clients"] }) {
+  const skillMissing = () => props.result.wantedSkills && props.result.skills.length === 0;
+  const outcome = computed((): SetupOutcome => {
+    const steps = [...props.result.mcp, ...props.result.skills];
+    const good = steps.filter((x) => isAgentStepOk(x.action)).length;
+    if (props.result.ok && good === steps.length && !skillMissing()) return "done";
+    return good > 0 ? "partial" : "failed";
+  });
+  const label = (id: string) =>
+    id === "agents" ? t("settings.agents.sharedSkills") : props.clients.find((c) => c.id === id)?.label ?? id;
+  const tone = (action: string) => (isAgentStepOk(action) ? "text-ink" : "text-danger");
+
+  return (
+    <View testID="agents-setup-result" class={`gap-1 rounded-[8px] p-3 ${OUTCOME_BOX[outcome()]}`}>
+      <Text testID="agents-result-title" class={`text-[13px] font-medium ${OUTCOME_TEXT[outcome()]}`}>
+        {t(OUTCOME_TITLE[outcome()])}
+      </Text>
+      <If when={props.result.scopes.length > 0}>
+        <Text testID="agents-result-scopes" class="text-[13px] text-ink">{`${t("settings.agents.scopes")}: ${props.result.scopes.join(", ")}`}</Text>
+      </If>
+      <Each of={props.result.mcp} key={(m) => m.client}>
+        {(m) => (
+          <View class="gap-1">
+            <Text testID={`agents-result-mcp-${m().client}`} class={`select-text text-[13px] ${tone(m().action)}`}>
+              {[
+                `${label(m().client)}: ${agentReason(m().action)}`,
+                isAgentStepOk(m().action) ? "" : m().config,
+                m().backup !== "" ? `${t("settings.agents.resultBackup")}: ${m().backup}` : "",
+              ].filter((x) => x !== "").join(" · ")}
+            </Text>
+            <If when={m().paste !== ""}>
+              <View class="flex-row">
+                <Button testID={`agents-result-paste-${m().client}`} size="sm" icon="copy"
+                  label={t("settings.agents.copyPaste")} onPress={() => { void copyToClipboard(m().paste); }} />
+              </View>
+            </If>
+          </View>
+        )}
+      </Each>
+      <Each of={props.result.skills} key={(k) => `${k.id}:${k.path}`}>
+        {(k) => (
+          <Text testID={`agents-result-skill-${k().id}`} class={`select-text text-[13px] ${tone(k().action)}`}>
+            {`${t("settings.agents.skillRow")} · ${label(k().id)}: ${agentReason(k().action)}${isAgentStepOk(k().action) ? "" : ` · ${k().path}`}`}
+          </Text>
+        )}
+      </Each>
+      <If when={skillMissing()}>
+        <Text testID="agents-result-noskill" class="text-[13px] text-danger">{t("settings.agents.noSkill")}</Text>
+      </If>
+    </View>
+  );
+}
+
 function ActivationCard(props: { status: AgentStatus; onDone: () => void }) {
   let disposed = false;
   cleanup(() => { disposed = true; });
@@ -153,7 +229,7 @@ function ActivationCard(props: { status: AgentStatus; onDone: () => void }) {
   const registerMcp = signal(true);
   const busy = signal(false);
   const error = signal<string | null>(null);
-  const result = signal<AgentSetupResult | null>(null);
+  const result = signal<(AgentSetupResult & { wantedSkills: boolean }) | null>(null);
 
   const detected = computed(() => props.status.clients.filter((c) => c.detected));
   const chosen = computed(() => detected().map((c) => c.id).filter((id) => !unticked().includes(id)));
@@ -169,20 +245,21 @@ function ActivationCard(props: { status: AgentStatus; onDone: () => void }) {
     busy.set(true);
     error.set(null);
     result.set(null);
+    const wantedSkills = installSkills();
     try {
       const res = await setupAgents({
         preset: preset(),
         clients: chosen(),
-        installSkills: installSkills(),
+        installSkills: wantedSkills,
         registerMcp: registerMcp(),
       });
       if (disposed) return;
-      if (res.ok) result.set(res);
-      else error.set(t("settings.agents.activateFailed"));
+      // A refused app still comes with every app's result: show them all, not one generic sentence.
+      result.set({ ...res, wantedSkills });
       props.onDone();
     } catch (e) {
       if (disposed) return;
-      error.set(`${t("settings.agents.activateFailed")} ${failure(e).message}`);
+      error.set(agentErrorText(e, t("settings.agents.activateFailed")));
     } finally {
       if (!disposed) busy.set(false);
     }
@@ -228,22 +305,7 @@ function ActivationCard(props: { status: AgentStatus; onDone: () => void }) {
         <Text testID="agents-setup-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
       </If>
       <If when={result()}>
-        {(res) => (
-          <View testID="agents-setup-result" class="gap-1 rounded-[8px] bg-success/15 p-3">
-            <Text class="text-[13px] font-medium text-success">{t("settings.agents.activated")}</Text>
-            <Text testID="agents-result-scopes" class="text-[13px] text-ink">{`${t("settings.agents.scopes")}: ${res().scopes.join(", ")}`}</Text>
-            <If when={res().skills.length > 0}>
-              <Text testID="agents-result-skills" class="text-[13px] text-ink">{`${t("settings.agents.resultSkills")}: ${res().skills.join(", ")}`}</Text>
-            </If>
-            <Each of={res().mcp} key={(m) => m.client}>
-              {(m) => (
-                <Text testID={`agents-result-mcp-${m().client}`} class="text-[13px] text-ink">
-                  {`${m().client}: ${m().action}${m().backup !== "" ? ` (${t("settings.agents.resultBackup")}: ${m().backup})` : ""}`}
-                </Text>
-              )}
-            </Each>
-          </View>
-        )}
+        {(res) => <SetupResult result={res()} clients={props.status.clients} />}
       </If>
       <View class="flex-row justify-end">
         <Button testID="agents-activate" variant="primary"
@@ -292,7 +354,7 @@ function CreateTokenDialog(props: { open: boolean; taken: string[]; onClose: () 
       props.onCreated();
     } catch (e) {
       if (disposed) return;
-      error.set(failure(e, { conflict: t("settings.agents.nameTaken") }).message);
+      error.set(agentErrorText(e, failure(e).message));
     } finally {
       if (!disposed) busy.set(false);
     }
@@ -374,7 +436,7 @@ function TokensCard(props: {
       props.onReload();
     } catch (e) {
       if (disposed) return;
-      revokeError.set(failure(e).message);
+      revokeError.set(agentErrorText(e, failure(e).message));
     } finally {
       if (!disposed) revokeBusy.set(false);
     }
@@ -410,8 +472,10 @@ function TokensCard(props: {
               <If when={tk().disabled}>
                 <Badge tone="warning" label={t("settings.agents.tokenDisabled")} />
               </If>
-              <Button testID={`agents-revoke-${tk().name}`} size="sm" variant="ghost" label={t("settings.agents.revoke")}
-                onPress={() => revoking.set(tk().name)} />
+              <If when={!tk().disabled}>
+                <Button testID={`agents-revoke-${tk().name}`} size="sm" variant="ghost" label={t("settings.agents.revoke")}
+                  onPress={() => revoking.set(tk().name)} />
+              </If>
             </View>
           )}
         </Each>

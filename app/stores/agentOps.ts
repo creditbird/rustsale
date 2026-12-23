@@ -51,8 +51,24 @@ export interface AgentSetupResult {
   ok: boolean;
   preset: string;
   scopes: string[];
-  skills: string[];
-  mcp: { client: string; action: string; backup: string }[];
+  skills: AgentSkillResult[];
+  mcp: AgentMcpResult[];
+}
+
+/** One skill folder the daemon tried to write; `action` is its code (`installed`, `failed`, `refused-symlink`, ...). */
+export interface AgentSkillResult {
+  id: string;
+  path: string;
+  action: string;
+}
+
+/** One app's MCP registration; `paste` is the block to add by hand when the daemon refuses to edit the file. */
+export interface AgentMcpResult {
+  client: string;
+  action: string;
+  backup: string;
+  config: string;
+  paste: string;
 }
 
 export interface AgentToken {
@@ -77,6 +93,10 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+/** The only step codes that mean the step is in place; any other code, known or not, is a problem to show. */
+export const isAgentStepOk = (action: string): boolean =>
+  action === "registered" || action === "installed" || action === "unchanged";
+
 /** A skill or scope entry arrives as a string; an object is named by its `path`, `name` or `id`. */
 const names = (v: unknown): string[] =>
   list(v)
@@ -129,8 +149,14 @@ export async function setupAgents(
     ok: r.ok === true,
     preset: str(r.preset),
     scopes: names(r.scopes),
-    skills: names(r.skills),
-    mcp: list(r.mcp).map(rec).map((m) => ({ client: str(m.client), action: str(m.action), backup: str(m.backup) })),
+    skills: list(r.skills).map(rec).map((s) => ({ id: str(s.id), path: str(s.path), action: str(s.action) })),
+    mcp: list(r.mcp).map(rec).map((m) => ({
+      client: str(m.client),
+      action: str(m.action),
+      backup: str(m.backup),
+      config: str(m.config),
+      paste: str(m.paste),
+    })),
   };
 }
 

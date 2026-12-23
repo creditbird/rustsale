@@ -30,7 +30,7 @@ function fakeDaemon(over: TestOverrides = {}) {
       ok: true,
       preset: a.preset,
       scopes: ["inbox", "timeline", "read", "crm_write"],
-      skills: ["rsale"],
+      skills: [{ id: "agents", path: "/home/u/.agents/skills", action: "installed" }],
       mcp: a.clients.map((client) => ({ client, action: "registered", backup: `/tmp/${client}.json.bak` })),
     }),
     "agent.tokens.list": () => tokens,
@@ -98,7 +98,7 @@ test("AI Agents tab: status, activation with the chosen preset and apps, full-ac
   expect(d.of("agent.setup")).toEqual([{ preset: "readonly", clients: ["cursor"], installSkills: false, registerMcp: true }]);
   texts = (await app.texts()).join("\n");
   expect(texts).toContain("Đã kích hoạt");
-  expect(texts).toContain("cursor: registered");
+  expect(texts).toContain("Cursor: đã đăng ký");
   expect(texts).toContain("/tmp/cursor.json.bak");
   // The status is read again after a setup.
   expect(d.of("agent.status").length).toBeGreaterThan(1);
@@ -194,4 +194,73 @@ test("AI Agents tab: a daemon without agent.* says so and can be checked again",
   const before = d.of("agent.status").length;
   await app.press("id:agents-unsupported-retry");
   await eventually(async () => { return d.of("agent.status").length > before; });
+});
+
+// The daemon's report for a broken Claude Code file beside a good Cursor one (PR #612 finding B1).
+const report = (skills: unknown[], mcp: unknown[], ok: boolean) => (a: { preset: string }) =>
+  ({ ok, preset: a.preset, scopes: ["inbox", "read"], skills, mcp });
+
+test("AI Agents tab: a partial activation names each app and why, unknown codes included", async () => {
+  const d = fakeDaemon({
+    "agent.setup": report(
+      [{ id: "claude-code", path: "/home/u/.claude/skills", action: "brand-new-code" }],
+      [
+        { client: "claude-code", config: "/home/u/.claude.json", action: "refused-invalid-json", backup: "" },
+        { client: "cursor", config: "/home/u/.cursor/mcp.json", action: "registered", backup: "" },
+        { client: "codex", config: "/home/u/.codex/config.toml", action: "refused-unsupported-toml", backup: "", paste: "[mcp_servers.rsale]" },
+      ],
+      false,
+    ),
+  });
+  const app = await openAgents(d.overrides);
+  await app.waitFor("id:agents-activate");
+  await app.press("id:agents-activate");
+  await app.waitFor("id:agents-setup-result");
+  const texts = (await app.texts()).join("\n");
+  expect(texts).toContain("Mới kích hoạt được một phần.");
+  expect(texts).not.toContain("Đã kích hoạt");
+  expect(texts).toContain("Claude Code: file cấu hình không phải JSON hợp lệ");
+  expect(texts).toContain("/home/u/.claude.json");
+  expect(texts).toContain("Cursor: đã đăng ký");
+  expect(texts).toContain("Skill · Claude Code: brand-new-code");
+  await app.press("id:agents-result-paste-codex");
+  await eventually(async () => { return app.clipboard() === "[mcp_servers.rsale]"; });
+});
+
+test("AI Agents tab: a skill asked for but installed nowhere is not a success; nothing done is a failure", async () => {
+  let registered = true;
+  const d = fakeDaemon({
+    "agent.setup": (a: { preset: string }) =>
+      report([], [{ client: "cursor", config: "/c", action: registered ? "registered" : "failed", backup: "" }], registered)(a),
+  });
+  const app = await openAgents(d.overrides);
+  await app.waitFor("id:agents-activate");
+  await app.press("id:agents-activate");
+  await app.waitFor("id:agents-result-noskill");
+  expect((await app.texts()).join("\n")).toContain("Mới kích hoạt được một phần.");
+  registered = false;
+  await app.press("id:agents-activate");
+  await eventually(async () => { return (await app.texts()).join("\n").includes("Kích hoạt chưa hoàn tất."); });
+});
+
+test("AI Agents tab: a refused token shows why and never a token; a revoked one has no revoke button", async () => {
+  let message = "a client with that name already exists";
+  const d = fakeDaemon({
+    "agent.tokens.list": () => [{ name: "old", scopes: ["read"], disabled: true, createdAt: "2026-12-23T08:00:00Z" }],
+    "agent.tokens.create": () => {
+      throw new CoreError("internal", message);
+    },
+  });
+  const app = await openAgents(d.overrides);
+  await app.waitFor("id:agents-token-row-old");
+  expect(await app.count("id:agents-revoke-old")).toBe(0);
+  await app.press("id:agents-token-new");
+  await app.waitFor("id:agents-token-name");
+  await app.type("id:agents-token-name", "n8n");
+  await app.press("id:agents-token-create");
+  await eventually(async () => { return (await app.texts()).join("\n").includes("Tên token đã tồn tại."); });
+  message = "something nobody translated";
+  await app.press("id:agents-token-create");
+  await eventually(async () => { return (await app.texts()).join("\n").includes("(something nobody translated)"); });
+  expect(await app.count("id:agents-token-value")).toBe(0);
 });
