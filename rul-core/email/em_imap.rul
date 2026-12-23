@@ -1701,6 +1701,7 @@ Br 0
 End
 End
 _ = RegionStore i64x1 3 24 0
+_ = RegionStore i64x1 3 29 -1
 Return 0
 End 0
 
@@ -1921,6 +1922,7 @@ local %b_1_0 = 1
 local %fd_2_1 = 2
 local %ctx_3_2 = 3
 local %sess_4_3 = 4
+local %k_5_4 = 5
 $f52_1 = CmpLt %s_0 0
 $f52_3 = CmpLt %s_0 16
 $f52_2 = MaskNot $f52_3
@@ -1977,6 +1979,26 @@ $f52_33 = Add %b_1_0 10
 _ = RegionStore i64x1 3 $f52_33 0
 $f52_34 = Add %b_1_0 11
 _ = RegionStore i64x1 3 $f52_34 0
+%k_5_4 = 16
+Block
+Loop proof=0
+$f52_36 = CmpGt %k_5_4 28
+$f52_35 = MaskNot $f52_36
+$f52_37 = MaskNot $f52_35
+BrIf $f52_37 1
+Block
+$f52_38 = Add %b_1_0 %k_5_4
+_ = RegionStore i64x1 3 $f52_38 0
+%k_5_4 = Add %k_5_4 1
+End
+Br 0
+End
+End
+$f52_39 = RegionLoad i64x1 3 29
+$f52_40 = CmpEq $f52_39 %s_0
+If $f52_40
+_ = RegionStore i64x1 3 29 -1
+End
 Return 0
 End 0
 
