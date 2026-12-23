@@ -35,6 +35,7 @@ import {
   mapTelegramError,
 } from "./telegramOps";
 import { hasTelegramWorkerFactoryOverride } from "./telegramWorker";
+import { EMAIL_WORKER_MISSING_VI, isMissingEmailWorkerText } from "../email/locate";
 
 /** One bridged handler: legacy positional arguments in, worker/engine reply out. */
 export type EngineHandler = (args: unknown[]) => Promise<unknown>;
@@ -626,16 +627,15 @@ export function cachedChannelForOutbox(lookup: OutboxChannelLookup): string | nu
 }
 
 /**
- * Resolves whether an outbox request targets Zalo (`true` -> `rsale-zalo-worker`) or another channel
- * (`false` -> `rsale-wa-worker`). Checks explicit hints, structural clues (sticker/messageTag), the
- * in-memory channel cache, and finally an optional async fallback resolver.
+ * Resolves the normalized channel name (`zalo`, `whatsapp`, `messenger`, `email`, `telegram`) for an outbox
+ * request from explicit hints, structural clues, in-memory cache, and optional async fallback resolver.
  */
-export async function isZaloOutboxRequest(
+export async function resolveOutboxChannelName(
   lookup: OutboxChannelLookup,
   resolver?: OutboxChannelResolver,
-): Promise<boolean> {
+): Promise<string | null> {
   const cached = cachedChannelForOutbox(lookup);
-  if (cached !== null) return cached === "zalo";
+  if (cached !== null) return cached;
   if (resolver !== undefined) {
     try {
       const resolved = normalizeRouteChannel(await resolver(lookup));
@@ -646,13 +646,32 @@ export async function isZaloOutboxRequest(
         if (aid !== null) rememberAccountChannel(aid, resolved);
         if (cid !== null) rememberConversationChannel(cid, resolved, aid);
         if (mid !== null) rememberMessageChannel(mid, resolved, cid);
-        return resolved === "zalo";
+        return resolved;
       }
     } catch {
       /* fallback lookup failure must not break outbox dispatch */
     }
   }
-  return false;
+  return null;
+}
+
+/**
+ * Resolves whether an outbox request targets Zalo (`true` -> `rsale-zalo-worker`) or another channel
+ * (`false` -> `rsale-wa-worker` / `rsale-media-worker` / `rsale-email-worker`).
+ */
+export async function isZaloOutboxRequest(
+  lookup: OutboxChannelLookup,
+  resolver?: OutboxChannelResolver,
+): Promise<boolean> {
+  return (await resolveOutboxChannelName(lookup, resolver)) === "zalo";
+}
+
+/** RS #571: true when an outbox request targets Email (`rsale-email-worker` via `rsale-daemon`). */
+export async function isEmailOutboxRequest(
+  lookup: OutboxChannelLookup,
+  resolver?: OutboxChannelResolver,
+): Promise<boolean> {
+  return (await resolveOutboxChannelName(lookup, resolver)) === "email";
 }
 
 /**
@@ -965,8 +984,16 @@ export function engineHandlers(
   };
   const invokeDaemonAccounts = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveDaemonAccounts(), op, args, opts);
-  const invokeDaemonEmail = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
-    invoke(resolveDaemonEmail(), op, args, opts);
+  const invokeDaemonEmail = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
+    try {
+      return await resolveDaemonEmail()(op, args, opts);
+    } catch (e) {
+      if (e instanceof WorkerError && (e.code === "SPAWN_FAILED" || e.code === -105) && isMissingEmailWorkerText(e.message)) {
+        throw new CoreError("unavailable", EMAIL_WORKER_MISSING_VI);
+      }
+      throw mapEngineError(e);
+    }
+  };
   const invokeZalo = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveZalo(), op, args, opts);
   const invokeTelegram = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
@@ -994,8 +1021,16 @@ export function engineHandlers(
     payload: Record<string, unknown>,
     lookup: OutboxChannelLookup,
   ): Promise<unknown> => {
-    const isZalo = await isZaloOutboxRequest(lookup, options.resolveOutboxChannel);
-    return invoke(isZalo ? resolveZalo() : resolveMedia(), op, payload);
+    const channel = await resolveOutboxChannelName(lookup, options.resolveOutboxChannel);
+    if (channel === "zalo") return invoke(resolveZalo(), op, payload);
+    if (
+      channel === "email" &&
+      op !== "conversationNetwork.forwardMessage" &&
+      (options.emailCall !== undefined || options.daemonCall !== undefined || options.mediaCall === undefined)
+    ) {
+      return invokeDaemonEmail(op, payload);
+    }
+    return invoke(resolveMedia(), op, payload);
   };
 
   return {

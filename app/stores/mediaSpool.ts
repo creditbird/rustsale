@@ -33,6 +33,7 @@ import { mapEngineError } from "./engineBridge";
 import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
 import { callEngine } from "./engineOps";
 import { callTelegramMediaWorker, TELEGRAM_STREAM_CALL_TIMEOUT_MS } from "./telegramOps";
+import { callDesktopDaemon, hasDesktopDaemonCallerOverride, isDesktopDaemonManaged } from "./daemon";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, resolveSpoolPath, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -591,6 +592,9 @@ export async function downloadAttachment(
   if (isTelegramMediaChannel(channel)) {
     return downloadTelegramMedia(attachmentId, deps);
   }
+  if (isEmailMediaChannel(channel) && (isDesktopDaemonManaged() || hasDesktopDaemonCallerOverride())) {
+    return callDesktopDaemon("email", "conversationNetwork.downloadAttachment", { attachmentId });
+  }
   return deps.engine.call("conversationNetwork.downloadAttachment", { attachmentId });
 }
 
@@ -609,6 +613,12 @@ export async function stageFromAttachment(conversationId: number, attachmentId: 
 export function isTelegramMediaChannel(channel: string | null | undefined): boolean {
   const ch = (channel ?? "").trim().toLowerCase();
   return ch === "telegram" || ch === "tg";
+}
+
+/** RS #571: true when `channel` identifies Email (`"email"` or `"mail"`). */
+export function isEmailMediaChannel(channel: string | null | undefined): boolean {
+  const ch = (channel ?? "").trim().toLowerCase();
+  return ch === "email" || ch === "mail";
 }
 
 /** RS #554: true when `channel` identifies WhatsApp (`"whatsapp"` or `"wa"`). */

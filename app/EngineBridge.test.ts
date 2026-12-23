@@ -467,3 +467,35 @@ test("RS #443: EngineConversationNetwork.deepScanGroupMembers accepts an optiona
     ["conversationNetwork.groupMembers", { conversationId: 8 }],
   ]);
 });
+
+test("RS #571: email sendMessage, sendBatch, and startDirect route to emailCall / daemon target email with subject and cc", async () => {
+  const core = makeRecorder();
+  const zalo = makeRecorder();
+  const media = makeRecorder();
+  const email = makeRecorder();
+  const handlers = engineHandlers(core.call, {
+    zaloCall: zalo.call,
+    mediaCall: media.call,
+    emailCall: email.call,
+    resolveOutboxChannel: async (l) => (l.conversationId === 77 || l.channelAccountId === 9 ? "email" : "whatsapp"),
+  });
+
+  await handlers["ConversationNetwork.startDirect"]!([
+    { channelAccountId: 9, target: "khach@acme.vn", text: "Xin chao", subject: "Bao gia", cc: "cfo@acme.vn" },
+  ]);
+  await handlers["ConversationActions.sendMessage"]!([
+    { conversationId: 77, text: "Tra loi", subject: "Re: Bao gia", cc: "boss@acme.vn" },
+  ]);
+  await handlers["ConversationActions.sendBatch"]!([
+    { conversationId: 77, parts: [{ type: "text", text: "File dinh kem" }], subject: "Re: Bao gia" },
+  ]);
+
+  expect(email.calls.map((c) => [c.op, c.args])).toEqual([
+    ["conversationNetwork.startDirect", { channelAccountId: 9, target: "khach@acme.vn", text: "Xin chao", subject: "Bao gia", cc: "cfo@acme.vn" }],
+    ["conversationActions.sendMessage", { conversationId: 77, text: "Tra loi", subject: "Re: Bao gia", cc: "boss@acme.vn" }],
+    ["conversationActions.sendBatch", { conversationId: 77, parts: [{ type: "text", text: "File dinh kem" }], subject: "Re: Bao gia" }],
+  ]);
+  expect(zalo.calls).toHaveLength(0);
+  expect(media.calls).toHaveLength(0);
+  expect(core.calls).toHaveLength(0);
+});

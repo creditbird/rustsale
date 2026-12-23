@@ -153,6 +153,8 @@ const ENGINE_FILE_NAME = "rsale-engine";
 const WA_WORKER_FILE_NAME = "rsale-wa-worker";
 /** RS #536: the unified desktop daemon follows the same rule: absolute install path only, never resolved via PATH. */
 const DAEMON_FILE_NAME = "rsale-daemon";
+/** RS #571: the pure-Rul multi-account email worker follows the same rule: absolute install path only. */
+const EMAIL_WORKER_FILE_NAME = "rsale-email-worker";
 const isAbsoluteProgram = (program: string): boolean => program.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(program);
 
 /** Everything in the app's non-test code that needs a capability. */
@@ -364,7 +366,8 @@ export function check(
       (p.endsWith(WORKER_FILE_NAME) ||
         p.endsWith(ENGINE_FILE_NAME) ||
         p.endsWith(WA_WORKER_FILE_NAME) ||
-        p.endsWith(DAEMON_FILE_NAME)) &&
+        p.endsWith(DAEMON_FILE_NAME) ||
+        p.endsWith(EMAIL_WORKER_FILE_NAME)) &&
       !isAbsoluteProgram(p),
   );
   for (const p of new Set(bareWorkers)) {
