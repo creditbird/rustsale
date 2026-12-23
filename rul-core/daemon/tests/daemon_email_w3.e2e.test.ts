@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
@@ -188,7 +189,6 @@ function makeFakeEmailWorker(dir: string, name = "mock-email-worker"): string {
   const p = join(dir, name);
   const script = `#!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
-import "./local_workers";
 const bootLog = process.env.MOCK_EMAIL_BOOT_LOG;
 if (bootLog) {
   appendFileSync(bootLog, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2) }) + "\\n");

@@ -9,7 +9,7 @@ import { join } from "node:path";
 const REPO_ROOT = join(import.meta.dir, "../../..");
 
 const BINS = {
-  WORKER: "rul-worker",
+  WORKER: "worker",
   WA_WORKER: "wa-worker",
   ZALO_WORKER: "zalo-worker",
   TG_WORKER: "tg-worker",

@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
@@ -344,7 +345,6 @@ class NdjsonProc {
 function writeMockZaloOutreachWorker(filePath: string, controlFile: string) {
   const src = `#!/usr/bin/env bun
 import { existsSync, readFileSync, appendFileSync } from "node:fs";
-import "./local_workers";
 const argv = process.argv.slice(2);
 let accountId = 0;
 for (let i = 0; i < argv.length; i++) {
