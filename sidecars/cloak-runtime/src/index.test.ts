@@ -1584,3 +1584,104 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
     ).rejects.toMatchObject({ kind: 'invalid_response', retryable: false });
   });
 });
+
+// RS #585: "Nhà hát Lớn Hà Nội" failed twice with selector_changed "result feed is
+// missing after the page reported ready". A search page reported `ready` from a
+// non-empty [role="main"] h1 (the results heading / a place title) plus map chrome
+// buttons alone. That shell exists before `div[role="feed"]` mounts, so the probe
+// handed an unmounted page to scrollFeed, which threw on its first observation.
+describe('result feed readiness on search pages (RS #585)', () => {
+  const FIXTURE_BASE = 'http://127.0.0.1:19999/maps';
+  const SEARCH_URL = `${FIXTURE_BASE}/search/nha+hat+lon+ha+noi`;
+  const SHELL =
+    '<input id="searchboxinput" name="q" value="Nhà hát Lớn Hà Nội">' +
+    '<div role="main"><h1 class="sr-only">Results</h1><button aria-label="Zoom in">+</button></div>';
+  const placeLink = (slug: string) =>
+    `<a href="${FIXTURE_BASE}/place/${slug}/data=!4m7!3m6!1s0x${slug}!8m2!3d21.02!4d105.85">${slug}</a>`;
+  const FEED = `<div role="feed">${placeLink('Opera_House')}${placeLink('Opera_Cafe')}${placeLink('Opera_Hotel')}<p>You've reached the end of the list.</p></div>`;
+  const payload = {
+    profileDir: '/tmp/p',
+    unitType: 'keyword_search',
+    keyword: 'Nhà hát Lớn',
+    location: 'Hà Nội',
+    baseUrl: FIXTURE_BASE,
+  } as const;
+  const navigate = async (url: string) => ({ url, title: 'Google Maps' });
+
+  test('classifier: a results heading without a mounted feed is not ready on a search URL', () => {
+    const headingOnly = {
+      url: 'https://www.google.com/maps/search/nha+hat+lon+ha+noi',
+      hasSearchBox: true,
+      hasPlaceHeading: true,
+      bodyText: 'Results',
+    };
+    expect(classifyGoogleMapsPageState(headingOnly)).not.toBe('ready');
+    // Place links without a feed container is real drift, still reported.
+    expect(classifyGoogleMapsPageState({ ...headingOnly, hasPlaceLinks: true })).toBe(
+      'selector_changed',
+    );
+    // A single place card on a search URL is a single result, not a feed.
+    expect(classifyGoogleMapsPageState({ ...headingOnly, hasPlaceDetail: true })).toBe(
+      'empty_or_single_result',
+    );
+    // A place page keeps its heading signal, and a mounted feed is always ready.
+    expect(
+      classifyGoogleMapsPageState({
+        url: 'https://www.google.com/maps/place/Cafe+Sam',
+        hasPlaceHeading: true,
+      }),
+    ).toBe('ready');
+    expect(classifyGoogleMapsPageState({ ...headingOnly, hasFeed: true })).toBe('ready');
+  });
+
+  test('feed mounting after the shell yields the listing instead of selector_changed', async () => {
+    const result = (await withFixturePage(SHELL, SEARCH_URL, async (page) => {
+      const doc = (globalThis as unknown as { document: Document }).document;
+      setTimeout(() => doc.body.insertAdjacentHTML('beforeend', FEED), 80);
+      return scrapeUnitOnPage(page, payload as never, navigate);
+    })) as unknown as { place_urls: string[]; raw_listing_count: number };
+    expect(result.place_urls).toHaveLength(3);
+    expect(result.raw_listing_count).toBe(3);
+  });
+
+  test('a feed that re-renders during scrolling does not fail the unit', async () => {
+    const result = (await withFixturePage(SHELL + FEED, SEARCH_URL, async (page) => {
+      const doc = (globalThis as unknown as { document: Document }).document;
+      const feed = doc.querySelector('div[role="feed"]') as Element;
+      const parent = feed.parentElement as Element;
+      feed.remove();
+      setTimeout(() => parent.appendChild(feed), 70);
+      return scrapeUnitOnPage(page, payload as never, navigate);
+    })) as unknown as { place_urls: string[] };
+    expect(result.place_urls).toHaveLength(3);
+  });
+
+  test('one place card on a search URL (heading + map chrome, no feed) extracts one place', async () => {
+    const html =
+      '<input id="searchboxinput" name="q" value="Nhà hát Lớn Hà Nội">' +
+      '<div role="main"><h1>Nhà hát Lớn Hà Nội</h1><button aria-label="Zoom in">+</button>' +
+      '<button data-item-id="address" aria-label="Address: 1 Tràng Tiền">1 Tràng Tiền</button>' +
+      '<button data-item-id="phone:tel:0243933 0113" aria-label="Phone">024 3933 0113</button></div>' +
+      `<meta property="og:url" content="${FIXTURE_BASE}/place/Opera/data=!4m7!3m6!1s0xopera!8m2!3d21.0243!4d105.8575">`;
+    const result = (await withFixturePage(html, SEARCH_URL, (page) =>
+      scrapeUnitOnPage(page, payload as never, navigate),
+    )) as unknown as { places: Array<{ name: string }>; raw_listing_count: number };
+    expect(result.raw_listing_count).toBe(1);
+    expect(result.places[0]?.name).toBe('Nhà hát Lớn Hà Nội');
+  });
+
+  test('a feed that never mounts still reports selector_changed (drift is not swallowed)', async () => {
+    let caught: unknown;
+    try {
+      await withFixturePage(
+        `${SHELL}<div class="results">${placeLink('Opera_House')}</div>`,
+        SEARCH_URL,
+        (page) => scrapeUnitOnPage(page, payload as never, navigate),
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(RuntimeFault);
+    expect((caught as RuntimeFault).kind).toBe('selector_changed');
+  });
+});

@@ -68,8 +68,15 @@ export function classifyGoogleMapsPageState(
     return 'selector_changed';
   }
 
-  // 3. Structural presence of search results feed or place details heading
-  if (snapshot.hasFeed || snapshot.hasPlaceHeading) {
+  // 3. Structural presence of the search results feed, or of a place heading on a
+  // /maps/place/ page. RS #585: on a search URL a non-empty [role="main"] h1 (the
+  // "Results" heading, or a place title) plus map chrome buttons exists before
+  // `div[role="feed"]` mounts, so the heading alone must not report `ready`; the
+  // scraper would hand an unmounted page to scrollFeed and fail selector_changed.
+  // A search URL without a feed falls through: a single place card is caught by
+  // 3b, an empty shell is polled until the feed mounts (step 6), and place links
+  // without a feed stay selector_changed.
+  if (snapshot.hasFeed || (snapshot.hasPlaceHeading && isPlaceUrl)) {
     return 'ready';
   }
 

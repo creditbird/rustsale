@@ -407,6 +407,10 @@ async function scrollFeed(
   let observedCount = 0;
 
   const attempts = Math.max(1, timings.maxScrollAttempts);
+  // RS #585: the feed can be re-rendered (unmounted for a moment) right after the
+  // readiness probe. Give it the same window the probe used before calling it drift.
+  const missingLimit = Math.max(1, timings.readyAttempts + Math.max(0, timings.slowRenderExtraAttempts));
+  let missingObservations = 0;
   for (let i = 0; i < attempts; i += 1) {
     const info = await page.evaluate((): ScrollInfo => {
       const feed = document.querySelector('div[role="feed"]');
@@ -435,6 +439,13 @@ async function scrollFeed(
     });
 
     if (info.feed_missing) {
+      missingObservations += 1;
+      if (missingObservations < missingLimit) {
+        await sleep(timings.readyDelayMs);
+        // The feed-missing probe does not consume a scroll attempt.
+        i -= 1;
+        continue;
+      }
       throw new RuntimeFault(
         'selector_changed',
         'Google Maps result feed is missing after the page reported ready',
