@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-54
+- RS #568 Multi-Account Complete (Waves 1-4): Wave 2 (#570) Multi-Account UI/UX (Unified Accounts Hub, 2-level inbox filter, sticky-reply guard), rsale-cli & rsale-mcp; Wave 3 (#571, PR #578) pure-Rul two-way multi-account Email SMTP/IMAP worker (rsale-email-worker), secret_vault & Composer Subject/CC; Wave 4 (#572, PR #579) Anti-Ban Pro (per-account SOCKS5/HTTP proxy dialer + accounts.testProxy, round_robin/sticky rotation + account_daily_counters + 4-channel Circuit Breaker, pure-Rul Email OAuth2 PKCE/XOAUTH2) (0 Rust)
+
 * Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-53
 - RS #561 (P0 #562 PR #573, P1 #563 PR #575, P2 #564 PR #567/#577): pure-Rul Storage Management (GC, SHA-256 dedup, relative spool paths, LRU cap & TTL, SQLite auto_vacuum=INCREMENTAL, delta/raw_payload pruning, FTS5 search, storage.* RPCs & Settings UI); RS #565 (PR #566): bundle pure-Rul rsale-kelvot-sync; RS #569: Wave 1 Multi-Account dynamic pool & RPCs (0 Rust)
 
