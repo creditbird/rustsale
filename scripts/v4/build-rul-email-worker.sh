@@ -48,6 +48,7 @@ email_mods=(
   "$email_dir/em_vault.rul"
   "$email_dir/em_mime.rul"
   "$email_dir/em_imap.rul"
+  "$email_dir/em_oauth.rul"
   "$email_dir/em_db.rul"
   "$email_dir/em_ops.rul"
   "$email_dir/em_main.rul"

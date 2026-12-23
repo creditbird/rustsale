@@ -14,6 +14,8 @@ region tls_slots "tls.slots" 4 i64 256 import;
 region tls_cipher "tls.cipher" 5 u8 1048576 import;
 region tls_plain "tls.plain" 6 u8 1048576 import;
 region tls_str "tls.str" 7 u8 8192 import;
+region b64_in "base64.in" 8 u8 67108864 import;
+region b64_out "base64.out" 9 u8 67108864 import;
 
 import tls::init(0) @tls_slots,tls_cipher,tls_plain,tls_str;
 import tls::ctx_client_new(1) @tls_slots;
@@ -27,6 +29,7 @@ import tls::write_plain(3) @tls_slots,tls_plain;
 import tls::read_plain(3) @tls_slots,tls_plain;
 import tls::shutdown(1) @tls_slots;
 import tls::session_free(1) @tls_slots;
+import base64::encode(3) @b64_in,b64_out;
 
 ffi c_gai "libc.so.6" "getaddrinfo" (nul, nul, ro, mut) -> i32;
 ffi c_freeai "libc.so.6" "freeaddrinfo" (i) -> void;
@@ -62,6 +65,18 @@ data K_EXISTS str "EXISTS";
 data K_UIDVAL str "UIDVALIDITY ";
 data K_SEARCH str "* SEARCH";
 data K_CAP_IDLE str "IDLE";
+data K_PXY_SOCKS5 str "socks5://";
+data K_PXY_SOCKS5H str "socks5h://";
+data K_PXY_HTTP str "http://";
+data K_PXY_HTTPS str "https://";
+data K_HTTP_CONN1 str "CONNECT ";
+data K_HTTP_CONN2 str " HTTP/1.1\r\nHost: ";
+data K_HTTP_PAUTH str "\r\nProxy-Authorization: Basic ";
+data K_HTTP_END str "\r\n\r\n";
+data K_HTTP_200 str " 200";
+data K_XO_USER str "user=";
+data K_XO_AUTH str "\x01auth=Bearer ";
+data K_XO_END str "\x01\x01";
 
 include "em_layout.wl";
 
@@ -97,6 +112,8 @@ const IMAP_UID_MAX = 512;
 const ST_IMAP_HOST_SP = 40;
 // Last tag stored at mem[M_TMP3..M_TMP3+16), length in st[ST_IMAP_TAG_LEN]
 const ST_IMAP_TAG_LEN = 41;
+// Optional transient proxy span for slot_connect passed via st[ST_IMAP_PROXY_SP] (0 = direct)
+const ST_IMAP_PROXY_SP = 42;
 
 func slot_base(s) { return IMAP_SLOT_BASE + s * IMAP_SLOT_STRIDE; }
 func slot_rx_base(s) { return IO_IMAP_SLOT_BASE + s * IO_IMAP_SLOT_SZ; }
@@ -514,13 +531,240 @@ func tcp_connect_host(hoff, hlen, port) {
   return fd;
 }
 
+func raw_recv_exact(fd, io_off, want, tms) {
+  let got = 0;
+  while (got < want) {
+    let pr = poll_fd_rw(fd, 1, tms);
+    if (pr <= 0) { return pr == 0 ? IMAP_ERR_TIMEOUT : IMAP_ERR_IO; }
+    let rem = want - got;
+    let chunk = rem < 4096 ? rem : 4096;
+    let n = c_recv(fd, @aux(AUX_CRYPTO, chunk), chunk, 0);
+    if (n <= 0) { return IMAP_ERR_IO; }
+    let i = 0;
+    while (i < n) { io[io_off + got + i] = aux[AUX_CRYPTO + i]; i += 1; }
+    got += n;
+  }
+  return 0;
+}
+
+func has_ctl_bytes(off, len) {
+  let i = 0;
+  while (i < len) {
+    let c = mem[off + i];
+    if (c < 32 || c == 127) { return 1; }
+    i += 1;
+  }
+  return 0;
+}
+
+// Wave 4 shared TCP + Proxy dialer (direct | SOCKS5/SOCKS5H RFC 1928/1929 | HTTP CONNECT).
+// Used by IMAP, SMTP (via smtp::set_external_fd), and OAuth2 HTTPS token exchange/refresh.
+export func dial_tcp(host_sp, port, pxy_sp) {
+  let hoff = sp_off(host_sp); let hlen = sp_len(host_sp);
+  let pxy_off = sp_off(pxy_sp); let pxy_len = sp_len(pxy_sp);
+  if (hlen <= 0 || hlen > 255 || port < 1 || port > 65535 || has_ctl_bytes(hoff, hlen)) {
+    return IMAP_ERR_DNS;
+  }
+  if (pxy_len <= 0) {
+    return tcp_connect_host(hoff, hlen, port);
+  }
+  if (pxy_len > 1024 || has_ctl_bytes(pxy_off, pxy_len)) {
+    return IMAP_ERR_CONNECT;
+  }
+
+  // Parse proxy URL: (socks5|socks5h|http|https)://[user[:pass]@]phost:pport[/...]
+  let kind = 0; // 1=socks5, 2=http
+  let p = 0;
+  if (pxy_len > K_PXY_SOCKS5H.len && m_eq_ci_cd(pxy_off, K_PXY_SOCKS5H.len, K_PXY_SOCKS5H.off, K_PXY_SOCKS5H.len)) {
+    kind = 1; p = K_PXY_SOCKS5H.len;
+  } else if (pxy_len > K_PXY_SOCKS5.len && m_eq_ci_cd(pxy_off, K_PXY_SOCKS5.len, K_PXY_SOCKS5.off, K_PXY_SOCKS5.len)) {
+    kind = 1; p = K_PXY_SOCKS5.len;
+  } else if (pxy_len > K_PXY_HTTP.len && m_eq_ci_cd(pxy_off, K_PXY_HTTP.len, K_PXY_HTTP.off, K_PXY_HTTP.len)) {
+    kind = 2; p = K_PXY_HTTP.len;
+  } else if (pxy_len > K_PXY_HTTPS.len && m_eq_ci_cd(pxy_off, K_PXY_HTTPS.len, K_PXY_HTTPS.off, K_PXY_HTTPS.len)) {
+    kind = 2; p = K_PXY_HTTPS.len;
+  } else {
+    return IMAP_ERR_CONNECT;
+  }
+
+  // Strip optional trailing /path
+  let end = pxy_len;
+  let k = p;
+  while (k < pxy_len) {
+    if (mem[pxy_off + k] == 47) { end = k; break; }
+    k += 1;
+  }
+
+  // Optional user[:pass]@
+  let at = -1;
+  k = p;
+  while (k < end) {
+    if (mem[pxy_off + k] == 64) { at = k; }
+    k += 1;
+  }
+  let u_off = 0; let u_len = 0;
+  let pw_off = 0; let pw_len = 0;
+  let hp_st = p;
+  if (at >= 0) {
+    let col = -1;
+    k = p;
+    while (k < at) { if (mem[pxy_off + k] == 58) { col = k; break; } k += 1; }
+    if (col >= 0) {
+      u_off = pxy_off + p; u_len = col - p;
+      pw_off = pxy_off + col + 1; pw_len = at - (col + 1);
+    } else {
+      u_off = pxy_off + p; u_len = at - p;
+    }
+    hp_st = at + 1;
+  }
+
+  // Split phost:pport (supports [ipv6]:port)
+  let ph_off = pxy_off + hp_st;
+  let ph_len = 0;
+  let pport = 0;
+  if (hp_st < end && mem[pxy_off + hp_st] == 91) {
+    let rb = hp_st + 1;
+    while (rb < end && mem[pxy_off + rb] != 93) { rb += 1; }
+    if (rb >= end) { return IMAP_ERR_CONNECT; }
+    ph_off = pxy_off + hp_st + 1;
+    ph_len = rb - (hp_st + 1);
+    if (rb + 1 < end && mem[pxy_off + rb + 1] == 58) {
+      pport = parse_u64_mem(pxy_off + rb + 2, end - (rb + 2));
+    }
+  } else {
+    let col = -1;
+    k = end - 1;
+    while (k >= hp_st) { if (mem[pxy_off + k] == 58) { col = k; break; } k -= 1; }
+    if (col > hp_st) {
+      ph_len = col - hp_st;
+      pport = parse_u64_mem(pxy_off + col + 1, end - (col + 1));
+    } else {
+      ph_len = end - hp_st;
+      pport = kind == 1 ? 1080 : 8080;
+    }
+  }
+  if (ph_len <= 0 || ph_len > 255 || pport < 1 || pport > 65535) { return IMAP_ERR_CONNECT; }
+
+  let fd = tcp_connect_host(ph_off, ph_len, pport);
+  if (fd < 0) { return fd; }
+
+  if (kind == 1) {
+    // SOCKS5 greeting
+    if (u_len > 0) {
+      io[IO_IMAP_TX] = 5; io[IO_IMAP_TX + 1] = 2; io[IO_IMAP_TX + 2] = 0; io[IO_IMAP_TX + 3] = 2;
+      if (raw_send_all(fd, IO_IMAP_TX, 4, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    } else {
+      io[IO_IMAP_TX] = 5; io[IO_IMAP_TX + 1] = 1; io[IO_IMAP_TX + 2] = 0;
+      if (raw_send_all(fd, IO_IMAP_TX, 3, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    }
+    if (raw_recv_exact(fd, IO_IMAP_RX, 2, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    if (io[IO_IMAP_RX] != 5) { c_close(fd); return IMAP_ERR_CONNECT; }
+    let meth = io[IO_IMAP_RX + 1];
+    if (meth == 2) {
+      if (u_len <= 0 || u_len > 255 || pw_len > 255) { c_close(fd); return IMAP_ERR_AUTH; }
+      io[IO_IMAP_TX] = 1;
+      io[IO_IMAP_TX + 1] = u_len;
+      let i = 0; while (i < u_len) { io[IO_IMAP_TX + 2 + i] = mem[u_off + i]; i += 1; }
+      io[IO_IMAP_TX + 2 + u_len] = pw_len;
+      i = 0; while (i < pw_len) { io[IO_IMAP_TX + 3 + u_len + i] = mem[pw_off + i]; i += 1; }
+      let alen = 3 + u_len + pw_len;
+      let sr = raw_send_all(fd, IO_IMAP_TX, alen, 10000);
+      i = 0; while (i < alen) { io[IO_IMAP_TX + i] = 0; i += 1; }
+      if (sr < 0) { c_close(fd); return IMAP_ERR_AUTH; }
+      if (raw_recv_exact(fd, IO_IMAP_RX, 2, 10000) < 0 || io[IO_IMAP_RX + 1] != 0) {
+        c_close(fd); return IMAP_ERR_AUTH;
+      }
+    } else if (meth != 0) {
+      c_close(fd); return IMAP_ERR_AUTH;
+    }
+
+    // SOCKS5 CONNECT (ATYP=3 domain name)
+    io[IO_IMAP_TX] = 5; io[IO_IMAP_TX + 1] = 1; io[IO_IMAP_TX + 2] = 0; io[IO_IMAP_TX + 3] = 3;
+    io[IO_IMAP_TX + 4] = hlen;
+    let i = 0; while (i < hlen) { io[IO_IMAP_TX + 5 + i] = mem[hoff + i]; i += 1; }
+    io[IO_IMAP_TX + 5 + hlen] = (port >> 8) & 255;
+    io[IO_IMAP_TX + 6 + hlen] = port & 255;
+    if (raw_send_all(fd, IO_IMAP_TX, 7 + hlen, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    if (raw_recv_exact(fd, IO_IMAP_RX, 4, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    if (io[IO_IMAP_RX] != 5 || io[IO_IMAP_RX + 1] != 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    let atyp = io[IO_IMAP_RX + 3];
+    let rest = 0;
+    if (atyp == 1) { rest = 6; }
+    else if (atyp == 4) { rest = 18; }
+    else if (atyp == 3) {
+      if (raw_recv_exact(fd, IO_IMAP_RX, 1, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+      rest = io[IO_IMAP_RX] + 2;
+    } else { c_close(fd); return IMAP_ERR_CONNECT; }
+    if (raw_recv_exact(fd, IO_IMAP_RX, rest, 10000) < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    return fd;
+  }
+
+  // HTTP CONNECT tunnel
+  let pos = io_ap_cd(IO_IMAP_TX, K_HTTP_CONN1.off, K_HTTP_CONN1.len);
+  let i = 0; while (i < hlen) { io[pos + i] = mem[hoff + i]; i += 1; } pos += hlen;
+  io[pos] = 58; pos += 1;
+  let pe = m_ap_i(M_TMP2, port);
+  let pl = pe - M_TMP2;
+  i = 0; while (i < pl) { io[pos + i] = mem[M_TMP2 + i]; i += 1; } pos += pl;
+  pos = io_ap_cd(pos, K_HTTP_CONN2.off, K_HTTP_CONN2.len);
+  i = 0; while (i < hlen) { io[pos + i] = mem[hoff + i]; i += 1; } pos += hlen;
+  io[pos] = 58; pos += 1;
+  i = 0; while (i < pl) { io[pos + i] = mem[M_TMP2 + i]; i += 1; } pos += pl;
+  if (u_len > 0) {
+    let raw_c = 0;
+    i = 0; while (i < u_len) { b64_in[raw_c] = mem[u_off + i]; raw_c += 1; i += 1; }
+    b64_in[raw_c] = 58; raw_c += 1;
+    i = 0; while (i < pw_len) { b64_in[raw_c] = mem[pw_off + i]; raw_c += 1; i += 1; }
+    let bl = base64::encode(0, raw_c, 0);
+    pos = io_ap_cd(pos, K_HTTP_PAUTH.off, K_HTTP_PAUTH.len);
+    i = 0; while (i < bl) { io[pos + i] = b64_out[i]; i += 1; } pos += bl;
+    i = 0; while (i < raw_c + 8) { b64_in[i] = 0; i += 1; }
+    i = 0; while (i < bl + 8) { b64_out[i] = 0; i += 1; }
+  }
+  pos = io_ap_cd(pos, K_HTTP_END.off, K_HTTP_END.len);
+  let tlen = pos - IO_IMAP_TX;
+  let sr = raw_send_all(fd, IO_IMAP_TX, tlen, 10000);
+  i = 0; while (i < tlen) { io[IO_IMAP_TX + i] = 0; i += 1; }
+  if (sr < 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+
+  // Read HTTP response header until \r\n\r\n (bounded 4096 bytes)
+  let got = 0;
+  let ok_hdr = 0;
+  while (got < 4096) {
+    let pr = poll_fd_rw(fd, 1, 10000);
+    if (pr <= 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    let n = c_recv(fd, @aux(AUX_CRYPTO, 1), 1, 0);
+    if (n <= 0) { c_close(fd); return IMAP_ERR_CONNECT; }
+    io[IO_IMAP_RX + got] = aux[AUX_CRYPTO];
+    got += 1;
+    if (got >= 4 && io[IO_IMAP_RX + got - 4] == 13 && io[IO_IMAP_RX + got - 3] == 10 && io[IO_IMAP_RX + got - 2] == 13 && io[IO_IMAP_RX + got - 1] == 10) {
+      ok_hdr = 1;
+      break;
+    }
+  }
+  if (!ok_hdr || got < 12) { c_close(fd); return IMAP_ERR_CONNECT; }
+  // Check status code " 200" on first line
+  let is200 = 0;
+  let j = 0;
+  while (j + 4 <= got && io[IO_IMAP_RX + j] != 10) {
+    if (io[IO_IMAP_RX + j] == 32 && io[IO_IMAP_RX + j + 1] == 50 && io[IO_IMAP_RX + j + 2] == 48 && io[IO_IMAP_RX + j + 3] == 48) {
+      is200 = 1; break;
+    }
+    j += 1;
+  }
+  if (!is200) { c_close(fd); return IMAP_ERR_CONNECT; }
+  return fd;
+}
+
 // Connects slot s to host (sp in st[ST_IMAP_HOST_SP]), port, sec_mode (0=STARTTLS, 1=TLS, 2=NONE).
+// Uses optional proxy span st[ST_IMAP_PROXY_SP] when non-zero.
 export func slot_connect(s, port, sec_mode) {
   slot_close(s);
   let hsp = st[ST_IMAP_HOST_SP];
   let hoff = sp_off(hsp);
   let hlen = sp_len(hsp);
-  let fd = tcp_connect_host(hoff, hlen, port);
+  let psp = st[ST_IMAP_PROXY_SP];
+  let fd = dial_tcp(sp_mk(hoff, hlen), port, psp);
   if (fd < 0) { return fd; }
   let b = slot_base(s);
   st[b + 2] = fd;
@@ -601,21 +845,52 @@ export func slot_login(s, user_sp, pass_sp) {
   return IMAP_ERR_AUTH;
 }
 
-// Wave 4 OAuth2 scaffold: AUTHENTICATE XOAUTH2 <base64_xoauth2>
-export func slot_auth_xoauth2(s, b64_sp) {
-  let boff = sp_off(b64_sp); let blen = sp_len(b64_sp);
+// Wave 4 OAuth2: AUTHENTICATE XOAUTH2 <base64(user=<email>\x01auth=Bearer <token>\x01\x01)>
+// Handles RFC 7628 / Google / M365 "+ <err>" continuation challenge cleanly and zeroizes token immediately!
+export func slot_auth_xoauth2(s, user_sp, tok_sp) {
+  let uoff = sp_off(user_sp); let ulen = sp_len(user_sp);
+  let toff = sp_off(tok_sp); let tlen = sp_len(tok_sp);
+  if (ulen <= 0 || tlen <= 0 || ulen + tlen + 20 > 8192) { return IMAP_ERR_AUTH; }
+  let raw_p = 0;
+  let i = 0;
+  while (i < K_XO_USER.len) { b64_in[raw_p] = cd[K_XO_USER.off + i]; raw_p += 1; i += 1; }
+  i = 0;
+  while (i < ulen) { b64_in[raw_p] = mem[uoff + i]; raw_p += 1; i += 1; }
+  i = 0;
+  while (i < K_XO_AUTH.len) { b64_in[raw_p] = cd[K_XO_AUTH.off + i]; raw_p += 1; i += 1; }
+  i = 0;
+  while (i < tlen) { b64_in[raw_p] = mem[toff + i]; raw_p += 1; i += 1; }
+  i = 0;
+  while (i < K_XO_END.len) { b64_in[raw_p] = cd[K_XO_END.off + i]; raw_p += 1; i += 1; }
+
+  let blen = base64::encode(0, raw_p, 0);
+  // Immediately wipe raw token from b64_in
+  i = 0; while (i < raw_p) { b64_in[i] = 0; i += 1; }
+  if (blen <= 0 || blen > 12288) {
+    i = 0; while (i < 12288) { b64_out[i] = 0; i += 1; }
+    return IMAP_ERR_AUTH;
+  }
+
   let tp = next_tag();
   let p = io_ap_cd(IO_IMAP_TX + tp, K_XOAUTH2.off, K_XOAUTH2.len);
-  let i = 0;
-  while (i < blen) { io[p + i] = mem[boff + i]; i += 1; }
+  i = 0;
+  while (i < blen) { io[p + i] = b64_out[i]; b64_out[i] = 0; i += 1; }
   p += blen;
   p = io_ap_cd(p, K_CRLF.off, K_CRLF.len);
   let rc = slot_write_all(s, IO_IMAP_TX, p - IO_IMAP_TX, 1);
   if (rc < 0) { return rc; }
+
   let lines = 0;
   while (lines < 32) {
     let l = slot_read_line(s, M_TMP2, 4096, 15000);
     if (l < 0) { return l; }
+    // Handle "+ " SASL error challenge: send empty CRLF then read tagged NO/BAD!
+    if (l > 0 && mem[M_TMP2] == 43) {
+      let cp = io_ap_cd(IO_IMAP_TX, K_CRLF.off, K_CRLF.len);
+      if (slot_write_all(s, IO_IMAP_TX, cp - IO_IMAP_TX, 0) < 0) { return IMAP_ERR_AUTH; }
+      lines += 1;
+      continue;
+    }
     let tr = check_tagged_line(M_TMP2, l);
     if (tr == 1) { return 0; }
     if (tr < 0) { return IMAP_ERR_AUTH; }
@@ -802,7 +1077,7 @@ export func slot_logout(s) {
   return 0;
 }
 
-// Dedicated probe on slot 15: TCP + TLS/STARTTLS + LOGIN + SELECT INBOX + LOGOUT.
+// Dedicated probe on slot 15: TCP + TLS/STARTTLS + LOGIN (or XOAUTH2) + SELECT INBOX + LOGOUT.
 export func test_connection(port, sec_mode, user_sp, pass_sp) {
   let s = 15;
   let rc = slot_connect(s, port, sec_mode);
@@ -810,6 +1085,19 @@ export func test_connection(port, sec_mode, user_sp, pass_sp) {
   rc = slot_login(s, user_sp, pass_sp);
   if (rc < 0) { slot_close(s); return rc; }
   // SELECT "INBOX"
+  mem[M_TMP1] = 73; mem[M_TMP1 + 1] = 78; mem[M_TMP1 + 2] = 66; mem[M_TMP1 + 3] = 79; mem[M_TMP1 + 4] = 88;
+  rc = slot_select(s, sp_mk(M_TMP1, 5));
+  if (rc < 0) { slot_close(s); return rc; }
+  slot_logout(s);
+  return 0;
+}
+
+export func test_connection_xoauth2(port, sec_mode, user_sp, tok_sp) {
+  let s = 15;
+  let rc = slot_connect(s, port, sec_mode);
+  if (rc < 0) { return rc; }
+  rc = slot_auth_xoauth2(s, user_sp, tok_sp);
+  if (rc < 0) { slot_close(s); return rc; }
   mem[M_TMP1] = 73; mem[M_TMP1 + 1] = 78; mem[M_TMP1 + 2] = 66; mem[M_TMP1 + 3] = 79; mem[M_TMP1 + 4] = 88;
   rc = slot_select(s, sp_mk(M_TMP1, 5));
   if (rc < 0) { slot_close(s); return rc; }
