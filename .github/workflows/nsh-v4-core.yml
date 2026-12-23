@@ -707,7 +707,7 @@ jobs:
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [core, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
+    needs: [core, daemon-e2e, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
