@@ -1449,6 +1449,13 @@ func normalize_clean_text_inplace(dst, len) {
   return op;
 }
 
+// RS #589 B3: as in a browser, `<` opens markup only before a letter, `/`, `!` or `?`; in `gia < 500k` it is plain text.
+func lt_opens_markup(src, i, slen) {
+  if (i + 1 >= slen) { return 0; }
+  let nx = mem[src + i + 1];
+  return (is_ascii_alpha(nx) || nx == 47 || nx == 33 || nx == 63) ? 1 : 0;
+}
+
 // RS #580 Upgraded html_to_clean_text:
 // - Removes <head>, <title>, <style>, <script>, <xml>, <noscript>, HTML/MSO comments, hidden preheaders
 // - Quote-aware tag parsing (no `">` leak)
@@ -1467,7 +1474,7 @@ func html_to_clean_text(src, slen, dst, dcap) {
 
   while (i < slen && op < dcap) {
     let c = mem[src + i];
-    if (c == 60) {
+    if (c == 60 && lt_opens_markup(src, i, slen)) {
       // HTML / MSO comment: <!-- ... -->
       if (i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
         let j = i + 4;
@@ -2061,6 +2068,13 @@ func sanitize_html(src, slen, dst, dcap) {
   while (i < slen && op < dcap) {
     let c = mem[src + i];
     if (c == 60) {
+      if (!in_style && !lt_opens_markup(src, i, slen)) {
+        if (dk_script + dk_iframe + dk_object + dk_applet + dk_form + dk_noscript == 0) {
+          if (op + 4 > dcap) { break; }
+          op = m_ap_cd(dst + op, C_LT_ENT.off, C_LT_ENT.len) - dst;
+        }
+        i += 1; continue;
+      }
       if (!in_style && i + 3 < slen && mem[src + i + 1] == 33 && mem[src + i + 2] == 45 && mem[src + i + 3] == 45) {
         let j = i + 4;
         let found = 0;

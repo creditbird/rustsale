@@ -1073,6 +1073,12 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         // the `>` right after that quote really ends the <p> tag, so <img> is a real tag and goes through the filter
         html: '<p "><img data-m1 onerror=alert(1)>">KEEP_Q</p>',
       },
+      {
+        // RS #589 B3: `<` before a space or a digit is plain text, as in a browser, so no words are lost
+        id: "589-raw-lt",
+        keep: ["<p>Giá &lt; 500k gọi 0909123456</p>", "<p>I &lt;3 you</p>"],
+        html: "<p>Giá < 500k gọi 0909123456</p><p>I <3 you</p>",
+      },
     ];
 
     payloads.forEach((p, k) => {
@@ -1165,6 +1171,10 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         expect(out.match(new RegExp(`</${el}(?=[\\s/>])`, "gi"))?.length, out).toBe(2);
         expect(out, out).not.toMatch(/<img[\s/]+data-m1/i);
       }
+      // RS #589 B3: the plain-text fallback keeps the same words
+      const rawLt = db.query("SELECT text_content FROM messages WHERE provider_message_id = ?").get("<r2-589-raw-lt@evil.example>") as any;
+      expect(rawLt.text_content).toContain("Giá < 500k gọi 0909123456");
+      expect(rawLt.text_content).toContain("I <3 you");
       // the style element can never be closed early by a decoded CSS escape
       expect(spools["b4-css-escape"].match(/<\/style>/gi)?.length).toBe(1);
       db.close();
