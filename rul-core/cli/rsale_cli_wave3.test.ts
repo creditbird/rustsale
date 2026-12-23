@@ -8,9 +8,10 @@ import { join, resolve } from "node:path";
 
 const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "../..");
-const RUL = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul");
+const RUL = process.env.RUL_BIN ?? Bun.which("rul") ?? join(homedir(), ".cargo/bin/rul");
 const TMP = mkdtempSync(join(tmpdir(), "rs571-cli-w3-"));
 const OUT = join(TMP, "out");
+let CLI_BIN = join(OUT, "rsale-cli");
 
 let srv: ReturnType<typeof Bun.serve>;
 let last: any = null;
@@ -20,7 +21,7 @@ async function runCli(
   args: string[],
   opts: { env?: Record<string, string>; stdinText?: string } = {},
 ) {
-  const p = Bun.spawn([join(OUT, "rsale-cli"), ...args], {
+  const p = Bun.spawn([CLI_BIN, ...args], {
     stdout: "pipe",
     stderr: "pipe",
     stdin: opts.stdinText !== undefined ? new Response(opts.stdinText) : "ignore",
@@ -55,6 +56,11 @@ beforeAll(async () => {
     },
   });
 
+  const prebuiltCli = process.env.RSALE_CLI_BIN || process.env.RUSTSALE_CLI_BIN;
+  if (prebuiltCli && existsSync(prebuiltCli)) {
+    CLI_BIN = prebuiltCli;
+    return;
+  }
   const m = (f: string) => join(ROOT, "rul-core/cli", f);
   const mods = [join(ROOT, "rul-core/util/backup_restore.rul")].concat(
     [

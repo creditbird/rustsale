@@ -648,46 +648,55 @@ class EmailWorkerClient {
   }
 }
 
+function resolvePrebuiltBin(envNames: string[]): string | null {
+  for (const name of envNames) {
+    const val = process.env[name]?.trim();
+    if (val && existsSync(val)) return val;
+  }
+  return null;
+}
+
+function buildOrReuseBin(envNames: string[], scriptPath: string, outDir: string): string {
+  const prebuilt = resolvePrebuiltBin(envNames);
+  if (prebuilt) return prebuilt;
+  const env: Record<string, string | undefined> = { ...process.env };
+  const cargoRul = process.env.HOME ? join(process.env.HOME, ".cargo/bin/rul") : "";
+  const resolvedRul = process.env.RUL_BIN || Bun.which("rul") || (cargoRul && existsSync(cargoRul) ? cargoRul : "");
+  if (resolvedRul) env.RUL_BIN = resolvedRul;
+  const defaultStdlib = process.env.HOME ? join(process.env.HOME, "Project/rul/stdlib") : "";
+  if (!env.RUL_STDLIB_DIR && defaultStdlib && existsSync(defaultStdlib)) {
+    env.RUL_STDLIB_DIR = defaultStdlib;
+  }
+  const r = Bun.spawnSync(["bash", scriptPath, outDir], { env });
+  if (r.exitCode !== 0) {
+    throw new Error(`${scriptPath} failed:\n${r.stderr.toString()}`);
+  }
+  return r.stdout.toString().trim();
+}
+
 beforeAll(() => {
   tmpRoot = mkdtempSync(join(tmpdir(), "rs571-email-e2e-"));
-  const rulBin = process.env.RUL_BIN || `${process.env.HOME}/.cargo/bin/rul`;
-  const stdlib = process.env.RUL_STDLIB_DIR || `${process.env.HOME}/Project/rul/stdlib`;
 
-  const emailOut = join(tmpRoot, "bin-email");
-  const r1 = Bun.spawnSync(["bash", BUILD_EMAIL_SCRIPT, emailOut], {
-    env: { ...process.env, RUL_BIN: rulBin, RUL_STDLIB_DIR: stdlib },
-  });
-  if (r1.exitCode !== 0) {
-    throw new Error(`build-rul-email-worker.sh failed:\n${r1.stderr.toString()}`);
-  }
-  emailBin = r1.stdout.toString().trim();
-
-  const coreOut = join(tmpRoot, "bin-core");
-  const r2 = Bun.spawnSync(["bash", BUILD_CORE_SCRIPT, coreOut], {
-    env: { ...process.env, RUL_BIN: rulBin, RUL_STDLIB_DIR: stdlib },
-  });
-  if (r2.exitCode !== 0) {
-    throw new Error(`build-rul-worker.sh failed:\n${r2.stderr.toString()}`);
-  }
-  coreBin = r2.stdout.toString().trim();
-
-  const daemonOut = join(tmpRoot, "bin-daemon");
-  const r3 = Bun.spawnSync(["bash", BUILD_DAEMON_SCRIPT, daemonOut], {
-    env: { ...process.env, RUL_BIN: rulBin, RUL_STDLIB_DIR: stdlib },
-  });
-  if (r3.exitCode !== 0) {
-    throw new Error(`build-rul-daemon.sh failed:\n${r3.stderr.toString()}`);
-  }
-  daemonBin = r3.stdout.toString().trim();
-
-  const cliOut = join(tmpRoot, "bin-cli");
-  const r4 = Bun.spawnSync(["bash", BUILD_CLI_SCRIPT, cliOut], {
-    env: { ...process.env, RUL_BIN: rulBin, RUL_STDLIB_DIR: stdlib },
-  });
-  if (r4.exitCode !== 0) {
-    throw new Error(`build-rul-cli.sh failed:\n${r4.stderr.toString()}`);
-  }
-  cliBin = r4.stdout.toString().trim();
+  emailBin = buildOrReuseBin(
+    ["RSALE_EMAIL_WORKER_BIN", "RUSTSALE_EMAIL_WORKER_BIN"],
+    BUILD_EMAIL_SCRIPT,
+    join(tmpRoot, "bin-email"),
+  );
+  coreBin = buildOrReuseBin(
+    ["RSALE_WORKER_BIN", "RUSTSALE_WORKER_BIN"],
+    BUILD_CORE_SCRIPT,
+    join(tmpRoot, "bin-core"),
+  );
+  daemonBin = buildOrReuseBin(
+    ["RSALE_DAEMON_BIN", "RUSTSALE_DAEMON_BIN"],
+    BUILD_DAEMON_SCRIPT,
+    join(tmpRoot, "bin-daemon"),
+  );
+  cliBin = buildOrReuseBin(
+    ["RSALE_CLI_BIN", "RUSTSALE_CLI_BIN"],
+    BUILD_CLI_SCRIPT,
+    join(tmpRoot, "bin-cli"),
+  );
 
   // Generate ephemeral self-signed cert for 127.0.0.1 / localhost
   keyPath = join(tmpRoot, "mail.key");
