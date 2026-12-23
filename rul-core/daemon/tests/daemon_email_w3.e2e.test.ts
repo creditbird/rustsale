@@ -188,6 +188,7 @@ function makeFakeEmailWorker(dir: string, name = "mock-email-worker"): string {
   const p = join(dir, name);
   const script = `#!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
+import "./local_workers";
 const bootLog = process.env.MOCK_EMAIL_BOOT_LOG;
 if (bootLog) {
   appendFileSync(bootLog, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2) }) + "\\n");

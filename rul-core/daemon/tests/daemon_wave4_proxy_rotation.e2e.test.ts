@@ -344,6 +344,7 @@ class NdjsonProc {
 function writeMockZaloOutreachWorker(filePath: string, controlFile: string) {
   const src = `#!/usr/bin/env bun
 import { existsSync, readFileSync, appendFileSync } from "node:fs";
+import "./local_workers";
 const argv = process.argv.slice(2);
 let accountId = 0;
 for (let i = 0; i < argv.length; i++) {

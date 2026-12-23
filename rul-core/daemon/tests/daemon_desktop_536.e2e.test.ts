@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { DesktopDaemonClient, type DaemonChannelStatePayload } from "../../../app/daemon/client";
 import type { ChildExit, ChildLike } from "../../../app/worker/client";
+import "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
@@ -638,6 +639,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
         stdin: "ignore",
         stdout: "pipe",
         stderr: Bun.file(errPath),
+        env: { ...process.env },
       },
     );
 
@@ -663,7 +665,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
         workerBin,
         "--wa-worker-bin",
         waBin,
-      ]);
+      ], { env: { ...process.env } });
       expect(secondStandalone.exitCode).toBe(75);
       expect(secondStandalone.stderr.toString()).toContain("daemon.lock");
 
@@ -1642,7 +1644,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
           "--tg-worker-bin",
           tgBin,
         ],
-        { stdin: "ignore", stdout: "pipe", stderr: Bun.file(errPath) },
+        { stdin: "ignore", stdout: "pipe", stderr: Bun.file(errPath), env: { ...process.env } },
       );
 
       try {

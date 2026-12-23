@@ -14,18 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import { localBin } from "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
-const WORKER_BIN =
-  process.env.RUSTSALE_WORKER_BIN || "/opt/rsale/rsale-rul-worker";
-const ENGINE_BIN =
-  process.env.RUSTSALE_WA_WORKER_BIN ||
-  process.env.RUSTSALE_ENGINE_BIN ||
-  (existsSync("/opt/rsale/rsale-wa-worker")
-    ? "/opt/rsale/rsale-wa-worker"
-    : "/opt/rsale/rsale-engine");
-const MCP_BIN = process.env.RUSTSALE_MCP_BIN || "";
+const WORKER_BIN = localBin("WORKER");
+const ENGINE_BIN = process.env.RUSTSALE_WA_WORKER_BIN || process.env.RUSTSALE_ENGINE_BIN || localBin("WA_WORKER");
+const MCP_BIN = localBin("MCP");
 
 // The daemon falls back to installed /opt/rsale/rsale-*-worker binaries when a channel worker is not
 // given. Without this, a machine with RSale installed routes ops differently from CI (RS #604:
@@ -1165,9 +1160,6 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
   });
 
   test("Optional 4-binary E2E: standalone rustsale-mcp (stdio) -> live rsale-daemon -> worker + engine", async () => {
-    if (!MCP_BIN || !existsSync(MCP_BIN)) {
-      return;
-    }
     const mcp = Bun.spawn(
       [MCP_BIN, "--stdio", "--api-url", daemon!.baseUrl],
       {
