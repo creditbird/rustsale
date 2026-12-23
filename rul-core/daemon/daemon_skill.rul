@@ -1,0 +1,344 @@
+# RS #598: GET /skill.md + GET /llms.txt for rsale-daemon (loopback only; Origin is checked by daemon_main).
+# SKILL.md is read from beside the binary, then /opt/rsale, then /usr/share/rsale; symlinks are refused,
+# size is capped at 64 KiB and a short built-in guide is served when no file is usable.
+# Scratch lives in dmain.hrx (the request is fully consumed before serving), so 0 new regions.
+# dmain.hrx layout: [0..65537) body, [70000..74120) path, [76000..) response header.
+cap FFI|DIVERGE
+import region dmain.hrx 0
+import region io.out 1
+export func dskill::route 0
+export func dskill::serve 1
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
+data seg 0 "/skill.md/llms.txt/skills/rsale/SKILL.md/opt/rsale/skills/rsale/SKILL.md/usr/share/rsale/skills/rsale/SKILL.md/proc/self/exeHTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \r\n\r\nHTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}# RSale\n> Local-first CRM for Zalo, WhatsApp, Telegram, Email and Facebook. This daemon listens on loopback only.\n\n## Docs\n- /skill.md : how an AI agent should use RSale safely (read this first)\n\n## Endpoints\n- GET /healthz : daemon health, no token\n- POST /mcp : MCP (JSON-RPC 2.0), Authorization: Bearer <token>\n- POST /v1/rpc : HTTP RPC, Authorization: Bearer <token>\n\n## Command line\n- rsale-cli --help : all command groups\n- rsale-cli status : quick daemon check\n- rsale-cli token create : create a local API token (ask the user first)\n\n## Safety\n- Run `rsale-cli accounts list` first and pin the account when several exist (flags in /skill.md).\n- Confirm with the user before sending, deleting, importing or changing a proxy.\n- Never put passwords or tokens in command arguments, logs or chat.\n---\nname: rsale\ndescription: Use when reading or acting on RSale CRM data (inbox, chat, leads, campaigns) from an AI agent.\n---\n# RSale (built-in short guide; the bundled SKILL.md was not found)\n\n- On a Linux desktop `rsale` opens the app window. Use `rsale-cli` from a terminal.\n- Check first: `rsale-cli status`. If the daemon is off, open RSale. If a token is missing, ask the user before `rsale-cli token create`.\n- Save tokens: `rsale-cli --json --compact --fields id,name,status --limit 20 <group> <cmd>`.\n- All command groups: `rsale-cli --help`.\n- Several accounts: run `rsale-cli accounts list`, then pin one: `--channel-account-id` (chat send/start), `--account-ids` (campaigns/outreach).\n- Confirm with the user before sending, deleting, importing or changing a proxy. No bulk spam.\n- Never pass passwords with `--password`; use RSALE_EMAIL_PASSWORD, RSALE_TG_PASSWORD or stdin.\n"
+proof 2 rule=region_decl target=0 lo=0 hi=557056 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=65536 hi=65536 witness=u8:plain
+proof 4 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
+proof 5 rule=func_sig target=1 lo=3 hi=i64,i64,i64 witness=i64
+proof 6 rule=func_sig target=2 lo=3 hi=i64,i64,i64 witness=i64
+proof 7 rule=func_sig target=3 lo=3 hi=i64,i64,i64 witness=i64
+proof 8 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
+proof 9 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 10 rule=func_sig target=6 lo=0 hi=0 witness=i64
+proof 11 rule=func_sig target=7 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 12 rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
+func_region_effect func=0 slot=0 pre=owned post=owned
+func_region_effect func=1 slots=0,1 pre=owned post=owned
+func_region_effect func=2 slot=0 pre=owned post=owned
+func_region_effect func=3 slot=0 pre=owned post=owned
+func_region_effect func=4 slot=0 pre=owned post=owned
+func_region_effect func=5 slots=0,1 pre=owned post=owned
+func_region_effect func=6 slots=0,1 pre=owned post=owned
+func_region_effect func=7 slot=0 pre=owned post=owned
+func_region_effect func=8 slot=0 pre=owned post=owned
+# func 0: dskill::route(path_off, path_len) -> 0 none, 1 /skill.md, 2 /llms.txt
+Func 0
+$off = LocalGet 0
+$len = LocalGet 1
+$m1 = Call 8($off, $len, 0)
+$h1 = CmpEq $m1 1
+If $h1
+Return 1
+End
+$m2 = Call 8($off, $len, 9)
+$h2 = CmpEq $m2 1
+If $h2
+Return 2
+End
+End 0
+# func 1: dskill::serve(fd, kind, is_get) -> i64
+Func 1
+$fd = LocalGet 0
+$kind = LocalGet 1
+$get = LocalGet 2
+$isg = CmpEq $get 1
+$notg = MaskNot $isg
+If $notg
+$a = Call 2(307, 199, 0)
+$b = Call 3($fd, 0, 199)
+Return 0
+End
+$llms = CmpEq $kind 2
+If $llms
+$c1 = Call 2(506, 800, 0)
+$d1 = Call 7($fd, 183, 25, 800)
+Return 0
+End
+$n = Call 6()
+$d2 = Call 7($fd, 155, 28, $n)
+End 0
+# func 2: copy_const(seg_off, len, dst) -> dst + len
+Func 2
+$src = LocalGet 0
+$len = LocalGet 1
+$dst = LocalGet 2
+%3 = 0
+Block
+Loop
+$i = LocalGet 3
+$c = CmpLt $i $len
+$nc = MaskNot $c
+BrIf $nc 1
+$s = Add $src $i
+$v = ConstDataLoad u8x1 0 $s
+$w = Cast $v
+$x = Cast u8x1 $w
+$t = Add $dst $i
+RegionStore u8x1 0 $t $x
+%3 = Add $i 1
+Br 0
+End
+End
+$end = Add $dst $len
+End $end
+# func 3: write_all(fd, off, len) -> i64
+Func 3
+$fd = LocalGet 0
+$base = LocalGet 1
+$len = LocalGet 2
+%3 = 0
+Block
+Loop
+$done = LocalGet 3
+$c = CmpLt $done $len
+$nc = MaskNot $c
+BrIf $nc 1
+$p = Add $base $done
+$left = Sub $len $done
+RegionLease u8x1 0
+$buf = FfiBuf 0 ptr_ro $p $left
+$r = FfiCall 2 $fd $buf $left
+RegionEndLease u8x1 0
+$ok = CmpGt $r 0
+$nok = MaskNot $ok
+BrIf $nok 1
+%3 = Add $done $r
+Br 0
+End
+End
+End 0
+# func 4: put_u64(dst, n) -> end offset (n >= 0)
+Func 4
+$dst = LocalGet 0
+$n = LocalGet 1
+%2 = 1
+Block
+Loop
+$d = LocalGet 2
+$q = Div $n $d
+$more = CmpGt $q 9
+$nm = MaskNot $more
+BrIf $nm 1
+%2 = Mul $d 10
+Br 0
+End
+End
+%3 = $dst
+Block
+Loop
+$dv = LocalGet 2
+$pos = LocalGet 3
+$c = CmpGt $dv 0
+$nc = MaskNot $c
+BrIf $nc 1
+$q2 = Div $n $dv
+$t = Div $q2 10
+$t10 = Mul $t 10
+$digit = Sub $q2 $t10
+$ch = Add $digit 48
+$x = Cast u8x1 $ch
+RegionStore u8x1 0 $pos $x
+%3 = Add $pos 1
+%2 = Div $dv 10
+Br 0
+End
+End
+$end = LocalGet 3
+End $end
+# func 5: try_path(path_len) -> body length in hrx[0..], or -1. Path is at hrx[70000..].
+Func 5
+$plen = LocalGet 0
+$z = Add 70000 $plen
+$zero = Cast u8x1 0
+RegionStore u8x1 0 $z $zero
+$pl1 = Add $plen 1
+RegionLease u8x1 0
+$lp = FfiBuf 0 ptr_nul 70000 $pl1
+$lb = FfiBuf 1 ptr_mut 0 8
+$link = FfiCall 4 $lp $lb 8
+RegionEndLease u8x1 0
+$notlink = CmpLt $link 0
+$islink = MaskNot $notlink
+If $islink
+Return -1
+End
+RegionLease u8x1 0
+$op = FfiBuf 0 ptr_nul 70000 $pl1
+$f = FfiCall 0 $op 657408 0
+RegionEndLease u8x1 0
+$bad = CmpLt $f 0
+If $bad
+Return -1
+End
+%1 = 0
+%2 = 0
+Block
+Loop
+$got = LocalGet 1
+$lim = ConstI64 65537
+$c = CmpLt $got $lim
+$nc = MaskNot $c
+BrIf $nc 1
+$left = Sub $lim $got
+$rb = FfiBuf 0 ptr_mut $got $left
+$r = FfiCall 1 $f $rb $left
+$neg = CmpLt $r 0
+If $neg
+%2 = 1
+Br 2
+End
+$eof = CmpEq $r 0
+BrIf $eof 1
+%1 = Add $got $r
+Br 0
+End
+End
+$cl = FfiCall 3 $f
+$total = LocalGet 1
+$err = LocalGet 2
+$e = CmpEq $err 1
+$empty = CmpEq $total 0
+$big = CmpGt $total 65536
+$b1 = MaskOr $e $empty
+$b2 = MaskOr $b1 $big
+If $b2
+Return -1
+End
+End $total
+# func 6: load_skill() -> body length (file or built-in fallback)
+Func 6
+$a = Call 2(110, 14, 70000)
+$zp = Add 70000 14
+$zero = Cast u8x1 0
+RegionStore u8x1 0 $zp $zero
+RegionLease u8x1 0
+$ep = FfiBuf 0 ptr_nul 70000 15
+$eb = FfiBuf 1 ptr_mut 0 3968
+$el = FfiCall 4 $ep $eb 3968
+RegionEndLease u8x1 0
+$has = CmpGt $el 0
+If $has
+%0 = 0
+%1 = $el
+Block
+Loop
+$k = LocalGet 1
+$c = CmpGt $k 0
+$nc = MaskNot $c
+BrIf $nc 1
+$prev = Sub $k 1
+$v = RegionLoad u8x1 1 $prev
+$w = Cast $v
+$sl = CmpEq $w 47
+If $sl
+%0 = $prev
+Br 2
+End
+%1 = $prev
+Br 0
+End
+End
+$dl = LocalGet 0
+$hd = CmpGt $dl 0
+If $hd
+%2 = 0
+Block
+Loop
+$i = LocalGet 2
+$c_2 = CmpLt $i $dl
+$nc_2 = MaskNot $c_2
+BrIf $nc_2 1
+$v2 = RegionLoad u8x1 1 $i
+$w2 = Cast $v2
+$x2 = Cast u8x1 $w2
+$t = Add 70000 $i
+RegionStore u8x1 0 $t $x2
+%2 = Add $i 1
+Br 0
+End
+End
+$dst = Add 70000 $dl
+$r1 = Call 2(18, 22, $dst)
+$l1 = Add $dl 22
+$n1 = Call 5($l1)
+$ok1 = CmpGt $n1 0
+If $ok1
+Return $n1
+End
+End
+End
+$r2 = Call 2(40, 32, 70000)
+$n2 = Call 5(32)
+$ok2 = CmpGt $n2 0
+If $ok2
+Return $n2
+End
+$r3 = Call 2(72, 38, 70000)
+$n3 = Call 5(38)
+$ok3 = CmpGt $n3 0
+If $ok3
+Return $n3
+End
+$fb = Call 2(1306, 890, 0)
+End 890
+# func 7: respond_200(fd, ctype_off, ctype_len, body_len); body is at hrx[0..]
+Func 7
+$fd = LocalGet 0
+$cto = LocalGet 1
+$ctl = LocalGet 2
+$blen = LocalGet 3
+$p1 = Call 2(124, 31, 76000)
+$p2 = Call 2($cto, $ctl, $p1)
+$p3 = Call 2(208, 95, $p2)
+$p4 = Call 4($p3, $blen)
+$p5 = Call 2(303, 4, $p4)
+$hl = Sub $p5 76000
+$w1 = Call 3($fd, 76000, $hl)
+$w2 = Call 3($fd, 0, $blen)
+End 0
+# func 8: seq(hrx_off, len, seg_off) -> 1 when hrx[off..off+len] equals the 9-byte path at seg_off
+Func 8
+$off = LocalGet 0
+$len = LocalGet 1
+$seg = LocalGet 2
+$sl = CmpEq $len 9
+$nsl = MaskNot $sl
+If $nsl
+Return 0
+End
+%3 = 0
+Block
+Loop
+$i = LocalGet 3
+$c = CmpLt $i 9
+$nc = MaskNot $c
+BrIf $nc 1
+$a = Add $off $i
+$v = RegionLoad u8x1 0 $a
+$w = Cast $v
+$b = Add $seg $i
+$cv = ConstDataLoad u8x1 0 $b
+$cw = Cast $cv
+$eq = CmpEq $w $cw
+$ne = MaskNot $eq
+If $ne
+Return 0
+End
+%3 = Add $i 1
+Br 0
+End
+End
+End 1

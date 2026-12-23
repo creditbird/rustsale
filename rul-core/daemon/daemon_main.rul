@@ -1,5 +1,5 @@
 # RS-V4 #345: Standalone Pure-Rul rustsale-daemon entry point (HTTP 127.0.0.1:<port>).
-# Serves GET /healthz, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 10 tools) with 0 Rust / 0 GTK4.
+# Serves GET /healthz, GET /skill.md, GET /llms.txt, POST /v1/rpc, and POST /mcp (MCP 2025-06-18, 10 tools) with 0 Rust / 0 GTK4.
 cap 0x5f8
 import region io.out 0
 import region json.src 1
@@ -72,6 +72,8 @@ import func ddesk::poll_and_step 36
 import func ddesk::bind_http_loopback 37
 import func ddesk::accept_http 38
 import func dpool::init 40
+import func dskill::route 41
+import func dskill::serve 42
 export func daemon::main 27
 ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
@@ -173,6 +175,8 @@ proof 85 rule=region_decl target=42 lo=0 hi=16384 witness=u8:plain
 proof 86 rule=region_decl target=43 lo=0 hi=256 witness=u8:plain
 proof 87 rule=region_decl target=44 lo=0 hi=131072 witness=u8:plain
 proof 88 rule=region_decl target=45 lo=0 hi=64 witness=i64:plain
+proof 89 rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
+proof 90 rule=func_sig target=42 lo=3 hi=i64,i64,i64 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=10..=13 pre=owned post=owned
@@ -214,6 +218,8 @@ func_region_effect func=37 slots=1..=4,17..=22,35..=45 pre=owned post=owned
 func_region_effect func=38 slots=1..=4,17..=22,35..=45 pre=owned post=owned
 func_region_effect func=39 slot=0 pre=owned post=owned
 func_region_effect func=40 slots=1..=4,17..=22,36,37,40..=45 pre=owned post=owned
+func_region_effect func=41 slot=33 pre=owned post=owned
+func_region_effect func=42 slots=0,33 pre=owned post=owned
 # func 15: write_seg_fd(i64, i64, i64) -> i64
 Func 15
 %3 = 0
@@ -1017,14 +1023,19 @@ End
 End
 Return 0
 End
+# RS #598: GET /skill.md + /llms.txt (public docs, no token; same Origin guard as /mcp).
+$skill_kind = Call 41($26, $42)
+$no_skill = CmpEq $skill_kind 0
 $55 = CmpEq $46 0
 $56 = CmpEq $47 0
-$57 = MaskAnd $55 $56
+$57a = MaskAnd $55 $56
+$57 = MaskAnd $57a $no_skill
 If $57
 Call 15($0, 2368, 160)
 Return 0
 End
-$58 = CmpEq $44 0
+$58a = CmpEq $44 0
+$58 = MaskAnd $58a $no_skill
 If $58
 Call 15($0, 2528, 200)
 Return 0
@@ -1233,6 +1244,18 @@ End
 End
 Br 0
 End
+End
+$has_skill = MaskNot $no_skill
+If $has_skill
+$sk_org = CmpEq %6 1
+$sk_bad = CmpEq %7 0
+$sk_deny = MaskAnd $sk_org $sk_bad
+If $sk_deny
+Call 15($0, 2199, 169)
+Return 0
+End
+Call 42($0, $skill_kind, $43)
+Return 0
 End
 $153 = CmpEq $47 1
 $154 = CmpEq %6 1

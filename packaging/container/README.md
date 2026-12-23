@@ -34,6 +34,8 @@ STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 #   rsale-util-worker, rsale-scraper-worker, rsale-media-worker,
 #   rsale-rul-worker, rsale-wa-worker, rsale-tg-worker,
 #   rsale-email-worker, rsale-kelvot-sync, cloak-runtime
+# Kèm skill cho AI agent (RS #598), lấy từ repo:
+install -D -m 0644 skills/rsale/SKILL.md "$STAGE/skills/rsale/SKILL.md"
 
 podman build \
   --format docker \

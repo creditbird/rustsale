@@ -42,6 +42,7 @@ cp -a . %{buildroot}/
 
 %files
 /opt/rsale
+/usr/share/rsale
 /usr/bin/rsale
 /usr/bin/rsale-*
 /usr/bin/rustsale
