@@ -117,6 +117,8 @@ import em_db::op_enqueue_msg_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg
 import em_db::op_download_attachment_db(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::upsert_oauth_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::open_circuit_breaker(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::clear_circuit_breaker(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::get_now_clock(2) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::resolve_email_account_id(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::get_daily_counters(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::bump_daily_counters(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
@@ -234,12 +236,26 @@ data V_MASKED_PXY str "***@";
 data V_CB_OPEN1 str "\"circuit_open\":true";
 data V_CB_OPEN2 str "\"circuitOpen\":true";
 data V_CB_OPEN3 str "\"circuit_state\":\"open\"";
+data V_CB_ST1 str "circuit_state";
+data V_CB_ST2 str "circuitState";
+data V_OPEN str "open";
+data V_CD1 str "cooldown_until";
+data V_CD2 str "cooldownUntil";
 data V_DLIM1 str "daily_limit";
 data V_DLIM2 str "dailyCap";
 data V_CLIM1 str "cold_daily_limit";
 data V_CLIM2 str "coldDailyCap";
 data V_QH_ST str "quiet_start_hour";
 data V_QH_EN str "quiet_end_hour";
+data V_QHS1 str "quietHoursStart";
+data V_QHS2 str "quiet_hours_start";
+data V_QHE1 str "quietHoursEnd";
+data V_QHE2 str "quiet_hours_end";
+data V_PXY_HTTP str "http://";
+data V_PXY_HTTPS str "https://";
+data V_PXY_S5 str "socks5://";
+data V_PXY_S5H str "socks5h://";
+data M_ERR_BAD_PROXY str "Proxy URL không hợp lệ";
 data V_PH_NAME str "{{name}}";
 data V_PH_COMP str "{{company}}";
 data V_PH_EMAIL str "{{email}}";
@@ -1776,6 +1792,46 @@ func handle_send_batch(args) {
 
 // ---------------- Wave 4: OAuth2 PKCE RPC Handlers ----------------
 
+// Validates proxyUrl: must start with http://|https://|socks5://|socks5h://,
+// contain only printable non-whitespace ASCII (33..126), and have non-empty host (and non-empty userinfo if '@' present).
+func validate_proxy_url(off, len) {
+  if (len <= 0 || len > 500) { return 0; }
+  let s_end = 0;
+  if (len > V_PXY_S5H.len && m_eq_ci_cd(off, V_PXY_S5H.len, V_PXY_S5H.off, V_PXY_S5H.len)) { s_end = V_PXY_S5H.len; }
+  else if (len > V_PXY_S5.len && m_eq_ci_cd(off, V_PXY_S5.len, V_PXY_S5.off, V_PXY_S5.len)) { s_end = V_PXY_S5.len; }
+  else if (len > V_PXY_HTTPS.len && m_eq_ci_cd(off, V_PXY_HTTPS.len, V_PXY_HTTPS.off, V_PXY_HTTPS.len)) { s_end = V_PXY_HTTPS.len; }
+  else if (len > V_PXY_HTTP.len && m_eq_ci_cd(off, V_PXY_HTTP.len, V_PXY_HTTP.off, V_PXY_HTTP.len)) { s_end = V_PXY_HTTP.len; }
+  else { return 0; }
+
+  let i = 0;
+  while (i < len) {
+    let c = mem[off + i];
+    if (c <= 32 || c >= 127) { return 0; }
+    i += 1;
+  }
+
+  let auth_end = len;
+  i = s_end;
+  while (i < len) {
+    if (mem[off + i] == 47) { auth_end = i; break; }
+    i += 1;
+  }
+  let at = -1;
+  i = s_end;
+  while (i < auth_end) {
+    if (mem[off + i] == 64) { at = i; }
+    i += 1;
+  }
+  let h_st = s_end;
+  if (at >= 0) {
+    if (at == s_end) { return 0; } // empty userinfo before '@'
+    h_st = at + 1;
+  }
+  if (auth_end <= h_st) { return 0; } // empty host
+  if (mem[off + h_st] == 58) { return 0; } // leading ':' with empty host
+  return 1;
+}
+
 func handle_email_start_oauth(args) {
   let p_idx = j_find(args, AK_PROV.off, AK_PROV.len);
   let pl = j_get_str(p_idx, M_TMP1, 64);
@@ -1789,15 +1845,30 @@ func handle_email_start_oauth(args) {
   st[OA_LABEL_LEN] = ll > 0 ? ll : 0;
   let cl = j_get_str(j_find2(args, sp_mk(AK_COLOR.off, AK_COLOR.len), sp_mk(AK_COLOR_S.off, AK_COLOR_S.len)), MO_COLOR, 64);
   st[OA_COLOR_LEN] = cl > 0 ? cl : 0;
+  m_zero(MO_PROXY, 512);
   let pxl = j_get_str(j_find2(args, sp_mk(AK_PROXY.off, AK_PROXY.len), sp_mk(AK_PROXY_S.off, AK_PROXY_S.len)), MO_PROXY, 500);
-  st[OA_PROXY_LEN] = pxl > 0 ? pxl : 0;
+  if (pxl > 0) {
+    if (!validate_proxy_url(MO_PROXY, pxl)) {
+      m_zero(MO_PROXY, 512);
+      st[OA_PROXY_LEN] = 0;
+      send_err_cd(-100, M_ERR_BAD_PROXY.off, M_ERR_BAD_PROXY.len);
+      return 0;
+    }
+    st[OA_PROXY_LEN] = pxl;
+  } else {
+    st[OA_PROXY_LEN] = 0;
+  }
 
   let rc = em_oauth::start_oauth(prov, st[ST_NOW_MS]);
   if (rc == -200) {
+    m_zero(MO_PROXY, 512);
+    st[OA_PROXY_LEN] = 0;
     send_err_str_code(R_OA_NOTCFG_CODE.off, R_OA_NOTCFG_CODE.len, R_OA_NOTCFG_MSG.off, R_OA_NOTCFG_MSG.len);
     return 0;
   }
   if (rc < 0) {
+    m_zero(MO_PROXY, 512);
+    st[OA_PROXY_LEN] = 0;
     send_err_cd(-105, M_ERR_DB.off, M_ERR_DB.len);
     return 0;
   }
@@ -1922,31 +1993,125 @@ func interp_outreach(src_off, src_len, dst_off, dst_cap) {
   return op;
 }
 
-// Checks if candidate account `acc_id` is enabled, unpaused, healthy (circuit closed), within quiet hours & daily caps.
+func extract_flat_json_str(j_sp, k_sp, dst_sp) {
+  let joff = sp_off(j_sp); let jlen = sp_len(j_sp);
+  let koff = sp_off(k_sp); let klen = sp_len(k_sp);
+  let doff = sp_off(dst_sp); let dcap = sp_len(dst_sp);
+  let i = 0;
+  while (i + klen + 3 < jlen) {
+    if (mem[joff + i] == 34 && m_eq_cd(joff + i + 1, klen, koff, klen) && mem[joff + i + 1 + klen] == 34) {
+      let k = i + 2 + klen;
+      while (k < jlen && (mem[joff + k] == 32 || mem[joff + k] == 9 || mem[joff + k] == 58)) { k += 1; }
+      if (k < jlen && mem[joff + k] == 34) {
+        k += 1;
+        let op = 0;
+        while (k < jlen && mem[joff + k] != 34) {
+          let c = mem[joff + k];
+          if (c == 92 && k + 1 < jlen) { k += 1; c = mem[joff + k]; }
+          if (op < dcap) { mem[doff + op] = c; op += 1; }
+          k += 1;
+        }
+        return op;
+      }
+      return -1; // key found but value is null / non-string
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+func parse_hhmm_mins(off, len) {
+  if (len != 5 || mem[off + 2] != 58) { return -1; }
+  let h0 = mem[off + 0] - 48; let h1 = mem[off + 1] - 48;
+  let m0 = mem[off + 3] - 48; let m1 = mem[off + 4] - 48;
+  if (h0 < 0 || h0 > 9 || h1 < 0 || h1 > 9 || m0 < 0 || m0 > 9 || m1 < 0 || m1 > 9) { return -1; }
+  let hh = h0 * 10 + h1;
+  let mm = m0 * 10 + m1;
+  if (hh > 23 || mm > 59) { return -1; }
+  return hh * 60 + mm;
+}
+
+func cmp_mem_lex(a_sp, b_sp) {
+  let ao = sp_off(a_sp); let al = sp_len(a_sp);
+  let bo = sp_off(b_sp); let bl = sp_len(b_sp);
+  let n = al < bl ? al : bl;
+  let i = 0;
+  while (i < n) {
+    let ca = mem[ao + i];
+    let cb = mem[bo + i];
+    if (ca != cb) { return ca < cb ? -1 : 1; }
+    i += 1;
+  }
+  if (al == bl) { return 0; }
+  return al < bl ? -1 : 1;
+}
+
+// Checks if candidate account `acc_id` is enabled, unpaused, healthy (circuit closed or cooldown expired),
+// outside quiet hours ("HH:MM" localtime with fallback to legacy integer UTC hours) & within daily caps.
 func is_outreach_acc_eligible(acc_id, is_cold, day_sp, utc_hour) {
   let day_off = sp_off(day_sp); let day_len = sp_len(day_sp);
   if (em_db::load_account_cfg(acc_id) < 0) { return 0; }
   if (st[CFG_ENABLED] == 0 || st[CFG_PAUSED] != 0) { return 0; }
-  // Check circuit breaker in health_json
+
+  // Fetch SQLite clock: M_TMP1 = UTC ISO now (~24B), M_TMP1+64 = localtime "HH:MM" (5B)
+  let clk = em_db::get_now_clock(M_TMP1, M_TMP1 + 64);
+  let now_iso_l = sp_off(clk);
+  let now_hm_l = sp_len(clk);
+
+  // 1. Check circuit breaker in health_json with cooldown_until auto-recovery
   let hsp = st[CFG_HEALTH_SP];
-  if (mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN1.off, V_CB_OPEN1.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN2.off, V_CB_OPEN2.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN3.off, V_CB_OPEN3.len)) {
-    return 0;
+  let cb_open = 0;
+  let csl = extract_flat_json_str(hsp, sp_mk(V_CB_ST1.off, V_CB_ST1.len), sp_mk(M_TMP1 + 96, 16));
+  if (csl < 0) { csl = extract_flat_json_str(hsp, sp_mk(V_CB_ST2.off, V_CB_ST2.len), sp_mk(M_TMP1 + 96, 16)); }
+  if (csl > 0 && m_eq_ci_cd(M_TMP1 + 96, csl, V_OPEN.off, V_OPEN.len)) { cb_open = 1; }
+  else if (mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN1.off, V_CB_OPEN1.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN2.off, V_CB_OPEN2.len) || mem_contains_cd(sp_off(hsp), sp_len(hsp), V_CB_OPEN3.off, V_CB_OPEN3.len)) {
+    cb_open = 1;
   }
-  // Parse rate_policy_json
+  if (cb_open == 1) {
+    let cdl = extract_flat_json_str(hsp, sp_mk(V_CD1.off, V_CD1.len), sp_mk(M_TMP1 + 128, 48));
+    if (cdl < 0) { cdl = extract_flat_json_str(hsp, sp_mk(V_CD2.off, V_CD2.len), sp_mk(M_TMP1 + 128, 48)); }
+    // If cooldown_until is null/missing/unparseable OR still in the future -> stay blocked!
+    // If cooldown_until <= now_utc_iso -> expired cooldown -> AUTO-RECOVER!
+    if (cdl < 10 || now_iso_l < 10) { return 0; }
+    if (cmp_mem_lex(sp_mk(M_TMP1 + 128, cdl), sp_mk(M_TMP1, now_iso_l)) > 0) { return 0; }
+  }
+
+  // 2. Parse rate_policy_json
   let rsp = st[CFG_RATE_SP];
   let dlim = extract_flat_json_i64(rsp, sp_mk(V_DLIM1.off, V_DLIM1.len), 0);
   if (dlim <= 0) { dlim = extract_flat_json_i64(rsp, sp_mk(V_DLIM2.off, V_DLIM2.len), 0); }
   let clim = extract_flat_json_i64(rsp, sp_mk(V_CLIM1.off, V_CLIM1.len), 0);
   if (clim <= 0) { clim = extract_flat_json_i64(rsp, sp_mk(V_CLIM2.off, V_CLIM2.len), 0); }
-  let qst = extract_flat_json_i64(rsp, sp_mk(V_QH_ST.off, V_QH_ST.len), -1);
-  let qen = extract_flat_json_i64(rsp, sp_mk(V_QH_EN.off, V_QH_EN.len), -1);
-  if (qst >= 0 && qen >= 0 && qst != qen) {
-    if (qst < qen) {
-      if (utc_hour >= qst && utc_hour < qen) { return 0; }
-    } else {
-      if (utc_hour >= qst || utc_hour < qen) { return 0; }
+
+  // 2a. Prefer "HH:MM" localtime quietHoursStart/quietHoursEnd (or snake_case), synced with daemon_w4.wl & campaign_sched.rul
+  let qsl = extract_flat_json_str(rsp, sp_mk(V_QHS1.off, V_QHS1.len), sp_mk(M_TMP1 + 192, 16));
+  if (qsl < 0) { qsl = extract_flat_json_str(rsp, sp_mk(V_QHS2.off, V_QHS2.len), sp_mk(M_TMP1 + 192, 16)); }
+  let qel = extract_flat_json_str(rsp, sp_mk(V_QHE1.off, V_QHE1.len), sp_mk(M_TMP1 + 208, 16));
+  if (qel < 0) { qel = extract_flat_json_str(rsp, sp_mk(V_QHE2.off, V_QHE2.len), sp_mk(M_TMP1 + 208, 16)); }
+  let qs_m = parse_hhmm_mins(M_TMP1 + 192, qsl);
+  let qe_m = parse_hhmm_mins(M_TMP1 + 208, qel);
+  if (qs_m >= 0 && qe_m >= 0 && qs_m != qe_m) {
+    let now_m = parse_hhmm_mins(M_TMP1 + 64, now_hm_l);
+    if (now_m >= 0) {
+      if (qs_m < qe_m) {
+        if (now_m >= qs_m && (now_m < qe_m || (qe_m == 1439 && now_m == 1439))) { return 0; }
+      } else {
+        if (now_m >= qs_m || now_m < qe_m) { return 0; }
+      }
+    }
+  } else {
+    // 2b. Legacy integer quiet_start_hour / quiet_end_hour (UTC) fallback
+    let qst = extract_flat_json_i64(rsp, sp_mk(V_QH_ST.off, V_QH_ST.len), -1);
+    let qen = extract_flat_json_i64(rsp, sp_mk(V_QH_EN.off, V_QH_EN.len), -1);
+    if (qst >= 0 && qen >= 0 && qst != qen) {
+      if (qst < qen) {
+        if (utc_hour >= qst && utc_hour < qen) { return 0; }
+      } else {
+        if (utc_hour >= qst || utc_hour < qen) { return 0; }
+      }
     }
   }
+
   if (dlim > 0 || (is_cold && clim > 0)) {
     em_db::get_daily_counters(acc_id, day_off, day_len);
     if (dlim > 0 && st[OR_DAY_OUT] >= dlim) { return 0; }
@@ -2209,7 +2374,7 @@ func handle_send_email_outreach(args) {
         lp = m_cpy(lp, sp_off(em_sp), sp_len(em_sp));
         let pk_ok = (tpl_id & 0xFFFFFF) | ((leg_smtp & 0xFFFFFF) << 24) | (1 << 48);
         em_db::record_outreach_result(lead_id, pk_ok, 0, sp_mk(M_TMP2, lp - M_TMP2));
-        em_db::set_account_status(acc_id, 1, 0, 0);
+        em_db::clear_circuit_breaker(acc_id);
         outreach_emit_log(M_TMP2, lp - M_TMP2);
         total_sent += 1;
         delivered = 1;
@@ -2470,6 +2635,8 @@ export func poll_handle(nfds, now) {
         let cb = em_oauth::handle_callback();
         if (cb == 1) {
           let acc_id = em_db::upsert_oauth_account(st[OA_PROVIDER]);
+          m_zero(MO_PROXY, 512);
+          st[OA_PROXY_LEN] = 0;
           if (acc_id > 0 && em_oauth::store_current_tokens(acc_id) == 0) {
             emit_oauth_status(sp_mk(S_ST_SUCC.off, S_ST_SUCC.len), acc_id, sp_mk(MO_EMAIL, st[OA_EMAIL_LEN]), 0);
           } else {
