@@ -3158,15 +3158,18 @@ local %ln_2_2 = 2
 local %lfd_3_3 = 3
 local %fill_4_4 = 4
 local %over_5_5 = 5
-local %now_6_6 = 6
-local %act_7_7 = 7
-local %nfds_8_8 = 8
+local %sp_6_6 = 6
+local %rev0_7_7 = 7
+local %p_8_8 = 8
 local %t_9_9 = 9
-local %tmo_10_10 = 10
-local %rc_11_11 = 11
-local %rev0_12_12 = 12
-local %p_13_13 = 13
-local %t_14_14 = 14
+local %now_6_10 = 6
+local %act_7_11 = 7
+local %nfds_8_12 = 8
+local %tmo_9_13 = 9
+local %rc_10_14 = 10
+local %rev0_11_15 = 11
+local %p_12_16 = 12
+local %t_13_17 = 13
 $f46_1 = ConstI64 i64x1 const_i64=63
 $f46_2 = FfiCall i64x1 a=10 b=$f46_1 c=none d=none
 $f46_3 = Shl $f46_2 32
@@ -3288,82 +3291,149 @@ $f46_87 = MaskNot $f46_86
 $f46_88 = MaskNot $f46_87
 BrIf $f46_88 1
 Block
-$f46_89 = Call 35()
-%now_6_6 = $f46_89
-$f46_90 = Call 7(%now_6_6)
-%act_7_7 = $f46_90
-$f46_91 = RegionLoad i64x1 3 9
-$f46_93 = CmpEq $f46_91 0
-$f46_92 = MaskNot $f46_93
-If $f46_92
+Block
+Loop proof=0
+$f46_89 = CmpEq 1 0
+$f46_90 = MaskNot $f46_89
+$f46_91 = MaskNot $f46_90
+BrIf $f46_91 1
+Block
+$f46_92 = Call 26(0, 0)
+$f46_93 = Call 25(4, 1)
+$f46_94 = Call 25(6, 0)
+$f46_95 = ConstI64 i64x1 const_i64=0
+$f46_96 = ConstI64 i64x1 const_i64=8
+$f46_97 = ConstI64 i64x1 const_i64=1
+$f46_98 = ConstI64 i64x1 const_i64=0
+$f46_99 = FfiBuf i64x1 a=2 b=ptr_mut c=$f46_95 d=$f46_96
+$f46_100 = FfiCall i64x1 a=11 b=$f46_99 c=$f46_97 d=$f46_98
+$f46_101 = Shl $f46_100 32
+$f46_102 = ShrS $f46_101 32
+%sp_6_6 = $f46_102
+$f46_104 = CmpGt %sp_6_6 0
+$f46_103 = MaskNot $f46_104
+If $f46_103
 Br 3
 End
-$f46_94 = Call 26(0, 0)
-$f46_95 = Call 25(4, 1)
-$f46_96 = Call 25(6, 0)
-$f46_97 = Call 5()
-%nfds_8_8 = $f46_97
-$f46_98 = CmpEq %act_7_7 0
-$f46_99 = MaskNot $f46_98
-If $f46_99
-%t_9_9 = 50
-Else
-%t_9_9 = 200
+$f46_105 = Call 27(6)
+%rev0_7_7 = $f46_105
+$f46_106 = BitAnd %rev0_7_7 25
+$f46_107 = CmpEq $f46_106 0
+If $f46_107
+Br 3
 End
-%tmo_10_10 = %t_9_9
-$f46_100 = ConstI64 i64x1 const_i64=0
-$f46_101 = Mul %nfds_8_8 8
-$f46_102 = Add %nfds_8_8 0
-$f46_103 = Add %tmo_10_10 0
-$f46_104 = FfiBuf i64x1 a=2 b=ptr_mut c=$f46_100 d=$f46_101
-$f46_105 = FfiCall i64x1 a=11 b=$f46_104 c=$f46_102 d=$f46_103
-$f46_106 = Shl $f46_105 32
-$f46_107 = ShrS $f46_106 32
-%rc_11_11 = $f46_107
-$f46_108 = CmpGt %rc_11_11 0
-If $f46_108
-$f46_109 = Call 27(6)
-%rev0_12_12 = $f46_109
-$f46_110 = BitAnd %rev0_12_12 25
+$f46_108 = Call 45(%fill_4_4, %over_5_5)
+%p_8_8 = $f46_108
+%t_9_9 = 0
+$f46_109 = CmpLt %p_8_8 0
+If $f46_109
+%t_9_9 = 1
+Else
+$f46_110 = RegionLoad i64x1 3 9
 $f46_112 = CmpEq $f46_110 0
 $f46_111 = MaskNot $f46_112
 If $f46_111
-$f46_113 = Call 45(%fill_4_4, %over_5_5)
-%p_13_13 = $f46_113
-%t_14_14 = 0
-$f46_114 = CmpLt %p_13_13 0
-If $f46_114
-%t_14_14 = 1
+%t_9_9 = 1
+End
+End
+$f46_113 = CmpEq %t_9_9 1
+If $f46_113
+_ = RegionStore i64x1 3 9 1
+Br 3
+End
+$f46_114 = ShrU %p_8_8 1
+%fill_4_4 = $f46_114
+$f46_115 = BitAnd %p_8_8 1
+%over_5_5 = $f46_115
+End
+Br 0
+End
+End
+$f46_116 = RegionLoad i64x1 3 9
+$f46_118 = CmpEq $f46_116 0
+$f46_117 = MaskNot $f46_118
+If $f46_117
+Br 3
+End
+$f46_119 = Call 35()
+%now_6_10 = $f46_119
+$f46_120 = Call 7(%now_6_10)
+%act_7_11 = $f46_120
+$f46_121 = RegionLoad i64x1 3 9
+$f46_123 = CmpEq $f46_121 0
+$f46_122 = MaskNot $f46_123
+If $f46_122
+Br 3
+End
+$f46_124 = Call 26(0, 0)
+$f46_125 = Call 25(4, 1)
+$f46_126 = Call 25(6, 0)
+$f46_127 = Call 5()
+%nfds_8_12 = $f46_127
+%tmo_9_13 = 200
+$f46_128 = CmpEq %act_7_11 2
+If $f46_128
+%tmo_9_13 = 0
 Else
-$f46_115 = RegionLoad i64x1 3 9
-$f46_117 = CmpEq $f46_115 0
-$f46_116 = MaskNot $f46_117
-If $f46_116
-%t_14_14 = 1
+$f46_130 = CmpEq %act_7_11 0
+$f46_129 = MaskNot $f46_130
+If $f46_129
+%tmo_9_13 = 50
 End
 End
-$f46_118 = CmpEq %t_14_14 1
-If $f46_118
+$f46_131 = ConstI64 i64x1 const_i64=0
+$f46_132 = Mul %nfds_8_12 8
+$f46_133 = Add %nfds_8_12 0
+$f46_134 = Add %tmo_9_13 0
+$f46_135 = FfiBuf i64x1 a=2 b=ptr_mut c=$f46_131 d=$f46_132
+$f46_136 = FfiCall i64x1 a=11 b=$f46_135 c=$f46_133 d=$f46_134
+$f46_137 = Shl $f46_136 32
+$f46_138 = ShrS $f46_137 32
+%rc_10_14 = $f46_138
+$f46_139 = CmpGt %rc_10_14 0
+If $f46_139
+$f46_140 = Call 27(6)
+%rev0_11_15 = $f46_140
+$f46_141 = BitAnd %rev0_11_15 25
+$f46_143 = CmpEq $f46_141 0
+$f46_142 = MaskNot $f46_143
+If $f46_142
+$f46_144 = Call 45(%fill_4_4, %over_5_5)
+%p_12_16 = $f46_144
+%t_13_17 = 0
+$f46_145 = CmpLt %p_12_16 0
+If $f46_145
+%t_13_17 = 1
+Else
+$f46_146 = RegionLoad i64x1 3 9
+$f46_148 = CmpEq $f46_146 0
+$f46_147 = MaskNot $f46_148
+If $f46_147
+%t_13_17 = 1
+End
+End
+$f46_149 = CmpEq %t_13_17 1
+If $f46_149
 Br 5
 End
-$f46_119 = ShrU %p_13_13 1
-%fill_4_4 = $f46_119
-$f46_120 = BitAnd %p_13_13 1
-%over_5_5 = $f46_120
+$f46_150 = ShrU %p_12_16 1
+%fill_4_4 = $f46_150
+$f46_151 = BitAnd %p_12_16 1
+%over_5_5 = $f46_151
 End
-$f46_121 = CmpGt %nfds_8_8 1
-If $f46_121
-$f46_122 = Call 35()
-$f46_123 = Call 6(%nfds_8_8, $f46_122)
+$f46_152 = CmpGt %nfds_8_12 1
+If $f46_152
+$f46_153 = Call 35()
+$f46_154 = Call 6(%nfds_8_12, $f46_153)
 End
 End
 End
 Br 0
 End
 End
-$f46_124 = Call 8()
-$f46_125 = ConstI64 i64x1 const_i64=0
-$f46_126 = FfiCall i64x1 a=13 b=$f46_125 c=none d=none
+$f46_155 = Call 8()
+$f46_156 = ConstI64 i64x1 const_i64=0
+$f46_157 = FfiCall i64x1 a=13 b=$f46_156 c=none d=none
 Return 0
 End 0
 

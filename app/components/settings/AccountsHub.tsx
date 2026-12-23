@@ -31,11 +31,13 @@ import {
   detectEmailPreset,
   emailAccountToManaged,
   emailAuthTypeLabel,
+  emailManagedOf as resolveSingleEmailManaged,
   extractOAuthNotConfigured,
   loadEmailAccountsWithFallback,
   normalizeEmailTestResult,
   parseEmailOAuthStatusEvent,
   presetById,
+  resolveEmailAccountBindings,
   startEmailOAuth,
   validateEmailAccountForm,
   type EmailAccountItem,
@@ -62,6 +64,7 @@ import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, 
 import { notify, report } from "../../stores/toast";
 import {
   applyAccountStatusChangedEvent,
+  isSyntheticAccountKey,
   loadManagedAccounts,
   managedAccounts,
   pauseAccount,
@@ -191,6 +194,79 @@ export function validateFacebook(pageId: string, token: string): string | null {
   if (pageId.trim() === "") return "Cần nhập Page ID.";
   if (token.trim() === "") return "Cần nhập access token.";
   return null;
+}
+
+export { resolveSingleEmailManaged as emailManagedOf };
+
+function stripZaloKeyPrefix(raw: string): string {
+  const t = raw.trim();
+  return t.toLowerCase().startsWith("zalo:") ? t.slice(5).trim() : t;
+}
+
+export interface ZaloAccountBindings {
+  byAccountKey: ReadonlyMap<string, ManagedAccount>;
+  matchedManagedIds: ReadonlySet<number>;
+  extraManaged: ManagedAccount[];
+}
+
+/**
+ * RS #591: Bidirectional 1-to-1 binding between `Zalo.accounts()` rows and `managedAccounts()`.
+ * Pass 1 matches exact keys; Pass 2 matches normalized `displayName`/`label` when the managed row
+ * only carries a synthetic fallback key (e.g. `zalo_2`). Every matched `managed.id` and seen real
+ * `accountKey` is excluded from `extraManaged`.
+ */
+export function resolveZaloAccountBindings(
+  rows: readonly Pick<ZaloAccount, "accountKey" | "displayName">[],
+  managedList: readonly ManagedAccount[],
+): ZaloAccountBindings {
+  const zaloManaged = managedList.filter(
+    (a) => normalizeChannel(a.channel) === "zalo" && a.enabled !== false,
+  );
+  const byAccountKey = new Map<string, ManagedAccount>();
+  const matchedManagedIds = new Set<number>();
+  const seenKeys = new Set<string>();
+
+  for (const z of rows) {
+    const zk = stripZaloKeyPrefix(z.accountKey);
+    if (zk !== "") seenKeys.add(zk);
+  }
+
+  for (const z of rows) {
+    const zk = stripZaloKeyPrefix(z.accountKey);
+    if (zk === "") continue;
+    const hit = zaloManaged.find(
+      (m) => !matchedManagedIds.has(m.id) && stripZaloKeyPrefix(m.providerAccountKey) === zk,
+    );
+    if (hit) {
+      byAccountKey.set(z.accountKey, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  for (const z of rows) {
+    if (byAccountKey.has(z.accountKey)) continue;
+    const zName = (z.displayName ?? "").trim().toLowerCase();
+    if (zName === "") continue;
+    const hit = zaloManaged.find((m) => {
+      if (matchedManagedIds.has(m.id)) return false;
+      const mk = stripZaloKeyPrefix(m.providerAccountKey);
+      const hasRealDistinctKey = mk !== "" && !isSyntheticAccountKey(m.providerAccountKey, m.id);
+      if (hasRealDistinctKey) return false;
+      const mDisplay = (m.displayName ?? "").trim().toLowerCase();
+      const mLabel = (m.label ?? "").trim().toLowerCase();
+      return (mDisplay !== "" && mDisplay === zName) || (mLabel !== "" && mLabel === zName);
+    });
+    if (hit) {
+      byAccountKey.set(z.accountKey, hit);
+      matchedManagedIds.add(hit.id);
+    }
+  }
+
+  const extraManaged = zaloManaged.filter(
+    (a) => !matchedManagedIds.has(a.id) && !seenKeys.has(stripZaloKeyPrefix(a.providerAccountKey)),
+  );
+
+  return { byAccountKey, matchedManagedIds, extraManaged };
 }
 
 /** Synthesizes a `ManagedAccount` view object when a channel list row has no matching Wave 1 `accounts.list` entry yet. */
@@ -353,40 +429,83 @@ export function AccountsHub() {
     directRows().filter((a) => normalizeChannel(a.channel) === "telegram"),
   );
 
+  const zaloBindings = computed(() => resolveZaloAccountBindings(zaloRows(), managedAccounts()));
+  const emailBindings = computed(() => resolveEmailAccountBindings(emailRows(), managedAccounts()));
+
   /** Extra Wave 1 `accounts.list` entries not already represented in the channel-specific detail lists. */
-  const extraManagedForChannel = (ch: "zalo" | "whatsapp" | "telegram" | "email" | "messenger"): ManagedAccount[] => {
-    const all = managedAccounts().filter((a) => normalizeChannel(a.channel) === ch && a.enabled !== false);
-    if (ch === "zalo") {
-      const seenKeys = new Set(zaloRows().map((z) => z.accountKey));
-      return all.filter((a) => !seenKeys.has(a.providerAccountKey));
-    }
-    if (ch === "whatsapp") {
-      const seenIds = new Set([...waConnected().map((w) => w.id), ...waReauthRows().map((w) => w.id)]);
-      return all.filter((a) => !seenIds.has(a.id));
-    }
-    if (ch === "telegram") {
-      const seenIds = new Set(tgDirectRows().map((t) => t.id));
-      return all.filter((a) => !seenIds.has(a.id));
-    }
-    if (ch === "email") {
-      const seenEmails = new Set(emailRows().map((e) => `email:${e.fromEmail.toLowerCase()}`));
-      const seenIds = new Set(emailRows().map((e) => e.channelAccountId).filter((id) => id > 0));
-      return all.filter((a) => !seenIds.has(a.id) && !seenEmails.has(a.providerAccountKey.toLowerCase()));
-    }
-    const seenFb = new Set(fbRows().map((f) => f.channelAccountId));
-    return all.filter((a) => !seenFb.has(a.id));
-  };
+  const extraManagedByChannel = computed(() => {
+    const enabledManaged = managedAccounts().filter((a) => a.enabled !== false);
+
+    const waRowsAll = [...waConnected(), ...waReauthRows()];
+    const waSeenIds = new Set(waRowsAll.map((w) => w.id));
+    const waSeenKeys = new Set(
+      waRowsAll
+        .map((w) => w.provider_account_key.trim())
+        .filter((k, idx) => k !== "" && !isSyntheticAccountKey(k, waRowsAll[idx]?.id)),
+    );
+    const whatsapp = enabledManaged.filter(
+      (a) =>
+        normalizeChannel(a.channel) === "whatsapp" &&
+        !waSeenIds.has(a.id) &&
+        !(
+          a.providerAccountKey.trim() !== "" &&
+          !isSyntheticAccountKey(a.providerAccountKey, a.id) &&
+          waSeenKeys.has(a.providerAccountKey.trim())
+        ),
+    );
+
+    const tgRows = tgDirectRows();
+    const tgSeenIds = new Set(tgRows.map((t) => t.id));
+    const tgSeenKeys = new Set(
+      tgRows
+        .map((t) => (t.providerAccountKey ?? "").trim())
+        .filter((k, idx) => k !== "" && !isSyntheticAccountKey(k, tgRows[idx]?.id)),
+    );
+    const telegram = enabledManaged.filter(
+      (a) =>
+        normalizeChannel(a.channel) === "telegram" &&
+        !tgSeenIds.has(a.id) &&
+        !(
+          a.providerAccountKey.trim() !== "" &&
+          !isSyntheticAccountKey(a.providerAccountKey, a.id) &&
+          tgSeenKeys.has(a.providerAccountKey.trim())
+        ),
+    );
+
+    const seenFbIds = new Set(fbRows().map((f) => f.channelAccountId).filter((id) => id > 0));
+    const seenFbPages = new Set(fbRows().map((f) => f.pageId.trim()).filter(Boolean));
+    const messenger = enabledManaged.filter(
+      (a) =>
+        normalizeChannel(a.channel) === "messenger" &&
+        !seenFbIds.has(a.id) &&
+        !seenFbPages.has(a.providerAccountKey.trim()),
+    );
+
+    return {
+      zalo: zaloBindings().extraManaged,
+      whatsapp,
+      telegram,
+      email: emailBindings().extraManaged,
+      messenger,
+    };
+  });
+
+  const extraManagedForChannel = (ch: "zalo" | "whatsapp" | "telegram" | "email" | "messenger"): ManagedAccount[] =>
+    extraManagedByChannel()[ch];
 
   const zaloManagedOf = (z: ZaloAccount): ManagedAccount => {
-    const found =
-      managedByKey().byChanKey.get(`zalo:${z.accountKey}`) ??
-      managedAccounts().find(
-        (m) =>
-          normalizeChannel(m.channel) === "zalo" &&
-          (m.providerAccountKey === z.accountKey ||
-            (z.displayName && m.displayName === z.displayName)),
-      );
-    if (found) return found;
+    const found = zaloBindings().byAccountKey.get(z.accountKey);
+    if (found) {
+      const nextKey = isSyntheticAccountKey(found.providerAccountKey, found.id)
+        ? z.accountKey
+        : found.providerAccountKey;
+      const nextDisplay =
+        found.displayName.trim() !== "" && !isSyntheticAccountKey(found.displayName, found.id)
+          ? found.displayName
+          : z.displayName?.trim() || z.accountKey;
+      if (nextKey === found.providerAccountKey && nextDisplay === found.displayName) return found;
+      return { ...found, providerAccountKey: nextKey, displayName: nextDisplay };
+    }
     return synthAccount({
       id: 0,
       channel: "zalo",
@@ -399,17 +518,47 @@ export function AccountsHub() {
   };
 
   const waManagedOf = (w: WhatsAppAccount, isReauth: boolean): ManagedAccount => {
+    const realKey =
+      w.provider_account_key.trim() !== "" && !isSyntheticAccountKey(w.provider_account_key, w.id)
+        ? w.provider_account_key.trim()
+        : "";
+    const realPhone = (w.phone_number ?? "").trim();
+    const rawDisplay = (w.display_name ?? "").trim();
+    const realDisplay =
+      (rawDisplay !== "" && !isSyntheticAccountKey(rawDisplay, w.id) ? rawDisplay : "") ||
+      realPhone ||
+      realKey;
     const found = managedByKey().byId.get(w.id);
-    if (found) return found;
+    if (found) {
+      const nextKey = !isSyntheticAccountKey(found.providerAccountKey, found.id)
+        ? found.providerAccountKey
+        : realKey || realPhone || found.providerAccountKey;
+      const nextDisplay =
+        found.displayName.trim() !== "" && !isSyntheticAccountKey(found.displayName, found.id)
+          ? found.displayName
+          : realDisplay;
+      if (nextKey === found.providerAccountKey && nextDisplay === found.displayName) return found;
+      return { ...found, providerAccountKey: nextKey, displayName: nextDisplay };
+    }
     return synthAccount({
       id: w.id,
       channel: "whatsapp",
-      providerAccountKey: w.provider_account_key,
-      displayName: w.display_name?.trim() || w.phone_number?.trim() || w.provider_account_key,
+      providerAccountKey: realKey || w.provider_account_key,
+      displayName: realDisplay,
       connectionStatus: isReauth ? "disconnected" : "connected",
       workerRunning: !isReauth,
       status: isReauth ? "stopped" : "running",
     });
+  };
+
+  const waConnectedSubtitle = (w: WhatsAppAccount, m: ManagedAccount): string => {
+    const phone = (w.phone_number ?? "").trim();
+    if (phone !== "") return phone;
+    const wKey = (w.provider_account_key ?? "").trim();
+    if (wKey !== "" && !isSyntheticAccountKey(wKey, w.id)) return wKey;
+    const mKey = (m.providerAccountKey ?? "").trim();
+    if (mKey !== "" && !isSyntheticAccountKey(mKey, m.id)) return mKey;
+    return "";
   };
 
   const fbManagedOf = (f: FacebookAccount): ManagedAccount => {
@@ -429,41 +578,52 @@ export function AccountsHub() {
   };
 
   const emailManagedOf = (e: EmailAccountItem): ManagedAccount => {
-    const found =
-      (e.channelAccountId > 0 ? managedByKey().byId.get(e.channelAccountId) : undefined) ??
-      managedByKey().byChanKey.get(`email:email:${e.fromEmail.toLowerCase()}`);
-    return emailAccountToManaged(e, found);
+    return emailAccountToManaged(e, emailBindings().byItem.get(e));
   };
 
   const tgManagedOf = (t: DirectChatAccountRow): ManagedAccount => {
+    const rawKey = (t.providerAccountKey ?? "").trim();
+    const realKey = rawKey !== "" && !isSyntheticAccountKey(rawKey, t.id) ? rawKey : "";
+    const rawDisplay = (t.displayName ?? "").trim();
+    const realDisplay = rawDisplay !== "" && !isSyntheticAccountKey(rawDisplay, t.id) ? rawDisplay : "";
     const found = managedByKey().byId.get(t.id);
-    if (found) return found;
+    if (found) {
+      const nextKey = !isSyntheticAccountKey(found.providerAccountKey, found.id)
+        ? found.providerAccountKey
+        : realKey || found.providerAccountKey;
+      const nextDisplay =
+        found.displayName.trim() !== "" && !isSyntheticAccountKey(found.displayName, found.id)
+          ? found.displayName
+          : realDisplay || `Telegram #${t.id}`;
+      if (nextKey === found.providerAccountKey && nextDisplay === found.displayName) return found;
+      return { ...found, providerAccountKey: nextKey, displayName: nextDisplay };
+    }
     const online = (t.connectionStatus ?? "").toLowerCase() === "connected" || (t.connectionStatus ?? "").toLowerCase() === "synced";
     return synthAccount({
       id: t.id,
       channel: "telegram",
-      providerAccountKey: t.providerAccountKey ?? `tg_${t.id}`,
-      displayName: t.displayName?.trim() || `Telegram #${t.id}`,
+      providerAccountKey: realKey || `tg_${t.id}`,
+      displayName: realDisplay || `Telegram #${t.id}`,
       connectionStatus: t.connectionStatus ?? "disconnected",
       workerRunning: online,
       status: online ? "running" : "stopped",
     });
   };
 
+  const channelVisibleCounts = computed(() => {
+    const extra = extraManagedByChannel();
+    return {
+      zalo: zaloRows().length + extra.zalo.length,
+      whatsapp: waConnected().length + waReauthRows().length + extra.whatsapp.length,
+      telegram: tgDirectRows().length + extra.telegram.length,
+      email: emailRows().length + extra.email.length,
+      facebook: fbRows().length + extra.messenger.length,
+    };
+  });
+
   const totalAccountsCount = computed(() => {
-    return (
-      zaloRows().length +
-      extraManagedForChannel("zalo").length +
-      waConnected().length +
-      waReauthRows().length +
-      extraManagedForChannel("whatsapp").length +
-      tgDirectRows().length +
-      extraManagedForChannel("telegram").length +
-      emailRows().length +
-      extraManagedForChannel("email").length +
-      fbRows().length +
-      extraManagedForChannel("messenger").length
-    );
+    const c = channelVisibleCounts();
+    return c.zalo + c.whatsapp + c.telegram + c.email + c.facebook;
   });
 
   const filterTabs = computed(() => [
@@ -1468,11 +1628,12 @@ export function AccountsHub() {
 
   const hasVisibleForTab = computed(() => {
     const t = tab();
+    const c = channelVisibleCounts();
     if (t === "all") return totalAccountsCount() > 0;
-    if (t === "zalo") return zaloRows().length > 0 || extraManagedForChannel("zalo").length > 0;
-    if (t === "whatsapp") return waConnected().length > 0 || waReauthRows().length > 0 || extraManagedForChannel("whatsapp").length > 0;
-    if (t === "email") return emailRows().length > 0 || extraManagedForChannel("email").length > 0;
-    if (t === "facebook") return fbRows().length > 0 || extraManagedForChannel("messenger").length > 0;
+    if (t === "zalo") return c.zalo > 0;
+    if (t === "whatsapp") return c.whatsapp > 0;
+    if (t === "email") return c.email > 0;
+    if (t === "facebook") return c.facebook > 0;
     return true;
   });
 
@@ -1779,7 +1940,7 @@ export function AccountsHub() {
                       account={managed}
                       cardTestID={`settings-wa-${a().id}`}
                       deleteTestID={`settings-wa-del-${a().id}`}
-                      subtitle={() => a().phone_number ?? a().provider_account_key}
+                      subtitle={() => waConnectedSubtitle(a(), managed())}
                       busy={busy}
                       onTogglePause={() => { void handleTogglePause(managed()); }}
                       onVerify={() => { void handleCheckHealth(managed()); }}
@@ -2043,7 +2204,15 @@ export function AccountsHub() {
       <Modal open={removingWa() !== null} title="Đăng xuất & Gỡ tài khoản WhatsApp?" onClose={() => removingWa.set(null)}>
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">
-            {`“${removingWa()?.display_name ?? removingWa()?.phone_number ?? removingWa()?.provider_account_key ?? ""}” sẽ ngừng nhận và gửi tin. 100% lịch sử hội thoại & khách hàng được giữ nguyên.`}
+            {`“${
+              removingWa()?.display_name?.trim() ||
+              removingWa()?.phone_number?.trim() ||
+              (removingWa() && !isSyntheticAccountKey(removingWa()!.provider_account_key, removingWa()!.id)
+                ? removingWa()!.provider_account_key
+                : removingWa()
+                  ? `Tài khoản #${removingWa()!.id}`
+                  : "")
+            }” sẽ ngừng nhận và gửi tin. 100% lịch sử hội thoại & khách hàng được giữ nguyên.`}
           </Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" autoFocus onPress={() => removingWa.set(null)} />
