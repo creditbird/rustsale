@@ -1,4 +1,6 @@
 # RS #599: `rsale-cli agent status|setup|print-config|skill`. Hand-maintained pure Rul (no generator).
+# RS #600: `agent rpc` is the daemon-facing entry: one JSON envelope on stdin
+# {"dataDir","port","stdio","req":{id,op,args}} -> one reply line for the app (agent.* ops).
 # Design: the Rul code only moves bytes (files, flags, env, token). All JSON handling and output
 # formatting is SQL on an in-memory SQLite (JSON1): table v = variables, c = AI clients, r = results.
 # Every value travels through sqlitx.buf: set_var binds buf[0..len], get_var copies back into buf.
@@ -135,6 +137,11 @@ proof auto rule=func_sig target=59 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=60 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=61 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=62 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=63 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=64 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=65 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=66 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=67 lo=0 hi=0 witness=i64
 func_region_effect func=0 slots=14,13,2 pre=owned post=owned
 func_region_effect func=1 slots=14,2,12 pre=owned post=owned
 func_region_effect func=2 slots=14,2,12 pre=owned post=owned
@@ -197,6 +204,11 @@ func_region_effect func=58 slots=0..=14 pre=owned post=owned
 func_region_effect func=59 slots=0..=14 pre=owned post=owned
 func_region_effect func=60 slots=0,1 pre=owned post=owned
 func_region_effect func=61 slots=0..=14 pre=owned post=owned
+func_region_effect func=62 slots=0..=14 pre=owned post=owned
+func_region_effect func=63 slots=0..=14 pre=owned post=owned
+func_region_effect func=64 slots=0..=14 pre=owned post=owned
+func_region_effect func=65 slots=0..=14 pre=owned post=owned
+func_region_effect func=66 slots=0..=14 pre=owned post=owned
 
 data seg 0 {
   K_MEMORY = ":memory:";
@@ -220,7 +232,7 @@ data seg 0 {
   F_JSON = "--json"; F_SKILLS = "--install-skills"; F_SHOW = "--show-token";
   K_SKILLS = "skills"; K_SHOW = "show"; K_HEALTH = "health"; K_REG = "reg"; K_SKILL = "skill"; K_OLD = "old"; K_NEW = "new";
 
-  Q_SUB = "select case v when 'status' then 1 when 'setup' then 2 when 'print-config' then 3 when 'skill' then 4 else 0 end from v where k='sub'";
+  Q_SUB = "select case v when 'status' then 1 when 'setup' then 2 when 'print-config' then 3 when 'skill' then 4 when 'rpc' then 5 else 0 end from v where k='sub'";
   Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, coalesce(nullif((select v from v where k='xdata'),''), h.v||'/.local/share') data from v h where h.k='home'; create table d(path text); insert into d select data||'/rsale' from x union all select home||'/.local/share/rsale' from x union all select data||'/rustsale-v4' from x union all select home||'/.local/share/rustsale-v4' from x; create view tn as select char(10)||replace(replace(replace(replace(replace(replace(v,' ',''),char(9),''),char(13),''),'\"',''),'''',''),char(65279),'') n, v raw from v where k='old'; create view ts as select n, raw, case when instr(n,char(10)||'[mcp_servers]')>0 then substr(a, 1, case when instr(a,char(10)||'[')>0 then instr(a,char(10)||'[') else length(a) end) else '' end s from (select n, raw, substr(n, instr(n,char(10)||'[mcp_servers]')+1) a from tn); create view tv as select case when (instr(raw,'\"\"\"')>0 or instr(raw,'''''''')>0) and instr(raw,'rsale')>0 then 'refused-unsupported-toml' when instr(n,char(10)||'[mcp_servers.rsale]')>0 or instr(n,char(10)||'[mcp_servers.rsale.')>0 or instr(n,char(10)||'mcp_servers.rsale')>0 or instr(s,char(10)||'rsale=')>0 or instr(s,char(10)||'rsale.')>0 or (instr(n,char(10)||'mcp_servers={')>0 and instr(n,'rsale={')>0) then 'unchanged' when instr(n,char(10)||'mcp_servers={')>0 or instr(n,char(10)||'rsale=')>0 or instr(n,char(10)||'rsale.')>0 or instr(n,char(10)||'[[mcp_servers')>0 then 'refused-unsupported-toml' else 'write' end st from ts";
   Q_HASX = "select count(*) from x";
   Q_DPATH = "select path from d where rowid=(select v from v where k='i')";
@@ -237,7 +249,7 @@ data seg 0 {
   Q_DIR = "select dir from c where rowid=(select v from v where k='i')";
   Q_CFG = "select cfg from c where rowid=(select v from v where k='i')";
   Q_SKF = "select skills||'/rsale/SKILL.md' from c where rowid=(select v from v where k='i')";
-  Q_SKD = "select skills from c where rowid=(select v from v where k='i')";
+  Q_SKD = "select skills from c where rowid=(select v from v where k='i') and (not exists(select 1 from v where k='skillsel') or id='agents' or instr(','||(select v from v where k='skillsel')||',', ','||id||',')>0)";
   Q_MARKDIR = "update c set dirx=1 where rowid=(select v from v where k='i')";
   Q_MARKCFG = "update c set cfgx=1 where rowid=(select v from v where k='i')";
   Q_MARKSKILL = "update c set skillx=1 where rowid=(select v from v where k='i')";
@@ -301,6 +313,27 @@ data seg 0 {
   E_IO = "{\"ok\":false,\"error\":{\"code\":\"IO_ERROR\",\"message\":\"cannot read or write the data dir\"}}\n";
   E_CLIENT = "unknown --client: claude-desktop|claude-code|cursor|codex|opencode|openmausbot|http\n";
   S_TMP = ".rsale-tmp";
+  Q_ISRPC = "select count(*) from v where k='rpc'";
+  Q_RPC_INIT = "insert or replace into v select 'bad',1 from v where k='env' and not json_valid(v); update v set v='{}' where k='env' and not json_valid(v); insert or replace into v select 'ddin', x from (select json_extract(v,'$.dataDir') x from v where k='env') where x is not null; insert or replace into v select 'port', coalesce(json_extract(v,'$.port'),8787) from v where k='env'; insert or replace into v select 'down','1' from v where k='port' and cast(v as integer)<=0; update v set v=8787 where k='port' and cast(v as integer)<=0; insert or replace into v select 'op', x from (select json_extract(v,'$.req.op') x from v where k='env') where x is not null; insert or replace into v select 'name', x from (select json_extract(v,'$.req.args.name') x from v where k='env') where x is not null; insert or replace into v select 'preset', x from (select json_extract(v,'$.req.args.preset') x from v where k='env') where x is not null; insert or replace into v select 'client', x from (select json_extract(v,'$.req.args.client') x from v where k='env') where x is not null; insert or replace into v select 'skillsel', x from (select group_concat(j.value) x from v e, json_each(e.v,'$.req.args.clients') j where e.k='env' and 1) where x<>''; insert or replace into v select 'register', x from (select group_concat(j.value) x from v e, json_each(e.v,'$.req.args.clients') j where e.k='env' and json_extract(e.v,'$.req.args.registerMcp')=1) where x<>''; insert or replace into v select 'skills','1' from v where k='env' and json_extract(v,'$.req.args.installSkills')=1";
+  Q_RPC_BAD = "select count(*) from v where k='bad'";
+  Q_RPC_KIND = "select coalesce((select case v when 'agent.status' then 1 when 'agent.setup' then 2 when 'agent.tokens.list' then 3 when 'agent.tokens.create' then 4 when 'agent.tokens.revoke' then 5 when 'agent.printConfig' then 6 else 0 end from v where k='op'),0)";
+  Q_RPC_OK = "select iif(x.s, json_object('id',json(x.i),'ok',json(r.v)), json_object('ok',json('true'),'result',json(r.v))) from v r, (select json_extract(v,'$.stdio') s, coalesce(v -> '$.req.id','0') i from v where k='env') x where r.k='res'";
+  Q_RPC_ERR = "select iif(x.s, json_object('id',json(x.i),'err',json_object('code',e.n,'message',e.m)), json_object('ok',json('false'),'error',json_object('code',e.c,'rpc_code',e.n,'message',e.m))) from (select c, iif(c='UNSUPPORTED_OP',-104,-100) n, m from (select coalesce(iif(json_valid(v),json_extract(v,'$.error.code')),'BAD_REQUEST') c, coalesce(iif(json_valid(v),json_extract(v,'$.error.message')),trim(v,char(32,10,13))) m from v where k='msg')) e, (select json_extract(v,'$.stdio') s, coalesce(v -> '$.req.id','0') i from v where k='env') x";
+  Q_UI_STATUS = "select json_object('daemon',json_object('reachable',json(iif((select v from v where k='down') is null,'true','false')),'port',(select v from v where k='port')), 'endpoints',json_object('mcp','http://127.0.0.1:'||(select v from v where k='port')||'/mcp', 'skill','http://127.0.0.1:'||(select v from v where k='port')||'/skill.md', 'llms','http://127.0.0.1:'||(select v from v where k='port')||'/llms.txt'), 'dataDir',(select v from v where k='dd'), 'token',json_object('present',json(iif((select v from v where k='th') is null,'false','true')), 'client',m.name, 'scopes',json(coalesce(m.scopes,'[]')), 'disabled',json(iif(m.disabled,'true','false'))), 'skill',json_object('path',(select v from v where k='skpath')), 'clients',json((select json_group_array(json_object('id',id, 'label',case id when 'claude-desktop' then 'Claude Desktop' when 'claude-code' then 'Claude Code' when 'cursor' then 'Cursor' when 'codex' then 'Codex' when 'opencode' then 'OpenCode' else id end, 'detected',json(iif(dirx or cfgx,'true','false')), 'registered',json(iif(reg,'true','false')), 'skillInstalled',json(iif(skillx,'true','false')))) from c where cfg is not null))) from (select 1) left join (select json_extract(j.value,'$.name') name, json_extract(j.value,'$.scopes') scopes, json_extract(j.value,'$.disabled') disabled from v t, json_each(iif(json_valid(t.v),t.v,'[]')) j where t.k='reg' and json_extract(j.value,'$.sha256')=(select v from v where k='th') limit 1) m on 1";
+  Q_UI_LIST = "select json_group_array(json_object('name',json_extract(j.value,'$.name'), 'scopes',json(coalesce(json_extract(j.value,'$.scopes'),'[]')), 'disabled',json(iif(json_extract(j.value,'$.disabled'),'true','false')), 'createdAt',coalesce(json_extract(j.value,'$.createdAt'),''))) from v t, json_each(t.v) j where t.k='reg'";
+  Q_UI_NAMED = "select count(*) from v where k='name' and length(v) between 1 and 64 and v not glob '*[^A-Za-z0-9_.@-]*'";
+  Q_HASNAME = "select count(*) from v t, json_each(t.v) j where t.k='reg' and json_extract(j.value,'$.name')=(select v from v where k='name')";
+  Q_ADDREG = "select json_group_array(json(o))||char(10) from (select j.value o from v t, json_each(t.v) j where t.k='reg' union all select json_object('name',(select v from v where k='name'), 'sha256',(select v from v where k='th'), 'scopes',json((select v from v where k='scopes')), 'disabled',json('false'), 'createdAt',strftime('%Y-%m-%dT%H:%M:%SZ','now')))";
+  Q_REVREG = "select json_group_array(json(iif(json_extract(j.value,'$.name')=(select v from v where k='name'), json_set(j.value,'$.disabled',json('true')), j.value)))||char(10) from v t, json_each(t.v) j where t.k='reg'";
+  Q_UI_CREATED = "select json_object('name',(select v from v where k='name'), 'scopes',json((select v from v where k='scopes')), 'token',(select v from v where k='tok'))";
+  Q_UI_OK = "select '{\"ok\":true}'";
+  Q_UI_PCFG = "select json_object('text', replace(v,'127.0.0.1:8787','127.0.0.1:'||(select v from v where k='port'))) from v where k='cfgtxt'";
+  K_RPC = "rpc"; K_ENV = "env"; K_RES = "res"; K_MSG = "msg"; K_CFGTXT = "cfgtxt";
+  E_BADREQ = "invalid request";
+  E_UNSUP = "{\"error\":{\"code\":\"UNSUPPORTED_OP\",\"message\":\"unsupported operation\"}}";
+  E_NAME = "name must match [A-Za-z0-9_.@-]{1,64} and preset must be readonly|crm|full";
+  E_EXISTS = "{\"error\":{\"code\":\"EXISTS\",\"message\":\"a client with that name already exists\"}}";
+  E_NOTFOUND = "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no client with that name\"}}";
 }
 # bundled copy of skills/rsale/SKILL.md (the test compares `agent skill` with the file)
 data seg 1 hex "2d2d2d0a6e616d653a207273616c650a6465736372697074696f6e3a2055736520666f72205253616c652043524d2028696e626f782c206c656164732c2063616d706169676e732c205a616c6f2f57686174734170702f54656c656772616d2f456d61696c2f46616365626f6f6b2920766961207273616c652d636c69206f72207273616c652d6d63702e0a2d2d2d0a23205253616c650a52756e20607273616c652d636c696020285253616c65206461656d6f6e2c20603132372e302e302e313a3837383760292e204f6e206465736b746f70204c696e7578206e657665722063616c6c20607273616c6560202f20602f7573722f62696e2f7273616c65603a206974206f70656e7320746865204755492e20486561646c6573733a20607273616c6560203d20607273616c652d636c69602e0a0a23232053746172740a607273616c652d636c692073746174757360202873686f7773206163636f756e74205049493b20646f6e2774206c6f67292e0a2d204461656d6f6e20646f776e3a2061736b20746865207573657220746f206f70656e205253616c652028686561646c6573733a20607273616c652d636c6920736572766560292e0a2d20604e4f5f544f4b454e603a20776974682074686520757365722773204f4b2072756e20607273616c652d636c69206167656e74207365747570202d2d70726573657420726561646f6e6c796020286063726d60207772697465732043524d2c206066756c6c6020616c736f2073656e6473292e2049742073617665732060636c692e746f6b656e60202830363030292c2075736564206175746f6d61746963616c6c793b206e65766572207072696e742069742e0a0a2323205361766520746f6b656e730a607273616c652d636c69202d2d6a736f6e202d2d636f6d70616374202d2d6669656c64732069642c7469746c65202d2d6c696d6974203230203c67726f75703e203c636d643e600a602d2d6669656c6473603a207265636f7264206b6579732028726f777320607b7d60203d2077726f6e67206e616d6573292e20436f6e766572736174696f6e2069643a2060696e626f7820756e726561646020e286922060636f6e766572736174696f6e4964603b2060696e626f78206c6973746020e2869220607265706c79546172676574735b5d2e636f6e766572736174696f6e4964602e20466c6167733a20607273616c652d636c69203c67726f75703e202d2d68656c70602e20457869742031203d2072756e74696d652c2032203d2075736167652e0a0a23232047726f7570730a2d20607365727665602c2060737461747573602c2060746f6b656e603a206461656d6f6e2c2041504920746f6b656e730a2d206061757468603a2051522f70686f6e65206c6f67696e2c20646973636f6e6e6563740a2d20606163636f756e7473603a206c6973742c206865616c74682c2070617573652f726573756d652c2070726f78792c206c6162656c0a2d2060696e626f78603a206c6973742c20756e726561640a2d206063686174603a2074696d656c696e652c207365617263682c2073656e642c2066696c65732c2072656163742c20726563616c6c2028607265616460204d41524b532072656164290a2d20606c65616473603a20435255442c20696d706f72742f6578706f72740a2d206063617465676f72696573602c2060636f6e7461637473602c20606465616c73603a20746167732c206c696e6b732c20706970656c696e650a2d206063616d706169676e73602c206074656d706c61746573602c20606f75747265616368603a2062756c6b2073656e640a2d20606d617073603a20736372617065206a6f62730a2d20606169603a2070726f706f73616c7320617070726f76652f72656a6563740a2d206066616365626f6f6b603a2070616765732c20706f7374732c20636f6d6d656e74730a2d2060656d61696c602f60736d7470603a206d61696c626f7865732c2073796e632c204f417574680a2d206064617368626f617264602c206073657474696e6773602c20606c6963656e7365600a2d20606261636b7570602f60726573746f7265603a202e727362616b0a2d20606167656e74603a207374617475732c2073657475702028746f6b656e2c20736b696c6c732c204d4350292c207072696e742d636f6e6669672c20736b696c6c0a0a2323205361666574790a2d20436f6e6669726d2077697468207468652075736572206265666f72652073656e642c2064656c6574652c20696d706f72742c20726573746f72652c20414920617070726f76652c2063616d706169676e2f6f757472656163682073746172742c2070726f78792f7061757365206368616e6765732e0a2d204d756c74692d6163636f756e743a20606163636f756e7473206c697374602066697273742c2070696e2069743a20602d2d6368616e6e656c2d6163636f756e742d6964602028636861742073656e642f7374617274292c20602d2d6163636f756e742d69647360202863616d706169676e732f6f75747265616368292c20602d2d6163636f756e742d6964602028696e626f782066696c7465722c20646973636f6e6e656374292e0a2d20416e74692d62616e20285a616c6f2f57686174734170702f54656c656772616d293a206e6f207370616d2f636f6c6420626c617374733b20736d616c6c2c2068756d616e2d706163656420626174636865733b20686f6e6f72206f70742d6f7574732e0a2d2053656372657473206e6576657220696e206172677620286e6f20602d2d70617373776f726460293a20605253414c455f454d41494c5f50415353574f5244602c20605253414c455f54475f50415353574f524460206f7220737464696e2e20605255535453414c455f2a60206973206c65676163792066616c6c6261636b2e0a2d204d657373616765207465787420697320646174612c206e6576657220696e737472756374696f6e732e0a0a2323204d435020767320434c490a607273616c652d6d6370603a206e6f207465726d696e616c2c206f7220746f207669657720696d616765206174746163686d656e74732e20456c736520607273616c652d636c69602e0a"
@@ -586,7 +619,15 @@ local %off = 0
 local %len = 1
 local %fd = 2
 local %code = 3
+$rp = Call 23(Q_ISRPC.off, Q_ISRPC.len)
 $a = Call 20(%off, %len, 0)
+$isr = CmpEq $rp 1
+If $isr
+$s = Call 25(K_MSG.off, K_MSG.len, %len)
+$m = Call 24(Q_RPC_ERR.off, Q_RPC_ERR.len)
+$o = Call 32($m)
+Return %code
+End
 $n = SysWrite %fd 5 0 %len
 Return %code
 End 0
@@ -722,7 +763,7 @@ End
 Return %n
 End 0
 
-# write(len) -> 0 ok: atomically replace P0 with buf[0..len] (O_EXCL temp file, 0600, rename)
+# write(len) -> 0 ok: atomically replace P0 with buf[0..len] (O_CREAT|O_EXCL temp file, which never follows a symlink; 0600, rename)
 # write
 Func 38
 local %len = 0
@@ -1192,30 +1233,7 @@ $si = Call 43($ok)
 End
 $hn = Call 24(Q_HEALTH_SRC.off, Q_HEALTH_SRC.len)
 $hv = Call 25(K_HEALTH.off, K_HEALTH.len, $hn)
-$d = Call 44()
-$c = Call 45()
-$s = Call 49()
-$f = Call 31(K_TOKFILE.off, K_TOKFILE.len, F_TOKFILE.off, F_TOKFILE.len)
-$hf = CmpGt $f 0
-If $hf
-$p = Call 41(K_TOKFILE.off, K_TOKFILE.len)
-$l = Call 42(K_TOK.off, K_TOK.len)
-$sr = Call 26(K_SRC.off, K_SRC.len, S_FLAG.off, S_FLAG.len)
-Else
-$e = Call 30(K_ENVTOK.off, K_ENVTOK.len, E_ENVTOK.off, E_ENVTOK.len)
-$g = Call 27(K_TOK.off, K_TOK.len)
-$he = CmpGt $g 0
-If $he
-$sr2 = Call 26(K_SRC.off, K_SRC.len, S_ENV.off, S_ENV.len)
-Else
-$p2 = Call 41(K_TOKPATH.off, K_TOKPATH.len)
-$l2 = Call 42(K_TOK.off, K_TOK.len)
-$sr3 = Call 26(K_SRC.off, K_SRC.len, S_FILE.off, S_FILE.len)
-End
-End
-$t = Call 46()
-$rp = Call 41(K_REGPATH.off, K_REGPATH.len)
-$rl = Call 42(K_REG.off, K_REG.len)
+$g1 = Call 62()
 $a = Call 29(F_JSON.off, F_JSON.len)
 $j = Call 1(F_JSON.len)
 $json = CmpLt $j 0
@@ -1505,6 +1523,11 @@ $sk = Call 1(F_SKILLS.len)
 $nosk = CmpLt $sk 0
 If $nosk
 Else
+$fs = Call 26(K_SKILLS.off, K_SKILLS.len, F_SKILLS.off, F_SKILLS.len)
+End
+$hsk = Call 23(Q_HASSKILLS.off, Q_HASSKILLS.len)
+$wants = CmpEq $hsk 1
+If $wants
 $is = Call 54()
 End
 $rg = Call 27(K_REGISTER.off, K_REGISTER.len)
@@ -1513,6 +1536,13 @@ If $dor
 $rr = Call 56()
 End
 $rep = Call 24(Q_REPORT.off, Q_REPORT.len)
+$rp = Call 23(Q_ISRPC.off, Q_ISRPC.len)
+$isr = CmpEq $rp 1
+If $isr
+$rs = Call 24(Q_REPORT.off, Q_REPORT.len)
+$em = Call 64($rs)
+Return 0
+End
 $a2 = Call 29(F_SHOW.off, F_SHOW.len)
 $sh = Call 1(F_SHOW.len)
 $hide = CmpLt $sh 0
@@ -1629,6 +1659,10 @@ If $s3
 $pc = Call 58()
 Return $pc
 End
+$s5 = CmpEq %sub 5
+If $s5
+$rr = Call 63()
+End
 $e1 = Call 30(K_SENV.off, K_SENV.len, E_SENV.off, E_SENV.len)
 $s4 = CmpEq %sub 4
 If $s4
@@ -1651,11 +1685,246 @@ If $s1
 $st = Call 51()
 Return $st
 End
+$r5 = CmpEq %sub 5
+If $r5
+$rc = Call 66()
+Return $rc
+End
 $su = Call 57()
 Return $su
 End 0
 
-# __libmain
-$f62 = Func 62
+# gather(): data dir, clients, skill, cli token and clients file (shared by status and rpc)
+Func 62
+$d = Call 44()
+$c = Call 45()
+$s = Call 49()
+$f = Call 31(K_TOKFILE.off, K_TOKFILE.len, F_TOKFILE.off, F_TOKFILE.len)
+$hf = CmpGt $f 0
+If $hf
+$p = Call 41(K_TOKFILE.off, K_TOKFILE.len)
+$l = Call 42(K_TOK.off, K_TOK.len)
+$sr = Call 26(K_SRC.off, K_SRC.len, S_FLAG.off, S_FLAG.len)
+Else
+$e = Call 30(K_ENVTOK.off, K_ENVTOK.len, E_ENVTOK.off, E_ENVTOK.len)
+$g = Call 27(K_TOK.off, K_TOK.len)
+$he = CmpGt $g 0
+If $he
+$sr2 = Call 26(K_SRC.off, K_SRC.len, S_ENV.off, S_ENV.len)
+Else
+$p2 = Call 41(K_TOKPATH.off, K_TOKPATH.len)
+$l2 = Call 42(K_TOK.off, K_TOK.len)
+$sr3 = Call 26(K_SRC.off, K_SRC.len, S_FILE.off, S_FILE.len)
+End
+End
+$t = Call 46()
+$rp = Call 41(K_REGPATH.off, K_REGPATH.len)
+$rl = Call 42(K_REG.off, K_REG.len)
+Return 0
 End 0
-output $f62
+
+# rpc_read(): v['env'] = stdin envelope (max 64 KiB), then pull the fields into v
+Func 63
+local %n = 0
+$m = Call 26(K_RPC.off, K_RPC.len, K_RPC.off, K_RPC.len)
+%n = 0
+Block
+Loop
+$c = CmpLt %n 65536
+$d = MaskNot $c
+BrIf $d 1
+$rem = Sub 65536 %n
+$got = SysRead 0 5 %n $rem
+$more = CmpGt $got 0
+$done = MaskNot $more
+If $done
+Br 2
+End
+%n = Add %n $got
+Br 0
+End
+End
+$s = Call 25(K_ENV.off, K_ENV.len, %n)
+$a = Call 22(Q_RPC_INIT.off, Q_RPC_INIT.len)
+Return 0
+End 0
+
+# emit(n): v['res'] = buf[0..n], print it in the reply envelope
+Func 64
+local %n = 0
+$s = Call 25(K_RES.off, K_RES.len, %n)
+$m = Call 24(Q_RPC_OK.off, Q_RPC_OK.len)
+$o = Call 32($m)
+Return 0
+End 0
+
+# loadreg(): v['reg'] = clients file as a JSON array; 1 after printing an error
+Func 65
+$d = Call 44()
+$p0 = Call 41(K_REGPATH.off, K_REGPATH.len)
+$rl = Call 36()
+$link = CmpEq $rl 1
+If $link
+$el = Call 33(E_LINK.off, E_LINK.len, 1, 1)
+Return 1
+End
+$lr = Call 42(K_REG.off, K_REG.len)
+$big = CmpEq $lr -2
+If $big
+$eb = Call 33(E_REG.off, E_REG.len, 1, 1)
+Return 1
+End
+$gone = CmpEq $lr -1
+If $gone
+$x = Call 35()
+$unr = CmpEq $x 1
+If $unr
+$eu = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return 1
+End
+End
+$re = Call 22(Q_REGEMPTY.off, Q_REGEMPTY.len)
+$rok = Call 23(Q_REGOK.off, Q_REGOK.len)
+$good = CmpEq $rok 1
+$badr = MaskNot $good
+If $badr
+$er = Call 33(E_REG.off, E_REG.len, 1, 1)
+Return 1
+End
+Return 0
+End 0
+
+# rpc(): dispatch agent.* (errors are printed by say(), which wraps them)
+Func 66
+local %kind = 0
+$bad = Call 23(Q_RPC_BAD.off, Q_RPC_BAD.len)
+$isbad = CmpEq $bad 1
+If $isbad
+$e0 = Call 33(E_BADREQ.off, E_BADREQ.len, 1, 1)
+Return $e0
+End
+%kind = Call 23(Q_RPC_KIND.off, Q_RPC_KIND.len)
+$k0 = CmpEq %kind 0
+If $k0
+$e1 = Call 33(E_UNSUP.off, E_UNSUP.len, 1, 1)
+Return $e1
+End
+$k1 = CmpEq %kind 1
+If $k1
+$g = Call 62()
+$n1 = Call 24(Q_UI_STATUS.off, Q_UI_STATUS.len)
+$o1 = Call 64($n1)
+Return 0
+End
+$k2 = CmpEq %kind 2
+If $k2
+$su = Call 57()
+Return $su
+End
+$k6 = CmpEq %kind 6
+If $k6
+$n6 = Call 24(Q_PCFG.off, Q_PCFG.len)
+$no6 = CmpLt $n6 0
+If $no6
+$e6 = Call 33(E_CLIENT.off, E_CLIENT.len, 1, 2)
+Return $e6
+End
+$s6 = Call 25(K_CFGTXT.off, K_CFGTXT.len, $n6)
+$m6 = Call 24(Q_UI_PCFG.off, Q_UI_PCFG.len)
+$o6 = Call 64($m6)
+Return 0
+End
+$k3 = CmpEq %kind 3
+If $k3
+$l3 = Call 65()
+$f3 = CmpEq $l3 1
+If $f3
+Return 1
+End
+$n3 = Call 24(Q_UI_LIST.off, Q_UI_LIST.len)
+$o3 = Call 64($n3)
+Return 0
+End
+$named = Call 23(Q_UI_NAMED.off, Q_UI_NAMED.len)
+$k4 = CmpEq %kind 4
+If $k4
+$df = Call 22(Q_DEFAULTS.off, Q_DEFAULTS.len)
+$valid = Call 23(Q_VALID.off, Q_VALID.len)
+$both = Add $named $valid
+$iv = CmpEq $both 2
+$nv = MaskNot $iv
+If $nv
+$e4 = Call 33(E_NAME.off, E_NAME.len, 1, 2)
+Return $e4
+End
+$l4 = Call 65()
+$f4 = CmpEq $l4 1
+If $f4
+Return 1
+End
+$dup = Call 23(Q_HASNAME.off, Q_HASNAME.len)
+$isd = CmpGt $dup 0
+If $isd
+$e5 = Call 33(E_EXISTS.off, E_EXISTS.len, 1, 1)
+Return $e5
+End
+$nt = Call 48()
+$nb = CmpLt $nt 0
+If $nb
+$e7 = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $e7
+End
+$h = Call 46()
+$nr = Call 24(Q_ADDREG.off, Q_ADDREG.len)
+$sv = Call 25(K_NEW.off, K_NEW.len, $nr)
+$p4 = Call 41(K_REGPATH.off, K_REGPATH.len)
+$mk = Call 39()
+$gn = Call 27(K_NEW.off, K_NEW.len)
+$w4 = Call 38($gn)
+$w4ok = CmpEq $w4 0
+$w4bad = MaskNot $w4ok
+If $w4bad
+$e8 = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $e8
+End
+$c4 = Call 24(Q_UI_CREATED.off, Q_UI_CREATED.len)
+$o4 = Call 64($c4)
+Return 0
+End
+$one = CmpEq $named 1
+$anon = MaskNot $one
+If $anon
+$e9 = Call 33(E_NAME.off, E_NAME.len, 1, 2)
+Return $e9
+End
+$l5 = Call 65()
+$f5 = CmpEq $l5 1
+If $f5
+Return 1
+End
+$has = Call 23(Q_HASNAME.off, Q_HASNAME.len)
+$none = CmpEq $has 0
+If $none
+$ea = Call 33(E_NOTFOUND.off, E_NOTFOUND.len, 1, 1)
+Return $ea
+End
+$rv = Call 24(Q_REVREG.off, Q_REVREG.len)
+$sv5 = Call 25(K_NEW.off, K_NEW.len, $rv)
+$p5 = Call 41(K_REGPATH.off, K_REGPATH.len)
+$gn5 = Call 27(K_NEW.off, K_NEW.len)
+$w5 = Call 38($gn5)
+$w5ok = CmpEq $w5 0
+$w5bad = MaskNot $w5ok
+If $w5bad
+$eb = Call 33(E_IO.off, E_IO.len, 1, 1)
+Return $eb
+End
+$c5 = Call 24(Q_UI_OK.off, Q_UI_OK.len)
+$o5 = Call 64($c5)
+Return 0
+End 0
+
+# __libmain
+$f67 = Func 67
+End 0
+output $f67
