@@ -132,6 +132,7 @@ jobs:
             "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rsale-media-worker" \
             "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker" \
             "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker" \
+            "RSALE_EMAIL_WORKER:scripts/v4/build-rul-email-worker.sh:rsale-email-worker" \
             "RSALE_KELVOT_SYNC:scripts/v4/build-rul-kelvot-sync.sh:rsale-kelvot-sync"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
@@ -192,6 +193,7 @@ jobs:
           has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
           has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
           has_tg_worker=0; [ -n "${RUSTSALE_TG_WORKER:-}" ] && has_tg_worker=1
+          has_email_worker=0; [ -n "${RSALE_EMAIL_WORKER:-${RUSTSALE_EMAIL_WORKER:-}}" ] && has_email_worker=1
           has_kelvot_sync=0; [ -n "${RSALE_KELVOT_SYNC:-}" ] && has_kelvot_sync=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
@@ -202,6 +204,7 @@ jobs:
             -e HAS_P3_SCRAPER_WORKER="$has_scraper_worker" \
             -e HAS_P3_MEDIA_WORKER="$has_media_worker" \
             -e HAS_P3_TG_WORKER="$has_tg_worker" \
+            -e HAS_P3_EMAIL_WORKER="$has_email_worker" \
             -e HAS_P3_KELVOT_SYNC="$has_kelvot_sync" \
             -v "$deb":/tmp/rsale.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
@@ -358,6 +361,29 @@ jobs:
               rc_tgnodir=0; /opt/rsale/rsale-tg-worker --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_tgnodir=$?
               [ "$rc_tgnodir" = 78 ]
             fi
+            if [ "${HAS_P3_EMAIL_WORKER:-0}" = "1" ]; then
+              test -x /opt/rsale/rsale-email-worker
+              test "$(readlink /usr/bin/rsale-email-worker)" = /opt/rsale/rsale-email-worker
+              if ldd /opt/rsale/rsale-email-worker | grep "not found"; then echo "email-worker has missing libs"; exit 1; fi
+              if ldd /opt/rsale/rsale-email-worker | grep -iE "libgtk-4|libwebkit|libX11"; then echo "email-worker links GUI libs"; exit 1; fi
+              em_ver="$(/opt/rsale/rsale-email-worker --version)"
+              echo "email-worker version: $em_ver"; case "$em_ver" in "rsale-email-worker 0.1.0"*) ;; *) exit 1 ;; esac
+              em_reply="$(printf "{\"id\":\"em-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rsale/rsale-email-worker --data-dir "$d")"
+              echo "email-worker ping: $em_reply"; case "$em_reply" in *pong*) ;; *) exit 1 ;; esac
+              coproc EM { /opt/rsale/rsale-email-worker --data-dir "$d"; }
+              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${EM[1]}"
+              IFS= read -r -t 10 em_info <&"${EM[0]}"
+              echo "email-worker info: $em_info"
+              case "$em_info" in *\"id\":\"info-1\"*\"name\":\"rsale-email-worker\"*) ;; *) exit 1 ;; esac
+              rc_emlock=0; /opt/rsale/rsale-email-worker --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_emlock=$?
+              echo "email-worker lock contention rc=$rc_emlock"; [ "$rc_emlock" = 75 ]
+              em_in="${EM[1]}"; exec {em_in}>&-
+              wait "$EM_PID"
+              rc_emmiss=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR /opt/rsale/rsale-email-worker </dev/null >/dev/null 2>&1 || rc_emmiss=$?
+              [ "$rc_emmiss" = 64 ]
+              rc_emnodir=0; /opt/rsale/rsale-email-worker --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_emnodir=$?
+              [ "$rc_emnodir" = 78 ]
+            fi
             if [ "${HAS_P3_KELVOT_SYNC:-0}" = "1" ]; then
               test -x /opt/rsale/rsale-kelvot-sync
               test "$(stat -c "%a" /opt/rsale/rsale-kelvot-sync)" = "755"
@@ -376,7 +402,7 @@ jobs:
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli && test ! -e /usr/bin/rsale-cli && test ! -e /usr/bin/rsale-mcp \
               && test ! -e /usr/bin/rsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rsale-fb-poller && test ! -e /usr/bin/rsale-campaign-scheduler \
-              && test ! -e /usr/bin/rsale-zalo-worker && test ! -e /usr/bin/rsale-wa-worker && test ! -e /usr/bin/rsale-tg-worker \
+              && test ! -e /usr/bin/rsale-zalo-worker && test ! -e /usr/bin/rsale-wa-worker && test ! -e /usr/bin/rsale-tg-worker && test ! -e /usr/bin/rsale-email-worker \
               && test ! -e /usr/bin/rsale-license-worker && test ! -e /usr/bin/rsale-util-worker \
               && test ! -e /usr/bin/rsale-scraper-worker && test ! -e /usr/bin/rsale-media-worker \
               && test ! -e /usr/bin/rsale-kelvot-sync'
@@ -509,6 +535,7 @@ jobs:
             "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rsale-media-worker" \
             "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker" \
             "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker" \
+            "RSALE_EMAIL_WORKER:scripts/v4/build-rul-email-worker.sh:rsale-email-worker" \
             "RSALE_KELVOT_SYNC:scripts/v4/build-rul-kelvot-sync.sh:rsale-kelvot-sync"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
@@ -564,6 +591,7 @@ jobs:
           has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
           has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
           has_tg_worker=0; [ -n "${RUSTSALE_TG_WORKER:-}" ] && has_tg_worker=1
+          has_email_worker=0; [ -n "${RSALE_EMAIL_WORKER:-${RUSTSALE_EMAIL_WORKER:-}}" ] && has_email_worker=1
           has_kelvot_sync=0; [ -n "${RSALE_KELVOT_SYNC:-}" ] && has_kelvot_sync=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
@@ -574,6 +602,7 @@ jobs:
             -e HAS_P3_SCRAPER_WORKER="$has_scraper_worker" \
             -e HAS_P3_MEDIA_WORKER="$has_media_worker" \
             -e HAS_P3_TG_WORKER="$has_tg_worker" \
+            -e HAS_P3_EMAIL_WORKER="$has_email_worker" \
             -e HAS_P3_KELVOT_SYNC="$has_kelvot_sync" \
             -v "$pkg":/tmp/rsale.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -719,6 +748,29 @@ jobs:
               rc_tgnodir=0; /opt/rsale/rsale-tg-worker --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_tgnodir=$?
               [ "$rc_tgnodir" = 78 ]
             fi
+            if [ "${HAS_P3_EMAIL_WORKER:-0}" = "1" ]; then
+              test -x /opt/rsale/rsale-email-worker
+              test "$(readlink /usr/bin/rsale-email-worker)" = /opt/rsale/rsale-email-worker
+              if ldd /opt/rsale/rsale-email-worker | grep "not found"; then echo "email-worker has missing libs"; exit 1; fi
+              if ldd /opt/rsale/rsale-email-worker | grep -iE "libgtk-4|libwebkit|libX11"; then echo "email-worker links GUI libs"; exit 1; fi
+              em_ver="$(/opt/rsale/rsale-email-worker --version)"
+              echo "email-worker version: $em_ver"; case "$em_ver" in "rsale-email-worker 0.1.0"*) ;; *) exit 1 ;; esac
+              em_reply="$(printf "{\"id\":\"em-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rsale/rsale-email-worker --data-dir "$d")"
+              echo "email-worker ping: $em_reply"; case "$em_reply" in *pong*) ;; *) exit 1 ;; esac
+              coproc EM { /opt/rsale/rsale-email-worker --data-dir "$d"; }
+              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${EM[1]}"
+              IFS= read -r -t 10 em_info <&"${EM[0]}"
+              echo "email-worker info: $em_info"
+              case "$em_info" in *\"id\":\"info-1\"*\"name\":\"rsale-email-worker\"*) ;; *) exit 1 ;; esac
+              rc_emlock=0; /opt/rsale/rsale-email-worker --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_emlock=$?
+              echo "email-worker lock contention rc=$rc_emlock"; [ "$rc_emlock" = 75 ]
+              em_in="${EM[1]}"; exec {em_in}>&-
+              wait "$EM_PID"
+              rc_emmiss=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR /opt/rsale/rsale-email-worker </dev/null >/dev/null 2>&1 || rc_emmiss=$?
+              [ "$rc_emmiss" = 64 ]
+              rc_emnodir=0; /opt/rsale/rsale-email-worker --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_emnodir=$?
+              [ "$rc_emnodir" = 78 ]
+            fi
             if [ "${HAS_P3_KELVOT_SYNC:-0}" = "1" ]; then
               test -x /opt/rsale/rsale-kelvot-sync
               test "$(stat -c "%a" /opt/rsale/rsale-kelvot-sync)" = "755"
@@ -737,7 +789,7 @@ jobs:
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli && test ! -e /usr/bin/rsale-cli && test ! -e /usr/bin/rsale-mcp \
               && test ! -e /usr/bin/rsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rsale-fb-poller && test ! -e /usr/bin/rsale-campaign-scheduler \
-              && test ! -e /usr/bin/rsale-zalo-worker && test ! -e /usr/bin/rsale-wa-worker && test ! -e /usr/bin/rsale-tg-worker \
+              && test ! -e /usr/bin/rsale-zalo-worker && test ! -e /usr/bin/rsale-wa-worker && test ! -e /usr/bin/rsale-tg-worker && test ! -e /usr/bin/rsale-email-worker \
               && test ! -e /usr/bin/rsale-license-worker && test ! -e /usr/bin/rsale-util-worker \
               && test ! -e /usr/bin/rsale-scraper-worker && test ! -e /usr/bin/rsale-media-worker \
               && test ! -e /usr/bin/rsale-kelvot-sync'
