@@ -228,6 +228,20 @@ jobs:
             echo "RSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
             echo "RUSTSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
           fi
+      - name: Run RS #603 slow-client daemon E2E (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test rul-core/daemon/tests/daemon_slow_client_603.e2e.test.ts 2>&1 | tee "$RUNNER_TEMP/slow-603-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/slow-603-tests.log"; then
+            echo "::error::One or more RS #603 slow-client cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          {
+            echo "### RS #603 slow clients"
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/slow-603-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Run RS #598 agent skill gate (packaging contains SKILL.md, daemon GET /skill.md and /llms.txt; fail on silent skip)
         run: |
           set -euo pipefail

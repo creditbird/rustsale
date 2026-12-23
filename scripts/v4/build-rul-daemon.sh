@@ -44,6 +44,7 @@ for m in \
   daemon_desktop.rul \
   daemon_ops.rul \
   daemon_skill.rul \
+  daemon_intake.rul \
   daemon_main.rul
 do
   "$rul_bin" check --module "$root/rul-core/daemon/$m" >&2
@@ -65,6 +66,7 @@ done
   "$root/rul-core/daemon/daemon_desktop.rul" \
   "$root/rul-core/daemon/daemon_ops.rul" \
   "$root/rul-core/daemon/daemon_skill.rul" \
+  "$root/rul-core/daemon/daemon_intake.rul" \
   "$root/rul-core/daemon/daemon_main.rul" \
   --entry daemon::main \
   -o "$out/rsale-daemon.rl" >&2
