@@ -126,11 +126,9 @@ import { ConversationInfoDrawer } from "../components/conversation/ConversationI
 import { hasEnterpriseEmailMeta, parseEmailMessageMeta, validateCcList } from "../stores/emailAccounts";
 import {
   allowImageSender,
-  buildForwardDraftText,
   buildReplyAllCc,
   cleanLegacyEmailSnippet,
   extractWebViewDeniedUrl,
-  formatForwardSubject,
   loadAllowedImageSenders,
   loadEmailHtmlSpool,
   openEmailExternalUrl,
@@ -145,6 +143,7 @@ import { VideoViewerModal, type VideoViewerItem, type VideoViewerStatus } from "
 import { isWhatsappMediaAttachment, isWhatsappMediaUrl, videoMetaOf } from "../stores/videoAttachment";
 import { ChatWallpaper } from "../components/conversation/ChatWallpaper";
 import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
+import { ForwardEmailDialog } from "../components/conversation/ForwardEmailDialog";
 import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
 import {
   GroupMemberProfileModal,
@@ -443,6 +442,7 @@ export function ConversationScreen() {
 
   // Message & thread action modals
   const forwardTargetMsg = signal<Message | null>(null);
+  const forwardEmailMsg = signal<TimelineMessage | null>(null);
   const recallTargetMsg = signal<Message | null>(null);
   const groupMembersOpen = signal(false);
   const memberProfile = signal<GroupMemberProfileTarget | null>(null);
@@ -827,17 +827,17 @@ export function ConversationScreen() {
   const handleReplyEmailAction = (m: TimelineMessage, mode: "reply" | "reply_all" | "forward") => {
     closeAllPopovers();
     emailReaderModalMsgId.set(null);
+    if (mode === "forward") {
+      forwardEmailMsg.set(m);
+      return;
+    }
     const meta = parseEmailMessageMeta(m);
     if (typeof m.conversationId === "number" && m.conversationId > 0) {
       selectedTargetId.set(m.conversationId);
     }
     const baseSubj = meta?.subject ?? threadEmailSubject();
     emailSubjectDirty.set(true);
-    if (mode === "forward") {
-      emailSubject.set(formatForwardSubject(baseSubj));
-      emailCc.set("");
-      draft.set(buildForwardDraftText(m, meta));
-    } else if (mode === "reply_all") {
+    if (mode === "reply_all") {
       emailSubject.set(formatReplySubject(baseSubj));
       emailCc.set(buildReplyAllCc(meta, myEmailAddresses()));
     } else {
@@ -2511,13 +2511,27 @@ export function ConversationScreen() {
   const openStarted = async (conversationId: number) => {
     newChat.set(false);
     await inbox.reload();
-    const row = inbox
-      .items()
-      .find(
-        (i) =>
-          i.conversationId === conversationId ||
-          i.replyTargets.some((t) => t.conversationId === conversationId),
-      );
+    const findRow = () =>
+      inbox
+        .items()
+        .find(
+          (i) =>
+            i.conversationId === conversationId ||
+            i.replyTargets.some((t) => t.conversationId === conversationId),
+        );
+    let row = findRow();
+    if (!row && isFiltered(tab(), effectiveChannels(), search(), effectiveAccountIds())) {
+      if (searchTimer !== null) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      tab.set("all");
+      search.set("");
+      setInboxChannels([], true, []);
+      inboxFailed.set(false);
+      await inbox.reload();
+      row = findRow();
+    }
     if (row) choose(row);
   };
 
@@ -4014,6 +4028,14 @@ export function ConversationScreen() {
         inboxItems={() => inbox.items()}
         onClose={() => forwardTargetMsg.set(null)}
         onForwarded={() => { void refreshInbox(); }}
+      />
+      <ForwardEmailDialog
+        open={() => forwardEmailMsg() !== null}
+        message={forwardEmailMsg}
+        fallbackSubject={threadEmailSubject}
+        inboxItems={() => inbox.items()}
+        onClose={() => forwardEmailMsg.set(null)}
+        onForwarded={(conversationId) => { void openStarted(conversationId); }}
       />
       <RecallMessageModal
         open={() => recallTargetMsg() !== null}
