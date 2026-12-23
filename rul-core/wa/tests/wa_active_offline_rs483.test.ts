@@ -203,6 +203,12 @@ describe("RS #483 active IQ + offline pull (wa-worker real binary, temp DB, mock
         expect(procs[i]![1]).toBeGreaterThan(procs[i - 1]![1]);
         expect(procs[i]![1]).toBeLessThan(N);
       }
+      // Debounce (RS #590): request k+1 is scheduled OF_DEBOUNCE_MS (100 ms) after a stanza that arrived AFTER request k was sent, so the worker's own
+      // `t=` stamps (CLOCK_REALTIME ms) of two consecutive offline_batch lines are >= 100 apart whatever the runner speed. A worker that lost the
+      // debounce (offline_batch after every stanza, 12 requests) still reaches the edge and ingests all 12, but breaks this spacing.
+      const stamps = [...lg.matchAll(/^t=(\d+) ev=offline_batch n=\d+ total=12 proc=\d+$/gm)].map((m) => Number(m[1]));
+      expect(stamps.length).toBe(procs.length);
+      for (let i = 1; i < stamps.length; i++) expect(stamps[i]! - stamps[i - 1]!).toBeGreaterThanOrEqual(100);
       expect(new RegExp(` ev=offline_done total=12 proc=12 n=${batches.length}\\n`).test(lg)).toBe(true);
       expect(/ ev=ib child=offline n=12 msgs=12\n/.test(lg)).toBe(true);
       // the heartbeat counters see the messages (the field report showed msg=0 forever)
