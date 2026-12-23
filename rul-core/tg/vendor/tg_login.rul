@@ -5,6 +5,8 @@ default fg=1 pol=simd
 import region tgm.mem 0
 import region tgm.io 1
 import region tgm.aux 2
+import region pxy.buf 3
+import region pxy.st 4
 import func tg_crypto::sha256 0
 import func tg_crypto::rand 1
 import func tg_crypto::pbkdf2_sha512 2
@@ -427,6 +429,16 @@ proof 361 rule=func_region_effect func=88 slot=2 pre=owned post=owned
 proof 362 rule=func_region_effect func=89 slot=0 pre=owned post=owned
 proof 363 rule=func_region_effect func=89 slot=1 pre=owned post=owned
 proof 364 rule=func_region_effect func=89 slot=2 pre=owned post=owned
+proof 365 rule=region_decl target=3 lo=0 hi=32768 witness=u8:plain
+proof 366 rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
+proof 367 rule=func_region_effect func=16 slot=3 pre=owned post=owned
+proof 368 rule=func_region_effect func=16 slot=4 pre=owned post=owned
+proof 369 rule=func_region_effect func=72 slot=3 pre=owned post=owned
+proof 370 rule=func_region_effect func=72 slot=4 pre=owned post=owned
+proof 371 rule=func_region_effect func=79 slot=3 pre=owned post=owned
+proof 372 rule=func_region_effect func=79 slot=4 pre=owned post=owned
+proof 373 rule=func_region_effect func=80 slot=3 pre=owned post=owned
+proof 374 rule=func_region_effect func=80 slot=4 pre=owned post=owned
 
 # func 33: sp_off
 $fn_33 = Func 33

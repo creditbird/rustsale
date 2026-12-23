@@ -20,11 +20,19 @@ region ev    "dch.ev"       8 u8  262144   import;
 region evm   "dch.ev_meta"  9 i64 512      import;
 region pm    "dpool.meta"  10 i64 1024     export;
 region pb    "dpool.buf"   11 u8  6553600  export;
+region pxy_buf "pxy.buf"   12 u8  32768    import;
+region pxy_st  "pxy.st"    13 i64 256      import;
+region sv_cfg  "sv.cfg"    14 u8  16384    import;
+region sv_name "sv.name"   15 u8  256      import;
+region sv_val  "sv.val"    16 u8  131072   import;
+region sv_meta "sv.meta"   17 i64 64       import;
 
 import json::parse(1)              @jsrc,jtape,jstk;
 import json::node_kind(1)          @jtape;
 import json::node_off(1)           @jtape;
 import json::node_len(1)           @jtape;
+import json::node_size(1)          @jtape;
+import json::arr_get(2)            @jtape;
 import json::obj_find_key(3)       @jsrc,jtape,jout;
 import json::read_i64(1)           @jsrc,jtape;
 import json::last_status(0)        @jtape;
@@ -33,6 +41,18 @@ import dch::worker_call(3)         @meta,paths,tx,rx;
 import dch::sidecar_call(3)        @meta,paths,tx,rx,ev,evm;
 import dch::stop_child(1)          @meta,paths;
 import dch::drain_sidecars_all(0)  @meta,paths,rx,ev,evm;
+import pxy::init(0)                @pxy_buf,pxy_st;
+import pxy::zero_secrets(0)        @pxy_buf,pxy_st;
+import pxy::set_target(3)          @pxy_buf,pxy_st;
+import pxy::set_proxy(2)           @pxy_buf,pxy_st;
+import pxy::dial_explicit(1)       @pxy_buf,pxy_st;
+import pxy::last_err_code(0)       @pxy_buf,pxy_st;
+import sv::init(0)                 @sv_cfg,sv_name,sv_val,sv_meta;
+import sv::configure(3)            @sv_cfg,sv_name,sv_val,sv_meta;
+import sv::zero(0)                 @sv_cfg,sv_name,sv_val,sv_meta;
+import sv::get(1)                  @sv_cfg,sv_name,sv_val,sv_meta;
+import sv::set(2)                  @sv_cfg,sv_name,sv_val,sv_meta;
+import sv::delete(1)               @sv_cfg,sv_name,sv_val,sv_meta;
 
 ffi c_pipe2      "libc.so.6"      "pipe2"                (mut, i)              -> i32;
 ffi c_fork       "libc.so.6"      "fork"                 ()                    -> i32;
@@ -64,6 +84,17 @@ ffi sql_col_i64  "libsqlite3.so.0" "sqlite3_column_int64" (i, i)               -
 ffi sql_col_txt  "libsqlite3.so.0" "sqlite3_column_text" (i, i)                -> i64;
 ffi sql_col_len  "libsqlite3.so.0" "sqlite3_column_bytes" (i, i)               -> i32;
 ffi sql_fin      "libsqlite3.so.0" "sqlite3_finalize"    (i)                   -> i32;
+ffi c_getrandom  "libc.so.6"       "getrandom"           (mut, i, i)           -> i64;
+ffi evp_new      "libcrypto.so.3"  "EVP_CIPHER_CTX_new"  ()                    -> i64;
+ffi evp_free     "libcrypto.so.3"  "EVP_CIPHER_CTX_free" (i)                   -> void;
+ffi evp_gcm      "libcrypto.so.3"  "EVP_aes_256_gcm"     ()                    -> i64;
+ffi evp_enc_init "libcrypto.so.3"  "EVP_EncryptInit_ex"  (i, i, i, ro, ro)     -> i32;
+ffi evp_enc_upd  "libcrypto.so.3"  "EVP_EncryptUpdate"   (i, mut, mut, ro, i)  -> i32;
+ffi evp_enc_fin  "libcrypto.so.3"  "EVP_EncryptFinal_ex" (i, mut, mut)         -> i32;
+ffi evp_dec_init "libcrypto.so.3"  "EVP_DecryptInit_ex"  (i, i, i, ro, ro)     -> i32;
+ffi evp_dec_upd  "libcrypto.so.3"  "EVP_DecryptUpdate"   (i, mut, mut, ro, i)  -> i32;
+ffi evp_dec_fin  "libcrypto.so.3"  "EVP_DecryptFinal_ex" (i, mut, mut)         -> i32;
+ffi evp_ctrl     "libcrypto.so.3"  "EVP_CIPHER_CTX_ctrl" (i, i, i, mut)        -> i32;
 
 // ---------------- Constants & Layout ----------------
 
@@ -136,8 +167,8 @@ const PB_SQL_SCR      = 5260544;// 16,384 B for SQL strings & bindings
 const PB_MISC         = 5276928;// 16,384 B for pipe fds, pollfd, wstatus, db/stmt ptrs, tmp strings
 const PB_EV_SCR       = 5293312;// 262,144 B for event formatting / channelAccountId injection
 const PB_LINE_SCR     = 5555456;// 262,144 B for line extraction
-const PB_RESP         = 5817600;// 736,000 B for accounts.* JSON response body
-const PB_RESP_MAX     = 730000;
+const PB_RESP         = 5817600;// 720,000 B for accounts.* JSON response body
+const PB_RESP_MAX     = 720000;
 const PB_EMAIL_BIN    = 6549504;// 4,096 B at tail of pb (6549504..6553600) for rsale-email-worker path
 
 // Sub-offsets inside PB_MISC (5276928..5293311):
@@ -1028,6 +1059,7 @@ export func migrate_db() {
     exec_cd_sql(db, S_CREATE_IDX_DEF.off, S_CREATE_IDX_DEF.len);
     exec_cd_sql(db, S_CREATE_DAILY.off, S_CREATE_DAILY.len);
     exec_cd_sql(db, S_CREATE_EMAIL.off, S_CREATE_EMAIL.len);
+    migrate_wa_campaigns_w4(db);
     pm[PM_MIGRATED] = 1;
   }
   sql_close(db);
@@ -1067,8 +1099,11 @@ func read_proxy_for_account(aid) {
   if (st != 0) {
     sql_bind_i64(st, 1, aid);
     if (sql_step(st) == SQLITE_ROW) {
-      let n = read_col_str(st, 3, M_ENV_V, 512);
-      if (n > 0) { plen = n; }
+      let n = read_col_str(st, 3, M_TMP3, 512);
+      if (n > 0) {
+        plen = proxy_unmask_for_account(aid, M_TMP3, n, M_ENV_V);
+        pb_zero(M_TMP3, 512);
+      }
     }
     sql_fin(st);
   }
@@ -1171,6 +1206,7 @@ func spawn_worker_raw(ch, mode, aid, att_slot) {
 
   let pid = c_fork();
   if (pid < 0) {
+    pb_zero(M_ENV_V, 576);
     c_close(in_r); c_close(in_w); c_close(out_r); c_close(out_w);
     return -1;
   }
@@ -1184,6 +1220,7 @@ func spawn_worker_raw(ch, mode, aid, att_slot) {
       pb[kp] = 0;
       pb[M_ENV_V + proxy_len] = 0;
       c_setenv(@pb(M_ENV_K, S_ENV_PROXY.len + 1), @pb(M_ENV_V, proxy_len + 1), 1);
+      pb_zero(M_ENV_V, 576);
     }
 
     let k = 0;
@@ -1199,6 +1236,8 @@ func spawn_worker_raw(ch, mode, aid, att_slot) {
     c_exit(127);
   }
 
+  // Parent: immediately zeroize decrypted proxy credential buffer after fork
+  pb_zero(M_ENV_V, 576);
   c_close(in_r);
   c_close(out_w);
   st32le(M_TMP1, in_w);
@@ -2639,6 +2678,9 @@ export func channel_call(ch, op_len, args_len) {
   if (lcls != 0) {
     return handle_login_op(lcls, op_len, args_len);
   }
+  if (ch == 2 && tx_eq_cd(op_len, OP_ZL_OUTR.off, OP_ZL_OUTR.len) == 1) {
+    return op_zalo_outreach_orchestrate(op_len, args_len);
+  }
   let aid = 0;
   if (resolve_args_priority_1_4(args_len) == 1) {
     if (pm[PM_TMP_CH] == 0 || pm[PM_TMP_CH] == ch) {
@@ -2712,9 +2754,22 @@ export func smart_call(op_len, args_len) {
     return handle_login_op(lcls, op_len, args_len);
   }
 
-  // 1.5. RS #571 Wave 3: email.* management ops -> rsale-email-worker (auto-starts on-demand)
+  // 1.5. RS #571 Wave 3 + RS #572 Wave 4: email.* ops (including startOAuth/cancelOAuth) -> rsale-email-worker
   if (tx_starts_cd(op_len, OP_PFX_EMAIL.off, OP_PFX_EMAIL.len) == 1) {
     return route_to_pool(4, 0, op_len, args_len);
+  }
+
+  // 1.6. RS #572 Wave 4: campaigns.sendEmailOutreach prefers rsale-email-worker when available (fallback util-worker)
+  if (tx_eq_cd(op_len, OP_EMAIL_OUT.off, OP_EMAIL_OUT.len) == 1) {
+    if (pm[PM_EMAIL_BIN_AVAIL] == 0) { refresh_email_bin_avail(); }
+    if (ch_bin_avail(4) == 1) {
+      return route_to_pool(4, 0, op_len, args_len);
+    }
+  }
+
+  // 1.7. RS #572 Wave 4: campaigns.startZaloOutreach multi-account rotation + circuit breaker
+  if (tx_eq_cd(op_len, OP_ZL_OUTR.off, OP_ZL_OUTR.len) == 1) {
+    return op_zalo_outreach_orchestrate(op_len, args_len);
   }
 
   // 2. Non-channel sidecars (license=3, util=4, scraper=5, media-staging=6)
@@ -3052,6 +3107,8 @@ func format_account_row(p, stmt, mode) {
     p = put_cd(p, J_H_LSENT.off, J_H_LSENT.len);
     p = append_nullable_json_str(p, stmt, 16);
   }
+  let hl_cb = read_col_str(stmt, 11, Z_HEALTH_OFF, 2048);
+  p = append_circuit_fields(p, Z_HEALTH_OFF, hl_cb > 0 ? hl_cb : 0);
   pb[p] = 125; p += 1;
   return p;
 }
@@ -3399,17 +3456,30 @@ func op_accounts_update_meta(args_len) {
 
   let db = open_db(SQLITE_OPEN_RW);
   if (db == 0) { return set_acc_err(500, -100, E_DB_ERR.off, E_DB_ERR.len); }
+  exec_cd_sql(db, W4_PRAGMA_SD.off, W4_PRAGMA_SD.len);
   exec_cd_sql(db, S_SQL_BEGIN_IMM.off, S_SQL_BEGIN_IMM.len);
 
-  // Verify account exists
+  // Verify account exists & read channel/enabled/paused_at for proxy restart decision
   let chk = prep_cd_sql(db, S_SQL_ACC_BY_ID.off, S_SQL_ACC_BY_ID.len);
   let exists = 0;
+  let acc_ch = 0;
+  let acc_en = 0;
+  let acc_paused = 0;
   if (chk != 0) {
     sql_bind_i64(chk, 1, aid);
-    if (sql_step(chk) == SQLITE_ROW) { exists = 1; }
+    if (sql_step(chk) == SQLITE_ROW) {
+      exists = 1;
+      let acl = read_col_str(chk, 0, M_TMP2, 32);
+      acc_ch = ch_from_pb(M_TMP2, acl);
+      acc_en = sql_col_i64(chk, 1);
+      acc_paused = sql_col_type(chk, 2) != SQLITE_NULL ? 1 : 0;
+    }
     sql_fin(chk);
   }
   if (exists == 0) {
+    if (pm[PM_TMP_PROXY] == 1 && pm[PM_TMP_PROXY + 1] == 0) {
+      pb_zero(pm[PM_TMP_PROXY + 2], pm[PM_TMP_PROXY + 3] + 1);
+    }
     exec_cd_sql(db, S_SQL_ROLLBACK.off, S_SQL_ROLLBACK.len);
     sql_close(db);
     return set_acc_err(404, -100, E_NOT_FOUND.off, E_NOT_FOUND.len);
@@ -3437,8 +3507,41 @@ func op_accounts_update_meta(args_len) {
   if (pm[PM_TMP_PROXY] == 1) {
     let st = prep_cd_sql(db, S_SQL_UPD_PROXY.off, S_SQL_UPD_PROXY.len);
     if (st != 0) {
-      if (pm[PM_TMP_PROXY + 1] == 1) { sql_bind_nul(st, 1); }
-      else { sql_bind_txt(st, 1, @pb(pm[PM_TMP_PROXY + 2], pm[PM_TMP_PROXY + 3] + 1), pm[PM_TMP_PROXY + 3], -1); }
+      if (pm[PM_TMP_PROXY + 1] == 1) {
+        proxy_vault_delete(aid);
+        sql_bind_nul(st, 1);
+      } else {
+        let po = pm[PM_TMP_PROXY + 2];
+        let pl = pm[PM_TMP_PROXY + 3];
+        let astart = proxy_find_auth_start(po, pl);
+        let at = proxy_find_at(po, pl);
+        if (astart >= 0 && at > astart) {
+          let ulen = at - astart;
+          let is_already_masked = (ulen == 3 && pb[po + astart] == 42 && pb[po + astart + 1] == 42 && pb[po + astart + 2] == 42) ? 1 : 0;
+          let vrc = 0;
+          if (is_already_masked == 0) {
+            // Encrypt user:pass in vault, store ONLY masked scheme://***@host:port in SQLite!
+            put_pb(M_TMP4, po + astart, ulen);
+            vrc = proxy_vault_store(aid, M_TMP4, ulen);
+          }
+          let mlen = proxy_mask_into(po, pl, M_TMP3);
+          pb[M_TMP3 + mlen] = 0;
+          // Wipe raw URL from pb, jsrc, jout, tx immediately
+          pb_zero(po, pl + 1);
+          i = 0; while (i < args_len) { jsrc[i] = 0; tx[256 + i] = 0; i += 1; }
+          i = 0; while (i < 1024) { jout[i] = 0; i += 1; }
+          if (vrc < 0) {
+            sql_fin(st);
+            exec_cd_sql(db, S_SQL_ROLLBACK.off, S_SQL_ROLLBACK.len);
+            sql_close(db);
+            return set_acc_err(500, -100, E_DB_ERR.off, E_DB_ERR.len);
+          }
+          sql_bind_txt(st, 1, @pb(M_TMP3, mlen + 1), mlen, -1);
+        } else {
+          proxy_vault_delete(aid);
+          sql_bind_txt(st, 1, @pb(po, pl + 1), pl, -1);
+        }
+      }
       sql_bind_i64(st, 2, aid);
       sql_step(st);
       sql_fin(st);
@@ -3455,8 +3558,27 @@ func op_accounts_update_meta(args_len) {
   }
 
   exec_cd_sql(db, S_SQL_COMMIT.off, S_SQL_COMMIT.len);
-  let r = serialize_single_account(db, aid);
   sql_close(db);
+
+  // RS #572: If proxyUrl changed/cleared on an active running worker (WA/Zalo/TG), restart that slot cleanly
+  if (pm[PM_TMP_PROXY] == 1 && acc_en == 1 && acc_paused == 0 && (acc_ch == 1 || acc_ch == 2 || acc_ch == 3)) {
+    let s = find_slot_by_account(aid);
+    if (s >= 0 && pm[s * SLOT_STRIDE + 3] > 0) {
+      stop_pool_slot(s, 0, 0);
+      if (spawn_pool_slot(s) == 1) {
+        emit_account_status(aid, (acc_ch << 8) | 1, pm[s * SLOT_STRIDE + 3], 0);
+      }
+    }
+  }
+
+  let db2 = open_db(SQLITE_OPEN_RO);
+  let r = 500;
+  if (db2 != 0) {
+    r = serialize_single_account(db2, aid);
+    sql_close(db2);
+  } else {
+    r = set_acc_err(500, -100, E_DB_ERR.off, E_DB_ERR.len);
+  }
   return r;
 }
 
@@ -3684,12 +3806,13 @@ func op_accounts_resume(args_len) {
 
 // Classify accounts.* op -> required HTTP Bearer scope bitmask (0 = not an accounts.* op, 5 = read|inbox, 8 = crm_write).
 export func accounts_op_scope(op_len) {
-  if (tx_eq_cd(op_len, OP_ACC_LIST.off, OP_ACC_LIST.len) == 1)     { return 5; }
-  if (tx_eq_cd(op_len, OP_ACC_HEALTH.off, OP_ACC_HEALTH.len) == 1) { return 5; }
-  if (tx_eq_cd(op_len, OP_ACC_UPD.off, OP_ACC_UPD.len) == 1)       { return 8; }
-  if (tx_eq_cd(op_len, OP_ACC_DEF.off, OP_ACC_DEF.len) == 1)       { return 8; }
-  if (tx_eq_cd(op_len, OP_ACC_PAUSE.off, OP_ACC_PAUSE.len) == 1)   { return 8; }
-  if (tx_eq_cd(op_len, OP_ACC_RESUME.off, OP_ACC_RESUME.len) == 1) { return 8; }
+  if (tx_eq_cd(op_len, OP_ACC_LIST.off, OP_ACC_LIST.len) == 1)       { return 5; }
+  if (tx_eq_cd(op_len, OP_ACC_HEALTH.off, OP_ACC_HEALTH.len) == 1)   { return 5; }
+  if (tx_eq_cd(op_len, OP_ACC_UPD.off, OP_ACC_UPD.len) == 1)         { return 8; }
+  if (tx_eq_cd(op_len, OP_ACC_DEF.off, OP_ACC_DEF.len) == 1)         { return 8; }
+  if (tx_eq_cd(op_len, OP_ACC_PAUSE.off, OP_ACC_PAUSE.len) == 1)     { return 8; }
+  if (tx_eq_cd(op_len, OP_ACC_RESUME.off, OP_ACC_RESUME.len) == 1)   { return 8; }
+  if (tx_eq_cd(op_len, OP_ACC_TESTPXY.off, OP_ACC_TESTPXY.len) == 1) { return 8; }
   return 0;
 }
 
@@ -3697,14 +3820,17 @@ export func accounts_op_scope(op_len) {
 // Output: pb[PB_RESP .. PB_RESP + pm[PM_RESP_LEN]], pm[PM_RESP_HTTP], pm[PM_RESP_CODE].
 export func handle_accounts_rpc(op_len, args_len) {
   if (pm[PM_MIGRATED] == 0) { migrate_db(); }
-  if (tx_eq_cd(op_len, OP_ACC_LIST.off, OP_ACC_LIST.len) == 1)     { return op_accounts_list(args_len); }
-  if (tx_eq_cd(op_len, OP_ACC_HEALTH.off, OP_ACC_HEALTH.len) == 1) { return op_accounts_health(args_len); }
-  if (tx_eq_cd(op_len, OP_ACC_UPD.off, OP_ACC_UPD.len) == 1)       { return op_accounts_update_meta(args_len); }
-  if (tx_eq_cd(op_len, OP_ACC_DEF.off, OP_ACC_DEF.len) == 1)       { return op_accounts_set_default(args_len); }
-  if (tx_eq_cd(op_len, OP_ACC_PAUSE.off, OP_ACC_PAUSE.len) == 1)   { return op_accounts_pause(args_len); }
-  if (tx_eq_cd(op_len, OP_ACC_RESUME.off, OP_ACC_RESUME.len) == 1) { return op_accounts_resume(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_LIST.off, OP_ACC_LIST.len) == 1)       { return op_accounts_list(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_HEALTH.off, OP_ACC_HEALTH.len) == 1)   { return op_accounts_health(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_UPD.off, OP_ACC_UPD.len) == 1)         { return op_accounts_update_meta(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_DEF.off, OP_ACC_DEF.len) == 1)         { return op_accounts_set_default(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_PAUSE.off, OP_ACC_PAUSE.len) == 1)     { return op_accounts_pause(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_RESUME.off, OP_ACC_RESUME.len) == 1)   { return op_accounts_resume(args_len); }
+  if (tx_eq_cd(op_len, OP_ACC_TESTPXY.off, OP_ACC_TESTPXY.len) == 1) { return op_accounts_test_proxy(args_len); }
   return set_acc_err(400, -104, E_UNSUP.off, E_UNSUP.len);
 }
+
+include "daemon_w4.wl";
 
 // ---------------- Wave 2: daemon.inboxUnread & Filtered conversations.inboxTop ----------------
 

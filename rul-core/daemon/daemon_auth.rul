@@ -27,11 +27,11 @@ export func dauth::set_legacy_token 13
 export func dauth::authenticate 14
 export func dauth::check_rate_limit 15
 export func dauth::write_audit 16
-ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64
-ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
-ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
-ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
-ffi 4 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
 data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\nwrite"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain

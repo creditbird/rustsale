@@ -15,6 +15,8 @@ import region ws.rx 9
 import region ws.tx 10
 import region ws.payload 11
 import region ws.meta 12
+import region pxy.buf 13
+import region pxy.st 14
 import func base64::init 0
 import func base64::encode 1
 import func tls::init 2
@@ -71,6 +73,10 @@ export func wa_ws::ws_last_event 134
 export func wa_ws::ws_last_stream_error 135
 export func wa_ws::ws_last_close_code 136
 export func wa_ws::ws_now_ms 137
+import func pxy::init 138
+import func pxy::has_env_proxy 139
+import func pxy::set_target 140
+import func pxy::dial_env 141
 
 ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="freeaddrinfo" params=i64 ret=void worker_safe=true
@@ -1681,6 +1687,22 @@ proof 1559 rule=func_region_effect func=137 slot=9 pre=owned post=owned
 proof 1560 rule=func_region_effect func=137 slot=10 pre=owned post=owned
 proof 1561 rule=func_region_effect func=137 slot=11 pre=owned post=owned
 proof 1562 rule=func_region_effect func=137 slot=12 pre=owned post=owned
+proof 1563 rule=region_decl target=13 lo=0 hi=32768 witness=u8:plain
+proof 1564 rule=region_decl target=14 lo=0 hi=256 witness=i64:plain
+proof 1565 rule=func_sig target=138 lo=0 hi=0 witness=i64
+proof 1566 rule=func_sig target=139 lo=0 hi=0 witness=i64
+proof 1567 rule=func_sig target=140 lo=3 hi=i64,i64,i64 witness=i64
+proof 1568 rule=func_sig target=141 lo=1 hi=i64 witness=i64
+proof 1569 rule=func_region_effect func=138 slot=13 pre=owned post=owned
+proof 1570 rule=func_region_effect func=138 slot=14 pre=owned post=owned
+proof 1571 rule=func_region_effect func=139 slot=13 pre=owned post=owned
+proof 1572 rule=func_region_effect func=139 slot=14 pre=owned post=owned
+proof 1573 rule=func_region_effect func=140 slot=13 pre=owned post=owned
+proof 1574 rule=func_region_effect func=140 slot=14 pre=owned post=owned
+proof 1575 rule=func_region_effect func=141 slot=13 pre=owned post=owned
+proof 1576 rule=func_region_effect func=141 slot=14 pre=owned post=owned
+proof 1577 rule=func_region_effect func=122 slot=13 pre=owned post=owned
+proof 1578 rule=func_region_effect func=122 slot=14 pre=owned post=owned
 
 # func 36: sp_off
 $fn_36 = Func 36
@@ -5750,6 +5772,83 @@ $f122_41 = Call 42(18552)
 %hl_10_6 = $f122_41
 $f122_42 = Call 42(18560)
 %pl_11_7 = $f122_42
+$f122_hpxy = Call 139()
+$f122_upxy = CmpEq $f122_hpxy 1
+If $f122_upxy
+_ = Call 138()
+local %pxy_i = 40
+local %pxy_p = 41
+%pxy_i = 0
+Block
+Loop proof=0
+$f122_pl1 = CmpLt %pxy_i %hl_10_6
+$f122_pd1 = MaskNot $f122_pl1
+BrIf $f122_pd1 1
+$f122_ps1 = Add %ar_4_0 %pxy_i
+$f122_pb1 = RegionLoad u8x1 0 $f122_ps1
+_ = RegionStore u8x1 13 %pxy_i $f122_pb1
+%pxy_i = Add %pxy_i 1
+Br 0
+End
+End
+%pxy_p = 0
+%pxy_i = 0
+Block
+Loop proof=0
+$f122_pl2 = CmpLt %pxy_i %pl_11_7
+$f122_pd2 = MaskNot $f122_pl2
+BrIf $f122_pd2 1
+$f122_ps2 = Add %ar_4_0 1024
+$f122_ps3 = Add $f122_ps2 %pxy_i
+$f122_pb2 = RegionLoad u8x1 0 $f122_ps3
+$f122_pc2 = Cast i64x1 $f122_pb2
+$f122_dg2 = Sub $f122_pc2 48
+$f122_m10 = Mul %pxy_p 10
+%pxy_p = Add $f122_m10 $f122_dg2
+%pxy_i = Add %pxy_i 1
+Br 0
+End
+End
+$f122_pst = Call 140(0, %hl_10_6, %pxy_p)
+$f122_pste = CmpLt $f122_pst 0
+If $f122_pste
+Return -60
+End
+$f122_pfd = Call 141(0)
+%fd_19_15 = $f122_pfd
+$f122_pfde = CmpLt %fd_19_15 0
+If $f122_pfde
+Return -60
+End
+_ = Call 47(18440, %fd_19_15)
+_ = Call 46(18744, 1)
+$f122_pnd_fd = Add %fd_19_15 0
+$f122_pnd_6 = ConstI64 i64x1 const_i64=6
+$f122_pnd_1 = ConstI64 i64x1 const_i64=1
+$f122_pnd_o = ConstI64 i64x1 const_i64=18744
+$f122_pnd_4 = ConstI64 i64x1 const_i64=4
+$f122_pnd_4b = ConstI64 i64x1 const_i64=4
+RegionLease u8x1 0
+$f122_pnd_fb = FfiBuf i64x1 a=0 b=ptr_ro c=$f122_pnd_o d=$f122_pnd_4
+_ = CallArg i64x1 proof=1 a=$f122_pnd_fb b=$f122_pnd_4b c=none
+_ = FfiCall i64x1 a=3 b=$f122_pnd_fd c=$f122_pnd_6 d=$f122_pnd_1
+RegionEndLease u8x1 0
+$f122_pfl_fd = Add %fd_19_15 0
+$f122_pfl_3 = ConstI64 i64x1 const_i64=3
+$f122_pfl_0 = ConstI64 i64x1 const_i64=0
+$f122_pfl_r = FfiCall i64x1 a=11 b=$f122_pfl_fd c=$f122_pfl_3 d=$f122_pfl_0
+$f122_pfl_s1 = Shl $f122_pfl_r 32
+$f122_pfl_s2 = ShrS $f122_pfl_s1 32
+%fl_20_16 = $f122_pfl_s2
+$f122_pfl_lt = CmpLt %fl_20_16 0
+$f122_pfl_ok = MaskNot $f122_pfl_lt
+If $f122_pfl_ok
+$f122_pfl_fd2 = Add %fd_19_15 0
+$f122_pfl_4 = ConstI64 i64x1 const_i64=4
+$f122_pfl_nb = BitOr %fl_20_16 2048
+_ = FfiCall i64x1 a=11 b=$f122_pfl_fd2 c=$f122_pfl_4 d=$f122_pfl_nb
+End
+Else
 $f122_43 = Call 51(18688, 48)
 $f122_44 = Call 46(18696, 1)
 $f122_45 = Call 46(18700, 6)
@@ -5938,6 +6037,7 @@ $f122_178 = MaskOr $f122_175 $f122_176
 If $f122_178
 $f122_179 = Call 121()
 Return -60
+End
 End
 End
 $f122_180 = Call 3(%verify_peer_8_4)
