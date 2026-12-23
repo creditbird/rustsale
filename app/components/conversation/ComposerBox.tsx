@@ -76,6 +76,11 @@ export interface ComposerBoxProps {
   channelCounts?: () => Readonly<Record<string, number>>;
   /** RS #570: Sticky-Reply Guard mismatch warning when user switched away from the latest inbound account. */
   stickyWarning?: () => StickyReplyGuardState | null;
+  /** RS #571 (Wave 3 Email): controlled Subject & CC fields shown automatically when the selected target is Email. */
+  emailSubject?: () => string;
+  onEmailSubjectChange?: (value: string) => void;
+  emailCc?: () => string;
+  onEmailCcChange?: (value: string) => void;
 }
 
 /**
@@ -124,6 +129,8 @@ export function ComposerBox(props: ComposerBoxProps) {
 
   /** A file is being dragged over the composer: the border says it can be dropped. */
   const dragOver = signal(false);
+  /** RS #571: toggleable CC row when sending on an Email target. */
+  const emailCcOpen = signal(false);
 
   const isEmpty = () =>
     props.draft().trim() === "" &&
@@ -153,6 +160,8 @@ export function ComposerBox(props: ComposerBoxProps) {
     const id = props.selectedTargetId();
     return props.replyTargets().find((t) => t.conversationId === id) ?? props.replyTargets()[0] ?? null;
   };
+  const isEmailTarget = (): boolean => normalizeChannel(selectedTargetObj()?.channel) === "email";
+  const showEmailCcRow = (): boolean => emailCcOpen() || (props.emailCc?.().trim() ?? "") !== "";
 
   const selectItems = () =>
     props.replyTargets().map((t) => ({
@@ -373,6 +382,66 @@ export function ComposerBox(props: ComposerBoxProps) {
                 }}
               />
             </View>
+          </View>
+        </If>
+
+        {/* Layer 1e: RS #571 Email Subject + toggleable CC row when sending via Email (0 ring-focus) */}
+        <If when={isEmailTarget()}>
+          <View
+            testID="composer-email-bar"
+            class="mb-1.5 gap-1 border-b border-edge pb-1.5"
+          >
+            <View testID="composer-email-subject-row" class="flex-row items-center gap-2">
+              <View class="shrink-0 flex-row items-center gap-1">
+                <Icon name="mail" size={13} class="tint-ink-tertiary" />
+                <Text class="text-[11px] font-medium text-ink-tertiary">Tiêu đề</Text>
+              </View>
+              <BaseInput
+                testID="composer-email-subject"
+                value={props.emailSubject?.() ?? ""}
+                placeholder="Tiêu đề email (Subject)…"
+                onChange={({ value }) => props.onEmailSubjectChange?.(value)}
+                class="h-7 min-w-0 flex-1 border-0 bg-transparent px-1 text-[13px] font-medium text-ink placeholder:text-ink-tertiary"
+              />
+              <Base
+                testID="composer-email-cc-toggle"
+                accessibilityLabel={showEmailCcRow() ? "Ẩn ô CC" : "Thêm người nhận CC"}
+                selected={showEmailCcRow()}
+                onPress={() => {
+                  if (showEmailCcRow()) {
+                    emailCcOpen.set(false);
+                    props.onEmailCcChange?.("");
+                  } else {
+                    emailCcOpen.set(true);
+                  }
+                }}
+                class={`shrink-0 rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out motion-reduce:transition-none ${FOCUS} ${
+                  showEmailCcRow()
+                    ? "border-accent bg-accent/15"
+                    : "border-edge bg-transparent hover:bg-ink/6"
+                }`}
+              >
+                <Text
+                  class={`text-[11px] font-medium ${
+                    showEmailCcRow() ? "text-accent-text" : "text-ink-secondary"
+                  }`}
+                >
+                  CC
+                </Text>
+              </Base>
+            </View>
+            <If when={showEmailCcRow()}>
+              <View testID="composer-email-cc-row" class="flex-row items-center gap-2">
+                <Text class="w-[54px] shrink-0 text-[11px] font-medium text-ink-tertiary">CC</Text>
+                <BaseInput
+                  testID="composer-email-cc"
+                  value={props.emailCc?.() ?? ""}
+                  placeholder="Nhiều email ngăn bằng dấu phẩy (vd: a@co.com, b@co.com)"
+                  onChange={({ value }) => props.onEmailCcChange?.(value)}
+                  class="h-7 min-w-0 flex-1 border-0 bg-transparent px-1 text-[12px] text-ink placeholder:text-ink-tertiary"
+                />
+              </View>
+            </If>
           </View>
         </If>
 

@@ -103,6 +103,11 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rsale-tg-worker"
     ln -s "$INSTALL_DIR/rsale-tg-worker" "$root/usr/bin/rsale-tg-worker"
   fi
+  # RS #571: pure-Rul Email worker (IMAP/SMTP, 0 Rust, 0 GTK4/X11, links libsqlite3 + libssl + libcrypto) sits next to the runner and links into /usr/bin.
+  if [[ -f "$src/rsale-email-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-email-worker"
+    ln -s "$INSTALL_DIR/rsale-email-worker" "$root/usr/bin/rsale-email-worker"
+  fi
   # RS-V4 #348 / RS #457: the pure-Rul CLI (`rsale-cli`), daemon and MCP (`rsale-mcp`) binaries sit next to the GUI runner
   # in /opt/rsale/ and never collide with /opt/rsale/RSale or /usr/bin/rsale (find_runner()).
   # Desktop packages: /usr/bin/rsale is the GUI launcher created above (checked by verify-os-shell-e2e.sh) and is
@@ -311,7 +316,7 @@ generate_build_config() {
 #      outside the repo with RUL_TARGET=${RUL_TARGET:-x86_64} and installs it.
 #   3. Otherwise the binary is skipped (a package without it still builds; the install block above only links what exists).
 stage_p3_rul_binaries() {
-  local dest="$1" rul_bin="${RUL_BIN:-rul}" spec env_var script_rel bin_name prebuilt script tmp_out built src_bin
+  local dest="$1" rul_bin="${RUL_BIN:-rul}" spec env_var legacy_var script_rel bin_name prebuilt script tmp_out built src_bin
   mkdir -p "$dest"
   for spec in \
     "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rsale-daemon" \
@@ -326,9 +331,14 @@ stage_p3_rul_binaries() {
     "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rsale-media-worker" \
     "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker" \
     "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker" \
+    "RSALE_EMAIL_WORKER:scripts/v4/build-rul-email-worker.sh:rsale-email-worker" \
     "RSALE_KELVOT_SYNC:scripts/v4/build-rul-kelvot-sync.sh:rsale-kelvot-sync"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
+    if [[ -z "$prebuilt" && "$env_var" == RSALE_* ]]; then
+      legacy_var="RUSTSALE_${env_var#RSALE_}"
+      prebuilt="${!legacy_var:-}"
+    fi
     if [[ -n "$prebuilt" ]]; then
       [[ -f "$prebuilt" && -x "$prebuilt" ]] || { echo "$env_var=$prebuilt is not an executable file" >&2; return 1; }
       install -m 0755 "$prebuilt" "$dest/$bin_name"

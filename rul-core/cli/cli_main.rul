@@ -135,6 +135,7 @@ import region clli.buf 34
 ffi 0 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_nul,ptr_nul,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="usleep" params=i64 ret=i64
+ffi 3 lib="libc.so.6" sym="isatty" params=i64 ret=i64
 proof 1 rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=MAIN_S8_TOTAL witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=1600 witness=u8:plain
@@ -4504,6 +4505,11 @@ $0 = ConstI64 0
 %2 = $0
 %3 = $0
 Call 0()
+$tty0_rc = FfiCall 3 0
+$tty0_pipe = CmpEq $tty0_rc 0
+If $tty0_pipe
+RegionStore 4 12 1
+End
 Call 32()
 Call 37()
 Call 46()

@@ -75,6 +75,9 @@ import {
   normalizeChannelKey,
   reconcileActiveFilterKeys,
   lastMessageChannel,
+  extractThreadEmailSubject,
+  formatReplySubject,
+  isEmailThreadConversation,
   resolveInboxRowAccountPill,
   replaceSlashToken,
   resolveTargetFilterOptions,
@@ -117,6 +120,7 @@ import { ChannelBadgeRow, ChannelViewFilter } from "../components/conversation/C
 import { MessageBubble } from "../components/conversation/MessageBubble";
 import { ConversationAvatar } from "../components/conversation/ConversationAvatar";
 import { ConversationInfoDrawer } from "../components/conversation/ConversationInfoDrawer";
+import { validateCcList } from "../stores/emailAccounts";
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
@@ -181,6 +185,9 @@ export function ConversationScreen() {
   const timelineFailed = signal(false);
   const inboxFailed = signal(false);
   const draft = signal("");
+  const emailSubject = signal("");
+  const emailCc = signal("");
+  const emailSubjectDirty = signal(false);
   const sending = signal(false);
   // RS #488 + #570: the filters are remembered for the session (module-level signals), so leaving and re-entering keeps them.
   const tab = sessionTab;
@@ -668,6 +675,18 @@ export function ConversationScreen() {
   });
 
   const activeTarget = () => resolveActiveTarget(current());
+  /** RS #571: email thread detection & latest Subject auto-fill (Re: dedup, 0 per-row signals). */
+  const isEmailThread = computed(() => isEmailThreadConversation(current(), messages()));
+  const threadEmailSubject = computed(() =>
+    isEmailThread() ? extractThreadEmailSubject(messages(), current()?.title) : "",
+  );
+  const syncEmailSubjectFromThread = (c: InboxItem, msgs: readonly TimelineMessage[]) => {
+    if (emailSubjectDirty()) return;
+    if (!isEmailThreadConversation(c, msgs)) return;
+    const raw = extractThreadEmailSubject(msgs, c.title);
+    const formatted = formatReplySubject(raw);
+    if (formatted !== "") emailSubject.set(formatted);
+  };
   /** RS #570 Sticky-Reply Guard: warns if the user manually switched away from the latest inbound account. */
   const stickyWarning = computed(() =>
     evaluateStickyReplyMismatch(current()?.replyTargets ?? [], activeTarget()?.conversationId ?? null, accountMetaMap()),
@@ -874,7 +893,9 @@ export function ConversationScreen() {
       if (mine !== opened) return;
       before = cursorOf(page);
       localExhausted.set(before === null);
-      messages.set(mergeMessages([], page.items));
+      const merged = mergeMessages([], page.items);
+      messages.set(merged);
+      syncEmailSubjectFromThread(c, merged);
       timelineReady.set(true);
       if (c.key !== manualUnreadKey) markRead(c);
     } catch (e) {
@@ -893,7 +914,9 @@ export function ConversationScreen() {
       const fresh = countNewInboundMessages(messages(), page.items);
       const follow = isAtBottom();
       if (!follow) unreadBelowCount.set(unreadBelowCount() + fresh);
-      messages.set(mergeMessages(messages(), page.items));
+      const merged = mergeMessages(messages(), page.items);
+      messages.set(merged);
+      syncEmailSubjectFromThread(c, merged);
       if (follow && fresh > 0) followNewInbound();
     } catch {
       // Background refresh failure is non-fatal.
@@ -1119,6 +1142,9 @@ export function ConversationScreen() {
       closeVideoViewer();
       memberProfile.set(null);
       fbSelectedTag.set(null);
+      emailSubject.set("");
+      emailCc.set("");
+      emailSubjectDirty.set(false);
       const initialTarget = resolveComposerTargetForActiveKeys(c.replyTargets, null, nextChannels);
       selectedTargetId.set(initialTarget?.conversationId ?? null);
       // The members and the picked @mentions belong to the group that was open, never to this one.
@@ -2549,6 +2575,16 @@ export function ConversationScreen() {
         return;
       }
     }
+    const isEmailSend = normalizeChannelKey(t.channel) === "email";
+    const subjectToSend = isEmailSend ? emailSubject().trim() : "";
+    const ccToSend = isEmailSend ? emailCc().trim() : "";
+    if (isEmailSend && ccToSend !== "") {
+      const ccErr = validateCcList(ccToSend);
+      if (ccErr !== null) {
+        notify(ccErr, "warning");
+        return;
+      }
+    }
     sending.set(true);
     try {
       const replyId = replyingTo()?.id ?? null;
@@ -2586,12 +2622,16 @@ export function ConversationScreen() {
           replyToMessageId: replyId,
           parts,
           messageTag: t.channel === "messenger" ? fbSelectedTag() : null,
+          ...(isEmailSend && subjectToSend !== "" ? { subject: subjectToSend } : {}),
+          ...(isEmailSend && ccToSend !== "" ? { cc: ccToSend } : {}),
         });
       } else {
         await ConversationActions.sendMessage({
           conversationId: t.conversationId,
           channelAccountId: t.channelAccountId,
           text,
+          ...(isEmailSend && subjectToSend !== "" ? { subject: subjectToSend } : {}),
+          ...(isEmailSend && ccToSend !== "" ? { cc: ccToSend } : {}),
         });
       }
     } catch (e) {
@@ -2600,6 +2640,10 @@ export function ConversationScreen() {
       return;
     }
     draft.set("");
+    if (isEmailSend) {
+      emailCc.set("");
+      emailSubjectDirty.set(false);
+    }
     pickedMentions.set([]);
     for (const item of attachments()) {
       revokeMediaUrl(item.thumbnailDataUrl);
@@ -2952,13 +2996,26 @@ export function ConversationScreen() {
                     <Text testID="chat-zalo-worker-notice" class="truncate text-xs text-warning">{zaloWorkerNoticeText() ?? ""}</Text>
                   </If>
                   <If when={!showZaloWorkerNotice()}>
-                    <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">
-                      {(() => {
-                        const opts = targetOptionsOf(c());
-                        const labelMap = new Map(opts.map((o) => [o.key ?? o.normalized, o.label]));
-                        return chatSubline(c(), opts.map((o) => o.key ?? o.normalized), activeChannels(), labelMap);
-                      })()}
-                    </Text>
+                    <View class="flex-row items-center gap-1.5">
+                      <If when={isEmailThread() && threadEmailSubject() !== ""}>
+                        <View
+                          testID="chat-email-subject"
+                          class="max-w-[320px] shrink flex-row items-center gap-1 rounded-full border border-edge bg-inset px-2 py-0.5"
+                        >
+                          <Icon name="mail" size={11} class="shrink-0 tint-accent-text" />
+                          <Text class="min-w-0 flex-1 truncate text-[11px] font-medium text-ink">
+                            {threadEmailSubject()}
+                          </Text>
+                        </View>
+                      </If>
+                      <Text testID="chat-caption" class="min-w-0 flex-1 truncate text-xs text-ink-secondary">
+                        {(() => {
+                          const opts = targetOptionsOf(c());
+                          const labelMap = new Map(opts.map((o) => [o.key ?? o.normalized, o.label]));
+                          return chatSubline(c(), opts.map((o) => o.key ?? o.normalized), activeChannels(), labelMap);
+                        })()}
+                      </Text>
+                    </View>
                   </If>
                 </View>
                 <If when={canFilterConversationTargets(c())}>
@@ -3303,6 +3360,13 @@ export function ConversationScreen() {
                   accounts={accountMetaMap}
                   channelCounts={accountCountsByChannel}
                   stickyWarning={stickyWarning}
+                  emailSubject={emailSubject}
+                  onEmailSubjectChange={(v) => {
+                    emailSubjectDirty.set(true);
+                    emailSubject.set(v);
+                  }}
+                  emailCc={emailCc}
+                  onEmailCcChange={(v) => emailCc.set(v)}
                   emojiOpen={emojiPickerOpen}
                   templatesOpen={quickPickerOpen}
                   onDraftChange={handleDraftChange}

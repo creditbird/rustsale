@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import { CoreError } from "./stores/coreError";
 import {
   ACCOUNTS_BRIDGE_KEYS,
+  EMAIL_BRIDGE_KEYS,
   ENGINE_BRIDGE_KEYS,
   ENGINE_BRIDGE_OPS,
   ENGINE_IMPORT_KEYS,
@@ -44,7 +45,7 @@ function makeRecorder(reply: (op: string, args?: Record<string, unknown>) => unk
   return { calls, call };
 }
 
-test("engineBridge registers all 61 Engine Train 1 + Zalo + Telegram + RS #422 + RS #570 Accounts ops with exact counts and no duplicates", () => {
+test("engineBridge registers all 66 Engine Train 1 + Zalo + Telegram + RS #422 + RS #570 Accounts + RS #571 Email ops with exact counts and no duplicates", () => {
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
   expect(ZALO_WORKER_KEYS).toHaveLength(14);
   expect(ENGINE_ZALO_KEYS).toHaveLength(14);
@@ -55,12 +56,13 @@ test("engineBridge registers all 61 Engine Train 1 + Zalo + Telegram + RS #422 +
   expect(ENGINE_IMPORT_KEYS).toHaveLength(3);
   expect(ENGINE_UTIL_KEYS).toHaveLength(8);
   expect(ACCOUNTS_BRIDGE_KEYS).toHaveLength(6);
-  expect(ENGINE_BRIDGE_KEYS).toHaveLength(61);
-  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(61);
-  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(61);
+  expect(EMAIL_BRIDGE_KEYS).toHaveLength(5);
+  expect(ENGINE_BRIDGE_KEYS).toHaveLength(66);
+  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(66);
+  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(66);
 
   const handlers = engineHandlers(async () => null);
-  expect(Object.keys(handlers)).toHaveLength(61);
+  expect(Object.keys(handlers)).toHaveLength(66);
   for (const key of ENGINE_BRIDGE_KEYS) {
     expect(handlers[key]).toBeDefined();
     expect(ENGINE_BRIDGE_OPS[key]).toBeDefined();
@@ -464,4 +466,36 @@ test("RS #443: EngineConversationNetwork.deepScanGroupMembers accepts an optiona
     ["conversationNetwork.deepScanGroupMembers", { conversationId: 7 }],
     ["conversationNetwork.groupMembers", { conversationId: 8 }],
   ]);
+});
+
+test("RS #571: email sendMessage, sendBatch, and startDirect route to emailCall / daemon target email with subject and cc", async () => {
+  const core = makeRecorder();
+  const zalo = makeRecorder();
+  const media = makeRecorder();
+  const email = makeRecorder();
+  const handlers = engineHandlers(core.call, {
+    zaloCall: zalo.call,
+    mediaCall: media.call,
+    emailCall: email.call,
+    resolveOutboxChannel: async (l) => (l.conversationId === 77 || l.channelAccountId === 9 ? "email" : "whatsapp"),
+  });
+
+  await handlers["ConversationNetwork.startDirect"]!([
+    { channelAccountId: 9, target: "khach@acme.vn", text: "Xin chao", subject: "Bao gia", cc: "cfo@acme.vn" },
+  ]);
+  await handlers["ConversationActions.sendMessage"]!([
+    { conversationId: 77, text: "Tra loi", subject: "Re: Bao gia", cc: "boss@acme.vn" },
+  ]);
+  await handlers["ConversationActions.sendBatch"]!([
+    { conversationId: 77, parts: [{ type: "text", text: "File dinh kem" }], subject: "Re: Bao gia" },
+  ]);
+
+  expect(email.calls.map((c) => [c.op, c.args])).toEqual([
+    ["conversationNetwork.startDirect", { channelAccountId: 9, target: "khach@acme.vn", text: "Xin chao", subject: "Bao gia", cc: "cfo@acme.vn" }],
+    ["conversationActions.sendMessage", { conversationId: 77, text: "Tra loi", subject: "Re: Bao gia", cc: "boss@acme.vn" }],
+    ["conversationActions.sendBatch", { conversationId: 77, parts: [{ type: "text", text: "File dinh kem" }], subject: "Re: Bao gia" }],
+  ]);
+  expect(zalo.calls).toHaveLength(0);
+  expect(media.calls).toHaveLength(0);
+  expect(core.calls).toHaveLength(0);
 });

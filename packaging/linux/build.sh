@@ -8,6 +8,8 @@
 #                       if unset and scripts/v4/build-rul-wa-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_TG_WORKER  path to a pre-built rsale-tg-worker binary to stage next to the runner (#499);
 #                       if unset and scripts/v4/build-rul-tg-worker.sh exists, stage_p3_rul_binaries builds it with rul.
+#   RSALE_EMAIL_WORKER  path to a pre-built rsale-email-worker binary to stage next to the runner (#571; fallback RUSTSALE_EMAIL_WORKER);
+#                       if unset and scripts/v4/build-rul-email-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RSALE_KELVOT_SYNC   path to a pre-built rsale-kelvot-sync binary to stage next to the runner (#565);
 #                       if unset and scripts/v4/build-rul-kelvot-sync.sh exists, stage_p3_rul_binaries builds it with rul.
 # Build settings (not committed, see README.md): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY from the
@@ -32,6 +34,14 @@ if [[ -n "${RUSTSALE_TG_WORKER:-}" && ! ( -f "$RUSTSALE_TG_WORKER" && -x "$RUSTS
   echo "RUSTSALE_TG_WORKER=$RUSTSALE_TG_WORKER is not an executable file" >&2
   exit 1
 fi
+if [[ -n "${RSALE_EMAIL_WORKER:-}" && ! ( -f "$RSALE_EMAIL_WORKER" && -x "$RSALE_EMAIL_WORKER" ) ]]; then
+  echo "RSALE_EMAIL_WORKER=$RSALE_EMAIL_WORKER is not an executable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_EMAIL_WORKER:-}" && ! ( -f "$RUSTSALE_EMAIL_WORKER" && -x "$RUSTSALE_EMAIL_WORKER" ) ]]; then
+  echo "RUSTSALE_EMAIL_WORKER=$RUSTSALE_EMAIL_WORKER is not an executable file" >&2
+  exit 1
+fi
 if [[ -n "${RSALE_KELVOT_SYNC:-}" && ! ( -f "$RSALE_KELVOT_SYNC" && -x "$RSALE_KELVOT_SYNC" ) ]]; then
   echo "RSALE_KELVOT_SYNC=$RSALE_KELVOT_SYNC is not an executable file" >&2
   exit 1
@@ -51,8 +61,8 @@ APP_DIR="$(find "$NSH_OUT" -mindepth 1 -maxdepth 1 -type d | head -n1)"
 # The sidecar goes next to the runner, where default_sidecar_path() looks (issue #111); stage_tree refuses a tree without it.
 "$HERE/build-sidecar.sh" "$APP_DIR"
 
-# Stage the Rul worker (#188) and Phase 3/4 pure-Rul binaries (#348/#380/#385/#499/#565: daemon, mcp, cli, fb-poller,
-# campaign-scheduler, zalo-worker, license-worker, util-worker, scraper-worker, media-worker, wa-worker, tg-worker, kelvot-sync),
+# Stage the Rul worker (#188) and Phase 3/4 pure-Rul binaries (#348/#380/#385/#499/#565/#571: daemon, mcp, cli, fb-poller,
+# campaign-scheduler, zalo-worker, license-worker, util-worker, scraper-worker, media-worker, wa-worker, tg-worker, email-worker, kelvot-sync),
 # matching build-deb-container.sh / build-arch-container.sh.
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   install -m 0755 "$RUSTSALE_WORKER" "$APP_DIR/rsale-rul-worker"

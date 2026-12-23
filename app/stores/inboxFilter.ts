@@ -1,5 +1,6 @@
 /** Pure helpers of the inbox filter and the new-chat form: no native calls, so they test without a core. */
 import { channelLabel, FILTERABLE_CHANNEL_IDS, inboxChannelOptions, normalizeChannel, type FilterableChannelId } from "./channelRegistry";
+import { isValidEmailAddress, validateCcList } from "./emailAccounts";
 
 export type InboxTab = "all" | "unread" | "pinned" | "waiting" | "customer" | "group" | "unknown" | "archived";
 export type InboxChannel = "all" | FilterableChannelId;
@@ -274,6 +275,17 @@ export interface DirectChatRequest {
   phoneOrExternalId: string;
   displayName?: string;
   initialMessage: string;
+  /** RS #571 (Wave 3 Email): present when `account.channel === "email"`. */
+  channel?: string;
+  target?: string;
+  text?: string;
+  subject?: string;
+  cc?: string;
+}
+
+export interface DirectChatEmailOptions {
+  subject?: string;
+  cc?: string;
 }
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -284,14 +296,44 @@ export function parseDirectChat(
   target: string,
   name: string,
   message: string,
+  opts?: DirectChatEmailOptions,
 ): Parsed<DirectChatRequest> {
   if (account === null) return { ok: false, error: "Chọn tài khoản để gửi." };
+  const isEmail = normalizeChannel(account.channel) === "email";
   const to = target.trim();
-  if (to === "") return { ok: false, error: "Nhập số điện thoại hoặc mã người nhận." };
+  if (to === "") {
+    return {
+      ok: false,
+      error: isEmail ? "Nhập địa chỉ email người nhận." : "Nhập số điện thoại hoặc mã người nhận.",
+    };
+  }
+  if (isEmail && !isValidEmailAddress(to)) {
+    return { ok: false, error: "Địa chỉ email người nhận chưa đúng định dạng." };
+  }
   const text = message.trim();
   if (text === "") return { ok: false, error: "Nhập tin nhắn đầu tiên." };
-  const value: DirectChatRequest = { channelAccountId: account.id, phoneOrExternalId: to, initialMessage: text };
   const label = name.trim();
+  if (isEmail) {
+    const ccRaw = (opts?.cc ?? "").trim();
+    if (ccRaw !== "") {
+      const ccErr = validateCcList(ccRaw);
+      if (ccErr !== null) return { ok: false, error: ccErr };
+    }
+    const subj = (opts?.subject ?? "").trim();
+    const value: DirectChatRequest = {
+      channelAccountId: account.id,
+      channel: "email",
+      phoneOrExternalId: to,
+      target: to,
+      initialMessage: text,
+      text,
+    };
+    if (label !== "") value.displayName = label;
+    if (subj !== "") value.subject = subj;
+    if (ccRaw !== "") value.cc = ccRaw;
+    return { ok: true, value };
+  }
+  const value: DirectChatRequest = { channelAccountId: account.id, phoneOrExternalId: to, initialMessage: text };
   if (label !== "") value.displayName = label;
   return { ok: true, value };
 }

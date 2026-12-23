@@ -10,6 +10,35 @@ import {
 import { formatEmoticons } from "./emoticons";
 import { channelLabel, normalizeChannel, type ChannelId } from "./channelRegistry";
 import { isWhatsappMediaAttachment, isWhatsappMediaUrl } from "./videoAttachment";
+import {
+  extractThreadEmailSubject,
+  formatReplySubject,
+  parseEmailMessageMeta,
+  type EmailMessageMeta,
+} from "./emailAccounts";
+
+export { extractThreadEmailSubject, formatReplySubject, parseEmailMessageMeta, type EmailMessageMeta };
+
+/** True when a conversation is an `email_thread` or has an Email reply target / Email timeline messages. */
+export function isEmailThreadConversation(
+  item: Pick<InboxItem, "channels" | "replyTargets"> | null | undefined,
+  messages?: readonly TimelineMessage[],
+): boolean {
+  if (item) {
+    if ((item.replyTargets ?? []).some((t) => normalizeChannel(t.channel) === "email" || t.conversationKind === "email_thread")) {
+      return true;
+    }
+    if ((item.channels ?? []).some((b) => normalizeChannel(b.channel) === "email")) {
+      return true;
+    }
+  }
+  if (Array.isArray(messages)) {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (normalizeChannel(messages[i]?.channel) === "email") return true;
+    }
+  }
+  return false;
+}
 
 export interface ChannelBadgeSummary {
   channel: string;

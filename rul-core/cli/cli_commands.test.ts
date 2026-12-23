@@ -90,6 +90,7 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
     "ai",
     "facebook",
     "smtp",
+    "email",
     "dashboard",
     "settings",
     "license",

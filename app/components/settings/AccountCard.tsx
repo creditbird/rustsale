@@ -81,6 +81,7 @@ export interface AccountCardProps {
   onSetDefault?: () => void;
   onEditSafety?: () => void;
   onEditChannelConfig?: () => void;
+  onSyncNow?: () => void;
   onRemove?: () => void;
 }
 
@@ -323,12 +324,24 @@ export function AccountCard(props: AccountCardProps) {
           <If when={props.onEditChannelConfig !== undefined}>
             <MenuItem
               testID={`account-menu-config-${acc().id}`}
-              accessibilityLabel="Cấu hình máy chủ"
+              accessibilityLabel="Cấu hình SMTP / IMAP"
               onSelect={() => props.onEditChannelConfig?.()}
               class={`flex-row items-center gap-2.5 ${POPUP_ITEM} ${FOCUS}`}
             >
               <Icon name="mail" size={14} class="tint-ink-secondary" />
-              <Text class="min-w-0 flex-1 text-[13px] text-ink">Cấu hình SMTP / Email</Text>
+              <Text class="min-w-0 flex-1 text-[13px] text-ink">Cấu hình SMTP / IMAP</Text>
+            </MenuItem>
+          </If>
+
+          <If when={props.onSyncNow !== undefined}>
+            <MenuItem
+              testID={`account-menu-sync-${acc().id}`}
+              accessibilityLabel="Đồng bộ hộp thư ngay"
+              onSelect={() => props.onSyncNow?.()}
+              class={`flex-row items-center gap-2.5 ${POPUP_ITEM} ${FOCUS}`}
+            >
+              <Icon name="refresh-cw" size={14} class="tint-ink-secondary" />
+              <Text class="min-w-0 flex-1 text-[13px] text-ink">Đồng bộ hộp thư ngay</Text>
             </MenuItem>
           </If>
 

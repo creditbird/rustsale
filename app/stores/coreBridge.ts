@@ -26,6 +26,10 @@ export const GoogleMapsMore: CoreNamespace = routed("GoogleMapsMore", () => unav
 export const ImportLeads: CoreNamespace = routed("ImportLeads", () => unavailableCore("ImportLeads"));
 /** RS #570 (Wave 2): unified multi-account management RPCs on `rsale-daemon` (`accounts.*`). */
 export const Accounts: CoreNamespace = routed("Accounts", () => unavailableCore("Accounts"));
+/** RS #571 (Wave 3): 2-way multi-account Email (SMTP + IMAP) RPCs on `rsale-daemon` (`email.*`). */
+export const Email: CoreNamespace = routed("Email", () => unavailableCore("Email"));
+/** Facade alias for `Email` (`Email.list`, `Email.save`, `Email.delete`, `Email.testConnection`, `Email.syncNow`). */
+export const EmailAccounts: CoreNamespace = Email;
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";
 export type {
@@ -45,6 +49,20 @@ export type {
   BackupStageFinishResult,
   ZaloGroupHistorySyncResult,
 } from "./engineBridge";
+export type {
+  EmailAccountItem,
+  EmailAuthType,
+  EmailDeleteResult,
+  EmailMessageMeta,
+  EmailProviderPreset,
+  EmailProviderPresetId,
+  EmailSaveArgs,
+  EmailSecurity,
+  EmailSyncNowResult,
+  EmailTestConnectionArgs,
+  EmailTestConnectionResult,
+  EmailTestSubResult,
+} from "./emailAccounts";
 export type {
   StorageCategoryKey,
   StorageCategoryStats,

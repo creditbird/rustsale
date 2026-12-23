@@ -79,6 +79,22 @@ const W_SOERR = 746448
 const W_SOERRLEN = 746464
 const W_ENV_NAME = 746496
 const W_DEC_TMP = 746560
+const W_VAULT_BASE = 760000
+const W_VAULT_SREF = 760000
+const W_VAULT_PATH = 760512
+const W_VAULT_STAT = 764608
+const W_VAULT_KEY_B64 = 764864
+const W_VAULT_KEY = 765120
+const W_VAULT_CT_B64 = 765200
+const W_VAULT_RAW = 773400
+const W_VAULT_AAD = 781600
+const W_VAULT_TAG = 781664
+const W_VAULT_OLEN = 781728
+const W_VAULT_SDIR = 781824
+const W_VAULT_ENV = 785920
+const W_VAULT_KNAME = 786176
+const W_VAULT_END = 786432
+const O_RDONLY_NOFOLLOW_CLOEXEC = 655360
 const ST_DATA_DIR_LEN = 0
 const ST_ERR_CODE = 1
 const ST_ERR_LEN = 2
@@ -182,6 +198,16 @@ ffi 10 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 11 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 12 lib="libc.so.6" sym="time" params=i64 ret=i64 worker_safe=true
 ffi 13 lib="libc.so.6" sym="gmtime_r" params=ptr_ro,ptr_mut ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="fstat" params=i64,ptr_mut ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 17 lib="libcrypto.so.3" sym="EVP_CIPHER_CTX_new" params=none ret=i64 worker_safe=true
+ffi 18 lib="libcrypto.so.3" sym="EVP_CIPHER_CTX_free" params=i64 ret=void worker_safe=true
+ffi 19 lib="libcrypto.so.3" sym="EVP_aes_256_gcm" params=none ret=i64 worker_safe=true
+ffi 20 lib="libcrypto.so.3" sym="EVP_DecryptInit_ex" params=i64,i64,i64,ptr_ro,ptr_ro ret=i64 worker_safe=true
+ffi 21 lib="libcrypto.so.3" sym="EVP_CIPHER_CTX_ctrl" params=i64,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 22 lib="libcrypto.so.3" sym="EVP_DecryptUpdate" params=i64,ptr_mut,ptr_mut,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 23 lib="libcrypto.so.3" sym="EVP_DecryptFinal_ex" params=i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
 
 data seg 0 {
   K_DB_SUF = "/rustsale.db"
@@ -261,6 +287,15 @@ data seg 0 {
   K_SQL_INS_HIST = "INSERT INTO email_outreach_history (lead_id, template_id, smtp_id, status, error_message, sent_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
   K_SQL_INS_ACT = "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, ?2, ?3, ?4, ?5)"
   K_SQL_UPD_LEAD = "UPDATE leads SET last_activity = ?1 WHERE id = ?2"
+  K_SQL_GET_EM_VAULT = "SELECT channel_account_id, secret_ref FROM email_accounts WHERE legacy_smtp_server_id = ?1 LIMIT 1"
+  K_VAULT_MKEY = "email_vault_key"
+  K_SECRETS_SUF = "/secrets"
+  K_SECRET_EXT = ".secret"
+  K_ENV_SSTORE_RS = "RSALE_SECRET_STORE"
+  K_ENV_SSTORE = "RUSTSALE_SECRET_STORE"
+  K_ENV_SDIR_RS = "RSALE_SECRETS_DIR"
+  K_ENV_SDIR = "RUSTSALE_SECRETS_DIR"
+  K_ENV_SEC_PFX = "RUSTSALE_SECRET_"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=JSON_SRC_MAX witness=u8:plain
@@ -352,6 +387,12 @@ proof auto rule=func_sig target=62 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=63 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=64 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=65 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=66 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=67 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=68 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=69 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=70 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=71 lo=1 hi=i64 witness=i64
 
 func_region_effect func=0 slots=1 pre=owned post=owned
 func_region_effect func=1 slots=1 pre=owned post=owned
@@ -419,6 +460,12 @@ func_region_effect func=62 slots=4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21
 func_region_effect func=63 slots=21 pre=owned post=owned
 func_region_effect func=64 slots=0,1,3,19,20,21 pre=owned post=owned
 func_region_effect func=65 slots=0,1,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21 pre=owned post=owned
+func_region_effect func=66 slot=none pre=owned post=owned
+func_region_effect func=67 slots=20 pre=owned post=owned
+func_region_effect func=68 slots=20 pre=owned post=owned
+func_region_effect func=69 slots=20,21 pre=owned post=owned
+func_region_effect func=70 slots=13,19,20 pre=owned post=owned
+func_region_effect func=71 slots=13,15,16,17,18,19,20,21 pre=owned post=owned
 
 # func 34: internal — sign-extend 32-bit C return
 $fn_34 = Func 34
@@ -2247,6 +2294,10 @@ $f65_cr_78 = Call 54(1, 5, W_FROM_NAME, 500)
 _ = RegionStore i64x1 21 ST_FROM_NAME_LEN $f65_cr_78
 $f65_cr_79 = Call 54(1, 6, W_SECURITY, 64)
 _ = Call sqlitx::finalize(1)
+$f65_pw_empty = CmpEq $f65_cr_76 0
+If $f65_pw_empty
+  _ = Call 71($f65_cr_10)
+End
 $f65_t_80 = CmpLt $f65_cr_74 1
 $f65_t_81 = CmpGt $f65_cr_74 65535
 $f65_t_82 = MaskOr $f65_t_80 $f65_t_81
@@ -2851,3 +2902,720 @@ Loop proof=0
 End
 End
 End K_NULL.len
+
+# func 66: internal — base64 alphabet value (0..63 or -1)
+$fn_66 = Func 66
+local %c = 0
+$f66_1 = CmpGt %c 64
+$f66_2 = CmpLt %c 91
+$f66_3 = MaskAnd $f66_1 $f66_2
+If $f66_3
+  $f66_4 = Sub %c 65
+  Return $f66_4
+End
+$f66_5 = CmpGt %c 96
+$f66_6 = CmpLt %c 123
+$f66_7 = MaskAnd $f66_5 $f66_6
+If $f66_7
+  $f66_8 = Sub %c 71
+  Return $f66_8
+End
+$f66_9 = CmpGt %c 47
+$f66_10 = CmpLt %c 58
+$f66_11 = MaskAnd $f66_9 $f66_10
+If $f66_11
+  $f66_12 = Add %c 4
+  Return $f66_12
+End
+$f66_13 = CmpEq %c 43
+If $f66_13
+  Return 62
+End
+$f66_14 = CmpEq %c 47
+If $f66_14
+  Return 63
+End
+End -1
+
+# func 67: internal — base64 decode within smtpo.work (src_off, src_len, dst_off, dst_cap) -> len or -1
+$fn_67 = Func 67
+local %soff = 0
+local %slen = 1
+local %doff = 2
+local %dcap = 3
+local %st = 4
+local %en = 5
+local %op = 6
+local %a = 7
+local %b = 8
+local %c = 9
+local %d = 10
+local %ch2 = 11
+local %ch3 = 12
+%st = %soff
+%en = Add %soff %slen
+%op = 0
+Block
+Loop proof=0
+  $f67_1 = CmpLt %st %en
+  $f67_2 = MaskNot $f67_1
+  BrIf $f67_2 1
+  $f67_3 = RegionLoad u8x1 20 %st
+  $f67_4 = Cast i64x1 $f67_3
+  $f67_5 = CmpGt $f67_4 32
+  BrIf $f67_5 1
+  %st = Add %st 1
+  Br 0
+End
+End
+Block
+Loop proof=0
+  $f67_6 = CmpGt %en %st
+  $f67_7 = MaskNot $f67_6
+  BrIf $f67_7 1
+  $f67_8 = Sub %en 1
+  $f67_9 = RegionLoad u8x1 20 $f67_8
+  $f67_10 = Cast i64x1 $f67_9
+  $f67_11 = CmpGt $f67_10 32
+  BrIf $f67_11 1
+  %en = Sub %en 1
+  Br 0
+End
+End
+$f67_ln = Sub %en %st
+$f67_z = CmpLt $f67_ln 4
+$f67_mod = BitAnd $f67_ln 3
+$f67_nm = CmpGt $f67_mod 0
+$f67_bad = MaskOr $f67_z $f67_nm
+If $f67_bad
+  Return -1
+End
+Block
+Loop proof=0
+  $f67_lp = CmpLt %st %en
+  $f67_lpn = MaskNot $f67_lp
+  BrIf $f67_lpn 1
+  $f67_u0 = RegionLoad u8x1 20 %st
+  $f67_i0 = Cast i64x1 $f67_u0
+  %a = Call 66($f67_i0)
+  $f67_p1 = Add %st 1
+  $f67_u1 = RegionLoad u8x1 20 $f67_p1
+  $f67_i1 = Cast i64x1 $f67_u1
+  %b = Call 66($f67_i1)
+  $f67_ba1 = CmpLt %a 0
+  $f67_ba2 = CmpLt %b 0
+  $f67_ba = MaskOr $f67_ba1 $f67_ba2
+  If $f67_ba
+    Return -1
+  End
+  $f67_p2 = Add %st 2
+  $f67_u2 = RegionLoad u8x1 20 $f67_p2
+  %ch2 = Cast i64x1 $f67_u2
+  $f67_p3 = Add %st 3
+  $f67_u3 = RegionLoad u8x1 20 $f67_p3
+  %ch3 = Cast i64x1 $f67_u3
+  $f67_eq2 = CmpEq %ch2 61
+  If $f67_eq2
+    $f67_eq3 = CmpEq %ch3 61
+    $f67_ne3 = MaskNot $f67_eq3
+    $f67_ov1 = CmpLt %op %dcap
+    $f67_nov1 = MaskNot $f67_ov1
+    $f67_e1 = MaskOr $f67_ne3 $f67_nov1
+    If $f67_e1
+      Return -1
+    End
+    $f67_s1 = Shl %a 2
+    $f67_s2 = ShrU %b 4
+    $f67_o0 = BitOr $f67_s1 $f67_s2
+    $f67_d0 = Add %doff %op
+    $f67_cb0 = Cast u8x1 $f67_o0
+    _ = RegionStore u8x1 20 $f67_d0 $f67_cb0
+    %op = Add %op 1
+    %st = Add %st 4
+    Br 2
+  End
+  %c = Call 66(%ch2)
+  $f67_bc = CmpLt %c 0
+  If $f67_bc
+    Return -1
+  End
+  $f67_eq3b = CmpEq %ch3 61
+  If $f67_eq3b
+    $f67_op2 = Add %op 2
+    $f67_ov2 = CmpGt $f67_op2 %dcap
+    If $f67_ov2
+      Return -1
+    End
+    $f67_x1 = Shl %a 2
+    $f67_x2 = ShrU %b 4
+    $f67_y0 = BitOr $f67_x1 $f67_x2
+    $f67_x3 = Shl %b 4
+    $f67_x4 = ShrU %c 2
+    $f67_y1 = BitOr $f67_x3 $f67_x4
+    $f67_y1m = BitAnd $f67_y1 255
+    $f67_dd0 = Add %doff %op
+    $f67_dd1 = Add $f67_dd0 1
+    $f67_cb1 = Cast u8x1 $f67_y0
+    $f67_cb2 = Cast u8x1 $f67_y1m
+    _ = RegionStore u8x1 20 $f67_dd0 $f67_cb1
+    _ = RegionStore u8x1 20 $f67_dd1 $f67_cb2
+    %op = Add %op 2
+    %st = Add %st 4
+    Br 2
+  End
+  %d = Call 66(%ch3)
+  $f67_bd = CmpLt %d 0
+  If $f67_bd
+    Return -1
+  End
+  $f67_op3 = Add %op 3
+  $f67_ov3 = CmpGt $f67_op3 %dcap
+  If $f67_ov3
+    Return -1
+  End
+  $f67_z1 = Shl %a 2
+  $f67_z2 = ShrU %b 4
+  $f67_r0 = BitOr $f67_z1 $f67_z2
+  $f67_z3 = Shl %b 4
+  $f67_z4 = ShrU %c 2
+  $f67_r1 = BitOr $f67_z3 $f67_z4
+  $f67_r1m = BitAnd $f67_r1 255
+  $f67_z5 = Shl %c 6
+  $f67_r2 = BitOr $f67_z5 %d
+  $f67_r2m = BitAnd $f67_r2 255
+  $f67_k0 = Add %doff %op
+  $f67_k1 = Add $f67_k0 1
+  $f67_k2 = Add $f67_k0 2
+  $f67_c0 = Cast u8x1 $f67_r0
+  $f67_c1 = Cast u8x1 $f67_r1m
+  $f67_c2 = Cast u8x1 $f67_r2m
+  _ = RegionStore u8x1 20 $f67_k0 $f67_c0
+  _ = RegionStore u8x1 20 $f67_k1 $f67_c1
+  _ = RegionStore u8x1 20 $f67_k2 $f67_c2
+  %op = Add %op 3
+  %st = Add %st 4
+  Br 0
+End
+End
+End %op
+
+# func 68: internal — read 0600 O_NOFOLLOW regular file at smtpo.work[poff..poff+plen] into [doff..doff+dcap]
+$fn_68 = Func 68
+local %poff = 0
+local %plen = 1
+local %doff = 2
+local %dcap = 3
+local %fd = 4
+local %tot = 5
+local %n = 6
+local %mode = 7
+%fd = -1
+%tot = 0
+%n = 0
+%mode = 0
+$f68_z = Cast u8x1 0
+$f68_pe = Add %poff %plen
+_ = RegionStore u8x1 20 $f68_pe $f68_z
+RegionLease u8x1 20
+$f68_pl1 = Add %plen 1
+$f68_pfb = FfiBuf i64x1 a=20 b=ptr_nul c=%poff d=$f68_pl1
+$f68_fl = ConstI64 i64x1 const_i64=O_RDONLY_NOFOLLOW_CLOEXEC
+$f68_c0 = ConstI64 i64x1 const_i64=0
+$f68_raw = FfiCall i64x1 a=14 b=$f68_pfb c=$f68_fl d=$f68_c0
+RegionEndLease u8x1 20
+%fd = Call 34($f68_raw)
+$f68_bad = CmpLt %fd 0
+If $f68_bad
+  Return -1
+End
+$f68_so = ConstI64 i64x1 const_i64=W_VAULT_STAT
+$f68_sl = ConstI64 i64x1 const_i64=144
+$f68_sfb = FfiBuf i64x1 a=20 b=ptr_mut c=$f68_so d=$f68_sl
+$f68_fd1 = Add %fd 0
+$f68_fs = FfiCall i64x1 a=15 b=$f68_fd1 c=$f68_sfb d=none
+$f68_fsi = Call 34($f68_fs)
+$f68_fsok = CmpEq $f68_fsi 0
+$f68_fsbad = MaskNot $f68_fsok
+If $f68_fsbad
+  _ = FfiCall i64x1 a=8 b=$f68_fd1 c=none d=none
+  Return -1
+End
+$f68_moff = Add W_VAULT_STAT 24
+%mode = Call 36($f68_moff)
+$f68_ft = BitAnd %mode 61440
+$f68_isreg = CmpEq $f68_ft 32768
+$f68_nreg = MaskNot $f68_isreg
+$f68_perm = BitAnd %mode 63
+$f68_badp = CmpGt $f68_perm 0
+$f68_sec = MaskOr $f68_nreg $f68_badp
+If $f68_sec
+  _ = FfiCall i64x1 a=8 b=$f68_fd1 c=none d=none
+  Return -1
+End
+Block
+Loop proof=0
+  $f68_rem = Sub %dcap %tot
+  $f68_hm = CmpGt $f68_rem 0
+  $f68_nhm = MaskNot $f68_hm
+  BrIf $f68_nhm 1
+  $f68_dp = Add %doff %tot
+  $f68_rfb = FfiBuf i64x1 a=20 b=ptr_mut c=$f68_dp d=$f68_rem
+  $f68_fdr = Add %fd 0
+  %n = FfiCall i64x1 a=16 b=$f68_fdr c=$f68_rfb d=$f68_rem
+  $f68_got = CmpGt %n 0
+  $f68_ngot = MaskNot $f68_got
+  BrIf $f68_ngot 1
+  %tot = Add %tot %n
+  Br 0
+End
+End
+$f68_fdc = Add %fd 0
+_ = FfiCall i64x1 a=8 b=$f68_fdc c=none d=none
+# Trim trailing LF/CR
+$f68_gt0 = CmpGt %tot 0
+If $f68_gt0
+  $f68_l1 = Sub %tot 1
+  $f68_lp1 = Add %doff $f68_l1
+  $f68_u1 = RegionLoad u8x1 20 $f68_lp1
+  $f68_b1 = Cast i64x1 $f68_u1
+  $f68_is10 = CmpEq $f68_b1 10
+  If $f68_is10
+    %tot = Sub %tot 1
+    $f68_gt0b = CmpGt %tot 0
+    If $f68_gt0b
+      $f68_l2 = Sub %tot 1
+      $f68_lp2 = Add %doff $f68_l2
+      $f68_u2 = RegionLoad u8x1 20 $f68_lp2
+      $f68_b2 = Cast i64x1 $f68_u2
+      $f68_is13 = CmpEq $f68_b2 13
+      If $f68_is13
+        %tot = Sub %tot 1
+      End
+    End
+  End
+End
+End %tot
+
+# func 69: internal — read secret from file (<secrets_dir>/<name>.secret) or env (RUSTSALE_SECRET_<UPPER>)
+$fn_69 = Func 69
+local %noff = 0
+local %nlen = 1
+local %doff = 2
+local %dcap = 3
+local %sdir_len = 4
+local %p = 5
+local %rc = 6
+local %i = 7
+local %b = 8
+local %ev = 9
+local %el = 10
+%sdir_len = 0
+%p = 0
+%rc = -1
+%i = 0
+%b = 0
+%ev = 0
+%el = 0
+
+# Resolve secrets dir: RSALE_SECRETS_DIR -> RUSTSALE_SECRETS_DIR -> <data_dir>/secrets
+_ = Call 40(W_VAULT_ENV, K_ENV_SDIR_RS.off, K_ENV_SDIR_RS.len)
+$f69_z = Cast u8x1 0
+$f69_e1 = Add W_VAULT_ENV K_ENV_SDIR_RS.len
+_ = RegionStore u8x1 20 $f69_e1 $f69_z
+RegionLease u8x1 20
+$f69_l1 = Add K_ENV_SDIR_RS.len 1
+$f69_c1 = ConstI64 i64x1 const_i64=W_VAULT_ENV
+$f69_fb1 = FfiBuf i64x1 a=20 b=ptr_nul c=$f69_c1 d=$f69_l1
+%ev = FfiCall i64x1 a=10 b=$f69_fb1 c=none d=none
+RegionEndLease u8x1 20
+$f69_ok1 = CmpGt %ev 0
+If $f69_ok1
+  %el = FfiCall i64x1 a=11 b=%ev c=none d=none
+  $f69_r1 = CmpGt %el 0
+  $f69_r2 = CmpLt %el 3800
+  $f69_r3 = MaskAnd $f69_r1 $f69_r2
+  If $f69_r3
+    $f69_sd = ConstI64 i64x1 const_i64=W_VAULT_SDIR
+    $f69_m1 = FfiBuf i64x1 a=20 b=ptr_mut c=$f69_sd d=%el
+    _ = FfiCall i64x1 a=9 b=$f69_m1 c=%ev d=%el
+    %sdir_len = %el
+  End
+End
+$f69_nodir = CmpEq %sdir_len 0
+If $f69_nodir
+  _ = Call 40(W_VAULT_ENV, K_ENV_SDIR.off, K_ENV_SDIR.len)
+  $f69_e2 = Add W_VAULT_ENV K_ENV_SDIR.len
+  _ = RegionStore u8x1 20 $f69_e2 $f69_z
+  RegionLease u8x1 20
+  $f69_l2 = Add K_ENV_SDIR.len 1
+  $f69_c2 = ConstI64 i64x1 const_i64=W_VAULT_ENV
+  $f69_fb2 = FfiBuf i64x1 a=20 b=ptr_nul c=$f69_c2 d=$f69_l2
+  %ev = FfiCall i64x1 a=10 b=$f69_fb2 c=none d=none
+  RegionEndLease u8x1 20
+  $f69_ok2 = CmpGt %ev 0
+  If $f69_ok2
+    %el = FfiCall i64x1 a=11 b=%ev c=none d=none
+    $f69_r4 = CmpGt %el 0
+    $f69_r5 = CmpLt %el 3800
+    $f69_r6 = MaskAnd $f69_r4 $f69_r5
+    If $f69_r6
+      $f69_sd2 = ConstI64 i64x1 const_i64=W_VAULT_SDIR
+      $f69_m2 = FfiBuf i64x1 a=20 b=ptr_mut c=$f69_sd2 d=%el
+      _ = FfiCall i64x1 a=9 b=$f69_m2 c=%ev d=%el
+      %sdir_len = %el
+    End
+  End
+End
+$f69_nodir2 = CmpEq %sdir_len 0
+If $f69_nodir2
+  $f69_dd = RegionLoad i64x1 21 ST_DATA_DIR_LEN
+  %p = Call 41(W_VAULT_SDIR, W_DATA_DIR, $f69_dd)
+  %p = Call 40(%p, K_SECRETS_SUF.off, K_SECRETS_SUF.len)
+  %sdir_len = Sub %p W_VAULT_SDIR
+End
+
+# Try file backend first: <sdir>/<name>.secret
+%p = Call 41(W_VAULT_PATH, W_VAULT_SDIR, %sdir_len)
+$f69_sl = Cast u8x1 47
+_ = RegionStore u8x1 20 %p $f69_sl
+%p = Add %p 1
+%p = Call 41(%p, %noff, %nlen)
+%p = Call 40(%p, K_SECRET_EXT.off, K_SECRET_EXT.len)
+$f69_plen = Sub %p W_VAULT_PATH
+%rc = Call 68(W_VAULT_PATH, $f69_plen, %doff, %dcap)
+$f69_fok = CmpGt %rc 0
+If $f69_fok
+  Return %rc
+End
+
+# Fallback: env backend RUSTSALE_SECRET_<UPPER(name)>
+%p = Call 40(W_VAULT_ENV, K_ENV_SEC_PFX.off, K_ENV_SEC_PFX.len)
+%i = 0
+Block
+Loop proof=0
+  $f69_lt = CmpLt %i %nlen
+  $f69_dn = MaskNot $f69_lt
+  BrIf $f69_dn 1
+  $f69_np = Add %noff %i
+  $f69_nu = RegionLoad u8x1 20 $f69_np
+  %b = Cast i64x1 $f69_nu
+  $f69_lo1 = CmpGt %b 96
+  $f69_lo2 = CmpLt %b 123
+  $f69_islo = MaskAnd $f69_lo1 $f69_lo2
+  If $f69_islo
+    %b = Sub %b 32
+  End
+  $f69_ishy = CmpEq %b 45
+  If $f69_ishy
+    %b = 95
+  End
+  $f69_bu = Cast u8x1 %b
+  _ = RegionStore u8x1 20 %p $f69_bu
+  %p = Add %p 1
+  %i = Add %i 1
+  Br 0
+End
+End
+_ = RegionStore u8x1 20 %p $f69_z
+$f69_evl = Sub %p W_VAULT_ENV
+$f69_evl1 = Add $f69_evl 1
+RegionLease u8x1 20
+$f69_ce = ConstI64 i64x1 const_i64=W_VAULT_ENV
+$f69_fbe = FfiBuf i64x1 a=20 b=ptr_nul c=$f69_ce d=$f69_evl1
+%ev = FfiCall i64x1 a=10 b=$f69_fbe c=none d=none
+RegionEndLease u8x1 20
+$f69_eok = CmpGt %ev 0
+If $f69_eok
+  %el = FfiCall i64x1 a=11 b=%ev c=none d=none
+  $f69_eg1 = CmpGt %el 0
+  $f69_eg2 = CmpGt %el %dcap
+  $f69_neg2 = MaskNot $f69_eg2
+  $f69_eg = MaskAnd $f69_eg1 $f69_neg2
+  If $f69_eg
+    $f69_m3 = FfiBuf i64x1 a=20 b=ptr_mut c=%doff d=%el
+    _ = FfiCall i64x1 a=9 b=$f69_m3 c=%ev d=%el
+    Return %el
+  End
+End
+End -1
+
+# func 70: internal — AES-256-GCM decrypt(acc_id, key_off, ctb64_off, ctb64_len) -> W_PASS len or -1
+# Uses slot 20 (leased read-only) for key/iv/aad/ct and slot 19 (unleased ptr_mut) for out/olen/tag.
+$fn_70 = Func 70
+local %acc_id = 0
+local %koff = 1
+local %boff = 2
+local %blen = 3
+local %raw_len = 4
+local %ct_len = 5
+local %ctx = 6
+local %ok = 7
+local %out_len = 8
+local %i = 9
+%raw_len = Call 67(%boff, %blen, W_VAULT_RAW, 4096)
+$f70_sh = CmpLt %raw_len 29
+If $f70_sh
+  Return -1
+End
+%ct_len = Sub %raw_len 28
+$f70_big = CmpGt %ct_len 500
+If $f70_big
+  Return -1
+End
+# Copy 16-byte GCM tag to slot 19 [1024..1040)
+$f70_toff = Add W_VAULT_RAW 12
+$f70_tsrc = Add $f70_toff %ct_len
+%i = 0
+Block
+Loop proof=0
+  $f70_ti = CmpLt %i 16
+  $f70_tdn = MaskNot $f70_ti
+  BrIf $f70_tdn 1
+  $f70_ts = Add $f70_tsrc %i
+  $f70_tu = RegionLoad u8x1 20 $f70_ts
+  $f70_td = Add 1024 %i
+  _ = RegionStore u8x1 19 $f70_td $f70_tu
+  %i = Add %i 1
+  Br 0
+End
+End
+# Build 8-byte LE AAD = channel_account_id in slot 20 W_VAULT_AAD
+%i = 0
+Block
+Loop proof=0
+  $f70_ai = CmpLt %i 8
+  $f70_adn = MaskNot $f70_ai
+  BrIf $f70_adn 1
+  $f70_shf = Mul %i 8
+  $f70_sv = ShrU %acc_id $f70_shf
+  $f70_sb = BitAnd $f70_sv 255
+  $f70_su = Cast u8x1 $f70_sb
+  $f70_ap = Add W_VAULT_AAD %i
+  _ = RegionStore u8x1 20 $f70_ap $f70_su
+  %i = Add %i 1
+  Br 0
+End
+End
+%ctx = FfiCall i64x1 a=17 b=none c=none d=none
+$f70_nc = CmpEq %ctx 0
+If $f70_nc
+  Return -1
+End
+%ok = 0
+%out_len = 0
+$f70_ciph = FfiCall i64x1 a=19 b=none c=none d=none
+$f70_ctxv = Add %ctx 0
+$f70_koffv = Add %koff 0
+$f70_ctlenv = Add %ct_len 0
+RegionLease u8x1 20
+$f70_nm1 = ConstI64 i64x1 const_i64=-1
+$f70_z0 = ConstI64 i64x1 const_i64=0
+$f70_nro = FfiBuf i64x1 a=20 b=ptr_ro c=$f70_nm1 d=$f70_z0
+$f70_nmut = FfiBuf i64x1 a=19 b=ptr_mut c=$f70_nm1 d=$f70_z0
+_ = CallArg i64x1 proof=1 a=$f70_nro b=$f70_nro c=none
+$f70_r1 = FfiCall i64x1 a=20 b=$f70_ctxv c=$f70_ciph d=$f70_z0
+$f70_r1i = Call 34($f70_r1)
+$f70_ok1 = CmpEq $f70_r1i 1
+If $f70_ok1
+  $f70_c9 = ConstI64 i64x1 const_i64=9
+  $f70_c12 = ConstI64 i64x1 const_i64=12
+  _ = CallArg i64x1 proof=1 a=$f70_nmut b=none c=none
+  $f70_r2 = FfiCall i64x1 a=21 b=$f70_ctxv c=$f70_c9 d=$f70_c12
+  $f70_r2i = Call 34($f70_r2)
+  $f70_ok2 = CmpEq $f70_r2i 1
+  If $f70_ok2
+    $f70_c32 = ConstI64 i64x1 const_i64=32
+    $f70_kfb = FfiBuf i64x1 a=20 b=ptr_ro c=$f70_koffv d=$f70_c32
+    $f70_ivoff = ConstI64 i64x1 const_i64=W_VAULT_RAW
+    $f70_ivfb = FfiBuf i64x1 a=20 b=ptr_ro c=$f70_ivoff d=$f70_c12
+    _ = CallArg i64x1 proof=1 a=$f70_kfb b=$f70_ivfb c=none
+    $f70_r3 = FfiCall i64x1 a=20 b=$f70_ctxv c=$f70_z0 d=$f70_z0
+    $f70_r3i = Call 34($f70_r3)
+    $f70_ok3 = CmpEq $f70_r3i 1
+    If $f70_ok3
+      $f70_oloff = ConstI64 i64x1 const_i64=0
+      $f70_c4 = ConstI64 i64x1 const_i64=4
+      $f70_olfb = FfiBuf i64x1 a=13 b=ptr_mut c=$f70_oloff d=$f70_c4
+      $f70_aoff = ConstI64 i64x1 const_i64=W_VAULT_AAD
+      $f70_c8 = ConstI64 i64x1 const_i64=8
+      $f70_afb = FfiBuf i64x1 a=20 b=ptr_ro c=$f70_aoff d=$f70_c8
+      _ = CallArg i64x1 proof=1 a=$f70_afb b=$f70_c8 c=none
+      $f70_r4 = FfiCall i64x1 a=22 b=$f70_ctxv c=$f70_nmut d=$f70_olfb
+      $f70_r4i = Call 34($f70_r4)
+      $f70_ok4 = CmpEq $f70_r4i 1
+      If $f70_ok4
+        $f70_poff = ConstI64 i64x1 const_i64=0
+        $f70_c500 = ConstI64 i64x1 const_i64=500
+        $f70_pfb = FfiBuf i64x1 a=19 b=ptr_mut c=$f70_poff d=$f70_c500
+        $f70_ctoff = ConstI64 i64x1 const_i64=773412
+        $f70_ctfb = FfiBuf i64x1 a=20 b=ptr_ro c=$f70_ctoff d=$f70_ctlenv
+        _ = CallArg i64x1 proof=1 a=$f70_ctfb b=$f70_ctlenv c=none
+        $f70_r5 = FfiCall i64x1 a=22 b=$f70_ctxv c=$f70_pfb d=$f70_olfb
+        $f70_r5i = Call 34($f70_r5)
+        $f70_ok5 = CmpEq $f70_r5i 1
+        If $f70_ok5
+          $f70_b0 = RegionLoad u8x1 13 0
+          $f70_i0 = Cast i64x1 $f70_b0
+          $f70_b1 = RegionLoad u8x1 13 1
+          $f70_i1 = Cast i64x1 $f70_b1
+          $f70_s1 = Shl $f70_i1 8
+          $f70_b2 = RegionLoad u8x1 13 2
+          $f70_i2 = Cast i64x1 $f70_b2
+          $f70_s2 = Shl $f70_i2 16
+          $f70_b3 = RegionLoad u8x1 13 3
+          $f70_i3 = Cast i64x1 $f70_b3
+          $f70_s3 = Shl $f70_i3 24
+          $f70_o1 = BitOr $f70_i0 $f70_s1
+          $f70_o2 = BitOr $f70_s2 $f70_s3
+          $f70_ol1 = BitOr $f70_o1 $f70_o2
+          %out_len = Call 34($f70_ol1)
+          $f70_tagoff = ConstI64 i64x1 const_i64=1024
+          $f70_c16 = ConstI64 i64x1 const_i64=16
+          $f70_tfb = FfiBuf i64x1 a=19 b=ptr_mut c=$f70_tagoff d=$f70_c16
+          $f70_c17 = ConstI64 i64x1 const_i64=17
+          _ = CallArg i64x1 proof=1 a=$f70_tfb b=none c=none
+          $f70_r6 = FfiCall i64x1 a=21 b=$f70_ctxv c=$f70_c17 d=$f70_c16
+          $f70_r6i = Call 34($f70_r6)
+          $f70_ok6 = CmpEq $f70_r6i 1
+          If $f70_ok6
+            $f70_outv = Add %out_len 0
+            $f70_r2cap = Sub 500 $f70_outv
+            $f70_pfb2 = FfiBuf i64x1 a=19 b=ptr_mut c=$f70_outv d=$f70_r2cap
+            $f70_ol2off = ConstI64 i64x1 const_i64=4
+            $f70_olfb2 = FfiBuf i64x1 a=13 b=ptr_mut c=$f70_ol2off d=$f70_c4
+            $f70_r7 = FfiCall i64x1 a=23 b=$f70_ctxv c=$f70_pfb2 d=$f70_olfb2
+            $f70_r7i = Call 34($f70_r7)
+            $f70_ok7 = CmpEq $f70_r7i 1
+            If $f70_ok7
+              $f70_c0 = RegionLoad u8x1 13 4
+              $f70_j0 = Cast i64x1 $f70_c0
+              $f70_c1 = RegionLoad u8x1 13 5
+              $f70_j1 = Cast i64x1 $f70_c1
+              $f70_t1 = Shl $f70_j1 8
+              $f70_c2 = RegionLoad u8x1 13 6
+              $f70_j2 = Cast i64x1 $f70_c2
+              $f70_t2 = Shl $f70_j2 16
+              $f70_c3 = RegionLoad u8x1 13 7
+              $f70_j3 = Cast i64x1 $f70_c3
+              $f70_t3 = Shl $f70_j3 24
+              $f70_p1 = BitOr $f70_j0 $f70_t1
+              $f70_p2 = BitOr $f70_t2 $f70_t3
+              $f70_ol2 = BitOr $f70_p1 $f70_p2
+              $f70_ol2i = Call 34($f70_ol2)
+              %out_len = Add %out_len $f70_ol2i
+              %ok = 1
+            End
+          End
+        End
+      End
+    End
+  End
+End
+RegionEndLease u8x1 20
+_ = FfiCall i64x1 a=18 b=%ctx c=none d=none
+$f70_good = CmpEq %ok 1
+If $f70_good
+  %i = 0
+  Block
+  Loop proof=0
+    $f70_cl = CmpLt %i %out_len
+    $f70_cd = MaskNot $f70_cl
+    BrIf $f70_cd 1
+    $f70_pu = RegionLoad u8x1 19 %i
+    $f70_pd = Add W_PASS %i
+    _ = RegionStore u8x1 20 $f70_pd $f70_pu
+    %i = Add %i 1
+    Br 0
+  End
+  End
+End
+# Wipe slot 19 scratch [0..1120)
+$f70_zu = Cast u8x1 0
+%i = 0
+Block
+Loop proof=0
+  $f70_wl = CmpLt %i 1120
+  $f70_wd = MaskNot $f70_wl
+  BrIf $f70_wd 1
+  _ = RegionStore u8x1 19 %i $f70_zu
+  %i = Add %i 1
+  Br 0
+End
+End
+If $f70_good
+  Return %out_len
+End
+End -1
+
+# func 71: internal — fallback lookup of migrated SMTP password from email_accounts + secret_vault (AES-256-GCM)
+$fn_71 = Func 71
+local %smtp_id = 0
+local %acc_id = 1
+local %sref_len = 2
+local %mk_b64 = 3
+local %mk_len = 4
+local %ct_len = 5
+local %plen = 6
+local %i = 7
+%acc_id = 0
+%sref_len = 0
+%mk_b64 = 0
+%mk_len = 0
+%ct_len = 0
+%plen = -1
+%i = 0
+
+$f71_qlen = Call 53(K_SQL_GET_EM_VAULT.off, K_SQL_GET_EM_VAULT.len)
+$f71_pr = Call sqlitx::prepare($f71_qlen, 6)
+$f71_prok = CmpEq $f71_pr 0
+$f71_prbad = MaskNot $f71_prok
+If $f71_prbad
+  Return 0
+End
+_ = Call sqlitx::bind_int64(6, 1, %smtp_id)
+$f71_st = Call sqlitx::step(6)
+$f71_has = CmpEq $f71_st 100
+If $f71_has
+  %acc_id = Call sqlitx::column_int64(6, 0)
+  %sref_len = Call 54(6, 1, W_VAULT_SREF, 128)
+End
+_ = Call sqlitx::finalize(6)
+
+$f71_ok1 = CmpGt %acc_id 0
+$f71_ok2 = CmpGt %sref_len 0
+$f71_hasref = MaskAnd $f71_ok1 $f71_ok2
+If $f71_hasref
+  _ = Call 40(W_VAULT_KNAME, K_VAULT_MKEY.off, K_VAULT_MKEY.len)
+  %mk_b64 = Call 69(W_VAULT_KNAME, K_VAULT_MKEY.len, W_VAULT_KEY_B64, 128)
+  $f71_m1 = CmpGt %mk_b64 0
+  If $f71_m1
+    %mk_len = Call 67(W_VAULT_KEY_B64, %mk_b64, W_VAULT_KEY, 64)
+    $f71_m2 = CmpEq %mk_len 32
+    If $f71_m2
+      %ct_len = Call 69(W_VAULT_SREF, %sref_len, W_VAULT_CT_B64, 4096)
+      $f71_c1 = CmpGt %ct_len 0
+      If $f71_c1
+        %plen = Call 70(%acc_id, W_VAULT_KEY, W_VAULT_CT_B64, %ct_len)
+        $f71_pok = CmpGt %plen 0
+        If $f71_pok
+          _ = RegionStore i64x1 21 ST_PASS_LEN %plen
+        End
+      End
+    End
+  End
+End
+
+# Wipe all vault scratch buffers immediately (master key, ciphertext, nonce, tag, paths)
+$f71_z0 = Cast u8x1 0
+%i = W_VAULT_BASE
+Block
+Loop proof=0
+  $f71_w = CmpLt %i W_VAULT_END
+  $f71_wdn = MaskNot $f71_w
+  BrIf $f71_wdn 1
+  _ = RegionStore u8x1 20 %i $f71_z0
+  %i = Add %i 1
+  Br 0
+End
+End
+End 0

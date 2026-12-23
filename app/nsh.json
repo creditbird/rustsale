@@ -175,6 +175,7 @@
         "/opt/rsale/rsale-wa-worker",
         "/opt/rsale/rsale-zalo-worker",
         "/opt/rsale/rsale-tg-worker",
+        "/opt/rsale/rsale-email-worker",
         "/opt/rsale/rsale-fb-poller",
         "/opt/rsale/rsale-campaign-scheduler",
         "/opt/rsale/rsale-license-worker",

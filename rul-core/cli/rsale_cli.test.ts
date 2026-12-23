@@ -137,7 +137,7 @@ describe("rustsale-cli: help / usage", () => {
     const top = run(["--help"]); expect(top.code).toBe(0);
     expect(top.out.trimEnd().split("\n").length).toBeLessThanOrEqual(26);
     expect(Buffer.byteLength(top.out)).toBeLessThanOrEqual(2200);
-    for (const g of ["serve", "status", "token", "auth", "accounts", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "dashboard", "settings", "license"]) {
+    for (const g of ["serve", "status", "token", "auth", "accounts", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "email", "dashboard", "settings", "license"]) {
       const h = run([g, "--help"]); expect(h.code).toBe(0);
       expect(h.out.trimEnd().split("\n").length).toBeLessThanOrEqual(20);
     }
@@ -432,7 +432,7 @@ describe("pure-.rul repo + no empty-shell flags", () => {
     expect(existsSync(join(ROOT, "scripts/v4/rulgen"))).toBe(false);
   });
   test("--help (top + every group) lists no --pretty/--raw", () => {
-    const groups = ["serve", "status", "token", "auth", "accounts", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "dashboard", "settings", "license"];
+    const groups = ["serve", "status", "token", "auth", "accounts", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "email", "dashboard", "settings", "license"];
     for (const g of [[], ...groups.map((x) => [x, "--help"])]) {
       const r = sh([BIN, ...(g.length ? g : ["--help"])]);
       expect(r.code).toBe(0);

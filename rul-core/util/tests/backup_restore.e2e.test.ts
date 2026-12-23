@@ -82,8 +82,9 @@ describe("backup.create", () => {
       expect(dbBytes.includes(Buffer.from(s))).toBe(false);
     }
     expect(dbBytes.includes(Buffer.from(SECRETS[5]!))).toBe(false);
+    expect(dbBytes.includes(Buffer.from(SECRETS[6]!))).toBe(false);
     const x = join(tmp, `x${++n}.db`); writeFileSync(x, dbBytes);
-    for (const t of ["zalo_sessions", "whatsapp_sessions", "facebook_page_tokens", "smtp_servers", "message_outbox_jobs", "conversation_deltas"]) expect(count(x, `SELECT count(*) c FROM ${t}`)).toBe(0);
+    for (const t of ["zalo_sessions", "whatsapp_sessions", "facebook_page_tokens", "smtp_servers", "email_accounts", "message_outbox_jobs", "conversation_deltas"]) expect(count(x, `SELECT count(*) c FROM ${t}`)).toBe(0);
     expect(count(x, "SELECT count(*) c FROM app_metadata WHERE key IN ('license_key','api_token_main')")).toBe(0);
     expect(count(x, "SELECT count(*) c FROM app_metadata WHERE key='ui_theme'")).toBe(1);
     expect(count(x, "SELECT count(*) c FROM channel_accounts WHERE connection_status<>'disconnected'")).toBe(0);
