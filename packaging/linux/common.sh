@@ -64,6 +64,19 @@ assert_sidecar() {
   fi
 }
 
+# RS #598: the agent skill ships read-only with the package, next to the daemon (which serves it at GET /skill.md)
+# and under /usr/share. Single source: skills/rsale/SKILL.md. Nothing is ever written under $HOME.
+stage_skill() {
+  local root="$1" src="$REPO/skills/rsale/SKILL.md" dest
+  [[ -f "$src" && ! -L "$src" && -s "$src" ]] || { echo "refusing to package: missing $src (RS #598)" >&2; return 1; }
+  [[ "$(stat -c %s "$src")" -le 65536 ]] || { echo "refusing to package: $src is larger than 64 KiB (the daemon would not serve it)" >&2; return 1; }
+  for dest in "$INSTALL_DIR" /usr/share/rsale; do
+    # cp -a of an unpacked install dir may already have put a copy there; replace it with the repo's file.
+    rm -rf "$root$dest/skills/rsale/SKILL.md"
+    install -D -m 0644 "$src" "$root$dest/skills/rsale/SKILL.md"
+  done
+}
+
 # Copies the nsh output into $2$INSTALL_DIR and adds the launcher, desktop file and icon.
 stage_tree() {
   local src="$1" root="$2" runner runner_target
@@ -159,6 +172,7 @@ stage_tree() {
   fi
   install -m 0644 "$HERE/$APP_ID.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/$ICON_NAME.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
+  stage_skill "$root"
   chmod -R u+rwX,go+rX,go-w "$root"
 }
 

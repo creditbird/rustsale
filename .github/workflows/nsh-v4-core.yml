@@ -34,6 +34,8 @@ on:
       - 'scripts/v4/check-compact-rul.sh'
       - 'packaging/**'
       - 'app/stores/**'
+      - 'skills/**'
+      - 'scripts/check-skill-sync.*'
       - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
   push:
@@ -51,6 +53,8 @@ on:
       - 'scripts/v4/check-compact-rul.sh'
       - 'packaging/**'
       - 'app/stores/**'
+      - 'skills/**'
+      - 'scripts/check-skill-sync.*'
       - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
 
@@ -223,6 +227,23 @@ jobs:
             echo "RSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
             echo "RUSTSALE_ZALO_WORKER_BIN=$zalo_bin" >> "$GITHUB_ENV"
           fi
+      - name: Run RS #598 agent skill gate (packaging contains SKILL.md, daemon GET /skill.md and /llms.txt; fail on silent skip)
+        run: |
+          set -euo pipefail
+          bash scripts/check-skill-sync.sh
+          bash packaging/linux/test-skill-packaging.sh 2>&1 | tee "$RUNNER_TEMP/skill-packaging.log"
+          NO_COLOR=1 bun test rul-core/daemon/tests/daemon_skill_598.e2e.test.ts 2>&1 | tee "$RUNNER_TEMP/skill-598-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/skill-598-tests.log"; then
+            echo "::error::One or more RS #598 daemon skill cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          {
+            echo "### RS #598 agent skill"
+            echo '```'
+            tail -n 10 "$RUNNER_TEMP/skill-packaging.log"
+            tail -n 20 "$RUNNER_TEMP/skill-598-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Run RS #536 unified desktop daemon, locks & launcher migration E2E (fail on silent skip)
         run: |
           set -euo pipefail
@@ -294,6 +315,7 @@ jobs:
         run: |
           set -euo pipefail
           NO_COLOR=1 bun test \
+            rul-core/daemon/tests/daemon.e2e.test.ts \
             rul-core/daemon/tests/daemon_wave4_proxy_rotation.e2e.test.ts \
             rul-core/daemon/tests/daemon_wave4_cross_track.e2e.test.ts \
             rul-core/campaigns/tests/campaign_wave4_rotation.test.ts 2>&1 | tee "$RUNNER_TEMP/wave4-tests.log"

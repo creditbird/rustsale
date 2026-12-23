@@ -67,7 +67,7 @@ RUN set -eu; \
       chown 1000:1000 /home/rustsale; \
     fi; \
     chmod 0750 /home/rustsale; \
-    install -d -m 0755 /opt/rsale; \
+    install -d -m 0755 /opt/rsale /opt/rsale/skills /opt/rsale/skills/rsale /usr/share/rsale /usr/share/rsale/skills /usr/share/rsale/skills/rsale; \
     install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool /data/attachments-spool /data/thumbs /data/telegram-sessions
 
 # Copy the 16 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
@@ -89,6 +89,11 @@ COPY --chmod=0755 \
   ${BIN_DIR}/rsale-kelvot-sync \
   ${BIN_DIR}/cloak-runtime \
   /opt/rsale/
+
+# RS #598: the agent skill (read-only, served by rsale-daemon at GET /skill.md). The staged directory must hold
+# skills/rsale/SKILL.md (copied from the repo, or from /opt/rsale/skills of the .deb).
+COPY --chmod=0644 ${BIN_DIR}/skills/rsale/SKILL.md /opt/rsale/skills/rsale/SKILL.md
+COPY --chmod=0644 ${BIN_DIR}/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md
 
 # Expose canonical CLI/daemon/MCP/worker/poller/scheduler commands in /usr/bin without colliding with desktop runner names.
 RUN set -eu; \
