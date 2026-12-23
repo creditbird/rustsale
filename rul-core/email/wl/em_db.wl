@@ -150,7 +150,7 @@ data Q_REC_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error
 data Q_OB_CLAIM str "SELECT oj.id, oj.message_id, m.conversation_id, oj.channel_account_id, cc.external_thread_id, COALESCE(cc.title, ''), COALESCE(m.text_content, ''), COALESCE(m.content_json, '{}'), COALESCE(m.send_batch_id, ''), oj.attempt_count, COALESCE((SELECT rm.provider_message_id FROM messages rm WHERE rm.id = m.reply_to_message_id LIMIT 1), COALESCE((SELECT pm.provider_message_id FROM messages pm WHERE pm.conversation_id = m.conversation_id AND pm.provider_message_id IS NOT NULL AND pm.provider_message_id <> '' AND pm.id < m.id ORDER BY pm.id DESC LIMIT 1), '')) FROM message_outbox_jobs oj JOIN messages m ON m.id = oj.message_id JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = oj.channel_account_id WHERE ca.channel = 'email' AND ca.enabled = 1 AND ca.paused_at IS NULL AND (oj.status = 'pending' OR (oj.status = 'retry_wait' AND (oj.next_attempt_at IS NULL OR oj.next_attempt_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now')))) ORDER BY oj.created_at ASC, m.id ASC LIMIT 1;";
 data Q_OB_RUN_JOB str "UPDATE message_outbox_jobs SET status = 'running', attempt_count = attempt_count + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
 data Q_OB_RUN_MSG str "UPDATE messages SET status = 'sending' WHERE id = ?1;";
-data Q_OB_ATT str "SELECT COALESCE(local_path, ''), COALESCE(file_name, ''), COALESCE(mime_type, '') FROM message_attachments WHERE message_id = ?1 ORDER BY id ASC LIMIT 1;";
+data Q_OB_ATT str "SELECT COALESCE(local_path, ''), COALESCE(file_name, ''), COALESCE(mime_type, '') FROM message_attachments WHERE message_id = ?1 ORDER BY id ASC LIMIT 16;";
 data Q_OB_DONE_JOB str "UPDATE message_outbox_jobs SET status = 'completed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
 data Q_OB_DONE_MSG str "UPDATE messages SET status = 'sent', provider_message_id = ?2, content_json = COALESCE(NULLIF(?3, ''), content_json), sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
 data Q_OB_FAIL_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error = ?2, completed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
@@ -161,8 +161,8 @@ data Q_CONV_INFO str "SELECT cc.id, cc.channel_account_id, cc.external_thread_id
 data Q_DEF_EMAIL_ACC str "SELECT ea.channel_account_id FROM email_accounts ea JOIN channel_accounts ca ON ca.id = ea.channel_account_id WHERE ca.enabled = 1 AND ca.paused_at IS NULL ORDER BY ca.is_default DESC, ea.channel_account_id ASC LIMIT 1;";
 data Q_INS_MSG_OUT str "INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, ingested_at, status, reply_to_message_id, send_batch_id, batch_index) VALUES (?1, 'outbound', ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'queued', ?5, ?6, ?7);";
 data Q_INS_OB_JOB str "INSERT INTO message_outbox_jobs (id, message_id, channel_account_id, status, attempt_count, next_attempt_at, created_at, updated_at) VALUES (?1, ?2, ?3, 'pending', 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));";
-data Q_STAGED_GET str "SELECT media_type, mime_type, file_name, file_size_bytes, local_path, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 LIMIT 1;";
-data Q_STAGED_CLAIM str "UPDATE conversation_staged_attachments SET status = 'claimed', claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE staged_attachment_id = ?1;";
+data Q_STAGED_GET str "SELECT media_type, mime_type, file_name, file_size_bytes, local_path, status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 AND conversation_id = ?2 LIMIT 1;";
+data Q_STAGED_CLAIM str "UPDATE conversation_staged_attachments SET status = 'claimed', claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE staged_attachment_id = ?1 AND conversation_id = ?2 AND status = 'staged';";
 data Q_ATT_BY_ID str "SELECT a.id, COALESCE(a.local_path, ''), COALESCE(a.file_name, ''), COALESCE(a.mime_type, ''), COALESCE(a.size_bytes, 0), a.attachment_type FROM message_attachments a JOIN messages m ON m.id = a.message_id JOIN channel_conversations cc ON cc.id = m.conversation_id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE a.id = ?1 AND ca.channel = 'email' LIMIT 1;";
 
 data S_EMAIL_PFX str "email:";
@@ -233,6 +233,8 @@ data S_CJ_RT str ",\"replyTo\":";
 data S_CJ_MID str ",\"messageId\":";
 data S_CJ_IRT str ",\"inReplyTo\":";
 data S_CJ_REFS str ",\"references\":";
+data S_CJ_NO_THREAD str ",\"disableThreading\":true";
+data S_STAGED str "staged";
 data S_CJ_FNAME str ",\"fromName\":";
 data S_CJ_DHDR str ",\"dateHeader\":";
 data S_CJ_HPATH str ",\"htmlSpoolPath\":";
@@ -1385,15 +1387,91 @@ data JK_CC str "cc";
 data JK_TO str "to";
 data JK_IRT str "inReplyTo";
 data JK_REFS str "references";
+data JK_NO_THREAD str "disableThreading";
+
+// Safely extracts a top-level boolean key from flat JSON object (skips string contents & escapes).
+// Returns 1 iff top-level key's value is literal `true`, 0 otherwise.
+func extract_flat_json_bool(j_sp, k_sp) {
+  let joff = sp_off(j_sp); let jlen = sp_len(j_sp);
+  let key_off = sp_off(k_sp); let key_len = sp_len(k_sp);
+  let i = 0;
+  while (i < jlen && mem[joff + i] <= 32) { i += 1; }
+  if (i >= jlen || mem[joff + i] != 123) { return 0; }
+  i += 1;
+  let depth = 1;
+  while (i < jlen && depth > 0) {
+    while (i < jlen && (mem[joff + i] <= 32 || mem[joff + i] == 44)) { i += 1; }
+    if (i >= jlen) { break; }
+    let c = mem[joff + i];
+    if (c == 125) {
+      depth -= 1; i += 1;
+    } else if (depth == 1 && c == 34) {
+      let ks = i + 1;
+      i += 1;
+      while (i < jlen && mem[joff + i] != 34) {
+        if (mem[joff + i] == 92 && i + 1 < jlen) { i += 2; } else { i += 1; }
+      }
+      let ke = i;
+      if (i < jlen) { i += 1; }
+      let is_match = (ke - ks == key_len && m_eq_cd(joff + ks, key_len, key_off, key_len)) ? 1 : 0;
+      while (i < jlen && mem[joff + i] <= 32) { i += 1; }
+      if (i < jlen && mem[joff + i] == 58) { i += 1; }
+      while (i < jlen && mem[joff + i] <= 32) { i += 1; }
+      if (is_match) {
+        if (i + 4 <= jlen && m_eq_cd(joff + i, 4, S_TRUE.off, S_TRUE.len)) {
+          if (i + 4 == jlen) { return 1; }
+          let nc = mem[joff + i + 4];
+          if (nc <= 32 || nc == 44 || nc == 125) { return 1; }
+        }
+        return 0;
+      }
+      if (i < jlen && mem[joff + i] == 34) {
+        i += 1;
+        while (i < jlen && mem[joff + i] != 34) {
+          if (mem[joff + i] == 92 && i + 1 < jlen) { i += 2; } else { i += 1; }
+        }
+        if (i < jlen) { i += 1; }
+      } else if (i < jlen && (mem[joff + i] == 123 || mem[joff + i] == 91)) {
+        let d2 = 1; i += 1;
+        while (i < jlen && d2 > 0) {
+          let vc = mem[joff + i];
+          if (vc == 34) {
+            i += 1;
+            while (i < jlen && mem[joff + i] != 34) {
+              if (mem[joff + i] == 92 && i + 1 < jlen) { i += 2; } else { i += 1; }
+            }
+            if (i < jlen) { i += 1; }
+          } else {
+            if (vc == 123 || vc == 91) { d2 += 1; }
+            else if (vc == 125 || vc == 93) { d2 -= 1; }
+            i += 1;
+          }
+        }
+      } else {
+        while (i < jlen && mem[joff + i] != 44 && mem[joff + i] != 125) { i += 1; }
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return 0;
+}
 
 // Claims 1 pending email outbox job. Returns 1 if claimed, 0 if none, <0 on error.
 export func claim_outbox() {
   if (db_open() < 0) { return -1; }
   st[OB_STR_POS] = M_OUTBOX;
   st[OB_HAS_ATT] = 0;
+  st[OB_ATT_COUNT] = 0;
+  st[OB_NO_THREAD] = 0;
   st[OB_ATT_PATH_SP] = 0;
   st[OB_ATT_FNAME_SP] = 0;
   st[OB_ATT_MIME_SP] = 0;
+  let zi = 0;
+  while (zi < OB_ATTS_MAX * OB_ATTS_STRIDE) {
+    st[OB_ATTS_BASE + zi] = 0;
+    zi += 1;
+  }
   if (prep_cd(Q_OB_CLAIM.off, Q_OB_CLAIM.len, 1) < 0) { return -2; }
   let found = sqlitx::step(1) == SQLITE_ROW ? 1 : 0;
   if (!found) { sqlitx::finalize(1); return 0; }
@@ -1436,24 +1514,32 @@ export func claim_outbox() {
   if (cc_l > 0) { let ccp = ob_alloc_str(cc_l); m_cpy(ccp, M_TMP3 + 2600, cc_l); st[OB_CC_SP] = sp_mk(ccp, cc_l); }
   else { st[OB_CC_SP] = 0; }
 
-  // In-Reply-To: content_json.inReplyTo -> DB previous message_id
-  let cj_irt = extract_flat_json_str(cj_sp, sp_mk(JK_IRT.off, JK_IRT.len), M_TMP3 + 3800, 512);
-  if (cj_irt > 0) { irt_l = cj_irt; m_cpy(M_TMP3 + 256, M_TMP3 + 3800, irt_l); }
-  if (irt_l > 0) { let ip = ob_alloc_str(irt_l); m_cpy(ip, M_TMP3 + 256, irt_l); st[OB_IRT_SP] = sp_mk(ip, irt_l); }
-  else { st[OB_IRT_SP] = 0; }
+  // RS #609: disableThreading forces OB_IRT_SP = 0 and OB_REFS_SP = 0 (skip Q_OB_REFS & ignore content_json/DB threading)
+  let no_thread = extract_flat_json_bool(cj_sp, sp_mk(JK_NO_THREAD.off, JK_NO_THREAD.len));
+  st[OB_NO_THREAD] = no_thread;
+  if (no_thread != 0) {
+    st[OB_IRT_SP] = 0;
+    st[OB_REFS_SP] = 0;
+  } else {
+    // In-Reply-To: content_json.inReplyTo -> DB previous message_id
+    let cj_irt = extract_flat_json_str(cj_sp, sp_mk(JK_IRT.off, JK_IRT.len), M_TMP3 + 3800, 512);
+    if (cj_irt > 0) { irt_l = cj_irt; m_cpy(M_TMP3 + 256, M_TMP3 + 3800, irt_l); }
+    if (irt_l > 0) { let ip = ob_alloc_str(irt_l); if (ip > 0) { m_cpy(ip, M_TMP3 + 256, irt_l); st[OB_IRT_SP] = sp_mk(ip, irt_l); } else { st[OB_IRT_SP] = 0; } }
+    else { st[OB_IRT_SP] = 0; }
 
-  // References: content_json.references -> DB prior Message-IDs in thread
-  let ref_l = extract_flat_json_str(cj_sp, sp_mk(JK_REFS.off, JK_REFS.len), M_TMP3 + 4400, 2048);
-  if (ref_l <= 0 && prep_cd(Q_OB_REFS.off, Q_OB_REFS.len, 2) == 0) {
-    sqlitx::bind_int64(2, 1, st[OB_CONV_ID]);
-    sqlitx::bind_int64(2, 2, st[OB_MSG_ID]);
-    if (sqlitx::step(2) == SQLITE_ROW) { ref_l = col_to_mem(2, 0, M_TMP3 + 4400, 2048); }
-    sqlitx::finalize(2);
+    // References: content_json.references -> DB prior Message-IDs in thread
+    let ref_l = extract_flat_json_str(cj_sp, sp_mk(JK_REFS.off, JK_REFS.len), M_TMP3 + 4400, 2048);
+    if (ref_l <= 0 && prep_cd(Q_OB_REFS.off, Q_OB_REFS.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, st[OB_CONV_ID]);
+      sqlitx::bind_int64(2, 2, st[OB_MSG_ID]);
+      if (sqlitx::step(2) == SQLITE_ROW) { ref_l = col_to_mem(2, 0, M_TMP3 + 4400, 2048); }
+      sqlitx::finalize(2);
+    }
+    if (ref_l > 0) { let rp = ob_alloc_str(ref_l); if (rp > 0) { m_cpy(rp, M_TMP3 + 4400, ref_l); st[OB_REFS_SP] = sp_mk(rp, ref_l); } else { st[OB_REFS_SP] = 0; } }
+    else { st[OB_REFS_SP] = 0; }
   }
-  if (ref_l > 0) { let rp = ob_alloc_str(ref_l); m_cpy(rp, M_TMP3 + 4400, ref_l); st[OB_REFS_SP] = sp_mk(rp, ref_l); }
-  else { st[OB_REFS_SP] = 0; }
 
-  // Transition job->running, msg->sending + check optional attachment
+  // Transition job->running, msg->sending + load up to 16 attachments into OB_ATTS_BASE
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return -3; }
   if (prep_cd(Q_OB_RUN_JOB.off, Q_OB_RUN_JOB.len, 2) == 0) {
     bind_mem(2, 1, sp_off(st[OB_JOB_SP]), sp_len(st[OB_JOB_SP]));
@@ -1465,18 +1551,43 @@ export func claim_outbox() {
   }
   if (prep_cd(Q_OB_ATT.off, Q_OB_ATT.len, 2) == 0) {
     sqlitx::bind_int64(2, 1, st[OB_MSG_ID]);
-    if (sqlitx::step(2) == SQLITE_ROW) {
+    let acnt = 0;
+    let att_ovf = 0;
+    while (sqlitx::step(2) == SQLITE_ROW && acnt < OB_ATTS_MAX) {
       let apl = col_to_mem(2, 0, M_TMP1, 2048);
       let afl = col_to_mem(2, 1, M_TMP1 + 2048, 256);
       let aml = col_to_mem(2, 2, M_TMP1 + 2560, 128);
       if (apl > 0) {
-        st[OB_HAS_ATT] = 1;
-        let pp = ob_alloc_str(apl); m_cpy(pp, M_TMP1, apl); st[OB_ATT_PATH_SP] = sp_mk(pp, apl);
-        let fp = ob_alloc_str(afl); m_cpy(fp, M_TMP1 + 2048, afl); st[OB_ATT_FNAME_SP] = sp_mk(fp, afl);
-        let mp = ob_alloc_str(aml); m_cpy(mp, M_TMP1 + 2560, aml); st[OB_ATT_MIME_SP] = sp_mk(mp, aml);
+        let pp = ob_alloc_str(apl);
+        let fp = ob_alloc_str(afl);
+        let mp = ob_alloc_str(aml);
+        if (pp == 0 || fp == 0 || mp == 0) {
+          att_ovf = 1;
+          break;
+        }
+        m_cpy(pp, M_TMP1, apl);
+        if (afl > 0) { m_cpy(fp, M_TMP1 + 2048, afl); }
+        if (aml > 0) { m_cpy(mp, M_TMP1 + 2560, aml); }
+        let ab = OB_ATTS_BASE + acnt * OB_ATTS_STRIDE;
+        st[ab + 0] = sp_mk(pp, apl);
+        st[ab + 1] = sp_mk(fp, afl);
+        st[ab + 2] = sp_mk(mp, aml);
+        if (acnt == 0) {
+          st[OB_ATT_PATH_SP] = st[ab + 0];
+          st[OB_ATT_FNAME_SP] = st[ab + 1];
+          st[OB_ATT_MIME_SP] = st[ab + 2];
+        }
+        acnt += 1;
       }
     }
     sqlitx::finalize(2);
+    if (att_ovf != 0) {
+      st[OB_HAS_ATT] = 1;
+      st[OB_ATT_COUNT] = -1;
+    } else {
+      st[OB_ATT_COUNT] = acnt;
+      st[OB_HAS_ATT] = acnt > 0 ? 1 : 0;
+    }
   }
   exec_cd(Q_COMMIT.off, Q_COMMIT.len);
   return 1;
@@ -1532,14 +1643,100 @@ export func default_email_account() {
   return id;
 }
 
-// Starts (or reuses) an email_thread conversation and optionally queues initialMessage.
-// Reads optional cc from ST_ARG_CC_SP, displayName from ST_ARG_DNAME_SP.
+// Resolves effective staged attachment count from ST_ARG_ATT_COUNT (or legacy ST_ARG_ATT_SP).
+func resolve_arg_att_count() {
+  let c = st[ST_ARG_ATT_COUNT];
+  if (c == 0 && sp_len(st[ST_ARG_ATT_SP]) > 0) {
+    st[ST_ARG_ATTS_BASE] = st[ST_ARG_ATT_SP];
+    c = 1;
+  }
+  return c;
+}
+
+// Validates all `att_cnt` staged attachment IDs belong to `conv_id` and have status='staged'.
+// Must be called inside BEGIN IMMEDIATE. Populates ST_STG_BASE descriptors & strings in M_DYNAMIC.
+// Fail-closed: returns 0 on full success, <0 if ANY ID is missing/claimed/wrong-conversation/overflow.
+func validate_staged_atts_tx(conv_id, att_cnt) {
+  if (att_cnt <= 0) { return 0; }
+  if (att_cnt > ST_ARG_ATTS_MAX) { return -1; }
+  if (em_ensure_mem(M_DYNAMIC + 65536) < 0) { return -2; }
+  let dyn_p = M_DYNAMIC;
+  let dyn_end = M_DYNAMIC + 65536;
+  let ai = 0;
+  while (ai < att_cnt) {
+    let aid_sp = st[ST_ARG_ATTS_BASE + ai];
+    if (sp_len(aid_sp) <= 0) { return -3; }
+    if (prep_cd(Q_STAGED_GET.off, Q_STAGED_GET.len, 2) < 0) { return -4; }
+    bind_mem(2, 1, sp_off(aid_sp), sp_len(aid_sp));
+    sqlitx::bind_int64(2, 2, conv_id);
+    let found = sqlitx::step(2) == SQLITE_ROW ? 1 : 0;
+    if (!found) { sqlitx::finalize(2); return -5; }
+    let mt_l = col_to_mem(2, 0, M_TMP3 + 256, 32);
+    let mi_l = col_to_mem(2, 1, M_TMP3 + 320, 128);
+    let fn_l = col_to_mem(2, 2, M_TMP3 + 512, 256);
+    let sz = sqlitx::column_int64(2, 3);
+    let lp_l = col_to_mem(2, 4, M_TMP3 + 1024, 2048);
+    let st_l = col_to_mem(2, 5, M_TMP3 + 3200, 32);
+    sqlitx::finalize(2);
+
+    if (!m_eq_cd(M_TMP3 + 3200, st_l, S_STAGED.off, S_STAGED.len)) { return -6; }
+    if (lp_l <= 0 || sz < 0) { return -7; }
+    if (dyn_p + mt_l + mi_l + fn_l + lp_l + 8 > dyn_end) { return -8; }
+
+    let sb = ST_STG_BASE + ai * ST_STG_STRIDE;
+    m_cpy(dyn_p, M_TMP3 + 256, mt_l); st[sb + 0] = sp_mk(dyn_p, mt_l); dyn_p += mt_l + 1;
+    m_cpy(dyn_p, M_TMP3 + 320, mi_l); st[sb + 1] = sp_mk(dyn_p, mi_l); dyn_p += mi_l + 1;
+    m_cpy(dyn_p, M_TMP3 + 512, fn_l); st[sb + 2] = sp_mk(dyn_p, fn_l); dyn_p += fn_l + 1;
+    m_cpy(dyn_p, M_TMP3 + 1024, lp_l); st[sb + 3] = sp_mk(dyn_p, lp_l); dyn_p += lp_l + 1;
+    st[sb + 4] = sz;
+    ai += 1;
+  }
+  return 0;
+}
+
+// Claims all validated staged rows and inserts all N message_attachments rows in the current transaction.
+func claim_insert_staged_atts_tx(conv_id, msg_id, att_cnt) {
+  let ai = 0;
+  while (ai < att_cnt) {
+    let aid_sp = st[ST_ARG_ATTS_BASE + ai];
+    let sb = ST_STG_BASE + ai * ST_STG_STRIDE;
+    if (prep_cd(Q_STAGED_CLAIM.off, Q_STAGED_CLAIM.len, 2) < 0) { return -1; }
+    bind_mem(2, 1, sp_off(aid_sp), sp_len(aid_sp));
+    sqlitx::bind_int64(2, 2, conv_id);
+    if (sqlitx::step(2) != SQLITE_DONE) { sqlitx::finalize(2); return -2; }
+    sqlitx::finalize(2);
+
+    if (prep_cd(Q_INS_ATT.off, Q_INS_ATT.len, 2) < 0) { return -3; }
+    sqlitx::bind_int64(2, 1, msg_id);
+    let mt_sp = st[sb + 0];
+    let mi_sp = st[sb + 1];
+    let fn_sp = st[sb + 2];
+    let lp_sp = st[sb + 3];
+    bind_mem(2, 2, sp_off(mt_sp), sp_len(mt_sp));
+    bind_mem(2, 3, sp_off(fn_sp), sp_len(fn_sp));
+    bind_mem(2, 4, sp_off(mi_sp), sp_len(mi_sp));
+    sqlitx::bind_int64(2, 5, st[sb + 4]);
+    bind_mem(2, 6, sp_off(lp_sp), sp_len(lp_sp));
+    mem[M_TMP3 + 4000] = 123; mem[M_TMP3 + 4001] = 125;
+    bind_mem(2, 7, M_TMP3 + 4000, 2);
+    if (sqlitx::step(2) != SQLITE_DONE) { sqlitx::finalize(2); return -4; }
+    sqlitx::finalize(2);
+    ai += 1;
+  }
+  return 0;
+}
+
+// Starts (or reuses) an email_thread conversation and optionally queues initialMessage (+ optional stagedAttachmentIds).
+// Reads optional cc from ST_ARG_CC_SP, displayName from ST_ARG_DNAME_SP, disableThreading from ST_ARG_NO_THREAD.
 // Populates ST_OUT_CONV_ID, ST_OUT_MSG_ID, ST_OUT_ACC_ID. Returns 0 or <0.
 export func op_start_direct_db(acc_id, to_sp, subj_sp, text_sp) {
   if (db_open() < 0) { return -1; }
   if (acc_id <= 0) { acc_id = default_email_account(); }
   if (acc_id <= 0) { return -2; }
   if (load_account_cfg(acc_id) < 0) { return -3; }
+
+  let att_cnt = resolve_arg_att_count();
+  if (att_cnt < 0 || att_cnt > ST_ARG_ATTS_MAX) { return -10; }
 
   // Lowercase peer email into M_TMP1
   let to_o = sp_off(to_sp); let to_l = sp_len(to_sp);
@@ -1596,34 +1793,52 @@ export func op_start_direct_db(acc_id, to_sp, subj_sp, text_sp) {
   }
 
   let msg_id = 0;
-  if (ok && sp_len(text_sp) > 0) {
-    // Build content_json in M_TMP2
-    let p = m_ap_cd(M_TMP2, S_CJ_SUBJ.off, S_CJ_SUBJ.len);
-    p = m_ap_jstr(p, sp_off(subj_sp), sp_len(subj_sp));
-    p = m_ap_cd(p, S_CJ_CC.off, S_CJ_CC.len);
-    p = m_ap_jstr(p, sp_off(st[ST_ARG_CC_SP]), sp_len(st[ST_ARG_CC_SP]));
-    p = m_ap_cd(p, S_CJ_FROM.off, S_CJ_FROM.len);
-    p = m_ap_jstr(p, sp_off(st[CFG_FROM_EMAIL_SP]), sp_len(st[CFG_FROM_EMAIL_SP]));
-    p = m_ap_cd(p, S_CJ_TO.off, S_CJ_TO.len);
-    p = m_ap_jstr(p, M_TMP1, to_l);
-    p = m_ap_cd(p, S_CJ_RT.off, S_CJ_RT.len); p = m_ap_jstr(p, M_TMP1, 0);
-    p = m_ap_cd(p, S_CJ_MID.off, S_CJ_MID.len); p = m_ap_jstr(p, M_TMP1, 0);
-    p = m_ap_cd(p, S_CJ_IRT.off, S_CJ_IRT.len); p = m_ap_jstr(p, M_TMP1, 0);
-    p = m_ap_cd(p, S_CJ_REFS.off, S_CJ_REFS.len); p = m_ap_jstr(p, M_TMP1, 0);
-    mem[p] = 125; p += 1;
+  let want_msg = (sp_len(text_sp) > 0 || att_cnt > 0) ? 1 : 0;
+  if (ok && want_msg) {
+    if (att_cnt > 0 && validate_staged_atts_tx(cid, att_cnt) < 0) {
+      ok = 0;
+    }
+    if (ok) {
+      // Build content_json in M_TMP2
+      let p = m_ap_cd(M_TMP2, S_CJ_SUBJ.off, S_CJ_SUBJ.len);
+      p = m_ap_jstr(p, sp_off(subj_sp), sp_len(subj_sp));
+      p = m_ap_cd(p, S_CJ_CC.off, S_CJ_CC.len);
+      p = m_ap_jstr(p, sp_off(st[ST_ARG_CC_SP]), sp_len(st[ST_ARG_CC_SP]));
+      p = m_ap_cd(p, S_CJ_FROM.off, S_CJ_FROM.len);
+      p = m_ap_jstr(p, sp_off(st[CFG_FROM_EMAIL_SP]), sp_len(st[CFG_FROM_EMAIL_SP]));
+      p = m_ap_cd(p, S_CJ_TO.off, S_CJ_TO.len);
+      p = m_ap_jstr(p, M_TMP1, to_l);
+      p = m_ap_cd(p, S_CJ_RT.off, S_CJ_RT.len); p = m_ap_jstr(p, M_TMP1, 0);
+      p = m_ap_cd(p, S_CJ_MID.off, S_CJ_MID.len); p = m_ap_jstr(p, M_TMP1, 0);
+      p = m_ap_cd(p, S_CJ_IRT.off, S_CJ_IRT.len); p = m_ap_jstr(p, M_TMP1, 0);
+      p = m_ap_cd(p, S_CJ_REFS.off, S_CJ_REFS.len); p = m_ap_jstr(p, M_TMP1, 0);
+      if (st[ST_ARG_NO_THREAD] != 0) {
+        p = m_ap_cd(p, S_CJ_NO_THREAD.off, S_CJ_NO_THREAD.len);
+      }
+      mem[p] = 125; p += 1;
 
-    if (prep_cd(Q_INS_MSG_OUT.off, Q_INS_MSG_OUT.len, 2) == 0) {
-      sqlitx::bind_int64(2, 1, cid);
-      m_ap_cd(M_TMP3, S_TEXT.off, S_TEXT.len);
-      bind_mem(2, 2, M_TMP3, S_TEXT.len);
-      bind_mem(2, 3, sp_off(text_sp), sp_len(text_sp));
-      bind_mem(2, 4, M_TMP2, p - M_TMP2);
-      sqlitx::bind_null(2, 5);
-      sqlitx::bind_null(2, 6);
-      sqlitx::bind_null(2, 7);
-      if (sqlitx::step(2) == SQLITE_DONE) { msg_id = c_last_rowid(sql_h[0]); } else { ok = 0; }
-      sqlitx::finalize(2);
-    } else { ok = 0; }
+      if (prep_cd(Q_INS_MSG_OUT.off, Q_INS_MSG_OUT.len, 2) == 0) {
+        sqlitx::bind_int64(2, 1, cid);
+        if (att_cnt > 0 && sp_len(st[ST_STG_BASE + 0]) > 0) {
+          let mt0 = st[ST_STG_BASE + 0];
+          bind_mem(2, 2, sp_off(mt0), sp_len(mt0));
+        } else {
+          m_ap_cd(M_TMP3, S_TEXT.off, S_TEXT.len);
+          bind_mem(2, 2, M_TMP3, S_TEXT.len);
+        }
+        bind_mem(2, 3, sp_off(text_sp), sp_len(text_sp));
+        bind_mem(2, 4, M_TMP2, p - M_TMP2);
+        sqlitx::bind_null(2, 5);
+        sqlitx::bind_null(2, 6);
+        sqlitx::bind_null(2, 7);
+        if (sqlitx::step(2) == SQLITE_DONE) { msg_id = c_last_rowid(sql_h[0]); } else { ok = 0; }
+        sqlitx::finalize(2);
+      } else { ok = 0; }
+    }
+
+    if (ok && att_cnt > 0 && msg_id > 0) {
+      if (claim_insert_staged_atts_tx(cid, msg_id, att_cnt) < 0) { ok = 0; }
+    }
 
     if (ok && msg_id > 0) {
       let seq = st[ST_MSG_SEQ] + 1; st[ST_MSG_SEQ] = seq;
@@ -1649,7 +1864,7 @@ export func op_start_direct_db(acc_id, to_sp, subj_sp, text_sp) {
 }
 
 // Enqueues an outbound email message into an existing email_thread conversation.
-// Optional args via ST_ARG_SUBJ_SP, ST_ARG_CC_SP, ST_ARG_ATT_SP (stagedAttachmentId), ST_ARG_BATCH_SP, ST_ARG_BIDX.
+// Optional args via ST_ARG_SUBJ_SP, ST_ARG_CC_SP, ST_ARG_NO_THREAD, ST_ARG_ATT_COUNT/ST_ARG_ATTS_BASE (0..16), ST_ARG_BATCH_SP, ST_ARG_BIDX.
 export func op_enqueue_msg_db(conv_id, text_sp, rto_mid, req_acc_id) {
   if (db_open() < 0) { return -1; }
   if (prep_cd(Q_CONV_INFO.off, Q_CONV_INFO.len, 1) < 0) { return -2; }
@@ -1666,6 +1881,9 @@ export func op_enqueue_msg_db(conv_id, text_sp, rto_mid, req_acc_id) {
   if (req_acc_id > 0 && req_acc_id != acc_id) { return -4; }
   if (en == 0 || psd_l > 0) { return -5; }
   if (load_account_cfg(acc_id) < 0) { return -6; }
+
+  let att_cnt = resolve_arg_att_count();
+  if (att_cnt < 0 || att_cnt > ST_ARG_ATTS_MAX) { return -10; }
 
   // Extract peer email from external_thread_id before '|'
   let bar = 0;
@@ -1689,36 +1907,32 @@ export func op_enqueue_msg_db(conv_id, text_sp, rto_mid, req_acc_id) {
   p = m_ap_cd(p, S_CJ_MID.off, S_CJ_MID.len); p = m_ap_jstr(p, M_TMP1, 0);
   p = m_ap_cd(p, S_CJ_IRT.off, S_CJ_IRT.len); p = m_ap_jstr(p, M_TMP1, 0);
   p = m_ap_cd(p, S_CJ_REFS.off, S_CJ_REFS.len); p = m_ap_jstr(p, M_TMP1, 0);
+  if (st[ST_ARG_NO_THREAD] != 0) {
+    p = m_ap_cd(p, S_CJ_NO_THREAD.off, S_CJ_NO_THREAD.len);
+  }
   mem[p] = 125; p += 1;
   let cj_l = p - M_TMP2;
 
-  // Check optional stagedAttachmentId
-  let att_sp = st[ST_ARG_ATT_SP];
-  let has_staged = 0;
-  let sa_mtype_l = 0; let sa_mime_l = 0; let sa_fn_l = 0; let sa_lp_l = 0; let sa_sz = 0;
-  if (sp_len(att_sp) > 0 && prep_cd(Q_STAGED_GET.off, Q_STAGED_GET.len, 2) == 0) {
-    bind_mem(2, 1, sp_off(att_sp), sp_len(att_sp));
-    if (sqlitx::step(2) == SQLITE_ROW) {
-      sa_mtype_l = col_to_mem(2, 0, M_TMP3 + 256, 32);
-      sa_mime_l = col_to_mem(2, 1, M_TMP3 + 320, 128);
-      sa_fn_l = col_to_mem(2, 2, M_TMP3 + 512, 256);
-      sa_sz = sqlitx::column_int64(2, 3);
-      sa_lp_l = col_to_mem(2, 4, M_TMP3 + 1024, 2048);
-      has_staged = 1;
-    }
-    sqlitx::finalize(2);
-  }
-
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return -7; }
   let ok = 1;
+  if (att_cnt > 0 && validate_staged_atts_tx(conv_id, att_cnt) < 0) {
+    exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len);
+    return -10;
+  }
+
   let msg_id = 0;
   if (prep_cd(Q_INS_MSG_OUT.off, Q_INS_MSG_OUT.len, 2) == 0) {
     sqlitx::bind_int64(2, 1, conv_id);
-    if (has_staged && sa_mtype_l > 0) { bind_mem(2, 2, M_TMP3 + 256, sa_mtype_l); }
-    else { m_ap_cd(M_TMP3, S_TEXT.off, S_TEXT.len); bind_mem(2, 2, M_TMP3, S_TEXT.len); }
+    if (att_cnt > 0 && sp_len(st[ST_STG_BASE + 0]) > 0) {
+      let mt0 = st[ST_STG_BASE + 0];
+      bind_mem(2, 2, sp_off(mt0), sp_len(mt0));
+    } else {
+      m_ap_cd(M_TMP3, S_TEXT.off, S_TEXT.len);
+      bind_mem(2, 2, M_TMP3, S_TEXT.len);
+    }
     bind_mem(2, 3, sp_off(text_sp), sp_len(text_sp));
     bind_mem(2, 4, M_TMP2, cj_l);
-    if (rto_mid > 0) { sqlitx::bind_int64(2, 5, rto_mid); } else { sqlitx::bind_null(2, 5); }
+    if (rto_mid > 0 && st[ST_ARG_NO_THREAD] == 0) { sqlitx::bind_int64(2, 5, rto_mid); } else { sqlitx::bind_null(2, 5); }
     let bat_sp = st[ST_ARG_BATCH_SP];
     bind_mem_opt(2, 6, sp_off(bat_sp), sp_len(bat_sp));
     if (sp_len(bat_sp) > 0) { sqlitx::bind_int64(2, 7, st[ST_ARG_BIDX]); } else { sqlitx::bind_null(2, 7); }
@@ -1726,21 +1940,8 @@ export func op_enqueue_msg_db(conv_id, text_sp, rto_mid, req_acc_id) {
     sqlitx::finalize(2);
   } else { ok = 0; }
 
-  if (ok && has_staged && msg_id > 0) {
-    if (prep_cd(Q_STAGED_CLAIM.off, Q_STAGED_CLAIM.len, 2) == 0) {
-      bind_mem(2, 1, sp_off(att_sp), sp_len(att_sp)); sqlitx::step(2); sqlitx::finalize(2);
-    }
-    if (prep_cd(Q_INS_ATT.off, Q_INS_ATT.len, 2) == 0) {
-      sqlitx::bind_int64(2, 1, msg_id);
-      bind_mem(2, 2, M_TMP3 + 256, sa_mtype_l);
-      bind_mem(2, 3, M_TMP3 + 512, sa_fn_l);
-      bind_mem(2, 4, M_TMP3 + 320, sa_mime_l);
-      sqlitx::bind_int64(2, 5, sa_sz);
-      bind_mem(2, 6, M_TMP3 + 1024, sa_lp_l);
-      mem[M_TMP3 + 4000] = 123; mem[M_TMP3 + 4001] = 125;
-      bind_mem(2, 7, M_TMP3 + 4000, 2);
-      sqlitx::step(2); sqlitx::finalize(2);
-    }
+  if (ok && att_cnt > 0 && msg_id > 0) {
+    if (claim_insert_staged_atts_tx(conv_id, msg_id, att_cnt) < 0) { ok = 0; }
   }
 
   if (ok && msg_id > 0) {
