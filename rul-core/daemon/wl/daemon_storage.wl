@@ -188,6 +188,7 @@ const THUMBS_MAX_BYTES  = 33554432;   // 32 MiB
 data S_DB_SFX       str "/rustsale.db";
 data S_DIR_GMAPS    str "google-maps-profiles";
 data S_DIR_SPOOL    str "attachments-spool";
+data S_DIR_HTML_SP  str "email-html-spool";
 data S_DIR_THUMBS   str "thumbs";
 data S_DIR_OC       str "open-cache";
 data S_DIR_EXPORTS  str "exports";
@@ -257,6 +258,7 @@ data Q_NORM_CSA_RS  str "UPDATE conversation_staged_attachments SET local_path =
 data Q_TBL_EXISTS   str "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1;";
 data Q_GMAPS_ACT    str "SELECT id, COALESCE(profile_dir, '') FROM google_maps_scrape_jobs WHERE status IN ('running','paused','blocked','paused_requires_action','paused_limit_reached');";
 data Q_MA_PATHS     str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '';";
+data Q_HTML_PATHS   str "SELECT json_extract(content_json, '$.htmlSpoolPath') FROM messages WHERE content_json IS NOT NULL AND instr(content_json, 'email-html-spool/') > 0 AND json_valid(content_json) AND json_extract(content_json, '$.htmlSpoolPath') IS NOT NULL;";
 data Q_CSA_PATHS    str "SELECT local_path FROM conversation_staged_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' UNION SELECT thumbnail_path FROM conversation_staged_attachments WHERE thumbnail_path IS NOT NULL AND TRIM(thumbnail_path) != '';";
 data Q_MA_NONEVICT  str "SELECT local_path FROM message_attachments WHERE local_path IS NOT NULL AND TRIM(local_path) != '' AND NOT (((LOWER(TRIM(COALESCE(remote_url, ''))) LIKE 'http://%' OR LOWER(TRIM(COALESCE(remote_url, ''))) LIKE 'https://%') AND LOWER(TRIM(COALESCE(remote_url, ''))) NOT LIKE '%whatsapp.net%') OR (json_valid(COALESCE(metadata_json, '')) AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.tg_locator'), '')), '') IS NOT NULL) OR (json_valid(COALESCE(metadata_json, '')) AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.media_key'), '')), '') IS NOT NULL AND NULLIF(TRIM(COALESCE(json_extract(metadata_json, '$.direct_path'), '')), '') IS NOT NULL));";
 data Q_META_LIMIT   str "SELECT TRIM(value) FROM app_metadata WHERE key = 'storage.media_cache_limit_bytes' LIMIT 1;";
@@ -1194,6 +1196,46 @@ func gc_and_lru_spool(dd_fd, db) {
   return 0;
 }
 
+// ---------------- 4b. RS #580: email-html-spool/ Orphan GC ----------------
+
+func gc_email_html_spool(dd_fd, db) {
+  if (db == 0) { return 0; }
+  if (db_table_exists(db, T_MESSAGES.off, T_MESSAGES.len) != 1) { return 0; }
+
+  put_cd(P_NAME, S_DIR_HTML_SP.off, S_DIR_HTML_SP.len);
+  let hfd = c_openat(dd_fd, @buf(P_NAME, S_DIR_HTML_SP.len + 1), O_DIR_NF, 0);
+  if (hfd < 0) { return 0; }
+
+  // Set A = all live email-html-spool/<sha256>.html basenames referenced in messages.content_json
+  set_clear(0);
+  if (load_paths_into_set(db, Q_HTML_PATHS.off, Q_HTML_PATHS.len, 0) < 0 || b_ld64(ST_SA_OVF) != 0) {
+    c_close(hfd);
+    return -1;
+  }
+
+  let now = b_ld64(ST_NOW);
+  let inflight = b_ld64(ST_INFLIGHT);
+  let dirp = c_fdopendir(hfd);
+  if (dirp == 0) { c_close(hfd); return -1; }
+  while (1) {
+    let de = c_readdir(dirp);
+    if (de == 0) { break; }
+    let nlen = read_dname(de, P_NAME, 1024);
+    if (nlen <= 0) { continue; }
+    if (is_dot_or_dotdot(P_NAME, nlen) == 1) { continue; }
+    if (c_statx(hfd, @buf(P_NAME, nlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+      continue;
+    }
+    if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) { continue; }
+    if (set_has(0, P_NAME, nlen) == 1) { continue; }
+    let mtime_s = a_ld64(A_STATX + 112);
+    if (inflight > 0 && (now - mtime_s) < inflight) { continue; }
+    c_unlinkat(hfd, @buf(P_NAME, nlen + 1), 0);
+  }
+  c_closedir(dirp);
+  return 0;
+}
+
 // ---------------- 5. thumbs/ 500-file LRU Cap ----------------
 
 func gc_thumbs_lru(dd_fd) {
@@ -1650,6 +1692,9 @@ export func run_gc(dd_len) {
   // 3 & 4. attachments-spool orphan GC + LRU media cache cap
   if (db != 0) { gc_and_lru_spool(dd_fd, db); }
 
+  // 4b. RS #580: email-html-spool orphan GC (keeps live content_json refs, removes orphans past inflight guard)
+  if (db != 0) { gc_email_html_spool(dd_fd, db); }
+
   db_close_if_open();
 
   // 5. thumbs/ 500-file LRU cap
@@ -2066,10 +2111,11 @@ func compute_summary(dd_len) {
     b_st64(SUM_CAP, read_media_cache_limit(db));
   }
 
-  // 2. Media (attachments-spool/ + attachment-spool/)
+  // 2. Media (attachments-spool/ + attachment-spool/ + email-html-spool/)
   let has_sets = load_redownloadable_sets(db);
   sum_spool_one(dd_fd, S_DIR_SPOOL.off, S_DIR_SPOOL.len, has_sets);
   sum_spool_one(dd_fd, S_DIR_SPOOL2.off, S_DIR_SPOOL2.len, has_sets);
+  sum_spool_one(dd_fd, S_DIR_HTML_SP.off, S_DIR_HTML_SP.len, 0);
 
   // 3. Thumbs (thumbs/)
   sum_sub_dir(dd_fd, S_DIR_THUMBS.off, S_DIR_THUMBS.len, SUM_TH_B);

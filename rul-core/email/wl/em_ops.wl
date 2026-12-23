@@ -108,6 +108,8 @@ import em_db::get_imap_cursor(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,s
 import em_db::update_imap_cursor(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::set_account_status(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::ingest_inbound(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::needs_html_v2_backfill(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
+import em_db::mark_html_v2_backfilled(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::recover_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::claim_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
 import em_db::complete_outbox(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,j_src,j_tape,j_stk,j_out,sha_msg,sha_key,sha_out,sha_st,tls_slots,tls_cipher,tls_plain,tls_str,pxy_buf,pxy_st;
@@ -157,6 +159,12 @@ data AK_INC_DIS str "includeDisabled";
 data AK_INC_DIS_S str "include_disabled";
 data AK_CAID str "channelAccountId";
 data AK_CAID_S str "channel_account_id";
+data AK_ACC_ID str "accountId";
+data AK_ACC_ID_S str "account_id";
+data AK_BF_HTML str "backfillHtml";
+data AK_BF_HTML_S str "backfill_html";
+data AK_BF_LIM str "backfillLimit";
+data AK_BF_LIM_S str "backfill_limit";
 data AK_NAME str "name";
 data AK_LABEL str "label";
 data AK_COLOR str "colorTag";
@@ -286,7 +294,7 @@ data R_EV_DELTA_4 str ",\"channel\":\"email\"}}\n";
 
 data R_SYNC_1 str "{\"ok\":true,\"syncedAccounts\":";
 data R_SYNC_2 str ",\"fetchedMessages\":";
-data R_SYNC_3 str "}";
+data R_SYNC_3 str ",\"backfilledMessages\":";
 
 data R_TC_1 str "{\"ok\":";
 data R_TC_SMTP str ",\"smtp\":{\"ok\":";
@@ -412,7 +420,6 @@ const J_OBJECT = 7;
 
 const ST_IMAP_HOST_SP = 40;
 const ST_IMAP_PROXY_SP = 42;
-const IMAP_UID_LIST = 4096;
 const ST_ING_CID = 48;
 const ST_ING_MID = 49;
 const ST_ARG_CC_SP = 50;
@@ -1160,6 +1167,7 @@ func alloc_imap_slot(acc_id) {
 }
 
 // Syncs one folder on connected slot s. Returns number of newly ingested messages (>=0) or <0 on IO error.
+// Respects ST_BF_MODE (0=normal incremental, 1=in-place HTML v2 backfill of up to ST_BF_LIMIT newest UIDs).
 func sync_slot_folder(s, acc_id, folder_sp, is_inbox) {
   let rc = em_imap::slot_select(s, folder_sp);
   if (rc < 0) { return rc; }
@@ -1167,19 +1175,32 @@ func sync_slot_folder(s, acc_id, folder_sp, is_inbox) {
   em_db::get_imap_cursor(acc_id);
   let db_uv = st[ST_IMAP_UIDVAL];
   let db_uid = st[ST_IMAP_LAST_UID];
+  let bf_mode = st[ST_BF_MODE];
   let min_uid = 1;
-  if (is_inbox) {
+  if (bf_mode == 0 && is_inbox) {
     if (srv_uv > 0 && db_uv == srv_uv && db_uid > 0) { min_uid = db_uid + 1; }
   }
   let n_uids = em_imap::slot_uid_search(s, min_uid);
   if (n_uids < 0) { return n_uids; }
 
+  let start_i = 0;
+  if (bf_mode == 1) {
+    let lim = st[ST_BF_LIMIT];
+    if (lim <= 0) { lim = 200; }
+    if (lim > 5000) { lim = 5000; }
+    if (n_uids > lim) { start_i = n_uids - lim; }
+    // Ensure we never skip brand-new UIDs above db_uid even if > lim new messages arrived
+    if (is_inbox && srv_uv > 0 && db_uv == srv_uv && db_uid > 0) {
+      while (start_i > 0 && uid_list_get(start_i - 1) > db_uid) { start_i -= 1; }
+    }
+  }
+
   let fetched = 0;
   let max_uid = db_uid;
   if (is_inbox && srv_uv > 0 && db_uv != srv_uv) { max_uid = 0; }
-  let i = 0;
+  let i = start_i;
   while (i < n_uids) {
-    let uid = st[IMAP_UID_LIST + i];
+    let uid = uid_list_get(i);
     let raw_len = em_imap::slot_uid_fetch(s, uid);
     if (raw_len < 0) { return raw_len; }
     if (raw_len > 0) {
@@ -1188,15 +1209,49 @@ func sync_slot_folder(s, acc_id, folder_sp, is_inbox) {
       if (ing == 1) {
         emit_delta(st[ST_ING_CID], st[ST_ING_MID], acc_id);
         fetched += 1;
+      } else if (ing == 2) {
+        st[ST_BACKFILLED_MSGS] = st[ST_BACKFILLED_MSGS] + 1;
       }
     }
     if (uid > max_uid) { max_uid = uid; }
     i += 1;
   }
-  if (is_inbox && (max_uid != db_uid || (srv_uv > 0 && srv_uv != db_uv))) {
+  if (is_inbox && (max_uid > db_uid || (srv_uv > 0 && srv_uv != db_uv))) {
     em_db::update_imap_cursor(acc_id, srv_uv > 0 ? srv_uv : db_uv, max_uid);
   }
   return fetched;
+}
+
+// Helper: iterates sync_folders_json (or INBOX fallback) on already-connected slot s.
+func sync_configured_folders(s, acc_id) {
+  let f_sp = st[CFG_FOLDERS_SP];
+  let fo = sp_off(f_sp); let fl = sp_len(f_sp);
+  let tot_fetched = 0;
+  let any_folder = 0;
+  let i = 0;
+  while (i < fl) {
+    if (mem[fo + i] == 34) {
+      let st_i = i + 1;
+      i += 1;
+      while (i < fl && mem[fo + i] != 34) { i += 1; }
+      let fn_l = i - st_i;
+      if (fn_l > 0 && fn_l < 128) {
+        any_folder = 1;
+        let is_inb = m_eq_ci_cd(fo + st_i, fn_l, M_INBOX.off, M_INBOX.len);
+        let fr = sync_slot_folder(s, acc_id, sp_mk(fo + st_i, fn_l), is_inb);
+        if (fr < 0) { return fr; }
+        tot_fetched += fr;
+      }
+    }
+    i += 1;
+  }
+  if (!any_folder) {
+    m_ap_cd(M_TMP1, M_INBOX.off, M_INBOX.len);
+    let fr = sync_slot_folder(s, acc_id, sp_mk(M_TMP1, M_INBOX.len), 1);
+    if (fr < 0) { return fr; }
+    tot_fetched += fr;
+  }
+  return tot_fetched;
 }
 
 // Syncs an IMAP account on its assigned slot (connects if needed, syncs sync_folders_json, re-enters IDLE).
@@ -1256,43 +1311,33 @@ func sync_account_now(acc_id, now) {
     zero_all_secrets();
   }
 
-  // Parse sync_folders_json (simple JSON string array) and sync each folder
-  let f_sp = st[CFG_FOLDERS_SP];
-  let fo = sp_off(f_sp); let fl = sp_len(f_sp);
-  let tot_fetched = 0;
-  let any_folder = 0;
-  let i = 0;
-  while (i < fl) {
-    if (mem[fo + i] == 34) {
-      let st_i = i + 1;
-      i += 1;
-      while (i < fl && mem[fo + i] != 34) { i += 1; }
-      let fn_l = i - st_i;
-      if (fn_l > 0 && fn_l < 128) {
-        any_folder = 1;
-        let is_inb = m_eq_ci_cd(fo + st_i, fn_l, M_INBOX.off, M_INBOX.len);
-        let fr = sync_slot_folder(s, acc_id, sp_mk(fo + st_i, fn_l), is_inb);
-        if (fr < 0) {
-          em_imap::slot_close(s);
-          st[b + 9] = now + 15000;
-          st[b + 6] = 3;
-          return fr;
-        }
-        tot_fetched += fr;
-      }
-    }
-    i += 1;
+  let tot_fetched = sync_configured_folders(s, acc_id);
+  if (tot_fetched < 0) {
+    em_imap::slot_close(s);
+    st[b + 9] = now + 15000;
+    st[b + 6] = 3;
+    return tot_fetched;
   }
-  if (!any_folder) {
-    m_ap_cd(M_TMP1, M_INBOX.off, M_INBOX.len);
-    let fr = sync_slot_folder(s, acc_id, sp_mk(M_TMP1, M_INBOX.len), 1);
-    if (fr < 0) {
-      em_imap::slot_close(s);
-      st[b + 9] = now + 15000;
-      st[b + 6] = 3;
-      return fr;
+
+  // RS #580: One-time automatic HTML v2 backfill (<=200 newest) on normal sync if account has legacy messages missing htmlVersion:2
+  if (st[ST_BF_MODE] == 0) {
+    if (em_db::needs_html_v2_backfill(acc_id) == 1) {
+      st[ST_BF_MODE] = 1;
+      st[ST_BF_LIMIT] = 200;
+      let bfr = sync_configured_folders(s, acc_id);
+      st[ST_BF_MODE] = 0;
+      st[ST_BF_LIMIT] = 0;
+      if (bfr < 0) {
+        em_imap::slot_close(s);
+        st[b + 9] = now + 15000;
+        st[b + 6] = 3;
+        return bfr;
+      }
+      tot_fetched += bfr;
+      em_db::mark_html_v2_backfilled(acc_id);
     }
-    tot_fetched += fr;
+  } else {
+    em_db::mark_html_v2_backfilled(acc_id);
   }
 
   em_db::set_account_status(acc_id, 1, 0, 0);
@@ -1593,7 +1638,21 @@ func handle_email_test(args) {
 
 func handle_email_sync_now(args) {
   let req_acc = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0);
+  if (req_acc <= 0) { req_acc = j_get_i64(j_find2(args, sp_mk(AK_ACC_ID.off, AK_ACC_ID.len), sp_mk(AK_ACC_ID_S.off, AK_ACC_ID_S.len)), 0); }
   if (req_acc <= 0) { req_acc = j_get_i64(j_find(args, K_ID.off, K_ID.len), 0); }
+  let bf_html = j_get_bool(j_find2(args, sp_mk(AK_BF_HTML.off, AK_BF_HTML.len), sp_mk(AK_BF_HTML_S.off, AK_BF_HTML_S.len)), 0);
+  let bf_lim = j_get_i64(j_find2(args, sp_mk(AK_BF_LIM.off, AK_BF_LIM.len), sp_mk(AK_BF_LIM_S.off, AK_BF_LIM_S.len)), bf_html ? 200 : 0);
+  if (bf_html) {
+    if (bf_lim <= 0) { bf_lim = 200; }
+    if (bf_lim > 5000) { bf_lim = 5000; }
+  } else {
+    bf_lim = 0;
+  }
+
+  st[ST_BACKFILLED_MSGS] = 0;
+  st[ST_BF_MODE] = bf_html;
+  st[ST_BF_LIMIT] = bf_lim;
+
   let synced = 0;
   let fetched = 0;
   let now = st[ST_NOW_MS];
@@ -1609,11 +1668,17 @@ func handle_email_sync_now(args) {
       i += 1;
     }
   }
+  st[ST_BF_MODE] = 0;
+  st[ST_BF_LIMIT] = 0;
+  let backfilled = st[ST_BACKFILLED_MSGS];
+
   let p = m_ap_cd(M_JSON_RESP, R_SYNC_1.off, R_SYNC_1.len);
   p = m_ap_i(p, synced);
   p = m_ap_cd(p, R_SYNC_2.off, R_SYNC_2.len);
   p = m_ap_i(p, fetched);
   p = m_ap_cd(p, R_SYNC_3.off, R_SYNC_3.len);
+  p = m_ap_i(p, backfilled);
+  mem[p] = 125; p += 1;
   send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
   return 0;
 }
