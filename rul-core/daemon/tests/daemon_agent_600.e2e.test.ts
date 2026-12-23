@@ -44,9 +44,9 @@ function build(script: string): string {
   return r.stdout.toString().trim().split("\n").pop()!;
 }
 
-async function start(bin: string, stderrName: string) {
+async function start(bin: string, stderrName: string, dir = dataDir) {
   const stderrPath = join(root, stderrName);
-  const proc = Bun.spawn([bin, "--data-dir", dataDir, "--secret-store", "file", "--port", "0"], {
+  const proc = Bun.spawn([bin, "--data-dir", dir, "--secret-store", "file", "--port", "0"], {
     stdin: "ignore",
     stdout: "ignore",
     stderr: Bun.file(stderrPath),
@@ -266,7 +266,11 @@ describe("RS #600 agent.*", () => {
     const bin = join(lone, "rsale-daemon");
     copyFileSync(daemonBin, bin);
     chmodSync(bin, 0o755);
-    const d = await start(bin, "lone.stderr.log");
+    // its own data dir: the main daemon holds the single-owner lock of the shared one
+    const loneData = join(lone, "data");
+    mkdirSync(loneData, { mode: 0o700 });
+    copyFileSync(join(dataDir, "local-api-clients.json"), join(loneData, "local-api-clients.json"));
+    const d = await start(bin, "lone.stderr.log", loneData);
     try {
       const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, d.url);
       expect(r.json.error.code).toBe("UNSUPPORTED_OP");
