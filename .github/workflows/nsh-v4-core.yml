@@ -315,6 +315,7 @@ jobs:
         run: |
           set -euo pipefail
           NO_COLOR=1 bun test \
+            rul-core/daemon/tests/daemon.e2e.test.ts \
             rul-core/daemon/tests/daemon_wave4_proxy_rotation.e2e.test.ts \
             rul-core/daemon/tests/daemon_wave4_cross_track.e2e.test.ts \
             rul-core/campaigns/tests/campaign_wave4_rotation.test.ts 2>&1 | tee "$RUNNER_TEMP/wave4-tests.log"
