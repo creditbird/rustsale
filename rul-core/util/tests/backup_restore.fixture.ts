@@ -8,7 +8,7 @@ import zlib from "node:zlib";
 export const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const SCHEMA = join(REPO_ROOT, "rul-core", "db", "legacy_schema.sql");
 
-export const SECRETS = ["ZSECRET_COOKIE_7f3a", "FBTOKEN_9c1d_secret", "SMTPPASS_hunter2_x", "WA_NOISE_KEY_5b", "LICENSE_KEY_ABCD-1234", "API_TOKEN_zz81"];
+export const SECRETS = ["ZSECRET_COOKIE_7f3a", "FBTOKEN_9c1d_secret", "SMTPPASS_hunter2_x", "WA_NOISE_KEY_5b", "LICENSE_KEY_ABCD-1234", "API_TOKEN_zz81", "EMAIL_ACC_SECRET_9z4b"];
 
 /** Applies the full v4 schema (statements are separated by `-- @@` lines) to a fresh database file. */
 export function createSchema(path: string): Database {
@@ -61,7 +61,11 @@ export function seedFull(db: Database, opts: { perConv?: number; secrets?: boole
       if (ch === "zalo") db.query("INSERT INTO zalo_sessions(imei,user_agent,cookies_json,language,auth_status,zalo_uid,channel_account_id) VALUES('imei-1','UA',?,'vi','ok','zuid-1',?)").run(JSON.stringify({ zpw_sek: SECRETS[0] }), acc);
       if (ch === "whatsapp") db.query("INSERT INTO whatsapp_sessions(channel_account_id,account_key,phone_number,session_db_filename,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(acc, "wa-key", "+84900000000", `wa_${SECRETS[3]}.db`, NOW, NOW);
       if (ch === "messenger") db.query("INSERT INTO facebook_page_tokens(channel_account_id,page_id,access_token_encrypted,created_at,updated_at) VALUES(?,?,?,?,?)").run(acc, "page-1", SECRETS[1], NOW, NOW);
-      if (ch === "email") db.query("INSERT INTO smtp_servers(name,host,port,username,password,from_email,from_name,security,created_at) VALUES('s','h.invalid',587,'u',?,'a@b.c','n','starttls',?)").run(SECRETS[2], NOW);
+      if (ch === "email") {
+        db.query("INSERT INTO smtp_servers(name,host,port,username,password,from_email,from_name,security,created_at) VALUES('s','h.invalid',587,'u',?,'a@b.c','n','starttls',?)").run(SECRETS[2], NOW);
+        db.exec(`CREATE TABLE IF NOT EXISTS email_accounts (channel_account_id INTEGER PRIMARY KEY REFERENCES channel_accounts(id) ON DELETE RESTRICT, legacy_smtp_server_id INTEGER UNIQUE, auth_type TEXT NOT NULL DEFAULT 'app_password', from_email TEXT NOT NULL, from_name TEXT NOT NULL DEFAULT '', smtp_host TEXT NOT NULL, smtp_port INTEGER NOT NULL DEFAULT 587, smtp_security TEXT NOT NULL DEFAULT 'STARTTLS', smtp_username TEXT NOT NULL DEFAULT '', imap_enabled INTEGER NOT NULL DEFAULT 0, imap_host TEXT, imap_port INTEGER DEFAULT 993, imap_security TEXT DEFAULT 'TLS', imap_username TEXT, sync_folders_json TEXT NOT NULL DEFAULT '["INBOX"]', last_uidvalidity INTEGER, last_uid INTEGER DEFAULT 0, signature_text TEXT DEFAULT '', secret_ref TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+        db.query("INSERT INTO email_accounts(channel_account_id,legacy_smtp_server_id,from_email,from_name,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref,created_at,updated_at) VALUES(?,1,'a@b.c','n','h.invalid',587,'STARTTLS','u',?,?,?)").run(acc, SECRETS[6], NOW, NOW);
+      }
     }
   }
   if (opts.secrets !== false) {

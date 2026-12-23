@@ -1,0 +1,350 @@
+// RS #571 Wave 3: Shared memory layout, state slots, and byte/string utilities for `rsale-email-worker`.
+// Included by all rul-core/email/wl/*.wl modules (compiled via wlc.ts to pure Compact .rul).
+//
+// Region budget (31/64 total across entire linked binary):
+//   em.mem  (u8:plain, initial 2 MiB, grows on demand up to 32 MiB)
+//   em.io   (u8:plain, initial 512 KiB, grows on demand up to 32 MiB)
+//   em.aux  (u8:plain, 64 KiB fixed scratch for ptr_mut FFI outputs, stat, pollfd, GCM tags)
+//   em.st   (i64:plain, 8192 words = 64 KiB state & IMAP multi-account slot table)
+
+const EM_MEM_MAX = 33554432;
+const EM_IO_MAX = 33554432;
+const EM_AUX_MAX = 65536;
+const EM_ST_MAX = 8192;
+
+// ---------------- em.mem layout (initial 2 MiB = 0x200000) ----------------
+const M_DATA_DIR = 0x000000;       // 4 KiB: --data-dir (NUL-terminated)
+const M_SECRETS_DIR = 0x001000;    // 4 KiB: --secrets-dir (NUL-terminated)
+const M_DB_PATH = 0x002000;        // 4 KiB: <data_dir>/rustsale.db
+const M_SPOOL_DIR = 0x003000;      // 4 KiB: <data_dir>/attachments-spool
+const M_CA_FILE = 0x004000;        // 4 KiB: RSALE_EMAIL_CA_FILE / RUSTSALE_SMTP_CA_FILE
+const M_ARGV = 0x005000;           // 4 KiB: argv scratch
+const M_TMP1 = 0x006000;           // 16 KiB: general temp 1
+const M_TMP2 = 0x00A000;           // 16 KiB: general temp 2
+const M_TMP3 = 0x00E000;           // 16 KiB: general temp 3
+const M_PASS = 0x012000;           // 4 KiB: transient plaintext password (ALWAYS wiped after use!)
+const M_REDACT = 0x013000;         // 16 KiB: 4 redaction needles (raw, b64, plain0, plain1)
+const M_ERR = 0x017000;            // 16 KiB: error message scratch
+const M_ERR_TMP = 0x01B000;        // 16 KiB: redaction swap buffer
+const M_VAULT_SCR = 0x01F000;      // 16 KiB: vault key/nonce/aad/ct scratch (ALWAYS wiped!)
+const M_TEST_CFG = 0x023000;       // 16 KiB: transient config for email.testConnection / email.save
+const M_OUTBOX = 0x027000;         // 32 KiB: claimed outbox job strings
+const M_JSON_REQ = 0x02F000;       // 512 KiB: NDJSON stdin accumulator (up to 512 KiB per line)
+const M_JSON_RESP = 0x0AF000;      // 512 KiB: NDJSON stdout response/event builder
+const M_MIME_HDRS = 0x12F000;      // 128 KiB: parsed inbound email headers (From/To/Cc/Subj/MsgId/IRT/Refs/etc)
+const M_MIME_TEXT = 0x14F000;      // 512 KiB: parsed inbound plain/cleaned text body
+const M_MIME_ATTS = 0x1CF000;      // 128 KiB: parsed inbound attachment metadata strings (up to 8 atts)
+const M_DYNAMIC = 0x1F0000;        // Remaining space up to 32 MiB (dynamic decode scratch for large attachments)
+
+const LINE_MAX = 500000;
+const MAX_ATT_BYTES = 26214400;    // 25 MiB strict attachment limit
+
+// ---------------- em.io layout (initial 512 KiB = 0x80000) ----------------
+const IO_IMAP_TX = 0x000000;       // 32 KiB: IMAP outbound command scratch
+const IO_IMAP_RX = 0x008000;       // 64 KiB: IMAP line/response read scratch
+const IO_IMAP_SLOT_BASE = 0x018000;// 16 slots * 8 KiB = 128 KiB per-slot IMAP read buffer
+const IO_IMAP_SLOT_SZ = 8192;
+const IO_RAW_EMAIL = 0x040000;     // Raw fetched email buffer (grows on demand up to 30 MiB!)
+
+// ---------------- em.aux layout (64 KiB fixed scratch for ptr_mut FFI) ----------------
+const AUX_POLL = 0x0000;           // 512 B: struct pollfd[32]
+const AUX_STAT = 0x0200;           // 256 B: struct stat
+const AUX_TM = 0x0300;             // 128 B: struct tm + time_t
+const AUX_NET = 0x0400;            // 2 KiB: getaddrinfo hints/res/sockaddr/timeval
+const AUX_CRYPTO = 0x0C00;         // 8 KiB: OpenSSL GCM ptr_mut outputs (outlen, tag, ciphertext/plaintext)
+const AUX_STR = 0x2C00;            // 16 KiB: small path / env / NUL-terminated strings
+
+// ---------------- em.st layout (i64 words, 0..8191) ----------------
+const ST_INIT = 0;
+const ST_DD_LEN = 1;
+const ST_SDIR_LEN = 2;
+const ST_SSTORE = 3;               // 0=keyring, 1=env, 2=file
+const ST_DB_LEN = 4;
+const ST_SPOOL_LEN = 5;
+const ST_CA_LEN = 6;
+const ST_DB_OPEN = 7;
+const ST_SQL_INIT = 8;
+const ST_EXIT_NOW = 9;
+const ST_PID = 10;
+const ST_LOCK_FD = 11;
+const ST_NOW_MS = 12;
+const ST_LAST_OB_MS = 13;
+const ST_LAST_IMAP_SCAN_MS = 14;
+const ST_ERR_CODE = 15;
+const ST_ERR_LEN = 16;
+const ST_RESP_LEN = 17;
+const ST_VAULT_MK_OK = 18;
+const ST_SYNCED_ACCS = 19;
+const ST_FETCHED_MSGS = 20;
+const ST_IMAP_MBOX_CNT = 21;
+const ST_IMAP_UIDVAL = 22;
+const ST_IMAP_LAST_UID = 23;
+const ST_IMAP_TAG = 24;
+const ST_MSG_SEQ = 25;
+
+// Parsed inbound MIME metadata spans: packed (off | (len << 32))
+const PM_FROM_EMAIL = 64;
+const PM_FROM_NAME = 65;
+const PM_TO = 66;
+const PM_CC = 67;
+const PM_REPLY_TO = 68;
+const PM_SUBJECT = 69;
+const PM_NORM_SUBJ = 70;
+const PM_MSG_ID = 71;
+const PM_IN_REPLY_TO = 72;
+const PM_REFERENCES = 73;
+const PM_DATE = 74;
+const PM_BODY_OFF = 75;
+const PM_BODY_LEN = 76;
+const PM_ATT_COUNT = 77;
+const PM_ATT_STR_POS = 78;
+// Per-attachment parsed descriptors: up to 8 attachments, 8 i64 words each at em.st[128..192)
+//   +0: fname_sp, +1: mime_sp, +2: type_sp, +3: relpath_sp, +4: size_bytes, +5: sha_sp
+const PM_ATT_BASE = 128;
+const PM_ATT_STRIDE = 8;
+const PM_MAX_ATTS = 8;
+
+// Claimed outbox job descriptors in em.st[256..320)
+const OB_JOB_SP = 256;
+const OB_MSG_ID = 257;
+const OB_CONV_ID = 258;
+const OB_ACC_ID = 259;
+const OB_TO_SP = 260;
+const OB_SUBJ_SP = 261;
+const OB_CC_SP = 262;
+const OB_IRT_SP = 263;
+const OB_REFS_SP = 264;
+const OB_TEXT_SP = 265;
+const OB_BATCH_SP = 266;
+const OB_ATTEMPT = 267;
+const OB_HAS_ATT = 268;
+const OB_ATT_PATH_SP = 269;
+const OB_ATT_FNAME_SP = 270;
+const OB_ATT_MIME_SP = 271;
+const OB_STR_POS = 272;
+
+// Test/Save account config fields in em.st[320..400)
+const CFG_ID = 320;
+const CFG_SMTP_PORT = 321;
+const CFG_SMTP_SEC = 322;          // 0=STARTTLS, 1=TLS, 2=NONE
+const CFG_IMAP_EN = 323;
+const CFG_IMAP_PORT = 324;
+const CFG_IMAP_SEC = 325;          // 0=STARTTLS, 1=TLS, 2=NONE
+const CFG_HOST_SP = 326;
+const CFG_USER_SP = 327;
+const CFG_PASS_SP = 328;
+const CFG_FROM_EMAIL_SP = 329;
+const CFG_FROM_NAME_SP = 330;
+const CFG_IMAP_HOST_SP = 331;
+const CFG_IMAP_USER_SP = 332;
+const CFG_NAME_SP = 333;
+const CFG_LABEL_SP = 334;
+const CFG_COLOR_SP = 335;
+const CFG_AUTH_TYPE_SP = 336;
+const CFG_FOLDERS_SP = 337;
+const CFG_SIG_SP = 338;
+const CFG_HAS_PASS_ARG = 339;
+const CFG_STR_POS = 340;
+const CFG_IS_DEFAULT = 341;
+
+// Multi-account IMAP slot table in em.st[2048..2560): 16 slots * 32 words
+const IMAP_MAX_SLOTS = 16;
+const IMAP_SLOT_BASE = 2048;
+const IMAP_SLOT_STRIDE = 32;
+// Per-slot fields:
+//   +0: active (0/1)
+//   +1: acc_id
+//   +2: fd (-1 if closed)
+//   +3: tls_ctx (-1)
+//   +4: tls_sess (-1)
+//   +5: tls_active (0/1)
+//   +6: state (0=disconnected, 1=connected, 2=in_idle, 3=backoff)
+//   +7: last_sync_ms
+//   +8: idle_since_ms
+//   +9: backoff_until_ms
+//   +10: rx_pos
+//   +11: rx_end
+//   +12: uidvalidity
+//   +13: last_uid
+//   +14: has_idle_cap (0/1)
+//   +15: err_count
+
+// Redaction needle lengths in em.st[512..520)
+const ST_RED_N0 = 512;
+const ST_RED_N1 = 513;
+const ST_RED_N2 = 514;
+const ST_RED_N3 = 515;
+
+// Span helpers: pack (off | (len << 32))
+func sp_mk(o, l) { return (o & 0xFFFFFFFF) | ((l & 0xFFFFFFFF) << 32); }
+func sp_off(s) { return s & 0xFFFFFFFF; }
+func sp_len(s) { return (s >> 32) & 0xFFFFFFFF; }
+
+func em_ensure_mem(need) {
+  if (need > EM_MEM_MAX) { return -1; }
+  let cur = region_len(mem);
+  if (cur < need) {
+    let d = need - cur;
+    if (d < 262144) { d = 262144; }
+    if (cur + d > EM_MEM_MAX) { d = EM_MEM_MAX - cur; }
+    region_grow(mem, d);
+  }
+  return 0;
+}
+
+func em_ensure_io(need) {
+  if (need > EM_IO_MAX) { return -1; }
+  let cur = region_len(io);
+  if (cur < need) {
+    let d = need - cur;
+    if (d < 262144) { d = 262144; }
+    if (cur + d > EM_IO_MAX) { d = EM_IO_MAX - cur; }
+    region_grow(io, d);
+  }
+  return 0;
+}
+
+func m_cpy(dst, src, n) {
+  let i = 0;
+  while (i < n) { mem[dst + i] = mem[src + i]; i += 1; }
+  return dst + n;
+}
+
+func m_zero(off, n) {
+  let i = 0;
+  while (i < n) { mem[off + i] = 0; i += 1; }
+  return 0;
+}
+
+func aux_zero(off, n) {
+  let i = 0;
+  while (i < n) { aux[off + i] = 0; i += 1; }
+  return 0;
+}
+
+func m_ap_cd(dst, coff, clen) {
+  let i = 0;
+  while (i < clen) { mem[dst + i] = cd[coff + i]; i += 1; }
+  return dst + clen;
+}
+
+func to_lo(c) {
+  if (c >= 65 && c <= 90) { return c + 32; }
+  return c;
+}
+
+func to_hi(c) {
+  if (c >= 97 && c <= 122) { return c - 32; }
+  return c;
+}
+
+func m_eq_cd(off, len, coff, clen) {
+  if (len != clen) { return 0; }
+  let i = 0;
+  while (i < len) {
+    if (mem[off + i] != cd[coff + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func m_eq_ci_cd(off, len, coff, clen) {
+  if (len != clen) { return 0; }
+  let i = 0;
+  while (i < len) {
+    if (to_lo(mem[off + i]) != to_lo(cd[coff + i])) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func m_pfx_cd(off, len, coff, clen) {
+  if (len < clen) { return 0; }
+  let i = 0;
+  while (i < clen) {
+    if (mem[off + i] != cd[coff + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func m_ap_i(dst, val) {
+  if (val == 0) { mem[dst] = 48; return dst + 1; }
+  let v = val;
+  if (v < 0) { mem[dst] = 45; dst += 1; v = -v; }
+  let n = 0;
+  let t = v;
+  while (t > 0) { n += 1; t = t / 10; }
+  let i = n;
+  t = v;
+  while (i > 0) {
+    i -= 1;
+    mem[dst + i] = 48 + (t % 10);
+    t = t / 10;
+  }
+  return dst + n;
+}
+
+func m_ap_jstr(dst, src, len) {
+  mem[dst] = 34; dst += 1;
+  let i = 0;
+  while (i < len) {
+    let c = mem[src + i];
+    if (c == 34 || c == 92) {
+      mem[dst] = 92; mem[dst + 1] = c; dst += 2;
+    } else if (c == 10) {
+      mem[dst] = 92; mem[dst + 1] = 110; dst += 2;
+    } else if (c == 13) {
+      mem[dst] = 92; mem[dst + 1] = 114; dst += 2;
+    } else if (c == 9) {
+      mem[dst] = 92; mem[dst + 1] = 116; dst += 2;
+    } else if (c < 32) {
+      mem[dst] = 92; mem[dst + 1] = 117; mem[dst + 2] = 48; mem[dst + 3] = 48;
+      let hi = (c >> 4) & 15;
+      let lo = c & 15;
+      mem[dst + 4] = hi < 10 ? (48 + hi) : (87 + hi);
+      mem[dst + 5] = lo < 10 ? (48 + lo) : (87 + lo);
+      dst += 6;
+    } else {
+      mem[dst] = c; dst += 1;
+    }
+    i += 1;
+  }
+  mem[dst] = 34; dst += 1;
+  return dst;
+}
+
+func aux_st16le(off, v) {
+  aux[off] = v & 255;
+  aux[off + 1] = (v >> 8) & 255;
+  return 0;
+}
+
+func aux_st32le(off, v) {
+  aux[off] = v & 255;
+  aux[off + 1] = (v >> 8) & 255;
+  aux[off + 2] = (v >> 16) & 255;
+  aux[off + 3] = (v >> 24) & 255;
+  return 0;
+}
+
+func aux_ld16le(off) {
+  return aux[off] | (aux[off + 1] << 8);
+}
+
+func aux_ld32le(off) {
+  return aux[off] | (aux[off + 1] << 8) | (aux[off + 2] << 16) | (aux[off + 3] << 24);
+}
+
+func aux_ld64le(off) {
+  return aux_ld32le(off) | (aux_ld32le(off + 4) << 32);
+}
+
+func m_st64le(off, v) {
+  let i = 0;
+  while (i < 8) {
+    mem[off + i] = (v >> (i * 8)) & 255;
+    i += 1;
+  }
+  return 0;
+}

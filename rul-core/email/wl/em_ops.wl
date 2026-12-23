@@ -1,0 +1,1517 @@
+module em_ops;
+cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
+
+// RS #571 Wave 3: NDJSON RPC Dispatcher, Outbound SMTP Pump (with zeroize & 4-form password redaction),
+// and Multi-Account Non-Blocking IMAP Supervisor (poll() + IDLE + 45s fallback).
+
+region mem "em.mem" 0 u8 33554432 import;
+region io "em.io" 1 u8 33554432 import;
+region aux "em.aux" 2 u8 65536 import;
+region st "em.st" 3 i64 8192 import;
+region j_src "json.src" 4 u8 4194304 import;
+region j_tape "json.tape" 5 i64 4194304 import;
+region j_stk "json.stack" 6 i64 256 import;
+region j_out "json.out" 7 u8 4194304 import;
+region b64_in "base64.in" 8 u8 67108864 import;
+region b64_out "base64.out" 9 u8 67108864 import;
+region tls_slots "tls.slots" 10 i64 256 import;
+region tls_cipher "tls.cipher" 11 u8 1048576 import;
+region tls_plain "tls.plain" 12 u8 1048576 import;
+region tls_str "tls.str" 13 u8 8192 import;
+region smtp_cfg "smtp.cfg" 14 u8 65536 import;
+region smtp_body "smtp.body" 15 u8 25165824 import;
+region smtp_tx "smtp.tx" 16 u8 52428800 import;
+region smtp_rx "smtp.rx" 17 u8 65536 import;
+region smtp_meta "smtp.meta" 18 i64 128 import;
+region sql_h "sqlitx.handles" 19 i64 64 import;
+region sql_s "sqlitx.sql" 20 u8 1048576 import;
+region sql_b "sqlitx.buf" 21 u8 67108864 import;
+region sql_n "sqlitx.null" 22 u8 16 import;
+region sv_cfg "sv.cfg" 23 u8 16384 import;
+region sv_name "sv.name" 24 u8 256 import;
+region sv_val "sv.val" 25 u8 131072 import;
+region sv_meta "sv.meta" 26 i64 64 import;
+region sha_msg "sha256.msg" 27 u8 67108864 import;
+region sha_key "sha256.key" 28 u8 65536 import;
+region sha_out "sha256.out" 29 u8 4096 import;
+region sha_st "sha256.state" 30 i64 256 import;
+
+import json::init(0) @j_src,j_tape,j_stk,j_out;
+import json::parse(1) @j_src,j_tape,j_stk;
+import json::node_kind(1) @j_tape;
+import json::node_off(1) @j_tape;
+import json::node_len(1) @j_tape;
+import json::node_size(1) @j_tape;
+import json::obj_find_key(3) @j_src,j_tape,j_out;
+import json::arr_get(2) @j_tape;
+import json::read_i64(1) @j_src,j_tape;
+import json::unescape_str(2) @j_src,j_tape,j_out;
+import base64::encode(3) @b64_in,b64_out;
+import smtp::init(0) @tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta;
+import smtp::reset(0) @tls_plain,b64_in,b64_out,smtp_cfg,smtp_tx,smtp_meta;
+import smtp::set_server(4) @smtp_meta;
+import smtp::set_ca_file(2) @smtp_meta;
+import smtp::set_timeout(1) @smtp_meta;
+import smtp::set_auth_mode(1) @smtp_meta;
+import smtp::set_auth(4) @smtp_meta;
+import smtp::set_envelope(4) @smtp_meta;
+import smtp::set_message(4) @smtp_meta;
+import smtp::set_from_name(2) @smtp_meta;
+import smtp::set_cc(2) @smtp_meta;
+import smtp::set_threading(4) @smtp_meta;
+import smtp::set_references(2) @smtp_meta;
+import smtp::zero_secrets(0) @tls_plain,b64_in,b64_out,smtp_cfg,smtp_tx,smtp_meta;
+import smtp::send(0) @tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta;
+import smtp::test_auth(0) @tls_slots,tls_cipher,tls_plain,tls_str,b64_in,b64_out,smtp_cfg,smtp_body,smtp_tx,smtp_rx,smtp_meta;
+import smtp::last_reply_code(0) @smtp_meta;
+import em_vault::load_secret(3) @sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out,mem,io,aux,st;
+import em_mime::init(0) @mem,io,aux,st,sha_msg,sha_key,sha_out,sha_st,smtp_cfg,smtp_body,smtp_meta;
+import em_mime::parse_raw_email(2) @mem,io,aux,st,sha_msg,sha_key,sha_out,sha_st,smtp_cfg,smtp_body,smtp_meta;
+import em_mime::build_multipart_outbound(2) @mem,io,aux,st,sha_msg,sha_key,sha_out,sha_st,smtp_cfg,smtp_body,smtp_meta;
+import em_imap::init(0) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_close(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_connect(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_login(3) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_select(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_uid_search(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_uid_fetch(2) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_idle_start(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_idle_done(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_idle_check(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::slot_logout(1) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_imap::test_connection(4) @mem,io,aux,st,tls_slots,tls_cipher,tls_plain,tls_str;
+import em_db::init_and_migrate(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::db_close(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::list_accounts(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::load_account_cfg(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::save_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::delete_account(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::list_imap_accounts(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::get_imap_cursor(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::update_imap_cursor(3) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::set_account_status(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::ingest_inbound(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::recover_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::claim_outbox(0) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::complete_outbox(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::fail_outbox(2) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::op_start_direct_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::op_enqueue_msg_db(4) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+import em_db::op_download_attachment_db(1) @mem,io,aux,st,sql_h,sql_s,sql_b,sql_n,sv_cfg,sv_name,sv_val,sv_meta,b64_in,b64_out;
+
+ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
+
+// Op names & JSON keys
+data K_ID str "id";
+data K_OP str "op";
+data K_ARGS str "args";
+data K_PARAMS str "params";
+data OP_PING str "ping";
+data OP_INFO str "engine.info";
+data OP_EM_LIST str "email.list";
+data OP_EM_SAVE str "email.save";
+data OP_EM_DEL str "email.delete";
+data OP_EM_TEST str "email.testConnection";
+data OP_EM_SYNC str "email.syncNow";
+data OP_START_DIRECT str "conversationNetwork.startDirect";
+data OP_SEND_MSG str "conversationActions.sendMessage";
+data OP_SEND_BATCH str "conversationActions.sendBatch";
+data OP_DL_ATT str "conversationNetwork.downloadAttachment";
+
+// Argument keys (camelCase & snake_case)
+data AK_INC_DIS str "includeDisabled";
+data AK_INC_DIS_S str "include_disabled";
+data AK_CAID str "channelAccountId";
+data AK_CAID_S str "channel_account_id";
+data AK_NAME str "name";
+data AK_LABEL str "label";
+data AK_COLOR str "colorTag";
+data AK_COLOR_S str "color_tag";
+data AK_AUTH str "authType";
+data AK_AUTH_S str "auth_type";
+data AK_FEMAIL str "fromEmail";
+data AK_FEMAIL_S str "from_email";
+data AK_FNAME str "fromName";
+data AK_FNAME_S str "from_name";
+data AK_SHOST str "smtpHost";
+data AK_SHOST_S str "smtp_host";
+data AK_SPORT str "smtpPort";
+data AK_SPORT_S str "smtp_port";
+data AK_SSEC str "smtpSecurity";
+data AK_SSEC_S str "smtp_security";
+data AK_SUSER str "smtpUsername";
+data AK_SUSER_S str "smtp_username";
+data AK_PASS str "password";
+data AK_IEN str "imapEnabled";
+data AK_IEN_S str "imap_enabled";
+data AK_IHOST str "imapHost";
+data AK_IHOST_S str "imap_host";
+data AK_IPORT str "imapPort";
+data AK_IPORT_S str "imap_port";
+data AK_ISEC str "imapSecurity";
+data AK_ISEC_S str "imap_security";
+data AK_IUSER str "imapUsername";
+data AK_IUSER_S str "imap_username";
+data AK_FOLDERS str "syncFolders";
+data AK_FOLDERS_S str "sync_folders";
+data AK_SIG str "signatureText";
+data AK_SIG_S str "signature_text";
+data AK_CONV_ID str "conversationId";
+data AK_CONV_ID_S str "conversation_id";
+data AK_TEXT str "text";
+data AK_BODY str "body";
+data AK_SUBJ str "subject";
+data AK_CC str "cc";
+data AK_TO str "to";
+data AK_EMAIL str "email";
+data AK_PHONE_EXT str "phoneOrExternalId";
+data AK_PHONE_EXT_S str "phone_or_external_id";
+data AK_DNAME str "displayName";
+data AK_DNAME_S str "display_name";
+data AK_INIT_MSG str "initialMessage";
+data AK_INIT_MSG_S str "initial_message";
+data AK_RTO str "replyToMessageId";
+data AK_RTO_S str "reply_to_message_id";
+data AK_ATT_ID str "attachmentId";
+data AK_ATT_ID_S str "attachment_id";
+data AK_STAGED str "stagedAttachmentId";
+data AK_STAGED_S str "staged_attachment_id";
+data AK_PARTS str "parts";
+data AK_ITEMS str "items";
+data AK_PEER_EMAIL str "peerEmail";
+data AK_CBID str "clientBatchId";
+data AK_CBID_S str "client_batch_id";
+
+// Responses, events & Vietnamese messages
+data R_ID_PRE str "{\"id\":";
+data R_OK_MID str ",\"ok\":";
+data R_ERR_MID str ",\"err\":{\"code\":";
+data R_ERR_MSG str ",\"message\":";
+data R_END_ERR str "}}\n";
+data R_END_OK str "}\n";
+data R_PONG str "{\"pong\":true}";
+data R_INFO str "{\"name\":\"rsale-email-worker\",\"version\":\"0.1.0\",\"channel\":\"email\"}";
+data R_NULL str "null";
+data R_TRUE str "true";
+data R_FALSE str "false";
+data R_REDACTED str "<redacted>";
+data R_RE_PFX str "Re: ";
+data R_SIG_SEP str "\r\n\r\n-- \r\n";
+data R_MID_1 str "<rsale.";
+data R_MID_AT str "@";
+data R_MID_DEF str "rsale.local";
+data R_EV_DELTA_1 str "{\"event\":\"conversation-message-delta\",\"data\":{\"conversationId\":";
+data R_EV_DELTA_2 str ",\"messageId\":";
+data R_EV_DELTA_3 str ",\"channelAccountId\":";
+data R_EV_DELTA_4 str ",\"channel\":\"email\"}}\n";
+
+data R_SYNC_1 str "{\"ok\":true,\"syncedAccounts\":";
+data R_SYNC_2 str ",\"fetchedMessages\":";
+data R_SYNC_3 str "}";
+
+data R_TC_1 str "{\"ok\":";
+data R_TC_SMTP str ",\"smtp\":{\"ok\":";
+data R_TC_RC str ",\"replyCode\":";
+data R_TC_MSG str ",\"message\":";
+data R_TC_IMAP str "},\"imap\":{\"ok\":";
+data R_TC_SKIP str ",\"skipped\":true";
+data R_TC_MBOX str ",\"mailboxCount\":";
+data R_TC_END str "},\"message\":";
+
+data R_SD_1 str "{\"id\":";
+data R_SD_2 str ",\"conversationId\":";
+data R_SD_3 str ",\"channelAccountId\":";
+data R_SD_4 str ",\"channel\":\"email\",\"status\":";
+data R_SD_SENT str "\"sent\"}";
+data R_SD_QUEUED str "\"queued\"}";
+data R_SD_CREATED str "\"created\"}";
+
+data R_BAT_1 str "{\"batchId\":";
+data R_BAT_2 str ",\"clientBatchId\":";
+data R_BAT_3 str ",\"messages\":[";
+
+data R_CJ_1 str "{\"subject\":";
+data R_CJ_2 str ",\"cc\":";
+data R_CJ_3 str ",\"from\":";
+data R_CJ_4 str ",\"to\":";
+data R_CJ_5 str ",\"replyTo\":\"\",\"messageId\":";
+data R_CJ_6 str ",\"inReplyTo\":";
+data R_CJ_7 str ",\"references\":";
+
+// Vietnamese & diagnostic messages
+data M_SMTP_OK str "Kết nối và xác thực SMTP thành công";
+data M_SMTP_AUTH str "Xác thực SMTP thất bại (sai tên đăng nhập hoặc mật khẩu)";
+data M_SMTP_TLS str "Lỗi bắt tay TLS/STARTTLS máy chủ SMTP";
+data M_SMTP_CONN str "Không thể kết nối tới máy chủ SMTP";
+data M_SMTP_TO str "Quá thời gian kết nối máy chủ SMTP";
+data M_SMTP_ERR str "Lỗi kết nối SMTP";
+data M_IMAP_OK str "Kết nối, đăng nhập IMAP và mở INBOX thành công";
+data M_IMAP_SKIP str "Chưa bật đồng bộ IMAP";
+data M_IMAP_AUTH str "Đăng nhập IMAP thất bại (sai tài khoản hoặc mật khẩu)";
+data M_IMAP_TLS str "Lỗi bắt tay TLS/STARTTLS máy chủ IMAP";
+data M_IMAP_CONN str "Không thể kết nối tới máy chủ IMAP";
+data M_IMAP_SEL str "Không thể mở thư mục INBOX trên máy chủ IMAP";
+data M_IMAP_ERR str "Lỗi kết nối IMAP";
+data M_TC_ALL_OK str "Kiểm tra kết nối Email thành công";
+data M_TC_FAIL str "Kiểm tra kết nối Email thất bại";
+data M_ERR_JSON str "invalid NDJSON request";
+data M_ERR_LONG str "request line exceeds limit";
+data M_ERR_UNSUP str "unsupported op";
+data M_ERR_ARGS str "invalid arguments";
+data M_ERR_NOT_FOUND str "email account not found";
+data M_ERR_DB str "database error";
+data M_ERR_INJ str "invalid email/host/header value";
+data M_APP_PW str "app_password";
+data M_OA_G str "oauth2_google";
+data M_OA_M str "oauth2_microsoft";
+data M_SEC_NONE str "NONE";
+data M_SEC_TLS str "TLS";
+data M_INBOX str "INBOX";
+
+include "em_layout.wl";
+
+const J_NULL = 1;
+const J_FALSE = 2;
+const J_TRUE = 3;
+const J_NUMBER = 4;
+const J_STRING = 5;
+const J_ARRAY = 6;
+const J_OBJECT = 7;
+
+const ST_IMAP_HOST_SP = 40;
+const IMAP_UID_LIST = 4096;
+const ST_ING_CID = 48;
+const ST_ING_MID = 49;
+const ST_ARG_CC_SP = 50;
+const ST_ARG_DNAME_SP = 51;
+const ST_ARG_SUBJ_SP = 52;
+const ST_ARG_ATT_SP = 53;
+const ST_ARG_BATCH_SP = 54;
+const ST_ARG_BIDX = 55;
+const ST_OUT_CONV_ID = 56;
+const ST_OUT_MSG_ID = 57;
+const ST_OUT_ACC_ID = 58;
+const ST_REQ_ID_OFF = 60;
+const ST_REQ_ID_LEN = 61;
+
+// Active IMAP account list temp array in em.st[4800..4832)
+const ST_ACTIVE_ACCS = 4800;
+
+func slot_base(s) { return IMAP_SLOT_BASE + s * IMAP_SLOT_STRIDE; }
+
+func write_stdout(off, len) {
+  let done = 0;
+  while (done < len) {
+    let w = c_write(1, @mem(off + done, len - done), len - done);
+    if (w <= 0) { return -1; }
+    done += w;
+  }
+  return 0;
+}
+
+func emit_delta(cid, mid, acc_id) {
+  let p = m_ap_cd(M_TMP3, R_EV_DELTA_1.off, R_EV_DELTA_1.len);
+  p = m_ap_i(p, cid);
+  p = m_ap_cd(p, R_EV_DELTA_2.off, R_EV_DELTA_2.len);
+  p = m_ap_i(p, mid);
+  p = m_ap_cd(p, R_EV_DELTA_3.off, R_EV_DELTA_3.len);
+  p = m_ap_i(p, acc_id);
+  p = m_ap_cd(p, R_EV_DELTA_4.off, R_EV_DELTA_4.len);
+  write_stdout(M_TMP3, p - M_TMP3);
+  return 0;
+}
+
+func send_ok_raw(body_off, body_len) {
+  let out = M_TMP1;
+  // Use M_JSON_RESP+256000 for final framing if body is in M_JSON_RESP
+  let dst = M_JSON_RESP + 260000;
+  let p = m_ap_cd(dst, R_ID_PRE.off, R_ID_PRE.len);
+  let idl = st[ST_REQ_ID_LEN];
+  if (idl > 0) { p = m_cpy(p, st[ST_REQ_ID_OFF], idl); }
+  else { p = m_ap_cd(p, R_NULL.off, R_NULL.len); }
+  p = m_ap_cd(p, R_OK_MID.off, R_OK_MID.len);
+  p = m_cpy(p, body_off, body_len);
+  p = m_ap_cd(p, R_END_OK.off, R_END_OK.len);
+  write_stdout(dst, p - dst);
+  return 0;
+}
+
+func send_err_cd(code, coff, clen) {
+  let dst = M_JSON_RESP + 260000;
+  let p = m_ap_cd(dst, R_ID_PRE.off, R_ID_PRE.len);
+  let idl = st[ST_REQ_ID_LEN];
+  if (idl > 0) { p = m_cpy(p, st[ST_REQ_ID_OFF], idl); }
+  else { p = m_ap_cd(p, R_NULL.off, R_NULL.len); }
+  p = m_ap_cd(p, R_ERR_MID.off, R_ERR_MID.len);
+  p = m_ap_i(p, code);
+  p = m_ap_cd(p, R_ERR_MSG.off, R_ERR_MSG.len);
+  m_ap_cd(M_TMP3, coff, clen);
+  p = m_ap_jstr(p, M_TMP3, clen);
+  p = m_ap_cd(p, R_END_ERR.off, R_END_ERR.len);
+  write_stdout(dst, p - dst);
+  return 0;
+}
+
+// ---------------- JSON tape lookup helpers ----------------
+
+func j_find(obj, coff, clen) {
+  if (obj < 0) { return -1; }
+  let i = 0;
+  while (i < clen) { j_out[i] = cd[coff + i]; i += 1; }
+  return json::obj_find_key(obj, 0, clen);
+}
+
+func j_find2(obj, c1_sp, c2_sp) {
+  let idx = j_find(obj, sp_off(c1_sp), sp_len(c1_sp));
+  if (idx >= 0) { return idx; }
+  return j_find(obj, sp_off(c2_sp), sp_len(c2_sp));
+}
+
+func j_get_str(idx, dst, cap) {
+  if (idx < 0 || json::node_kind(idx) != J_STRING) { return -1; }
+  let n = json::unescape_str(idx, 0);
+  if (n < 0 || n > cap) { return -1; }
+  let i = 0;
+  while (i < n) { mem[dst + i] = j_out[i]; i += 1; }
+  mem[dst + n] = 0;
+  return n;
+}
+
+func j_get_i64(idx, def_val) {
+  if (idx < 0 || json::node_kind(idx) != J_NUMBER) { return def_val; }
+  return json::read_i64(idx);
+}
+
+func j_get_bool(idx, def_val) {
+  if (idx < 0) { return def_val; }
+  let k = json::node_kind(idx);
+  if (k == J_TRUE) { return 1; }
+  if (k == J_FALSE) { return 0; }
+  if (k == J_NUMBER) { return json::read_i64(idx) != 0 ? 1 : 0; }
+  return def_val;
+}
+
+func parse_sec_mem(off, len) {
+  if (len == 4 && m_eq_ci_cd(off, 4, M_SEC_NONE.off, M_SEC_NONE.len)) { return 2; }
+  if (len == 3 && (to_lo(mem[off]) == 116 || to_lo(mem[off]) == 115)) { return 1; }
+  if (len == 7 && to_lo(mem[off]) == 115 && to_lo(mem[off + 1]) == 115) { return 1; }
+  return 0;
+}
+
+func has_crlf_or_nul(off, len) {
+  let i = 0;
+  while (i < len) {
+    let c = mem[off + i];
+    if (c == 0 || c == 10 || c == 13) { return 1; }
+    i += 1;
+  }
+  return 0;
+}
+
+func valid_host(off, len) {
+  if (len <= 0 || len > 255) { return 0; }
+  let i = 0;
+  while (i < len) {
+    let c = mem[off + i];
+    if (c <= 32 || c == 127) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func valid_email(off, len) {
+  if (len < 3 || len > 320) { return 0; }
+  let at = 0;
+  let i = 0;
+  while (i < len) {
+    let c = mem[off + i];
+    if (c <= 32 || c == 60 || c == 62 || c == 127) { return 0; }
+    if (c == 64) { at += 1; }
+    i += 1;
+  }
+  return at == 1 ? 1 : 0;
+}
+
+// ---------------- Password 4-form redaction & zeroize ----------------
+
+func build_redact_needles(uoff, ulen, poff, plen) {
+  st[ST_RED_N0] = 0; st[ST_RED_N1] = 0; st[ST_RED_N2] = 0; st[ST_RED_N3] = 0;
+  if (plen <= 0 || plen > 1024) { return 0; }
+  // N0 = raw password
+  m_cpy(M_REDACT, poff, plen);
+  st[ST_RED_N0] = plen;
+  // N1 = base64(pass)
+  let i = 0; while (i < plen) { b64_in[i] = mem[poff + i]; i += 1; }
+  let l1 = base64::encode(0, plen, 0);
+  if (l1 > 0 && l1 <= 2048) {
+    i = 0; while (i < l1) { mem[M_REDACT + 2048 + i] = b64_out[i]; i += 1; }
+    st[ST_RED_N1] = l1;
+  }
+  // N2 = base64(\0user\0pass)
+  if (ulen + plen + 2 <= 2048) {
+    b64_in[0] = 0;
+    i = 0; while (i < ulen) { b64_in[1 + i] = mem[uoff + i]; i += 1; }
+    b64_in[1 + ulen] = 0;
+    i = 0; while (i < plen) { b64_in[2 + ulen + i] = mem[poff + i]; i += 1; }
+    let l2 = base64::encode(0, ulen + plen + 2, 0);
+    if (l2 > 0 && l2 <= 4096) {
+      i = 0; while (i < l2) { mem[M_REDACT + 4096 + i] = b64_out[i]; i += 1; }
+      st[ST_RED_N2] = l2;
+    }
+  }
+  // N3 = base64(user\0user\0pass)
+  if (ulen * 2 + plen + 2 <= 2048) {
+    i = 0; while (i < ulen) { b64_in[i] = mem[uoff + i]; i += 1; }
+    b64_in[ulen] = 0;
+    i = 0; while (i < ulen) { b64_in[ulen + 1 + i] = mem[uoff + i]; i += 1; }
+    b64_in[ulen * 2 + 1] = 0;
+    i = 0; while (i < plen) { b64_in[ulen * 2 + 2 + i] = mem[poff + i]; i += 1; }
+    let l3 = base64::encode(0, ulen * 2 + plen + 2, 0);
+    if (l3 > 0 && l3 <= 4096) {
+      i = 0; while (i < l3) { mem[M_REDACT + 8192 + i] = b64_out[i]; i += 1; }
+      st[ST_RED_N3] = l3;
+    }
+  }
+  // Immediately wipe b64_in/b64_out
+  i = 0; while (i < 4096) { b64_in[i] = 0; b64_out[i] = 0; i += 1; }
+  return 0;
+}
+
+func redact_one(src, slen, noff, nlen) {
+  if (nlen <= 0 || slen < nlen) { return slen; }
+  let i = 0; let op = 0;
+  while (i < slen && op < 15000) {
+    let matched = 0;
+    if (i + nlen <= slen) {
+      let ok = 1; let k = 0;
+      while (k < nlen) { if (mem[src + i + k] != mem[noff + k]) { ok = 0; break; } k += 1; }
+      matched = ok;
+    }
+    if (matched) {
+      let k = 0; while (k < R_REDACTED.len && op < 15000) { mem[M_ERR_TMP + op] = cd[R_REDACTED.off + k]; op += 1; k += 1; }
+      i += nlen;
+    } else {
+      mem[M_ERR_TMP + op] = mem[src + i]; op += 1; i += 1;
+    }
+  }
+  m_cpy(src, M_ERR_TMP, op);
+  return op;
+}
+
+func redact_err_buf(len) {
+  len = redact_one(M_ERR, len, M_REDACT + 8192, st[ST_RED_N3]);
+  len = redact_one(M_ERR, len, M_REDACT + 4096, st[ST_RED_N2]);
+  len = redact_one(M_ERR, len, M_REDACT + 2048, st[ST_RED_N1]);
+  len = redact_one(M_ERR, len, M_REDACT, st[ST_RED_N0]);
+  return len;
+}
+
+func zero_all_secrets() {
+  smtp::zero_secrets();
+  m_zero(M_PASS, 4096);
+  m_zero(M_REDACT, 16384);
+  st[ST_RED_N0] = 0; st[ST_RED_N1] = 0; st[ST_RED_N2] = 0; st[ST_RED_N3] = 0;
+  return 0;
+}
+
+// ---------------- Outbound SMTP Pump ----------------
+
+func smtp_copy_cfg(dst_off, src_off, len) {
+  let i = 0;
+  while (i < len) { smtp_cfg[dst_off + i] = mem[src_off + i]; i += 1; }
+  return len;
+}
+
+// Sends one claimed outbox job via stdlib/smtp.rul, updates DB, emits delta, wipes secrets.
+func send_claimed_job() {
+  let acc_id = st[OB_ACC_ID];
+  if (em_db::load_account_cfg(acc_id) < 0) {
+    em_db::fail_outbox(0, 0);
+    return -1;
+  }
+  let pass_len = em_vault::load_secret(acc_id, M_PASS, 2048);
+  if (pass_len < 0) { pass_len = 0; }
+
+  let u_sp = st[CFG_USER_SP];
+  build_redact_needles(sp_off(u_sp), sp_len(u_sp), M_PASS, pass_len);
+
+  smtp::reset();
+  let h_sp = st[CFG_HOST_SP];
+  let fe_sp = st[CFG_FROM_EMAIL_SP];
+  let fn_sp = st[CFG_FROM_NAME_SP];
+  let to_sp = st[OB_TO_SP];
+  let sub_sp = st[OB_SUBJ_SP];
+  let cc_sp = st[OB_CC_SP];
+  let irt_sp = st[OB_IRT_SP];
+  let ref_sp = st[OB_REFS_SP];
+  let sig_sp = st[CFG_SIG_SP];
+  let txt_sp = st[OB_TEXT_SP];
+
+  // Populate smtp.cfg slices:
+  //   0: host, 512: user, 1024: pass, 1536: from, 2048: to, 2560: ca, 6656: subj,
+  //   11000: from_name, 12000: cc, 15000: msg_id, 16000: irt, 17000: refs
+  smtp_copy_cfg(0, sp_off(h_sp), sp_len(h_sp));
+  smtp_copy_cfg(512, sp_off(u_sp), sp_len(u_sp));
+  smtp_copy_cfg(1024, M_PASS, pass_len);
+  smtp_copy_cfg(1536, sp_off(fe_sp), sp_len(fe_sp));
+  smtp_copy_cfg(2048, sp_off(to_sp), sp_len(to_sp));
+  let ca_l = st[ST_CA_LEN];
+  if (ca_l > 0) { smtp_copy_cfg(2560, M_CA_FILE, ca_l); }
+
+  // Subject: prepend "Re: " when replying (irt_sp non-empty) and not already starting with "Re:"
+  let sub_o = sp_off(sub_sp); let sub_l = sp_len(sub_sp);
+  let fsub_l = 0;
+  if (sp_len(irt_sp) > 0 && !(sub_l >= 3 && m_eq_ci_cd(sub_o, 3, R_RE_PFX.off, 3))) {
+    let k = 0; while (k < R_RE_PFX.len) { smtp_cfg[6656 + k] = cd[R_RE_PFX.off + k]; k += 1; }
+    fsub_l = R_RE_PFX.len;
+  }
+  let k = 0;
+  while (k < sub_l && fsub_l + k < 4000) { smtp_cfg[6656 + fsub_l + k] = mem[sub_o + k]; k += 1; }
+  fsub_l += k;
+
+  // Build unique Message-ID: <rsale.<acc_id>.<msg_id>.<now_ms>@<from_domain>>
+  let mp = m_ap_cd(M_TMP2, R_MID_1.off, R_MID_1.len);
+  mp = m_ap_i(mp, acc_id); mem[mp] = 46; mp += 1;
+  mp = m_ap_i(mp, st[OB_MSG_ID]); mem[mp] = 46; mp += 1;
+  mp = m_ap_i(mp, st[ST_NOW_MS]);
+  mp = m_ap_cd(mp, R_MID_AT.off, R_MID_AT.len);
+  // Extract domain from from_email
+  let at_p = -1;
+  let fe_o = sp_off(fe_sp); let fe_l = sp_len(fe_sp);
+  let i = 0; while (i < fe_l) { if (mem[fe_o + i] == 64) { at_p = i; break; } i += 1; }
+  if (at_p >= 0 && at_p + 1 < fe_l) { mp = m_cpy(mp, fe_o + at_p + 1, fe_l - at_p - 1); }
+  else { mp = m_ap_cd(mp, R_MID_DEF.off, R_MID_DEF.len); }
+  mem[mp] = 62; mp += 1;
+  let mid_l = mp - M_TMP2;
+  smtp_copy_cfg(15000, M_TMP2, mid_l);
+
+  if (sp_len(fn_sp) > 0) {
+    smtp_copy_cfg(11000, sp_off(fn_sp), sp_len(fn_sp));
+    smtp::set_from_name(11000, sp_len(fn_sp));
+  }
+  if (sp_len(cc_sp) > 0) {
+    smtp_copy_cfg(12000, sp_off(cc_sp), sp_len(cc_sp));
+    smtp::set_cc(12000, sp_len(cc_sp));
+  }
+  let irt_l = sp_len(irt_sp);
+  if (irt_l > 0) { smtp_copy_cfg(16000, sp_off(irt_sp), irt_l); }
+  smtp::set_threading(15000, mid_l, 16000, irt_l);
+  if (sp_len(ref_sp) > 0) {
+    smtp_copy_cfg(17000, sp_off(ref_sp), sp_len(ref_sp));
+    smtp::set_references(17000, sp_len(ref_sp));
+  }
+
+  // Assemble body text + optional signature_text into M_MIME_TEXT (already has OB_TEXT_SP at M_MIME_TEXT)
+  let body_l = sp_len(txt_sp);
+  if (sp_len(sig_sp) > 0 && body_l + sp_len(sig_sp) + 16 < 500000) {
+    let bp = m_ap_cd(M_MIME_TEXT + body_l, R_SIG_SEP.off, R_SIG_SEP.len);
+    bp = m_cpy(bp, sp_off(sig_sp), sp_len(sig_sp));
+    body_l = bp - M_MIME_TEXT;
+  }
+
+  // Copy body into smtp.body (or build multipart/mixed if attachment present!)
+  let wire_body_l = body_l;
+  if (st[OB_HAS_ATT] == 1) {
+    wire_body_l = em_mime::build_multipart_outbound(M_MIME_TEXT, body_l);
+    if (wire_body_l < 0) {
+      zero_all_secrets();
+      m_ap_cd(M_ERR, M_SMTP_ERR.off, M_SMTP_ERR.len);
+      em_db::fail_outbox(M_ERR, M_SMTP_ERR.len);
+      return -2;
+    }
+  } else {
+    let cur_b = region_len(smtp_body);
+    if (cur_b < body_l) { region_grow(smtp_body, body_l - cur_b); }
+    i = 0; while (i < body_l) { smtp_body[i] = mem[M_MIME_TEXT + i]; i += 1; }
+  }
+
+  smtp::set_server(0, sp_len(h_sp), st[CFG_SMTP_PORT], st[CFG_SMTP_SEC]);
+  if (ca_l > 0) { smtp::set_ca_file(2560, ca_l); }
+  smtp::set_timeout(15000);
+  smtp::set_auth_mode((sp_len(u_sp) == 0 && pass_len == 0) ? 3 : 0);
+  smtp::set_auth(512, sp_len(u_sp), 1024, pass_len);
+  smtp::set_envelope(1536, sp_len(fe_sp), 2048, sp_len(to_sp));
+  smtp::set_message(6656, fsub_l, wire_body_l, 0);
+
+  let rc = smtp::send();
+  let rx_l = smtp_meta[8];
+  if (rc == 0) {
+    // Build updated content_json with real Message-ID in M_TMP3
+    let cp = m_ap_cd(M_TMP3, R_CJ_1.off, R_CJ_1.len);
+    // Copy final subject back to M_TMP1 for JSON escaping
+    i = 0; while (i < fsub_l) { mem[M_TMP1 + i] = smtp_cfg[6656 + i]; i += 1; }
+    cp = m_ap_jstr(cp, M_TMP1, fsub_l);
+    cp = m_ap_cd(cp, R_CJ_2.off, R_CJ_2.len); cp = m_ap_jstr(cp, sp_off(cc_sp), sp_len(cc_sp));
+    cp = m_ap_cd(cp, R_CJ_3.off, R_CJ_3.len); cp = m_ap_jstr(cp, fe_o, fe_l);
+    cp = m_ap_cd(cp, R_CJ_4.off, R_CJ_4.len); cp = m_ap_jstr(cp, sp_off(to_sp), sp_len(to_sp));
+    cp = m_ap_cd(cp, R_CJ_5.off, R_CJ_5.len); cp = m_ap_jstr(cp, M_TMP2, mid_l);
+    cp = m_ap_cd(cp, R_CJ_6.off, R_CJ_6.len); cp = m_ap_jstr(cp, sp_off(irt_sp), irt_l);
+    cp = m_ap_cd(cp, R_CJ_7.off, R_CJ_7.len); cp = m_ap_jstr(cp, sp_off(ref_sp), sp_len(ref_sp));
+    mem[cp] = 125; cp += 1;
+
+    zero_all_secrets();
+    em_db::complete_outbox(M_TMP2, mid_l, M_TMP3, cp - M_TMP3);
+    em_db::set_account_status(acc_id, 1, 0, 0);
+    emit_delta(st[OB_CONV_ID], st[OB_MSG_ID], acc_id);
+    return 0;
+  }
+
+  // Error path: copy SMTP reply, REDACT ALL 4 PASSWORD VARIANTS before storing/logging!
+  let ep = 0;
+  if (rc == -11) { ep = m_ap_cd(M_ERR, M_SMTP_AUTH.off, M_SMTP_AUTH.len) - M_ERR; }
+  else if (rc == -9 || rc == -10 || rc == -8) { ep = m_ap_cd(M_ERR, M_SMTP_TLS.off, M_SMTP_TLS.len) - M_ERR; }
+  else if (rc == -6) { ep = m_ap_cd(M_ERR, M_SMTP_TO.off, M_SMTP_TO.len) - M_ERR; }
+  else if (rc == -3 || rc == -4) { ep = m_ap_cd(M_ERR, M_SMTP_CONN.off, M_SMTP_CONN.len) - M_ERR; }
+  else { ep = m_ap_cd(M_ERR, M_SMTP_ERR.off, M_SMTP_ERR.len) - M_ERR; }
+  if (rx_l > 0) {
+    mem[M_ERR + ep] = 58; mem[M_ERR + ep + 1] = 32; ep += 2;
+    let cp_l = rx_l < 512 ? rx_l : 512;
+    i = 0; while (i < cp_l) { mem[M_ERR + ep + i] = smtp_rx[i]; i += 1; }
+    ep += cp_l;
+  }
+  ep = redact_err_buf(ep);
+  zero_all_secrets();
+  em_db::fail_outbox(M_ERR, ep);
+  em_db::set_account_status(acc_id, 0, M_ERR, ep);
+  return rc;
+}
+
+func pump_outbox() {
+  let did = 0;
+  let guard = 0;
+  while (guard < 8) {
+    let cl = em_db::claim_outbox();
+    if (cl <= 0) { break; }
+    send_claimed_job();
+    did += 1;
+    guard += 1;
+  }
+  return did;
+}
+
+// ---------------- IMAP Multi-Account Sync & IDLE ----------------
+
+func find_imap_slot(acc_id) {
+  let s = 0;
+  while (s < 15) {
+    let b = slot_base(s);
+    if (st[b + 0] == 1 && st[b + 1] == acc_id) { return s; }
+    s += 1;
+  }
+  return -1;
+}
+
+func alloc_imap_slot(acc_id) {
+  let ex = find_imap_slot(acc_id);
+  if (ex >= 0) { return ex; }
+  let s = 0;
+  while (s < 15) {
+    let b = slot_base(s);
+    if (st[b + 0] == 0) {
+      let j = 0; while (j < IMAP_SLOT_STRIDE) { st[b + j] = 0; j += 1; }
+      st[b + 0] = 1;
+      st[b + 1] = acc_id;
+      st[b + 2] = -1;
+      st[b + 3] = -1;
+      st[b + 4] = -1;
+      return s;
+    }
+    s += 1;
+  }
+  return -1;
+}
+
+// Syncs one folder on connected slot s. Returns number of newly ingested messages (>=0) or <0 on IO error.
+func sync_slot_folder(s, acc_id, folder_sp, is_inbox) {
+  let rc = em_imap::slot_select(s, folder_sp);
+  if (rc < 0) { return rc; }
+  let srv_uv = st[ST_IMAP_UIDVAL];
+  em_db::get_imap_cursor(acc_id);
+  let db_uv = st[ST_IMAP_UIDVAL];
+  let db_uid = st[ST_IMAP_LAST_UID];
+  let min_uid = 1;
+  if (is_inbox) {
+    if (srv_uv > 0 && db_uv == srv_uv && db_uid > 0) { min_uid = db_uid + 1; }
+  }
+  let n_uids = em_imap::slot_uid_search(s, min_uid);
+  if (n_uids < 0) { return n_uids; }
+
+  let fetched = 0;
+  let max_uid = db_uid;
+  if (is_inbox && srv_uv > 0 && db_uv != srv_uv) { max_uid = 0; }
+  let i = 0;
+  while (i < n_uids) {
+    let uid = st[IMAP_UID_LIST + i];
+    let raw_len = em_imap::slot_uid_fetch(s, uid);
+    if (raw_len < 0) { return raw_len; }
+    if (raw_len > 0) {
+      em_mime::parse_raw_email(IO_RAW_EMAIL, raw_len);
+      let ing = em_db::ingest_inbound(acc_id);
+      if (ing == 1) {
+        emit_delta(st[ST_ING_CID], st[ST_ING_MID], acc_id);
+        fetched += 1;
+      }
+    }
+    if (uid > max_uid) { max_uid = uid; }
+    i += 1;
+  }
+  if (is_inbox && (max_uid != db_uid || (srv_uv > 0 && srv_uv != db_uv))) {
+    em_db::update_imap_cursor(acc_id, srv_uv > 0 ? srv_uv : db_uv, max_uid);
+  }
+  return fetched;
+}
+
+// Syncs an IMAP account on its assigned slot (connects if needed, syncs sync_folders_json, re-enters IDLE).
+func sync_account_now(acc_id, now) {
+  if (em_db::load_account_cfg(acc_id) < 0) { return -1; }
+  if (st[CFG_IMAP_EN] == 0 || sp_len(st[CFG_IMAP_HOST_SP]) <= 0) { return 0; }
+  let s = alloc_imap_slot(acc_id);
+  if (s < 0) { return -1; }
+  let b = slot_base(s);
+
+  // If currently in IDLE, exit IDLE cleanly first
+  if (st[b + 6] == 2) {
+    if (em_imap::slot_idle_done(s) < 0) { em_imap::slot_close(s); }
+  }
+
+  // Connect & login if disconnected
+  if (st[b + 2] < 0) {
+    let ih_sp = st[CFG_IMAP_HOST_SP];
+    st[ST_IMAP_HOST_SP] = ih_sp;
+    let rc = em_imap::slot_connect(s, st[CFG_IMAP_PORT] > 0 ? st[CFG_IMAP_PORT] : 993, st[CFG_IMAP_SEC]);
+    if (rc < 0) {
+      st[b + 9] = now + 15000;
+      st[b + 6] = 3;
+      m_ap_cd(M_ERR, M_IMAP_CONN.off, M_IMAP_CONN.len);
+      em_db::set_account_status(acc_id, 0, M_ERR, M_IMAP_CONN.len);
+      return rc;
+    }
+    let u_sp = st[CFG_IMAP_USER_SP];
+    if (sp_len(u_sp) <= 0) { u_sp = st[CFG_USER_SP]; }
+    if (sp_len(u_sp) <= 0) { u_sp = st[CFG_FROM_EMAIL_SP]; }
+    let pass_len = em_vault::load_secret(acc_id, M_PASS, 2048);
+    if (pass_len < 0) { pass_len = 0; }
+    build_redact_needles(sp_off(u_sp), sp_len(u_sp), M_PASS, pass_len);
+    let lrc = em_imap::slot_login(s, u_sp, sp_mk(M_PASS, pass_len));
+    if (lrc < 0) {
+      let el = st[ST_ERR_LEN] > 0 ? redact_err_buf(st[ST_ERR_LEN]) : 0;
+      if (el <= 0) { m_ap_cd(M_ERR, M_IMAP_AUTH.off, M_IMAP_AUTH.len); el = M_IMAP_AUTH.len; }
+      zero_all_secrets();
+      em_imap::slot_close(s);
+      st[b + 9] = now + 30000;
+      st[b + 6] = 3;
+      em_db::set_account_status(acc_id, 0, M_ERR, el);
+      return lrc;
+    }
+    zero_all_secrets();
+  }
+
+  // Parse sync_folders_json (simple JSON string array) and sync each folder
+  let f_sp = st[CFG_FOLDERS_SP];
+  let fo = sp_off(f_sp); let fl = sp_len(f_sp);
+  let tot_fetched = 0;
+  let any_folder = 0;
+  let i = 0;
+  while (i < fl) {
+    if (mem[fo + i] == 34) {
+      let st_i = i + 1;
+      i += 1;
+      while (i < fl && mem[fo + i] != 34) { i += 1; }
+      let fn_l = i - st_i;
+      if (fn_l > 0 && fn_l < 128) {
+        any_folder = 1;
+        let is_inb = m_eq_ci_cd(fo + st_i, fn_l, M_INBOX.off, M_INBOX.len);
+        let fr = sync_slot_folder(s, acc_id, sp_mk(fo + st_i, fn_l), is_inb);
+        if (fr < 0) {
+          em_imap::slot_close(s);
+          st[b + 9] = now + 15000;
+          st[b + 6] = 3;
+          return fr;
+        }
+        tot_fetched += fr;
+      }
+    }
+    i += 1;
+  }
+  if (!any_folder) {
+    m_ap_cd(M_TMP1, M_INBOX.off, M_INBOX.len);
+    let fr = sync_slot_folder(s, acc_id, sp_mk(M_TMP1, M_INBOX.len), 1);
+    if (fr < 0) {
+      em_imap::slot_close(s);
+      st[b + 9] = now + 15000;
+      st[b + 6] = 3;
+      return fr;
+    }
+    tot_fetched += fr;
+  }
+
+  em_db::set_account_status(acc_id, 1, 0, 0);
+  st[b + 7] = now;
+  // Select INBOX and enter IDLE if server supports it
+  if (st[b + 14] == 1) {
+    m_ap_cd(M_TMP1, M_INBOX.off, M_INBOX.len);
+    if (em_imap::slot_select(s, sp_mk(M_TMP1, M_INBOX.len)) == 0) {
+      if (em_imap::slot_idle_start(s) == 1) { st[b + 8] = now; }
+    }
+  }
+  return tot_fetched;
+}
+
+// ---------------- RPC Handlers ----------------
+
+func parse_account_args(args, is_test) {
+  let sp = M_TEST_CFG;
+  st[CFG_ID] = j_get_i64(j_find(args, K_ID.off, K_ID.len), 0);
+  if (st[CFG_ID] <= 0) {
+    st[CFG_ID] = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0);
+  }
+  // If editing/testing existing id, preload DB values first so omitted fields keep DB defaults!
+  if (st[CFG_ID] > 0) {
+    if (em_db::load_account_cfg(st[CFG_ID]) == 0) { sp = st[CFG_STR_POS]; }
+  } else {
+    st[CFG_SMTP_PORT] = 587;
+    st[CFG_SMTP_SEC] = 0;
+    st[CFG_IMAP_EN] = 0;
+    st[CFG_IMAP_PORT] = 993;
+    st[CFG_IMAP_SEC] = 1;
+    st[CFG_HOST_SP] = 0; st[CFG_USER_SP] = 0; st[CFG_FROM_EMAIL_SP] = 0; st[CFG_FROM_NAME_SP] = 0;
+    st[CFG_IMAP_HOST_SP] = 0; st[CFG_IMAP_USER_SP] = 0; st[CFG_NAME_SP] = 0; st[CFG_LABEL_SP] = 0;
+    st[CFG_COLOR_SP] = 0; st[CFG_AUTH_TYPE_SP] = 0; st[CFG_FOLDERS_SP] = 0; st[CFG_SIG_SP] = 0;
+  }
+  st[CFG_HAS_PASS_ARG] = 0;
+
+  let n = j_get_str(j_find(args, AK_NAME.off, AK_NAME.len), sp, 256);
+  if (n >= 0) { st[CFG_NAME_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find(args, AK_LABEL.off, AK_LABEL.len), sp, 256);
+  if (n >= 0) { st[CFG_LABEL_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_COLOR.off, AK_COLOR.len), sp_mk(AK_COLOR_S.off, AK_COLOR_S.len)), sp, 64);
+  if (n >= 0) { st[CFG_COLOR_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_AUTH.off, AK_AUTH.len), sp_mk(AK_AUTH_S.off, AK_AUTH_S.len)), sp, 64);
+  if (n >= 0) { st[CFG_AUTH_TYPE_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_FEMAIL.off, AK_FEMAIL.len), sp_mk(AK_FEMAIL_S.off, AK_FEMAIL_S.len)), sp, 320);
+  if (n >= 0) { st[CFG_FROM_EMAIL_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_FNAME.off, AK_FNAME.len), sp_mk(AK_FNAME_S.off, AK_FNAME_S.len)), sp, 256);
+  if (n >= 0) { st[CFG_FROM_NAME_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_SHOST.off, AK_SHOST.len), sp_mk(AK_SHOST_S.off, AK_SHOST_S.len)), sp, 256);
+  if (n >= 0) { st[CFG_HOST_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  let p_idx = j_find2(args, sp_mk(AK_SPORT.off, AK_SPORT.len), sp_mk(AK_SPORT_S.off, AK_SPORT_S.len));
+  if (p_idx >= 0) { st[CFG_SMTP_PORT] = j_get_i64(p_idx, -1); }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_SSEC.off, AK_SSEC.len), sp_mk(AK_SSEC_S.off, AK_SSEC_S.len)), sp, 32);
+  if (n > 0) { st[CFG_SMTP_SEC] = parse_sec_mem(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_SUSER.off, AK_SUSER.len), sp_mk(AK_SUSER_S.off, AK_SUSER_S.len)), sp, 256);
+  if (n >= 0) { st[CFG_USER_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  let ie_idx = j_find2(args, sp_mk(AK_IEN.off, AK_IEN.len), sp_mk(AK_IEN_S.off, AK_IEN_S.len));
+  if (ie_idx >= 0) { st[CFG_IMAP_EN] = j_get_bool(ie_idx, 0); }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_IHOST.off, AK_IHOST.len), sp_mk(AK_IHOST_S.off, AK_IHOST_S.len)), sp, 256);
+  if (n >= 0) { st[CFG_IMAP_HOST_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  let ip_idx = j_find2(args, sp_mk(AK_IPORT.off, AK_IPORT.len), sp_mk(AK_IPORT_S.off, AK_IPORT_S.len));
+  if (ip_idx >= 0) { st[CFG_IMAP_PORT] = j_get_i64(ip_idx, -1); }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_ISEC.off, AK_ISEC.len), sp_mk(AK_ISEC_S.off, AK_ISEC_S.len)), sp, 32);
+  if (n > 0) { st[CFG_IMAP_SEC] = parse_sec_mem(sp, n); sp += n + 1; }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_IUSER.off, AK_IUSER.len), sp_mk(AK_IUSER_S.off, AK_IUSER_S.len)), sp, 256);
+  if (n >= 0) { st[CFG_IMAP_USER_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  let sf_idx = j_find2(args, sp_mk(AK_FOLDERS.off, AK_FOLDERS.len), sp_mk(AK_FOLDERS_S.off, AK_FOLDERS_S.len));
+  if (sf_idx >= 0) {
+    let sk = json::node_kind(sf_idx);
+    if (sk == J_ARRAY) {
+      let ro = json::node_off(sf_idx);
+      let rl = json::node_len(sf_idx);
+      if (rl > 0 && rl < 1000) {
+        let i = 0; while (i < rl) { mem[sp + i] = j_src[ro + i]; i += 1; }
+        st[CFG_FOLDERS_SP] = sp_mk(sp, rl); sp += rl + 1;
+      }
+    } else if (sk == J_STRING) {
+      n = j_get_str(sf_idx, sp, 1000);
+      if (n > 0) { st[CFG_FOLDERS_SP] = sp_mk(sp, n); sp += n + 1; }
+    }
+  }
+
+  n = j_get_str(j_find2(args, sp_mk(AK_SIG.off, AK_SIG.len), sp_mk(AK_SIG_S.off, AK_SIG_S.len)), sp, 2048);
+  if (n >= 0) { st[CFG_SIG_SP] = sp_mk(sp, n); sp += n + 1; }
+
+  // Password goes strictly into M_PASS
+  let pw_len = 0;
+  let pw_idx = j_find(args, AK_PASS.off, AK_PASS.len);
+  if (pw_idx >= 0 && json::node_kind(pw_idx) == J_STRING) {
+    let pl = j_get_str(pw_idx, M_PASS, 2048);
+    if (pl >= 0) { pw_len = pl; st[CFG_HAS_PASS_ARG] = 1; }
+  }
+  st[CFG_STR_POS] = sp;
+  return pw_len;
+}
+
+func handle_email_save(args) {
+  let pw_len = parse_account_args(args, 0);
+  // Strict validation
+  let fe_sp = st[CFG_FROM_EMAIL_SP];
+  let h_sp = st[CFG_HOST_SP];
+  if (!valid_email(sp_off(fe_sp), sp_len(fe_sp)) || !valid_host(sp_off(h_sp), sp_len(h_sp))) {
+    zero_all_secrets(); send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0;
+  }
+  if (st[CFG_SMTP_PORT] < 1 || st[CFG_SMTP_PORT] > 65535) {
+    zero_all_secrets(); send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0;
+  }
+  if (has_crlf_or_nul(sp_off(st[CFG_FROM_NAME_SP]), sp_len(st[CFG_FROM_NAME_SP])) || has_crlf_or_nul(sp_off(st[CFG_USER_SP]), sp_len(st[CFG_USER_SP])) || has_crlf_or_nul(M_PASS, pw_len)) {
+    zero_all_secrets(); send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0;
+  }
+  if (st[CFG_IMAP_EN] == 1 && sp_len(st[CFG_IMAP_HOST_SP]) > 0) {
+    if (!valid_host(sp_off(st[CFG_IMAP_HOST_SP]), sp_len(st[CFG_IMAP_HOST_SP])) || st[CFG_IMAP_PORT] < 1 || st[CFG_IMAP_PORT] > 65535) {
+      zero_all_secrets(); send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0;
+    }
+  }
+  let at_sp = st[CFG_AUTH_TYPE_SP];
+  if (sp_len(at_sp) > 0) {
+    let ok_at = m_eq_cd(sp_off(at_sp), sp_len(at_sp), M_APP_PW.off, M_APP_PW.len)
+             || m_eq_cd(sp_off(at_sp), sp_len(at_sp), M_OA_G.off, M_OA_G.len)
+             || m_eq_cd(sp_off(at_sp), sp_len(at_sp), M_OA_M.off, M_OA_M.len);
+    if (!ok_at) { zero_all_secrets(); send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+  }
+
+  let r = em_db::save_account(pw_len);
+  zero_all_secrets();
+  if (r < 0) { send_err_cd(-105, M_ERR_DB.off, M_ERR_DB.len); return 0; }
+  // Force reconnect if account was already open on an IMAP slot
+  if (st[CFG_ID] > 0) {
+    let sl = find_imap_slot(st[CFG_ID]);
+    if (sl >= 0) { em_imap::slot_close(sl); }
+  }
+  send_ok_raw(M_JSON_RESP, st[ST_RESP_LEN]);
+  return 0;
+}
+
+func handle_email_test(args) {
+  let pw_len = parse_account_args(args, 1);
+  if (pw_len == 0 && st[CFG_ID] > 0) {
+    let vl = em_vault::load_secret(st[CFG_ID], M_PASS, 2048);
+    if (vl > 0) { pw_len = vl; }
+  }
+  let h_sp = st[CFG_HOST_SP];
+  let u_sp = st[CFG_USER_SP];
+  if (!valid_host(sp_off(h_sp), sp_len(h_sp)) || st[CFG_SMTP_PORT] < 1 || st[CFG_SMTP_PORT] > 65535) {
+    zero_all_secrets(); send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0;
+  }
+
+  build_redact_needles(sp_off(u_sp), sp_len(u_sp), M_PASS, pw_len);
+
+  // 1. REAL SMTP check (TCP + TLS/STARTTLS + EHLO + AUTH)
+  smtp::reset();
+  smtp_copy_cfg(0, sp_off(h_sp), sp_len(h_sp));
+  smtp_copy_cfg(512, sp_off(u_sp), sp_len(u_sp));
+  smtp_copy_cfg(1024, M_PASS, pw_len);
+  let ca_l = st[ST_CA_LEN];
+  if (ca_l > 0) { smtp_copy_cfg(2560, M_CA_FILE, ca_l); smtp::set_ca_file(2560, ca_l); }
+  smtp::set_server(0, sp_len(h_sp), st[CFG_SMTP_PORT], st[CFG_SMTP_SEC]);
+  smtp::set_timeout(12000);
+  smtp::set_auth_mode((sp_len(u_sp) == 0 && pw_len == 0) ? 3 : 0);
+  smtp::set_auth(512, sp_len(u_sp), 1024, pw_len);
+
+  let s_rc = smtp::test_auth();
+  let s_code = smtp::last_reply_code();
+  let s_rx_l = smtp_meta[8];
+  let s_ok = s_rc == 0 ? 1 : 0;
+  let sm_len = 0;
+  if (s_ok) {
+    sm_len = m_ap_cd(M_ERR, M_SMTP_OK.off, M_SMTP_OK.len) - M_ERR;
+  } else {
+    if (s_rc == -11) { sm_len = m_ap_cd(M_ERR, M_SMTP_AUTH.off, M_SMTP_AUTH.len) - M_ERR; }
+    else if (s_rc == -9 || s_rc == -10 || s_rc == -8) { sm_len = m_ap_cd(M_ERR, M_SMTP_TLS.off, M_SMTP_TLS.len) - M_ERR; }
+    else if (s_rc == -6) { sm_len = m_ap_cd(M_ERR, M_SMTP_TO.off, M_SMTP_TO.len) - M_ERR; }
+    else if (s_rc == -3 || s_rc == -4) { sm_len = m_ap_cd(M_ERR, M_SMTP_CONN.off, M_SMTP_CONN.len) - M_ERR; }
+    else { sm_len = m_ap_cd(M_ERR, M_SMTP_ERR.off, M_SMTP_ERR.len) - M_ERR; }
+    if (s_rx_l > 0) {
+      mem[M_ERR + sm_len] = 58; mem[M_ERR + sm_len + 1] = 32; sm_len += 2;
+      let cp = s_rx_l < 256 ? s_rx_l : 256;
+      let i = 0; while (i < cp) { mem[M_ERR + sm_len + i] = smtp_rx[i]; i += 1; }
+      sm_len += cp;
+    }
+    sm_len = redact_err_buf(sm_len);
+  }
+  // Save SMTP message into M_ERR_TMP + 8192 (disjoint from M_TMP1 used by em_imap DNS)
+  m_cpy(M_ERR_TMP + 8192, M_ERR, sm_len);
+
+  // 2. REAL IMAP check (if imapEnabled or imapHost provided)
+  let ih_sp = st[CFG_IMAP_HOST_SP];
+  let do_imap = (st[CFG_IMAP_EN] == 1 || sp_len(ih_sp) > 0) ? 1 : 0;
+  let i_ok = 1;
+  let i_skip = 1;
+  let i_mbox = 0;
+  let im_len = 0;
+  if (do_imap) {
+    i_skip = 0;
+    if (!valid_host(sp_off(ih_sp), sp_len(ih_sp)) || st[CFG_IMAP_PORT] < 1 || st[CFG_IMAP_PORT] > 65535) {
+      i_ok = 0;
+      im_len = m_ap_cd(M_ERR, M_IMAP_CONN.off, M_IMAP_CONN.len) - M_ERR;
+    } else {
+      let iu_sp = st[CFG_IMAP_USER_SP];
+      if (sp_len(iu_sp) <= 0) { iu_sp = u_sp; }
+      if (sp_len(iu_sp) <= 0) { iu_sp = st[CFG_FROM_EMAIL_SP]; }
+      st[ST_IMAP_HOST_SP] = ih_sp;
+      st[ST_ERR_LEN] = 0;
+      let i_rc = em_imap::test_connection(st[CFG_IMAP_PORT], st[CFG_IMAP_SEC], iu_sp, sp_mk(M_PASS, pw_len));
+      if (i_rc == 0) {
+        i_ok = 1;
+        i_mbox = st[ST_IMAP_MBOX_CNT];
+        im_len = m_ap_cd(M_ERR, M_IMAP_OK.off, M_IMAP_OK.len) - M_ERR;
+      } else {
+        i_ok = 0;
+        let pre_o = M_IMAP_ERR.off; let pre_l = M_IMAP_ERR.len;
+        if (i_rc == -7) { pre_o = M_IMAP_AUTH.off; pre_l = M_IMAP_AUTH.len; }
+        else if (i_rc == -3) { pre_o = M_IMAP_TLS.off; pre_l = M_IMAP_TLS.len; }
+        else if (i_rc == -1 || i_rc == -2) { pre_o = M_IMAP_CONN.off; pre_l = M_IMAP_CONN.len; }
+        else if (i_rc == -8) { pre_o = M_IMAP_SEL.off; pre_l = M_IMAP_SEL.len; }
+        let raw_el = st[ST_ERR_LEN];
+        if (raw_el > 0) {
+          // Move raw server reply to M_TMP2, prepend Vietnamese summary, then redact
+          m_cpy(M_TMP2, M_ERR, raw_el);
+          let p = m_ap_cd(M_ERR, pre_o, pre_l);
+          mem[p] = 58; mem[p + 1] = 32; p += 2;
+          p = m_cpy(p, M_TMP2, raw_el < 256 ? raw_el : 256);
+          im_len = redact_err_buf(p - M_ERR);
+        } else {
+          im_len = m_ap_cd(M_ERR, pre_o, pre_l) - M_ERR;
+        }
+      }
+    }
+  } else {
+    im_len = m_ap_cd(M_ERR, M_IMAP_SKIP.off, M_IMAP_SKIP.len) - M_ERR;
+  }
+
+  // Zeroize ALL secrets immediately!
+  zero_all_secrets();
+
+  let all_ok = (s_ok && i_ok) ? 1 : 0;
+  let p = m_ap_cd(M_JSON_RESP, R_TC_1.off, R_TC_1.len);
+  p = all_ok ? m_ap_cd(p, R_TRUE.off, R_TRUE.len) : m_ap_cd(p, R_FALSE.off, R_FALSE.len);
+  p = m_ap_cd(p, R_TC_SMTP.off, R_TC_SMTP.len);
+  p = s_ok ? m_ap_cd(p, R_TRUE.off, R_TRUE.len) : m_ap_cd(p, R_FALSE.off, R_FALSE.len);
+  if (s_code > 0) { p = m_ap_cd(p, R_TC_RC.off, R_TC_RC.len); p = m_ap_i(p, s_code); }
+  p = m_ap_cd(p, R_TC_MSG.off, R_TC_MSG.len);
+  p = m_ap_jstr(p, M_ERR_TMP + 8192, sm_len);
+  p = m_ap_cd(p, R_TC_IMAP.off, R_TC_IMAP.len);
+  p = i_ok ? m_ap_cd(p, R_TRUE.off, R_TRUE.len) : m_ap_cd(p, R_FALSE.off, R_FALSE.len);
+  if (i_skip) { p = m_ap_cd(p, R_TC_SKIP.off, R_TC_SKIP.len); }
+  else if (i_ok) { p = m_ap_cd(p, R_TC_MBOX.off, R_TC_MBOX.len); p = m_ap_i(p, i_mbox); }
+  p = m_ap_cd(p, R_TC_MSG.off, R_TC_MSG.len);
+  p = m_ap_jstr(p, M_ERR, im_len);
+  p = m_ap_cd(p, R_TC_END.off, R_TC_END.len);
+  if (all_ok) {
+    m_ap_cd(M_TMP2, M_TC_ALL_OK.off, M_TC_ALL_OK.len);
+    p = m_ap_jstr(p, M_TMP2, M_TC_ALL_OK.len);
+  } else if (!s_ok) {
+    p = m_ap_jstr(p, M_ERR_TMP + 8192, sm_len);
+  } else {
+    p = m_ap_jstr(p, M_ERR, im_len);
+  }
+  mem[p] = 125; p += 1;
+  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  return 0;
+}
+
+func handle_email_sync_now(args) {
+  let req_acc = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0);
+  if (req_acc <= 0) { req_acc = j_get_i64(j_find(args, K_ID.off, K_ID.len), 0); }
+  let synced = 0;
+  let fetched = 0;
+  let now = st[ST_NOW_MS];
+  if (req_acc > 0) {
+    let r = sync_account_now(req_acc, now);
+    if (r >= 0) { synced = 1; fetched = r; }
+  } else {
+    let cnt = em_db::list_imap_accounts(ST_ACTIVE_ACCS);
+    let i = 0;
+    while (i < cnt) {
+      let r = sync_account_now(st[ST_ACTIVE_ACCS + i], now);
+      if (r >= 0) { synced += 1; fetched += r; }
+      i += 1;
+    }
+  }
+  let p = m_ap_cd(M_JSON_RESP, R_SYNC_1.off, R_SYNC_1.len);
+  p = m_ap_i(p, synced);
+  p = m_ap_cd(p, R_SYNC_2.off, R_SYNC_2.len);
+  p = m_ap_i(p, fetched);
+  p = m_ap_cd(p, R_SYNC_3.off, R_SYNC_3.len);
+  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  return 0;
+}
+
+func handle_start_direct(args) {
+  let acc_id = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0);
+  let sp = M_TEST_CFG + 8192;
+  let to_idx = j_find2(args, sp_mk(AK_PHONE_EXT.off, AK_PHONE_EXT.len), sp_mk(AK_PHONE_EXT_S.off, AK_PHONE_EXT_S.len));
+  if (to_idx < 0) { to_idx = j_find2(args, sp_mk(AK_TO.off, AK_TO.len), sp_mk(AK_EMAIL.off, AK_EMAIL.len)); }
+  if (to_idx < 0) { to_idx = j_find(args, AK_PEER_EMAIL.off, AK_PEER_EMAIL.len); }
+  let to_l = j_get_str(to_idx, sp, 320);
+  if (to_l <= 0 || !valid_email(sp, to_l)) { send_err_cd(-100, M_ERR_INJ.off, M_ERR_INJ.len); return 0; }
+  let to_sp = sp_mk(sp, to_l); sp += to_l + 1;
+
+  let sub_l = j_get_str(j_find(args, AK_SUBJ.off, AK_SUBJ.len), sp, 1024);
+  let sub_sp = sub_l > 0 ? sp_mk(sp, sub_l) : 0; if (sub_l > 0) { sp += sub_l + 1; }
+
+  let cc_l = j_get_str(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
+
+  let dn_l = j_get_str(j_find2(args, sp_mk(AK_DNAME.off, AK_DNAME.len), sp_mk(AK_DNAME_S.off, AK_DNAME_S.len)), sp, 256);
+  st[ST_ARG_DNAME_SP] = dn_l > 0 ? sp_mk(sp, dn_l) : 0; if (dn_l > 0) { sp += dn_l + 1; }
+
+  let tx_idx = j_find2(args, sp_mk(AK_INIT_MSG.off, AK_INIT_MSG.len), sp_mk(AK_INIT_MSG_S.off, AK_INIT_MSG_S.len));
+  if (tx_idx < 0) { tx_idx = j_find2(args, sp_mk(AK_TEXT.off, AK_TEXT.len), sp_mk(AK_BODY.off, AK_BODY.len)); }
+  let tx_l = j_get_str(tx_idx, M_MIME_TEXT, 400000);
+  let tx_sp = tx_l > 0 ? sp_mk(M_MIME_TEXT, tx_l) : 0;
+
+  let rc = em_db::op_start_direct_db(acc_id, to_sp, sub_sp, tx_sp);
+  if (rc < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+  let cid = st[ST_OUT_CONV_ID];
+  let mid = st[ST_OUT_MSG_ID];
+  let aid = st[ST_OUT_ACC_ID];
+  let sent_now = 0;
+  if (mid > 0) { sent_now = pump_outbox(); }
+
+  let p = m_ap_cd(M_JSON_RESP, R_SD_1.off, R_SD_1.len);
+  p = m_ap_i(p, mid);
+  p = m_ap_cd(p, R_SD_2.off, R_SD_2.len);
+  p = m_ap_i(p, cid);
+  p = m_ap_cd(p, R_SD_3.off, R_SD_3.len);
+  p = m_ap_i(p, aid);
+  p = m_ap_cd(p, R_SD_4.off, R_SD_4.len);
+  if (mid == 0) { p = m_ap_cd(p, R_SD_CREATED.off, R_SD_CREATED.len); }
+  else if (sent_now > 0) { p = m_ap_cd(p, R_SD_SENT.off, R_SD_SENT.len); }
+  else { p = m_ap_cd(p, R_SD_QUEUED.off, R_SD_QUEUED.len); }
+  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  return 0;
+}
+
+func handle_send_message(args) {
+  let cid = j_get_i64(j_find2(args, sp_mk(AK_CONV_ID.off, AK_CONV_ID.len), sp_mk(AK_CONV_ID_S.off, AK_CONV_ID_S.len)), 0);
+  if (cid <= 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+  let req_acc = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0);
+  let rto = j_get_i64(j_find2(args, sp_mk(AK_RTO.off, AK_RTO.len), sp_mk(AK_RTO_S.off, AK_RTO_S.len)), 0);
+
+  let sp = M_TEST_CFG + 8192;
+  let sub_l = j_get_str(j_find(args, AK_SUBJ.off, AK_SUBJ.len), sp, 1024);
+  st[ST_ARG_SUBJ_SP] = sub_l > 0 ? sp_mk(sp, sub_l) : 0; if (sub_l > 0) { sp += sub_l + 1; }
+  let cc_l = j_get_str(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
+  let att_l = j_get_str(j_find2(args, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len)), sp, 256);
+  st[ST_ARG_ATT_SP] = att_l > 0 ? sp_mk(sp, att_l) : 0; if (att_l > 0) { sp += att_l + 1; }
+  st[ST_ARG_BATCH_SP] = 0; st[ST_ARG_BIDX] = 0;
+
+  let tx_idx = j_find2(args, sp_mk(AK_TEXT.off, AK_TEXT.len), sp_mk(AK_BODY.off, AK_BODY.len));
+  let tx_l = j_get_str(tx_idx, M_MIME_TEXT, 400000);
+  if (tx_l < 0) { tx_l = 0; }
+
+  let rc = em_db::op_enqueue_msg_db(cid, sp_mk(M_MIME_TEXT, tx_l), rto, req_acc);
+  if (rc < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+  let mid = st[ST_OUT_MSG_ID];
+  let aid = st[ST_OUT_ACC_ID];
+  let sent_now = pump_outbox();
+
+  let p = m_ap_cd(M_JSON_RESP, R_SD_1.off, R_SD_1.len);
+  p = m_ap_i(p, mid);
+  p = m_ap_cd(p, R_SD_2.off, R_SD_2.len);
+  p = m_ap_i(p, cid);
+  p = m_ap_cd(p, R_SD_3.off, R_SD_3.len);
+  p = m_ap_i(p, aid);
+  p = m_ap_cd(p, R_SD_4.off, R_SD_4.len);
+  p = sent_now > 0 ? m_ap_cd(p, R_SD_SENT.off, R_SD_SENT.len) : m_ap_cd(p, R_SD_QUEUED.off, R_SD_QUEUED.len);
+  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  return 0;
+}
+
+func handle_send_batch(args) {
+  let cid = j_get_i64(j_find2(args, sp_mk(AK_CONV_ID.off, AK_CONV_ID.len), sp_mk(AK_CONV_ID_S.off, AK_CONV_ID_S.len)), 0);
+  let parts = j_find2(args, sp_mk(AK_PARTS.off, AK_PARTS.len), sp_mk(AK_ITEMS.off, AK_ITEMS.len));
+  if (cid <= 0 || parts < 0 || json::node_kind(parts) != J_ARRAY) {
+    send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0;
+  }
+  let req_acc = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0);
+  let rto = j_get_i64(j_find2(args, sp_mk(AK_RTO.off, AK_RTO.len), sp_mk(AK_RTO_S.off, AK_RTO_S.len)), 0);
+
+  let sp = M_TEST_CFG + 8192;
+  let sub_l = j_get_str(j_find(args, AK_SUBJ.off, AK_SUBJ.len), sp, 1024);
+  st[ST_ARG_SUBJ_SP] = sub_l > 0 ? sp_mk(sp, sub_l) : 0; if (sub_l > 0) { sp += sub_l + 1; }
+  let cc_l = j_get_str(j_find(args, AK_CC.off, AK_CC.len), sp, 1024);
+  st[ST_ARG_CC_SP] = cc_l > 0 ? sp_mk(sp, cc_l) : 0; if (cc_l > 0) { sp += cc_l + 1; }
+  let cb_l = j_get_str(j_find2(args, sp_mk(AK_CBID.off, AK_CBID.len), sp_mk(AK_CBID_S.off, AK_CBID_S.len)), sp, 128);
+  let cb_sp = cb_l > 0 ? sp_mk(sp, cb_l) : 0; if (cb_l > 0) { sp += cb_l + 1; }
+  st[ST_ARG_BATCH_SP] = cb_sp;
+
+  let pcnt = json::node_size(parts);
+  let resp_p = m_ap_cd(M_JSON_RESP, R_BAT_1.off, R_BAT_1.len);
+  resp_p = m_ap_jstr(resp_p, sp_off(cb_sp), sp_len(cb_sp));
+  resp_p = m_ap_cd(resp_p, R_BAT_2.off, R_BAT_2.len);
+  resp_p = m_ap_jstr(resp_p, sp_off(cb_sp), sp_len(cb_sp));
+  resp_p = m_ap_cd(resp_p, R_BAT_3.off, R_BAT_3.len);
+
+  let i = 0;
+  let first = 1;
+  while (i < pcnt && i < 16) {
+    let elem = json::arr_get(parts, i);
+    if (elem >= 0 && json::node_kind(elem) == J_OBJECT) {
+      let tx_l = j_get_str(j_find2(elem, sp_mk(AK_TEXT.off, AK_TEXT.len), sp_mk(AK_BODY.off, AK_BODY.len)), M_MIME_TEXT, 400000);
+      if (tx_l < 0) { tx_l = 0; }
+      let att_l = j_get_str(j_find2(elem, sp_mk(AK_STAGED.off, AK_STAGED.len), sp_mk(AK_STAGED_S.off, AK_STAGED_S.len)), sp, 256);
+      st[ST_ARG_ATT_SP] = att_l > 0 ? sp_mk(sp, att_l) : 0;
+      st[ST_ARG_BIDX] = i;
+      if (em_db::op_enqueue_msg_db(cid, sp_mk(M_MIME_TEXT, tx_l), rto, req_acc) == 0) {
+        let mid = st[ST_OUT_MSG_ID];
+        let aid = st[ST_OUT_ACC_ID];
+        let sent_now = pump_outbox();
+        if (!first) { mem[resp_p] = 44; resp_p += 1; }
+        first = 0;
+        resp_p = m_ap_cd(resp_p, R_SD_1.off, R_SD_1.len);
+        resp_p = m_ap_i(resp_p, mid);
+        resp_p = m_ap_cd(resp_p, R_SD_2.off, R_SD_2.len);
+        resp_p = m_ap_i(resp_p, cid);
+        resp_p = m_ap_cd(resp_p, R_SD_3.off, R_SD_3.len);
+        resp_p = m_ap_i(resp_p, aid);
+        resp_p = m_ap_cd(resp_p, R_SD_4.off, R_SD_4.len);
+        resp_p = sent_now > 0 ? m_ap_cd(resp_p, R_SD_SENT.off, R_SD_SENT.len) : m_ap_cd(resp_p, R_SD_QUEUED.off, R_SD_QUEUED.len);
+      }
+    }
+    i += 1;
+  }
+  mem[resp_p] = 93; mem[resp_p + 1] = 125; resp_p += 2;
+  send_ok_raw(M_JSON_RESP, resp_p - M_JSON_RESP);
+  return 0;
+}
+
+// ---------------- Public lifecycle & NDJSON dispatch ----------------
+
+export func init() {
+  json::init();
+  smtp::init();
+  em_mime::init();
+  em_imap::init();
+  em_db::init_and_migrate();
+  em_db::recover_outbox();
+  return 0;
+}
+
+export func line_too_long() {
+  st[ST_REQ_ID_LEN] = 0;
+  send_err_cd(-100, M_ERR_LONG.off, M_ERR_LONG.len);
+  return 0;
+}
+
+export func handle_line(off, len) {
+  st[ST_REQ_ID_LEN] = 0;
+  // Ensure json.src holds line
+  let cur_js = region_len(j_src);
+  if (cur_js < len + 16) { region_grow(j_src, (len + 16) - cur_js); }
+  let i = 0;
+  while (i < len) { j_src[i] = mem[off + i]; i += 1; }
+  let nc = json::parse(len);
+  if (nc < 1 || json::node_kind(0) != J_OBJECT) {
+    send_err_cd(-100, M_ERR_JSON.off, M_ERR_JSON.len);
+    return 0;
+  }
+
+  // Extract raw JSON id token
+  let id_idx = j_find(0, K_ID.off, K_ID.len);
+  if (id_idx >= 0) {
+    let ioff = json::node_off(id_idx);
+    let ilen = json::node_len(id_idx);
+    if (ilen > 0 && ilen <= 128) {
+      i = 0; while (i < ilen) { mem[M_JSON_RESP + 250000 + i] = j_src[ioff + i]; i += 1; }
+      st[ST_REQ_ID_OFF] = M_JSON_RESP + 250000;
+      st[ST_REQ_ID_LEN] = ilen;
+    }
+  }
+
+  let op_idx = j_find(0, K_OP.off, K_OP.len);
+  let op_l = j_get_str(op_idx, M_TMP1, 128);
+  if (op_l <= 0) {
+    send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len);
+    return 0;
+  }
+  let args = j_find(0, K_ARGS.off, K_ARGS.len);
+  if (args < 0) { args = j_find(0, K_PARAMS.off, K_PARAMS.len); }
+  if (args >= 0 && json::node_kind(args) != J_OBJECT) { args = -1; }
+
+  if (m_eq_cd(M_TMP1, op_l, OP_PING.off, OP_PING.len)) {
+    m_ap_cd(M_JSON_RESP, R_PONG.off, R_PONG.len);
+    send_ok_raw(M_JSON_RESP, R_PONG.len);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_INFO.off, OP_INFO.len)) {
+    m_ap_cd(M_JSON_RESP, R_INFO.off, R_INFO.len);
+    send_ok_raw(M_JSON_RESP, R_INFO.len);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_EM_LIST.off, OP_EM_LIST.len)) {
+    let inc = j_get_bool(j_find2(args, sp_mk(AK_INC_DIS.off, AK_INC_DIS.len), sp_mk(AK_INC_DIS_S.off, AK_INC_DIS_S.len)), 0);
+    if (em_db::list_accounts(inc) < 0) { send_err_cd(-105, M_ERR_DB.off, M_ERR_DB.len); return 0; }
+    send_ok_raw(M_JSON_RESP, st[ST_RESP_LEN]);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_EM_SAVE.off, OP_EM_SAVE.len)) {
+    if (args < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    handle_email_save(args);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_EM_DEL.off, OP_EM_DEL.len)) {
+    let did = j_get_i64(j_find(args, K_ID.off, K_ID.len), 0);
+    if (did <= 0) { did = j_get_i64(j_find2(args, sp_mk(AK_CAID.off, AK_CAID.len), sp_mk(AK_CAID_S.off, AK_CAID_S.len)), 0); }
+    if (did <= 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    let sl = find_imap_slot(did);
+    if (sl >= 0) { em_imap::slot_logout(sl); st[slot_base(sl)] = 0; }
+    if (em_db::delete_account(did) < 0) { send_err_cd(-104, M_ERR_NOT_FOUND.off, M_ERR_NOT_FOUND.len); return 0; }
+    send_ok_raw(M_JSON_RESP, st[ST_RESP_LEN]);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_EM_TEST.off, OP_EM_TEST.len)) {
+    if (args < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    handle_email_test(args);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_EM_SYNC.off, OP_EM_SYNC.len)) {
+    handle_email_sync_now(args);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_START_DIRECT.off, OP_START_DIRECT.len)) {
+    if (args < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    handle_start_direct(args);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_SEND_MSG.off, OP_SEND_MSG.len)) {
+    if (args < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    handle_send_message(args);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_SEND_BATCH.off, OP_SEND_BATCH.len)) {
+    if (args < 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    handle_send_batch(args);
+    return 0;
+  }
+  if (m_eq_cd(M_TMP1, op_l, OP_DL_ATT.off, OP_DL_ATT.len)) {
+    let aid = j_get_i64(j_find2(args, sp_mk(AK_ATT_ID.off, AK_ATT_ID.len), sp_mk(AK_ATT_ID_S.off, AK_ATT_ID_S.len)), 0);
+    if (aid <= 0) { aid = j_get_i64(j_find(args, K_ID.off, K_ID.len), 0); }
+    if (aid <= 0) { send_err_cd(-100, M_ERR_ARGS.off, M_ERR_ARGS.len); return 0; }
+    if (em_db::op_download_attachment_db(aid) < 0) { send_err_cd(-104, M_ERR_NOT_FOUND.off, M_ERR_NOT_FOUND.len); return 0; }
+    send_ok_raw(M_JSON_RESP, st[ST_RESP_LEN]);
+    return 0;
+  }
+  send_err_cd(-102, M_ERR_UNSUP.off, M_ERR_UNSUP.len);
+  return 0;
+}
+
+// Fills struct pollfd array starting at aux[AUX_POLL+8..] for all active IMAP IDLE sockets.
+// Entry 0 (aux[AUX_POLL..+8)) is stdin (fd 0). Returns total nfds (1..16).
+export func poll_fill() {
+  let nfds = 1;
+  let s = 0;
+  while (s < 15) {
+    let b = slot_base(s);
+    if (st[b + 0] == 1 && st[b + 6] == 2 && st[b + 2] >= 0) {
+      let po = AUX_POLL + nfds * 8;
+      aux_st32le(po, st[b + 2]);
+      aux_st16le(po + 4, 1); // POLLIN
+      aux_st16le(po + 6, 0);
+      st[4900 + nfds] = s;
+      nfds += 1;
+    }
+    s += 1;
+  }
+  return nfds;
+}
+
+// Handles poll revents on IMAP sockets (indices 1..nfds-1).
+export func poll_handle(nfds, now) {
+  st[ST_NOW_MS] = now;
+  let i = 1;
+  while (i < nfds) {
+    let rev = aux_ld16le(AUX_POLL + i * 8 + 6);
+    if ((rev & 0x19) != 0) {
+      let s = st[4900 + i];
+      let b = slot_base(s);
+      let acc_id = st[b + 1];
+      let chk = em_imap::slot_idle_check(s);
+      if (chk == 1) { sync_account_now(acc_id, now); }
+      else if (chk < 0) { st[b + 9] = now + 5000; st[b + 6] = 3; }
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+// Periodic non-blocking tick: claims outbox jobs + reconciles active IMAP accounts (IDLE + 45s fallback poll).
+export func tick(now) {
+  st[ST_NOW_MS] = now;
+  let active = 0;
+
+  // 1. Outbound SMTP outbox pump every 250ms
+  if (now - st[ST_LAST_OB_MS] >= 250) {
+    st[ST_LAST_OB_MS] = now;
+    if (pump_outbox() > 0) { active = 1; }
+  }
+
+  // 2. Reconcile IMAP accounts every 1500ms (respects paused_at & enabled, fallback sync every 45s)
+  if (now - st[ST_LAST_IMAP_SCAN_MS] >= 1500) {
+    st[ST_LAST_IMAP_SCAN_MS] = now;
+    let cnt = em_db::list_imap_accounts(ST_ACTIVE_ACCS);
+
+    // Close any slot whose account is no longer active/unpaused
+    let s = 0;
+    while (s < 15) {
+      let b = slot_base(s);
+      if (st[b + 0] == 1) {
+        let aid = st[b + 1];
+        let keep = 0;
+        let k = 0;
+        while (k < cnt) { if (st[ST_ACTIVE_ACCS + k] == aid) { keep = 1; break; } k += 1; }
+        if (!keep) {
+          em_imap::slot_logout(s);
+          st[b + 0] = 0;
+        }
+      }
+      s += 1;
+    }
+
+    // Ensure every active IMAP account is connected/synced (initial sync + 45s fallback poll)
+    let i = 0;
+    while (i < cnt) {
+      let aid = st[ST_ACTIVE_ACCS + i];
+      let sl = alloc_imap_slot(aid);
+      if (sl >= 0) {
+        let b = slot_base(sl);
+        let due = 0;
+        if (st[b + 6] == 0) { due = 1; }
+        else if (st[b + 6] == 3 && now >= st[b + 9]) { due = 1; }
+        else if (now - st[b + 7] >= 45000) { due = 1; }
+        if (due) {
+          sync_account_now(aid, now);
+          active = 1;
+        }
+      }
+      i += 1;
+    }
+  }
+  return active;
+}
+
+export func shutdown() {
+  let s = 0;
+  while (s < 15) {
+    let b = slot_base(s);
+    if (st[b + 0] == 1) { em_imap::slot_logout(s); st[b + 0] = 0; }
+    s += 1;
+  }
+  zero_all_secrets();
+  em_db::db_close();
+  return 0;
+}

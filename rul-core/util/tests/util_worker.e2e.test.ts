@@ -14,7 +14,7 @@
  */
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -1134,6 +1134,100 @@ describe("RS-V4 #380 M2: templates.testSmtpConnection & campaigns.sendEmailOutre
           expect(sink).not.toContain(secret);
         }
       }
+    } finally {
+      await mock.close();
+      db.close();
+    }
+  });
+
+  test("RS #571 Wave 3 compat: falls back to email_accounts + AES-256-GCM secret_vault when smtp_servers.password is empty", async () => {
+    const dd = mkdtempSync(join(testTmpRoot, "smtp-vault-compat-"));
+    const secDir = join(dd, "secrets");
+    mkdirSync(secDir, { mode: 0o700, recursive: true });
+
+    const keyPath = join(dd, "srv.key");
+    const certPath = join(dd, "srv.crt");
+    const gen = Bun.spawnSync([
+      "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+      "-keyout", keyPath, "-out", certPath, "-days", "1",
+      "-subj", "/CN=127.0.0.1",
+      "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
+    ]);
+    expect(gen.exitCode).toBe(0);
+
+    const vaultPass = "VaultAES256GCM#Wave3_2026!";
+    const caId = 42;
+    const masterKey = randomBytes(32);
+    const nonce = randomBytes(12);
+    const aad = Buffer.alloc(8);
+    aad.writeBigInt64LE(BigInt(caId), 0);
+    const cipher = createCipheriv("aes-256-gcm", masterKey, nonce);
+    cipher.setAAD(aad);
+    const ct = Buffer.concat([cipher.update(Buffer.from(vaultPass, "utf8")), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const blob = Buffer.concat([nonce, ct, tag]);
+
+    writeFileSync(join(secDir, "email_vault_key.secret"), masterKey.toString("base64"), { mode: 0o600 });
+    writeFileSync(join(secDir, `email_acc_${caId}.secret`), blob.toString("base64"), { mode: 0o600 });
+
+    const mock = await startMockSmtpServer({
+      starttls: {
+        key: Buffer.from(await Bun.file(keyPath).arrayBuffer()),
+        cert: Buffer.from(await Bun.file(certPath).arrayBuffer()),
+      },
+    });
+
+    const db = initTestDb(dd);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS email_accounts (
+        channel_account_id INTEGER PRIMARY KEY,
+        legacy_smtp_server_id INTEGER UNIQUE,
+        auth_type TEXT NOT NULL DEFAULT 'app_password',
+        from_email TEXT NOT NULL,
+        from_name TEXT NOT NULL DEFAULT '',
+        smtp_host TEXT NOT NULL,
+        smtp_port INTEGER NOT NULL DEFAULT 587,
+        smtp_security TEXT NOT NULL DEFAULT 'STARTTLS',
+        smtp_username TEXT NOT NULL DEFAULT '',
+        imap_enabled INTEGER NOT NULL DEFAULT 0,
+        secret_ref TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    // smtp_servers.password is EMPTY '' (post-Wave 3 migration)!
+    db.query(
+      `INSERT INTO smtp_servers (id, name, host, port, username, password, from_email, from_name, security, created_at)
+       VALUES (1, 'Migrated SMTP', '127.0.0.1', ?, 'vault@rsale.test', '', 'vault@rsale.test', 'RSale Vault', 'STARTTLS', '2026-12-23T00:00:00Z')`,
+    ).run(mock.port);
+    db.query(
+      `INSERT INTO email_accounts (channel_account_id, legacy_smtp_server_id, from_email, from_name, smtp_host, smtp_port, smtp_security, smtp_username, secret_ref, created_at, updated_at)
+       VALUES (?, 1, 'vault@rsale.test', 'RSale Vault', '127.0.0.1', ?, 'STARTTLS', 'vault@rsale.test', ?, '2026-12-23T00:00:00Z', '2026-12-23T00:00:00Z')`,
+    ).run(caId, mock.port, `email_acc_${caId}`);
+    db.query(
+      `INSERT INTO email_templates (id, name, subject, content, created_at)
+       VALUES (1, 'Vault Outreach', 'Chào {{name}}', '<p>Gửi từ vault!</p>', '2026-12-23T00:00:00Z')`,
+    ).run();
+    db.exec(`
+      INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone)
+      VALUES (30, 'Lê Cường', 'Vault Co', 'New', 500, '', 'Self', 'cuong@vault.vn', '0909123456');
+    `);
+
+    try {
+      const { lines, rawLines, exitCode } = await runWorkerRequests(
+        dd,
+        [{ id: 11, op: "campaigns.sendEmailOutreach", args: { smtp_id: 1, template_id: 1, lead_ids: [30] } }],
+        { RUSTSALE_SMTP_CA_FILE: certPath },
+      );
+      expect(exitCode).toBe(0);
+      expect(lines.find((l) => l.id === 11)).toEqual({ id: 11, ok: null });
+      expect(mock.mails.length).toBe(1);
+      expect(mock.mails[0]!.usedTls).toBe(true);
+      expect(mock.mails[0]!.to[0]).toContain("cuong@vault.vn");
+      expect(mock.mails[0]!.data).toContain("Gửi từ vault!");
+      // Zero vaultPass leak in stdout or DB
+      for (const raw of rawLines) expect(raw).not.toContain(vaultPass);
+      expect(readFileSync(join(dd, "rustsale.db")).includes(Buffer.from(vaultPass))).toBe(false);
     } finally {
       await mock.close();
       db.close();
