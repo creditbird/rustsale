@@ -8,6 +8,9 @@ export type GoogleMapsPageState =
   | 'consent_required'
   | 'rate_limited'
   | 'blank_page'
+  // RS #551: a search that resolved to 0 listings (copy we do not recognise) or
+  // straight to one place without a `div[role="feed"]`. Not DOM breakage.
+  | 'empty_or_single_result'
   | 'selector_changed';
 
 export interface GoogleMapsPageSnapshot {
@@ -17,6 +20,10 @@ export interface GoogleMapsPageSnapshot {
   hasFeed?: boolean;
   hasPlaceHeading?: boolean;
   hasEmptyPlaceHeading?: boolean;
+  // RS #551 structural signals for layouts without a result feed.
+  hasSearchBox?: boolean;
+  hasPlaceLinks?: boolean;
+  hasPlaceDetail?: boolean;
   hasConsentDialog?: boolean;
   hasCaptchaChallenge?: boolean;
 }
@@ -64,6 +71,14 @@ export function classifyGoogleMapsPageState(
   // 3. Structural presence of search results feed or place details heading
   if (snapshot.hasFeed || snapshot.hasPlaceHeading) {
     return 'ready';
+  }
+
+  // 3b. RS #551: a single place rendered without a feed and without the map
+  // chrome that `hasPlaceHeading` needs. This is structural evidence, so it is
+  // checked before the body-text fallbacks (a place's reviews can contain
+  // "try again later" or "no results found").
+  if (snapshot.hasPlaceDetail) {
+    return 'empty_or_single_result';
   }
 
   // 4. Fallback text inspection when structural feed/heading is absent
@@ -119,6 +134,17 @@ export function classifyGoogleMapsPageState(
   if (body.trim().length === 0) {
     return 'blank_page';
   }
+
+  // 6. RS #551: the Maps search shell is present (search box) but there is no
+  // feed, no place link and no place detail, and the copy matched none of the
+  // known empty-result phrases (unrecognised locale). That is a query with 0
+  // results. If the feed container merely changed, place links would still be
+  // present, so that case keeps reporting selector_changed.
+  // A /maps/place/ URL always renders the search box, so this rule never applies
+  // there: a place page that lost its content is DOM drift (selector_changed).
+  if (!isPlaceUrl && snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
+    return 'empty_or_single_result';
+  }
   return 'selector_changed';
 }
 
@@ -139,11 +165,15 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
   state: GoogleMapsPageState;
   url: string;
   title: string;
+  hasPlaceDetail?: boolean;
 }> {
   const snapshot = await page.evaluate(() => {
     const mainHeadings = Array.from(document.querySelectorAll('[role="main"] h1'));
     const hasMapChrome = Boolean(document.querySelector('[data-item-id], [role="main"] button'));
     const hasNonEmptyHeading = mainHeadings.some(
+      (heading) => (heading.textContent ?? '').trim().length > 0,
+    );
+    const hasAnyNonEmptyHeading = Array.from(document.querySelectorAll('h1')).some(
       (heading) => (heading.textContent ?? '').trim().length > 0,
     );
     return {
@@ -155,6 +185,18 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
       // ordinary map buttons, so the heading only counts when it carries text.
       hasPlaceHeading: hasNonEmptyHeading && hasMapChrome,
       hasEmptyPlaceHeading: mainHeadings.length > 0 && !hasNonEmptyHeading && hasMapChrome,
+      hasSearchBox: Boolean(
+        document.querySelector('input#searchboxinput, input[name="q"], [role="search"] input'),
+      ),
+      hasPlaceLinks: Boolean(document.querySelector('a[href*="/maps/place/"]')),
+      // A single place card: a non-empty heading next to place data rows.
+      hasPlaceDetail:
+        hasAnyNonEmptyHeading &&
+        Boolean(
+          document.querySelector(
+            '[data-item-id="address"], [data-item-id^="phone:"], [data-item-id="authority"]',
+          ),
+        ),
       hasConsentDialog: Boolean(
         document.querySelector(
           'form[action*="consent"], [role="dialog"] [aria-label*="consent" i], [role="dialog"] [aria-label*="Đồng ý" i], [role="dialog"] [aria-label*="Chấp nhận" i]',
@@ -171,5 +213,6 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
     state: classifyGoogleMapsPageState(snapshot),
     url: snapshot.url,
     title: snapshot.title,
+    hasPlaceDetail: snapshot.hasPlaceDetail,
   };
 }

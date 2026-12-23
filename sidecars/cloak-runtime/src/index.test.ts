@@ -211,6 +211,266 @@ async function inspectFixture(html: string, url: string) {
   }
 }
 
+async function withFixturePage<T>(
+  html: string,
+  url: string,
+  run: (page: never) => Promise<T>,
+): Promise<T> {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(
+    `<!doctype html><html><head><title>Google Maps</title></head><body>${html}</body></html>`,
+    { url },
+  );
+  const body = dom.window.document.body;
+  Object.defineProperty(body, 'innerText', {
+    configurable: true,
+    value: body.textContent ?? '',
+  });
+  const globals = globalThis as unknown as {
+    document?: Document;
+    window?: Window & typeof globalThis;
+  };
+  const previousDocument = globals.document;
+  const previousWindow = globals.window;
+  globals.document = dom.window.document as unknown as Document;
+  globals.window = dom.window as unknown as Window & typeof globalThis;
+  try {
+    return await run({ evaluate: async (pageFunction: () => unknown) => pageFunction() } as never);
+  } finally {
+    if (previousDocument === undefined) delete globals.document;
+    else globals.document = previousDocument;
+    if (previousWindow === undefined) delete globals.window;
+    else globals.window = previousWindow;
+    dom.window.close();
+  }
+}
+
+describe('empty_or_single_result (RS #551)', () => {
+  const SEARCH_BOX = '<input id="searchboxinput" name="q" value="van tai">';
+  const FIXTURE_BASE = 'http://127.0.0.1:19999/maps';
+  const SEARCH_URL = `${FIXTURE_BASE}/search/van+tai`;
+  const SINGLE_PLACE_HTML = `${SEARCH_BOX}
+    <div><h1>Cafe Sam</h1>
+      <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
+      <button data-item-id="address" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button>
+      <p>One review says: try again later, they sell out</p>
+    </div>
+    <meta property="og:url" content="${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam!8m2!3d10.7769!4d106.7009">`;
+
+  type Listing = {
+    places?: Array<Record<string, unknown>>;
+    place_urls?: string[];
+    raw_listing_count: number;
+    reached_end: boolean;
+    subdivide_recommended: boolean;
+  };
+  const scrapeListing = async (html: string, extra: Record<string, unknown> = {}) =>
+    (await withFixturePage(html, SEARCH_URL, (page) =>
+      scrapeUnitOnPage(page, { ...payload, ...extra }, async (url) => ({
+        url,
+        title: 'Google Maps',
+      })),
+    )) as unknown as Listing;
+
+  const payload = {
+    profileDir: '/tmp/p',
+    unitType: 'keyword_search',
+    keyword: 'van tai',
+    location: 'TP.HCM',
+    baseUrl: FIXTURE_BASE,
+  } as const;
+
+  test('classifies unrecognised-locale 0 results and feedless single places', () => {
+    expect(
+      classifyGoogleMapsPageState({
+        url: 'https://www.google.com/maps/search/van+tai',
+        hasSearchBox: true,
+        bodyText: '検索結果はありません',
+      }),
+    ).toBe('empty_or_single_result');
+    expect(
+      classifyGoogleMapsPageState({
+        url: 'https://www.google.com/maps/search/van+tai',
+        hasPlaceDetail: true,
+        bodyText: 'Cafe Sam — a review says try again later',
+      }),
+    ).toBe('empty_or_single_result');
+  });
+
+  test('real selector_changed diagnostics are preserved', () => {
+    // No search shell at all: unknown page, DOM changed.
+    expect(
+      classifyGoogleMapsPageState({
+        url: 'https://www.google.com/maps/search/cafe',
+        bodyText: 'Google Maps search shell with an unrecognized result layout',
+      }),
+    ).toBe('selector_changed');
+    // Place links exist but the feed container is gone: feed selector drifted.
+    expect(
+      classifyGoogleMapsPageState({
+        url: 'https://www.google.com/maps/search/cafe',
+        hasSearchBox: true,
+        hasPlaceLinks: true,
+        bodyText: 'Cafe Sam · Cafe Lam',
+      }),
+    ).toBe('selector_changed');
+    // HTTP 5xx error page, even with the search box and a heading.
+    expect(
+      classifyGoogleMapsPageState({
+        url: 'https://www.google.com/maps/search/cafe',
+        title: 'Error 500 (Server Error)',
+        hasSearchBox: true,
+        hasPlaceDetail: true,
+        bodyText: "500. That's an error. The server encountered an error.",
+      }),
+    ).toBe('selector_changed');
+  });
+
+  test('known empty-result copy (EN/VI) is still empty_results', async () => {
+    for (const copy of [
+      "Google Maps can't find van tai",
+      'Google Maps không thể tìm thấy van tai',
+      'Không tìm thấy kết quả nào',
+    ]) {
+      const result = await inspectFixture(
+        `${SEARCH_BOX}<div role="main"><p>${copy}</p></div>`,
+        SEARCH_URL,
+      );
+      expect(result.state).toBe('empty_results');
+    }
+  });
+
+  test.each([
+    ['unmatched locale (JA)', '検索結果はありません'],
+    ['unmatched locale (TH)', 'ไม่พบผลลัพธ์'],
+    ['search shell with no copy', 'Van tai'],
+  ])('0 results, %s: unit completes with 0 places', async (_label, copy) => {
+    const html = `${SEARCH_BOX}<div role="main"><p>${copy}</p></div>`;
+    expect((await inspectFixture(html, SEARCH_URL)).state).toBe('empty_or_single_result');
+    const result = await scrapeListing(html);
+    expect(result).toEqual({
+      place_urls: [],
+      reached_end: true,
+      raw_listing_count: 0,
+      subdivide_recommended: false,
+    });
+  });
+
+  test('one place without div[role=feed] extracts exactly one place', async () => {
+    expect((await inspectFixture(SINGLE_PLACE_HTML, SEARCH_URL)).state).toBe(
+      'empty_or_single_result',
+    );
+    const result = await scrapeListing(SINGLE_PLACE_HTML);
+    expect(result.raw_listing_count).toBe(1);
+    expect(result.places).toHaveLength(1);
+    expect(result.places?.[0]).toMatchObject({
+      name: 'Cafe Sam',
+      phone: '0901234567',
+      place_id: '0xcafe_sam',
+      canonical_url: `${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam!8m2!3d10.7769!4d106.7009`,
+    });
+
+    const grid = await scrapeListing(SINGLE_PLACE_HTML, {
+      unitType: 'grid_cell',
+      unitPayload: { center_lat: 10.77, center_lng: 106.7, radius_m: 500 },
+    });
+    expect(grid.place_urls).toHaveLength(1);
+    expect(grid.raw_listing_count).toBe(1);
+  });
+
+  test('a single-place page with no usable place URL completes with 0 places, not a fault', async () => {
+    const html = SINGLE_PLACE_HTML.replace(/<meta[^>]*>/, '');
+    const result = await scrapeListing(html);
+    expect(result.raw_listing_count).toBe(0);
+    expect(result.place_urls).toEqual([]);
+  });
+
+  describe('B1: DOM drift on /maps/place/ pages is not swallowed', () => {
+    const PLACE_URL = `${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam!8m2!3d10.7769!4d106.7009`;
+    const placePayload = {
+      profileDir: '/tmp/p',
+      unitType: 'place',
+      baseUrl: FIXTURE_BASE,
+      unitPayload: { place_url: PLACE_URL },
+    } as const;
+    const runUnit = async (html: string, pagePayload: Record<string, unknown>, pageUrl: string) => {
+      let caught: unknown;
+      try {
+        await withFixturePage(html, pageUrl, (page) =>
+          scrapeUnitOnPage(page, pagePayload as never, async (url) => ({ url: pageUrl || url, title: 'Google Maps' })),
+        );
+      } catch (err) {
+        caught = err;
+      }
+      return caught;
+    };
+    const expectSelectorChanged = (caught: unknown) => {
+      expect(caught).toBeInstanceOf(RuntimeFault);
+      expect((caught as RuntimeFault).kind).toBe('selector_changed');
+      expect((caught as RuntimeFault).retryable).toBe(false);
+    };
+
+    test('classifier: /maps/place/ with only a search box stays selector_changed', async () => {
+      expect(
+        classifyGoogleMapsPageState({
+          url: PLACE_URL,
+          hasSearchBox: true,
+          bodyText: 'Van tai',
+        }),
+      ).toBe('selector_changed');
+      expect((await inspectFixture(`${SEARCH_BOX}<div><p>Van tai</p></div>`, PLACE_URL)).state).toBe(
+        'selector_changed',
+      );
+    });
+
+    test('P1: place unit, page reduced to the search box -> selector_changed (not place_unavailable)', async () => {
+      expectSelectorChanged(
+        await runUnit(`${SEARCH_BOX}<div><p>Van tai</p></div>`, placePayload, PLACE_URL),
+      );
+    });
+
+    test('P1b: place unit, h1 outside [role=main] and data rows renamed -> selector_changed (no half-empty place)', async () => {
+      const html = `${SEARCH_BOX}<div role="main"><p>loading</p></div>
+        <div><h1>Cafe Sam</h1>
+          <button data-row="phone" aria-label="Phone: 0901 234 567">0901 234 567</button>
+          <button data-row="addr" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button>
+        </div>`;
+      expectSelectorChanged(await runUnit(html, placePayload, PLACE_URL));
+    });
+
+    test('P9: keyword unit redirected to a drifted /maps/place/ page -> selector_changed', async () => {
+      expectSelectorChanged(
+        await runUnit(`${SEARCH_BOX}<div><p>Van tai</p></div>`, payload, PLACE_URL),
+      );
+    });
+
+    test('place unit with a real place card (data rows) still extracts the place', async () => {
+      const html = `${SEARCH_BOX}<div><h1>Cafe Sam</h1>
+        <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
+        <button data-item-id="address" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button></div>`;
+      const place = (await withFixturePage(html, PLACE_URL, (page) =>
+        scrapeUnitOnPage(page, placePayload as never, async (url) => ({ url: PLACE_URL || url, title: 'Google Maps' })),
+      )) as unknown as { name: string; phone: string };
+      expect(place).toMatchObject({ name: 'Cafe Sam', phone: '0901234567' });
+    });
+  });
+
+  test('a 5xx page still fails the unit as selector_changed', async () => {
+    const html = `${SEARCH_BOX}<h1>Error</h1><p>500. That's an error. The server encountered an error.</p>`;
+    let caught: unknown;
+    try {
+      await withFixturePage(html, SEARCH_URL, (page) =>
+        scrapeUnitOnPage(page, payload, async (url) => ({ url, title: 'Error 500' })),
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(RuntimeFault);
+    expect((caught as RuntimeFault).kind).toBe('selector_changed');
+    expect((caught as RuntimeFault).retryable).toBe(false);
+  });
+});
+
 describe('browser process cleanup', () => {
   linuxTest('launch_cleans_stale_profile_processes_before_start', async () => {
     const root = mkdtempSync(join(tmpdir(), 'rustsale-launch-clean-'));
