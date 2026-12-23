@@ -1785,33 +1785,113 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
     expect(result.raw_listing_count).toBe(2);
   });
 
-  test('diagnostics: one bounded stderr line with state, reason, url kind, counts, polls and wait', async () => {
-    const { value, lines } = await captureStderr(() =>
-      rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`)),
-    );
-    expect((value as RuntimeFault).kind).toBe('feed_not_found');
-    const diag = lines.filter((line) => line.includes('[gmaps-diag]'));
-    expect(diag.length).toBeGreaterThan(0);
-    expect(diag.length).toBeLessThanOrEqual(12);
-    const final = JSON.parse(diag[diag.length - 1].slice(diag[diag.length - 1].indexOf('{')));
-    expect(final).toMatchObject({
-      phase: 'ready_probe',
-      outcome: 'feed_not_found',
-      state: 'feed_not_found',
-      reason: 'search_shell_without_feed_or_empty_copy',
-      urlKind: 'search',
-      feeds: 0,
-      placeLinks: 0,
-      headings: 1,
+  const withDiagEnv = async <T,>(value: string | undefined, fn: () => Promise<T>) => {
+    const previous = process.env.RSALE_GMAPS_DIAG;
+    if (value === undefined) delete process.env.RSALE_GMAPS_DIAG;
+    else process.env.RSALE_GMAPS_DIAG = value;
+    try {
+      return await fn();
+    } finally {
+      if (previous === undefined) delete process.env.RSALE_GMAPS_DIAG;
+      else process.env.RSALE_GMAPS_DIAG = previous;
+    }
+  };
+
+  // B1: the Rul worker keeps only the first ~1000 bytes of sidecar stderr as the crash
+  // reason and forwards none of it, so the sidecar must stay silent on stderr by default.
+  test('B1: no diagnostics reach stderr by default, on failure or success', async () => {
+    await withDiagEnv(undefined, async () => {
+      const failed = await captureStderr(() =>
+        rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`)),
+      );
+      expect((failed.value as RuntimeFault).kind).toBe('feed_not_found');
+      expect(failed.lines.filter((line) => line.includes('[gmaps-diag]'))).toEqual([]);
+      const ok = await captureStderr(() =>
+        run(`${HEADING_SHELL}<div role="feed">${placeLink('Opera_House')}<p>You've reached the end of the list.</p></div>`),
+      );
+      expect(ok.lines).toEqual([]);
     });
-    expect(typeof final.polls).toBe('number');
-    expect(final.polls).toBeGreaterThan(1);
-    expect(typeof final.waitedMs).toBe('number');
-    // No page content, query or PII in the log.
-    const all = lines.join('\n');
-    expect(all).not.toContain('SECRET-PAGE-COPY');
-    expect(all).not.toContain('0901234567');
-    expect(all).not.toContain('nha+hat');
-    expect(all).not.toContain('Nhà hát');
+  });
+
+  test('B1: opt-in RSALE_GMAPS_DIAG=1 prints bounded diagnostic lines without page content', async () => {
+    await withDiagEnv('1', async () => {
+      const { value, lines } = await captureStderr(() =>
+        rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`)),
+      );
+      expect((value as RuntimeFault).kind).toBe('feed_not_found');
+      const diag = lines.filter((line) => line.includes('[gmaps-diag]'));
+      expect(diag.length).toBeGreaterThan(0);
+      expect(diag.length).toBeLessThanOrEqual(10);
+      const last = diag[diag.length - 1];
+      expect(JSON.parse(last.slice(last.indexOf('{')))).toMatchObject({
+        phase: 'ready_probe',
+        outcome: 'feed_not_found',
+        reason: 'search_shell_without_feed_or_empty_copy',
+        urlKind: 'search',
+        feeds: 0,
+        placeLinks: 0,
+        headings: 1,
+      });
+      const all = lines.join('\n');
+      for (const secret of ['SECRET-PAGE-COPY', '0901234567', 'nha+hat', 'Nhà hát']) {
+        expect(all).not.toContain(secret);
+      }
+    });
+  });
+
+  test('B1: the feed_not_found message carries a compact diagnostic summary for last_error', async () => {
+    const caught = (await rejection(
+      run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`),
+    )) as RuntimeFault;
+    expect(caught.kind).toBe('feed_not_found');
+    expect(caught.message).toContain('(diag ');
+    for (const field of [
+      'state=feed_not_found',
+      'reason=search_shell_without_feed_or_empty_copy',
+      'urlKind=search',
+      'feeds=0',
+      'placeLinks=0',
+      'headings=1',
+      'emptyPanel=false',
+    ]) {
+      expect(caught.message).toContain(field);
+    }
+    expect(caught.message).toMatch(/polls=\d+ waitedMs=\d+/);
+    expect(Buffer.byteLength(caught.message)).toBeLessThan(500);
+    for (const secret of ['SECRET-PAGE-COPY', '0901234567', 'nha+hat', 'Nhà hát', 'http', '127.0.0.1']) {
+      expect(caught.message).not.toContain(secret);
+    }
+  });
+
+  test('B1: an empty mounted feed also reports a diagnostic summary in the message', async () => {
+    const caught = (await rejection(run(`${HEADING_SHELL}<div role="feed"></div>`))) as RuntimeFault;
+    expect(caught.kind).toBe('feed_not_found');
+    expect(caught.message).toContain('reason=feed_mounted_without_places');
+    expect(caught.message).toContain('feeds=1');
+    expect(caught.message).toContain('placeLinks=0');
+    expect(caught.message).toContain('headings=1');
+    expect(Buffer.byteLength(caught.message)).toBeLessThan(500);
+  });
+
+  test('B1: the crash reason stays first on stderr; a failing unit writes nothing before it', async () => {
+    // Mirrors the worker: the first ~1000 bytes of stderr become last_error_message on a crash.
+    await withDiagEnv(undefined, async () => {
+      const { lines } = await captureStderr(async () => {
+        await rejection(run(`${HEADING_SHELL}`));
+        await rejection(run(`${HEADING_SHELL}<div role="feed"></div>`));
+        console.error('boom: fatal chromium crash');
+      });
+      expect(lines[0]).toBe('boom: fatal chromium crash');
+      expect(Buffer.byteLength(lines.join('\n'))).toBeLessThan(1000);
+    });
+  });
+
+  test('N3: the empty-panel scan is skipped once a feed is mounted', async () => {
+    const result = await inspectFixture(
+      `${SEARCH_BOX}<div role="main"><p>A long sentence inside the panel</p></div><div role="feed">${placeLink('Opera_House')}</div>`,
+      SEARCH_URL,
+    );
+    expect(result.state).toBe('ready');
+    expect(result.diag?.hasEmptyPanelMessage).toBe(false);
   });
 });

@@ -244,15 +244,22 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
     // RS #587: a sentence in the results panel that is not chrome (heading, button,
     // link, input) and not an echo of the query. Evidence of a rendered empty-result
     // message in a locale we do not have a phrase for.
+    // RS #587 N3: skipped when a feed is mounted (the verdict is `ready` regardless), and
+    // the scan stops at the first matching sentence.
     let hasEmptyPanelMessage = false;
-    const panel = document.querySelector('[role="main"]');
+    const panel = document.querySelector('div[role="feed"]')
+      ? null
+      : document.querySelector('[role="main"]');
     if (panel) {
-      for (const element of Array.from(panel.querySelectorAll('*'))) {
+      scan: for (const element of Array.from(panel.querySelectorAll('*'))) {
         if (element.closest('h1, button, a, input, script, style, [aria-hidden="true"]')) continue;
         for (const node of Array.from(element.childNodes)) {
           if (node.nodeType !== 3) continue;
           const text = (node.textContent ?? '').trim();
-          if (text.length >= 8 && text.toLowerCase() !== queryEcho) hasEmptyPanelMessage = true;
+          if (text.length >= 8 && text.toLowerCase() !== queryEcho) {
+            hasEmptyPanelMessage = true;
+            break scan;
+          }
         }
       }
     }
