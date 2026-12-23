@@ -22,11 +22,13 @@ import {
   parseEmailSender,
   plainTextToSimpleHtml,
   sanitizeEmailHtml,
+  stripRemoteImagesForNative,
   type EmailLoadedHtml,
   type EmailPaperMode,
   type WebViewErrorLike,
 } from "../../stores/emailReader";
 import { AvatarCircle } from "./ConversationAvatar";
+import { EmailLinkConfirm } from "./EmailLinkConfirm";
 
 export interface EmailReaderModalProps {
   open: () => boolean;
@@ -41,6 +43,10 @@ export interface EmailReaderModalProps {
   onAllowImagesOnce: (messageId: number) => void;
   onAlwaysAllowSenderImages: (senderEmail: string) => void;
   onWebViewError: (e: WebViewErrorLike) => void;
+  /** RS #580 B3: a blocked WebView navigation waits here for the person's "Mở" press (never opened automatically). */
+  pendingLink: () => string | null;
+  onConfirmLink: (url: string) => void;
+  onCancelLink: () => void;
   onReplyEmail: (m: TimelineMessage, mode: "reply" | "reply_all" | "forward") => void;
   onCopy: (m: TimelineMessage) => void;
   onOpenAttachmentFile: (att: ConversationAttachment) => void;
@@ -82,7 +88,7 @@ export function EmailReaderModal(props: EmailReaderModalProps) {
   const nativeHtml = () => {
     const loaded = props.loadedHtml();
     if (loaded && loaded.sanitizedHtml.trim() !== "") {
-      return sanitizeEmailHtml(loaded.sanitizedHtml);
+      return stripRemoteImagesForNative(sanitizeEmailHtml(loaded.sanitizedHtml));
     }
     const text = cleanLegacyEmailText(msg()?.textContent);
     return plainTextToSimpleHtml(text || "(Không có nội dung)");
@@ -339,6 +345,13 @@ export function EmailReaderModal(props: EmailReaderModalProps) {
                 </View>
               </If>
             </View>
+
+            <EmailLinkConfirm
+              url={props.pendingLink}
+              onOpen={props.onConfirmLink}
+              onCancel={props.onCancelLink}
+              testIDPrefix="email-modal-link-confirm"
+            />
 
             {/* Main Reader Body */}
             <View class="min-h-0 flex-1 bg-app">

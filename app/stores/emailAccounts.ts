@@ -752,6 +752,26 @@ export function parseEmailMessageMeta(
   };
 }
 
+/**
+ * RS #580 B1: `true` only for a *real* enterprise email row — one whose stored metadata carries an email header
+ * (`subject` / `from` / `fromName` / `to` / `messageId` / `dateHeader`) or the pure-Rul MIME v2 marker (`htmlVersion >= 2`,
+ * `htmlSpoolPath`). Rows tagged `channel === "email"` without that metadata (legacy / stub rows) keep the regular
+ * `MessageBubble` so video bubbles, collage, link cards, reactions, @mentions and reply quotes keep working.
+ */
+export function hasEnterpriseEmailMeta(meta: EmailMessageMeta | null | undefined): boolean {
+  if (!meta) return false;
+  if (typeof meta.htmlVersion === "number" && meta.htmlVersion >= 2) return true;
+  return (
+    meta.subject !== null ||
+    meta.from !== null ||
+    meta.to !== null ||
+    meta.messageId !== null ||
+    meta.fromName !== undefined ||
+    meta.dateHeader !== undefined ||
+    meta.htmlSpoolPath !== undefined
+  );
+}
+
 const RE_PREFIX_RE = /^(?:re(?:\[\d+\])?:\s*)+/iu;
 
 /**
