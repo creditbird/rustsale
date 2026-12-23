@@ -142,6 +142,36 @@ jobs:
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
           echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build & verify rsale-email-worker (0 GUI libs, --version, ping, engine.info, exit codes)
+        run: |
+          set -euo pipefail
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-email-worker.sh "$RUNNER_TEMP/email-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rsale-email-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-email-worker links GUI libs" >&2; exit 1; fi
+          ver="$("$bin" --version)"
+          echo "$ver" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$ver" in "rsale-email-worker 0.1.0"*) ;; *) echo "unexpected email-worker --version: $ver" >&2; exit 1 ;; esac
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"em-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "email-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected email-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc EM { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${EM[1]}"
+          IFS= read -r -t 10 info_reply <&"${EM[0]}"
+          echo "email-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-email-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          em_in="${EM[1]}"; exec {em_in}>&-
+          wait "$EM_PID"
+          rc_missing=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 64 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 78 ]
+          echo "RSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Install media & GStreamer runtime libs (gdk-pixbuf, ffmpeg, gstreamer1.0 for Gate 4)
         run: |
           set -euo pipefail
@@ -227,6 +257,23 @@ jobs:
             echo "### rul-core/tg/tests"
             echo '```'
             tail -n 30 "$RUNNER_TEMP/tg-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run rul-core/email/tests/ (IMAP/SMTP, sync/send, daemon/CLI/MCP E2E; fail on silent skip)
+        run: |
+          set -euo pipefail
+          echo "RSALE_EMAIL_WORKER_BIN=${RSALE_EMAIL_WORKER_BIN}"
+          echo "RUSTSALE_EMAIL_WORKER_BIN=${RUSTSALE_EMAIL_WORKER_BIN}"
+          NO_COLOR=1 bun test rul-core/email/tests/ 2>&1 | tee "$RUNNER_TEMP/email-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/email-tests.log"; then
+            echo "::error::One or more rul-core/email/tests cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          {
+            echo "### rul-core/email/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/email-tests.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -325,6 +372,36 @@ jobs:
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
           echo "RUSTSALE_TG_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build & verify rsale-email-worker (0 GUI libs, --version, ping, engine.info, exit codes)
+        run: |
+          set -euo pipefail
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-email-worker.sh "$RUNNER_TEMP/email-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rsale-email-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-email-worker links GUI libs" >&2; exit 1; fi
+          ver="$("$bin" --version)"
+          echo "$ver" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$ver" in "rsale-email-worker 0.1.0"*) ;; *) echo "unexpected email-worker --version: $ver" >&2; exit 1 ;; esac
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"em-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "email-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected email-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc EM { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${EM[1]}"
+          IFS= read -r -t 10 info_reply <&"${EM[0]}"
+          echo "email-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-email-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          em_in="${EM[1]}"; exec {em_in}>&-
+          wait "$EM_PID"
+          rc_missing=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 64 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 78 ]
+          echo "RSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Install media & GStreamer runtime libs (gdk-pixbuf, ffmpeg, gstreamer1.0 for Gate 4)
         run: |
           set -euo pipefail

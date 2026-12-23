@@ -1,6 +1,7 @@
 import { computed, effect, reduceMotion, signal, Text, View } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
-import { Accounts, Conversations, ConversationNetwork } from "../stores/coreBridge";
+import { Accounts, Conversations, ConversationNetwork, Email } from "../stores/coreBridge";
+import { emailAccountToDirectChat, normalizeEmailAccountItem } from "../stores/emailAccounts";
 import {
   BLUR_FLOAT,
   Button,
@@ -35,14 +36,27 @@ export interface NewChatDialogProps {
   onStarted: (conversationId: number) => void;
 }
 
-/** Merges `Conversations.directChatAccounts` with Wave 1 `Accounts.list` metadata (nickname, colorTag, isDefault, pausedAt). */
+/** Merges `Conversations.directChatAccounts`, `Accounts.list`, and enabled `Email.list` accounts (grouped & deduplicated by id). */
 export function mergeDirectChatAccounts(
   directRows: readonly DirectChatAccount[],
   managedRows: readonly ManagedAccount[],
+  emailRows: readonly DirectChatAccount[] = [],
 ): DirectChatAccount[] {
   const byId = new Map<number, ManagedAccount>();
   for (const m of managedRows) byId.set(m.id, m);
-  const merged: DirectChatAccount[] = directRows.map((d) => {
+  const seenIds = new Set<number>();
+  const combined: DirectChatAccount[] = [];
+  for (const d of directRows) {
+    if (seenIds.has(d.id)) continue;
+    seenIds.add(d.id);
+    combined.push(d);
+  }
+  for (const e of emailRows) {
+    if (seenIds.has(e.id)) continue;
+    seenIds.add(e.id);
+    combined.push(e);
+  }
+  const merged: DirectChatAccount[] = combined.map((d) => {
     const m = byId.get(d.id);
     if (!m) return d;
     return {
@@ -78,11 +92,14 @@ export function NewChatDialog(props: NewChatDialogProps) {
   const chosen = signal<number | null>(null);
   const target = signal("");
   const name = signal("");
+  const emailSubject = signal("");
+  const emailCc = signal("");
   const message = signal("");
   const error = signal<string | null>(null);
   const busy = signal(false);
 
   const account = (): DirectChatAccount | null => accounts().find((a) => a.id === chosen()) ?? null;
+  const isEmailAccount = (): boolean => normalizeChannel(account()?.channel) === "email";
 
   const accountStatus = (a: DirectChatAccount) =>
     deriveAccountVisualStatus({
@@ -113,15 +130,23 @@ export function NewChatDialog(props: NewChatDialogProps) {
   const load = async () => {
     try {
       await startCore();
-      const [directRaw, managedRaw] = await Promise.all([
+      const [directRaw, managedRaw, emailRaw] = await Promise.all([
         Conversations.directChatAccounts() as Promise<DirectChatAccount[]>,
         (Accounts.list({ includeDisabled: false }) as Promise<unknown[]>).catch(() => [] as unknown[]),
+        (Email.list({ includeDisabled: false }) as Promise<unknown[]>).catch(() => [] as unknown[]),
       ]);
       const direct = Array.isArray(directRaw) ? directRaw : [];
       const managed = Array.isArray(managedRaw)
         ? managedRaw.map(normalizeManagedAccount).filter((m): m is ManagedAccount => m !== null)
         : [];
-      const list = mergeDirectChatAccounts(direct, managed);
+      const emailDirect = Array.isArray(emailRaw)
+        ? emailRaw
+            .map(normalizeEmailAccountItem)
+            .filter((e): e is NonNullable<typeof e> => e !== null)
+            .map(emailAccountToDirectChat)
+            .filter((d): d is DirectChatAccount => d !== null)
+        : [];
+      const list = mergeDirectChatAccounts(direct, managed, emailDirect);
       accounts.set(list);
       failed.set(false);
       // Keep an existing valid choice on reopen; otherwise auto-pick `isDefault === true` online account.
@@ -146,7 +171,13 @@ export function NewChatDialog(props: NewChatDialogProps) {
 
   const submit = async () => {
     if (busy()) return;
-    const parsed = parseDirectChat(account(), target(), name(), message());
+    const parsed = parseDirectChat(
+      account(),
+      target(),
+      name(),
+      message(),
+      isEmailAccount() ? { subject: emailSubject(), cc: emailCc() } : undefined,
+    );
     if (!parsed.ok) {
       error.set(parsed.error);
       return;
@@ -157,8 +188,15 @@ export function NewChatDialog(props: NewChatDialogProps) {
       const first = (await ConversationNetwork.startDirect(parsed.value)) as { conversationId: number };
       target.set("");
       name.set("");
+      emailSubject.set("");
+      emailCc.set("");
       message.set("");
-      notify("Đã mở cuộc trò chuyện. Tin đầu tiên sẽ gửi khi tài khoản kết nối.", "success");
+      notify(
+        isEmailAccount()
+          ? "Đã tạo luồng email mới và xếp hàng gửi."
+          : "Đã mở cuộc trò chuyện. Tin đầu tiên sẽ gửi khi tài khoản kết nối.",
+        "success",
+      );
       props.onStarted(first.conversationId);
     } catch (e) {
       report(e, { retry: () => { void submit(); } });
@@ -176,7 +214,7 @@ export function NewChatDialog(props: NewChatDialogProps) {
         </If>
         <If when={loaded() && !failed() && accounts().length === 0}>
           <Text testID="newchat-no-account" class="text-[13px] text-ink-secondary">
-            Chưa có tài khoản Zalo, WhatsApp hoặc Telegram nào. Thêm tài khoản ở Cài đặt rồi quay lại.
+            Chưa có tài khoản Zalo, WhatsApp, Telegram hoặc Email nào. Thêm tài khoản ở Cài đặt rồi quay lại.
           </Text>
         </If>
         <If when={accounts().length > 0}>
@@ -289,9 +327,36 @@ export function NewChatDialog(props: NewChatDialogProps) {
                 </Text>
               </If>
             </View>
-            <Input testID="newchat-target" autoFocus value={target()} onValue={(v) => target.set(v)} placeholder="Số điện thoại hoặc mã người nhận" />
+            <Input
+              testID="newchat-target"
+              autoFocus
+              value={target()}
+              onValue={(v) => target.set(v)}
+              placeholder={isEmailAccount() ? "Địa chỉ Email người nhận (vd: khach@congty.com)" : "Số điện thoại hoặc mã người nhận"}
+            />
             <Input testID="newchat-name" value={name()} onValue={(v) => name.set(v)} placeholder="Tên hiển thị (không bắt buộc)" />
-            <Input testID="newchat-message" multiline value={message()} onValue={(v) => message.set(v)} placeholder="Tin nhắn đầu tiên" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline" />
+            <If when={isEmailAccount()}>
+              <Input
+                testID="newchat-email-subject"
+                value={emailSubject()}
+                onValue={(v) => emailSubject.set(v)}
+                placeholder="Tiêu đề email (Subject)"
+              />
+              <Input
+                testID="newchat-email-cc"
+                value={emailCc()}
+                onValue={(v) => emailCc.set(v)}
+                placeholder="CC (không bắt buộc, nhiều email ngăn bằng dấu phẩy)"
+              />
+            </If>
+            <Input
+              testID="newchat-message"
+              multiline
+              value={message()}
+              onValue={(v) => message.set(v)}
+              placeholder={isEmailAccount() ? "Nội dung email…" : "Tin nhắn đầu tiên"}
+              class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
+            />
           </View>
         </If>
         <If when={error() !== null}><Text testID="newchat-error" class="text-[13px] text-danger">{error() ?? ""}</Text></If>

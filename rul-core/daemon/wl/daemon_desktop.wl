@@ -45,6 +45,7 @@ import dpool::channel_call(3)      @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm
 import dpool::smart_call(2)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::accounts_op_scope(1) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dpool::handle_accounts_rpc(2) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
+import dpool::refresh_email_bin_avail(0) @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb;
 import dstore::init(0)                  @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
 import dstore::startup_db_maint(1)      @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
 import dstore::run_gc(1)                @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
@@ -158,6 +159,7 @@ data T_WA          str "wa";
 data T_ENGINE      str "engine";
 data T_ZALO        str "zalo";
 data T_TG          str "tg";
+data T_EMAIL       str "email";
 data T_DAEMON      str "daemon";
 
 data OP_PING       str "ping";
@@ -189,9 +191,11 @@ data M_BAD_CH      str "invalid channel";
 data M_WA_MISS     str "rsale-wa-worker is missing (ENOENT)";
 data M_ZALO_MISS   str "rsale-zalo-worker is missing (ENOENT)";
 data M_TG_MISS     str "rsale-tg-worker is missing (ENOENT)";
+data M_EMAIL_MISS  str "rsale-email-worker is missing (ENOENT)";
 data M_WA_STOP     str "rsale-wa-worker is stopped";
 data M_ZALO_STOP   str "rsale-zalo-worker is stopped";
 data M_TG_STOP     str "rsale-tg-worker is stopped";
+data M_EMAIL_STOP  str "rsale-email-worker is stopped";
 data M_CH_UNAVAIL  str "channel worker unavailable";
 data M_BAD_ATT     str "invalid attemptId";
 data M_LINE_LONG   str "NDJSON line exceeds 1 MiB limit";
@@ -854,11 +858,12 @@ export func boot_channels() {
     dstore::run_gc(meta[20]);
   }
 
-  // Check actual executable availability of wa (8192), zalo (20480), media (36864), tg (40960)
+  // Check actual executable availability of wa (8192), zalo (20480), media (36864), tg (40960), email (dpool.buf)
   meta[13]  = check_bin_xok(8192,  meta[22]);
   meta[55]  = check_bin_xok(20480, meta[54]);
   meta[95]  = check_bin_xok(36864, meta[94]);
   meta[103] = check_bin_xok(40960, meta[102]);
+  dpool::refresh_email_bin_avail();
 
   // 1. Always start rsale-rul-worker first so base rustsale.db schema exists
   dch::ensure_worker();
@@ -972,6 +977,7 @@ func reply_channel_ok(reply_fd, id_len, ch, running) {
   p = put_cd(p, J_CH_OK_1.off, J_CH_OK_1.len);
   if (ch == 1) { p = put_cd(p, T_WA.off, T_WA.len); }
   else if (ch == 2) { p = put_cd(p, T_ZALO.off, T_ZALO.len); }
+  else if (ch == 4) { p = put_cd(p, T_EMAIL.off, T_EMAIL.len); }
   else { p = put_cd(p, T_TG.off, T_TG.len); }
   p = put_cd(p, J_CH_OK_2.off, J_CH_OK_2.len);
   if (running == 1) { p = put_cd(p, S_RUNNING.off, S_RUNNING.len); }
@@ -1069,11 +1075,21 @@ func handle_channel_ctl(reply_fd, id_len, args_node, is_start) {
   if (jout_eq_cd(cl, T_WA.off, T_WA.len) == 1) { ch = 1; }
   else if (jout_eq_cd(cl, T_ZALO.off, T_ZALO.len) == 1) { ch = 2; }
   else if (jout_eq_cd(cl, T_TG.off, T_TG.len) == 1) { ch = 3; }
+  else if (jout_eq_cd(cl, T_EMAIL.off, T_EMAIL.len) == 1) { ch = 4; }
   if (ch == 0) {
     return reply_err(reply_fd, id_len, -100, sp(M_BAD_CH.off, M_BAD_CH.len));
   }
 
   if (is_start == 1) {
+    if (ch == 4) {
+      if (dpool::refresh_email_bin_avail() == 0) {
+        return reply_err(reply_fd, id_len, -105, sp(M_EMAIL_MISS.off, M_EMAIL_MISS.len));
+      }
+      if (dpool::start_channel(4) != 1) {
+        return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
+      }
+      return reply_channel_ok(reply_fd, id_len, 4, 1);
+    }
     if (ch == 1) {
       meta[13] = check_bin_xok(8192, meta[22]);
       if (meta[13] == 0) {
@@ -1207,6 +1223,7 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     else if (jout_eq_cd(tl, T_ZALO.off, T_ZALO.len) == 1) { tgt = 2; }
     else if (jout_eq_cd(tl, T_TG.off, T_TG.len) == 1) { tgt = 3; }
     else if (jout_eq_cd(tl, T_DAEMON.off, T_DAEMON.len) == 1) { tgt = 4; }
+    else if (jout_eq_cd(tl, T_EMAIL.off, T_EMAIL.len) == 1) { tgt = 5; }
     else { tgt = 99; }
   }
   if (tgt == 99) {
@@ -1313,6 +1330,15 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     let wrc = rewrite_and_send_child_reply(reply_fd, id_len, rlen);
     check_channel_state_changes();
     return wrc;
+  }
+  if (tgt == 5) {
+    if (pm[651] == 0) { dpool::refresh_email_bin_avail(); }
+    if (pm[651] == 0) { return reply_err(reply_fd, id_len, -105, sp(M_EMAIL_MISS.off, M_EMAIL_MISS.len)); }
+    let rlen = dpool::channel_call(4, op_len, args_len);
+    if (rlen <= 0) {
+      return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
+    }
+    return rewrite_and_send_child_reply(reply_fd, id_len, rlen);
   }
 
   // tgt == 0 (no target): route via Smart RPC Router

@@ -13,6 +13,8 @@ export { DataTable } from "./DataTable";
 export type { Column, DataTableProps } from "./DataTable";
 export { Badge } from "./Badge";
 export { Checkbox } from "./Checkbox";
+export { Switch } from "./Switch";
+export type { SwitchProps } from "./Switch";
 export { Icon } from "./Icon";
 export type { IconName } from "./Icon";
 export { Skeleton, LoadingState, EmptyState, ErrorState } from "./States";

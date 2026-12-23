@@ -185,6 +185,12 @@ export func smtp::zero_secrets 53
 export func smtp::send 54
 export func smtp::last_reply_code 55
 export func smtp::last_error 56
+export func smtp::set_from_name 57
+export func smtp::set_cc 58
+export func smtp::set_threading 59
+export func smtp::set_references 60
+export func smtp::set_reply_to 61
+export func smtp::test_auth 62
 
 ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="freeaddrinfo" params=i64 ret=void worker_safe=true
@@ -213,7 +219,14 @@ data seg 0 {
   K_CRLF_DOT_CRLF = hex "0d0a2e0d0a"
   K_HDR_FROM = "From: "
   K_HDR_TO = "To: "
+  K_HDR_CC = "Cc: "
+  K_HDR_REPLY_TO = "Reply-To: "
+  K_HDR_MSG_ID = "Message-ID: "
+  K_HDR_IN_REPLY_TO = "In-Reply-To: "
+  K_HDR_REFERENCES = "References: "
   K_HDR_SUBJ = "Subject: "
+  K_SP_LT = " <"
+  K_GT = ">"
   K_HDR_MIME = hex "4d494d452d56657273696f6e3a20312e300d0a436f6e74656e742d547970653a20"
   K_CT_PLAIN = "text/plain; charset=UTF-8"
   K_CT_HTML = "text/html; charset=UTF-8"
@@ -298,6 +311,12 @@ proof auto rule=func_sig target=53 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=54 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=55 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=56 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=57 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=58 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=59 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=60 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=61 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=62 lo=0 hi=0 witness=i64
 
 # Imported function region effects (exact match with stdlib/tls.rul & stdlib/base64.rul)
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
@@ -361,6 +380,12 @@ func_region_effect func=53 slots=2,4,5,6,8,10 pre=owned post=owned
 func_region_effect func=54 slots=0..=10 pre=owned post=owned
 func_region_effect func=55 slots=10 pre=owned post=owned
 func_region_effect func=56 slots=10 pre=owned post=owned
+func_region_effect func=57 slots=10 pre=owned post=owned
+func_region_effect func=58 slots=10 pre=owned post=owned
+func_region_effect func=59 slots=10 pre=owned post=owned
+func_region_effect func=60 slots=10 pre=owned post=owned
+func_region_effect func=61 slots=10 pre=owned post=owned
+func_region_effect func=62 slots=0..=10 pre=owned post=owned
 
 # func 14: _sext32(v) -> sign-extended 32-bit C int
 $fn_14 = Func 14
@@ -2286,15 +2311,160 @@ local %b = 19
 %at_bol = 1
 %b = 0
 
-# From: <from>\r\n
+# From: (optional display name + <from> or bare <from>)
 %pos = Call 18(%pos, K_HDR_FROM.off, K_HDR_FROM.len)
-%pos = Call 19(%pos, %foff, %flen)
+local %fnoff = 20
+local %fnlen = 21
+local %fn_b64 = 22
+%fnoff = RegionLoad i64x1 10 44
+%fnlen = RegionLoad i64x1 10 45
+%fn_b64 = 0
+$f40_has_fn = CmpGt %fnlen 0
+If $f40_has_fn
+  %i = 0
+  Block
+  Loop proof=0
+    $f40_fn_lt = CmpLt %i %fnlen
+    $f40_fn_dn = MaskNot $f40_fn_lt
+    BrIf $f40_fn_dn 1
+    $f40_fn_idx = Add %fnoff %i
+    $f40_fn_u = RegionLoad u8x1 6 $f40_fn_idx
+    %b = Cast i64x1 $f40_fn_u
+    $f40_fn_hi = CmpGt %b 126
+    $f40_fn_lo = CmpLt %b 32
+    $f40_fn_q = CmpEq %b 34
+    $f40_fn_bs = CmpEq %b 92
+    $f40_fn_ltc = CmpEq %b 60
+    $f40_fn_gtc = CmpEq %b 62
+    $f40_fn_m1 = MaskOr $f40_fn_hi $f40_fn_lo
+    $f40_fn_m2 = MaskOr $f40_fn_q $f40_fn_bs
+    $f40_fn_m3 = MaskOr $f40_fn_ltc $f40_fn_gtc
+    $f40_fn_m4 = MaskOr $f40_fn_m1 $f40_fn_m2
+    $f40_fn_bad = MaskOr $f40_fn_m4 $f40_fn_m3
+    If $f40_fn_bad
+      %fn_b64 = 1
+      Br 2
+    End
+    %i = Add %i 1
+    Br 0
+  End
+  End
+  $f40_fn_use = CmpEq %fn_b64 1
+  If $f40_fn_use
+    $f40_fn_ok = Call 17(%fnlen)
+    $f40_fn_eb = CmpLt $f40_fn_ok 0
+    If $f40_fn_eb
+      Return $f40_fn_ok
+    End
+    %i = 0
+    Block
+    Loop proof=0
+      $f40_fn_c1 = CmpLt %i %fnlen
+      $f40_fn_c2 = MaskNot $f40_fn_c1
+      BrIf $f40_fn_c2 1
+      $f40_fn_s = Add %fnoff %i
+      $f40_fn_v = RegionLoad u8x1 6 $f40_fn_s
+      _ = RegionStore u8x1 4 %i $f40_fn_v
+      %i = Add %i 1
+      Br 0
+    End
+    End
+    %b64l = Call base64::encode(0, %fnlen, 0)
+    $f40_fn_bb = CmpLt %b64l 0
+    If $f40_fn_bb
+      Return SMTP_ERR_BUF_OVERFLOW
+    End
+    %pos = Call 18(%pos, K_RFC2047_PRE.off, K_RFC2047_PRE.len)
+    %pos = Call 20(%pos, 0, %b64l)
+    %pos = Call 18(%pos, K_RFC2047_SUF.off, K_RFC2047_SUF.len)
+    $f40_fn_z = Cast u8x1 0
+    %i = 0
+    Block
+    Loop proof=0
+      $f40_fn_w1 = CmpLt %i %fnlen
+      $f40_fn_w2 = MaskNot $f40_fn_w1
+      BrIf $f40_fn_w2 1
+      _ = RegionStore u8x1 4 %i $f40_fn_z
+      %i = Add %i 1
+      Br 0
+    End
+    End
+    %i = 0
+    Block
+    Loop proof=0
+      $f40_fn_w3 = CmpLt %i %b64l
+      $f40_fn_w4 = MaskNot $f40_fn_w3
+      BrIf $f40_fn_w4 1
+      _ = RegionStore u8x1 5 %i $f40_fn_z
+      %i = Add %i 1
+      Br 0
+    End
+    End
+  Else
+    %pos = Call 21(%pos, 34)
+    %pos = Call 19(%pos, %fnoff, %fnlen)
+    %pos = Call 21(%pos, 34)
+  End
+  %pos = Call 18(%pos, K_SP_LT.off, K_SP_LT.len)
+  %pos = Call 19(%pos, %foff, %flen)
+  %pos = Call 18(%pos, K_GT.off, K_GT.len)
+Else
+  %pos = Call 19(%pos, %foff, %flen)
+End
 %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
 
 # To: <to>\r\n
 %pos = Call 18(%pos, K_HDR_TO.off, K_HDR_TO.len)
 %pos = Call 19(%pos, %toff, %tlen)
 %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+
+# Optional Cc: <cc>\r\n
+local %xoff = 23
+local %xlen = 24
+%xoff = RegionLoad i64x1 10 46
+%xlen = RegionLoad i64x1 10 47
+$f40_has_cc = CmpGt %xlen 0
+If $f40_has_cc
+  %pos = Call 18(%pos, K_HDR_CC.off, K_HDR_CC.len)
+  %pos = Call 19(%pos, %xoff, %xlen)
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+End
+
+# Optional Reply-To: <reply_to>\r\n
+%xoff = RegionLoad i64x1 10 54
+%xlen = RegionLoad i64x1 10 55
+$f40_has_rt = CmpGt %xlen 0
+If $f40_has_rt
+  %pos = Call 18(%pos, K_HDR_REPLY_TO.off, K_HDR_REPLY_TO.len)
+  %pos = Call 19(%pos, %xoff, %xlen)
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+End
+
+# Optional Message-ID / In-Reply-To / References
+%xoff = RegionLoad i64x1 10 48
+%xlen = RegionLoad i64x1 10 49
+$f40_has_mid = CmpGt %xlen 0
+If $f40_has_mid
+  %pos = Call 18(%pos, K_HDR_MSG_ID.off, K_HDR_MSG_ID.len)
+  %pos = Call 19(%pos, %xoff, %xlen)
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+End
+%xoff = RegionLoad i64x1 10 50
+%xlen = RegionLoad i64x1 10 51
+$f40_has_irt = CmpGt %xlen 0
+If $f40_has_irt
+  %pos = Call 18(%pos, K_HDR_IN_REPLY_TO.off, K_HDR_IN_REPLY_TO.len)
+  %pos = Call 19(%pos, %xoff, %xlen)
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+End
+%xoff = RegionLoad i64x1 10 52
+%xlen = RegionLoad i64x1 10 53
+$f40_has_ref = CmpGt %xlen 0
+If $f40_has_ref
+  %pos = Call 18(%pos, K_HDR_REFERENCES.off, K_HDR_REFERENCES.len)
+  %pos = Call 19(%pos, %xoff, %xlen)
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+End
 
 # Subject: (RFC 2047 UTF-8 Base64 if non-ASCII or "=?" present)
 %pos = Call 18(%pos, K_HDR_SUBJ.off, K_HDR_SUBJ.len)
@@ -2600,6 +2770,18 @@ _ = RegionStore i64x1 10 5 0
 _ = RegionStore i64x1 10 40 1
 _ = RegionStore i64x1 10 41 0
 _ = RegionStore i64x1 10 42 0
+_ = RegionStore i64x1 10 44 0
+_ = RegionStore i64x1 10 45 0
+_ = RegionStore i64x1 10 46 0
+_ = RegionStore i64x1 10 47 0
+_ = RegionStore i64x1 10 48 0
+_ = RegionStore i64x1 10 49 0
+_ = RegionStore i64x1 10 50 0
+_ = RegionStore i64x1 10 51 0
+_ = RegionStore i64x1 10 52 0
+_ = RegionStore i64x1 10 53 0
+_ = RegionStore i64x1 10 54 0
+_ = RegionStore i64x1 10 55 0
 End 0
 
 # func 43: smtp::set_server(host_off, host_len, port, tls_mode) -> 0 or -1
@@ -2921,6 +3103,92 @@ If $s_39
   %rc = Call 22(%off, %ln, 0)
   $s_40 = CmpLt %rc 0
   If $s_40
+    Return %rc
+  End
+End
+
+# Optional extra headers: from_name (44..45), cc (46..47), message_id (48..49), in_reply_to (50..51), references (52..53), reply_to (54..55)
+%off = RegionLoad i64x1 10 44
+%ln = RegionLoad i64x1 10 45
+$s_x1 = CmpGt %ln 512
+If $s_x1
+  Return SMTP_ERR_INVALID_ARG
+End
+$s_x2 = CmpGt %ln 0
+If $s_x2
+  %rc = Call 22(%off, %ln, 0)
+  $s_x3 = CmpLt %rc 0
+  If $s_x3
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 46
+%ln = RegionLoad i64x1 10 47
+$s_x4 = CmpGt %ln 2048
+If $s_x4
+  Return SMTP_ERR_INVALID_ARG
+End
+$s_x5 = CmpGt %ln 0
+If $s_x5
+  %rc = Call 22(%off, %ln, 0)
+  $s_x6 = CmpLt %rc 0
+  If $s_x6
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 48
+%ln = RegionLoad i64x1 10 49
+$s_x7 = CmpGt %ln 512
+If $s_x7
+  Return SMTP_ERR_INVALID_ARG
+End
+$s_x8 = CmpGt %ln 0
+If $s_x8
+  %rc = Call 22(%off, %ln, 0)
+  $s_x9 = CmpLt %rc 0
+  If $s_x9
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 50
+%ln = RegionLoad i64x1 10 51
+$s_x10 = CmpGt %ln 512
+If $s_x10
+  Return SMTP_ERR_INVALID_ARG
+End
+$s_x11 = CmpGt %ln 0
+If $s_x11
+  %rc = Call 22(%off, %ln, 0)
+  $s_x12 = CmpLt %rc 0
+  If $s_x12
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 52
+%ln = RegionLoad i64x1 10 53
+$s_x13 = CmpGt %ln 4096
+If $s_x13
+  Return SMTP_ERR_INVALID_ARG
+End
+$s_x14 = CmpGt %ln 0
+If $s_x14
+  %rc = Call 22(%off, %ln, 0)
+  $s_x15 = CmpLt %rc 0
+  If $s_x15
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 54
+%ln = RegionLoad i64x1 10 55
+$s_x16 = CmpGt %ln 320
+If $s_x16
+  Return SMTP_ERR_INVALID_ARG
+End
+$s_x17 = CmpGt %ln 0
+If $s_x17
+  %rc = Call 22(%off, %ln, 1)
+  $s_x18 = CmpLt %rc 0
+  If $s_x18
     Return %rc
   End
 End
@@ -3338,6 +3606,127 @@ If $s_86
   Return SMTP_ERR_RCPT_TO
 End
 
+# 9b. Additional RCPT TO:<cc_addr> for each comma-separated Cc address
+local %cc_off = 10
+local %cc_len = 11
+local %cc_i = 12
+local %cc_st = 13
+local %cc_en = 14
+%cc_off = RegionLoad i64x1 10 46
+%cc_len = RegionLoad i64x1 10 47
+%cc_i = 0
+%cc_st = 0
+%cc_en = 0
+$f54_has_cc = CmpGt %cc_len 0
+If $f54_has_cc
+  Block
+  Loop proof=0
+    $f54_cclt = CmpLt %cc_i %cc_len
+    $f54_ccdn = MaskNot $f54_cclt
+    BrIf $f54_ccdn 1
+    %cc_st = %cc_i
+    Block
+    Loop proof=0
+      $f54_c1 = CmpLt %cc_i %cc_len
+      $f54_c1n = MaskNot $f54_c1
+      BrIf $f54_c1n 1
+      $f54_cp = Add %cc_off %cc_i
+      $f54_cu = RegionLoad u8x1 6 $f54_cp
+      $f54_cb = Cast i64x1 $f54_cu
+      $f54_iscom = CmpEq $f54_cb 44
+      BrIf $f54_iscom 1
+      %cc_i = Add %cc_i 1
+      Br 0
+    End
+    End
+    %cc_en = %cc_i
+    $f54_more = CmpLt %cc_i %cc_len
+    If $f54_more
+      %cc_i = Add %cc_i 1
+    End
+    # Trim leading/trailing whitespace & optional '<'/'>'
+    Block
+    Loop proof=0
+      $f54_t1 = CmpLt %cc_st %cc_en
+      $f54_t1n = MaskNot $f54_t1
+      BrIf $f54_t1n 1
+      $f54_tp = Add %cc_off %cc_st
+      $f54_tu = RegionLoad u8x1 6 $f54_tp
+      $f54_tb = Cast i64x1 $f54_tu
+      $f54_tw1 = CmpEq $f54_tb 32
+      $f54_tw2 = CmpEq $f54_tb 9
+      $f54_tw3 = CmpEq $f54_tb 60
+      $f54_twa = MaskOr $f54_tw1 $f54_tw2
+      $f54_twb = MaskOr $f54_twa $f54_tw3
+      $f54_twn = MaskNot $f54_twb
+      BrIf $f54_twn 1
+      %cc_st = Add %cc_st 1
+      Br 0
+    End
+    End
+    Block
+    Loop proof=0
+      $f54_e1 = CmpGt %cc_en %cc_st
+      $f54_e1n = MaskNot $f54_e1
+      BrIf $f54_e1n 1
+      $f54_em1 = Sub %cc_en 1
+      $f54_ep = Add %cc_off $f54_em1
+      $f54_eu = RegionLoad u8x1 6 $f54_ep
+      $f54_eb = Cast i64x1 $f54_eu
+      $f54_ew1 = CmpEq $f54_eb 32
+      $f54_ew2 = CmpEq $f54_eb 9
+      $f54_ew3 = CmpEq $f54_eb 62
+      $f54_ewa = MaskOr $f54_ew1 $f54_ew2
+      $f54_ewb = MaskOr $f54_ewa $f54_ew3
+      $f54_ewn = MaskNot $f54_ewb
+      BrIf $f54_ewn 1
+      %cc_en = Sub %cc_en 1
+      Br 0
+    End
+    End
+    $f54_alen = Sub %cc_en %cc_st
+    $f54_aok = CmpGt $f54_alen 0
+    If $f54_aok
+      $f54_aoff = Add %cc_off %cc_st
+      %rc = Call 22($f54_aoff, $f54_alen, 1)
+      $f54_abad = CmpLt %rc 0
+      If $f54_abad
+        _ = RegionStore i64x1 10 7 %rc
+        _ = Call 38()
+        Return %rc
+      End
+      %pos = Call 18(0, K_RCPT_TO.off, K_RCPT_TO.len)
+      %pos = Call 19(%pos, $f54_aoff, $f54_alen)
+      %pos = Call 18(%pos, K_GT_CRLF.off, K_GT_CRLF.len)
+      %rc = Call 34(0, %pos, 0)
+      $f54_csbad = CmpLt %rc 0
+      If $f54_csbad
+        _ = RegionStore i64x1 10 7 %rc
+        _ = Call 38()
+        Return %rc
+      End
+      %rc = Call 36()
+      $f54_crbad = CmpLt %rc 0
+      If $f54_crbad
+        _ = RegionStore i64x1 10 7 %rc
+        _ = Call 38()
+        Return %rc
+      End
+      $f54_cr250 = CmpEq %rc 250
+      $f54_cr251 = CmpEq %rc 251
+      $f54_crok = MaskOr $f54_cr250 $f54_cr251
+      $f54_crfail = MaskNot $f54_crok
+      If $f54_crfail
+        _ = RegionStore i64x1 10 7 SMTP_ERR_RCPT_TO
+        _ = Call 38()
+        Return SMTP_ERR_RCPT_TO
+      End
+    End
+    Br 0
+  End
+  End
+End
+
 # 10. DATA\r\n -> 354
 %pos = Call 18(0, K_DATA_CMD.off, K_DATA_CMD.len)
 %rc = Call 34(0, %pos, 0)
@@ -3419,5 +3808,323 @@ If $s_97
 End
 $f56_v = RegionLoad i64x1 10 7
 End $f56_v
+
+# func 57: smtp::set_from_name(off, len) -> 0 or -1
+$fn_set_from_name = Func smtp::set_from_name
+local %off = 0
+local %ln = 1
+$f57_ml = RegionLen 10
+$f57_bad = CmpLt $f57_ml SMTP_META_WORDS
+If $f57_bad
+  Return SMTP_ERR_INVALID_ARG
+End
+_ = RegionStore i64x1 10 44 %off
+_ = RegionStore i64x1 10 45 %ln
+End 0
+
+# func 58: smtp::set_cc(off, len) -> 0 or -1
+$fn_set_cc = Func smtp::set_cc
+local %off = 0
+local %ln = 1
+$f58_ml = RegionLen 10
+$f58_bad = CmpLt $f58_ml SMTP_META_WORDS
+If $f58_bad
+  Return SMTP_ERR_INVALID_ARG
+End
+_ = RegionStore i64x1 10 46 %off
+_ = RegionStore i64x1 10 47 %ln
+End 0
+
+# func 59: smtp::set_threading(mid_off, mid_len, irt_off, irt_len) -> 0 or -1
+$fn_set_threading = Func smtp::set_threading
+local %moff = 0
+local %mlen = 1
+local %ioff = 2
+local %ilen = 3
+$f59_ml = RegionLen 10
+$f59_bad = CmpLt $f59_ml SMTP_META_WORDS
+If $f59_bad
+  Return SMTP_ERR_INVALID_ARG
+End
+_ = RegionStore i64x1 10 48 %moff
+_ = RegionStore i64x1 10 49 %mlen
+_ = RegionStore i64x1 10 50 %ioff
+_ = RegionStore i64x1 10 51 %ilen
+End 0
+
+# func 60: smtp::set_references(off, len) -> 0 or -1
+$fn_set_references = Func smtp::set_references
+local %off = 0
+local %ln = 1
+$f60_ml = RegionLen 10
+$f60_bad = CmpLt $f60_ml SMTP_META_WORDS
+If $f60_bad
+  Return SMTP_ERR_INVALID_ARG
+End
+_ = RegionStore i64x1 10 52 %off
+_ = RegionStore i64x1 10 53 %ln
+End 0
+
+# func 61: smtp::set_reply_to(off, len) -> 0 or -1
+$fn_set_reply_to = Func smtp::set_reply_to
+local %off = 0
+local %ln = 1
+$f61_ml = RegionLen 10
+$f61_bad = CmpLt $f61_ml SMTP_META_WORDS
+If $f61_bad
+  Return SMTP_ERR_INVALID_ARG
+End
+_ = RegionStore i64x1 10 54 %off
+_ = RegionStore i64x1 10 55 %ln
+End 0
+
+# func 62: smtp::test_auth() -> 0 on TCP+TLS/STARTTLS+EHLO+AUTH success, else <0 (always zeroizes secrets!)
+$fn_test_auth = Func smtp::test_auth
+local %rc = 0
+local %tmode = 1
+local %pos = 2
+local %eoff = 3
+local %elen = 4
+local %caps = 5
+local %off = 6
+local %ln = 7
+%rc = 0
+%tmode = 0
+%pos = 0
+%eoff = 0
+%elen = 0
+%caps = 0
+%off = 0
+%ln = 0
+
+$f62_ml = RegionLen 10
+$f62_ms = CmpLt $f62_ml SMTP_META_WORDS
+If $f62_ms
+  _ = Call smtp::zero_secrets()
+  Return SMTP_ERR_INVALID_ARG
+End
+$f62_init = RegionLoad i64x1 10 0
+$f62_i1 = CmpEq $f62_init 1
+$f62_ni = MaskNot $f62_i1
+If $f62_ni
+  _ = Call smtp::zero_secrets()
+  Return SMTP_ERR_INVALID_ARG
+End
+$f62_port = RegionLoad i64x1 10 1
+$f62_p1 = CmpLt $f62_port 1
+$f62_p2 = CmpGt $f62_port 65535
+$f62_pb = MaskOr $f62_p1 $f62_p2
+If $f62_pb
+  _ = Call smtp::zero_secrets()
+  Return SMTP_ERR_INVALID_ARG
+End
+%tmode = RegionLoad i64x1 10 2
+$f62_t1 = CmpLt %tmode 0
+$f62_t2 = CmpGt %tmode 2
+$f62_tb = MaskOr $f62_t1 $f62_t2
+If $f62_tb
+  _ = Call smtp::zero_secrets()
+  Return SMTP_ERR_INVALID_ARG
+End
+%off = RegionLoad i64x1 10 10
+%ln = RegionLoad i64x1 10 11
+$f62_h1 = CmpLt %ln 1
+$f62_h2 = CmpGt %ln 255
+$f62_hb = MaskOr $f62_h1 $f62_h2
+If $f62_hb
+  _ = Call smtp::zero_secrets()
+  Return SMTP_ERR_INVALID_ARG
+End
+%rc = Call 22(%off, %ln, 2)
+$f62_hc = CmpLt %rc 0
+If $f62_hc
+  _ = Call smtp::zero_secrets()
+  Return %rc
+End
+%off = RegionLoad i64x1 10 14
+%ln = RegionLoad i64x1 10 15
+$f62_ca1 = CmpGt %ln 0
+If $f62_ca1
+  %rc = Call 22(%off, %ln, 0)
+  $f62_ca2 = CmpLt %rc 0
+  If $f62_ca2
+    _ = Call smtp::zero_secrets()
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 16
+%ln = RegionLoad i64x1 10 17
+$f62_u1 = CmpGt %ln 0
+If $f62_u1
+  %rc = Call 22(%off, %ln, 0)
+  $f62_u2 = CmpLt %rc 0
+  If $f62_u2
+    _ = Call smtp::zero_secrets()
+    Return %rc
+  End
+End
+%off = RegionLoad i64x1 10 18
+%ln = RegionLoad i64x1 10 19
+$f62_pw1 = CmpGt %ln 0
+If $f62_pw1
+  %rc = Call 22(%off, %ln, 0)
+  $f62_pw2 = CmpLt %rc 0
+  If $f62_pw2
+    _ = Call smtp::zero_secrets()
+    Return %rc
+  End
+End
+
+_ = RegionStore i64x1 10 6 0
+_ = RegionStore i64x1 10 7 0
+_ = RegionStore i64x1 10 8 0
+_ = RegionStore i64x1 10 9 0
+%eoff = RegionLoad i64x1 10 12
+%elen = RegionLoad i64x1 10 13
+
+%rc = Call 30()
+$f62_c1 = CmpLt %rc 0
+If $f62_c1
+  _ = RegionStore i64x1 10 7 %rc
+  _ = Call 38()
+  Return %rc
+End
+$f62_imp = CmpEq %tmode SMTP_TLS_IMPLICIT
+If $f62_imp
+  %rc = Call 33()
+  $f62_c2 = CmpLt %rc 0
+  If $f62_c2
+    _ = RegionStore i64x1 10 7 %rc
+    _ = Call 38()
+    Return %rc
+  End
+End
+%rc = Call 36()
+$f62_c3 = CmpLt %rc 0
+If $f62_c3
+  _ = RegionStore i64x1 10 7 %rc
+  _ = Call 38()
+  Return %rc
+End
+$f62_g220 = CmpEq %rc 220
+$f62_ng220 = MaskNot $f62_g220
+If $f62_ng220
+  _ = RegionStore i64x1 10 7 SMTP_ERR_PROTO
+  _ = Call 38()
+  Return SMTP_ERR_PROTO
+End
+%pos = Call 18(0, K_EHLO_SP.off, K_EHLO_SP.len)
+$f62_he = CmpGt %elen 0
+If $f62_he
+  %pos = Call 19(%pos, %eoff, %elen)
+Else
+  %pos = Call 18(%pos, K_DEF_EHLO.off, K_DEF_EHLO.len)
+End
+%pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+%rc = Call 34(0, %pos, 0)
+$f62_c4 = CmpLt %rc 0
+If $f62_c4
+  _ = RegionStore i64x1 10 7 %rc
+  _ = Call 38()
+  Return %rc
+End
+%rc = Call 36()
+$f62_c5 = CmpLt %rc 0
+If $f62_c5
+  _ = RegionStore i64x1 10 7 %rc
+  _ = Call 38()
+  Return %rc
+End
+$f62_e250 = CmpEq %rc 250
+$f62_ne250 = MaskNot $f62_e250
+If $f62_ne250
+  _ = RegionStore i64x1 10 7 SMTP_ERR_PROTO
+  _ = Call 38()
+  Return SMTP_ERR_PROTO
+End
+%caps = Call 37()
+$f62_is_st = CmpEq %tmode SMTP_TLS_STARTTLS
+If $f62_is_st
+  $f62_hst = BitAnd %caps CAP_STARTTLS
+  $f62_nost = CmpEq $f62_hst 0
+  If $f62_nost
+    _ = RegionStore i64x1 10 7 SMTP_ERR_STARTTLS_UNSUPPORTED
+    _ = Call 38()
+    Return SMTP_ERR_STARTTLS_UNSUPPORTED
+  End
+  %pos = Call 18(0, K_STARTTLS_CMD.off, K_STARTTLS_CMD.len)
+  %rc = Call 34(0, %pos, 0)
+  $f62_c6 = CmpLt %rc 0
+  If $f62_c6
+    _ = RegionStore i64x1 10 7 %rc
+    _ = Call 38()
+    Return %rc
+  End
+  %rc = Call 36()
+  $f62_c7 = CmpLt %rc 0
+  If $f62_c7
+    _ = RegionStore i64x1 10 7 %rc
+    _ = Call 38()
+    Return %rc
+  End
+  $f62_st220 = CmpEq %rc 220
+  $f62_nst220 = MaskNot $f62_st220
+  If $f62_nst220
+    _ = RegionStore i64x1 10 7 SMTP_ERR_STARTTLS_UNSUPPORTED
+    _ = Call 38()
+    Return SMTP_ERR_STARTTLS_UNSUPPORTED
+  End
+  %rc = Call 33()
+  $f62_c8 = CmpLt %rc 0
+  If $f62_c8
+    _ = RegionStore i64x1 10 7 %rc
+    _ = Call 38()
+    Return %rc
+  End
+  _ = RegionStore i64x1 10 9 0
+  %pos = Call 18(0, K_EHLO_SP.off, K_EHLO_SP.len)
+  $f62_he2 = CmpGt %elen 0
+  If $f62_he2
+    %pos = Call 19(%pos, %eoff, %elen)
+  Else
+    %pos = Call 18(%pos, K_DEF_EHLO.off, K_DEF_EHLO.len)
+  End
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+  %rc = Call 34(0, %pos, 0)
+  $f62_c9 = CmpLt %rc 0
+  If $f62_c9
+    _ = RegionStore i64x1 10 7 %rc
+    _ = Call 38()
+    Return %rc
+  End
+  %rc = Call 36()
+  $f62_c10 = CmpLt %rc 0
+  If $f62_c10
+    _ = RegionStore i64x1 10 7 %rc
+    _ = Call 38()
+    Return %rc
+  End
+  $f62_e2 = CmpEq %rc 250
+  $f62_ne2 = MaskNot $f62_e2
+  If $f62_ne2
+    _ = RegionStore i64x1 10 7 SMTP_ERR_PROTO
+    _ = Call 38()
+    Return SMTP_ERR_PROTO
+  End
+  %caps = Call 37()
+End
+%rc = Call 39()
+$f62_c11 = CmpLt %rc 0
+If $f62_c11
+  _ = RegionStore i64x1 10 7 %rc
+  _ = Call 38()
+  Return %rc
+End
+%pos = Call 18(0, K_QUIT_CMD.off, K_QUIT_CMD.len)
+_ = Call 34(0, %pos, 0)
+_ = Call 36()
+_ = Call 38()
+_ = RegionStore i64x1 10 7 0
+End 0
 
 output $fn_init

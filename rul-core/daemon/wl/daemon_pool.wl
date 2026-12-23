@@ -109,6 +109,9 @@ const PM_ATT_SEQ      = 642;
 const PM_BIN_MODE_1   = 643; // 0=unknown, 1=multi-account capable, 2=legacy (exited 64 on --account-id)
 const PM_BIN_MODE_2   = 644;
 const PM_BIN_MODE_3   = 645;
+const PM_EMAIL_BIN_LEN   = 650; // RS #571 Wave 3: rsale-email-worker binary path length in pb[PB_EMAIL_BIN..]
+const PM_EMAIL_BIN_AVAIL = 651; // 0/1 executable available
+const PM_EMAIL_USER_STOP = 652; // 0/1 intentionally stopped via daemon.stopChannel
 const PM_RESP_LEN     = 700;
 const PM_RESP_CODE    = 701;
 const PM_RESP_HTTP    = 702;
@@ -135,6 +138,7 @@ const PB_EV_SCR       = 5293312;// 262,144 B for event formatting / channelAccou
 const PB_LINE_SCR     = 5555456;// 262,144 B for line extraction
 const PB_RESP         = 5817600;// 736,000 B for accounts.* JSON response body
 const PB_RESP_MAX     = 730000;
+const PB_EMAIL_BIN    = 6549504;// 4,096 B at tail of pb (6549504..6553600) for rsale-email-worker path
 
 // Sub-offsets inside PB_MISC (5276928..5293311):
 const M_PIPE1         = 5276928; // 8 B
@@ -185,6 +189,7 @@ data S_ALT_RATE       str "ALTER TABLE channel_accounts ADD COLUMN rate_policy_j
 data S_ALT_HEALTH     str "ALTER TABLE channel_accounts ADD COLUMN health_json TEXT NOT NULL DEFAULT '{}';";
 data S_CREATE_IDX_DEF str "CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_accounts_default_per_channel ON channel_accounts(channel) WHERE is_default = 1 AND enabled = 1;";
 data S_CREATE_DAILY   str "CREATE TABLE IF NOT EXISTS account_daily_counters (channel_account_id INTEGER NOT NULL REFERENCES channel_accounts(id) ON DELETE CASCADE, day_utc TEXT NOT NULL, outbound_count INTEGER NOT NULL DEFAULT 0, cold_outbound_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, PRIMARY KEY (channel_account_id, day_utc));";
+data S_CREATE_EMAIL   str "CREATE TABLE IF NOT EXISTS email_accounts (channel_account_id INTEGER PRIMARY KEY REFERENCES channel_accounts(id) ON DELETE RESTRICT, legacy_smtp_server_id INTEGER UNIQUE, auth_type TEXT NOT NULL DEFAULT 'app_password' CHECK (auth_type IN ('app_password', 'oauth2_google', 'oauth2_microsoft')), from_email TEXT NOT NULL, from_name TEXT NOT NULL DEFAULT '', smtp_host TEXT NOT NULL, smtp_port INTEGER NOT NULL DEFAULT 587, smtp_security TEXT NOT NULL DEFAULT 'STARTTLS', smtp_username TEXT NOT NULL DEFAULT '', imap_enabled INTEGER NOT NULL DEFAULT 0 CHECK (imap_enabled IN (0, 1)), imap_host TEXT, imap_port INTEGER DEFAULT 993, imap_security TEXT DEFAULT 'TLS', imap_username TEXT, sync_folders_json TEXT NOT NULL DEFAULT '[\"INBOX\"]', last_uidvalidity INTEGER, last_uid INTEGER DEFAULT 0, signature_text TEXT DEFAULT '', secret_ref TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);";
 
 data S_SQL_BOOT       str "SELECT id, channel FROM channel_accounts WHERE enabled = 1 AND paused_at IS NULL AND channel IN ('zalo','whatsapp','telegram') ORDER BY id ASC LIMIT 32";
 data S_SQL_BOOT_CH    str "SELECT id FROM channel_accounts WHERE enabled = 1 AND paused_at IS NULL AND channel = ? ORDER BY id ASC LIMIT 32";
@@ -302,6 +307,7 @@ data OP_ZL_DEEP       str "conversationNetwork.deepScanGroupMembers";
 data OP_ZL_HIST       str "conversationNetwork.syncZaloGroupHistory";
 data OP_ZL_FRND       str "conversationNetwork.sendZaloFriendRequest";
 data OP_PFX_TG        str "telegram.";
+data OP_PFX_EMAIL     str "email.";
 data OP_TG_DISC       str "conversationNetwork.disconnectTelegramAccount";
 data OP_TG_ACCS       str "conversationNetwork.telegramAccounts";
 data OP_TG_DLM        str "telegram.downloadMedia";
@@ -677,12 +683,14 @@ func ch_from_pb(off, len) {
   if (pb_eq_cd(off, len, S_CH_WA.off, S_CH_WA.len) == 1) { return 1; }
   if (pb_eq_cd(off, len, S_CH_ZALO.off, S_CH_ZALO.len) == 1) { return 2; }
   if (pb_eq_cd(off, len, S_CH_TG.off, S_CH_TG.len) == 1) { return 3; }
+  if (pb_eq_cd(off, len, S_CH_EMAIL.off, S_CH_EMAIL.len) == 1) { return 4; }
   return 0;
 }
 
 func put_ch_name(dst, ch) {
   if (ch == 1) { return put_cd(dst, S_CH_WA.off, S_CH_WA.len); }
   if (ch == 2) { return put_cd(dst, S_CH_ZALO.off, S_CH_ZALO.len); }
+  if (ch == 4) { return put_cd(dst, S_CH_EMAIL.off, S_CH_EMAIL.len); }
   return put_cd(dst, S_CH_TG.off, S_CH_TG.len);
 }
 
@@ -690,6 +698,7 @@ func ch_bin_avail(ch) {
   if (ch == 1) { return meta[13]; }
   if (ch == 2) { return meta[55]; }
   if (ch == 3) { return meta[103]; }
+  if (ch == 4) { return pm[PM_EMAIL_BIN_AVAIL]; }
   return 0;
 }
 
@@ -697,7 +706,38 @@ func ch_user_stopped(ch) {
   if (ch == 1) { return meta[112]; }
   if (ch == 2) { return meta[113]; }
   if (ch == 3) { return meta[114]; }
+  if (ch == 4) { return pm[PM_EMAIL_USER_STOP]; }
   return 0;
+}
+
+export func refresh_email_bin_avail() {
+  let blen = pm[PM_EMAIL_BIN_LEN];
+  if (blen <= 0 || blen > 3900) {
+    pm[PM_EMAIL_BIN_AVAIL] = 0;
+    return 0;
+  }
+  pb[PB_EMAIL_BIN + blen] = 0;
+  if (c_access(@pb(PB_EMAIL_BIN, blen + 1), 1) == 0) {
+    pm[PM_EMAIL_BIN_AVAIL] = 1;
+    return 1;
+  }
+  pm[PM_EMAIL_BIN_AVAIL] = 0;
+  return 0;
+}
+
+func has_active_email_in_db() {
+  let db = open_db(SQLITE_OPEN_RO);
+  if (db == 0) { return 0; }
+  let st = prep_cd_sql(db, S_SQL_HAS_CH.off, S_SQL_HAS_CH.len);
+  let has = 0;
+  if (st != 0) {
+    let ce = put_cd(M_TMP1, S_CH_EMAIL.off, S_CH_EMAIL.len);
+    sql_bind_txt(st, 1, @pb(M_TMP1, ce - M_TMP1), ce - M_TMP1, -1);
+    if (sql_step(st) == SQLITE_ROW) { has = 1; }
+    sql_fin(st);
+  }
+  sql_close(db);
+  return has;
 }
 
 func ch_bin_off(ch) {
@@ -709,6 +749,7 @@ func ch_bin_off(ch) {
 func ch_bin_len(ch) {
   if (ch == 1) { return meta[22]; }
   if (ch == 2) { return meta[54]; }
+  if (ch == 4) { return pm[PM_EMAIL_BIN_LEN]; }
   return meta[102];
 }
 
@@ -986,6 +1027,7 @@ export func migrate_db() {
     if ((cols_mask & 64) == 0) { exec_cd_sql(db, S_ALT_HEALTH.off, S_ALT_HEALTH.len); }
     exec_cd_sql(db, S_CREATE_IDX_DEF.off, S_CREATE_IDX_DEF.len);
     exec_cd_sql(db, S_CREATE_DAILY.off, S_CREATE_DAILY.len);
+    exec_cd_sql(db, S_CREATE_EMAIL.off, S_CREATE_EMAIL.len);
     pm[PM_MIGRATED] = 1;
   }
   sql_close(db);
@@ -1056,7 +1098,11 @@ func spawn_worker_raw(ch, mode, aid, att_slot) {
 
   // argv[0] = bin path
   let a0 = sp;
-  sp = put_paths(sp, boff, blen); pb[sp] = 0; sp += 1;
+  if (ch == 4) {
+    sp = put_pb(sp, PB_EMAIL_BIN, blen); pb[sp] = 0; sp += 1;
+  } else {
+    sp = put_paths(sp, boff, blen); pb[sp] = 0; sp += 1;
+  }
   st32le(M_TMP2 + argc * 8, a0); st32le(M_TMP2 + argc * 8 + 4, blen); argc += 1;
 
   // argv[1..2] = "--data-dir", <dataDir>
@@ -1470,6 +1516,11 @@ export func boot_pool() {
     let s = alloc_pool_slot(2, 0);
     if (s >= 0) { spawn_pool_slot(s); }
   }
+  // 3. RS #571 Wave 3: auto-start 1 multi-account rsale-email-worker if DB has >= 1 active email account
+  if (pm[PM_EMAIL_BIN_AVAIL] == 1 && pm[PM_EMAIL_USER_STOP] == 0 && has_active_email_in_db() == 1) {
+    let es = alloc_pool_slot(4, 0);
+    if (es >= 0) { spawn_pool_slot(es); }
+  }
   return 0;
 }
 
@@ -1477,6 +1528,16 @@ export func start_channel(ch) {
   if (ch == 1) { meta[112] = 0; }
   else if (ch == 2) { meta[113] = 0; }
   else if (ch == 3) { meta[114] = 0; }
+  else if (ch == 4) {
+    pm[PM_EMAIL_USER_STOP] = 0;
+    if (ch_bin_avail(4) == 0) { return 0; }
+    let es = alloc_pool_slot(4, 0);
+    if (es < 0) { return 0; }
+    pm[es * SLOT_STRIDE + 13] = 0;
+    pm[es * SLOT_STRIDE + 7] = 0;
+    pm[es * SLOT_STRIDE + 8] = 0;
+    return spawn_pool_slot(es);
+  }
   else { return 0; }
 
   if (ch_bin_avail(ch) == 0) { return 0; }
@@ -1534,6 +1595,7 @@ export func stop_channel(ch) {
   if (ch == 1) { meta[112] = 1; meta[121] = 0; }
   else if (ch == 2) { meta[113] = 1; meta[122] = 0; }
   else if (ch == 3) { meta[114] = 1; meta[123] = 0; }
+  else if (ch == 4) { pm[PM_EMAIL_USER_STOP] = 1; }
   else { return 0; }
 
   let s = 0;
@@ -2510,6 +2572,24 @@ func handle_login_op(lcls, op_len, args_len) {
 
 // Route RPC to specific (ch, aid) pool slot (or fallback to Priority 5 if aid <= 0).
 func route_to_pool(ch, aid, op_len, args_len) {
+  if (ch == 4) {
+    let is_em_op = tx_starts_cd(op_len, OP_PFX_EMAIL.off, OP_PFX_EMAIL.len);
+    if (is_em_op == 1) {
+      pm[PM_EMAIL_USER_STOP] = 0;
+      if (pm[PM_EMAIL_BIN_AVAIL] == 0) { refresh_email_bin_avail(); }
+    }
+    if (ch_bin_avail(4) == 0) { return -1; }
+    if (is_em_op == 0 && ch_user_stopped(4) == 1) { return -1; }
+    if (is_em_op == 0 && aid > 0 && is_account_paused_in_db(aid) == 1) { return -1; }
+    let es = alloc_pool_slot(4, 0);
+    if (es < 0) { return -1; }
+    if (is_em_op == 1) {
+      pm[es * SLOT_STRIDE + 13] = 0;
+      pm[es * SLOT_STRIDE + 7] = 0;
+      pm[es * SLOT_STRIDE + 8] = 0;
+    }
+    return call_pool_slot(es, op_len, args_len);
+  }
   if (ch_bin_avail(ch) == 0) { return -1; }
   if (ch_user_stopped(ch) == 1) { return -1; }
 
@@ -2618,12 +2698,23 @@ func is_send_or_dl_op(op_len) {
   return 0;
 }
 
+func tx_args_has_email_channel(args_len) {
+  let cl = tx_extract_str_key(args_len, K_CH.off, K_CH.len, M_TMP1);
+  if (cl > 0 && pb_eq_cd(M_TMP1, cl, S_CH_EMAIL.off, S_CH_EMAIL.len) == 1) { return 1; }
+  return 0;
+}
+
 // Smart RPC Router (replaces dch::engine_call for HTTP /v1/rpc & untargeted Desktop NDJSON).
 export func smart_call(op_len, args_len) {
   // 1. Ephemeral login ops
   let lcls = classify_login_op(op_len);
   if (lcls != 0) {
     return handle_login_op(lcls, op_len, args_len);
+  }
+
+  // 1.5. RS #571 Wave 3: email.* management ops -> rsale-email-worker (auto-starts on-demand)
+  if (tx_starts_cd(op_len, OP_PFX_EMAIL.off, OP_PFX_EMAIL.len) == 1) {
+    return route_to_pool(4, 0, op_len, args_len);
   }
 
   // 2. Non-channel sidecars (license=3, util=4, scraper=5, media-staging=6)
@@ -2647,6 +2738,9 @@ export func smart_call(op_len, args_len) {
     if (rch == 3 && meta[103] == 1) {
       return route_to_pool(3, raid, op_len, args_len);
     }
+    if ((rch == 4 || tx_args_has_email_channel(args_len) == 1) && ch_bin_avail(4) == 1) {
+      return route_to_pool(4, rch == 4 ? raid : 0, op_len, args_len);
+    }
     if (meta[95] == 1) {
       return dch::sidecar_call(6, op_len, args_len);
     }
@@ -2659,6 +2753,9 @@ export func smart_call(op_len, args_len) {
     // sendMessage / sendBatch / startDirect / forwardMessage
     if (rch == 2 || tx_find_cd(args_len, P_CH_ZALO_JSON.off, P_CH_ZALO_JSON.len) >= 0) {
       return route_to_pool(2, rch == 2 ? raid : 0, op_len, args_len);
+    }
+    if (rch == 4 || tx_args_has_email_channel(args_len) == 1) {
+      return route_to_pool(4, rch == 4 ? raid : 0, op_len, args_len);
     }
     if (meta[95] == 1) {
       return dch::sidecar_call(6, op_len, args_len);
@@ -2851,10 +2948,17 @@ func append_json_str_col(p, stmt, col) {
   return put_json_esc_pb(p, M_TMP1, n);
 }
 
-func append_state_str_for_row(p, aid, enabled, has_paused) {
+func find_slot_for_row(aid, is_email, enabled, has_paused) {
+  if (is_email == 1) {
+    if (enabled == 1 && has_paused == 0) { return find_legacy_slot(4); }
+    return -1;
+  }
+  return find_slot_by_account(aid);
+}
+
+func append_state_str_for_row(p, s, enabled, has_paused) {
   if (has_paused == 1) { return put_cd(p, J_ST_PAUSED.off, J_ST_PAUSED.len); }
   if (enabled == 0) { return put_cd(p, J_ST_STOPPED.off, J_ST_STOPPED.len); }
-  let s = find_slot_by_account(aid);
   if (s >= 0) {
     let st = pm[s * SLOT_STRIDE + 6];
     let pid = pm[s * SLOT_STRIDE + 3];
@@ -2876,8 +2980,10 @@ func format_account_row(p, stmt, mode) {
   let t_cold   = sql_col_i64(stmt, 14);
   let t_fail   = sql_col_i64(stmt, 15);
   let has_pau  = sql_col_type(stmt, 8) != SQLITE_NULL ? 1 : 0;
+  let rchl     = read_col_str(stmt, 1, M_TMP1, 32);
+  let is_email = pb_eq_cd(M_TMP1, rchl, S_CH_EMAIL.off, S_CH_EMAIL.len);
 
-  let s = find_slot_by_account(aid);
+  let s = find_slot_for_row(aid, is_email, enabled, has_pau);
   let wrun = 0;
   let wpid = 0;
   let rcnt = 0;
@@ -2930,12 +3036,12 @@ func format_account_row(p, stmt, mode) {
   p = put_cd(p, J_A_TFAIL.off, J_A_TFAIL.len);
   p = put_i64(p, t_fail);
   p = put_cd(p, J_A_STATUS.off, J_A_STATUS.len);
-  p = append_state_str_for_row(p, aid, enabled, has_pau);
+  p = append_state_str_for_row(p, s, enabled, has_pau);
   pb[p] = 34; p += 1;
 
   if (mode == 1) {
     p = put_cd(p, J_H_STATE.off, J_H_STATE.len);
-    p = append_state_str_for_row(p, aid, enabled, has_pau);
+    p = append_state_str_for_row(p, s, enabled, has_pau);
     pb[p] = 34; p += 1;
     p = put_cd(p, J_H_PID.off, J_H_PID.len);
     p = put_i64(p, wpid);
@@ -3034,7 +3140,9 @@ func op_accounts_list(args_len) {
       let row_aid = sql_col_i64(st, 0);
       let row_en  = sql_col_i64(st, 7);
       let row_pau = sql_col_type(st, 8) != SQLITE_NULL ? 1 : 0;
-      let rs = find_slot_by_account(row_aid);
+      let rchl2   = read_col_str(st, 1, M_TMP3, 32);
+      let row_em  = pb_eq_cd(M_TMP3, rchl2, S_CH_EMAIL.off, S_CH_EMAIL.len);
+      let rs = find_slot_for_row(row_aid, row_em, row_en, row_pau);
       let row_wrun = 0;
       if (rs >= 0 && pm[rs * SLOT_STRIDE + 3] > 0 && pm[rs * SLOT_STRIDE + 6] == 1) { row_wrun = 1; }
       let rclen = read_col_str(st, 12, M_TMP3, 64);
@@ -3455,9 +3563,27 @@ func op_accounts_pause(args_len) {
   }
 
   // Stop worker cleanly (SIGTERM -> waitpid -> SIGKILL fallback, 0 zombie, 0 FD leak)
-  let s = find_slot_by_account(aid);
-  if (s >= 0) {
-    stop_pool_slot(s, 2, 1);
+  if (ch == 4) {
+    // Email uses a single multi-account worker: stop it ONLY when 0 active email accounts remain
+    let em_rem = 0;
+    let st_em = prep_cd_sql(db, S_SQL_HAS_CH.off, S_SQL_HAS_CH.len);
+    if (st_em != 0) {
+      let ce = put_cd(M_TMP1, S_CH_EMAIL.off, S_CH_EMAIL.len);
+      sql_bind_txt(st_em, 1, @pb(M_TMP1, ce - M_TMP1), ce - M_TMP1, -1);
+      if (sql_step(st_em) == SQLITE_ROW) { em_rem = 1; }
+      sql_fin(st_em);
+    }
+    if (em_rem == 0) {
+      let es = find_legacy_slot(4);
+      if (es >= 0) {
+        stop_pool_slot(es, 0, 1);
+      }
+    }
+  } else {
+    let s = find_slot_by_account(aid);
+    if (s >= 0) {
+      stop_pool_slot(s, 2, 1);
+    }
   }
 
   let r = serialize_single_account(db, aid);
@@ -3510,7 +3636,22 @@ func op_accounts_resume(args_len) {
   // Spawn worker immediately (< 1s)
   let pid = 0;
   let st_code = 0;
-  if (ch > 0 && ch_bin_avail(ch) == 1) {
+  if (ch == 4) {
+    pm[PM_EMAIL_USER_STOP] = 0;
+    if (pm[PM_EMAIL_BIN_AVAIL] == 0) { refresh_email_bin_avail(); }
+    if (ch_bin_avail(4) == 1) {
+      let es = alloc_pool_slot(4, 0);
+      if (es >= 0) {
+        pm[es * SLOT_STRIDE + 13] = 0;
+        pm[es * SLOT_STRIDE + 7] = 0;
+        pm[es * SLOT_STRIDE + 8] = 0;
+        if (spawn_pool_slot(es) == 1) {
+          pid = pm[es * SLOT_STRIDE + 3];
+          st_code = 1;
+        }
+      }
+    }
+  } else if (ch > 0 && ch_bin_avail(ch) == 1) {
     if (ch == 1) { meta[112] = 0; }
     else if (ch == 2) { meta[113] = 0; }
     else if (ch == 3) { meta[114] = 0; }

@@ -29,6 +29,7 @@ export interface DesktopDaemonChannels {
   wa: DaemonChannelStatus;
   zalo: DaemonChannelStatus;
   tg: DaemonChannelStatus;
+  email?: DaemonChannelStatus;
 }
 
 export type DesktopDaemonCall = (
@@ -179,6 +180,7 @@ function applyChannelState(payload: DaemonChannelStatePayload): void {
     wa: payload.wa ?? cur.wa,
     zalo: payload.zalo ?? cur.zalo,
     tg: payload.tg ?? cur.tg,
+    ...(payload.email !== undefined || cur.email !== undefined ? { email: payload.email ?? cur.email } : {}),
   };
   desktopDaemonChannels.set(next);
   if (payload.httpPort !== undefined) desktopDaemonHttpPort.set(payload.httpPort);
