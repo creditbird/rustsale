@@ -969,7 +969,7 @@ export async function openMolArea5(rig: Area5Rig, opts: { platform?: "linux" | "
     ...(opts.platform ? { platform: opts.platform } : {}),
   });
   await app.setViewport(1360, 860);
-  await app.waitUntil(() => has(app, "wired:209:notes:0"), { timeout: 8000 });
+  await app.waitUntil(() => has(app, "wired:212:notes:0"), { timeout: 8000 });
   return app;
 }
 

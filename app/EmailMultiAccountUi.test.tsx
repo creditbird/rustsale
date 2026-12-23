@@ -215,6 +215,8 @@ test("RS #571 unit: engineBridge wires Email.* RPCs to daemon target 'email' and
       "Email.delete",
       "Email.testConnection",
       "Email.syncNow",
+      "Email.startOAuth",
+      "Email.cancelOAuth",
     ]);
     const h = engineHandlers();
     await h["Email.list"]([{ includeDisabled: false }]);

@@ -45,7 +45,7 @@ function makeRecorder(reply: (op: string, args?: Record<string, unknown>) => unk
   return { calls, call };
 }
 
-test("engineBridge registers all 66 Engine Train 1 + Zalo + Telegram + RS #422 + RS #570 Accounts + RS #571 Email ops with exact counts and no duplicates", () => {
+test("engineBridge registers all 69 Engine Train 1 + Zalo + Telegram + RS #422 + RS #570 Accounts + RS #571 Email + RS #572 Wave 4 ops with exact counts and no duplicates", () => {
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
   expect(ZALO_WORKER_KEYS).toHaveLength(14);
   expect(ENGINE_ZALO_KEYS).toHaveLength(14);
@@ -55,14 +55,14 @@ test("engineBridge registers all 66 Engine Train 1 + Zalo + Telegram + RS #422 +
   expect(ENGINE_SMTP_KEYS).toHaveLength(2);
   expect(ENGINE_IMPORT_KEYS).toHaveLength(3);
   expect(ENGINE_UTIL_KEYS).toHaveLength(8);
-  expect(ACCOUNTS_BRIDGE_KEYS).toHaveLength(6);
-  expect(EMAIL_BRIDGE_KEYS).toHaveLength(5);
-  expect(ENGINE_BRIDGE_KEYS).toHaveLength(66);
-  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(66);
-  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(66);
+  expect(ACCOUNTS_BRIDGE_KEYS).toHaveLength(7);
+  expect(EMAIL_BRIDGE_KEYS).toHaveLength(7);
+  expect(ENGINE_BRIDGE_KEYS).toHaveLength(69);
+  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(69);
+  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(69);
 
   const handlers = engineHandlers(async () => null);
-  expect(Object.keys(handlers)).toHaveLength(66);
+  expect(Object.keys(handlers)).toHaveLength(69);
   for (const key of ENGINE_BRIDGE_KEYS) {
     expect(handlers[key]).toBeDefined();
     expect(ENGINE_BRIDGE_OPS[key]).toBeDefined();

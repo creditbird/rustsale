@@ -1,9 +1,16 @@
-import { List, Scroll, Text, View } from "nsh";
+import { computed, List, Scroll, Text, View } from "nsh";
 import { Progress } from "nsh/base";
-import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, Modal, Page as PageFrame, Skeleton, Tabs } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, Icon, IconButton, Input, Modal, Page as PageFrame, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { OutreachLeads } from "./OutreachLeads";
 import { route } from "../stores/nav";
+import {
+  accountNickname,
+  parseAccountHealth,
+  type ManagedAccount,
+} from "../stores/accounts";
+import { formatCircuitBreakerLine } from "../stores/campaign";
+import { MultiAccountSelector, type MultiAccountOption } from "../components/outreach/MultiAccountSelector";
 import {
   CAMPAIGN_STATUSES, campaignProgress, dayLabel, useWhatsAppOutreach,
   type CampaignRecipient, type WhatsAppAccount, type WhatsAppCampaign, type WhatsAppState,
@@ -62,20 +69,44 @@ function StatusPills(props: { wa: WhatsAppState }) {
   );
 }
 
+function strategyLabel(strategy: string | undefined): string {
+  return strategy === "sticky" ? "Ưu tiên nick cũ (Sticky)" : "Xoay vòng đều (Round-Robin)";
+}
+
 function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) {
   const c = () => props.campaign;
   const wa = props.wa;
   const status = () => c().status.toLowerCase();
+  const pauseReason = () => (c().pause_reason ?? "").trim();
   return (
     <View testID={`wa-campaign-${c().id}`}
-      class={`min-w-[280px] max-w-[440px] flex-1 gap-3 p-4 ${CARD}`}>
+      class={`min-w-[280px] max-w-[440px] flex-1 gap-3 p-4 ${CARD} ${pauseReason() !== "" ? "border-warning/45" : ""}`}>
       <View class="flex-row items-start justify-between gap-2">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="truncate text-[13px] font-semibold text-ink">{c().name}</Text>
           <Text class="text-xs text-ink-secondary">{`#${c().id} · ${dayLabel(c().created_at)}`}</Text>
         </View>
-        <Badge label={c().status} tone={campaignTone(c().status)} />
+        <View class="shrink-0 flex-row items-center gap-1">
+          <If when={c().rotation_strategy !== undefined}>
+            <Badge
+              testID={`wa-strategy-badge-${c().id}`}
+              label={c().rotation_strategy === "sticky" ? "Sticky" : "Round-Robin"}
+              tone="accent"
+            />
+          </If>
+          <Badge label={c().status} tone={campaignTone(c().status)} />
+        </View>
       </View>
+
+      <If when={pauseReason() !== ""}>
+        <View
+          testID={`wa-pause-reason-${c().id}`}
+          class="flex-row items-start gap-2 rounded-[8px] border border-warning/35 bg-warning/10 px-2.5 py-2"
+        >
+          <Icon name="triangle-alert" size={14} class="mt-0.5 shrink-0 tint-warning" />
+          <Text class="min-w-0 flex-1 text-xs font-medium text-warning">{pauseReason()}</Text>
+        </View>
+      </If>
 
       <View class="gap-1.5">
         <View class="flex-row items-center justify-between">
@@ -108,6 +139,9 @@ function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) 
       </View>
 
       <View class="gap-0.5 border-t-[0.5px] border-edge pt-2">
+        <Text class="text-xs text-ink-secondary">
+          {`Phân phối: ${strategyLabel(c().rotation_strategy)} · ${c().assigned_account_ids.length} tài khoản`}
+        </Text>
         <Text class="text-xs text-ink-secondary">
           {`Nhịp gửi: ${c().rate_limit_min_delay_secs}s–${c().rate_limit_max_delay_secs}s · lô ${c().burst_limit_per_batch}/${c().burst_pause_secs}s`}
         </Text>
@@ -163,6 +197,33 @@ function RecipientRow(props: { row: CampaignRecipient }) {
 
 function CreateCampaignModal(props: { wa: WhatsAppState }) {
   const wa = props.wa;
+  const metaById = computed(() => {
+    const map = new Map<number, ManagedAccount>();
+    for (const m of wa.managedAccountsMeta()) map.set(m.id, m);
+    return map;
+  });
+  const waAccountOptions = computed<MultiAccountOption[]>(() =>
+    wa.accounts().map((a) => {
+      const meta = metaById().get(a.id);
+      const paused = meta ? (meta.pausedAt !== null && meta.pausedAt !== "") || meta.status === "paused" : false;
+      const health = meta ? parseAccountHealth(meta.healthJson, meta) : null;
+      return {
+        key: String(a.id),
+        accountId: a.id,
+        label: meta ? accountNickname(meta) : accountLabel(a),
+        subtitle: a.phone_number ?? a.provider_account_key,
+        colorTag: meta?.colorTag ?? "emerald",
+        todayOutbound: meta?.todayOutbound,
+        ratePolicyJson: meta?.ratePolicyJson,
+        online: !paused,
+        paused,
+        health,
+        testID: `wa-account-${a.id}`,
+      };
+    }),
+  );
+  const chosenKeyStrings = computed(() => wa.chosenAccounts().map((id) => String(id)));
+
   return (
     <Modal open={wa.createOpen()} title="Tạo chiến dịch WhatsApp" onClose={wa.closeCreate}
       class="m-auto h-[680px] max-h-full w-[960px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
@@ -180,29 +241,25 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
                 onValue={(v) => wa.name.set(v)} />
             </View>
 
-            <View class="gap-1.5">
-              <View class="flex-row items-center justify-between">
-                <Text class="text-xs font-semibold text-ink">Tài khoản gửi *</Text>
-                <Text class="text-xs text-ink-secondary">{`${wa.chosenAccounts().length} đã chọn`}</Text>
-              </View>
+            <View class="gap-2 rounded-[10px] border border-edge bg-inset/50 p-3">
               <If when={wa.accounts().length === 0}>
-                <View class="flex-row items-center justify-between rounded-[8px] bg-inset p-3">
+                <View class="flex-row items-center justify-between gap-2">
                   <Text class="text-xs text-ink-secondary">Chưa có tài khoản WhatsApp nào.</Text>
                   <Button testID="wa-open-settings" size="sm" variant="ghost" label="Mở Cài đặt"
                     onPress={() => { wa.closeCreate(); route.set("settings"); }} />
                 </View>
               </If>
-              <View class="max-h-36 flex-row flex-wrap gap-2 overflow-hidden rounded-[8px] bg-inset p-2">
-                <Each of={wa.accounts()} key={(a) => String(a.id)}>
-                  {(a) => (
-                    <View class="min-w-[240px] flex-1">
-                      <Checkbox testID={`wa-account-${a().id}`} checked={wa.chosenAccounts().includes(a().id)}
-                        onChange={() => wa.toggleAccount(a().id)}
-                        label={`${accountLabel(a())}${a().phone_number ? ` · ${a().phone_number}` : ""}`} />
-                    </View>
-                  )}
-                </Each>
-              </View>
+              <If when={wa.accounts().length > 0}>
+                <MultiAccountSelector
+                  title="Tài khoản gửi WhatsApp *"
+                  items={waAccountOptions}
+                  selectedKeys={chosenKeyStrings}
+                  onToggle={(key) => wa.toggleAccount(Number(key))}
+                  strategy={wa.rotationStrategy}
+                  onStrategyChange={(s) => wa.rotationStrategy.set(s)}
+                  testIDPrefix="wa-multi"
+                />
+              </If>
             </View>
 
             <View class="gap-1.5">
@@ -344,18 +401,30 @@ function DetailsModal(props: { wa: WhatsAppState }) {
       <View class="min-h-0 flex-1 gap-3">
         <If when={wa.selected()}>
           {(c) => (
-            <View class="flex-row items-center justify-between gap-2">
-              <View class="min-w-0 flex-1">
-                <Text class="truncate text-[13px] font-semibold text-ink">{c().name}</Text>
-                <View class="flex-row items-center gap-2">
-                  <Badge label={c().status} tone={campaignTone(c().status)} />
-                  <Text testID="wa-details-caption" class="text-xs text-ink-secondary">
-                    {`${wa.recipients().length} / ${c().total_recipients} người nhận`}
-                  </Text>
+            <View class="gap-2">
+              <View class="flex-row items-center justify-between gap-2">
+                <View class="min-w-0 flex-1">
+                  <Text class="truncate text-[13px] font-semibold text-ink">{c().name}</Text>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Badge label={c().status} tone={campaignTone(c().status)} />
+                    <Badge label={strategyLabel(c().rotation_strategy)} tone="accent" />
+                    <Text testID="wa-details-caption" class="text-xs text-ink-secondary">
+                      {`${wa.recipients().length} / ${c().total_recipients} người nhận`}
+                    </Text>
+                  </View>
                 </View>
+                <IconButton testID="wa-details-refresh" icon="refresh-cw" label="Làm mới danh sách người nhận"
+                  disabled={wa.recipientsLoading()} onPress={() => { void wa.openDetails(c()); }} />
               </View>
-              <IconButton testID="wa-details-refresh" icon="refresh-cw" label="Làm mới danh sách người nhận"
-                disabled={wa.recipientsLoading()} onPress={() => { void wa.openDetails(c()); }} />
+              <If when={(c().pause_reason ?? "").trim() !== ""}>
+                <View
+                  testID="wa-details-pause-reason"
+                  class="flex-row items-start gap-2 rounded-[8px] border border-warning/35 bg-warning/10 px-2.5 py-2"
+                >
+                  <Icon name="triangle-alert" size={14} class="mt-0.5 shrink-0 tint-warning" />
+                  <Text class="min-w-0 flex-1 text-xs font-medium text-warning">{c().pause_reason ?? ""}</Text>
+                </View>
+              </If>
             </View>
           )}
         </If>
@@ -422,6 +491,36 @@ export function WhatsAppOutreachScreen() {
                 hint={`${wa.totalDelivered()} đến / ${wa.totalRead()} đọc`} />
               <Metric testID="wa-metric-skipped" label="Bị bỏ qua" value={String(wa.totalSkipped())} />
             </View>
+
+            <If when={wa.circuitBreakerEvents().length > 0}>
+              <View testID="wa-circuit-alerts" class="gap-1.5">
+                <Each of={wa.circuitBreakerEvents().slice(-3)} key={(ev) => String(ev.id)}>
+                  {(ev) => (
+                    <View
+                      class={`flex-row items-center gap-2 rounded-[10px] border px-3 py-2 ${
+                        ev().campaignPaused
+                          ? "border-danger/35 bg-danger/10"
+                          : "border-warning/35 bg-warning/10"
+                      }`}
+                    >
+                      <Icon
+                        name="triangle-alert"
+                        size={14}
+                        class={ev().campaignPaused ? "shrink-0 tint-danger" : "shrink-0 tint-warning"}
+                      />
+                      <Badge label="Chống chặn" tone={ev().campaignPaused ? "danger" : "warning"} />
+                      <Text
+                        class={`min-w-0 flex-1 text-xs font-medium ${
+                          ev().campaignPaused ? "text-danger" : "text-warning"
+                        }`}
+                      >
+                        {formatCircuitBreakerLine(ev())}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
 
             <View class="flex-row flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-edge pb-3">
               <StatusPills wa={wa} />

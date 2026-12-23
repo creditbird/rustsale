@@ -119,6 +119,10 @@ export interface ManagedAccount {
   proxyUrl: string | null;
   ratePolicyJson: string;
   healthJson: string;
+  /** RS #572 Wave 4 convenience fields from `accounts.list` / `accounts.health` (backed by `healthJson`). */
+  circuitState?: "open" | "closed";
+  cooldownUntil?: string | null;
+  circuitReasonVi?: string | null;
   connectionStatus: string;
   workerRunning: boolean;
   workerPid: number;
@@ -157,9 +161,44 @@ export interface AccountStatusChangedEvent {
   pausedAt: string | null;
 }
 
+export type RotationStrategy = "round_robin" | "sticky";
+
+export function normalizeRotationStrategy(raw: unknown): RotationStrategy {
+  return typeof raw === "string" && raw.trim().toLowerCase() === "sticky" ? "sticky" : "round_robin";
+}
+
+export interface AccountCircuitBreakerStatus {
+  circuitState: "open" | "closed";
+  reasonCode: string | null;
+  reasonVi: string | null;
+  cooldownUntil: string | null;
+  trippedAt: string | null;
+  consecutiveFailures: number;
+  isCoolingDown: boolean;
+  /** Localized `HH:mm` string for `cooldownUntil`, or `null` when unavailable. */
+  cooldownUntilTimeLabel: string | null;
+}
+
+export interface TestProxyArgs {
+  id?: number;
+  proxyUrl?: string;
+  targetHost?: string;
+  targetPort?: number;
+}
+
+export interface TestProxyResult {
+  ok: boolean;
+  latencyMs: number;
+  scheme: string;
+  maskedProxy: string | null;
+  code?: string;
+  message: string;
+}
+
 export interface RatePolicy {
   dailyCap: number | null;
   coldDailyCap: number | null;
+  minDelaySecs: number | null;
   quietHoursStart: string | null;
   quietHoursEnd: string | null;
 }
@@ -227,19 +266,87 @@ export function accountFullLabel(
   return `${channelLabel(acc.channel)} · ${accountNickname(acc)}`;
 }
 
-/** Safely parses `ratePolicyJson` without throwing. */
+function formatIsoClockHm(iso: string | null): string | null {
+  if (iso === null || iso.trim() === "") return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * RS #572 Wave 4: parses `healthJson` (plus convenience fields on `ManagedAccount`) into a safe
+ * Circuit Breaker status object. Never throws on malformed JSON.
+ */
+export function parseAccountHealth(
+  healthJson?: string | null,
+  acc?: Partial<Pick<ManagedAccount, "circuitState" | "cooldownUntil" | "circuitReasonVi" | "healthJson">> | null,
+  nowMs?: number,
+): AccountCircuitBreakerStatus {
+  let obj: Record<string, unknown> = {};
+  const rawJson = typeof healthJson === "string" && healthJson.trim() !== ""
+    ? healthJson
+    : typeof acc?.healthJson === "string"
+      ? acc.healthJson
+      : "";
+  if (rawJson.trim() !== "") {
+    try {
+      obj = asRecord(JSON.parse(rawJson));
+    } catch {
+      obj = {};
+    }
+  }
+  const stateRaw = asStr(obj.circuit_state ?? obj.circuitState ?? acc?.circuitState, "closed").trim().toLowerCase();
+  const circuitState: "open" | "closed" = stateRaw === "open" ? "open" : "closed";
+  const reasonCode = asNullableStr(obj.reason_code ?? obj.reasonCode);
+  const reasonVi = asNullableStr(obj.reason_vi ?? obj.reasonVi ?? acc?.circuitReasonVi);
+  const cooldownUntil = asNullableStr(obj.cooldown_until ?? obj.cooldownUntil ?? acc?.cooldownUntil);
+  const trippedAt = asNullableStr(obj.tripped_at ?? obj.trippedAt);
+  const consecutiveFailures = Math.max(0, asInt(obj.consecutive_failures ?? obj.consecutiveFailures, 0));
+
+  let isCoolingDown = false;
+  if (circuitState === "open") {
+    if (cooldownUntil === null) {
+      isCoolingDown = true;
+    } else {
+      const cdMs = Date.parse(cooldownUntil);
+      const refNow = nowMs ?? Date.now();
+      isCoolingDown = !Number.isFinite(cdMs) || cdMs > refNow;
+    }
+  }
+
+  return {
+    circuitState,
+    reasonCode,
+    reasonVi,
+    cooldownUntil,
+    trippedAt,
+    consecutiveFailures,
+    isCoolingDown,
+    cooldownUntilTimeLabel: formatIsoClockHm(cooldownUntil),
+  };
+}
+
+/** Safely parses `ratePolicyJson` without throwing (supports camelCase & snake_case aliases). */
 export function parseRatePolicy(raw: string | null | undefined): RatePolicy {
-  const empty: RatePolicy = { dailyCap: null, coldDailyCap: null, quietHoursStart: null, quietHoursEnd: null };
+  const empty: RatePolicy = {
+    dailyCap: null,
+    coldDailyCap: null,
+    minDelaySecs: null,
+    quietHoursStart: null,
+    quietHoursEnd: null,
+  };
   if (typeof raw !== "string" || raw.trim() === "") return empty;
   try {
     const obj = asRecord(JSON.parse(raw));
-    const cap = obj.dailyCap ?? obj.daily_cap ?? obj.maxDaily ?? obj.max_daily;
-    const cold = obj.coldDailyCap ?? obj.cold_daily_cap;
+    const cap = obj.dailyCap ?? obj.daily_cap ?? obj.daily_limit ?? obj.maxDaily ?? obj.max_daily;
+    const cold = obj.coldDailyCap ?? obj.cold_daily_cap ?? obj.cold_daily_limit;
+    const minDelay = obj.minDelaySecs ?? obj.min_delay_secs;
     const qStart = obj.quietHoursStart ?? obj.quiet_hours_start;
     const qEnd = obj.quietHoursEnd ?? obj.quiet_hours_end;
     return {
       dailyCap: typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? Math.trunc(cap) : null,
       coldDailyCap: typeof cold === "number" && Number.isFinite(cold) && cold > 0 ? Math.trunc(cold) : null,
+      minDelaySecs: typeof minDelay === "number" && Number.isFinite(minDelay) && minDelay >= 0 ? Math.trunc(minDelay) : null,
       quietHoursStart: typeof qStart === "string" && qStart.trim() !== "" ? qStart.trim() : null,
       quietHoursEnd: typeof qEnd === "string" && qEnd.trim() !== "" ? qEnd.trim() : null,
     };
@@ -268,6 +375,7 @@ export function serializeRatePolicy(
     } else {
       delete next.dailyCap;
       delete next.daily_cap;
+      delete next.daily_limit;
     }
   }
   if ("coldDailyCap" in patch) {
@@ -276,6 +384,15 @@ export function serializeRatePolicy(
     } else {
       delete next.coldDailyCap;
       delete next.cold_daily_cap;
+      delete next.cold_daily_limit;
+    }
+  }
+  if ("minDelaySecs" in patch) {
+    if (patch.minDelaySecs !== null && patch.minDelaySecs !== undefined && patch.minDelaySecs >= 0) {
+      next.minDelaySecs = Math.trunc(patch.minDelaySecs);
+    } else {
+      delete next.minDelaySecs;
+      delete next.min_delay_secs;
     }
   }
   if ("quietHoursStart" in patch) {
@@ -295,6 +412,16 @@ export function serializeRatePolicy(
     }
   }
   return JSON.stringify(next);
+}
+
+/** Formats concise quota badge (`18/50` or `18 tin`) for MultiAccountSelector & AccountCard. */
+export function formatCompactQuota(todayOutbound: number, ratePolicyJson?: string | null): string {
+  const sent = Math.max(0, Math.trunc(Number.isFinite(todayOutbound) ? todayOutbound : 0));
+  const policy = parseRatePolicy(ratePolicyJson);
+  if (policy.dailyCap !== null && policy.dailyCap > 0) {
+    return `${sent}/${policy.dailyCap} tin`;
+  }
+  return `${sent} tin`;
 }
 
 /** Formats daily quota copy for AccountCard (RFC §4.2). */
@@ -403,6 +530,12 @@ export function normalizeManagedAccount(raw: unknown): ManagedAccount | null {
     r.status ?? r.state,
     pausedAt !== null ? "paused" : workerRunning || connectionStatus === "connected" || connectionStatus === "synced" ? "running" : "stopped",
   );
+  const healthJson = asStr(r.healthJson ?? r.health_json, "{}");
+  const parsedHealth = parseAccountHealth(healthJson, {
+    circuitState: asStr(r.circuitState ?? r.circuit_state, "") === "open" ? "open" : undefined,
+    cooldownUntil: asNullableStr(r.cooldownUntil ?? r.cooldown_until),
+    circuitReasonVi: asNullableStr(r.circuitReasonVi ?? r.circuit_reason_vi),
+  });
   return {
     id,
     channel,
@@ -415,7 +548,10 @@ export function normalizeManagedAccount(raw: unknown): ManagedAccount | null {
     pausedAt,
     proxyUrl: asNullableStr(r.proxyUrl ?? r.proxy_url),
     ratePolicyJson: asStr(r.ratePolicyJson ?? r.rate_policy_json, "{}"),
-    healthJson: asStr(r.healthJson ?? r.health_json, "{}"),
+    healthJson,
+    circuitState: parsedHealth.circuitState,
+    cooldownUntil: parsedHealth.cooldownUntil,
+    circuitReasonVi: parsedHealth.reasonVi,
     connectionStatus,
     workerRunning,
     workerPid: asInt(r.workerPid ?? r.worker_pid ?? r.pid, 0),
@@ -652,6 +788,10 @@ export async function refreshAccountHealth(id?: number): Promise<AccountHealthIt
           todayOutbound: h.todayOutbound,
           todayColdOutbound: h.todayColdOutbound,
           todayFailed: h.todayFailed,
+          healthJson: h.healthJson,
+          circuitState: h.circuitState,
+          cooldownUntil: h.cooldownUntil,
+          circuitReasonVi: h.circuitReasonVi,
           status: h.state || h.status,
           workerRunning: h.workerRunning,
           workerPid: h.pid,
@@ -723,6 +863,32 @@ export async function resumeAccount(id: number): Promise<ManagedAccount | null> 
   const updated = normalizeManagedAccount(raw);
   if (updated !== null) upsertAccountInStore(updated);
   return updated;
+}
+
+/** Normalizes an `Accounts.testProxy` response safely (always masking proxy credentials). */
+export function normalizeTestProxyResult(raw: unknown): TestProxyResult {
+  const r = asRecord(raw);
+  const ok = r.ok === true;
+  const latencyMs = Math.max(0, asInt(r.latencyMs ?? r.latency_ms, 0));
+  const scheme = asStr(r.scheme, "");
+  const maskedRaw = asNullableStr(r.maskedProxy ?? r.masked_proxy);
+  const maskedProxy = maskedRaw !== null ? maskProxyUrl(maskedRaw) : null;
+  const code = asNullableStr(r.code) ?? undefined;
+  const rawMsg = asStr(r.message, ok ? "Kết nối proxy thành công." : "Không kết nối được tới proxy.");
+  // Defense-in-depth: scrub any accidental `scheme://user:pass@` inside error messages.
+  const safeMessage = rawMsg.replace(/\b((?:https?|socks5h?):\/\/)[^\s/@:]+:[^\s/@]+@/giu, "$1***@");
+  return { ok, latencyMs, scheme, maskedProxy, ...(code !== undefined ? { code } : {}), message: safeMessage };
+}
+
+/** RS #572 Wave 4: calls `Accounts.testProxy` to verify proxy reachability & latency. */
+export async function testAccountProxy(args: TestProxyArgs): Promise<TestProxyResult> {
+  const payload: Record<string, unknown> = {};
+  if (typeof args.id === "number" && args.id > 0) payload.id = args.id;
+  if (typeof args.proxyUrl === "string" && args.proxyUrl.trim() !== "") payload.proxyUrl = args.proxyUrl.trim();
+  if (typeof args.targetHost === "string" && args.targetHost.trim() !== "") payload.targetHost = args.targetHost.trim();
+  if (typeof args.targetPort === "number" && args.targetPort > 0) payload.targetPort = Math.trunc(args.targetPort);
+  const raw = await Accounts.testProxy(payload);
+  return normalizeTestProxyResult(raw);
 }
 
 /** Tests only: resets all module-level signals cleanly. */
