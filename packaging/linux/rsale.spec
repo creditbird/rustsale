@@ -52,6 +52,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-56
+- RS #585 (PR #586): Google Maps scraper no longer treats a results heading without the feed as ready, so the page is waited on until the feed (or a real empty/single result) appears (0 Rust)
+
 * Wed Dec 23 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-55
 - RS #551 (PR #582): Google Maps scraper treats 0-result and single-place no-feed pages as empty_or_single_result instead of failing (0 Rust)
 
