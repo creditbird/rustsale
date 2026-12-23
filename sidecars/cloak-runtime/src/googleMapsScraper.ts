@@ -665,7 +665,12 @@ export async function scrapeUnitOnPage(
         false,
       );
     }
-    if (health.state !== 'ready' && health.state !== 'empty_or_single_result') {
+    // RS #551 B1: a place unit only accepts the feed-less verdict when a real place
+    // card (hasPlaceDetail) backs it; otherwise it is DOM drift.
+    if (
+      health.state !== 'ready' &&
+      !(health.state === 'empty_or_single_result' && health.hasPlaceDetail)
+    ) {
       throw new RuntimeFault(
         'selector_changed',
         `Google Maps place detail page did not become ready (state=${health.state})`,

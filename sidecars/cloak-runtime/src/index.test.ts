@@ -385,6 +385,76 @@ describe('empty_or_single_result (RS #551)', () => {
     expect(result.place_urls).toEqual([]);
   });
 
+  describe('B1: DOM drift on /maps/place/ pages is not swallowed', () => {
+    const PLACE_URL = `${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam!8m2!3d10.7769!4d106.7009`;
+    const placePayload = {
+      profileDir: '/tmp/p',
+      unitType: 'place',
+      baseUrl: FIXTURE_BASE,
+      unitPayload: { place_url: PLACE_URL },
+    } as const;
+    const runUnit = async (html: string, pagePayload: Record<string, unknown>, pageUrl: string) => {
+      let caught: unknown;
+      try {
+        await withFixturePage(html, pageUrl, (page) =>
+          scrapeUnitOnPage(page, pagePayload as never, async (url) => ({ url: pageUrl || url, title: 'Google Maps' })),
+        );
+      } catch (err) {
+        caught = err;
+      }
+      return caught;
+    };
+    const expectSelectorChanged = (caught: unknown) => {
+      expect(caught).toBeInstanceOf(RuntimeFault);
+      expect((caught as RuntimeFault).kind).toBe('selector_changed');
+      expect((caught as RuntimeFault).retryable).toBe(false);
+    };
+
+    test('classifier: /maps/place/ with only a search box stays selector_changed', async () => {
+      expect(
+        classifyGoogleMapsPageState({
+          url: PLACE_URL,
+          hasSearchBox: true,
+          bodyText: 'Van tai',
+        }),
+      ).toBe('selector_changed');
+      expect((await inspectFixture(`${SEARCH_BOX}<div><p>Van tai</p></div>`, PLACE_URL)).state).toBe(
+        'selector_changed',
+      );
+    });
+
+    test('P1: place unit, page reduced to the search box -> selector_changed (not place_unavailable)', async () => {
+      expectSelectorChanged(
+        await runUnit(`${SEARCH_BOX}<div><p>Van tai</p></div>`, placePayload, PLACE_URL),
+      );
+    });
+
+    test('P1b: place unit, h1 outside [role=main] and data rows renamed -> selector_changed (no half-empty place)', async () => {
+      const html = `${SEARCH_BOX}<div role="main"><p>loading</p></div>
+        <div><h1>Cafe Sam</h1>
+          <button data-row="phone" aria-label="Phone: 0901 234 567">0901 234 567</button>
+          <button data-row="addr" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button>
+        </div>`;
+      expectSelectorChanged(await runUnit(html, placePayload, PLACE_URL));
+    });
+
+    test('P9: keyword unit redirected to a drifted /maps/place/ page -> selector_changed', async () => {
+      expectSelectorChanged(
+        await runUnit(`${SEARCH_BOX}<div><p>Van tai</p></div>`, payload, PLACE_URL),
+      );
+    });
+
+    test('place unit with a real place card (data rows) still extracts the place', async () => {
+      const html = `${SEARCH_BOX}<div><h1>Cafe Sam</h1>
+        <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
+        <button data-item-id="address" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button></div>`;
+      const place = (await withFixturePage(html, PLACE_URL, (page) =>
+        scrapeUnitOnPage(page, placePayload as never, async (url) => ({ url: PLACE_URL || url, title: 'Google Maps' })),
+      )) as unknown as { name: string; phone: string };
+      expect(place).toMatchObject({ name: 'Cafe Sam', phone: '0901234567' });
+    });
+  });
+
   test('a 5xx page still fails the unit as selector_changed', async () => {
     const html = `${SEARCH_BOX}<h1>Error</h1><p>500. That's an error. The server encountered an error.</p>`;
     let caught: unknown;

@@ -140,7 +140,9 @@ export function classifyGoogleMapsPageState(
   // known empty-result phrases (unrecognised locale). That is a query with 0
   // results. If the feed container merely changed, place links would still be
   // present, so that case keeps reporting selector_changed.
-  if (snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
+  // A /maps/place/ URL always renders the search box, so this rule never applies
+  // there: a place page that lost its content is DOM drift (selector_changed).
+  if (!isPlaceUrl && snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
     return 'empty_or_single_result';
   }
   return 'selector_changed';
