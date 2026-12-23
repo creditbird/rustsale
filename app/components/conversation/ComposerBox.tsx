@@ -7,6 +7,7 @@ import { accountColorSpec } from "../../stores/accounts";
 import { channelSpec, normalizeChannel } from "../../stores/channelRegistry";
 import {
   channelDisplayLabel,
+  dedupeComposerReplyTargets,
   resolveTargetNickname,
   type AccountMetaBrief,
   type GroupMemberDetail,
@@ -136,12 +137,16 @@ export function ComposerBox(props: ComposerBoxProps) {
     props.draft().trim() === "" &&
     props.attachments().filter((a) => a.status === "ready" && a.stagedAttachmentId !== null).length === 0;
 
-  /** True when a reply target needs nickname + color dot (platform has >= 2 accounts OR >= 2 targets share this channel). */
+  /** RS #580: deduplicate reply targets by `(channel, channelAccountId)` so multiple email threads on 1 account never repeat pills. */
+  const dedupedTargets = (): InboxReplyTarget[] =>
+    dedupeComposerReplyTargets(props.replyTargets(), props.selectedTargetId());
+
+  /** True when a reply target needs nickname + color dot (platform has >= 2 accounts OR >= 2 distinct account targets share this channel). */
   const showAccountDetailForTarget = (t: InboxReplyTarget): boolean => {
     const ch = normalizeChannel(t.channel);
     if ((props.channelCounts?.()[ch] ?? 0) >= 2) return true;
     let same = 0;
-    for (const r of props.replyTargets()) {
+    for (const r of dedupedTargets()) {
       if (normalizeChannel(r.channel) === ch) same += 1;
     }
     return same >= 2;
@@ -158,19 +163,19 @@ export function ComposerBox(props: ComposerBoxProps) {
 
   const selectedTargetObj = (): InboxReplyTarget | null => {
     const id = props.selectedTargetId();
-    return props.replyTargets().find((t) => t.conversationId === id) ?? props.replyTargets()[0] ?? null;
+    return props.replyTargets().find((t) => t.conversationId === id) ?? dedupedTargets()[0] ?? null;
   };
   const isEmailTarget = (): boolean => normalizeChannel(selectedTargetObj()?.channel) === "email";
   const showEmailCcRow = (): boolean => emailCcOpen() || (props.emailCc?.().trim() ?? "") !== "";
 
   const selectItems = () =>
-    props.replyTargets().map((t) => ({
+    dedupedTargets().map((t) => ({
       value: String(t.conversationId),
       title: `${channelDisplayLabel(t.channel)} · ${targetNick(t)}`,
     }));
 
   const targetByValue = (val: string): InboxReplyTarget | undefined =>
-    props.replyTargets().find((t) => String(t.conversationId) === val);
+    dedupedTargets().find((t) => String(t.conversationId) === val);
 
   const sticky = () => props.stickyWarning?.() ?? null;
 
@@ -291,12 +296,20 @@ export function ComposerBox(props: ComposerBoxProps) {
           </View>
         </If>
 
-        {/* Layer 1d: Multi-target / multi-account reply selector (<= 3 pills; > 3 collapses into native <Select>) */}
-        <If when={props.replyTargets().length > 1 && props.replyTargets().length <= 3}>
+        {/* Layer 1d: Multi-target / multi-account reply selector (<= 3 pills; > 3 collapses into native <Select>; hidden when <= 1 unique account) */}
+        <If when={dedupedTargets().length > 1 && dedupedTargets().length <= 3}>
           <View testID="composer-channel-selector" class="mb-1.5 flex-row flex-wrap items-center gap-1">
-            <Each of={props.replyTargets()} key={(t) => String(t.conversationId)}>
+            <Each of={dedupedTargets()} key={(t) => `${normalizeChannel(t.channel)}:${t.channelAccountId}`}>
               {(t) => {
-                const active = () => props.selectedTargetId() === t().conversationId;
+                const active = () => {
+                  const sel = selectedTargetObj();
+                  return (
+                    sel !== null &&
+                    (sel.conversationId === t().conversationId ||
+                      (normalizeChannel(sel.channel) === normalizeChannel(t().channel) &&
+                        sel.channelAccountId === t().channelAccountId))
+                  );
+                };
                 const detailed = () => showAccountDetailForTarget(t());
                 const dotClass = () => accountColorSpec(targetMeta(t())?.colorTag).dotClass;
                 return (
@@ -328,7 +341,7 @@ export function ComposerBox(props: ComposerBoxProps) {
           </View>
         </If>
 
-        <If when={props.replyTargets().length > 3}>
+        <If when={dedupedTargets().length > 3}>
           <View testID="composer-channel-selector" class="mb-1.5 flex-row items-center gap-2">
             <Text class="shrink-0 text-[11px] font-medium text-ink-tertiary">Gửi từ</Text>
             <View class="min-w-0 max-w-[260px] flex-1">

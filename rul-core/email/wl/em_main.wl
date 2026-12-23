@@ -97,6 +97,7 @@ data N_LOCK_FILE str "/locks/email-worker.lock";
 data N_DB str "/rustsale.db";
 data N_SECRETS str "/secrets";
 data N_SPOOL str "/attachments-spool";
+data N_HTML_SPOOL str "/email-html-spool";
 data N_LOGS str "/logs";
 data L_VER str "rsale-email-worker 0.1.0\n";
 data L_USAGE str "rsale-email-worker: usage: rsale-email-worker --data-dir <abs> [--secret-store file|env|keyring] [--secrets-dir <abs>] [--stdio]\n";
@@ -318,6 +319,7 @@ export func main() {
 
   ensure_subdir(dd, N_LOGS.off, N_LOGS.len);
   ensure_subdir(dd, N_SPOOL.off, N_SPOOL.len);
+  ensure_subdir(dd, N_HTML_SPOOL.off, N_HTML_SPOOL.len);
   if (st[ST_SSTORE] == 2) {
     c_mkdir(@mem(M_SECRETS_DIR, st[ST_SDIR_LEN] + 1), 0x1C0);
     c_chmod(@mem(M_SECRETS_DIR, st[ST_SDIR_LEN] + 1), 0x1C0);

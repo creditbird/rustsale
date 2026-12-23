@@ -15,7 +15,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
 
   test("the real app uses the APIs the review named (so the check above is not vacuous; `network` now comes from remote `<Image src={...}>`, not from `fetch`)", () => {
     const needs = new Set(usages(REAL_APP).map((u) => u.need));
-    for (const need of ["clipboard", "notifications", "audio", "application", "fs", "process"]) {
+    for (const need of ["clipboard", "notifications", "audio", "application", "webview", "fs", "process"]) {
       expect(needs.has(need)).toBe(true);
     }
   });
@@ -23,7 +23,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
   test("dropping any one grant of the real manifest makes the check fail", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const used = usages(REAL_APP);
-    for (const key of ["network", "clipboard", "notifications", "audio", "application", "fs", "process"]) {
+    for (const key of ["network", "clipboard", "notifications", "audio", "application", "webview", "fs", "process"]) {
       const copy = structuredClone(manifest);
       delete copy.capabilities[key];
       expect(check(copy, used).length).toBeGreaterThan(0);
@@ -69,7 +69,7 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/qr-spool", "${dataDir}/thumbs"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/email-html-spool", "${dataDir}/qr-spool", "${dataDir}/thumbs"]);
     expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache"]);
   });
 
@@ -204,6 +204,44 @@ describe("a widened grant is refused (#238 N1)", () => {
     const m = real();
     m.capabilities.fs.write.push("${dataDir}/attachments-spool");
     expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool"))).toBe(true);
+  });
+
+  test("(c3e) RS #580: email-html-spool is read-only and webview is strictly locked to hosts: [] with no input/media/runtimeOrigin", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/email-html-spool");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/email-html-spool");
+    expect(ok.capabilities.webview).toEqual({ hosts: [] });
+    expect(problemsOf(ok)).toEqual([]);
+
+    const w = real();
+    w.capabilities.fs.write.push("${dataDir}/email-html-spool");
+    expect(problemsOf(w).some((x) => x.includes("`fs.write` grants ${dataDir}/email-html-spool"))).toBe(true);
+
+    const sub = real();
+    sub.capabilities.fs.read.push("${dataDir}/email-html-spool/sub");
+    expect(problemsOf(sub).some((x) => x.includes("`fs.read` grants ${dataDir}/email-html-spool/sub"))).toBe(true);
+
+    const wvTrue = real();
+    wvTrue.capabilities.webview = true;
+    expect(problemsOf(wvTrue).some((x) => x.includes("`webview` must be"))).toBe(true);
+
+    const wvHosts = real();
+    wvHosts.capabilities.webview = { hosts: ["example.com"] };
+    expect(problemsOf(wvHosts).some((x) => x.includes("`webview.hosts` must be `[]`"))).toBe(true);
+
+    const wvWild = real();
+    wvWild.capabilities.webview = { hosts: ["*"] };
+    expect(problemsOf(wvWild).some((x) => x.includes("`webview.hosts` must be `[]`"))).toBe(true);
+
+    for (const [k, v] of [
+      ["input", true],
+      ["media", ["microphone"]],
+      ["runtimeOrigin", true],
+    ] as const) {
+      const m = real();
+      m.capabilities.webview = { hosts: [], [k]: v };
+      expect(problemsOf(m).some((x) => x.includes(`\`webview.${k}\` is forbidden`))).toBe(true);
+    }
   });
 
   test("(c3t) RS #454: thumbs is read-only; a write grant on it, a sub folder or a sibling name is a widening", () => {
