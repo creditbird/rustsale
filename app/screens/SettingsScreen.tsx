@@ -19,6 +19,7 @@ import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
 import { AccountsHub, validateFacebook, validateSmtp, zaloVerifyIsHealthy } from "../components/settings/AccountsHub";
 import { TelegramAccounts } from "../components/settings/TelegramAccounts";
+import { AiAgentsPanel } from "../components/settings/AiAgentsPanel";
 import { StorageManagementCard } from "../components/settings/StorageManagementCard";
 
 export { validateFacebook, validateSmtp, zaloVerifyIsHealthy };
@@ -1914,21 +1915,23 @@ function AccountsSettings() {
   return <AccountsHub />;
 }
 
-/** Settings: notifications and currency on one tab, channel accounts on the other. */
+/** Settings: notifications and currency, channel accounts, and AI agent access (RS #600). */
 export function SettingsScreen() {
-  const tab = signal<"general" | "accounts">("general");
+  const tab = signal<"general" | "accounts" | "agents">("general");
   return (
     <PageFrame title={t("settings.title")}>
       <View class="px-6">
-        <Tabs label={t("settings.tabGroup")} value={tab()} onValue={(id) => tab.set(id as "general" | "accounts")}
+        <Tabs label={t("settings.tabGroup")} value={tab()} onValue={(id) => tab.set(id as "general" | "accounts" | "agents")}
           items={[
             { id: "general", label: t("settings.tabGeneral"), testID: "settings-tab-general" },
             { id: "accounts", label: t("settings.tabAccounts"), testID: "settings-tab-accounts" },
+            { id: "agents", label: t("settings.tabAgents"), testID: "settings-tab-agents" },
           ]} />
       </View>
       <Scroll class="min-h-0 flex-1">
         <If when={tab() === "general"}><GeneralSettings /></If>
         <If when={tab() === "accounts"}><AccountsSettings /></If>
+        <If when={tab() === "agents"}><AiAgentsPanel /></If>
       </Scroll>
     </PageFrame>
   );
