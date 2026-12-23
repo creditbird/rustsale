@@ -41,6 +41,12 @@ import region dpool.meta 36
 import region dpool.buf 37
 import region dstore.buf 38
 import region dstore.aux 39
+import region pxy.buf 40
+import region pxy.st 41
+import region sv.cfg 42
+import region sv.name 43
+import region sv.val 44
+import region sv.meta 45
 import func io::write_all_out 0
 import func io::fmt_u64_out 1
 import func dmed::init 2
@@ -67,18 +73,18 @@ import func ddesk::bind_http_loopback 37
 import func ddesk::accept_http 38
 import func dpool::init 40
 export func daemon::main 27
-ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
-ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64
-ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
-ffi 3 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64
-ffi 4 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64
-ffi 5 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
-ffi 6 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
-ffi 7 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
-ffi 8 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64
-ffi 9 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
-ffi 10 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
-ffi 11 lib="libc.so.6" sym="close" params=i64 ret=i64
+ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_LOCAL_API_PORT\0RUSTSALE_WORKER_BIN\0RUSTSALE_ENGINE_BIN\0RUSTSALE_LOCAL_API_CLIENTS_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_ALLOWED_IMAGE_DIRS\0RUSTSALE_RATE_LIMIT_SEND_PER_MIN\0RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN\0RUSTSALE_CAMPAIGN_TICK_MS\0--data-dir--secret-store--secrets-dir--port--worker-bin--engine-bin--help-h--version-Vrustsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rustsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrustsale-daemon 0.1.0\nrustsale-daemon: invalid argument\nrustsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrustsale-daemon: failed to bind 127.0.0.1 listen socket\nrustsale-daemon listening on http://127.0.0.1:\ncom.rustsale.crmcom.rustsale.crm.v4/proc/self/exe\0/rustsale-rul-worker/rustsale-engine/opt/rustsale-v4/rustsale-rul-worker/opt/rustsale-v4/rustsale-engine--data-dir=--secret-store=--secrets-dir=/rustsale.db/local-api-clients.json/audit.jsonl/allowed-images:/tmp/rustsale-allowed-imagesGETPOST/healthz/v1/rpc/mcpcontent-length:origin:authorization:bearer http.authHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"worker\":true,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":true,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 80\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":true,\"engine\":false,\"version\":\"0.1.0\"}HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"status\":\"unhealthy\",\"worker\":false,\"engine\":false,\"version\":\"0.1.0\"}RUSTSALE_ZALO_WORKER_BIN\0--zalo-worker-bin/rustsale-zalo-worker/opt/rustsale-v4/rustsale-zalo-workerRUSTSALE_LICENSE_WORKER_BIN\0--license-worker-bin/rustsale-license-worker/opt/rustsale-v4/rustsale-license-workerRUSTSALE_UTIL_WORKER_BIN\0--util-worker-bin/rustsale-util-worker/opt/rustsale-v4/rustsale-util-workerRUSTSALE_SCRAPER_WORKER_BIN\0--scraper-worker-bin/rustsale-scraper-worker/opt/rustsale-v4/rustsale-scraper-workerRUSTSALE_MEDIA_WORKER_BIN\0--media-worker-bin/rustsale-media-worker/opt/rustsale-v4/rustsale-media-workerRUSTSALE_WA_WORKER_BIN\0--wa-worker-bin/rustsale-wa-worker/opt/rustsale-v4/rustsale-wa-workerRUSTSALE_PORT\0rsale-daemon 0.1.0 (pure Rul headless daemon)\nUsage:\n  rsale-daemon --data-dir <abs_path> [--secret-store file|env] [--secrets-dir <path>]\n                  [--port 8787] [--worker-bin <path>] [--engine-bin <path>]\nrsale-daemon 0.1.0\nrsale-daemon: invalid argument\nrsale-daemon: invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\nrsale-daemon: failed to bind 127.0.0.1 listen socket\nrsale-daemon listening on http://127.0.0.1:/rsale-rul-worker/opt/rsale/rsale-rul-worker/rsale-wa-worker/rsale-engine/opt/rsale/rsale-wa-worker/opt/rsale/rsale-engine/rsale-zalo-worker/opt/rsale/rsale-zalo-worker/rsale-license-worker/opt/rsale/rsale-license-worker/rsale-util-worker/opt/rsale/rsale-util-worker/rsale-scraper-worker/opt/rsale/rsale-scraper-worker/rsale-media-worker/opt/rsale/rsale-media-workerRUSTSALE_TG_WORKER_BIN\0--tg-worker-bin/rsale-tg-worker/opt/rsale/rsale-tg-worker--desktoprsale-daemon: warning: failed to bind 127.0.0.1 listen socket; continuing in desktop stdio mode\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 77\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"worker\":true,\"engine\":false,\"version\":\"0.1.0\"}RUSTSALE_EMAIL_WORKER_BIN\0--email-worker-bin/rsale-email-worker/opt/rsale/rsale-email-worker"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=u8:plain
@@ -161,6 +167,12 @@ proof 79 rule=region_decl target=37 lo=0 hi=6553600 witness=u8:plain
 proof 80 rule=func_sig target=40 lo=0 hi=0 witness=i64
 proof 81 rule=region_decl target=38 lo=0 hi=4194304 witness=u8:plain
 proof 82 rule=region_decl target=39 lo=0 hi=16384 witness=u8:plain
+proof 83 rule=region_decl target=40 lo=0 hi=32768 witness=u8:plain
+proof 84 rule=region_decl target=41 lo=0 hi=256 witness=i64:plain
+proof 85 rule=region_decl target=42 lo=0 hi=16384 witness=u8:plain
+proof 86 rule=region_decl target=43 lo=0 hi=256 witness=u8:plain
+proof 87 rule=region_decl target=44 lo=0 hi=131072 witness=u8:plain
+proof 88 rule=region_decl target=45 lo=0 hi=64 witness=i64:plain
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=10..=13 pre=owned post=owned
@@ -171,11 +183,11 @@ func_region_effect func=6 slots=14,15 pre=owned post=owned
 func_region_effect func=7 slots=17..=22 pre=owned post=owned
 func_region_effect func=8 slots=17..=20 pre=owned post=owned
 func_region_effect func=9 slots=17,18 pre=owned post=owned
-func_region_effect func=10 slots=1..=4,17..=22,36,37 pre=owned post=owned
+func_region_effect func=10 slots=1..=4,17..=22,36,37,40..=45 pre=owned post=owned
 func_region_effect func=11 slots=1..=4,23..=32 pre=owned post=owned
-func_region_effect func=12 slots=1..=4,10..=32,36..=39 pre=owned post=owned
+func_region_effect func=12 slots=1..=4,10..=32,36..=45 pre=owned post=owned
 func_region_effect func=13 slot=23 pre=owned post=owned
-func_region_effect func=14 slots=1..=4,10..=32,36..=39 pre=owned post=owned
+func_region_effect func=14 slots=1..=4,10..=32,36..=45 pre=owned post=owned
 func_region_effect func=15 slot=0 pre=owned post=owned
 func_region_effect func=16 slot=34 pre=owned post=owned
 func_region_effect func=17 slot=34 pre=owned post=owned
@@ -187,21 +199,21 @@ func_region_effect func=22 slot=33 pre=owned post=owned
 func_region_effect func=23 slot=33 pre=owned post=owned
 func_region_effect func=24 slot=33 pre=owned post=owned
 func_region_effect func=25 slots=0,24 pre=owned post=owned
-func_region_effect func=26 slots=0..=33,36..=39 pre=owned post=owned
-func_region_effect func=27 slots=0..=39 pre=owned post=owned
+func_region_effect func=26 slots=0..=33,36..=45 pre=owned post=owned
+func_region_effect func=27 slots=0..=45 pre=owned post=owned
 func_region_effect func=28 slots=0,12..=15,17..=20,34,36,37 pre=owned post=owned
-func_region_effect func=29 slots=1..=4,17..=22,24..=32,36,37 pre=owned post=owned
-func_region_effect func=30 slots=0..=39 pre=owned post=owned
-func_region_effect func=31 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=32 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=33 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=34 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=35 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=36 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=37 slots=1..=4,17..=22,35..=39 pre=owned post=owned
-func_region_effect func=38 slots=1..=4,17..=22,35..=39 pre=owned post=owned
+func_region_effect func=29 slots=1..=4,17..=22,24..=32,36,37,40..=45 pre=owned post=owned
+func_region_effect func=30 slots=0..=45 pre=owned post=owned
+func_region_effect func=31 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=32 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=33 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=34 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=35 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=36 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=37 slots=1..=4,17..=22,35..=45 pre=owned post=owned
+func_region_effect func=38 slots=1..=4,17..=22,35..=45 pre=owned post=owned
 func_region_effect func=39 slot=0 pre=owned post=owned
-func_region_effect func=40 slots=1..=4,17..=22,36,37 pre=owned post=owned
+func_region_effect func=40 slots=1..=4,17..=22,36,37,40..=45 pre=owned post=owned
 # func 15: write_seg_fd(i64, i64, i64) -> i64
 Func 15
 %3 = 0

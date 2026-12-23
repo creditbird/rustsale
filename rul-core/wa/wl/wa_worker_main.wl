@@ -22,6 +22,8 @@ region sql_h "sqlitx.handles" 13 i64 64 import;
 region sql_s "sqlitx.sql" 14 u8 1048576 import;
 region sql_b "sqlitx.buf" 15 u8 67108864 import;
 region sql_n "sqlitx.null" 16 u8 16 import;
+region pxy_buf "pxy.buf" 17 u8 32768 import;
+region pxy_st "pxy.st" 18 i64 256 import;
 
 import wa_db_bridge::init(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::set_paths(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -30,12 +32,12 @@ import wa_db_bridge::boot_check_sessions(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::fs_exists(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 
-import wa_domain_ops::init(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n;
-import wa_domain_ops::handle_line(2) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n;
-import wa_domain_ops::line_too_long(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n;
-import wa_domain_ops::tick(1) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n;
-import wa_domain_ops::ws_fd(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n;
-import wa_domain_ops::shutdown(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n;
+import wa_domain_ops::init(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import wa_domain_ops::handle_line(2) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import wa_domain_ops::line_too_long(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import wa_domain_ops::tick(1) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import wa_domain_ops::ws_fd(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
+import wa_domain_ops::shutdown(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta,sql_h,sql_s,sql_b,sql_n,pxy_buf,pxy_st;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;

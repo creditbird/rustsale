@@ -34,6 +34,19 @@ data QO_DUK_MSG str "UPDATE messages SET status = 'failed', error_code = 'delive
 data QO_DUK_JOB str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after application restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id IN (SELECT id FROM channel_accounts WHERE channel = 'whatsapp');";
 data QO_DUK_MSG_ACC str "UPDATE messages SET status = 'failed', error_code = 'delivery_unknown', error_message = 'Delivery state unknown after application restart; manual retry required.' WHERE id IN (SELECT message_id FROM message_outbox_jobs WHERE status = 'running' AND channel_account_id = ?1);";
 data QO_DUK_JOB_ACC str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'Delivery state unknown after application restart; manual retry required.', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND channel_account_id = ?1;";
+data QO_CNT_OK str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, strftime('%Y-%m-%d','now'), 1, CASE WHEN (SELECT COUNT(*) FROM messages m2 WHERE m2.conversation_id = ?2 AND m2.direction = 'inbound') = 0 THEN 1 ELSE 0 END, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET outbound_count = outbound_count + 1, cold_outbound_count = cold_outbound_count + excluded.cold_outbound_count, last_sent_at = excluded.last_sent_at;";
+data QO_CNT_FAIL str "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, strftime('%Y-%m-%d','now'), 0, 0, 1, NULL) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET failed_count = failed_count + 1;";
+data QO_CB_UPD str "UPDATE channel_accounts SET health_json = json_object('circuit_state','open','reason_code',?2,'reason_vi',?3,'cooldown_until',strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || ?4 || ' seconds'),'tripped_at',strftime('%Y-%m-%dT%H:%M:%fZ','now'),'consecutive_failures',COALESCE(CAST(json_extract(COALESCE(NULLIF(health_json,''),'{}'),'$.consecutive_failures') AS INTEGER),0)+1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;";
+data QO_CB_REQ_JOBS str "UPDATE message_outbox_jobs SET status = 'failed', last_error = 'circuit_breaker_failover', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel_account_id = ?1 AND status IN ('pending','running','retry_wait') AND message_id IN (SELECT message_id FROM whatsapp_campaign_recipients WHERE assigned_channel_account_id = ?1 AND status = 'running' AND message_id IS NOT NULL);";
+data QO_CB_REQUEUE str "UPDATE whatsapp_campaign_recipients SET status = 'pending', assigned_channel_account_id = NULL, message_id = NULL, outbox_job_id = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE assigned_channel_account_id = ?1 AND status = 'running';";
+data S_CB_RC_401 str "auth_401";
+data S_CB_RV_401 str "Tài khoản WhatsApp bị đăng xuất hoặc lỗi xác thực (401) — kích hoạt Circuit Breaker";
+data S_CB_RC_429 str "flood_wait";
+data S_CB_RV_429 str "WhatsApp giới hạn tốc độ gửi tin (429/FloodWait) — tự động hạ nhiệt";
+data S_CB_RC_403 str "blocked";
+data S_CB_RV_403 str "Tài khoản WhatsApp bị chặn gửi tin (403) — kích hoạt Circuit Breaker";
+data S_CB_RC_RL str "rate_limit";
+data S_CB_RV_RL str "WhatsApp chạm giới hạn tần suất gửi tin — tự động tạm ngưng";
 
 data XO_R_ACCT str "account_status";
 data S_E_AUTH str "provider_auth";
@@ -228,6 +241,14 @@ export func db_ob_complete(pmid) {
   if (r >= 0) { r = ob_run_i(QO_CCONV.off, QO_CCONV.len, ld64le(OB_CID)); }
   if (r >= 0) { r = ob_run_i(QO_CAMP_OK.off, QO_CAMP_OK.len, mid); }
   if (r >= 0) { r = ob_camp_progress(mid); }
+  if (r >= 0 && ld64le(OB_ACC) > 0) {
+    if (prep_cd(QO_CNT_OK.off, QO_CNT_OK.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, ld64le(OB_ACC));
+      sqlitx::bind_int64(2, 2, ld64le(OB_CID));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   ing_emit_inv(ld64le(OB_CID), XI_R_MSG.off, XI_R_MSG.len);
@@ -249,6 +270,13 @@ export func db_ob_retry(err, delay_s) {
   sqlitx::finalize(2);
   if (r >= 0) { r = ob_run_ist(sp_mk(QO_RMSG.off, QO_RMSG.len), ld64le(OB_MID), err, 0); }
   if (r >= 0) { r = ob_batch_recalc(); }
+  if (r >= 0 && ld64le(OB_ACC) > 0) {
+    if (prep_cd(QO_CNT_FAIL.off, QO_CNT_FAIL.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, ld64le(OB_ACC));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   ing_emit_inv(ld64le(OB_CID), XI_R_MSG.off, XI_R_MSG.len);
@@ -280,6 +308,13 @@ export func db_ob_fail(kind, err, blocked) {
     if (ph != 0) { r = ob_run_s(QO_SUPP.off, QO_SUPP.len, sp_off(ph), sp_len(ph)); }
   }
   if (r >= 0) { r = ob_camp_progress(mid); }
+  if (r >= 0 && ld64le(OB_ACC) > 0) {
+    if (prep_cd(QO_CNT_FAIL.off, QO_CNT_FAIL.len, 2) == 0) {
+      sqlitx::bind_int64(2, 1, ld64le(OB_ACC));
+      sqlitx::step(2);
+      sqlitx::finalize(2);
+    }
+  }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   ing_emit_inv(ld64le(OB_CID), XI_R_MSG.off, XI_R_MSG.len);
@@ -304,6 +339,43 @@ export func db_ob_auth_invalid(acc, err) {
     if (r >= 0) { r = sqlitx::step(2) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
     sqlitx::finalize(2);
   }
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  ing_emit_inv_acc(0, acc, XO_R_ACCT.off, XO_R_ACCT.len);
+  return 0;
+}
+
+// RS #572 Wave 4: Open Circuit Breaker in channel_accounts.health_json and requeue any in-flight campaign recipients
+// for `acc` back to pending (assigned_channel_account_id = NULL) so another healthy WA account can take over immediately.
+// kind: 1=auth_401, 2=flood_wait/429, 3=blocked/403, 4=rate_limit.
+export func db_cb_trip(acc, kind, wait_secs) {
+  if (acc <= 0) { return 0; }
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  if (wait_secs < 60) { wait_secs = 60; }
+  if (wait_secs > 86400) { wait_secs = 86400; }
+  let rc_o = S_CB_RC_RL.off; let rc_n = S_CB_RC_RL.len;
+  let rv_o = S_CB_RV_RL.off; let rv_n = S_CB_RV_RL.len;
+  if (kind == 1) { rc_o = S_CB_RC_401.off; rc_n = S_CB_RC_401.len; rv_o = S_CB_RV_401.off; rv_n = S_CB_RV_401.len; }
+  else if (kind == 2) { rc_o = S_CB_RC_429.off; rc_n = S_CB_RC_429.len; rv_o = S_CB_RV_429.off; rv_n = S_CB_RV_429.len; }
+  else if (kind == 3) { rc_o = S_CB_RC_403.off; rc_n = S_CB_RC_403.len; rv_o = S_CB_RV_403.off; rv_n = S_CB_RV_403.len; }
+  let d1 = OB_STR_END - 512;
+  let d2 = OB_STR_END - 256;
+  ap_cd(d1, rc_o, rc_n);
+  ap_cd(d2, rv_o, rv_n);
+  ing_settle();
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  let r = 0;
+  if (prep_cd(QO_CB_UPD.off, QO_CB_UPD.len, 2) == 0) {
+    if (sqlitx::bind_int64(2, 1, acc) == SQLITE_OK &&
+        bind_span(2, 2, d1, rc_n) >= 0 &&
+        bind_span(2, 3, d2, rv_n) >= 0 &&
+        sqlitx::bind_int64(2, 4, wait_secs) == SQLITE_OK) {
+      sqlitx::step(2);
+    }
+    sqlitx::finalize(2);
+  }
+  ob_run_i(QO_CB_REQ_JOBS.off, QO_CB_REQ_JOBS.len, acc);
+  ob_run_i(QO_CB_REQUEUE.off, QO_CB_REQUEUE.len, acc);
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
   if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
   ing_emit_inv_acc(0, acc, XO_R_ACCT.off, XO_R_ACCT.len);

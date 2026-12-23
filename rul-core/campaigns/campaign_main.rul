@@ -17,10 +17,10 @@ import func csched::init 1
 import func csched::claim 2
 import func csched::complete 3
 export func csched_cli::main 9
-ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
-ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64
-ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
-ffi 3 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64 worker_safe=true
 data seg 0 "RUSTSALE_DATA_DIR\0--data-dir--claim--complete--limit--recover-stale-seconds--execution-id--outcome--error-message--account-id--help-h--version-VSENTFAILEDRETRYrustsale-campaign-scheduler 0.1.0\nrustsale-campaign-scheduler 0.1.0 (pure Rul Unified Multi-Step Campaign Scheduler)\nUsage:\n  rustsale-campaign-scheduler --data-dir <abs_dir> --claim [--limit <N>] [--recover-stale-seconds <S>]\n  rustsale-campaign-scheduler --data-dir <abs_dir> --complete --execution-id <id> --outcome <SENT|FAILED|RETRY> [--error-message <msg>] [--account-id <acc>]\nrustsale-campaign-scheduler: invalid arguments (use --help)\nrustsale-campaign-scheduler: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-campaign-scheduler: --outcome must be SENT, FAILED, or RETRY\nrustsale-campaign-scheduler: --execution-id must be a positive integer\nrsale-campaign-scheduler 0.1.0 (pure Rul Unified Multi-Step Campaign Scheduler)\nUsage:\n  rsale-campaign-scheduler --data-dir <abs_dir> --claim [--limit <N>] [--recover-stale-seconds <S>]\n  rsale-campaign-scheduler --data-dir <abs_dir> --complete --execution-id <id> --outcome <SENT|FAILED|RETRY> [--error-message <msg>] [--account-id <acc>]\nrsale-campaign-scheduler 0.1.0\nrsale-campaign-scheduler: invalid arguments (use --help)\nrsale-campaign-scheduler: --execution-id must be a positive integer\nrsale-campaign-scheduler: --outcome must be SENT, FAILED, or RETRY\nrsale-campaign-scheduler: --data-dir is required and must be an existing absolute directory without '..'\n"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=8192 witness=u8:plain

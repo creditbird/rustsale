@@ -42,6 +42,8 @@ ffi evp_ctrl "libcrypto.so.3" "EVP_CIPHER_CTX_ctrl" (i, i, i, mut) -> i32;
 
 data K_MKEY_NAME str "email_vault_key";
 data K_ACC_PFX str "email_acc_";
+data K_PMKEY_NAME str "proxy_vault_key";
+data K_PACC_PFX str "proxy_acc_";
 
 include "em_layout.wl";
 
@@ -49,9 +51,9 @@ include "em_layout.wl";
 const VS_KEY = 0x01F000;     // 32 B master key
 const VS_NONCE = 0x01F040;   // 12 B random nonce
 const VS_AAD = 0x01F060;     // 8 B LE channel_account_id
-const VS_CT_IN = 0x01F080;   // up to 4096 B ciphertext / plaintext input
+const VS_CT_IN = 0x01F080;   // up to 8192 B ciphertext / plaintext input
 // Output buffers in em.io (disjoint from em.mem and em.aux so 0 aliasing!):
-const VIO_OUT = 0x038000;    // up to 4096 B ciphertext / plaintext output
+const VIO_OUT = 0x038000;    // up to 8192 B ciphertext / plaintext output
 // Output len & GCM tag in em.aux[AUX_CRYPTO..] (disjoint from em.io and em.mem!):
 const VAX_OLEN = 0x0C00;     // 4 B outlen1
 const VAX_OLEN2 = 0x0C04;    // 4 B outlen2
@@ -71,12 +73,12 @@ func wipe_b64(n) {
 }
 
 func wipe_vault_scratch() {
-  m_zero(M_VAULT_SCR, 8192);
+  m_zero(M_VAULT_SCR, 12288);
   let i = 0;
-  while (i < 4096) { io[VIO_OUT + i] = 0; i += 1; }
+  while (i < 8192) { io[VIO_OUT + i] = 0; i += 1; }
   aux_zero(AUX_CRYPTO, 256);
   sv::zero();
-  wipe_b64(4096);
+  wipe_b64(12288);
   return 0;
 }
 
@@ -86,13 +88,17 @@ func set_sv_name_cd(coff, clen) {
   return clen;
 }
 
-func set_sv_acc_name(acc_id) {
-  let p = m_ap_cd(M_TMP3, K_ACC_PFX.off, K_ACC_PFX.len);
+func set_sv_pfx_name(pfx_off, pfx_len, acc_id) {
+  let p = m_ap_cd(M_TMP3, pfx_off, pfx_len);
   p = m_ap_i(p, acc_id);
   let n = p - M_TMP3;
   let i = 0;
   while (i < n) { sv_name[i] = mem[M_TMP3 + i]; i += 1; }
   return n;
+}
+
+func set_sv_acc_name(acc_id) {
+  return set_sv_pfx_name(K_ACC_PFX.off, K_ACC_PFX.len, acc_id);
 }
 
 func fill_random(aux_off, len) {
@@ -106,7 +112,7 @@ func fill_random(aux_off, len) {
 }
 
 export func init() {
-  if (region_len(mem) < 0x200000) { region_new(mem, 0x200000); }
+  if (region_len(mem) < 0x220000) { region_new(mem, 0x220000); }
   if (region_len(io) < 0x080000) { region_new(io, 0x080000); }
   if (region_len(aux) < EM_AUX_MAX) { region_new(aux, EM_AUX_MAX); }
   if (region_len(st) < EM_ST_MAX) { region_new(st, EM_ST_MAX); }
@@ -125,8 +131,8 @@ export func configure(backend, sdir_off, sdir_len) {
 }
 
 // Loads 32-byte master key into mem[VS_KEY..VS_KEY+32). Creates & saves one if absent.
-func load_or_create_master_key() {
-  let nlen = set_sv_name_cd(K_MKEY_NAME.off, K_MKEY_NAME.len);
+func load_or_create_mkey_cd(mkey_off, mkey_len) {
+  let nlen = set_sv_name_cd(mkey_off, mkey_len);
   let gl = sv::get(nlen);
   if (gl > 0 && gl <= 128) {
     let i = 0;
@@ -158,21 +164,25 @@ func load_or_create_master_key() {
   i = 0;
   while (i < el) { sv_val[i] = b64_out[i]; i += 1; }
   wipe_b64(128);
-  set_sv_name_cd(K_MKEY_NAME.off, K_MKEY_NAME.len);
-  let sr = sv::set(K_MKEY_NAME.len, el);
+  set_sv_name_cd(mkey_off, mkey_len);
+  let sr = sv::set(mkey_len, el);
   sv::zero();
   if (sr < 0) { m_zero(VS_KEY, 32); return sr; }
   return 0;
 }
 
-// Encrypts plaintext at mem[pt_off..pt_off+pt_len) and stores in secret_vault under email_acc_<acc_id>.
+// Encrypts plaintext at mem[pt_off..pt_off+pt_len) with AES-256-GCM (12B nonce || ct || 16B tag,
+// AAD = 8B LE acc_id) and stores under <pfx><acc_id> using master key <mkey>.
 // Always wipes plaintext input and all intermediate buffers before returning!
-export func store_secret(acc_id, pt_off, pt_len) {
-  if (acc_id <= 0 || pt_len <= 0 || pt_len > 2048) {
-    if (pt_len > 0 && pt_len <= 4096) { m_zero(pt_off, pt_len); }
+func store_secret_with_keys(mkey_sp, pfx_sp, acc_id, pt_sp) {
+  let mkey_off = sp_off(mkey_sp); let mkey_len = sp_len(mkey_sp);
+  let pfx_off = sp_off(pfx_sp); let pfx_len = sp_len(pfx_sp);
+  let pt_off = sp_off(pt_sp); let pt_len = sp_len(pt_sp);
+  if (acc_id <= 0 || pt_len <= 0 || pt_len > 8192) {
+    if (pt_len > 0 && pt_len <= 8192) { m_zero(pt_off, pt_len); }
     return -1;
   }
-  if (load_or_create_master_key() < 0) {
+  if (load_or_create_mkey_cd(mkey_off, mkey_len) < 0) {
     m_zero(pt_off, pt_len);
     wipe_vault_scratch();
     return -2;
@@ -197,9 +207,9 @@ export func store_secret(acc_id, pt_off, pt_len) {
   let ciph = evp_gcm();
   if (evp_enc_init(ctx, ciph, 0, @mem(VS_KEY, 32), @mem(VS_NONCE, 12)) == 1) {
     if (evp_enc_upd(ctx, @null, @aux(VAX_OLEN, 4), @mem(VS_AAD, 8), 8) == 1) {
-      if (evp_enc_upd(ctx, @io(VIO_OUT, 4096), @aux(VAX_OLEN, 4), @mem(VS_CT_IN, pt_len), pt_len) == 1) {
+      if (evp_enc_upd(ctx, @io(VIO_OUT, 8192), @aux(VAX_OLEN, 4), @mem(VS_CT_IN, pt_len), pt_len) == 1) {
         out1 = aux_ld32le(VAX_OLEN);
-        if (evp_enc_fin(ctx, @io(VIO_OUT + out1, 4096 - out1), @aux(VAX_OLEN2, 4)) == 1) {
+        if (evp_enc_fin(ctx, @io(VIO_OUT + out1, 8192 - out1), @aux(VAX_OLEN2, 4)) == 1) {
           out2 = aux_ld32le(VAX_OLEN2);
           if (evp_ctrl(ctx, 16, 16, @aux(VAX_TAG, 16)) == 1) {
             ok = 1;
@@ -221,22 +231,34 @@ export func store_secret(acc_id, pt_off, pt_len) {
   while (i < 16) { b64_in[12 + tot_ct + i] = aux[VAX_TAG + i]; i += 1; }
   let raw_len = 12 + tot_ct + 16;
   let b64_len = base64::encode(0, raw_len, 0);
-  if (b64_len <= 0 || b64_len > 8192) { wipe_vault_scratch(); return -6; }
+  if (b64_len <= 0 || b64_len > 12288) { wipe_vault_scratch(); return -6; }
 
   i = 0;
   while (i < b64_len) { sv_val[i] = b64_out[i]; i += 1; }
-  let nlen = set_sv_acc_name(acc_id);
+  let nlen = set_sv_pfx_name(pfx_off, pfx_len, acc_id);
   let sr = sv::set(nlen, b64_len);
   wipe_vault_scratch();
   if (sr < 0) { return sr; }
   return 0;
 }
 
-// Decrypts email_acc_<acc_id> into mem[dst_off..dst_off+len). Returns plaintext len (>0) or <0.
-export func load_secret(acc_id, dst_off, dst_cap) {
+// Encrypts plaintext at mem[pt_off..pt_off+pt_len) and stores in secret_vault under email_acc_<acc_id>.
+export func store_secret(acc_id, pt_off, pt_len) {
+  return store_secret_with_keys(sp_mk(K_MKEY_NAME.off, K_MKEY_NAME.len), sp_mk(K_ACC_PFX.off, K_ACC_PFX.len), acc_id, sp_mk(pt_off, pt_len));
+}
+
+// Wave 4 (B2): Encrypts proxy user:pass and stores under proxy_acc_<acc_id> using proxy_vault_key (0600, byte-compatible with daemon_w4.wl).
+export func store_proxy_secret(acc_id, pt_off, pt_len) {
+  return store_secret_with_keys(sp_mk(K_PMKEY_NAME.off, K_PMKEY_NAME.len), sp_mk(K_PACC_PFX.off, K_PACC_PFX.len), acc_id, sp_mk(pt_off, pt_len));
+}
+
+func load_secret_with_keys(mkey_sp, pfx_sp, acc_id, dst_sp) {
+  let mkey_off = sp_off(mkey_sp); let mkey_len = sp_len(mkey_sp);
+  let pfx_off = sp_off(pfx_sp); let pfx_len = sp_len(pfx_sp);
+  let dst_off = sp_off(dst_sp); let dst_cap = sp_len(dst_sp);
   if (acc_id <= 0 || dst_cap <= 0) { return -1; }
   // Load master key (do NOT create a new one on read!)
-  let nlen = set_sv_name_cd(K_MKEY_NAME.off, K_MKEY_NAME.len);
+  let nlen = set_sv_name_cd(mkey_off, mkey_len);
   let mgl = sv::get(nlen);
   if (mgl <= 0 || mgl > 128) { wipe_vault_scratch(); return -2; }
   let i = 0;
@@ -249,14 +271,14 @@ export func load_secret(acc_id, dst_off, dst_cap) {
   wipe_b64(128);
 
   // Load ciphertext
-  let anlen = set_sv_acc_name(acc_id);
+  let anlen = set_sv_pfx_name(pfx_off, pfx_len, acc_id);
   let cgl = sv::get(anlen);
-  if (cgl <= 0 || cgl > 8192) { wipe_vault_scratch(); return -4; }
+  if (cgl <= 0 || cgl > 12288) { wipe_vault_scratch(); return -4; }
   i = 0;
   while (i < cgl) { b64_in[i] = sv_val[i]; i += 1; }
   sv::zero();
   let raw_len = base64::decode(0, cgl, 0);
-  if (raw_len < 29 || raw_len > 4096) { wipe_vault_scratch(); return -5; }
+  if (raw_len < 29 || raw_len > 8224) { wipe_vault_scratch(); return -5; }
   let ct_len = raw_len - 28;
   if (ct_len > dst_cap) { wipe_vault_scratch(); return -6; }
 
@@ -278,10 +300,10 @@ export func load_secret(acc_id, dst_off, dst_cap) {
   let ciph = evp_gcm();
   if (evp_dec_init(ctx, ciph, 0, @mem(VS_KEY, 32), @mem(VS_NONCE, 12)) == 1) {
     if (evp_dec_upd(ctx, @null, @aux(VAX_OLEN, 4), @mem(VS_AAD, 8), 8) == 1) {
-      if (evp_dec_upd(ctx, @io(VIO_OUT, 4096), @aux(VAX_OLEN, 4), @mem(VS_CT_IN, ct_len), ct_len) == 1) {
+      if (evp_dec_upd(ctx, @io(VIO_OUT, 8192), @aux(VAX_OLEN, 4), @mem(VS_CT_IN, ct_len), ct_len) == 1) {
         out1 = aux_ld32le(VAX_OLEN);
         if (evp_ctrl(ctx, 17, 16, @aux(VAX_TAG, 16)) == 1) {
-          if (evp_dec_fin(ctx, @io(VIO_OUT + out1, 4096 - out1), @aux(VAX_OLEN2, 4)) == 1) {
+          if (evp_dec_fin(ctx, @io(VIO_OUT + out1, 8192 - out1), @aux(VAX_OLEN2, 4)) == 1) {
             out2 = aux_ld32le(VAX_OLEN2);
             ok = 1;
           }
@@ -298,6 +320,16 @@ export func load_secret(acc_id, dst_off, dst_cap) {
   while (i < pt_len) { mem[dst_off + i] = io[VIO_OUT + i]; i += 1; }
   wipe_vault_scratch();
   return pt_len;
+}
+
+// Decrypts email_acc_<acc_id> into mem[dst_off..dst_off+len). Returns plaintext len (>0) or <0.
+export func load_secret(acc_id, dst_off, dst_cap) {
+  return load_secret_with_keys(sp_mk(K_MKEY_NAME.off, K_MKEY_NAME.len), sp_mk(K_ACC_PFX.off, K_ACC_PFX.len), acc_id, sp_mk(dst_off, dst_cap));
+}
+
+// Wave 4: Decrypts proxy_acc_<acc_id> using master key proxy_vault_key (AES-256-GCM).
+export func load_proxy_secret(acc_id, dst_off, dst_cap) {
+  return load_secret_with_keys(sp_mk(K_PMKEY_NAME.off, K_PMKEY_NAME.len), sp_mk(K_PACC_PFX.off, K_PACC_PFX.len), acc_id, sp_mk(dst_off, dst_cap));
 }
 
 export func has_secret(acc_id) {

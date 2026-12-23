@@ -56,12 +56,88 @@ export interface CampaignAnalytics {
   step_breakdown: StepAnalytics[];
 }
 
+import { normalizeRotationStrategy, type RotationStrategy } from "./accounts";
+
 export const CHANNELS = [
   { id: "zalo", label: "Zalo" },
   { id: "whatsapp", label: "WhatsApp" },
   { id: "email", label: "Email" },
+  { id: "telegram", label: "Telegram" },
   { id: "facebook", label: "Facebook" },
 ];
+
+export const ROTATION_CHANNELS = ["zalo", "whatsapp", "email", "telegram"] as const;
+export type RotationChannelId = (typeof ROTATION_CHANNELS)[number];
+
+export interface UnifiedCampaignRotation {
+  strategy: RotationStrategy;
+  account_ids: Partial<Record<RotationChannelId, number[]>>;
+}
+
+/** Parses `schedule_config_json.rotation` safely without throwing. */
+export function parseUnifiedRotation(scheduleConfigJson: string | null | undefined): UnifiedCampaignRotation {
+  const empty: UnifiedCampaignRotation = { strategy: "round_robin", account_ids: {} };
+  if (typeof scheduleConfigJson !== "string" || scheduleConfigJson.trim() === "") return empty;
+  try {
+    const root = JSON.parse(scheduleConfigJson);
+    if (root === null || typeof root !== "object" || Array.isArray(root)) return empty;
+    const rot = (root as Record<string, unknown>).rotation;
+    if (rot === null || typeof rot !== "object" || Array.isArray(rot)) return empty;
+    const r = rot as Record<string, unknown>;
+    const strategy = normalizeRotationStrategy(r.strategy);
+    const rawIds = r.account_ids ?? r.accountIds;
+    const account_ids: Partial<Record<RotationChannelId, number[]>> = {};
+    if (rawIds !== null && typeof rawIds === "object" && !Array.isArray(rawIds)) {
+      const idObj = rawIds as Record<string, unknown>;
+      for (const ch of ROTATION_CHANNELS) {
+        const list = idObj[ch];
+        if (Array.isArray(list)) {
+          const clean = list
+            .map((x) => (typeof x === "number" && Number.isInteger(x) && x > 0 ? x : 0))
+            .filter((x) => x > 0);
+          if (clean.length > 0) account_ids[ch] = Array.from(new Set(clean));
+        }
+      }
+    }
+    return { strategy, account_ids };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Merges `{ rotation: { strategy, account_ids } }` into `schedule_config_json` while preserving every
+ * other existing key in `schedule_config_json` (RS #572 Wave 4).
+ */
+export function mergeUnifiedRotation(
+  existingJson: string | null | undefined,
+  rotation: UnifiedCampaignRotation,
+): string {
+  let base: Record<string, unknown> = {};
+  if (typeof existingJson === "string" && existingJson.trim() !== "") {
+    try {
+      const parsed = JSON.parse(existingJson);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        base = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      base = {};
+    }
+  }
+  const cleanIds: Partial<Record<RotationChannelId, number[]>> = {};
+  for (const ch of ROTATION_CHANNELS) {
+    const ids = rotation.account_ids[ch];
+    if (Array.isArray(ids)) {
+      const uniq = Array.from(new Set(ids.filter((x) => Number.isInteger(x) && x > 0)));
+      if (uniq.length > 0) cleanIds[ch] = uniq;
+    }
+  }
+  base.rotation = {
+    strategy: normalizeRotationStrategy(rotation.strategy),
+    account_ids: cleanIds,
+  };
+  return JSON.stringify(base);
+}
 
 export const CONDITIONS = [
   { id: "ALWAYS", label: "Luôn gửi" },
@@ -170,8 +246,18 @@ export function stepsToDrafts(rows: StepRecord[]): StepDraft[] {
  * with it the campaign keeps its id, status, channel type, audience and schedule, and only name, description and steps change.
  * Pass `confirmRemovePending = true` as the third argument only after the user confirms removing steps that still have `PENDING` leads.
  */
-export function buildPayload(name: string, description: string, steps: StepDraft[], existing?: UnifiedCampaign) {
+export function buildPayload(
+  name: string,
+  description: string,
+  steps: StepDraft[],
+  existing?: UnifiedCampaign,
+  rotation?: UnifiedCampaignRotation | null,
+) {
   const stamp = new Date().toISOString();
+  const scheduleConfigJson =
+    rotation !== undefined && rotation !== null
+      ? mergeUnifiedRotation(existing?.schedule_config_json, rotation)
+      : (existing?.schedule_config_json ?? null);
   return {
     campaign: {
       id: existing?.id ?? null,
@@ -180,7 +266,7 @@ export function buildPayload(name: string, description: string, steps: StepDraft
       channel_type: existing?.channel_type ?? "omnichannel",
       status: existing?.status ?? "DRAFT",
       audience_filter_json: existing?.audience_filter_json ?? null,
-      schedule_config_json: existing?.schedule_config_json ?? null,
+      schedule_config_json: scheduleConfigJson,
       created_at: existing?.created_at ?? stamp,
       updated_at: stamp,
     },

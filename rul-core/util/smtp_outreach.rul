@@ -119,6 +119,12 @@ const ST_LEAD_COMP_LEN = 26
 const ST_LEAD_EMAIL_LEN = 27
 const ST_LEAD_PHONE_LEN = 28
 const ST_LEAD_COUNT = 30
+const ST_ACC_COUNT = 31
+const ST_STRATEGY = 32
+const ST_RR_CUR = 33
+const ST_CUR_SMTP_ID = 34
+const ST_CUR_CH_ACC_ID = 35
+const ST_ACCS_BASE = 64
 const ST_LEADS_BASE = 256
 
 import region json.src 0
@@ -220,6 +226,10 @@ data seg 0 {
   K_PORT = "port"
   K_SMTP_ID = "smtp_id"
   K_SMTP_ID_C = "smtpId"
+  K_ACC_IDS = "account_ids"
+  K_ACC_IDS_C = "accountIds"
+  K_STRATEGY = "strategy"
+  K_STICKY = "sticky"
   K_TPL_ID = "template_id"
   K_TPL_ID_C = "templateId"
   K_LEAD_IDS = "lead_ids"
@@ -287,7 +297,13 @@ data seg 0 {
   K_SQL_INS_HIST = "INSERT INTO email_outreach_history (lead_id, template_id, smtp_id, status, error_message, sent_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
   K_SQL_INS_ACT = "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, ?2, ?3, ?4, ?5)"
   K_SQL_UPD_LEAD = "UPDATE leads SET last_activity = ?1 WHERE id = ?2"
-  K_SQL_GET_EM_VAULT = "SELECT channel_account_id, secret_ref FROM email_accounts WHERE legacy_smtp_server_id = ?1 LIMIT 1"
+  K_SQL_GET_EM_VAULT = "SELECT channel_account_id, secret_ref FROM email_accounts WHERE legacy_smtp_server_id = ?1 OR channel_account_id = ?1 LIMIT 1"
+  K_SQL_GET_EM_BY_ACC = "SELECT smtp_host, smtp_port, smtp_user, from_email, from_name, smtp_security, COALESCE(legacy_smtp_server_id, channel_account_id) FROM email_accounts WHERE channel_account_id = ?1 LIMIT 1"
+  K_SQL_GET_CH_BY_SMTP = "SELECT channel_account_id FROM email_accounts WHERE legacy_smtp_server_id = ?1 LIMIT 1"
+  K_SQL_ADC_DDL = "CREATE TABLE IF NOT EXISTS account_daily_counters (channel_account_id INTEGER NOT NULL, day_utc TEXT NOT NULL, outbound_count INTEGER NOT NULL DEFAULT 0, cold_outbound_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, PRIMARY KEY (channel_account_id, day_utc))"
+  K_SQL_ADC_OK = "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, ?2, 1, 1, 0, ?3) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET outbound_count = outbound_count + 1, cold_outbound_count = cold_outbound_count + 1, last_sent_at = excluded.last_sent_at"
+  K_SQL_ADC_FAIL = "INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) VALUES (?1, ?2, 0, 0, 1, ?3) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET failed_count = failed_count + 1, last_sent_at = excluded.last_sent_at"
+  K_SQL_STICKY_CONV = "SELECT cc.channel_account_id FROM channel_conversations cc JOIN conversation_participants cp ON cp.conversation_id = cc.id JOIN channel_identities ci ON ci.id = cp.identity_id JOIN email_accounts ea ON ea.channel_account_id = cc.channel_account_id WHERE ci.lead_id = ?1 ORDER BY COALESCE(cc.last_message_at, cc.updated_at, cc.created_at) DESC LIMIT 1"
   K_VAULT_MKEY = "email_vault_key"
   K_SECRETS_SUF = "/secrets"
   K_SECRET_EXT = ".secret"
@@ -393,6 +409,9 @@ proof auto rule=func_sig target=68 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=69 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=70 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=71 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=72 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=73 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=74 lo=1 hi=i64 witness=i64
 
 func_region_effect func=0 slots=1 pre=owned post=owned
 func_region_effect func=1 slots=1 pre=owned post=owned
@@ -466,6 +485,9 @@ func_region_effect func=68 slots=20 pre=owned post=owned
 func_region_effect func=69 slots=20,21 pre=owned post=owned
 func_region_effect func=70 slots=13,19,20 pre=owned post=owned
 func_region_effect func=71 slots=13,15,16,17,18,19,20,21 pre=owned post=owned
+func_region_effect func=72 slots=4,5,13,15,16,17,18,19,20,21 pre=owned post=owned
+func_region_effect func=73 slots=15,16,17,18,20 pre=owned post=owned
+func_region_effect func=74 slots=15,16,17,18,21 pre=owned post=owned
 
 # func 34: internal — sign-extend 32-bit C return
 $fn_34 = Func 34
@@ -2105,7 +2127,7 @@ $f64_t_182 = Sub $f64_cr_181 W_MSG_BUF
 $f64_cr_183 = Call 45(0, W_MSG_BUF, $f64_t_182)
 End $f64_cr_183
 
-# func 65: smtpo::send_email_outreach — op campaigns.sendEmailOutreach (stdlib/smtp.rul + 3 events + full password redaction)
+# func 65: smtpo::send_email_outreach — op campaigns.sendEmailOutreach (stdlib/smtp.rul + multi-account rotation + daily counters + full password redaction)
 $fn_65 = Func smtpo::send_email_outreach
 local %args_idx = 0
 local %sid_n = 1
@@ -2121,6 +2143,12 @@ local %has_at = 10
 local %k = 11
 local %save_rx = 12
 local %ep = 13
+local %acc_cnt = 14
+local %aids_n = 15
+local %strat_n = 16
+local %first_id = 17
+local %cur_id = 18
+local %pick = 19
 %sid_n = 0
 %tid_n = 0
 %lids_n = 0
@@ -2134,28 +2162,111 @@ local %ep = 13
 %k = 0
 %save_rx = 0
 %ep = 0
-$f65_cr_1 = Call 46(%args_idx, K_SMTP_ID.off, K_SMTP_ID.len)
-%sid_n = $f65_cr_1
-$f65_t_2 = CmpLt %sid_n 0
-If $f65_t_2
-  $f65_cr_3 = Call 46(%args_idx, K_SMTP_ID_C.off, K_SMTP_ID_C.len)
-  %sid_n = $f65_cr_3
+%acc_cnt = 0
+%aids_n = -1
+%strat_n = -1
+%first_id = 0
+%cur_id = 0
+%pick = -1
+
+# Wave 4: accept accountIds/account_ids[] (1..32) OR legacy single smtp_id/smtpId
+$f65_a1 = Call 46(%args_idx, K_ACC_IDS_C.off, K_ACC_IDS_C.len)
+%aids_n = $f65_a1
+$f65_a2 = CmpLt %aids_n 0
+If $f65_a2
+  $f65_a3 = Call 46(%args_idx, K_ACC_IDS.off, K_ACC_IDS.len)
+  %aids_n = $f65_a3
 End
-$f65_t_4 = CmpLt %sid_n 0
-$f65_cr_5 = Call json::node_kind(%sid_n)
-$f65_t_6 = CmpEq $f65_cr_5 J_NUMBER
-$f65_t_7 = MaskNot $f65_t_6
-$f65_t_8 = MaskOr $f65_t_4 $f65_t_7
-If $f65_t_8
-  $f65_cr_9 = Call 44(ERR_INVALID_REQUEST, K_ERR_SMTP_ID.off, K_ERR_SMTP_ID.len)
-  Return $f65_cr_9
+$f65_a4 = CmpGt %aids_n -1
+If $f65_a4
+  $f65_ak = Call json::node_kind(%aids_n)
+  $f65_aisarr = CmpEq $f65_ak J_ARRAY
+  If $f65_aisarr
+    $f65_asz = Call json::node_size(%aids_n)
+    %i = 0
+    Block
+    Loop proof=0
+      $f65_al1 = CmpLt %i $f65_asz
+      $f65_al2 = CmpLt %acc_cnt 32
+      $f65_al3 = MaskAnd $f65_al1 $f65_al2
+      $f65_al4 = MaskNot $f65_al3
+      BrIf $f65_al4 1
+      $f65_ae = Call json::arr_get(%aids_n, %i)
+      $f65_aek = Call json::node_kind($f65_ae)
+      $f65_aen = CmpEq $f65_aek J_NUMBER
+      If $f65_aen
+        $f65_aev = Call json::read_i64($f65_ae)
+        $f65_aep = CmpGt $f65_aev 0
+        If $f65_aep
+          $f65_aslot = Add ST_ACCS_BASE %acc_cnt
+          _ = RegionStore i64x1 21 $f65_aslot $f65_aev
+          %acc_cnt = Add %acc_cnt 1
+        End
+      End
+      %i = Add %i 1
+      Br 0
+    End
+    End
+  End
 End
-$f65_cr_10 = Call json::read_i64(%sid_n)
-$f65_t_11 = CmpLt $f65_cr_10 1
-If $f65_t_11
-  $f65_cr_12 = Call 44(ERR_INVALID_REQUEST, K_ERR_SMTP_ID.off, K_ERR_SMTP_ID.len)
-  Return $f65_cr_12
+$f65_no_aids = CmpEq %acc_cnt 0
+If $f65_no_aids
+  $f65_cr_1 = Call 46(%args_idx, K_SMTP_ID.off, K_SMTP_ID.len)
+  %sid_n = $f65_cr_1
+  $f65_t_2 = CmpLt %sid_n 0
+  If $f65_t_2
+    $f65_cr_3 = Call 46(%args_idx, K_SMTP_ID_C.off, K_SMTP_ID_C.len)
+    %sid_n = $f65_cr_3
+  End
+  $f65_t_4 = CmpLt %sid_n 0
+  $f65_cr_5 = Call json::node_kind(%sid_n)
+  $f65_t_6 = CmpEq $f65_cr_5 J_NUMBER
+  $f65_t_7 = MaskNot $f65_t_6
+  $f65_t_8 = MaskOr $f65_t_4 $f65_t_7
+  If $f65_t_8
+    $f65_cr_9 = Call 44(ERR_INVALID_REQUEST, K_ERR_SMTP_ID.off, K_ERR_SMTP_ID.len)
+    Return $f65_cr_9
+  End
+  $f65_cr_10 = Call json::read_i64(%sid_n)
+  $f65_t_11 = CmpLt $f65_cr_10 1
+  If $f65_t_11
+    $f65_cr_12 = Call 44(ERR_INVALID_REQUEST, K_ERR_SMTP_ID.off, K_ERR_SMTP_ID.len)
+    Return $f65_cr_12
+  End
+  _ = RegionStore i64x1 21 ST_ACCS_BASE $f65_cr_10
+  %acc_cnt = 1
 End
+_ = RegionStore i64x1 21 ST_ACC_COUNT %acc_cnt
+_ = RegionStore i64x1 21 ST_RR_CUR 0
+_ = RegionStore i64x1 21 ST_STRATEGY 0
+$f65_st1 = Call 46(%args_idx, K_STRATEGY.off, K_STRATEGY.len)
+%strat_n = $f65_st1
+$f65_st2 = CmpGt %strat_n -1
+If $f65_st2
+  $f65_stk = Call json::node_kind(%strat_n)
+  $f65_sts = CmpEq $f65_stk J_STRING
+  If $f65_sts
+    $f65_stl = Call 47(%strat_n, W_SECURITY, 32)
+    $f65_st6 = CmpEq $f65_stl 6
+    If $f65_st6
+      $f65_sb0 = RegionLoad u8x1 20 W_SECURITY
+      $f65_si0 = Cast i64x1 $f65_sb0
+      $f65_sl0 = Call 35($f65_si0)
+      $f65_sc0 = CmpEq $f65_sl0 115
+      $f65_so1 = Add W_SECURITY 1
+      $f65_sb1 = RegionLoad u8x1 20 $f65_so1
+      $f65_si1 = Cast i64x1 $f65_sb1
+      $f65_sl1 = Call 35($f65_si1)
+      $f65_sc1 = CmpEq $f65_sl1 116
+      $f65_s01 = MaskAnd $f65_sc0 $f65_sc1
+      If $f65_s01
+        _ = RegionStore i64x1 21 ST_STRATEGY 1
+      End
+    End
+  End
+End
+%first_id = RegionLoad i64x1 21 ST_ACCS_BASE
+%cur_id = %first_id
 $f65_cr_13 = Call 46(%args_idx, K_TPL_ID.off, K_TPL_ID.len)
 %tid_n = $f65_cr_13
 $f65_t_14 = CmpLt %tid_n 0
@@ -2265,108 +2376,33 @@ If $f65_t_62
   Return $f65_cr_63
 End
 _ = Call sqlitx::wal_enable()
-$f65_cr_64 = Call 53(K_SQL_GET_SMTP.off, K_SQL_GET_SMTP.len)
-_ = Call sqlitx::prepare($f65_cr_64, 1)
-_ = Call sqlitx::bind_int64(1, 1, $f65_cr_10)
-$f65_cr_65 = Call sqlitx::step(1)
-$f65_t_66 = CmpEq $f65_cr_65 100
-$f65_t_67 = MaskNot $f65_t_66
-If $f65_t_67
+# Wave 4: ensure account_daily_counters table exists (idempotent)
+$f65_adql = Call 53(K_SQL_ADC_DDL.off, K_SQL_ADC_DDL.len)
+$f65_adpr = Call sqlitx::prepare($f65_adql, 6)
+$f65_adok = CmpEq $f65_adpr 0
+If $f65_adok
+  _ = Call sqlitx::step(6)
+  _ = Call sqlitx::finalize(6)
+End
+# Load initial SMTP / email_account config
+$f65_lrc = Call 72(%first_id)
+$f65_lnf = CmpEq $f65_lrc -1
+If $f65_lnf
   _ = Call sqlitx::close()
   $f65_cr_68 = Call 40(W_MSG_BUF, K_ERR_NO_SMTP_PRE.off, K_ERR_NO_SMTP_PRE.len)
-  $f65_cr_69 = Call 42($f65_cr_68, $f65_cr_10)
+  $f65_cr_69 = Call 42($f65_cr_68, %first_id)
   $f65_cr_70 = Call 40($f65_cr_69, K_ERR_NOT_FOUND_SUF.off, K_ERR_NOT_FOUND_SUF.len)
   $f65_t_71 = Sub $f65_cr_70 W_MSG_BUF
   $f65_cr_72 = Call 45(0, W_MSG_BUF, $f65_t_71)
   Return $f65_cr_72
 End
-$f65_cr_73 = Call 54(1, 0, W_HOST, 500)
-_ = RegionStore i64x1 21 ST_HOST_LEN $f65_cr_73
-$f65_cr_74 = Call sqlitx::column_int64(1, 1)
-_ = RegionStore i64x1 21 ST_PORT $f65_cr_74
-$f65_cr_75 = Call 54(1, 2, W_USER, 500)
-_ = RegionStore i64x1 21 ST_USER_LEN $f65_cr_75
-$f65_cr_76 = Call 54(1, 3, W_PASS, 500)
-_ = RegionStore i64x1 21 ST_PASS_LEN $f65_cr_76
-$f65_cr_77 = Call 54(1, 4, W_FROM_EMAIL, 500)
-_ = RegionStore i64x1 21 ST_FROM_EMAIL_LEN $f65_cr_77
-$f65_cr_78 = Call 54(1, 5, W_FROM_NAME, 500)
-_ = RegionStore i64x1 21 ST_FROM_NAME_LEN $f65_cr_78
-$f65_cr_79 = Call 54(1, 6, W_SECURITY, 64)
-_ = Call sqlitx::finalize(1)
-$f65_pw_empty = CmpEq $f65_cr_76 0
-If $f65_pw_empty
-  _ = Call 71($f65_cr_10)
-End
-$f65_t_80 = CmpLt $f65_cr_74 1
-$f65_t_81 = CmpGt $f65_cr_74 65535
-$f65_t_82 = MaskOr $f65_t_80 $f65_t_81
-If $f65_t_82
+$f65_lbp = CmpEq $f65_lrc -2
+If $f65_lbp
   _ = Call 60()
   _ = Call sqlitx::close()
   $f65_cr_83 = Call 44(0, K_ERR_BAD_SMTP_PORT.off, K_ERR_BAD_SMTP_PORT.len)
   Return $f65_cr_83
 End
-%tmode = 0
-$f65_t_84 = CmpEq $f65_cr_79 4
-If $f65_t_84
-  $f65_ld_85 = RegionLoad u8x1 20 W_SECURITY
-  $f65_u8i_86 = Cast i64x1 $f65_ld_85
-  $f65_cr_87 = Call 35($f65_u8i_86)
-  $f65_t_88 = Add W_SECURITY 1
-  $f65_ld_89 = RegionLoad u8x1 20 $f65_t_88
-  $f65_u8i_90 = Cast i64x1 $f65_ld_89
-  $f65_cr_91 = Call 35($f65_u8i_90)
-  $f65_t_92 = Add W_SECURITY 2
-  $f65_ld_93 = RegionLoad u8x1 20 $f65_t_92
-  $f65_u8i_94 = Cast i64x1 $f65_ld_93
-  $f65_cr_95 = Call 35($f65_u8i_94)
-  $f65_t_96 = Add W_SECURITY 3
-  $f65_ld_97 = RegionLoad u8x1 20 $f65_t_96
-  $f65_u8i_98 = Cast i64x1 $f65_ld_97
-  $f65_cr_99 = Call 35($f65_u8i_98)
-  $f65_t_100 = CmpEq $f65_cr_87 110
-  $f65_t_101 = CmpEq $f65_cr_91 111
-  $f65_t_102 = MaskAnd $f65_t_100 $f65_t_101
-  $f65_t_103 = CmpEq $f65_cr_95 110
-  $f65_t_104 = CmpEq $f65_cr_99 101
-  $f65_t_105 = MaskAnd $f65_t_103 $f65_t_104
-  $f65_t_106 = MaskAnd $f65_t_102 $f65_t_105
-  If $f65_t_106
-    %tmode = 2
-  End
-Else
-  $f65_t_107 = CmpEq $f65_cr_79 3
-  If $f65_t_107
-    $f65_ld_108 = RegionLoad u8x1 20 W_SECURITY
-    $f65_u8i_109 = Cast i64x1 $f65_ld_108
-    $f65_cr_110 = Call 35($f65_u8i_109)
-    $f65_t_111 = CmpEq $f65_cr_110 115
-    $f65_t_112 = CmpEq $f65_cr_110 116
-    $f65_t_113 = MaskOr $f65_t_111 $f65_t_112
-    If $f65_t_113
-      %tmode = 1
-    End
-  Else
-    $f65_t_114 = CmpEq $f65_cr_79 7
-    If $f65_t_114
-      $f65_ld_115 = RegionLoad u8x1 20 W_SECURITY
-      $f65_u8i_116 = Cast i64x1 $f65_ld_115
-      $f65_cr_117 = Call 35($f65_u8i_116)
-      $f65_t_118 = Add W_SECURITY 1
-      $f65_ld_119 = RegionLoad u8x1 20 $f65_t_118
-      $f65_u8i_120 = Cast i64x1 $f65_ld_119
-      $f65_cr_121 = Call 35($f65_u8i_120)
-      $f65_t_122 = CmpEq $f65_cr_117 115
-      $f65_t_123 = CmpEq $f65_cr_121 115
-      $f65_t_124 = MaskAnd $f65_t_122 $f65_t_123
-      If $f65_t_124
-        %tmode = 1
-      End
-    End
-  End
-End
-_ = RegionStore i64x1 21 ST_TLS_MODE %tmode
 $f65_cr_125 = Call 53(K_SQL_GET_TPL.off, K_SQL_GET_TPL.len)
 _ = Call sqlitx::prepare($f65_cr_125, 1)
 _ = Call sqlitx::bind_int64(1, 1, $f65_cr_22)
@@ -2540,10 +2576,11 @@ Loop proof=0
   $f65_t_204 = CmpEq %has_at 0
   $f65_t_205 = MaskOr $f65_t_203 $f65_t_204
   If $f65_t_205
+    $f65_csm0 = RegionLoad i64x1 21 ST_CUR_SMTP_ID
     _ = Call sqlitx::reset(3)
     _ = Call sqlitx::bind_int64(3, 1, $f65_ld_168)
     _ = Call sqlitx::bind_int64(3, 2, $f65_cr_22)
-    _ = Call sqlitx::bind_int64(3, 3, $f65_cr_10)
+    _ = Call sqlitx::bind_int64(3, 3, $f65_csm0)
     _ = Call 56(3, 4, K_ST_SKIPPED.off, K_ST_SKIPPED.len)
     _ = Call 56(3, 5, K_NO_VALID_EMAIL.off, K_NO_VALID_EMAIL.len)
     _ = Call 55(3, 6, W_NOW_ISO, $f65_cr_202)
@@ -2574,6 +2611,34 @@ Loop proof=0
   $f65_cr_223 = Call 61(W_TPL_SUBJ, $f65_ld_222, W_INT_SUBJ, 16000)
   $f65_ld_224 = RegionLoad i64x1 21 ST_TPL_CONT_LEN
   $f65_cr_225 = Call 61(W_TPL_CONT, $f65_ld_224, W_INT_BODY, 320000)
+  $f65_multi = CmpGt %acc_cnt 1
+  If $f65_multi
+    $f65_strat = RegionLoad i64x1 21 ST_STRATEGY
+    %pick = -1
+    $f65_is_stk = CmpEq $f65_strat 1
+    If $f65_is_stk
+      %pick = Call 74($f65_ld_168)
+    End
+    $f65_nopk = CmpLt %pick 0
+    If $f65_nopk
+      $f65_rrc = RegionLoad i64x1 21 ST_RR_CUR
+      %pick = $f65_rrc
+      $f65_rnext = Add $f65_rrc 1
+      $f65_rwrap = Rem $f65_rnext %acc_cnt
+      _ = RegionStore i64x1 21 ST_RR_CUR $f65_rwrap
+    End
+    $f65_pslot = Add ST_ACCS_BASE %pick
+    $f65_pid = RegionLoad i64x1 21 $f65_pslot
+    $f65_diff = CmpEq $f65_pid %cur_id
+    $f65_needld = MaskNot $f65_diff
+    If $f65_needld
+      $f65_rc2 = Call 72($f65_pid)
+      $f65_rc2ok = CmpEq $f65_rc2 0
+      If $f65_rc2ok
+        %cur_id = $f65_pid
+      End
+    End
+  End
   _ = Call smtp::reset()
   $f65_ld_226 = RegionLoad i64x1 21 ST_HOST_LEN
   $f65_ld_227 = RegionLoad i64x1 21 ST_USER_LEN
@@ -2746,10 +2811,13 @@ Loop proof=0
   $f65_t_289 = CmpEq $f65_cr_280 0
   If $f65_t_289
     %total_sent = Add %total_sent 1
+    $f65_csm1 = RegionLoad i64x1 21 ST_CUR_SMTP_ID
+    $f65_cch1 = RegionLoad i64x1 21 ST_CUR_CH_ACC_ID
+    _ = Call 73($f65_cch1, 1, $f65_cr_288)
     _ = Call sqlitx::reset(3)
     _ = Call sqlitx::bind_int64(3, 1, $f65_ld_168)
     _ = Call sqlitx::bind_int64(3, 2, $f65_cr_22)
-    _ = Call sqlitx::bind_int64(3, 3, $f65_cr_10)
+    _ = Call sqlitx::bind_int64(3, 3, $f65_csm1)
     _ = Call 56(3, 4, K_ST_SUCCESS.off, K_ST_SUCCESS.len)
     _ = Call sqlitx::bind_null(3, 5)
     _ = Call 55(3, 6, W_NOW_ISO, $f65_cr_288)
@@ -2828,10 +2896,13 @@ Loop proof=0
     End
     $f65_t_324 = Sub %ep W_ERR_RAW
     $f65_cr_325 = Call 59($f65_t_324)
+    $f65_csm2 = RegionLoad i64x1 21 ST_CUR_SMTP_ID
+    $f65_cch2 = RegionLoad i64x1 21 ST_CUR_CH_ACC_ID
+    _ = Call 73($f65_cch2, 0, $f65_cr_288)
     _ = Call sqlitx::reset(3)
     _ = Call sqlitx::bind_int64(3, 1, $f65_ld_168)
     _ = Call sqlitx::bind_int64(3, 2, $f65_cr_22)
-    _ = Call sqlitx::bind_int64(3, 3, $f65_cr_10)
+    _ = Call sqlitx::bind_int64(3, 3, $f65_csm2)
     _ = Call 56(3, 4, K_ST_FAILED.off, K_ST_FAILED.len)
     _ = Call 55(3, 5, W_ERR_RAW, $f65_cr_325)
     _ = Call 55(3, 6, W_NOW_ISO, $f65_cr_288)
@@ -3619,3 +3690,254 @@ Loop proof=0
 End
 End
 End 0
+
+# func 72: internal — load SMTP config by smtp_servers.id or email_accounts.channel_account_id + vault fallback + redaction needles
+$fn_72 = Func 72
+local %id = 0
+local %found = 1
+local %port = 2
+local %pwlen = 3
+local %seclen = 4
+local %tmode = 5
+local %leg_id = 6
+local %ch_id = 7
+%found = 0
+%port = 0
+%pwlen = 0
+%seclen = 0
+%tmode = 0
+%leg_id = %id
+%ch_id = %id
+
+$f72_q1 = Call 53(K_SQL_GET_SMTP.off, K_SQL_GET_SMTP.len)
+$f72_p1 = Call sqlitx::prepare($f72_q1, 1)
+$f72_p1ok = CmpEq $f72_p1 0
+If $f72_p1ok
+  _ = Call sqlitx::bind_int64(1, 1, %id)
+  $f72_s1 = Call sqlitx::step(1)
+  $f72_r1 = CmpEq $f72_s1 100
+  If $f72_r1
+    %found = 1
+    $f72_hl = Call 54(1, 0, W_HOST, 500)
+    _ = RegionStore i64x1 21 ST_HOST_LEN $f72_hl
+    %port = Call sqlitx::column_int64(1, 1)
+    _ = RegionStore i64x1 21 ST_PORT %port
+    $f72_ul = Call 54(1, 2, W_USER, 500)
+    _ = RegionStore i64x1 21 ST_USER_LEN $f72_ul
+    %pwlen = Call 54(1, 3, W_PASS, 500)
+    _ = RegionStore i64x1 21 ST_PASS_LEN %pwlen
+    $f72_fel = Call 54(1, 4, W_FROM_EMAIL, 500)
+    _ = RegionStore i64x1 21 ST_FROM_EMAIL_LEN $f72_fel
+    $f72_fnl = Call 54(1, 5, W_FROM_NAME, 500)
+    _ = RegionStore i64x1 21 ST_FROM_NAME_LEN $f72_fnl
+    %seclen = Call 54(1, 6, W_SECURITY, 64)
+  End
+  _ = Call sqlitx::finalize(1)
+End
+
+$f72_nf1 = CmpEq %found 0
+If $f72_nf1
+  $f72_q2 = Call 53(K_SQL_GET_EM_BY_ACC.off, K_SQL_GET_EM_BY_ACC.len)
+  $f72_p2 = Call sqlitx::prepare($f72_q2, 1)
+  $f72_p2ok = CmpEq $f72_p2 0
+  If $f72_p2ok
+    _ = Call sqlitx::bind_int64(1, 1, %id)
+    $f72_s2 = Call sqlitx::step(1)
+    $f72_r2 = CmpEq $f72_s2 100
+    If $f72_r2
+      %found = 1
+      $f72_hl2 = Call 54(1, 0, W_HOST, 500)
+      _ = RegionStore i64x1 21 ST_HOST_LEN $f72_hl2
+      %port = Call sqlitx::column_int64(1, 1)
+      _ = RegionStore i64x1 21 ST_PORT %port
+      $f72_ul2 = Call 54(1, 2, W_USER, 500)
+      _ = RegionStore i64x1 21 ST_USER_LEN $f72_ul2
+      %pwlen = 0
+      _ = RegionStore i64x1 21 ST_PASS_LEN 0
+      $f72_fel2 = Call 54(1, 3, W_FROM_EMAIL, 500)
+      _ = RegionStore i64x1 21 ST_FROM_EMAIL_LEN $f72_fel2
+      $f72_fnl2 = Call 54(1, 4, W_FROM_NAME, 500)
+      _ = RegionStore i64x1 21 ST_FROM_NAME_LEN $f72_fnl2
+      %seclen = Call 54(1, 5, W_SECURITY, 64)
+      %leg_id = Call sqlitx::column_int64(1, 6)
+      %ch_id = %id
+    End
+    _ = Call sqlitx::finalize(1)
+  End
+Else
+  # Resolve linked channel_account_id if migrated to email_accounts
+  $f72_q3 = Call 53(K_SQL_GET_CH_BY_SMTP.off, K_SQL_GET_CH_BY_SMTP.len)
+  $f72_p3 = Call sqlitx::prepare($f72_q3, 6)
+  $f72_p3ok = CmpEq $f72_p3 0
+  If $f72_p3ok
+    _ = Call sqlitx::bind_int64(6, 1, %id)
+    $f72_s3 = Call sqlitx::step(6)
+    $f72_r3 = CmpEq $f72_s3 100
+    If $f72_r3
+      $f72_cid = Call sqlitx::column_int64(6, 0)
+      $f72_cpos = CmpGt $f72_cid 0
+      If $f72_cpos
+        %ch_id = $f72_cid
+      End
+    End
+    _ = Call sqlitx::finalize(6)
+  End
+End
+
+$f72_stillnf = CmpEq %found 0
+If $f72_stillnf
+  Return -1
+End
+
+$f72_pw0 = CmpEq %pwlen 0
+If $f72_pw0
+  _ = Call 71(%id)
+End
+
+$f72_p_lo = CmpLt %port 1
+$f72_p_hi = CmpGt %port 65535
+$f72_p_bad = MaskOr $f72_p_lo $f72_p_hi
+If $f72_p_bad
+  Return -2
+End
+
+%tmode = 0
+$f72_s4 = CmpEq %seclen 4
+If $f72_s4
+  $f72_b0 = RegionLoad u8x1 20 W_SECURITY
+  $f72_i0 = Cast i64x1 $f72_b0
+  $f72_c0 = Call 35($f72_i0)
+  $f72_o1 = Add W_SECURITY 1
+  $f72_b1 = RegionLoad u8x1 20 $f72_o1
+  $f72_i1 = Cast i64x1 $f72_b1
+  $f72_c1 = Call 35($f72_i1)
+  $f72_o2 = Add W_SECURITY 2
+  $f72_b2 = RegionLoad u8x1 20 $f72_o2
+  $f72_i2 = Cast i64x1 $f72_b2
+  $f72_c2 = Call 35($f72_i2)
+  $f72_o3 = Add W_SECURITY 3
+  $f72_b3 = RegionLoad u8x1 20 $f72_o3
+  $f72_i3 = Cast i64x1 $f72_b3
+  $f72_c3 = Call 35($f72_i3)
+  $f72_m0 = CmpEq $f72_c0 110
+  $f72_m1 = CmpEq $f72_c1 111
+  $f72_m01 = MaskAnd $f72_m0 $f72_m1
+  $f72_m2 = CmpEq $f72_c2 110
+  $f72_m3 = CmpEq $f72_c3 101
+  $f72_m23 = MaskAnd $f72_m2 $f72_m3
+  $f72_mn = MaskAnd $f72_m01 $f72_m23
+  If $f72_mn
+    %tmode = 2
+  End
+Else
+  $f72_s3b = CmpEq %seclen 3
+  If $f72_s3b
+    $f72_b0s = RegionLoad u8x1 20 W_SECURITY
+    $f72_i0s = Cast i64x1 $f72_b0s
+    $f72_c0s = Call 35($f72_i0s)
+    $f72_ms1 = CmpEq $f72_c0s 115
+    $f72_ms2 = CmpEq $f72_c0s 116
+    $f72_ms = MaskOr $f72_ms1 $f72_ms2
+    If $f72_ms
+      %tmode = 1
+    End
+  Else
+    $f72_s7 = CmpEq %seclen 7
+    If $f72_s7
+      $f72_b0t = RegionLoad u8x1 20 W_SECURITY
+      $f72_i0t = Cast i64x1 $f72_b0t
+      $f72_c0t = Call 35($f72_i0t)
+      $f72_o1t = Add W_SECURITY 1
+      $f72_b1t = RegionLoad u8x1 20 $f72_o1t
+      $f72_i1t = Cast i64x1 $f72_b1t
+      $f72_c1t = Call 35($f72_i1t)
+      $f72_mt0 = CmpEq $f72_c0t 115
+      $f72_mt1 = CmpEq $f72_c1t 115
+      $f72_mt = MaskAnd $f72_mt0 $f72_mt1
+      If $f72_mt
+        %tmode = 1
+      End
+    End
+  End
+End
+_ = RegionStore i64x1 21 ST_TLS_MODE %tmode
+_ = RegionStore i64x1 21 ST_CUR_SMTP_ID %leg_id
+_ = RegionStore i64x1 21 ST_CUR_CH_ACC_ID %ch_id
+_ = Call 57()
+End 0
+
+# func 73: internal — persist account_daily_counters row (acc_id, is_ok, iso_len)
+$fn_73 = Func 73
+local %acc_id = 0
+local %is_ok = 1
+local %iso_len = 2
+$f73_bad = CmpLt %acc_id 1
+If $f73_bad
+  Return 0
+End
+$f73_ok = CmpEq %is_ok 1
+If $f73_ok
+  $f73_q1 = Call 53(K_SQL_ADC_OK.off, K_SQL_ADC_OK.len)
+  $f73_p1 = Call sqlitx::prepare($f73_q1, 6)
+  $f73_pr1 = CmpEq $f73_p1 0
+  If $f73_pr1
+    _ = Call sqlitx::bind_int64(6, 1, %acc_id)
+    _ = Call 55(6, 2, W_NOW_ISO, 10)
+    _ = Call 55(6, 3, W_NOW_ISO, %iso_len)
+    _ = Call sqlitx::step(6)
+    _ = Call sqlitx::finalize(6)
+  End
+Else
+  $f73_q2 = Call 53(K_SQL_ADC_FAIL.off, K_SQL_ADC_FAIL.len)
+  $f73_p2 = Call sqlitx::prepare($f73_q2, 6)
+  $f73_pr2 = CmpEq $f73_p2 0
+  If $f73_pr2
+    _ = Call sqlitx::bind_int64(6, 1, %acc_id)
+    _ = Call 55(6, 2, W_NOW_ISO, 10)
+    _ = Call 55(6, 3, W_NOW_ISO, %iso_len)
+    _ = Call sqlitx::step(6)
+    _ = Call sqlitx::finalize(6)
+  End
+End
+End 0
+
+# func 74: internal — sticky email account lookup for lead_id -> candidate index (0..cnt-1) or -1
+$fn_74 = Func 74
+local %lead_id = 0
+local %cid = 1
+local %cnt = 2
+local %j = 3
+%cid = 0
+%cnt = RegionLoad i64x1 21 ST_ACC_COUNT
+%j = 0
+$f74_q = Call 53(K_SQL_STICKY_CONV.off, K_SQL_STICKY_CONV.len)
+$f74_p = Call sqlitx::prepare($f74_q, 6)
+$f74_pok = CmpEq $f74_p 0
+If $f74_pok
+  _ = Call sqlitx::bind_int64(6, 1, %lead_id)
+  $f74_st = Call sqlitx::step(6)
+  $f74_row = CmpEq $f74_st 100
+  If $f74_row
+    %cid = Call sqlitx::column_int64(6, 0)
+  End
+  _ = Call sqlitx::finalize(6)
+End
+$f74_has = CmpGt %cid 0
+If $f74_has
+  Block
+  Loop proof=0
+    $f74_lt = CmpLt %j %cnt
+    $f74_dn = MaskNot $f74_lt
+    BrIf $f74_dn 1
+    $f74_sl = Add ST_ACCS_BASE %j
+    $f74_aid = RegionLoad i64x1 21 $f74_sl
+    $f74_eq = CmpEq $f74_aid %cid
+    If $f74_eq
+      Return %j
+    End
+    %j = Add %j 1
+    Br 0
+  End
+  End
+End
+End -1

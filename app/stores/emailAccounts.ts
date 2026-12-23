@@ -5,6 +5,7 @@
  * Pure TSX, 0 Rust, 0 raw hex, 0 per-row signals.
  */
 import { Email, Templates } from "./coreBridge";
+import { subscribeCoreEvents } from "./coreEventSource";
 import { normalizeAccountColor, type AccountColorTag, type ManagedAccount } from "./accounts";
 import type { DirectChatAccount } from "./inboxFilter";
 import type { TimelineMessage } from "./format";
@@ -108,6 +109,45 @@ export interface EmailSyncNowResult {
   ok: boolean;
   syncedAccounts: number;
   fetchedMessages: number;
+}
+
+export type EmailOAuthProvider = "google" | "microsoft";
+
+export interface EmailStartOAuthArgs {
+  provider: EmailOAuthProvider;
+  label?: string;
+  colorTag?: AccountColorTag;
+  proxyUrl?: string;
+}
+
+export interface EmailStartOAuthResult {
+  attemptId: string;
+  provider: "oauth2_google" | "oauth2_microsoft";
+  authUrl: string;
+  redirectUri: string;
+  expiresInSecs: number;
+}
+
+export interface EmailCancelOAuthResult {
+  cancelled: boolean;
+}
+
+export type EmailOAuthStatusKind = "pending" | "success" | "error" | "cancelled" | "timeout";
+
+export interface EmailOAuthStatusEvent {
+  attemptId: string;
+  provider: string;
+  status: EmailOAuthStatusKind;
+  channelAccountId?: number;
+  email?: string;
+  errorCode?: string;
+  message: string;
+}
+
+export interface EmailOAuthNotConfiguredInfo {
+  provider: EmailOAuthProvider;
+  envVar: "RSALE_GOOGLE_OAUTH_CLIENT_ID" | "RSALE_MS_OAUTH_CLIENT_ID";
+  message: string;
 }
 
 export type EmailProviderPresetId = "gmail" | "outlook" | "zoho" | "custom";
@@ -362,6 +402,9 @@ export function emailAccountToManaged(
     proxyUrl: existing?.proxyUrl ?? null,
     ratePolicyJson: existing?.ratePolicyJson ?? "{}",
     healthJson: existing?.healthJson ?? "{}",
+    circuitState: existing?.circuitState,
+    cooldownUntil: existing?.cooldownUntil,
+    circuitReasonVi: existing?.circuitReasonVi,
     connectionStatus: paused ? "paused" : item.connectionStatus || "connected",
     workerRunning: !paused && status === "running",
     workerPid: existing?.workerPid ?? 0,
@@ -634,4 +677,121 @@ export function extractThreadEmailSubject(
   const title = (fallbackTitle ?? "").trim();
   if (title !== "" && !isValidEmailAddress(title)) return title;
   return "";
+}
+
+// =============================================================================
+// RS #572 (Wave 4): Email OAuth2 PKCE/XOAUTH2 RPC & Event Helpers
+// =============================================================================
+
+export function emailAuthTypeLabel(authType: EmailAuthType): string {
+  if (authType === "oauth2_google") return "OAuth2 Google";
+  if (authType === "oauth2_microsoft") return "OAuth2 Microsoft 365";
+  return "App Password";
+}
+
+/**
+ * Detects an `OAUTH_NOT_CONFIGURED` error (thrown or returned in body) and produces a clear Vietnamese
+ * setup notice naming `RSALE_GOOGLE_OAUTH_CLIENT_ID` / `RSALE_MS_OAUTH_CLIENT_ID` & `email-oauth.json`.
+ */
+export function extractOAuthNotConfigured(
+  errOrRes: unknown,
+  provider: EmailOAuthProvider = "google",
+): EmailOAuthNotConfiguredInfo | null {
+  const envVar = provider === "microsoft" ? "RSALE_MS_OAUTH_CLIENT_ID" : "RSALE_GOOGLE_OAUTH_CLIENT_ID";
+  const providerName = provider === "microsoft" ? "Microsoft 365" : "Google";
+  const defaultMsg =
+    `Chưa cấu hình OAuth2 cho ${providerName}. Hãy đặt biến môi trường ${envVar} hoặc tệp email-oauth.json, ` +
+    `hoặc chuyển xuống dùng Mật khẩu ứng dụng (App Password) ngay bên dưới.`;
+
+  if (errOrRes !== null && typeof errOrRes === "object") {
+    const r = errOrRes as Record<string, unknown>;
+    const code = typeof r.code === "string" ? r.code.trim().toUpperCase() : "";
+    const errCode = typeof r.errorCode === "string" ? r.errorCode.trim().toUpperCase() : "";
+    const msg = typeof r.message === "string" ? r.message.trim() : "";
+    if (
+      code === "OAUTH_NOT_CONFIGURED" ||
+      errCode === "OAUTH_NOT_CONFIGURED" ||
+      msg.toUpperCase().includes("OAUTH_NOT_CONFIGURED")
+    ) {
+      const cleaned = msg.replace(/^OAUTH_NOT_CONFIGURED\s*:?\s*/iu, "").trim();
+      return {
+        provider,
+        envVar,
+        message: cleaned !== "" ? cleaned : defaultMsg,
+      };
+    }
+  } else if (typeof errOrRes === "string" && errOrRes.toUpperCase().includes("OAUTH_NOT_CONFIGURED")) {
+    const cleaned = errOrRes.replace(/^OAUTH_NOT_CONFIGURED\s*:?\s*/iu, "").trim();
+    return { provider, envVar, message: cleaned !== "" ? cleaned : defaultMsg };
+  }
+  return null;
+}
+
+/** Parses an `email-oauth-status` push event safely. */
+export function parseEmailOAuthStatusEvent(raw: unknown): EmailOAuthStatusEvent | null {
+  const r = asRecord(raw);
+  const attemptId = asStr(r.attemptId ?? r.attempt_id, "").trim();
+  const statusRaw = asStr(r.status, "").trim().toLowerCase();
+  if (attemptId === "") return null;
+  const status: EmailOAuthStatusKind =
+    statusRaw === "success" ||
+    statusRaw === "error" ||
+    statusRaw === "cancelled" ||
+    statusRaw === "timeout"
+      ? statusRaw
+      : "pending";
+  const channelAccountId = asInt(r.channelAccountId ?? r.channel_account_id, 0);
+  const email = asNullableStr(r.email) ?? undefined;
+  const errorCode = asNullableStr(r.errorCode ?? r.error_code) ?? undefined;
+  return {
+    attemptId,
+    provider: asStr(r.provider, ""),
+    status,
+    ...(channelAccountId > 0 ? { channelAccountId } : {}),
+    ...(email !== undefined ? { email } : {}),
+    ...(errorCode !== undefined ? { errorCode } : {}),
+    message: asStr(r.message, ""),
+  };
+}
+
+/** Starts an Email OAuth2 PKCE login flow via `Email.startOAuth`. Throws with `code = "OAUTH_NOT_CONFIGURED"` if unconfigured. */
+export async function startEmailOAuth(args: EmailStartOAuthArgs): Promise<EmailStartOAuthResult> {
+  const payload: Record<string, unknown> = { provider: args.provider };
+  if (typeof args.label === "string" && args.label.trim() !== "") payload.label = args.label.trim();
+  if (args.colorTag !== undefined) payload.colorTag = normalizeAccountColor(args.colorTag);
+  if (typeof args.proxyUrl === "string" && args.proxyUrl.trim() !== "") payload.proxyUrl = args.proxyUrl.trim();
+  const raw = await Email.startOAuth(payload);
+  const notCfg = extractOAuthNotConfigured(raw, args.provider);
+  if (notCfg !== null) {
+    const err = new Error(notCfg.message) as Error & { code: string };
+    err.code = "OAUTH_NOT_CONFIGURED";
+    throw err;
+  }
+  const r = asRecord(raw);
+  const providerRaw = asStr(r.provider, args.provider === "microsoft" ? "oauth2_microsoft" : "oauth2_google");
+  const provider: "oauth2_google" | "oauth2_microsoft" =
+    providerRaw === "oauth2_microsoft" || args.provider === "microsoft" ? "oauth2_microsoft" : "oauth2_google";
+  return {
+    attemptId: asStr(r.attemptId ?? r.attempt_id, ""),
+    provider,
+    authUrl: asStr(r.authUrl ?? r.auth_url, ""),
+    redirectUri: asStr(r.redirectUri ?? r.redirect_uri, ""),
+    expiresInSecs: asInt(r.expiresInSecs ?? r.expires_in_secs, 180) || 180,
+  };
+}
+
+/** Cancels an active Email OAuth2 login attempt via `Email.cancelOAuth`. */
+export async function cancelEmailOAuth(attemptId: string): Promise<EmailCancelOAuthResult> {
+  const raw = await Email.cancelOAuth({ attemptId });
+  const r = asRecord(raw);
+  return { cancelled: r.cancelled !== false };
+}
+
+/** Subscribes to `email-oauth-status` events from the core event bus. */
+export function subscribeEmailOAuthStatus(listener: (ev: EmailOAuthStatusEvent) => void): () => void {
+  return subscribeCoreEvents((name, payload) => {
+    if (name !== "email-oauth-status") return;
+    const ev = parseEmailOAuthStatusEvent(payload);
+    if (ev !== null) listener(ev);
+  });
 }

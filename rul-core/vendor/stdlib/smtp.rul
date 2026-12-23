@@ -25,13 +25,13 @@
 #   [0]  initialized (1 after smtp::init)
 #   [1]  port (default 587)
 #   [2]  tls_mode: 0=SMTP_TLS_STARTTLS, 1=SMTP_TLS_IMPLICIT, 2=SMTP_TLS_NONE
-#   [3]  auth_mode: 0=SMTP_AUTH_AUTO, 1=SMTP_AUTH_PLAIN, 2=SMTP_AUTH_LOGIN, 3=SMTP_AUTH_NONE
+#   [3]  auth_mode: 0=SMTP_AUTH_AUTO, 1=SMTP_AUTH_PLAIN, 2=SMTP_AUTH_LOGIN, 3=SMTP_AUTH_NONE, 4=SMTP_AUTH_XOAUTH2
 #   [4]  timeout_ms (default 15000, clamped 100..=300000)
 #   [5]  is_html (0=text/plain; charset=UTF-8, 1=text/html; charset=UTF-8)
 #   [6]  last_reply_code (0 or 3-digit SMTP reply code e.g. 220/235/250/535)
 #   [7]  last_err (0 or negative error code)
 #   [8]  last_rx_len (byte length of last reply stored in smtp.rx[0..last_rx_len])
-#   [9]  ehlo_caps bitmask (bit 0=STARTTLS, bit 1=AUTH PLAIN, bit 2=AUTH LOGIN)
+#   [9]  ehlo_caps bitmask (bit 0=STARTTLS, bit 1=AUTH PLAIN, bit 2=AUTH LOGIN, bit 3=AUTH XOAUTH2)
 #   [10] host_off,   [11] host_len
 #   [12] ehlo_off,   [13] ehlo_len
 #   [14] ca_off,     [15] ca_len
@@ -55,6 +55,7 @@
 #   [40] verify_peer (always 1 for STARTTLS and IMPLICIT)
 #   [41] pass_orig_off, [42] pass_orig_len (preserved for zero_secrets idempotency)
 #   [43] gai_res_ptr (out-param slot for getaddrinfo)
+#   [56] ext_fd (-1 when none; pre-connected socket fd injected via smtp::set_external_fd)
 #
 # Error codes (returned by smtp::send / smtp::validate_config and saved in smtp.meta[7]):
 #    0: SMTP_OK
@@ -106,10 +107,12 @@ const SMTP_AUTH_AUTO = 0
 const SMTP_AUTH_PLAIN = 1
 const SMTP_AUTH_LOGIN = 2
 const SMTP_AUTH_NONE = 3
+const SMTP_AUTH_XOAUTH2 = 4
 
 const CAP_STARTTLS = 1
 const CAP_AUTH_PLAIN = 2
 const CAP_AUTH_LOGIN = 4
+const CAP_AUTH_XOAUTH2 = 8
 
 const SOL_SOCKET = 1
 const SO_RCVTIMEO = 20
@@ -191,6 +194,7 @@ export func smtp::set_threading 59
 export func smtp::set_references 60
 export func smtp::set_reply_to 61
 export func smtp::test_auth 62
+export func smtp::set_external_fd 63
 
 ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="freeaddrinfo" params=i64 ret=void worker_safe=true
@@ -210,6 +214,10 @@ data seg 0 {
   K_STARTTLS_CMD = hex "5354415254544c530d0a"
   K_AUTH_PLAIN_SP = "AUTH PLAIN "
   K_AUTH_LOGIN_CMD = hex "41555448204c4f47494e0d0a"
+  K_AUTH_XOAUTH2_SP = "AUTH XOAUTH2 "
+  K_XO_USER = "user="
+  K_XO_AUTH = hex "01617574683d42656172657220"
+  K_XO_END = hex "0101"
   K_MAIL_FROM = "MAIL FROM:<"
   K_RCPT_TO = "RCPT TO:<"
   K_GT_CRLF = hex "3e0d0a"
@@ -238,6 +246,7 @@ data seg 0 {
   K_CAP_AUTH = "auth"
   K_CAP_PLAIN = "plain"
   K_CAP_LOGIN = "login"
+  K_CAP_XOAUTH2 = "xoauth2"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=TLS_SLOTS_WORDS witness=i64:plain
@@ -317,6 +326,7 @@ proof auto rule=func_sig target=59 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=60 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=61 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=62 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=63 lo=1 hi=i64 witness=i64
 
 # Imported function region effects (exact match with stdlib/tls.rul & stdlib/base64.rul)
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
@@ -386,6 +396,7 @@ func_region_effect func=59 slots=10 pre=owned post=owned
 func_region_effect func=60 slots=10 pre=owned post=owned
 func_region_effect func=61 slots=10 pre=owned post=owned
 func_region_effect func=62 slots=0..=10 pre=owned post=owned
+func_region_effect func=63 slots=10 pre=owned post=owned
 
 # func 14: _sext32(v) -> sign-extended 32-bit C int
 $fn_14 = Func 14
@@ -819,6 +830,39 @@ local %tms = 9
 %res_head = 0
 %cur = 0
 %fd = -1
+
+# Build struct timeval at SCR_TIMEVAL early so both external fd and direct connect use it
+$f30_sec_e = Div %tms 1000
+$f30_rem_e = Rem %tms 1000
+$f30_usec_e = Mul $f30_rem_e 1000
+_ = Call 25(SCR_TIMEVAL, $f30_sec_e)
+$f30_tv8_e = Add SCR_TIMEVAL 8
+_ = Call 25($f30_tv8_e, $f30_usec_e)
+
+# If caller injected a pre-connected socket via smtp::set_external_fd(fd), take ownership directly!
+$f30_ext = RegionLoad i64x1 10 56
+$f30_has_ext = CmpGt $f30_ext -1
+If $f30_has_ext
+  _ = RegionStore i64x1 10 56 -1
+  RegionLease u8x1 6
+  $f30_etv = ConstI64 i64x1 const_i64=SCR_TIMEVAL
+  $f30_e16 = ConstI64 i64x1 const_i64=16
+  $f30_esol = ConstI64 i64x1 const_i64=SOL_SOCKET
+  $f30_ert = ConstI64 i64x1 const_i64=SO_RCVTIMEO
+  $f30_est = ConstI64 i64x1 const_i64=SO_SNDTIMEO
+  $f30_efb1 = FfiBuf i64x1 a=6 b=ptr_ro c=$f30_etv d=$f30_e16
+  _ = CallArg i64x1 proof=1 a=$f30_efb1 b=$f30_e16 c=none
+  _ = FfiCall i64x1 a=3 b=$f30_ext c=$f30_esol d=$f30_ert
+  $f30_efb2 = FfiBuf i64x1 a=6 b=ptr_ro c=$f30_etv d=$f30_e16
+  _ = CallArg i64x1 proof=1 a=$f30_efb2 b=$f30_e16 c=none
+  _ = FfiCall i64x1 a=3 b=$f30_ext c=$f30_esol d=$f30_est
+  RegionEndLease u8x1 6
+  _ = RegionStore i64x1 10 34 $f30_ext
+  _ = RegionStore i64x1 10 37 0
+  _ = RegionStore i64x1 10 38 0
+  _ = RegionStore i64x1 10 39 0
+  Return 0
+End
 
 # Copy host to SCR_HOST_NUL + NUL
 Block
@@ -1905,6 +1949,39 @@ Loop proof=0
             End
           End
 
+          # Match XOAUTH2 (len 7)
+          $f37_x7 = CmpEq %klen K_CAP_XOAUTH2.len
+          If $f37_x7
+            %match = 1
+            %i = 0
+            Block
+            Loop proof=0
+              $f37_xlt = CmpLt %i K_CAP_XOAUTH2.len
+              $f37_xdone = MaskNot $f37_xlt
+              BrIf $f37_xdone 1
+              $f37_xidx = Add %tstart %i
+              $f37_xu = RegionLoad u8x1 9 $f37_xidx
+              $f37_xb = Cast i64x1 $f37_xu
+              $f37_xlo = Call 15($f37_xb)
+              $f37_xci = Add K_CAP_XOAUTH2.off %i
+              $f37_xcu = ConstDataLoad u8x1 0 $f37_xci
+              $f37_xcb = Cast i64x1 $f37_xcu
+              $f37_xeq = CmpEq $f37_xlo $f37_xcb
+              $f37_xneq = MaskNot $f37_xeq
+              If $f37_xneq
+                %match = 0
+                Br 2
+              End
+              %i = Add %i 1
+              Br 0
+            End
+            End
+            $f37_xok = CmpEq %match 1
+            If $f37_xok
+              %caps = BitOr %caps CAP_AUTH_XOAUTH2
+            End
+          End
+
           %tstart = %tend
           Br 0
         End
@@ -1952,6 +2029,14 @@ If $f38_hf
   $f38_fdv = Add %fd 0
   _ = FfiCall i64x1 a=8 b=$f38_fdv c=none d=none
   _ = RegionStore i64x1 10 34 -1
+End
+
+$f38_ext = RegionLoad i64x1 10 56
+$f38_hext = CmpGt $f38_ext -1
+If $f38_hext
+  $f38_extv = Add $f38_ext 0
+  _ = FfiCall i64x1 a=8 b=$f38_extv c=none d=none
+  _ = RegionStore i64x1 10 56 -1
 End
 
 _ = RegionStore i64x1 10 37 0
@@ -2259,6 +2344,154 @@ If $f39_is_login
   $f39_l9 = CmpEq %rc 235
   $f39_l9n = MaskNot $f39_l9
   If $f39_l9n
+    Return SMTP_ERR_AUTH
+  End
+  Return 0
+End
+
+# AUTH XOAUTH2: base64("user=<email>\x01auth=Bearer <access_token>\x01\x01") -> "AUTH XOAUTH2 <b64>\r\n" -> 235
+# On 334 error challenge, sends "\r\n" and reads final 5xx reply per Google/Microsoft SASL XOAUTH2 spec.
+$f39_is_xo = CmpEq %chosen SMTP_AUTH_XOAUTH2
+If $f39_is_xo
+  $f39_xo_t1 = Add %ulen %plen
+  %tot = Add $f39_xo_t1 20
+  $f39_xo_ok = Call 17(%tot)
+  $f39_xo_bad = CmpLt $f39_xo_ok 0
+  If $f39_xo_bad
+    _ = Call smtp::zero_secrets()
+    Return $f39_xo_ok
+  End
+  $f39_xo_pin = RegionLoad i64x1 10 31
+  $f39_xo_gin = CmpGt %tot $f39_xo_pin
+  If $f39_xo_gin
+    _ = RegionStore i64x1 10 31 %tot
+  End
+  # Write "user="
+  %i = 0
+  Block
+  Loop proof=0
+    $f39_x1 = CmpLt %i K_XO_USER.len
+    $f39_x1n = MaskNot $f39_x1
+    BrIf $f39_x1n 1
+    $f39_x1s = Add K_XO_USER.off %i
+    $f39_x1b = ConstDataLoad u8x1 0 $f39_x1s
+    _ = RegionStore u8x1 4 %i $f39_x1b
+    %i = Add %i 1
+    Br 0
+  End
+  End
+  # Write <email>
+  %i = 0
+  Block
+  Loop proof=0
+    $f39_x2 = CmpLt %i %ulen
+    $f39_x2n = MaskNot $f39_x2
+    BrIf $f39_x2n 1
+    $f39_x2s = Add %uoff %i
+    $f39_x2b = RegionLoad u8x1 6 $f39_x2s
+    $f39_x2d = Add K_XO_USER.len %i
+    _ = RegionStore u8x1 4 $f39_x2d $f39_x2b
+    %i = Add %i 1
+    Br 0
+  End
+  End
+  # Write "\x01auth=Bearer "
+  $f39_xo_a0 = Add K_XO_USER.len %ulen
+  %i = 0
+  Block
+  Loop proof=0
+    $f39_x3 = CmpLt %i K_XO_AUTH.len
+    $f39_x3n = MaskNot $f39_x3
+    BrIf $f39_x3n 1
+    $f39_x3s = Add K_XO_AUTH.off %i
+    $f39_x3b = ConstDataLoad u8x1 0 $f39_x3s
+    $f39_x3d = Add $f39_xo_a0 %i
+    _ = RegionStore u8x1 4 $f39_x3d $f39_x3b
+    %i = Add %i 1
+    Br 0
+  End
+  End
+  # Write <access_token>
+  $f39_xo_p0 = Add $f39_xo_a0 K_XO_AUTH.len
+  %i = 0
+  Block
+  Loop proof=0
+    $f39_x4 = CmpLt %i %plen
+    $f39_x4n = MaskNot $f39_x4
+    BrIf $f39_x4n 1
+    $f39_x4s = Add %poff %i
+    $f39_x4b = RegionLoad u8x1 6 $f39_x4s
+    $f39_x4d = Add $f39_xo_p0 %i
+    _ = RegionStore u8x1 4 $f39_x4d $f39_x4b
+    %i = Add %i 1
+    Br 0
+  End
+  End
+  # Write "\x01\x01"
+  $f39_xo_e0 = Add $f39_xo_p0 %plen
+  %i = 0
+  Block
+  Loop proof=0
+    $f39_x5 = CmpLt %i K_XO_END.len
+    $f39_x5n = MaskNot $f39_x5
+    BrIf $f39_x5n 1
+    $f39_x5s = Add K_XO_END.off %i
+    $f39_x5b = ConstDataLoad u8x1 0 $f39_x5s
+    $f39_x5d = Add $f39_xo_e0 %i
+    _ = RegionStore u8x1 4 $f39_x5d $f39_x5b
+    %i = Add %i 1
+    Br 0
+  End
+  End
+
+  %b64len = Call base64::encode(0, %tot, 0)
+  $f39_xo_bb = CmpLt %b64len 0
+  If $f39_xo_bb
+    _ = Call smtp::zero_secrets()
+    Return SMTP_ERR_AUTH
+  End
+  $f39_xo_pout = RegionLoad i64x1 10 32
+  $f39_xo_gout = CmpGt %b64len $f39_xo_pout
+  If $f39_xo_gout
+    _ = RegionStore i64x1 10 32 %b64len
+  End
+
+  %pos = Call 18(0, K_AUTH_XOAUTH2_SP.off, K_AUTH_XOAUTH2_SP.len)
+  %pos = Call 20(%pos, 0, %b64len)
+  %pos = Call 18(%pos, K_CRLF.off, K_CRLF.len)
+  $f39_xo_pb = CmpLt %pos 0
+  If $f39_xo_pb
+    _ = Call smtp::zero_secrets()
+    Return %pos
+  End
+  $f39_xo_ptx = RegionLoad i64x1 10 30
+  $f39_xo_gtx = CmpGt %pos $f39_xo_ptx
+  If $f39_xo_gtx
+    _ = RegionStore i64x1 10 30 %pos
+  End
+
+  %rc = Call 34(0, %pos, 1)
+  # IMMEDIATELY zeroize OAuth2 access_token & Base64 from smtp.cfg, smtp.tx, base64.in, base64.out, tls.plain!
+  _ = Call smtp::zero_secrets()
+  $f39_xo_sb = CmpLt %rc 0
+  If $f39_xo_sb
+    Return %rc
+  End
+  %rc = Call 36()
+  $f39_xo_rn = CmpLt %rc 0
+  If $f39_xo_rn
+    Return %rc
+  End
+  $f39_xo_334 = CmpEq %rc 334
+  If $f39_xo_334
+    %pos = Call 18(0, K_CRLF.off, K_CRLF.len)
+    _ = Call 34(0, %pos, 0)
+    _ = Call 36()
+    Return SMTP_ERR_AUTH
+  End
+  $f39_xo_235 = CmpEq %rc 235
+  $f39_xo_n235 = MaskNot $f39_xo_235
+  If $f39_xo_n235
     Return SMTP_ERR_AUTH
   End
   Return 0
@@ -2740,6 +2973,7 @@ _ = RegionStore i64x1 10 35 -1
 _ = RegionStore i64x1 10 36 -1
 _ = RegionStore i64x1 10 37 0
 _ = RegionStore i64x1 10 40 1
+_ = RegionStore i64x1 10 56 -1
 End 0
 
 # func 42: smtp::reset() -> 0
@@ -2782,6 +3016,7 @@ _ = RegionStore i64x1 10 52 0
 _ = RegionStore i64x1 10 53 0
 _ = RegionStore i64x1 10 54 0
 _ = RegionStore i64x1 10 55 0
+_ = RegionStore i64x1 10 56 -1
 End 0
 
 # func 43: smtp::set_server(host_off, host_len, port, tls_mode) -> 0 or -1
@@ -2945,7 +3180,7 @@ If $f52_ninit
   Return SMTP_ERR_INVALID_ARG
 End
 
-# Validate port (1..65535), tls_mode (0..2), auth_mode (0..3)
+# Validate port (1..65535), tls_mode (0..2), auth_mode (0..4)
 $f52_port = RegionLoad i64x1 10 1
 $s_8 = CmpLt $f52_port 1
 $s_9 = CmpGt $f52_port 65535
@@ -2962,7 +3197,7 @@ If $f52_tbad
 End
 $f52_am = RegionLoad i64x1 10 3
 $s_12 = CmpLt $f52_am 0
-$s_13 = CmpGt $f52_am 3
+$s_13 = CmpGt $f52_am 4
 $f52_abad = MaskOr $s_12 $s_13
 If $f52_abad
   Return SMTP_ERR_INVALID_ARG
@@ -3032,7 +3267,7 @@ If $s_24
 End
 %off = RegionLoad i64x1 10 18
 %ln = RegionLoad i64x1 10 19
-$s_26 = CmpGt %ln 2048
+$s_26 = CmpGt %ln 4096
 If $s_26
   Return SMTP_ERR_INVALID_ARG
 End
@@ -3383,7 +3618,7 @@ local %caps = 9
 $s_53 = CmpLt %rc 0
 If $s_53
   _ = RegionStore i64x1 10 7 %rc
-  _ = Call smtp::zero_secrets()
+  _ = Call 38()
   Return %rc
 End
 
@@ -3970,7 +4205,7 @@ If $f62_pw1
   %rc = Call 22(%off, %ln, 0)
   $f62_pw2 = CmpLt %rc 0
   If $f62_pw2
-    _ = Call smtp::zero_secrets()
+    _ = Call 38()
     Return %rc
   End
 End
@@ -4125,6 +4360,19 @@ _ = Call 34(0, %pos, 0)
 _ = Call 36()
 _ = Call 38()
 _ = RegionStore i64x1 10 7 0
+End 0
+
+# func 63: smtp::set_external_fd(fd) -> 0 or -1
+# Injects a pre-connected TCP socket (e.g. dialed through SOCKS5/HTTP proxy) into _tcp_connect().
+# Cleared and closed automatically on smtp::send / smtp::test_auth completion or smtp::reset().
+$fn_set_external_fd = Func smtp::set_external_fd
+local %fd = 0
+$f63_ml = RegionLen 10
+$f63_bad = CmpLt $f63_ml SMTP_META_WORDS
+If $f63_bad
+  Return SMTP_ERR_INVALID_ARG
+End
+_ = RegionStore i64x1 10 56 %fd
 End 0
 
 output $fn_init

@@ -18,23 +18,23 @@ export region csched.work 6
 export func csched::init 22
 export func csched::claim 23
 export func csched::complete 24
-ffi 0 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,i64 ret=i64
-ffi 1 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64
-ffi 2 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64
-ffi 3 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64
-ffi 4 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64
-ffi 5 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
-ffi 6 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
-ffi 7 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
-ffi 8 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64
-ffi 9 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64
-ffi 10 lib="libsqlite3.so.0" sym="sqlite3_changes" params=i64 ret=i64
-ffi 11 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64
-ffi 12 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-ffi 13 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
-ffi 14 lib="libc.so.6" sym="time" params=i64 ret=i64
-ffi 15 lib="libc.so.6" sym="getpid" params=none ret=i64
-data seg 0 "/rustsale.dbPRAGMA journal_mode=WALPRAGMA foreign_keys=ONBEGIN IMMEDIATECOMMITROLLBACKSELECT ce.id, COALESCE(ce.error_message, ''), CASE WHEN cs.id IS NULL OR cs.retired_at IS NOT NULL THEN 1 ELSE 0 END FROM campaign_executions ce LEFT JOIN campaign_steps cs ON cs.id = ce.step_id WHERE ce.status = 'RUNNING' AND COALESCE(ce.executed_at, ce.created_at) <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-' || ?1 || ' seconds') ORDER BY ce.id ASC LIMIT 200UPDATE campaign_executions SET status = 'CANCELLED', error_message = 'Step removed from campaign', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'UPDATE campaign_executions SET status = 'PENDING', error_message = ?2, executed_at = NULL WHERE id = ?1 AND status = 'RUNNING'UPDATE campaign_executions SET status = 'FAILED', error_message = '[Recovered] Exceeded maximum crash recovery attempts (3)', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'SELECT ce.id, ce.campaign_id, ce.step_id, ce.lead_id, COALESCE(ce.target_phone, ''), COALESCE(ce.target_account_id, ''), COALESCE(c.name, ''), COALESCE(cs.step_order, 0), COALESCE(cs.channel, ''), COALESCE(cs.condition_type, 'ALWAYS'), COALESCE(cs.template_content, ''), CASE WHEN cs.id IS NULL OR cs.retired_at IS NOT NULL THEN 1 ELSE 0 END FROM campaign_executions ce JOIN campaigns c ON c.id = ce.campaign_id LEFT JOIN campaign_steps cs ON cs.id = ce.step_id WHERE ce.status = 'PENDING' AND c.status = 'ACTIVE' AND ce.scheduled_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ORDER BY ce.scheduled_at ASC, ce.id ASC LIMIT ?1UPDATE campaign_executions SET status = 'CANCELLED', error_message = 'Step removed from campaign', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'PENDING'UPDATE campaign_executions SET status = 'SKIPPED', error_message = ?2, executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'PENDING'UPDATE campaign_executions SET status = 'RUNNING', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'PENDING'UPDATE campaign_executions SET status = 'FAILED', error_message = ?2, executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'SELECT CASE WHEN last_inbound_at IS NOT NULL AND (last_outbound_at IS NULL OR last_inbound_at > last_outbound_at) THEN 1 ELSE 0 END FROM lead_journey_states WHERE lead_id = ?1 LIMIT 1SELECT COALESCE(executed_at, '') FROM campaign_executions WHERE campaign_id = ?1 AND lead_id = ?2 AND step_id != ?3 AND status IN ('SENT', 'DELIVERED') AND executed_at IS NOT NULL ORDER BY executed_at DESC LIMIT 1SELECT COUNT(*) FROM messages m JOIN conversation_participants cp ON cp.conversation_id = m.conversation_id JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?1 AND m.direction = 'inbound' AND COALESCE(m.provider_timestamp, m.ingested_at) > ?2SELECT COALESCE(stage, '') FROM deals WHERE lead_id = ?1 ORDER BY id DESC LIMIT 1SELECT COALESCE(current_stage, '') FROM lead_journey_states WHERE lead_id = ?1 LIMIT 1SELECT COALESCE(status, '') FROM leads WHERE id = ?1 LIMIT 1SELECT COALESCE(ai_intent_tag, '') FROM lead_journey_states WHERE lead_id = ?1 LIMIT 1SELECT COALESCE(name, ''), COALESCE(phone, ''), COALESCE(company, ''), COALESCE(email, ''), CAST(COALESCE(value, 0) AS TEXT), COALESCE(address, '') FROM leads WHERE id = ?1 LIMIT 1SELECT cc.id, ca.id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id JOIN conversation_participants cp ON cp.conversation_id = cc.id AND cp.left_at IS NULL JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?1 AND ca.channel = ?2 AND ca.enabled = 1 AND ca.connection_status = 'connected' AND cc.kind = 'direct' AND cc.status = 'active' ORDER BY CASE WHEN ?3 != '' AND (CAST(ca.id AS TEXT) = ?3 OR ca.provider_account_key = ?3) THEN 0 ELSE 1 END ASC, COALESCE(cc.last_message_at, cc.updated_at) DESC, cc.id DESC LIMIT 1SELECT id FROM channel_accounts WHERE channel = ?1 AND enabled = 1 AND connection_status = 'connected' ORDER BY CASE WHEN ?2 != '' AND (CAST(id AS TEXT) = ?2 OR provider_account_key = ?2) THEN 0 ELSE 1 END ASC, id ASC LIMIT 1SELECT id FROM smtp_servers ORDER BY id ASC LIMIT 1SELECT id FROM email_templates WHERE name = ?1 ORDER BY id DESC LIMIT 1UPDATE email_templates SET subject = ?1, content = ?2 WHERE id = ?3INSERT INTO email_templates (name, subject, content, created_at) VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))SELECT COALESCE(ce.status, ''), ce.campaign_id, ce.step_id, ce.lead_id, COALESCE(ce.error_message, ''), COALESCE(ce.target_phone, ''), COALESCE(ce.target_account_id, ''), COALESCE(cs.step_order, 0), COALESCE(cs.channel, ''), CASE WHEN cs.id IS NULL OR cs.retired_at IS NOT NULL THEN 1 ELSE 0 END, COALESCE(c.name, '') FROM campaign_executions ce LEFT JOIN campaign_steps cs ON cs.id = ce.step_id LEFT JOIN campaigns c ON c.id = ce.campaign_id WHERE ce.id = ?1 LIMIT 1SELECT COALESCE(status, ''), COALESCE(error_message, '') FROM email_outreach_history WHERE lead_id = ?1 AND template_id = ?2 ORDER BY id DESC LIMIT 1UPDATE campaign_executions SET status = 'SENT', error_message = NULL, target_account_id = CASE WHEN ?2 != '' THEN ?2 ELSE target_account_id END, executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'INSERT INTO lead_journey_states (lead_id, current_stage, active_campaign_id, last_outbound_at, updated_at) VALUES (?1, 'OUTREACH', ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT(lead_id) DO UPDATE SET current_stage = 'OUTREACH', active_campaign_id = excluded.active_campaign_id, last_outbound_at = excluded.last_outbound_at, updated_at = excluded.updated_atINSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, 'Campaign Step Sent', ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'Campaign Scheduler')SELECT id, COALESCE(delay_minutes, 0) FROM campaign_steps WHERE campaign_id = ?1 AND step_order > ?2 AND retired_at IS NULL ORDER BY step_order ASC, id ASC LIMIT 1SELECT COUNT(*) FROM campaign_executions WHERE campaign_id = ?1 AND step_id = ?2 AND lead_id = ?3 AND status IN ('PENDING', 'RUNNING')INSERT INTO campaign_executions (campaign_id, step_id, lead_id, target_phone, target_account_id, status, error_message, scheduled_at, executed_at, created_at) VALUES (?1, ?2, ?3, NULLIF(?4, ''), NULLIF(?5, ''), 'PENDING', NULL, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ?6 || ' minutes'), NULL, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))UPDATE campaign_executions SET status = 'PENDING', error_message = ?2, scheduled_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ?3 || ' minutes'), executed_at = NULL WHERE id = ?1 AND status = 'RUNNING'[Recovered][Recovered] (1/3) Stale RUNNING execution recovered[Recovered] (2/3) Stale RUNNING execution recovered[Recovered] (3/3) Stale RUNNING execution recovered(2/3)(3/3)[Retry 1/3][Retry 2/3][Retry 3/3][Retry 1/3] [Retry 2/3] [Retry 3/3] [Retry 3/3] Exceeded maximum retries: ALWAYSIF_NOT_REPLIEDIF_DEAL_STAGE_ISIF_INTENT_ISQUALIFIEDGENERALINQUIRYUNKNOWNRUNNINGSUCCESSSkipped: customer replied (lead_journey_states)Skipped: customer replied after previous step (messages)Skipped: deal stage does not match conditionSkipped: AI intent does not match conditionLead not foundNo connected channel account availableMissing target phone or external recipient IDLead has no valid email addressNo SMTP server configuredUnsupported campaign step channelEmail outreach did not record SUCCESS in email_outreach_historyEmail delivery failedChannel delivery failedzalowhatsappfacebookmessengeremail__uc_exec_Sent campaign step  () for campaign ''nametenlead_namephonesdtcompanycong_tyvalueaddressdia_chi{\"error\":\"Failed to open rustsale.db\"}\n{\"error\":\"SQLite transaction failed\"}\n{\"error\":\"Execution is not in RUNNING state\"}\n{\"ok\":{\"claimed\":[],\"skipped\":,\"cancelled\":,\"failed\":,\"recovered\":}}\n{\"execution_id\":,\"campaign_id\":,\"step_id\":,\"step_order\":,\"lead_id\":,\"channel\":\"\",\"dispatch_op\":\"\",\"dispatch_args\":,\"rendered_text\":\"\",\"account_id\":}conversationActions.sendMessageconversationNetwork.startDirectcampaigns.sendEmailOutreach{\"conversationId\":,\"channelAccountId\":,\"text\":\"\"}{\"channelAccountId\":,\"phoneOrExternalId\":\"\",\"displayName\":\"\",\"initialMessage\":\"{\"smtpId\":,\"templateId\":,\"leadIds\":[]}{\"ok\":{\"id\":,\"status\":\"\",\"next_step_scheduled\":,\"next_execution_id\":SENTFAILEDPENDINGCANCELLEDtruefalsenullSELECT cc.id, ca.id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id JOIN conversation_participants cp ON cp.conversation_id = cc.id AND cp.left_at IS NULL JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?1 AND ca.channel = ?2 AND ca.enabled = 1 AND ca.connection_status = 'connected' AND cc.kind = 'direct' AND cc.status IN ('active', 'archived') ORDER BY CASE WHEN ?3 != '' AND (CAST(ca.id AS TEXT) = ?3 OR ca.provider_account_key = ?3) THEN 0 ELSE 1 END ASC, COALESCE(cc.last_message_at, cc.updated_at) DESC, cc.id DESC LIMIT 1PRAGMA synchronous=NORMALPRAGMA cache_size=-16000PRAGMA temp_store=MEMORYPRAGMA mmap_size=134217728PRAGMA wal_autocheckpoint=1000"
+ffi 0 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 4 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
+ffi 5 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 6 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64 worker_safe=true
+ffi 7 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64 worker_safe=true
+ffi 8 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64 worker_safe=true
+ffi 9 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64 worker_safe=true
+ffi 10 lib="libsqlite3.so.0" sym="sqlite3_changes" params=i64 ret=i64 worker_safe=true
+ffi 11 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64 worker_safe=true
+ffi 12 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_safe=true
+ffi 13 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="time" params=i64 ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="getpid" params=none ret=i64 worker_safe=true
+data seg 0 "/rustsale.dbPRAGMA journal_mode=WALPRAGMA foreign_keys=ONBEGIN IMMEDIATECOMMITROLLBACKSELECT ce.id, COALESCE(ce.error_message, ''), CASE WHEN cs.id IS NULL OR cs.retired_at IS NOT NULL THEN 1 ELSE 0 END FROM campaign_executions ce LEFT JOIN campaign_steps cs ON cs.id = ce.step_id WHERE ce.status = 'RUNNING' AND COALESCE(ce.executed_at, ce.created_at) <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-' || ?1 || ' seconds') ORDER BY ce.id ASC LIMIT 200UPDATE campaign_executions SET status = 'CANCELLED', error_message = 'Step removed from campaign', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'UPDATE campaign_executions SET status = 'PENDING', error_message = ?2, executed_at = NULL WHERE id = ?1 AND status = 'RUNNING'UPDATE campaign_executions SET status = 'FAILED', error_message = '[Recovered] Exceeded maximum crash recovery attempts (3)', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'SELECT ce.id, ce.campaign_id, ce.step_id, ce.lead_id, COALESCE(ce.target_phone, ''), COALESCE(ce.target_account_id, ''), COALESCE(c.name, ''), COALESCE(cs.step_order, 0), COALESCE(cs.channel, ''), COALESCE(cs.condition_type, 'ALWAYS'), COALESCE(cs.template_content, ''), CASE WHEN cs.id IS NULL OR cs.retired_at IS NOT NULL THEN 1 ELSE 0 END FROM campaign_executions ce JOIN campaigns c ON c.id = ce.campaign_id LEFT JOIN campaign_steps cs ON cs.id = ce.step_id WHERE ce.status = 'PENDING' AND c.status = 'ACTIVE' AND ce.scheduled_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ORDER BY ce.scheduled_at ASC, ce.id ASC LIMIT ?1UPDATE campaign_executions SET status = 'CANCELLED', error_message = 'Step removed from campaign', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'PENDING'UPDATE campaign_executions SET status = 'SKIPPED', error_message = ?2, executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'PENDING'UPDATE campaign_executions SET status = 'RUNNING', executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'PENDING'UPDATE campaign_executions SET status = 'FAILED', error_message = ?2, executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'SELECT CASE WHEN last_inbound_at IS NOT NULL AND (last_outbound_at IS NULL OR last_inbound_at > last_outbound_at) THEN 1 ELSE 0 END FROM lead_journey_states WHERE lead_id = ?1 LIMIT 1SELECT COALESCE(executed_at, '') FROM campaign_executions WHERE campaign_id = ?1 AND lead_id = ?2 AND step_id != ?3 AND status IN ('SENT', 'DELIVERED') AND executed_at IS NOT NULL ORDER BY executed_at DESC LIMIT 1SELECT COUNT(*) FROM messages m JOIN conversation_participants cp ON cp.conversation_id = m.conversation_id JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?1 AND m.direction = 'inbound' AND COALESCE(m.provider_timestamp, m.ingested_at) > ?2SELECT COALESCE(stage, '') FROM deals WHERE lead_id = ?1 ORDER BY id DESC LIMIT 1SELECT COALESCE(current_stage, '') FROM lead_journey_states WHERE lead_id = ?1 LIMIT 1SELECT COALESCE(status, '') FROM leads WHERE id = ?1 LIMIT 1SELECT COALESCE(ai_intent_tag, '') FROM lead_journey_states WHERE lead_id = ?1 LIMIT 1SELECT COALESCE(name, ''), COALESCE(phone, ''), COALESCE(company, ''), COALESCE(email, ''), CAST(COALESCE(value, 0) AS TEXT), COALESCE(address, '') FROM leads WHERE id = ?1 LIMIT 1SELECT cc.id, ca.id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id JOIN conversation_participants cp ON cp.conversation_id = cc.id AND cp.left_at IS NULL JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?1 AND ca.channel = ?2 AND ca.enabled = 1 AND ca.connection_status = 'connected' AND cc.kind = 'direct' AND cc.status = 'active' ORDER BY CASE WHEN ?3 != '' AND (CAST(ca.id AS TEXT) = ?3 OR ca.provider_account_key = ?3) THEN 0 ELSE 1 END ASC, COALESCE(cc.last_message_at, cc.updated_at) DESC, cc.id DESC LIMIT 1SELECT id FROM channel_accounts WHERE channel = ?1 AND enabled = 1 AND connection_status = 'connected' ORDER BY CASE WHEN ?2 != '' AND (CAST(id AS TEXT) = ?2 OR provider_account_key = ?2) THEN 0 ELSE 1 END ASC, id ASC LIMIT 1SELECT id FROM smtp_servers ORDER BY id ASC LIMIT 1SELECT id FROM email_templates WHERE name = ?1 ORDER BY id DESC LIMIT 1UPDATE email_templates SET subject = ?1, content = ?2 WHERE id = ?3INSERT INTO email_templates (name, subject, content, created_at) VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))SELECT COALESCE(ce.status, ''), ce.campaign_id, ce.step_id, ce.lead_id, COALESCE(ce.error_message, ''), COALESCE(ce.target_phone, ''), COALESCE(ce.target_account_id, ''), COALESCE(cs.step_order, 0), COALESCE(cs.channel, ''), CASE WHEN cs.id IS NULL OR cs.retired_at IS NOT NULL THEN 1 ELSE 0 END, COALESCE(c.name, '') FROM campaign_executions ce LEFT JOIN campaign_steps cs ON cs.id = ce.step_id LEFT JOIN campaigns c ON c.id = ce.campaign_id WHERE ce.id = ?1 LIMIT 1SELECT COALESCE(status, ''), COALESCE(error_message, '') FROM email_outreach_history WHERE lead_id = ?1 AND template_id = ?2 ORDER BY id DESC LIMIT 1UPDATE campaign_executions SET status = 'SENT', error_message = NULL, target_account_id = CASE WHEN ?2 != '' THEN ?2 ELSE target_account_id END, executed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'RUNNING'INSERT INTO lead_journey_states (lead_id, current_stage, active_campaign_id, last_outbound_at, updated_at) VALUES (?1, 'OUTREACH', ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT(lead_id) DO UPDATE SET current_stage = 'OUTREACH', active_campaign_id = excluded.active_campaign_id, last_outbound_at = excluded.last_outbound_at, updated_at = excluded.updated_atINSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, 'Campaign Step Sent', ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'Campaign Scheduler')SELECT id, COALESCE(delay_minutes, 0) FROM campaign_steps WHERE campaign_id = ?1 AND step_order > ?2 AND retired_at IS NULL ORDER BY step_order ASC, id ASC LIMIT 1SELECT COUNT(*) FROM campaign_executions WHERE campaign_id = ?1 AND step_id = ?2 AND lead_id = ?3 AND status IN ('PENDING', 'RUNNING')INSERT INTO campaign_executions (campaign_id, step_id, lead_id, target_phone, target_account_id, status, error_message, scheduled_at, executed_at, created_at) VALUES (?1, ?2, ?3, NULLIF(?4, ''), NULLIF(?5, ''), 'PENDING', NULL, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ?6 || ' minutes'), NULL, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))UPDATE campaign_executions SET status = 'PENDING', error_message = ?2, scheduled_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || ?3 || ' minutes'), executed_at = NULL WHERE id = ?1 AND status = 'RUNNING'[Recovered][Recovered] (1/3) Stale RUNNING execution recovered[Recovered] (2/3) Stale RUNNING execution recovered[Recovered] (3/3) Stale RUNNING execution recovered(2/3)(3/3)[Retry 1/3][Retry 2/3][Retry 3/3][Retry 1/3] [Retry 2/3] [Retry 3/3] [Retry 3/3] Exceeded maximum retries: ALWAYSIF_NOT_REPLIEDIF_DEAL_STAGE_ISIF_INTENT_ISQUALIFIEDGENERALINQUIRYUNKNOWNRUNNINGSUCCESSSkipped: customer replied (lead_journey_states)Skipped: customer replied after previous step (messages)Skipped: deal stage does not match conditionSkipped: AI intent does not match conditionLead not foundNo connected channel account availableMissing target phone or external recipient IDLead has no valid email addressNo SMTP server configuredUnsupported campaign step channelEmail outreach did not record SUCCESS in email_outreach_historyEmail delivery failedChannel delivery failedzalowhatsappfacebookmessengeremail__uc_exec_Sent campaign step  () for campaign ''nametenlead_namephonesdtcompanycong_tyvalueaddressdia_chi{\"error\":\"Failed to open rustsale.db\"}\n{\"error\":\"SQLite transaction failed\"}\n{\"error\":\"Execution is not in RUNNING state\"}\n{\"ok\":{\"claimed\":[],\"skipped\":,\"cancelled\":,\"failed\":,\"recovered\":}}\n{\"execution_id\":,\"campaign_id\":,\"step_id\":,\"step_order\":,\"lead_id\":,\"channel\":\"\",\"dispatch_op\":\"\",\"dispatch_args\":,\"rendered_text\":\"\",\"account_id\":}conversationActions.sendMessageconversationNetwork.startDirectcampaigns.sendEmailOutreach{\"conversationId\":,\"channelAccountId\":,\"text\":\"\"}{\"channelAccountId\":,\"phoneOrExternalId\":\"\",\"displayName\":\"\",\"initialMessage\":\"{\"smtpId\":,\"templateId\":,\"leadIds\":[]}{\"ok\":{\"id\":,\"status\":\"\",\"next_step_scheduled\":,\"next_execution_id\":SENTFAILEDPENDINGCANCELLEDtruefalsenullSELECT cc.id, ca.id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id JOIN conversation_participants cp ON cp.conversation_id = cc.id AND cp.left_at IS NULL JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?1 AND ca.channel = ?2 AND ca.enabled = 1 AND ca.connection_status = 'connected' AND cc.kind = 'direct' AND cc.status IN ('active', 'archived') ORDER BY CASE WHEN ?3 != '' AND (CAST(ca.id AS TEXT) = ?3 OR ca.provider_account_key = ?3) THEN 0 ELSE 1 END ASC, COALESCE(cc.last_message_at, cc.updated_at) DESC, cc.id DESC LIMIT 1PRAGMA synchronous=NORMALPRAGMA cache_size=-16000PRAGMA temp_store=MEMORYPRAGMA mmap_size=134217728PRAGMA wal_autocheckpoint=1000CREATE TABLE IF NOT EXISTS account_daily_counters (channel_account_id INTEGER NOT NULL REFERENCES channel_accounts(id) ON DELETE CASCADE, day_utc TEXT NOT NULL, outbound_count INTEGER NOT NULL DEFAULT 0, cold_outbound_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, PRIMARY KEY (channel_account_id, day_utc))ALTER TABLE channel_accounts ADD COLUMN paused_at TEXTALTER TABLE channel_accounts ADD COLUMN rate_policy_json TEXT NOT NULL DEFAULT '{}'ALTER TABLE channel_accounts ADD COLUMN health_json TEXT NOT NULL DEFAULT '{}'telegramWITH cfg AS (SELECT COALESCE(NULLIF(schedule_config_json,''),'{}') AS j FROM campaigns WHERE id=?4),strat AS (SELECT COALESCE(NULLIF(json_extract(j,'$.rotation.strategy'),''),NULLIF(json_extract(j,'$.strategy'),''),'round_robin') AS s,COALESCE(json_extract(j,'$.rotation.account_ids.'||?2),json_extract(j,'$.account_ids')) AS allow_arr FROM cfg),acc AS (SELECT ca.id AS aid,COALESCE(ca.provider_account_key,'') AS pak,COALESCE(NULLIF(ca.health_json,''),'{}') AS hj,COALESCE(NULLIF(ca.rate_policy_json,''),'{}') AS rj,COALESCE(dc.last_sent_at,'') AS lsat,COALESCE(dc.outbound_count,0) AS ocnt,COALESCE(dc.cold_outbound_count,0) AS ccnt FROM channel_accounts ca CROSS JOIN strat LEFT JOIN account_daily_counters dc ON dc.channel_account_id=ca.id AND dc.day_utc=strftime('%Y-%m-%d','now') WHERE ca.channel=?2 AND ca.enabled=1 AND ca.paused_at IS NULL AND (?2='email' OR ca.connection_status IN ('connected','synced')) AND (strat.allow_arr IS NULL OR json_type(strat.allow_arr)!='array' OR json_array_length(strat.allow_arr)=0 OR EXISTS (SELECT 1 FROM json_each(strat.allow_arr) je WHERE CAST(je.value AS INTEGER)=ca.id))),pol AS (SELECT aid,pak,hj,lsat,ocnt,ccnt,COALESCE(CAST(json_extract(rj,'$.dailyCap') AS INTEGER),CAST(json_extract(rj,'$.daily_limit') AS INTEGER),0) AS dcap,COALESCE(CAST(json_extract(rj,'$.coldDailyCap') AS INTEGER),CAST(json_extract(rj,'$.cold_daily_limit') AS INTEGER),0) AS ccap,COALESCE(json_extract(rj,'$.quietHoursStart'),json_extract(rj,'$.quiet_hours_start'),'') AS qhs,COALESCE(json_extract(rj,'$.quietHoursEnd'),json_extract(rj,'$.quiet_hours_end'),'') AS qhe,strftime('%H:%M','now','localtime') AS hm FROM acc),healthy AS (SELECT p.aid,p.pak,p.lsat,p.ocnt,(SELECT COUNT(*) FROM campaign_executions ce2 WHERE ce2.campaign_id=?4 AND ce2.status='RUNNING' AND CAST(ce2.target_account_id AS INTEGER)=p.aid) AS inflight,(SELECT cc.id FROM channel_conversations cc JOIN conversation_participants cp ON cp.conversation_id=cc.id AND cp.left_at IS NULL JOIN channel_identities ci ON ci.id=cp.identity_id WHERE ci.lead_id=?1 AND cc.channel_account_id=p.aid AND cc.kind='direct' AND cc.status IN ('active','archived') ORDER BY COALESCE(cc.last_message_at,cc.updated_at) DESC,cc.id DESC LIMIT 1) AS conv_id FROM pol p WHERE NOT (COALESCE(json_extract(p.hj,'$.circuit_state'),'')='open' AND (json_extract(p.hj,'$.cooldown_until') IS NULL OR json_extract(p.hj,'$.cooldown_until')>strftime('%Y-%m-%dT%H:%M:%fZ','now'))) AND (p.dcap<=0 OR p.ocnt<p.dcap) AND (p.ccap<=0 OR p.ccnt<p.ccap OR EXISTS (SELECT 1 FROM channel_conversations cc2 JOIN conversation_participants cp2 ON cp2.conversation_id=cc2.id AND cp2.left_at IS NULL JOIN channel_identities ci2 ON ci2.id=cp2.identity_id WHERE ci2.lead_id=?1 AND cc2.channel_account_id=p.aid)) AND NOT (p.qhs!='' AND p.qhe!='' AND p.qhs<>p.qhe AND CASE WHEN p.qhs<p.qhe THEN p.hm>=p.qhs AND p.hm<p.qhe ELSE p.hm>=p.qhs OR p.hm<p.qhe END)) SELECT h.aid,COALESCE(h.conv_id,0) FROM healthy h CROSS JOIN strat ORDER BY CASE WHEN ?3!='' AND (CAST(h.aid AS TEXT)=?3 OR h.pak=?3) THEN 0 ELSE 1 END ASC,CASE WHEN strat.s='sticky' AND h.conv_id IS NOT NULL THEN 0 ELSE 1 END ASC,h.inflight ASC,h.lsat ASC,h.ocnt ASC,h.aid ASC LIMIT 1SELECT COUNT(*) FROM channel_accounts WHERE channel = ?1 AND enabled = 1UPDATE campaign_executions SET target_account_id = CAST(?2 AS TEXT) WHERE id = ?1UPDATE campaign_executions SET status = 'PENDING', target_account_id = NULL, executed_at = NULL WHERE id = ?1 AND status = 'RUNNING'UPDATE campaigns SET status = 'PAUSED', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?1 AND status = 'ACTIVE'SELECT COALESCE((SELECT legacy_smtp_server_id FROM email_accounts WHERE channel_account_id = ?1 LIMIT 1), ?1)INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) SELECT CAST(?1 AS INTEGER), strftime('%Y-%m-%d','now'), 1, CASE WHEN EXISTS (SELECT 1 FROM channel_conversations cc JOIN conversation_participants cp ON cp.conversation_id = cc.id JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = ?2 AND cc.channel_account_id = CAST(?1 AS INTEGER)) THEN 0 ELSE 1 END, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE CAST(?1 AS INTEGER) > 0 AND EXISTS (SELECT 1 FROM channel_accounts WHERE id = CAST(?1 AS INTEGER)) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET outbound_count = outbound_count + 1, cold_outbound_count = cold_outbound_count + excluded.cold_outbound_count, last_sent_at = excluded.last_sent_atINSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count, last_sent_at) SELECT CAST(?1 AS INTEGER), strftime('%Y-%m-%d','now'), 0, 0, 1, NULL WHERE CAST(?1 AS INTEGER) > 0 AND EXISTS (SELECT 1 FROM channel_accounts WHERE id = CAST(?1 AS INTEGER)) ON CONFLICT(channel_account_id, day_utc) DO UPDATE SET failed_count = failed_count + 1UPDATE channel_accounts SET health_json = json_object('circuit_state','open','reason_code',?2,'reason_vi',?3,'cooldown_until',strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || ?4 || ' seconds'),'tripped_at',strftime('%Y-%m-%dT%H:%M:%fZ','now'),'consecutive_failures',COALESCE(CAST(json_extract(COALESCE(NULLIF(health_json,''),'{}'),'$.consecutive_failures') AS INTEGER),0)+1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = CAST(?1 AS INTEGER)UPDATE campaign_executions SET status = 'PENDING', target_account_id = NULL, scheduled_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), executed_at = NULL, error_message = '[Failover] Circuit breaker tripped on previous account' WHERE id = ?1 AND status = 'RUNNING'122401logged_outFloodWaitflood_waitFLOOD_WAIT429blocked403auth_expiredrate_limitoauth_expiredzalo_122auth_401flood_waitblockedauth_expiredrate_limitoauth_expiredTài khoản tự động tạm khóa chống chặn (Circuit Breaker) — chuyển sang tài khoản khác,\"channelAccountId\":"
 proof 2 rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=64 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=524288 witness=u8:plain
@@ -342,6 +342,10 @@ Call 0(9120, 24)
 Call 0(9144, 26)
 Call 0(9170, 30)
 Call 0(35, 22)
+Call 0(9200, 354)
+Call 0(9554, 54)
+Call 0(9608, 83)
+Call 0(9691, 78)
 End 0
 # func 7: close_db() -> i64
 Func 7
@@ -1811,6 +1815,11 @@ $38 = CmpEq $37 1
 If $38
 %5 = 4
 End
+$w4_tg0 = Call 8(106496, %2, 9769, 8)
+$w4_tg1 = CmpEq $w4_tg0 1
+If $w4_tg1
+%5 = 5
+End
 $39 = CmpEq %5 0
 If $39
 Call 20($0, 7497, 33)
@@ -1821,8 +1830,9 @@ End
 %8 = 0
 %9 = 0
 %10 = 0
-$40 = CmpGt %5 3
-$41 = MaskNot $40
+%26 = 0
+$w4_ne4 = CmpEq %5 4
+$41 = MaskNot $w4_ne4
 If $41
 %11 = 0
 $42 = CmpEq %5 1
@@ -1894,51 +1904,106 @@ End
 Add $63 9
 %11 = 9
 End
-$72 = Call 1(8478, 593)
+$w4_is5 = CmpEq %5 5
+If $w4_is5
+$w4_tgb = ConstI64 90112
+%23 = 0
+Block
+Loop
+$w4_tgi = LocalGet 23
+$w4_tgl = CmpLt $w4_tgi 8
+$w4_tgd = MaskNot $w4_tgl
+BrIf $w4_tgd 1
+$w4_tgs = Add 9769 $w4_tgi
+$w4_tgx = ConstDataLoad u8x1 0 $w4_tgs
+$w4_tgp = Add $w4_tgb $w4_tgi
+RegionStore u8x1 6 $w4_tgp $w4_tgx
+%23 = Add $w4_tgi 1
+Br 0
+End
+End
+%11 = 8
+End
+$72 = Call 1(9777, 3181)
 $73 = CmpEq $72 0
 $74 = MaskNot $73
+%15 = 0
+%24 = 0
 If $74
 FfiCall 5 $72 1 $3
 Call 2($72, 2, 90112, %11)
 Call 3($72, 3, $9, $10)
+FfiCall 5 $72 4 $1
 $75 = FfiCall 6 $72
 $76 = ConstI64 32
 $77 = Shl $75 $76
 $78 = ShrS $77 $76
 $79 = CmpEq $78 100
 If $79
-%6 = 1
-%7 = FfiCall 7 $72 0
-%8 = FfiCall 7 $72 1
-%9 = %8
+%15 = FfiCall 7 $72 0
+%24 = FfiCall 7 $72 1
 End
 FfiCall 12 $72
 End
-$80 = CmpEq %6 0
-If $80
-%15 = 0
-$81 = Call 1(3972, 225)
-$82 = CmpEq $81 0
-$83 = MaskNot $82
-If $83
-Call 2($81, 1, 90112, %11)
-Call 3($81, 2, $9, $10)
-$84 = FfiCall 6 $81
-$85 = ConstI64 32
-$86 = Shl $84 $85
-$87 = ShrS $86 $85
-$88 = CmpEq $87 100
-If $88
-%15 = FfiCall 7 $81 0
+$w4_has_acc = CmpGt %15 0
+$w4_no_acc = MaskNot $w4_has_acc
+If $w4_no_acc
+%25 = 0
+$w4_ha_st = Call 1(12958, 72)
+$w4_ha_z = CmpEq $w4_ha_st 0
+$w4_ha_ok = MaskNot $w4_ha_z
+If $w4_ha_ok
+Call 2($w4_ha_st, 1, 90112, %11)
+$w4_ha_r = FfiCall 6 $w4_ha_st
+$w4_ha_s1 = Shl $w4_ha_r 32
+$w4_ha_s2 = ShrS $w4_ha_s1 32
+$w4_ha_row = CmpEq $w4_ha_s2 100
+If $w4_ha_row
+%25 = FfiCall 7 $w4_ha_st 0
 End
-FfiCall 12 $81
+FfiCall 12 $w4_ha_st
 End
-$89 = CmpGt %15 0
-$90 = MaskNot $89
-If $90
+$w4_any_acc = CmpGt %25 0
+If $w4_any_acc
+$w4_rv_st = Call 1(13111, 132)
+$w4_rv_z = CmpEq $w4_rv_st 0
+$w4_rv_ok = MaskNot $w4_rv_z
+If $w4_rv_ok
+FfiCall 5 $w4_rv_st 1 $0
+FfiCall 6 $w4_rv_st
+FfiCall 12 $w4_rv_st
+End
+$w4_pc_st = Call 1(13243, 125)
+$w4_pc_z = CmpEq $w4_pc_st 0
+$w4_pc_ok = MaskNot $w4_pc_z
+If $w4_pc_ok
+FfiCall 5 $w4_pc_st 1 $1
+FfiCall 6 $w4_pc_st
+FfiCall 12 $w4_pc_st
+End
+Return -2
+End
 Call 20($0, 7358, 38)
 Return -1
 End
+$w4_sa_st = Call 1(13030, 81)
+$w4_sa_z = CmpEq $w4_sa_st 0
+$w4_sa_ok = MaskNot $w4_sa_z
+If $w4_sa_ok
+FfiCall 5 $w4_sa_st 1 $0
+FfiCall 5 $w4_sa_st 2 %15
+FfiCall 6 $w4_sa_st
+FfiCall 12 $w4_sa_st
+End
+$w4_has_conv = CmpGt %24 0
+If $w4_has_conv
+%6 = 1
+%7 = %24
+%8 = %15
+%9 = %15
+End
+$80 = CmpEq %6 0
+If $80
 $91 = CmpGt $8 0
 If $91
 $92 = ConstI64 81920
@@ -2026,6 +2091,86 @@ Call 20($0, 7441, 31)
 Return -1
 End
 %19 = 0
+%26 = 0
+$w4_em_st = Call 1(9777, 3181)
+$w4_em_z = CmpEq $w4_em_st 0
+$w4_em_ok = MaskNot $w4_em_z
+If $w4_em_ok
+FfiCall 5 $w4_em_st 1 $3
+Call 2($w4_em_st, 2, 106496, %2)
+Call 3($w4_em_st, 3, $9, $10)
+FfiCall 5 $w4_em_st 4 $1
+$w4_em_r = FfiCall 6 $w4_em_st
+$w4_em_s1 = Shl $w4_em_r 32
+$w4_em_s2 = ShrS $w4_em_s1 32
+$w4_em_row = CmpEq $w4_em_s2 100
+If $w4_em_row
+%26 = FfiCall 7 $w4_em_st 0
+End
+FfiCall 12 $w4_em_st
+End
+$w4_em_got = CmpGt %26 0
+If $w4_em_got
+$w4_esa = Call 1(13030, 81)
+$w4_esa_z = CmpEq $w4_esa 0
+$w4_esa_ok = MaskNot $w4_esa_z
+If $w4_esa_ok
+FfiCall 5 $w4_esa 1 $0
+FfiCall 5 $w4_esa 2 %26
+FfiCall 6 $w4_esa
+FfiCall 12 $w4_esa
+End
+%19 = %26
+$w4_es_st = Call 1(13368, 109)
+$w4_es_z = CmpEq $w4_es_st 0
+$w4_es_ok = MaskNot $w4_es_z
+If $w4_es_ok
+FfiCall 5 $w4_es_st 1 %26
+$w4_es_r = FfiCall 6 $w4_es_st
+$w4_es_s1 = Shl $w4_es_r 32
+$w4_es_s2 = ShrS $w4_es_s1 32
+$w4_es_row = CmpEq $w4_es_s2 100
+If $w4_es_row
+%19 = FfiCall 7 $w4_es_st 0
+End
+FfiCall 12 $w4_es_st
+End
+Else
+%27 = 0
+$w4_eha = Call 1(12958, 72)
+$w4_eha_z = CmpEq $w4_eha 0
+$w4_eha_ok = MaskNot $w4_eha_z
+If $w4_eha_ok
+Call 2($w4_eha, 1, 106496, %2)
+$w4_eha_r = FfiCall 6 $w4_eha
+$w4_eha_s1 = Shl $w4_eha_r 32
+$w4_eha_s2 = ShrS $w4_eha_s1 32
+$w4_eha_row = CmpEq $w4_eha_s2 100
+If $w4_eha_row
+%27 = FfiCall 7 $w4_eha 0
+End
+FfiCall 12 $w4_eha
+End
+$w4_eha_any = CmpGt %27 0
+If $w4_eha_any
+$w4_erv = Call 1(13111, 132)
+$w4_erv_z = CmpEq $w4_erv 0
+$w4_erv_ok = MaskNot $w4_erv_z
+If $w4_erv_ok
+FfiCall 5 $w4_erv 1 $0
+FfiCall 6 $w4_erv
+FfiCall 12 $w4_erv
+End
+$w4_epc = Call 1(13243, 125)
+$w4_epc_z = CmpEq $w4_epc 0
+$w4_epc_ok = MaskNot $w4_epc_z
+If $w4_epc_ok
+FfiCall 5 $w4_epc 1 $1
+FfiCall 6 $w4_epc
+FfiCall 12 $w4_epc
+End
+Return -2
+End
 $125 = Call 1(4197, 51)
 $126 = CmpEq $125 0
 $127 = MaskNot $126
@@ -2039,6 +2184,7 @@ If $132
 %19 = FfiCall 7 $125 0
 End
 FfiCall 12 $125
+End
 End
 $133 = CmpGt %19 0
 $134 = MaskNot $133
@@ -2113,6 +2259,10 @@ End
 %7 = %19
 %8 = %21
 %9 = %19
+$w4_em_ca = CmpGt %26 0
+If $w4_em_ca
+%9 = %26
+End
 End
 %22 = %0
 $163 = CmpGt %1 0
@@ -2175,7 +2325,15 @@ If $172
 %22 = Call 12(%22, %8)
 %22 = Call 11(%22, 8357, 12)
 %22 = Call 12(%22, $3)
+$w4_em_ca2 = CmpGt %26 0
+If $w4_em_ca2
+%22 = Call 11(%22, 8369, 1)
+%22 = Call 11(%22, 15645, 20)
+%22 = Call 12(%22, %26)
+%22 = Call 11(%22, 8370, 1)
+Else
 %22 = Call 11(%22, 8369, 2)
+End
 End
 %22 = Call 11(%22, 8082, 18)
 %22 = Call 13(%22, 24576, $13)
@@ -2748,10 +2906,14 @@ $287 = ConstI64 3
 $288 = Add $283 1
 RegionStore 1 $287 $288
 Else
+$w4_is_pau = CmpEq $284 -2
+$w4_not_pau = MaskNot $w4_is_pau
+If $w4_not_pau
 $289 = ConstI64 6
 $290 = RegionLoad 1 6
 $291 = Add $290 1
 RegionStore 1 $289 $291
+End
 End
 End
 %14 = Add $158 1
@@ -3067,6 +3229,18 @@ FfiCall 6 $121
 FfiCall 12 $121
 End
 RegionStore 1 10 1
+$w4_sok_has = CmpGt %15 0
+If $w4_sok_has
+$w4_sok_st = Call 1(13477, 800)
+$w4_sok_z = CmpEq $w4_sok_st 0
+$w4_sok_ok = MaskNot $w4_sok_z
+If $w4_sok_ok
+Call 2($w4_sok_st, 1, 18432, %15)
+FfiCall 5 $w4_sok_st 2 %10
+FfiCall 6 $w4_sok_st
+FfiCall 12 $w4_sok_st
+End
+End
 $124 = Call 1(5358, 404)
 $125 = CmpEq $124 0
 $126 = MaskNot $125
@@ -3272,6 +3446,209 @@ RegionStore 1 $217 $219
 End
 FfiCall 12 $209
 End
+End
+End
+End
+$w4_isf2 = CmpEq %4 2
+$w4_isf3 = CmpEq %4 3
+$w4_iserr = MaskOr $w4_isf2 $w4_isf3
+If $w4_iserr
+$w4_fa_has = CmpGt %15 0
+If $w4_fa_has
+$w4_cf_st = Call 1(14277, 391)
+$w4_cf_z = CmpEq $w4_cf_st 0
+$w4_cf_ok = MaskNot $w4_cf_z
+If $w4_cf_ok
+Call 2($w4_cf_st, 1, 18432, %15)
+FfiCall 6 $w4_cf_st
+FfiCall 12 $w4_cf_st
+End
+%49 = 0
+$w4_m_err = CmpGt %5 0
+If $w4_m_err
+$w4_p1 = Call 9(98304, %5, 15377, 3)
+$w4_e1 = CmpEq $w4_p1 1
+If $w4_e1
+%49 = 1
+End
+$w4_p2 = Call 9(98304, %5, 15380, 3)
+$w4_p3 = Call 9(98304, %5, 15383, 10)
+$w4_e2 = CmpEq $w4_p2 1
+$w4_e3 = CmpEq $w4_p3 1
+$w4_e23 = MaskOr $w4_e2 $w4_e3
+If $w4_e23
+%49 = 2
+End
+$w4_p4 = Call 9(98304, %5, 15393, 9)
+$w4_p5 = Call 9(98304, %5, 15402, 10)
+$w4_p6 = Call 9(98304, %5, 15412, 10)
+$w4_p7 = Call 9(98304, %5, 15422, 3)
+$w4_e4 = CmpEq $w4_p4 1
+$w4_e5 = CmpEq $w4_p5 1
+$w4_e6 = CmpEq $w4_p6 1
+$w4_e7 = CmpEq $w4_p7 1
+$w4_ef1 = MaskOr $w4_e4 $w4_e5
+$w4_ef2 = MaskOr $w4_e6 $w4_e7
+$w4_ef = MaskOr $w4_ef1 $w4_ef2
+If $w4_ef
+%49 = 3
+End
+$w4_p8 = Call 9(98304, %5, 15425, 7)
+$w4_p9 = Call 9(98304, %5, 15432, 3)
+$w4_e8 = CmpEq $w4_p8 1
+$w4_e9 = CmpEq $w4_p9 1
+$w4_eb = MaskOr $w4_e8 $w4_e9
+If $w4_eb
+%49 = 4
+End
+$w4_p10 = Call 9(98304, %5, 15435, 12)
+$w4_e10 = CmpEq $w4_p10 1
+If $w4_e10
+%49 = 5
+End
+$w4_p11 = Call 9(98304, %5, 15447, 10)
+$w4_e11 = CmpEq $w4_p11 1
+If $w4_e11
+%49 = 6
+End
+$w4_p12 = Call 9(98304, %5, 15457, 13)
+$w4_e12 = CmpEq $w4_p12 1
+If $w4_e12
+%49 = 7
+End
+End
+$w4_trip = CmpGt %49 0
+If $w4_trip
+%50 = 15515
+%51 = 10
+%52 = 1800
+$w4_k1 = CmpEq %49 1
+If $w4_k1
+%50 = 15470
+%51 = 8
+%52 = 1800
+End
+$w4_k2 = CmpEq %49 2
+If $w4_k2
+%50 = 15478
+%51 = 8
+%52 = 3600
+End
+$w4_k3 = CmpEq %49 3
+If $w4_k3
+%50 = 15486
+%51 = 10
+%52 = 1800
+End
+$w4_k4 = CmpEq %49 4
+If $w4_k4
+%50 = 15496
+%51 = 7
+%52 = 3600
+End
+$w4_k5 = CmpEq %49 5
+If $w4_k5
+%50 = 15503
+%51 = 12
+%52 = 3600
+End
+$w4_k7 = CmpEq %49 7
+If $w4_k7
+%50 = 15525
+%51 = 13
+%52 = 3600
+End
+# Copy reason_code to work[75000..] and reason_vi to work[75256..]
+%53 = 0
+Block
+Loop
+$w4_ci1 = LocalGet 53
+$w4_cl1 = CmpLt $w4_ci1 %51
+$w4_cd1 = MaskNot $w4_cl1
+BrIf $w4_cd1 1
+$w4_cs1 = Add %50 $w4_ci1
+$w4_cb1 = ConstDataLoad u8x1 0 $w4_cs1
+$w4_cp1 = Add 75000 $w4_ci1
+RegionStore u8x1 6 $w4_cp1 $w4_cb1
+%53 = Add $w4_ci1 1
+Br 0
+End
+End
+%53 = 0
+Block
+Loop
+$w4_ci2 = LocalGet 53
+$w4_cl2 = CmpLt $w4_ci2 107
+$w4_cd2 = MaskNot $w4_cl2
+BrIf $w4_cd2 1
+$w4_cs2 = Add 15538 $w4_ci2
+$w4_cb2 = ConstDataLoad u8x1 0 $w4_cs2
+$w4_cp2 = Add 75256 $w4_ci2
+RegionStore u8x1 6 $w4_cp2 $w4_cb2
+%53 = Add $w4_ci2 1
+Br 0
+End
+End
+$w4_cb_st = Call 1(14668, 450)
+$w4_cb_z = CmpEq $w4_cb_st 0
+$w4_cb_ok = MaskNot $w4_cb_z
+If $w4_cb_ok
+Call 2($w4_cb_st, 1, 18432, %15)
+Call 2($w4_cb_st, 2, 75000, %51)
+Call 2($w4_cb_st, 3, 75256, 107)
+FfiCall 5 $w4_cb_st 4 %52
+FfiCall 6 $w4_cb_st
+FfiCall 12 $w4_cb_st
+End
+# Check if another healthy account exists for failover!
+%54 = 0
+$w4_fo_st = Call 1(9777, 3181)
+$w4_fo_z = CmpEq $w4_fo_st 0
+$w4_fo_ok = MaskNot $w4_fo_z
+If $w4_fo_ok
+FfiCall 5 $w4_fo_st 1 %10
+Call 2($w4_fo_st, 2, 106496, %16)
+Call 2($w4_fo_st, 3, 75000, 0)
+FfiCall 5 $w4_fo_st 4 %8
+$w4_fo_r = FfiCall 6 $w4_fo_st
+$w4_fo_s1 = Shl $w4_fo_r 32
+$w4_fo_s2 = ShrS $w4_fo_s1 32
+$w4_fo_row = CmpEq $w4_fo_s2 100
+If $w4_fo_row
+%54 = FfiCall 7 $w4_fo_st 0
+End
+FfiCall 12 $w4_fo_st
+End
+$w4_has_fo = CmpGt %54 0
+If $w4_has_fo
+$w4_rq_st = Call 1(15118, 259)
+$w4_rq_z = CmpEq $w4_rq_st 0
+$w4_rq_ok = MaskNot $w4_rq_z
+If $w4_rq_ok
+FfiCall 5 $w4_rq_st 1 $0
+FfiCall 6 $w4_rq_st
+FfiCall 12 $w4_rq_st
+End
+Else
+$w4_rv2 = Call 1(13111, 132)
+$w4_rv2_z = CmpEq $w4_rv2 0
+$w4_rv2_ok = MaskNot $w4_rv2_z
+If $w4_rv2_ok
+FfiCall 5 $w4_rv2 1 $0
+FfiCall 6 $w4_rv2
+FfiCall 12 $w4_rv2
+End
+$w4_pc2 = Call 1(13243, 125)
+$w4_pc2_z = CmpEq $w4_pc2 0
+$w4_pc2_ok = MaskNot $w4_pc2_z
+If $w4_pc2_ok
+FfiCall 5 $w4_pc2 1 %8
+FfiCall 6 $w4_pc2
+FfiCall 12 $w4_pc2
+End
+End
+RegionStore 1 10 3
+%4 = 0
 End
 End
 End

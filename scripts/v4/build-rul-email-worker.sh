@@ -38,6 +38,7 @@ stdlib_mods=(
   "$vendor_stdlib/sqlite_stmt.rul"
   "$vendor_stdlib/smtp.rul"
   "$root/rul-core/common/secret_vault.rul"
+  "$root/rul-core/common/proxy_dial.rul"
 )
 for mod in "${stdlib_mods[@]}"; do
   [ -f "$mod" ] || { echo "missing Rul stdlib/common module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
@@ -48,6 +49,7 @@ email_mods=(
   "$email_dir/em_vault.rul"
   "$email_dir/em_mime.rul"
   "$email_dir/em_imap.rul"
+  "$email_dir/em_oauth.rul"
   "$email_dir/em_db.rul"
   "$email_dir/em_ops.rul"
   "$email_dir/em_main.rul"

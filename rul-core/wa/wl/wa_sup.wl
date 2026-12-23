@@ -315,6 +315,7 @@ func sup_logged_out() {
   sup_stop();
   if (acc > 0) {
     wa_db_bridge::db_logged_out(acc);
+    wa_db_bridge::db_cb_trip(acc, 1, 3600);
     wa_db_bridge::db_close();
   }
   return 0;

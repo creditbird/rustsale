@@ -1,24 +1,25 @@
-import { cleanup, signal, Text, View, Scroll } from "nsh";
-import { Button as Base, Progress } from "nsh/base";
-import { Campaigns } from "../stores/coreBridge";
-import { Templates } from "../stores/coreBridge";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, Modal, ROW, Skeleton } from "../ui";
+import { cleanup, computed, signal, Text, View, Scroll } from "nsh";
+import { Progress } from "nsh/base";
+import { Accounts, Campaigns, Templates } from "../stores/coreBridge";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Icon, IconButton, Input, Modal, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
 import { emailCampaign } from "../stores/campaign";
+import {
+  emailAuthTypeLabel,
+  loadEmailAccountsWithFallback,
+  type EmailAccountItem,
+} from "../stores/emailAccounts";
+import {
+  accountNickname,
+  normalizeManagedAccount,
+  parseAccountHealth,
+  type ManagedAccount,
+  type RotationStrategy,
+} from "../stores/accounts";
+import { MultiAccountSelector, type MultiAccountOption } from "../components/outreach/MultiAccountSelector";
 import { OutreachLeads } from "./OutreachLeads";
-
-interface SmtpAccount {
-  id: number;
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  from_email: string;
-  from_name: string;
-  security: string;
-}
 
 interface EmailTemplate {
   id: number;
@@ -28,12 +29,19 @@ interface EmailTemplate {
   created_at: string;
 }
 
-/** Email outreach: SMTP accounts, email templates, lead selection, and a campaign with progress and logs. */
+function emailKeyOf(acc: EmailAccountItem): string {
+  return String(acc.legacySmtpServerId ?? acc.id);
+}
+
+/** Email outreach: multi-account Email (OAuth2 + App Password), templates, lead selection, rotation & Circuit Breaker logs. */
 export function EmailOutreachScreen() {
-  const smtp = signal<SmtpAccount[]>([]);
+  const emailAccounts = signal<EmailAccountItem[]>([]);
+  const managedEmail = signal<ManagedAccount[]>([]);
+  const usedLegacyFallback = signal(false);
   const smtpReady = signal(false);
   const smtpFailed = signal(false);
-  const chosenSmtp = signal<number | null>(null);
+  const chosenEmailKeys = signal<string[]>([]);
+  const rotationStrategy = signal<RotationStrategy>("round_robin");
 
   const templates = signal<EmailTemplate[]>([]);
   const templatesReady = signal(false);
@@ -57,20 +65,77 @@ export function EmailOutreachScreen() {
   const loadSmtp = async () => {
     try {
       await startCore();
-      const rows = ((await Templates.smtpAccounts()) as SmtpAccount[])
-        .filter((row) => typeof row.id === "number");
-      smtp.set(rows);
+      const [loaded, rawManaged] = await Promise.all([
+        loadEmailAccountsWithFallback({ includeDisabled: false }),
+        (Accounts.list({ channel: "email" }) as Promise<unknown[]>).catch(() => [] as unknown[]),
+      ]);
+      const rows = loaded.items;
+      const managed = (Array.isArray(rawManaged) ? rawManaged : [])
+        .map(normalizeManagedAccount)
+        .filter((m): m is ManagedAccount => m !== null);
+      emailAccounts.set(rows);
+      managedEmail.set(managed);
+      usedLegacyFallback.set(loaded.usedFallback);
       smtpFailed.set(false);
-      const current = chosenSmtp();
-      if (rows.length > 0 && (current === null || !rows.some((row) => row.id === current))) {
-        chosenSmtp.set(rows[0].id);
+      const validKeys = new Set(rows.map(emailKeyOf));
+      const kept = chosenEmailKeys().filter((k) => validKeys.has(k));
+      if (rows.length > 0 && kept.length === 0) {
+        chosenEmailKeys.set([emailKeyOf(rows[0]!)]);
+      } else {
+        chosenEmailKeys.set(kept);
       }
-      if (rows.length === 0) chosenSmtp.set(null);
     } catch (e) {
       smtpFailed.set(true);
       report(e, { retry: () => { void loadSmtp(); } });
     } finally {
       smtpReady.set(true);
+    }
+  };
+
+  const managedEmailById = computed(() => {
+    const map = new Map<number, ManagedAccount>();
+    for (const m of managedEmail()) map.set(m.id, m);
+    return map;
+  });
+
+  const emailAccountOptions = computed<MultiAccountOption[]>(() =>
+    emailAccounts().map((acc) => {
+      const key = emailKeyOf(acc);
+      const meta = acc.channelAccountId > 0 ? managedEmailById().get(acc.channelAccountId) : undefined;
+      const paused =
+        (acc.pausedAt !== null && acc.pausedAt !== "") ||
+        (meta ? (meta.pausedAt !== null && meta.pausedAt !== "") || meta.status === "paused" : false);
+      const health = meta ? parseAccountHealth(meta.healthJson, meta) : null;
+      const online = !paused && acc.connectionStatus !== "error" && acc.connectionStatus !== "disconnected";
+      const isOAuth = acc.authType === "oauth2_google" || acc.authType === "oauth2_microsoft";
+      return {
+        key,
+        accountId: acc.channelAccountId > 0 ? acc.channelAccountId : acc.id,
+        label: meta ? accountNickname(meta) : acc.name,
+        subtitle: `${acc.fromEmail || "—"} · ${acc.smtpHost}:${acc.smtpPort}`,
+        colorTag: meta?.colorTag ?? acc.colorTag ?? "amber",
+        todayOutbound: meta?.todayOutbound,
+        ratePolicyJson: meta?.ratePolicyJson,
+        online,
+        paused,
+        extraBadge: {
+          label: emailAuthTypeLabel(acc.authType),
+          tone: isOAuth ? "accent" : "neutral",
+        },
+        health,
+        testID: `email-smtp-${key}`,
+      };
+    }),
+  );
+
+  const toggleEmailAccount = (key: string) => {
+    const cur = chosenEmailKeys();
+    if (cur.includes(key)) {
+      // Preserve single-account click idempotency while allowing full multi-toggle when >= 2 accounts exist.
+      if (emailAccounts().length === 1 && cur.length === 1) return;
+      chosenEmailKeys.set(cur.filter((k) => k !== key));
+    } else {
+      chosenEmailKeys.set(cur.concat([key]));
     }
   };
   const loadTemplates = async () => {
@@ -155,12 +220,13 @@ export function EmailOutreachScreen() {
   const run = async () => {
     if (starting()) return;
     runError.set(null);
-    if (smtp().length === 0) {
+    if (emailAccounts().length === 0) {
       runError.set("Chưa có tài khoản SMTP. Vào Cài đặt để thêm tài khoản gửi trước khi chạy.");
       return;
     }
-    const smtpId = chosenSmtp();
-    if (smtpId === null) { runError.set("Chọn một tài khoản SMTP để gửi."); return; }
+    const chosenSet = new Set(chosenEmailKeys());
+    const chosen = emailAccounts().filter((a) => chosenSet.has(emailKeyOf(a)));
+    if (chosen.length === 0) { runError.set("Chọn ít nhất một tài khoản email để gửi."); return; }
     const template = chosenTemplate();
     if (template === null) { runError.set("Chọn một mẫu email để gửi."); return; }
     if (pick.chosenCount() === 0) { runError.set("Chọn ít nhất một lead để gửi."); return; }
@@ -170,8 +236,20 @@ export function EmailOutreachScreen() {
         runError.set("Không có lead nào phù hợp để gửi.");
         return;
       }
+      const primary = chosen[0]!;
+      const smtpId = primary.legacySmtpServerId ?? primary.id;
+      const accountIds = chosen.map((a) => (a.channelAccountId > 0 ? a.channelAccountId : a.id));
+      const useLegacySignature =
+        usedLegacyFallback() &&
+        primary.channelAccountId === 0 &&
+        chosen.length === 1 &&
+        rotationStrategy() === "round_robin";
       campaign.begin();
-      await Campaigns.sendEmailOutreach(smtpId, template, ids);
+      if (useLegacySignature) {
+        await Campaigns.sendEmailOutreach(smtpId, template, ids);
+      } else {
+        await Campaigns.sendEmailOutreach(smtpId, template, ids, accountIds, rotationStrategy());
+      }
       if (starting()) {
         status.set(`Đang gửi tới ${ids.length} lead…`);
         campaign.appendLog(`Bắt đầu gửi email tới ${ids.length} lead.`);
@@ -203,32 +281,29 @@ export function EmailOutreachScreen() {
         <Scroll class="min-h-0 flex-1">
           <View class="gap-3">
             <View class={`gap-2 p-3 ${CARD}`}>
-              <Text class="text-xs font-medium text-ink-secondary">Tài khoản SMTP</Text>
-              <If when={!smtpReady()}><Skeleton class="h-10 w-full" /></If>
-              <If when={smtpReady() && smtpFailed() && smtp().length === 0}>
-                <ErrorState testID="email-smtp-error" message="Chưa tải được tài khoản SMTP."
+              <If when={!smtpReady()}>
+                <Text class="text-xs font-medium text-ink-secondary">Tài khoản Email</Text>
+                <Skeleton class="h-10 w-full" />
+              </If>
+              <If when={smtpReady() && smtpFailed() && emailAccounts().length === 0}>
+                <Text class="text-xs font-medium text-ink-secondary">Tài khoản Email</Text>
+                <ErrorState testID="email-smtp-error" message="Chưa tải được tài khoản Email."
                   onRetry={() => { void loadSmtp(); }} />
               </If>
-              <If when={smtpReady() && !smtpFailed() && smtp().length === 0}>
-                <Text testID="email-smtp-empty" class="text-[13px] text-ink-secondary">
-                  Chưa có tài khoản SMTP. Vào Cài đặt để thêm tài khoản gửi.
-                </Text>
+              <If when={smtpReady() && (!smtpFailed() || emailAccounts().length > 0)}>
+                <MultiAccountSelector
+                  title="Tài khoản Email"
+                  items={emailAccountOptions}
+                  selectedKeys={chosenEmailKeys}
+                  onToggle={toggleEmailAccount}
+                  strategy={rotationStrategy}
+                  onStrategyChange={(s) => rotationStrategy.set(s)}
+                  testIDPrefix="email-multi"
+                  emptyText="Chưa có tài khoản SMTP. Vào Cài đặt để thêm tài khoản gửi."
+                  emptyTestID="email-smtp-empty"
+                  compact
+                />
               </If>
-              <Each of={smtp()} key={(account) => String(account.id)}>
-                {(account) => (
-                  <Base testID={`email-smtp-${account().id}`} accessibilityLabel={account().name}
-                    selected={chosenSmtp() === account().id} onPress={() => chosenSmtp.set(account().id)}
-                    class={`flex-row items-center gap-2 px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}>
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="truncate text-[13px] text-ink">{account().name}</Text>
-                      <Text class="truncate text-xs text-ink-secondary">
-                        {`${account().host}:${account().port} · ${account().from_email || "—"}`}
-                      </Text>
-                    </View>
-                    <Badge label={account().security || "SMTP"} tone="neutral" />
-                  </Base>
-                )}
-              </Each>
             </View>
 
             <View class={`gap-2 p-3 ${CARD}`}>
@@ -274,9 +349,39 @@ export function EmailOutreachScreen() {
               trackClass="h-2 rounded-full bg-ink/8" indicatorClass="h-2 rounded-full bg-ink" />
           </If>
           <Text testID="email-status" class="text-xs text-ink-secondary">{status() || "Chưa chạy"}</Text>
-          <View testID="email-log" class="gap-0.5">
-            <Each of={logs().slice(-4)} key={(line) => String(line.id)}>
-              {(line) => <Text class="truncate text-xs text-ink-secondary">{line().text}</Text>}
+          <View testID="email-log" class="gap-1">
+            <Each of={logs().slice(-5)} key={(line) => String(line.id)}>
+              {(line) => (
+                <View>
+                  <If when={line().isCircuitBreaker === true}>
+                    <View
+                      testID={`email-cb-log-${line().id}`}
+                      class={`flex-row items-start gap-1.5 rounded-[6px] border px-2 py-1 ${
+                        line().tone === "danger"
+                          ? "border-danger/35 bg-danger/10"
+                          : "border-warning/35 bg-warning/10"
+                      }`}
+                    >
+                      <Icon
+                        name="triangle-alert"
+                        size={12}
+                        class={`mt-0.5 shrink-0 ${line().tone === "danger" ? "tint-danger" : "tint-warning"}`}
+                      />
+                      <Badge label="Chống chặn" tone={line().tone === "danger" ? "danger" : "warning"} />
+                      <Text
+                        class={`min-w-0 flex-1 text-xs font-medium ${
+                          line().tone === "danger" ? "text-danger" : "text-warning"
+                        }`}
+                      >
+                        {line().text}
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={line().isCircuitBreaker !== true}>
+                    <Text class="truncate text-xs text-ink-secondary">{line().text}</Text>
+                  </If>
+                </View>
+              )}
             </Each>
           </View>
         </View>

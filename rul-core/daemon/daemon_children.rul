@@ -29,28 +29,28 @@ export func dch::has_enabled_zalo 30
 export func dch::emit_conv_invalidated 31
 export func dch::has_enabled_tg 33
 export func dch::has_enabled_wa 34
-ffi 0 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64
-ffi 1 lib="libc.so.6" sym="fork" params=none ret=i64
-ffi 2 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64
-ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
-ffi 4 lib="libc.so.6" sym="chdir" params=ptr_nul ret=i64
-ffi 5 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_ro,ptr_ro,ptr_ro,i64 ret=i64
-ffi 6 lib="libc.so.6" sym="_exit" params=i64 ret=void
-ffi 7 lib="libc.so.6" sym="waitpid" params=i64,i64,i64 ret=i64
-ffi 8 lib="libc.so.6" sym="kill" params=i64,i64 ret=i64
-ffi 9 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
-ffi 10 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
-ffi 11 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64
-ffi 12 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,i64 ret=i64
-ffi 13 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64
-ffi 14 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64
-ffi 15 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
-ffi 16 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
-ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
-ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-ffi 19 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64
-ffi 20 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_nul,i64,i64,i64 ret=i64
-ffi 21 lib="libc.so.6" sym="sigprocmask" params=i64,ptr_ro,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="fork" params=none ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="chdir" params=ptr_nul ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="execlp" params=ptr_nul,ptr_nul,ptr_ro,ptr_ro,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="_exit" params=i64 ret=void worker_safe=true
+ffi 7 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="kill" params=i64,i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 12 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 13 lib="libsqlite3.so.0" sym="sqlite3_close_v2" params=i64 ret=i64 worker_safe=true
+ffi 14 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 15 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 16 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64 worker_safe=true
+ffi 17 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64 worker_safe=true
+ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_safe=true
+ffi 19 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64 worker_safe=true
+ffi 20 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_nul,i64,i64,i64 ret=i64 worker_safe=true
+ffi 21 lib="libc.so.6" sym="sigprocmask" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
 data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\nSELECT 1 FROM channel_accounts WHERE channel = 'whatsapp' AND enabled = ? LIMIT 1telegram.downloadMediaconversationNetwork.downloadWhatsappMediaPRAGMA busy_timeout=5000;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;\0"
 proof 2 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
 proof 3 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
@@ -577,7 +577,8 @@ FfiCall 8 $7 15
 %3 = 0
 Block
 Loop
-$sc_wraw = FfiCall 7 $7 0 1
+$sc_wn = FfiBuf 1 ptr_mut -1 0
+$sc_wraw = FfiCall 7 $7 $sc_wn 1
 $sc_wshl = Shl $sc_wraw 32
 $sc_wrc = ShrS $sc_wshl 32
 $sc_w0 = CmpEq $sc_wrc 0
@@ -598,7 +599,8 @@ End
 $sc_still = CmpEq %3 0
 If $sc_still
 FfiCall 8 $7 9
-FfiCall 7 $7 0 0
+$sc_wn2 = FfiBuf 1 ptr_mut -1 0
+FfiCall 7 $7 $sc_wn2 0
 End
 End
 RegionStore 0 $6 0
@@ -681,7 +683,8 @@ Func 8
 $0 = RegionLoad 0 0
 $1 = CmpGt $0 0
 If $1
-$2 = FfiCall 7 $0 0 1
+$wp_n1 = FfiBuf 1 ptr_mut -1 0
+$2 = FfiCall 7 $0 $wp_n1 1
 $3 = CmpEq $2 0
 If $3
 Return 1
@@ -829,7 +832,8 @@ End
 $0 = RegionLoad 0 8
 $1 = CmpGt $0 0
 If $1
-$2 = FfiCall 7 $0 0 1
+$wp_n1 = FfiBuf 1 ptr_mut -1 0
+$2 = FfiCall 7 $0 $wp_n1 1
 $3 = CmpEq $2 0
 If $3
 Return 1
@@ -2031,7 +2035,8 @@ End
 $3 = RegionLoad 0 48
 $4 = CmpGt $3 0
 If $4
-$5 = FfiCall 7 $3 0 1
+$wp_n2 = FfiBuf 1 ptr_mut -1 0
+$5 = FfiCall 7 $3 $wp_n2 1
 $6 = CmpEq $5 0
 If $6
 Return 1
@@ -3014,7 +3019,8 @@ End
 $19 = RegionLoad 0 $3
 $20 = CmpGt $19 0
 If $20
-$21 = FfiCall 7 $19 0 1
+$wp_n3 = FfiBuf 1 ptr_mut -1 0
+$21 = FfiCall 7 $19 $wp_n3 1
 $22 = CmpEq $21 0
 If $22
 Return 1
