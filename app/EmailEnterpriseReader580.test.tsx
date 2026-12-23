@@ -709,10 +709,17 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
   expect(app.value("id:composer-email-subject")).toBe("Re: Hỏi báo giá gói Enterprise");
   expect(app.value("id:composer-email-cc")).toBe("legal@acme.vn, cfo@acme.vn");
 
-  // Footer quick button `[Chuyển tiếp]` populates `Fwd:` + forwarded draft text
+  // Footer quick button `[Chuyển tiếp]` opens dedicated ForwardEmailDialog with `Fwd:` + forwarded draft (does NOT overwrite ComposerBox!)
   await app.press("id:email-footer-forward-9503");
-  expect(app.value("id:composer-email-subject")).toBe("Fwd: Hỏi báo giá gói Enterprise");
-  expect(app.value("id:composer")).toContain("Thư được chuyển tiếp");
+  await app.waitFor("id:forward-email-dialog", { timeout: 4000 });
+  expect(app.value("id:forward-email-subject")).toBe("Fwd: Hỏi báo giá gói Enterprise");
+  expect(app.value("id:forward-email-body")).toContain("Thư được chuyển tiếp");
+  // ComposerBox stays untouched on the previous Reply All values
+  expect(app.value("id:composer-email-subject")).toBe("Re: Hỏi báo giá gói Enterprise");
+  expect(app.value("id:composer-email-cc")).toBe("legal@acme.vn, cfo@acme.vn");
+  expect(app.value("id:composer")).toBe("");
+  await app.press("id:forward-email-cancel");
+  await app.waitFor("id:forward-email-dialog", { state: "gone" });
 
   // Switch to 2-Email-Account Lead -> EXACTLY 2 distinct pills in header (`891` & `893`), zero duplicate `892`!
   await app.press("id:inbox-lead:8802");

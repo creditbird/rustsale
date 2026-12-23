@@ -2855,18 +2855,18 @@ export func parse_raw_email(raw_off, raw_len) {
   return 0;
 }
 
-// Helper for outbound multipart/mixed attachment building into smtp.body (O_NOFOLLOW, <= 25 MiB).
-// Reads attachment metadata from OB_ATT_PATH_SP, OB_ATT_FNAME_SP, OB_ATT_MIME_SP in em.st.
-// Returns total smtp.body length (>0) on success, or <0 on error.
-export func build_multipart_outbound(text_off, text_len) {
-  let p_sp = st[OB_ATT_PATH_SP];
+// Validates spool containment and copies NUL-terminated absolute path into aux[AUX_STR..].
+// Rejects empty/too-long paths, CR/LF/NUL, "..", and any path outside <data_dir>/attachments-spool/.
+func resolve_spool_path_to_aux(p_sp) {
   let p_off = sp_off(p_sp);
   let p_len = sp_len(p_sp);
   if (p_len <= 0 || p_len > 3500) { return -1; }
 
   let i = 0;
-  while (i + 1 < p_len) {
-    if (mem[p_off + i] == 46 && mem[p_off + i + 1] == 46) { return -2; }
+  while (i < p_len) {
+    let c = mem[p_off + i];
+    if (c == 0 || c == 10 || c == 13) { return -2; }
+    if (i + 1 < p_len && c == 46 && mem[p_off + i + 1] == 46) { return -2; }
     i += 1;
   }
 
@@ -2882,8 +2882,9 @@ export func build_multipart_outbound(text_off, text_len) {
     while (i < p_len) { aux[ap + i] = mem[p_off + i]; i += 1; }
     ap += p_len;
   } else {
-    if (!m_pfx_cd(p_off, p_len, K_SPOOL_REL.off, K_SPOOL_REL.len)) { return -3; }
+    if (p_len <= K_SPOOL_REL.len || !m_pfx_cd(p_off, p_len, K_SPOOL_REL.off, K_SPOOL_REL.len)) { return -3; }
     let dd_len = st[ST_DD_LEN];
+    if (dd_len + 1 + p_len > 4090) { return -1; }
     i = 0;
     while (i < dd_len) { aux[ap + i] = mem[M_DATA_DIR + i]; i += 1; }
     ap += dd_len;
@@ -2893,32 +2894,97 @@ export func build_multipart_outbound(text_off, text_len) {
     ap += p_len;
   }
   aux[ap] = 0;
-  let abs_len = ap - AUX_STR;
+  return ap - AUX_STR;
+}
 
-  let fd = c_open(@aux(AUX_STR, abs_len + 1), 0xA0000, 0);
-  if (fd < 0) { return -4; }
-  if (c_fstat(fd, @aux(AUX_STAT, 144)) != 0) { c_close(fd); return -5; }
-  let mode = aux_ld32le(AUX_STAT + 24);
-  if ((mode & 0xF000) != 0x8000) { c_close(fd); return -5; }
-  let fsize = aux_ld64le(AUX_STAT + 48);
-  if (fsize < 0 || fsize > MAX_ATT_BYTES) { c_close(fd); return -6; }
-
-  if (em_ensure_mem(M_DYNAMIC + fsize + 64) < 0) { c_close(fd); return -7; }
-  let got = 0;
-  while (got < fsize) {
-    let rem = fsize - got;
-    if (rem > 65536) { rem = 65536; }
-    let r = c_read(fd, @mem(M_DYNAMIC + got, rem), rem);
-    if (r <= 0) { break; }
-    got += r;
+// Writes sanitized MIME type into smtp_body[pos..], scrubbing CR/LF/NUL/"/\/;/ctrl/space/non-ASCII -> '_'.
+func write_sanitized_mime(m_sp, pos) {
+  let ml = sp_len(m_sp);
+  if (ml > 0) {
+    let mo = sp_off(m_sp);
+    let i = 0;
+    while (i < ml) {
+      let c = mem[mo + i];
+      if (c <= 32 || c >= 127 || c == 34 || c == 92 || c == 59) { c = 95; }
+      smtp_body[pos + i] = c;
+      i += 1;
+    }
+    return pos + ml;
   }
-  c_close(fd);
-  if (got != fsize) { return -8; }
+  let i = 0;
+  while (i < K_DEF_MIME.len) { smtp_body[pos + i] = cd[K_DEF_MIME.off + i]; i += 1; }
+  return pos + K_DEF_MIME.len;
+}
 
+// Writes sanitized filename into smtp_body[pos..], scrubbing CR/LF/NUL/"/\/;/ctrl -> '_' (preserves UTF-8 >= 128).
+func write_sanitized_fname(f_sp, pos) {
+  let fl = sp_len(f_sp);
+  if (fl > 0) {
+    let fo = sp_off(f_sp);
+    let i = 0;
+    while (i < fl) {
+      let c = mem[fo + i];
+      if (c < 32 || c == 127 || c == 34 || c == 92 || c == 59) { c = 95; }
+      smtp_body[pos + i] = c;
+      i += 1;
+    }
+    return pos + fl;
+  }
+  let i = 0;
+  while (i < K_DEF_FNAME.len) { smtp_body[pos + i] = cd[K_DEF_FNAME.off + i]; i += 1; }
+  return pos + K_DEF_FNAME.len;
+}
+
+// RS #609: Outbound multipart/mixed builder supporting 1..16 attachments in ONE email.
+// Reads attachment descriptors from OB_ATT_COUNT & OB_ATTS_BASE[0..count-1] in em.st.
+// Fail-closed: validates every file (attachments-spool/ containment, no "..", O_NOFOLLOW, S_ISREG,
+// total raw <= MAX_ATT_BYTES, total MIME body <= 25165824). Reuses M_DYNAMIC per file.
+// Returns total smtp.body length (>0) on success, or <0 on any error.
+export func build_multipart_outbound(text_off, text_len) {
+  let att_cnt = st[OB_ATT_COUNT];
+  if (att_cnt == 0 && sp_len(st[OB_ATT_PATH_SP]) > 0) {
+    st[OB_ATTS_BASE + 0] = st[OB_ATT_PATH_SP];
+    st[OB_ATTS_BASE + 1] = st[OB_ATT_FNAME_SP];
+    st[OB_ATTS_BASE + 2] = st[OB_ATT_MIME_SP];
+    att_cnt = 1;
+  }
+  if (att_cnt <= 0 || att_cnt > OB_ATTS_MAX) { return -1; }
+
+  // Pass 1: Pre-validate all N files (containment, O_NOFOLLOW, S_ISREG) and total raw + MIME body cap
+  let total_raw = 0;
+  let est = text_len + 512;
+  let idx = 0;
+  while (idx < att_cnt) {
+    let ab = OB_ATTS_BASE + idx * OB_ATTS_STRIDE;
+    let abs_len = resolve_spool_path_to_aux(st[ab + 0]);
+    if (abs_len < 0) { return abs_len; }
+
+    let fd = c_open(@aux(AUX_STR, abs_len + 1), 0xA0000, 0);
+    if (fd < 0) { return -4; }
+    if (c_fstat(fd, @aux(AUX_STAT, 144)) != 0) { c_close(fd); return -5; }
+    let mode = aux_ld32le(AUX_STAT + 24);
+    let fsize = aux_ld64le(AUX_STAT + 48);
+    c_close(fd);
+
+    if ((mode & 0xF000) != 0x8000) { return -5; }
+    if (fsize < 0 || fsize > MAX_ATT_BYTES) { return -6; }
+    total_raw += fsize;
+    if (total_raw > MAX_ATT_BYTES) { return -6; }
+
+    let fl = sp_len(st[ab + 1]);
+    if (fl <= 0) { fl = K_DEF_FNAME.len; }
+    let ml = sp_len(st[ab + 2]);
+    if (ml <= 0) { ml = K_DEF_MIME.len; }
+    est += ((fsize / 3 + 2) * 4) + ((fsize / 57 + 4) * 2) + 512 + ml + fl * 2;
+    if (est > 25165824) { return -9; }
+    idx += 1;
+  }
+
+  // Generate random boundary & set top-level Content-Type
   c_getrandom(@aux(AUX_CRYPTO, 8), 8, 0);
   let bnd_off = 40000;
   let bp = bnd_off;
-  i = 0;
+  let i = 0;
   while (i < K_MP_CT_PFX.len) { smtp_cfg[bp + i] = cd[K_MP_CT_PFX.off + i]; i += 1; }
   bp += K_MP_CT_PFX.len;
   i = 0;
@@ -2935,11 +3001,11 @@ export func build_multipart_outbound(text_off, text_len) {
   let btok_off = bnd_off + 27;
   let btok_len = K_MP_BND_PFX.len + 16;
 
-  let est = text_len + ((fsize / 3 + 2) * 4) + ((fsize / 57 + 4) * 2) + 2048;
-  if (est > 25165824) { return -9; }
   let bcur = region_len(smtp_body);
   if (bcur < est) { region_grow(smtp_body, est - bcur); }
+  let body_cap = region_len(smtp_body);
 
+  // Part 0: text/plain; charset=UTF-8
   let pos = 0;
   smtp_body[pos] = 45; smtp_body[pos + 1] = 45; pos += 2;
   i = 0; while (i < btok_len) { smtp_body[pos + i] = smtp_cfg[btok_off + i]; i += 1; } pos += btok_len;
@@ -2948,54 +3014,82 @@ export func build_multipart_outbound(text_off, text_len) {
   i = 0; while (i < text_len) { smtp_body[pos + i] = mem[text_off + i]; i += 1; } pos += text_len;
   smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2;
 
-  smtp_body[pos] = 45; smtp_body[pos + 1] = 45; pos += 2;
-  i = 0; while (i < btok_len) { smtp_body[pos + i] = smtp_cfg[btok_off + i]; i += 1; } pos += btok_len;
-  smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2;
-  i = 0; while (i < K_MP_ATT_1.len) { smtp_body[pos + i] = cd[K_MP_ATT_1.off + i]; i += 1; } pos += K_MP_ATT_1.len;
-  let m_sp = st[OB_ATT_MIME_SP];
-  if (sp_len(m_sp) > 0) {
-    let mo = sp_off(m_sp); let ml = sp_len(m_sp);
-    i = 0; while (i < ml) { smtp_body[pos + i] = mem[mo + i]; i += 1; } pos += ml;
-  } else {
-    i = 0; while (i < K_DEF_MIME.len) { smtp_body[pos + i] = cd[K_DEF_MIME.off + i]; i += 1; } pos += K_DEF_MIME.len;
-  }
-  i = 0; while (i < K_MP_ATT_2.len) { smtp_body[pos + i] = cd[K_MP_ATT_2.off + i]; i += 1; } pos += K_MP_ATT_2.len;
-  let f_sp = st[OB_ATT_FNAME_SP];
-  let fo = sp_off(f_sp); let fl = sp_len(f_sp);
-  if (fl > 0) {
-    i = 0; while (i < fl) { let c = mem[fo + i]; smtp_body[pos + i] = (c == 34 || c == 13 || c == 10) ? 95 : c; i += 1; } pos += fl;
-  } else {
-    i = 0; while (i < K_DEF_FNAME.len) { smtp_body[pos + i] = cd[K_DEF_FNAME.off + i]; i += 1; } pos += K_DEF_FNAME.len;
-  }
-  i = 0; while (i < K_MP_ATT_3.len) { smtp_body[pos + i] = cd[K_MP_ATT_3.off + i]; i += 1; } pos += K_MP_ATT_3.len;
-  if (fl > 0) {
-    i = 0; while (i < fl) { let c = mem[fo + i]; smtp_body[pos + i] = (c == 34 || c == 13 || c == 10) ? 95 : c; i += 1; } pos += fl;
-  } else {
-    i = 0; while (i < K_DEF_FNAME.len) { smtp_body[pos + i] = cd[K_DEF_FNAME.off + i]; i += 1; } pos += K_DEF_FNAME.len;
-  }
-  i = 0; while (i < K_MP_ATT_4.len) { smtp_body[pos + i] = cd[K_MP_ATT_4.off + i]; i += 1; } pos += K_MP_ATT_4.len;
+  // Pass 2: Read each file into reusable M_DYNAMIC (re-verifying O_NOFOLLOW/S_ISREG/bounds against TOCTOU) & base64-encode into smtp_body
+  let pass2_raw = 0;
+  idx = 0;
+  while (idx < att_cnt) {
+    let ab = OB_ATTS_BASE + idx * OB_ATTS_STRIDE;
+    let abs_len = resolve_spool_path_to_aux(st[ab + 0]);
+    if (abs_len < 0) { return abs_len; }
 
-  let si = 0;
-  let col = 0;
-  while (si < fsize) {
-    let b0 = mem[M_DYNAMIC + si];
-    let b1 = (si + 1 < fsize) ? mem[M_DYNAMIC + si + 1] : 0;
-    let b2 = (si + 2 < fsize) ? mem[M_DYNAMIC + si + 2] : 0;
-    let rem = fsize - si;
-    smtp_body[pos] = cd[K_B64_ALPHA.off + ((b0 >> 2) & 63)];
-    smtp_body[pos + 1] = cd[K_B64_ALPHA.off + (((b0 & 3) << 4) | ((b1 >> 4) & 15))];
-    smtp_body[pos + 2] = rem >= 2 ? cd[K_B64_ALPHA.off + (((b1 & 15) << 2) | ((b2 >> 6) & 3))] : 61;
-    smtp_body[pos + 3] = rem >= 3 ? cd[K_B64_ALPHA.off + (b2 & 63)] : 61;
-    pos += 4;
-    col += 4;
-    if (col >= 76) {
-      smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2;
-      col = 0;
+    let fd = c_open(@aux(AUX_STR, abs_len + 1), 0xA0000, 0);
+    if (fd < 0) { return -4; }
+    if (c_fstat(fd, @aux(AUX_STAT, 144)) != 0) { c_close(fd); return -5; }
+    let mode = aux_ld32le(AUX_STAT + 24);
+    if ((mode & 0xF000) != 0x8000) { c_close(fd); return -5; }
+    let fsize = aux_ld64le(AUX_STAT + 48);
+    if (fsize < 0 || fsize > MAX_ATT_BYTES || pass2_raw + fsize > MAX_ATT_BYTES) { c_close(fd); return -6; }
+    pass2_raw += fsize;
+
+    let f_sp = st[ab + 1];
+    let m_sp = st[ab + 2];
+    let fl = sp_len(f_sp) > 0 ? sp_len(f_sp) : K_DEF_FNAME.len;
+    let ml = sp_len(m_sp) > 0 ? sp_len(m_sp) : K_DEF_MIME.len;
+    let part_need = ((fsize / 3 + 2) * 4) + ((fsize / 57 + 4) * 2) + 256 + ml + fl * 2;
+    if (pos + part_need + btok_len + 16 > 25165824) { c_close(fd); return -9; }
+    if (pos + part_need + btok_len + 16 > body_cap) {
+      let grow_to = pos + part_need + btok_len + 16;
+      region_grow(smtp_body, grow_to - body_cap);
+      body_cap = region_len(smtp_body);
     }
-    si += 3;
-  }
-  if (col > 0) { smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2; }
 
+    if (em_ensure_mem(M_DYNAMIC + fsize + 64) < 0) { c_close(fd); return -7; }
+    let got = 0;
+    while (got < fsize) {
+      let rem = fsize - got;
+      if (rem > 65536) { rem = 65536; }
+      let r = c_read(fd, @mem(M_DYNAMIC + got, rem), rem);
+      if (r <= 0) { break; }
+      got += r;
+    }
+    c_close(fd);
+    if (got != fsize) { return -8; }
+
+    smtp_body[pos] = 45; smtp_body[pos + 1] = 45; pos += 2;
+    i = 0; while (i < btok_len) { smtp_body[pos + i] = smtp_cfg[btok_off + i]; i += 1; } pos += btok_len;
+    smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2;
+    i = 0; while (i < K_MP_ATT_1.len) { smtp_body[pos + i] = cd[K_MP_ATT_1.off + i]; i += 1; } pos += K_MP_ATT_1.len;
+    pos = write_sanitized_mime(m_sp, pos);
+    i = 0; while (i < K_MP_ATT_2.len) { smtp_body[pos + i] = cd[K_MP_ATT_2.off + i]; i += 1; } pos += K_MP_ATT_2.len;
+    pos = write_sanitized_fname(f_sp, pos);
+    i = 0; while (i < K_MP_ATT_3.len) { smtp_body[pos + i] = cd[K_MP_ATT_3.off + i]; i += 1; } pos += K_MP_ATT_3.len;
+    pos = write_sanitized_fname(f_sp, pos);
+    i = 0; while (i < K_MP_ATT_4.len) { smtp_body[pos + i] = cd[K_MP_ATT_4.off + i]; i += 1; } pos += K_MP_ATT_4.len;
+
+    let si = 0;
+    let col = 0;
+    while (si < fsize) {
+      let b0 = mem[M_DYNAMIC + si];
+      let b1 = (si + 1 < fsize) ? mem[M_DYNAMIC + si + 1] : 0;
+      let b2 = (si + 2 < fsize) ? mem[M_DYNAMIC + si + 2] : 0;
+      let rem = fsize - si;
+      smtp_body[pos] = cd[K_B64_ALPHA.off + ((b0 >> 2) & 63)];
+      smtp_body[pos + 1] = cd[K_B64_ALPHA.off + (((b0 & 3) << 4) | ((b1 >> 4) & 15))];
+      smtp_body[pos + 2] = rem >= 2 ? cd[K_B64_ALPHA.off + (((b1 & 15) << 2) | ((b2 >> 6) & 3))] : 61;
+      smtp_body[pos + 3] = rem >= 3 ? cd[K_B64_ALPHA.off + (b2 & 63)] : 61;
+      pos += 4;
+      col += 4;
+      if (col >= 76) {
+        smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2;
+        col = 0;
+      }
+      si += 3;
+    }
+    if (col > 0) { smtp_body[pos] = 13; smtp_body[pos + 1] = 10; pos += 2; }
+    idx += 1;
+  }
+
+  // Closing boundary
   smtp_body[pos] = 45; smtp_body[pos + 1] = 45; pos += 2;
   i = 0; while (i < btok_len) { smtp_body[pos + i] = smtp_cfg[btok_off + i]; i += 1; } pos += btok_len;
   smtp_body[pos] = 45; smtp_body[pos + 1] = 45; smtp_body[pos + 2] = 13; smtp_body[pos + 3] = 10; pos += 4;

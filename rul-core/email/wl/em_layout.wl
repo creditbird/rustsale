@@ -119,6 +119,11 @@ const PM_HAS_REMOTE_IMG = 100;     // 0/1
 const PM_LIST_UNSUB = 101;         // span: first https:// or mailto: URL from List-Unsubscribe (or 0)
 const PM_AUTH_SUMMARY = 102;       // span: "spf=...; dkim=...; dmarc=..." (or 0)
 const PM_HTML_VERSION = 103;       // 2
+// RS #609: Outbound forward/no-threading & multi-attachment (0..16) argument slots in em.st[112..130)
+const ST_ARG_NO_THREAD = 112;      // 0/1: disable In-Reply-To, References & auto "Re: "
+const ST_ARG_ATT_COUNT = 113;      // 0..16: number of staged attachment IDs
+const ST_ARG_ATTS_MAX = 16;
+const ST_ARG_ATTS_BASE = 114;      // 16 words [114..130): stagedAttachmentId spans (slot 0 mirrored to ST_ARG_ATT_SP)
 // Per-attachment/inline parsed descriptors: up to 32 slots, 8 i64 words each at em.st[560..816)
 //   +0: fname_sp, +1: mime_sp, +2: type_sp, +3: relpath_sp, +4: size_bytes, +5: sha_sp,
 //   +6: inline_cid_sp, +7: is_inline (0/1)
@@ -144,6 +149,15 @@ const OB_ATT_PATH_SP = 269;
 const OB_ATT_FNAME_SP = 270;
 const OB_ATT_MIME_SP = 271;
 const OB_STR_POS = 272;
+const OB_ATT_COUNT = 273;          // 0..16: number of attachments on claimed outbox job (-1 on overflow)
+const OB_NO_THREAD = 274;          // 0/1: disableThreading persisted from content_json
+const OB_ATTS_MAX = 16;
+const OB_ATTS_STRIDE = 3;          // +0: path_sp, +1: fname_sp, +2: mime_sp
+const OB_ATTS_BASE = 400;          // 16 * 3 = 48 words [400..448) (slot 0 mirrored to OB_ATT_PATH_SP/FNAME/MIME)
+// Temp staged attachment validation descriptors in em.st[820..900): 16 * 5 = 80 words
+//   +0: mtype_sp, +1: mime_sp, +2: fname_sp, +3: path_sp, +4: size_bytes
+const ST_STG_BASE = 820;
+const ST_STG_STRIDE = 5;
 
 // Test/Save account config fields in em.st[320..400)
 const CFG_ID = 320;
