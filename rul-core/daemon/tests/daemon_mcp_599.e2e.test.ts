@@ -99,6 +99,8 @@ beforeAll(async () => {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   mcpBin = build("build-rul-mcp.sh");
   const daemonBin = build("build-rul-daemon.sh");
+  // chat_start zalo needs a real Zalo worker; never rely on an installed /opt/rsale copy (absent on CI).
+  const zaloBin = process.env.RSALE_ZALO_WORKER_BIN || build("build-rul-zalo-worker.sh");
   writeFileSync(
     join(dataDir, "local-api-clients.json"),
     JSON.stringify([
@@ -123,6 +125,7 @@ beforeAll(async () => {
       "--port", "0",
       "--worker-bin", WORKER_BIN,
       "--engine-bin", ENGINE_BIN,
+      "--zalo-worker-bin", zaloBin,
     ],
     {
       stdin: "ignore",
