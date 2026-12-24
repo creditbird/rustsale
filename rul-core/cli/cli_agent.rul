@@ -1425,6 +1425,7 @@ $bw = Call 38($on)
 $bok = CmpEq $bw 0
 $bbad = MaskNot $bok
 If $bbad
+$zb = Call 22(Q_NOBAK.off, Q_NOBAK.len)
 $a3 = Call 52(S_FAILED.off, S_FAILED.len)
 Return 0
 End

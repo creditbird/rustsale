@@ -494,4 +494,40 @@ describe("agent setup: read-only files, missing skills dirs, token limit", () =>
     expect(r.out + r.err).toContain("TOKEN_LIMIT");
     expect(r.code).toBe(1);
   });
+
+  test("backup is omitted when the config directory is read-only, and points to a real file when writable", () => {
+    // Read-only config directory: backup cannot be written -> action=failed and backup=null
+    const wRo = world();
+    const roBody = '{"mcpServers":{"other":{"command":"x"}}}';
+    const roCfg = wRo.put(".cursor/mcp.json", roBody);
+    chmodSync(roCfg, 0o600);
+    chmodSync(dirname(roCfg), 0o500);
+    try {
+      const r = wRo.run("agent", "setup", "--register-mcp", "cursor");
+      expect(r.code).toBe(1);
+      const out = JSON.parse(r.out);
+      expect(out.ok).toBe(false);
+      expect(out.mcp[0]).toMatchObject({ client: "cursor", action: "failed", backup: null });
+    } finally {
+      chmodSync(dirname(roCfg), 0o700);
+    }
+    expect(readFileSync(roCfg, "utf8")).toBe(roBody);
+    expect(readdirSync(dirname(roCfg))).toEqual(["mcp.json"]);
+
+    // Writable config directory: backup is written -> backup points to an existing 0600 file with original bytes
+    const wOk = world();
+    const okBody = '{"mcpServers":{"other":{"command":"x"}}}';
+    wOk.put(".cursor/mcp.json", okBody);
+    const rOk = wOk.run("agent", "setup", "--register-mcp", "cursor");
+    expect(rOk.code).toBe(0);
+    const outOk = JSON.parse(rOk.out);
+    expect(outOk.ok).toBe(true);
+    const entry = outOk.mcp[0];
+    expect(entry.action).toBe("registered");
+    expect(typeof entry.backup).toBe("string");
+    expect(entry.backup.length).toBeGreaterThan(0);
+    expect(existsSync(entry.backup)).toBe(true);
+    expect(readFileSync(entry.backup, "utf8")).toBe(okBody);
+    expect(mode(entry.backup)).toBe(0o600);
+  });
 });
