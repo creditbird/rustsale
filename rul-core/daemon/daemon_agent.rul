@@ -271,7 +271,8 @@ Return $r
 End 0
 
 # cli_path() -> length (with NUL) when buf[0..] names an executable rsale-cli
-# (RSALE_CLI_BIN strictly if set and non-empty; else beside the daemon, else /opt/rsale), else 0
+# (RSALE_CLI_BIN strictly if set and non-empty, and must be an absolute path starting with "/";
+#  else beside the daemon, else /opt/rsale), else 0
 Func 3
 local %len = 0
 local %i = 1

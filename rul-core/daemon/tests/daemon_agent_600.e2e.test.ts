@@ -46,13 +46,20 @@ function build(script: string): string {
   return r.stdout.toString().trim().split("\n").pop()!;
 }
 
-async function start(bin: string, stderrName: string, dir = dataDir, extraEnv: Record<string, string> = {}) {
+async function start(
+  bin: string,
+  stderrName: string,
+  dir = dataDir,
+  extraEnv: Record<string, string> = {},
+  cwd?: string,
+) {
   const stderrPath = join(root, stderrName);
   const proc = Bun.spawn([bin, "--data-dir", dir, "--secret-store", "file", "--port", "0"], {
     stdin: "ignore",
     stdout: "ignore",
     stderr: Bun.file(stderrPath),
     env: { ...env, ...extraEnv },
+    ...(cwd ? { cwd } : {}),
   });
   const deadline = Date.now() + 10_000;
   let url = "";
@@ -380,11 +387,14 @@ describe("RS #600 agent.*", () => {
     copyFileSync(join(dataDir, "local-api-clients.json"), join(loneData, "local-api-clients.json"));
     const pathWithCli = `${dirname(cliBin)}:${process.env.PATH ?? ""}`;
 
-    // Bare name "rsale-cli" must be rejected (UNSUPPORTED_OP), never searched on PATH or fallen back
-    const dBare = await start(bin, "lone-bare.stderr.log", loneData, {
-      PATH: pathWithCli,
-      RSALE_CLI_BIN: "rsale-cli",
-    });
+    // Bare name "rsale-cli" must be rejected (UNSUPPORTED_OP), even when cwd and PATH both have executable rsale-cli
+    const dBare = await start(
+      bin,
+      "lone-bare.stderr.log",
+      loneData,
+      { PATH: pathWithCli, RSALE_CLI_BIN: "rsale-cli" },
+      dirname(cliBin),
+    );
     try {
       const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, dBare.url);
       expect(r.json.ok).toBe(false);
@@ -396,10 +406,13 @@ describe("RS #600 agent.*", () => {
     }
 
     // Even when a real rsale-cli sits beside rsale-daemon, a relative RSALE_CLI_BIN must not fall back
-    const dSibling = await start(daemonBin, "sibling-bare.stderr.log", loneData, {
-      PATH: pathWithCli,
-      RSALE_CLI_BIN: "rsale-cli",
-    });
+    const dSibling = await start(
+      daemonBin,
+      "sibling-bare.stderr.log",
+      loneData,
+      { PATH: pathWithCli, RSALE_CLI_BIN: "rsale-cli" },
+      dirname(cliBin),
+    );
     try {
       const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, dSibling.url);
       expect(r.json.ok).toBe(false);
