@@ -511,3 +511,145 @@ func uid_list_set(idx, val) {
 func uid_list_get(idx) {
   return m_ld64le(M_UID_LIST + idx * 8);
 }
+
+// ---------------- RS #657: stored text is always valid UTF-8 ----------------
+const UTF_CUT = 4;
+const UTF_SCR = 0x618000;      // above em_mime HTML_MEM_NEED: transcoding scratch for large text
+
+// Charset modes: 0 = undeclared/us-ascii, 1 = utf-8 or unsupported, 2 = latin-1/windows-1252, 3 = windows-1258.
+// Adding UTF_CUT says the input was cut at a length cap, so an unfinished last character is dropped.
+
+// Length of the UTF-8 sequence at mem[p] (p < en): 1..4 = complete, 0 = invalid, -1 = valid so far but unfinished.
+func utf8_seq(p, en) {
+  let c = mem[p];
+  if (c < 0x80) { return 1; }
+  if (c < 0xC2 || c > 0xF4) { return 0; }
+  let n = c < 0xE0 ? 2 : (c < 0xF0 ? 3 : 4);
+  let lo = 0x80; let hi = 0xBF;
+  if (c == 0xE0) { lo = 0xA0; }
+  if (c == 0xED) { hi = 0x9F; }
+  if (c == 0xF0) { lo = 0x90; }
+  if (c == 0xF4) { hi = 0x8F; }
+  let k = 1;
+  while (k < n) {
+    if (p + k >= en) { return -1; }
+    let d = mem[p + k];
+    if (d < lo || d > hi) { return 0; }
+    lo = 0x80; hi = 0xBF;
+    k += 1;
+  }
+  return n;
+}
+
+// 1 = valid UTF-8; 2 = valid multi-byte text with an unfinished last character; 0 = anything else.
+func utf8_scan(off, len) {
+  let i = 0;
+  let multi = 0;
+  while (i < len) {
+    let n = utf8_seq(off + i, off + len);
+    if (n == -1 && multi) { return 2; }
+    if (n <= 0) { return 0; }
+    if (n > 1) { multi = 1; }
+    i += n;
+  }
+  return 1;
+}
+
+// Code point of byte b (>= 0x80) in windows-1252 (mode 0/2) or windows-1258 (mode 3).
+func cp125x(b, mode) {
+  if (mode == 3) {
+    if (b == 0x8A || b == 0x8E || b == 0x9A || b == 0x9E) { return 0xFFFD; }
+    if (b == 0xC3) { return 0x102; }
+    if (b == 0xCC) { return 0x300; }
+    if (b == 0xD0) { return 0x110; }
+    if (b == 0xD2) { return 0x309; }
+    if (b == 0xD5) { return 0x1A0; }
+    if (b == 0xDD) { return 0x1AF; }
+    if (b == 0xDE) { return 0x303; }
+    if (b == 0xE3) { return 0x103; }
+    if (b == 0xEC) { return 0x301; }
+    if (b == 0xF0) { return 0x111; }
+    if (b == 0xF2) { return 0x323; }
+    if (b == 0xF5) { return 0x1A1; }
+    if (b == 0xFD) { return 0x1B0; }
+    if (b == 0xFE) { return 0x20AB; }
+  }
+  if (b >= 0xA0) { return b; }
+  if (b == 0x80) { return 0x20AC; }
+  if (b == 0x82) { return 0x201A; }
+  if (b == 0x83) { return 0x192; }
+  if (b == 0x84) { return 0x201E; }
+  if (b == 0x85) { return 0x2026; }
+  if (b == 0x86) { return 0x2020; }
+  if (b == 0x87) { return 0x2021; }
+  if (b == 0x88) { return 0x2C6; }
+  if (b == 0x89) { return 0x2030; }
+  if (b == 0x8A) { return 0x160; }
+  if (b == 0x8B) { return 0x2039; }
+  if (b == 0x8C) { return 0x152; }
+  if (b == 0x8E) { return 0x17D; }
+  if (b == 0x91) { return 0x2018; }
+  if (b == 0x92) { return 0x2019; }
+  if (b == 0x93) { return 0x201C; }
+  if (b == 0x94) { return 0x201D; }
+  if (b == 0x95) { return 0x2022; }
+  if (b == 0x96) { return 0x2013; }
+  if (b == 0x97) { return 0x2014; }
+  if (b == 0x98) { return 0x2DC; }
+  if (b == 0x99) { return 0x2122; }
+  if (b == 0x9A) { return 0x161; }
+  if (b == 0x9B) { return 0x203A; }
+  if (b == 0x9C) { return 0x153; }
+  if (b == 0x9E) { return 0x17E; }
+  if (b == 0x9F) { return 0x178; }
+  return 0xFFFD;
+}
+
+// Writes mem[src..src+len) as valid UTF-8 into the span out_sp = dst | (cap << 32), no overlap.
+// Never writes part of a character.
+func utf8_fix(src, len, out_sp, cs) {
+  let dst = sp_off(out_sp); let cap = sp_len(out_sp);
+  let cut = cs >= UTF_CUT ? 1 : 0;
+  let mode = cs >= UTF_CUT ? cs - UTF_CUT : cs;
+  let scan = utf8_scan(src, len);
+  let keep = (scan != 0) ? 1 : 0;
+  let i = 0;
+  let op = 0;
+  while (i < len) {
+    let n = utf8_seq(src + i, src + len);
+    // An unfinished tail is dropped from real UTF-8, and from undeclared/utf-8 text that was cut.
+    if (n == -1 && (scan == 2 || mode == 1 || (mode == 0 && cut))) { break; }
+    if (n > 0 && (keep || mode <= 1)) {
+      if (op + n > cap) { break; }
+      m_cpy(dst + op, src + i, n);
+      op += n;
+      i += n;
+      continue;
+    }
+    let cp = mode == 1 ? 0xFFFD : cp125x(mem[src + i], mode);
+    if (mem[src + i] < 0x80) { cp = mem[src + i]; }
+    let w = cp < 0x80 ? 1 : (cp < 0x800 ? 2 : 3);
+    if (op + w > cap) { break; }
+    if (w == 1) {
+      mem[dst + op] = cp;
+    } else if (w == 2) {
+      mem[dst + op] = 0xC0 | (cp >> 6);
+      mem[dst + op + 1] = 0x80 | (cp & 0x3F);
+    } else {
+      mem[dst + op] = 0xE0 | (cp >> 12);
+      mem[dst + op + 1] = 0x80 | ((cp >> 6) & 0x3F);
+      mem[dst + op + 2] = 0x80 | (cp & 0x3F);
+    }
+    op += w;
+    i += 1;
+  }
+  return op;
+}
+
+// Last check before a text value is bound to SQLite: returns the span to bind (span = off | len << 32).
+func utf8_gate(off, len) {
+  if (len <= 0 || utf8_scan(off, len) == 1) { return off | (len << 32); }
+  if (em_ensure_mem(UTF_SCR + len * 3) < 0) { return off; }
+  let n = utf8_fix(off, len, sp_mk(UTF_SCR, len * 3), 0);
+  return UTF_SCR | (n << 32);
+}
