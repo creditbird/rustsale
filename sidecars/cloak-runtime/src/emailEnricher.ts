@@ -284,6 +284,9 @@ export type PinnedRequestInit = RequestInit & { tls?: { serverName?: string; ca?
 
 // Rewrites a request so the connection goes to `address` while Host, SNI and certificate verification keep using
 // the original name. keepalive is off so a pooled connection is never reused for another name on the same address.
+// HTTP_PROXY / HTTPS_PROXY are honoured (RS #668): the proxy is then asked for the pinned address, never for the
+// name. The user's proxy is trusted to follow the request target (RFC 9112 3.2.2); one that routes by Host or SNI
+// resolves the name itself. A NO_PROXY entry written as a host name does not match the pinned address.
 export function pinToAddress(url: URL, address: string, init: PinnedRequestInit): { url: string; init: PinnedRequestInit } {
   const pinned = new URL(url.toString());
   pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;

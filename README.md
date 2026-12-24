@@ -47,6 +47,8 @@ The Linux desktop app renders natively on **GTK 4 / NSH `0.10.1`** with pure Typ
 | **Lead Gen & CRM Pipeline** | Google Maps headless scraping (`cloak-runtime`), leads/categories/contacts/deals Kanban pipeline, multi-step campaigns, quick replies & templates, `.csv`/`.xlsx` lead import & `.csv` export, and `.rsbak` backup/restore. |
 | **CLI-First + Thin MCP** | Full-coverage `rsale-cli` (25 groups, `--json --compact --fields ... --limit 20`), thin 16-tool `rsale-mcp` (~1,211 cl100k tokens), and compact AI skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~680 tokens). |
 
+> **Proxy:** the Google Maps email lookup honours `HTTP_PROXY` / `HTTPS_PROXY` and asks the proxy for the IP address it has already checked, not the host name. It relies on the proxy following the requested address rather than re-routing by `Host` or TLS SNI. A `NO_PROXY` entry written as a host name does not apply to these lookups.
+
 ## Quick Start
 
 ### 1. Desktop Linux
