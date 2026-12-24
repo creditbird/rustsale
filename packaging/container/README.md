@@ -40,7 +40,7 @@ install -D -m 0644 skills/rsale/SKILL.md "$STAGE/skills/rsale/SKILL.md"
 podman build \
   --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rsale-headless:0.1.0-62 \
+  -t localhost/rsale-headless:0.1.0-63 \
   "$STAGE"
 
 rm -rf "$STAGE"
@@ -65,7 +65,7 @@ podman run -d --name rsale-headless-test \
   -p 127.0.0.1:18787:8787 \
   -v /tmp/rsv4-headless-data:/data:Z \
   -e RUSTSALE_SECRET_STORE=env \
-  localhost/rsale-headless:0.1.0-62
+  localhost/rsale-headless:0.1.0-63
 
 # Kiểm tra healthz từ host (chỉ mở loopback)
 curl -fsS http://127.0.0.1:18787/healthz
@@ -75,7 +75,7 @@ curl -fsS http://127.0.0.1:18787/healthz
 - Mặc định: `RUSTSALE_SECRET_STORE=env` (truyền secret qua `--env-file` quyền `0600`).
 - Chuyển sang lưu file trong `/data/secrets` (`0700`/`0600`):
   - Qua biến môi trường: `-e RUSTSALE_SECRET_STORE=file`
-  - Hoặc qua `CMD` args: `podman run ... localhost/rsale-headless:0.1.0-62 --secret-store file --port 8787`
+  - Hoặc qua `CMD` args: `podman run ... localhost/rsale-headless:0.1.0-63 --secret-store file --port 8787`
 
 ## 3. Triển khai trên VPS bằng systemd Quadlet (rootless)
 
