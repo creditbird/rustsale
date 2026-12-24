@@ -276,7 +276,16 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
     const panelTexts = (mainPanels.length > 0 ? mainPanels : document.body ? [document.body] : [])
       .filter(
         (panel) =>
-          !panel.querySelector('[role="article"], a[href], img, [role="progressbar"], [aria-busy="true"]'),
+          !panel.querySelector('[role="article"], img, [role="progressbar"], [aria-busy="true"]') &&
+          // The real empty page offers one link, to Google Search. Any other link is content.
+          Array.from(panel.querySelectorAll('a[href]')).every(
+            (link, index) =>
+              index === 0 &&
+              (link.getAttribute('href') ?? '').startsWith('/search?') &&
+              ['try google search instead', 'dùng thử google tìm kiếm'].includes(
+                (link.textContent ?? '').trim().toLowerCase(),
+              ),
+          ),
       )
       .map((panel) =>
         ((panel === document.body ? document.body.innerText : panel.textContent) ?? '').slice(0, 2000),

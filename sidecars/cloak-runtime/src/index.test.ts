@@ -2105,3 +2105,67 @@ describe('empty results without a feed (RS #640)', () => {
     expect(fault?.retryable).toBe(true);
   });
 });
+
+// RS #640: the real empty page carries a "search Google instead" link and an "add a
+// missing place" button. Fixtures are captured from Google Maps.
+describe('real empty search page (RS #640)', () => {
+  const FIXTURE_BASE = 'http://127.0.0.1:19999/maps';
+  const SEARCH_URL = `${FIXTURE_BASE}/search/zzqxkwv`;
+  const SEARCH_BOX = '<input id="searchboxinput" name="q" value="zzqxkwv">';
+  const fixture = (name: string) =>
+    readFileSync(new URL(`./test-fixtures/${name}.html`, import.meta.url), 'utf8');
+
+  const scrape = async (html: string) => {
+    let value: { place_urls: string[]; raw_listing_count: number } | undefined;
+    let fault: RuntimeFault | undefined;
+    await withFixturePage(SEARCH_BOX + html, SEARCH_URL, async (page) => {
+      try {
+        value = (await scrapeUnitOnPage(
+          page,
+          {
+            profileDir: '/tmp/p',
+            unitType: 'keyword_search',
+            keyword: 'zzqxkwv',
+            baseUrl: FIXTURE_BASE,
+          } as never,
+          async () => ({ url: SEARCH_URL, title: 'Google Maps' }),
+          inspectGoogleMapsPage,
+        )) as never;
+      } catch (err) {
+        fault = err as RuntimeFault;
+      }
+    });
+    return { value, fault };
+  };
+
+  test.each(['maps-empty-en', 'maps-empty-vi'])('%s completes with 0', async (name) => {
+    const { value, fault } = await scrape(fixture(name));
+    expect(fault).toBeUndefined();
+    expect(value?.raw_listing_count).toBe(0);
+    expect(value?.place_urls).toEqual([]);
+  });
+
+  const en = () => fixture('maps-empty-en');
+  test.each([
+    ['an unknown link label', () => en().replace('Try Google Search instead', 'Visit our sponsor')],
+    ['a link outside /search', () => en().replace('href="/search?', 'href="/url?')],
+    ['an external link', () => en().replace('href="/search?', 'href="https://ads.example/search?')],
+    ['a protocol-relative link', () => en().replace('href="/search?', 'href="//ads.example/search?')],
+    ['a second link', () => en().replace('<button', '<a href="/ad">Ad</a><button')],
+    ['a card', () => en().replace('<button', '<div role="article">Quán A</div><button')],
+    ['unrelated text', () => en().replace("Google Maps can't find", 'Cannot find a plumber? Ask')],
+  ])('the empty page with %s is not an empty result', async (_label, html) => {
+    const { value, fault } = await scrape(html());
+    expect(value).toBeUndefined();
+    expect(fault?.kind).toBe('feed_not_found');
+  });
+
+  // Records current behaviour: a partial match is scraped like any result list.
+  test('a partial-match feed returns its place', async () => {
+    const { value, fault } = await scrape(fixture('maps-partial-match-vi'));
+    expect(fault).toBeUndefined();
+    expect(value?.raw_listing_count).toBe(1);
+    expect(value?.place_urls).toHaveLength(1);
+    expect(value?.place_urls[0]).toContain('/maps/place/Ho%C3%A0n+Ki%E1%BA%BFm/');
+  });
+});
