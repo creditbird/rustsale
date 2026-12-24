@@ -836,6 +836,59 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     }
   });
 
+  test("RS #642 createJob: grid flags are validated by the worker, the cell cap is 10000, and start:true runs the job", async () => {
+    const dataDir = join(tmpRoot, "gmaps-642-data");
+    mkdirSync(dataDir, { recursive: true });
+    const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+      RUSTSALE_SIDECAR_PATH: mockSidecarPath,
+    });
+    const grid = (extra: Record<string, unknown>) =>
+      w.call("googleMaps.createJob", { mode: "grid", keyword: "nha khoa", location: "Q1", ...extra });
+    const box = [10.76, 10.78, 106.69, 106.71];
+    const rejected: Array<[Record<string, unknown>, string]> = [
+      [{}, "--bbox (bbox) is required"],
+      [{ bbox: [10.76, 10.78, 106.69] }, "--bbox (bbox) is required"],
+      [{ bbox: [10.78, 10.76, 106.69, 106.71] }, "--bbox (bbox) min must be less than max"],
+      [{ bbox: [10.76, 10.78, 106.71, 106.69] }, "--bbox (bbox) min must be less than max"],
+      [{ bbox: [-91, 10.78, 106.69, 106.71] }, "--bbox (bbox) out of range"],
+      [{ bbox: [10.76, 10.78, 106.69, 181] }, "--bbox (bbox) out of range"],
+      [{ bbox: box, step_km: 0 }, "--step-km (step_km) must be from 0.2 to 50"],
+      [{ bbox: box, step_km: -1 }, "--step-km (step_km) must be from 0.2 to 50"],
+      [{ bbox: box, step_km: 51 }, "--step-km (step_km) must be from 0.2 to 50"],
+      [{ bbox: box, step_km: "1km" }, "--step-km (step_km) must be from 0.2 to 50"],
+      [{ bbox: box, stepKm: "1" }, "--step-km (step_km) must be from 0.2 to 50"],
+      [{ bbox: "a,b,c,d" }, "--bbox (bbox) is required"],
+      [{ bbox: [8, 23, 102, 110], step_km: 0.5 }, "grid exceeds 10000 cells"],
+    ];
+    for (const [extra, message] of rejected) {
+      const r = await grid(extra);
+      expect(r.err?.code).toBe(-100);
+      expect(String(r.err?.message)).toContain(message);
+    }
+
+    // Between the old silent 1000 clamp and the 10000 cap: every planned cell becomes a unit.
+    const wide = { bbox: [10.0, 10.3, 106.0, 106.3], step_km: 1.0 };
+    const plan = await w.call("googleMapsMore.planGrid", wide);
+    expect(plan.ok.estimated_cells).toBeGreaterThan(1000);
+    const big = await grid(wide);
+    expect(big.ok.status).toBe("queued");
+    expect(big.ok.total_units).toBe(plan.ok.estimated_cells);
+
+    // start:true runs the new job at once when the worker is idle (what the UI does with resumeJob).
+    const started = await grid({ bbox: box, step_km: 1.0, start: true });
+    expect(started.err).toBeUndefined();
+    expect(started.ok.status).toBe("running");
+
+    // While it runs, a second start:true job stays queued and the reply says so.
+    const waiting = await grid({ bbox: box, step_km: 1.0, start: true });
+    expect(waiting.err).toBeUndefined();
+    expect(waiting.ok.status).toBe("queued");
+    expect(String(waiting.ok.note)).toContain("maps resume");
+
+    await w.call("googleMaps.cancelJob", { job_id: started.ok.id });
+    expect(await w.close()).toBe(0);
+  });
+
   test("startup crash recovery marks stale running jobs as interrupted and restores unit attempt_count", async () => {
     const dataDir = join(tmpRoot, "crash-data");
     mkdirSync(dataDir, { recursive: true });
