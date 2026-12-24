@@ -1020,4 +1020,37 @@ describe("rsale-tg-worker UTF-8 safe caps (RS #667)", () => {
       } finally { await w.stop(); }
     });
   }, 60000);
+
+  // the 140-byte cap applies to the first name before the last name is appended, so the broken character is mid-string
+  test("long first name followed by a last name is stored as valid UTF-8", async () => {
+    const dir = fs.mkdtempSync(path.join(TMP, "utf8-last-"));
+    const dbPath = createLegacyDb(dir);
+    const tok = crypto.randomBytes(32);
+    const first = "a" + "ạ".repeat(61);
+    const uid = 900009n;
+    const user = Buffer.concat([le32(0x4b46c37e), le32(7), le32(0), le64(uid), le64(5n), tlstr(first), tlstr("Nguyễn")]);
+    let qr = 0;
+    const handler: Handler = (r) => {
+      const id = cid(r);
+      if (id === ID.exportLoginToken) {
+        if (++qr === 1) return [rpcResult(r.mid, loginToken(Math.floor(Date.now() / 1000) + 30, tok)), loginUpdate()];
+        return [rpcResult(r.mid, Buffer.concat([le32(ID.loginTokenSuccess), authorization(777002n)]))];
+      }
+      if (id === M.getDialogs) return [rpcResult(r.mid, tlDialogs([tlDialog(uid, 301)], [tlMessage({ id: 301, peer: uid, from: uid, text: "xin chào" })], [], [user]))];
+      if (id === M.getState) return [rpcResult(r.mid, tlState(10, 1))];
+      return [rpcResult(r.mid, BOOL_TRUE)];
+    };
+    await withDc(handler, async (port, key, salt) => {
+      const w = new Worker(dir, edgeEnv(port, key, salt));
+      try {
+        await w.rpc("conversationNetwork.startTelegramQr", { attemptId: "u8l" });
+        await w.event("telegram-login-success");
+        const db = new Database(dbPath);
+        try {
+          const row = await w.until(() => db.query("SELECT CAST(display_name AS BLOB) AS b FROM channel_identities WHERE external_id='900009'").get() as { b: Uint8Array } | undefined ?? undefined, 10000);
+          expect(new TextDecoder("utf-8", { fatal: true }).decode(row.b)).toBe("a" + "ạ".repeat(46) + " Nguyễn");
+        } finally { db.close(); }
+      } finally { await w.stop(); }
+    });
+  }, 60000);
 });

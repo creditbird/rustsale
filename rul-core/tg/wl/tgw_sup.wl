@@ -206,15 +206,31 @@ func sup_utf8_len(src, len) {
   if (i + need > len) { return i; }
   return len;
 }
+// Copy keeping only whole UTF-8 sequences. A vendored cap can break a character in the middle of a
+// string (first name cut at 140 bytes, then the last name appended), so trimming the tail is not enough.
+func sup_utf8_copy(dst, src, len) {
+  let i = 0;
+  let n = 0;
+  while (i < len) {
+    let b = mem[src + i];
+    let need = b >= 240 ? 4 : (b >= 224 ? 3 : (b >= 192 ? 2 : (b >= 128 ? 0 : 1)));
+    let k = 1;
+    while (k < need && i + k < len && (mem[src + i + k] & 192) == 128) { k = k + 1; }
+    if (k == need) { cpy(dst + n, src + i, need); n = n + need; }
+    i = i + k;
+  }
+  return n;
+}
 func sup_in_copy(src, len) {
   if (src == 0 || len <= 0) { return 0; }
   len = sup_utf8_len(src, len);
   if (len <= 0) { return 0; }
   let d = sup_in_alloc(len + 1);
   if (d == 0) { return 0; }
-  cpy(d, src, len);
-  mem[d + len] = 0;
-  return sp_mk(d, len);
+  let n = sup_utf8_copy(d, src, len);
+  if (n <= 0) { return 0; }
+  mem[d + n] = 0;
+  return sp_mk(d, n);
 }
 func sup_in_cd(o, n) {
   let d = sup_in_alloc(n + 1);
@@ -1353,7 +1369,7 @@ func sup_open_tmp_safe(po, pl) {
 func sup_set_dl_meta(sz, mime_sp, fn_sp) {
   st64le(OB_DL_SZ, sz < 0 ? 0 : sz);
   let mime_o = sp_off(mime_sp); let mime_l = sp_len(mime_sp);
-  if (mime_l > 128) { mime_l = 128; }
+  if (mime_l > 128) { mime_l = sup_utf8_len(mime_o, 128); }
   if (mime_o > 0 && mime_l > 0) {
     cpy(L_WC + 12288, mime_o, mime_l);
     st64le(OB_DL_MIME, sp_mk(L_WC + 12288, mime_l));
@@ -1362,7 +1378,7 @@ func sup_set_dl_meta(sz, mime_sp, fn_sp) {
     st64le(OB_DL_MIME, sp_mk(L_WC + 12288, MT_BIN.len));
   }
   let fn_o = sp_off(fn_sp); let fn_l = sp_len(fn_sp);
-  if (fn_l > 255) { fn_l = 255; }
+  if (fn_l > 255) { fn_l = sup_utf8_len(fn_o, 255); }
   if (fn_o > 0 && fn_l > 0) {
     cpy(L_WC + 12544, fn_o, fn_l);
     st64le(OB_DL_FNAME, sp_mk(L_WC + 12544, fn_l));

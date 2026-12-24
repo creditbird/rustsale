@@ -1495,3 +1495,89 @@ describe("RS #667 — zalo worker UTF-8 safe cuts", () => {
     }
   }, 60_000);
 });
+
+// RS #667 (second round): every cut must land on a character boundary and no field may spill into its neighbour.
+describe("RS #667 — zalo worker field caps", () => {
+  const validUtf8 = (b: Uint8Array) => {
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(b);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  async function ingest(tag: string, msgs: Record<string, unknown>[], check: (d: Database) => void) {
+    const env = await startEnv({
+      tag,
+      seed: (db) => seedGroup(db, 10, "grp_alpha", "Nhom Alpha"),
+      onWsOpen(c) {
+        c.zca(521, 0, 2, { data: { msgs: [], groupMsgs: msgs.map((m, i) => gm(`${tag}_${i}`, { actionId: String(63001 + i), ts: String(T1 + i * 1000), ...m })) } });
+      },
+    });
+    try {
+      await waitUntil(() => msgs.every((_, i) => env.worker.deltaIds().includes(`${tag}_${i}`)), 20000, `${tag} deltas`);
+      const d = env.ro();
+      try {
+        check(d);
+      } finally {
+        d.close();
+      }
+    } finally {
+      await env.close();
+    }
+  }
+  const blob = (d: Database, col: string, pmid: string) => (d.query(`SELECT CAST(${col} AS BLOB) b FROM messages WHERE provider_message_id=?1`).get(pmid) as any).b as Uint8Array;
+  const json = (d: Database, pmid: string) => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(blob(d, "content_json", pmid)));
+
+  // `{"k":"` is 6 bytes and every "ạ" is 3, so byte 4000 falls inside a character
+  const bigParams = { k: "ạ".repeat(1500) };
+
+  test("object params over the cap", async () => {
+    await ingest("cap_po", [{ msgType: "chat.ecard", content: { title: "t", params: bigParams } }], (d) => {
+      expect(validUtf8(blob(d, "content_json", "cap_po_0"))).toBe(true);
+      expect(JSON.stringify(bigParams).startsWith(json(d, "cap_po_0").params)).toBe(true);
+    });
+  }, 60_000);
+
+  test("string params over the cap (object and string content)", async () => {
+    const params = "ab" + "ạ".repeat(1500);
+    const card = { title: "t", params };
+    await ingest("cap_ps", [{ msgType: "chat.ecard", content: card }, { msgType: "chat.ecard", content: JSON.stringify(card) }], (d) => {
+      for (const id of ["cap_ps_0", "cap_ps_1"]) {
+        expect(validUtf8(blob(d, "content_json", id))).toBe(true);
+        expect(params.startsWith(json(d, id).params)).toBe(true);
+      }
+    });
+  }, 60_000);
+
+  test("raw payload over the cap", async () => {
+    // four paddings so that at least three of them put the cap inside a character, wherever the key order puts it
+    await ingest("cap_raw", [0, 1, 2].map((n) => ({ content: "x".repeat(n + 1) + "ạ".repeat(12000) })), (d) => {
+      for (let i = 0; i < 3; i++) expect(validUtf8(blob(d, "raw_payload_json", `cap_raw_${i}`))).toBe(true);
+    });
+  }, 60_000);
+
+  test("overlong title, href and thumb leave the message text alone (object and string content)", async () => {
+    const card = { description: "noi dung that cua tin", title: "T".repeat(5000), href: "https://example.test/" + "h".repeat(7000), thumb: "https://example.test/" + "i".repeat(7000) };
+    await ingest("cap_ov", [{ msgType: "chat.ecard", content: card }, { msgType: "chat.ecard", content: JSON.stringify(card) }], (d) => {
+      for (const id of ["cap_ov_0", "cap_ov_1"]) {
+        const text = new TextDecoder().decode(blob(d, "text_content", id));
+        expect(json(d, id).title).toBe("T".repeat(1024));
+        if (id === "cap_ov_0") expect(text).toBe(card.description);
+        else expect(JSON.stringify(card).startsWith(text)).toBe(true);
+      }
+    });
+  }, 60_000);
+
+  test("overlong ids and sticker fields do not spill into the next field", async () => {
+    const sticker = { id: "s".repeat(600), catId: "c".repeat(600), type: "7", stickerUrl: "https://example.test/" + "u".repeat(3000) };
+    await ingest("cap_id", [{ uidFrom: "8".repeat(600), idTo: "grp_alpha", content: "id dai" }, { msgType: "chat.sticker", content: sticker }, { msgType: "chat.sticker", content: JSON.stringify(sticker) }], (d) => {
+      expect(new TextDecoder().decode(blob(d, "text_content", "cap_id_0"))).toBe("id dai");
+      for (const id of ["cap_id_1", "cap_id_2"]) {
+        const j = JSON.stringify(json(d, id));
+        expect(j).toContain(`"${"s".repeat(256)}"`);
+        expect(j).toContain(`"${"c".repeat(256)}"`);
+      }
+    });
+  }, 60_000);
+});

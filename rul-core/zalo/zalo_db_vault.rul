@@ -173,6 +173,7 @@ proof auto rule=func_sig target=78 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=79 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=80 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=81 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=83 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=82 lo=2 hi=i64,i64 witness=i64
 
 func_region_effect func=json::init slots=0..=3 pre=owned post=owned
@@ -258,6 +259,7 @@ func_region_effect func=79 slot=10 pre=owned post=owned
 func_region_effect func=80 slot=1 pre=owned post=owned
 func_region_effect func=81 slots=0,1,3 pre=owned post=owned
 func_region_effect func=82 slot=10 pre=owned post=owned
+func_region_effect func=83 slot=10 pre=owned post=owned
 
 # func 28: sext32(v) -> i64
 Func 28
@@ -1150,24 +1152,30 @@ If $m49_ch
     End
   End
 End
-%mtype_len = Call 48(%mnode, 16229, 7, 1664)
+%mtype_len = Call 48(%mnode, 16229, 7, 50000)
+%mtype_len = Call 83(%mtype_len, 1664, 128)
 $m49_isundo = Call 42(1664, %mtype_len, 16479, 9)
 $m49_isundo1 = CmpEq $m49_isundo 1
 If $m49_isundo1
   $m49_ur2 = Call 50(%acc, %mnode, %out_off)
   Return $m49_ur2
 End
-%msgid_len = Call 48(%mnode, 16198, 5, 0)
-%climsg_len = Call 48(%mnode, 16203, 8, 256)
-%uidfrom_len = Call 48(%mnode, 16211, 7, 512)
-%idto_len = Call 48(%mnode, 16218, 4, 768)
+%msgid_len = Call 48(%mnode, 16198, 5, 50000)
+%msgid_len = Call 83(%msgid_len, 0, 256)
+%climsg_len = Call 48(%mnode, 16203, 8, 50000)
+%climsg_len = Call 83(%climsg_len, 256, 256)
+%uidfrom_len = Call 48(%mnode, 16211, 7, 50000)
+%uidfrom_len = Call 83(%uidfrom_len, 512, 256)
+%idto_len = Call 48(%mnode, 16218, 4, 50000)
+%idto_len = Call 83(%idto_len, 768, 256)
 %dname_len = Call 48(%mnode, 16222, 5, 50000)
 $m49_dnc = CmpGt %dname_len 512
 If $m49_dnc
   %dname_len = Call 82(50000, 512)
 End
 _ = Call 78(50000, %dname_len, 1024)
-%ts_len = Call 48(%mnode, 16227, 2, 1536)
+%ts_len = Call 48(%mnode, 16227, 2, 50000)
+%ts_len = Call 83(%ts_len, 1536, 128)
 %is_out = 0
 $m49_uz = Call 42(512, %uidfrom_len, 16476, 1)
 $m49_uz1 = CmpEq $m49_uz 1
@@ -1336,17 +1344,12 @@ If $m49_ch
             Br 0
           End
         End
-        %act_len = Call 72(%jstr_len, 47162, 6, 24576)
-        $m49_actj = CmpGt %act_len 256
-        If $m49_actj
-          %act_len = Call 82(24576, 256)
-        End
-        %ctitle_len = Call 72(%jstr_len, 16302, 5, 24832)
-        $m49_ctj = CmpGt %ctitle_len 1024
-        If $m49_ctj
-          %ctitle_len = Call 82(24832, 1024)
-        End
-        %params_len = Call 72(%jstr_len, 47168, 6, 25856)
+        %act_len = Call 72(%jstr_len, 47162, 6, 50000)
+        %act_len = Call 83(%act_len, 24576, 256)
+        %ctitle_len = Call 72(%jstr_len, 16302, 5, 50000)
+        %ctitle_len = Call 83(%ctitle_len, 24832, 1024)
+        %params_len = Call 72(%jstr_len, 47168, 6, 50000)
+        %params_len = Call 83(%params_len, 25856, 4000)
         $m49_jnst = MaskNot $m49_isst1
         If $m49_jnst
           %au1 = Call 72(%jstr_len, 16329, 4, 50000)
@@ -1396,29 +1399,38 @@ If $m49_ch
           End
         End
         If $m49_isst1
-          %stkid_len = Call 72(%jstr_len, 47176, 9, 29952)
+          %stkid_len = Call 72(%jstr_len, 47176, 9, 50000)
+          %stkid_len = Call 83(%stkid_len, 29952, 256)
           $m49_ss0 = CmpLt %stkid_len 1
           If $m49_ss0
-            %stkid_len = Call 72(%jstr_len, 47174, 2, 29952)
+            %stkid_len = Call 72(%jstr_len, 47174, 2, 50000)
+            %stkid_len = Call 83(%stkid_len, 29952, 256)
           End
-          %catid_len = Call 72(%jstr_len, 47190, 6, 30208)
+          %catid_len = Call 72(%jstr_len, 47190, 6, 50000)
+          %catid_len = Call 83(%catid_len, 30208, 256)
           $m49_sc0 = CmpLt %catid_len 1
           If $m49_sc0
-            %catid_len = Call 72(%jstr_len, 47185, 5, 30208)
+            %catid_len = Call 72(%jstr_len, 47185, 5, 50000)
+            %catid_len = Call 83(%catid_len, 30208, 256)
           End
-          %stktype_len = Call 72(%jstr_len, 47196, 4, 30464)
+          %stktype_len = Call 72(%jstr_len, 47196, 4, 50000)
+          %stktype_len = Call 83(%stktype_len, 30464, 256)
           $m49_st0 = CmpLt %stktype_len 1
           If $m49_st0
-            %stktype_len = Call 72(%jstr_len, 47200, 11, 30464)
+            %stktype_len = Call 72(%jstr_len, 47200, 11, 50000)
+            %stktype_len = Call 83(%stktype_len, 30464, 256)
           End
-          %stkurl_len = Call 72(%jstr_len, 47211, 10, 30720)
+          %stkurl_len = Call 72(%jstr_len, 47211, 10, 50000)
+          %stkurl_len = Call 83(%stkurl_len, 30720, 2047)
           $m49_su0 = CmpLt %stkurl_len 1
           If $m49_su0
-            %stkurl_len = Call 72(%jstr_len, 47221, 14, 30720)
+            %stkurl_len = Call 72(%jstr_len, 47221, 14, 50000)
+            %stkurl_len = Call 83(%stkurl_len, 30720, 2047)
           End
           $m49_su1 = CmpLt %stkurl_len 1
           If $m49_su1
-            %stkurl_len = Call 72(%jstr_len, 16333, 3, 30720)
+            %stkurl_len = Call 72(%jstr_len, 16333, 3, 50000)
+            %stkurl_len = Call 83(%stkurl_len, 30720, 2047)
           End
           %text_len = 0
         End
@@ -1454,68 +1466,53 @@ If $m49_ch
           End
         End
       End
-      %au1 = Call 48($m49_cnd, 16329, 4, 2752)
+      %au1 = Call 48($m49_cnd, 16329, 4, 50000)
+      %au1 = Call 83(%au1, 2752, 1023)
       $m49_au1p = CmpGt %au1 0
       If $m49_au1p
         %att_url_len = %au1
       Else
 # _consumed_else
-        %au2 = Call 48($m49_cnd, 16333, 3, 2752)
+        %au2 = Call 48($m49_cnd, 16333, 3, 50000)
+        %au2 = Call 83(%au2, 2752, 1023)
         $m49_au2p = CmpGt %au2 0
         If $m49_au2p
           %att_url_len = %au2
         End
       End
-      %at1 = Call 48($m49_cnd, 16336, 5, 3776)
+      %at1 = Call 48($m49_cnd, 16336, 5, 50000)
+      %at1 = Call 83(%at1, 3776, 1023)
       $m49_at1p = CmpGt %at1 0
       If $m49_at1p
         %att_thumb_len = %at1
       Else
 # _consumed_else
-        %at2 = Call 48($m49_cnd, 16341, 8, 3776)
+        %at2 = Call 48($m49_cnd, 16341, 8, 50000)
+        %at2 = Call 83(%at2, 3776, 1023)
         $m49_at2p = CmpGt %at2 0
         If $m49_at2p
           %att_thumb_len = %at2
         End
       End
-      $m49_auc = CmpGt %att_url_len 1023
-      If $m49_auc
-        %att_url_len = Call 82(2752, 1023)
-      End
-      $m49_atc = CmpGt %att_thumb_len 1023
-      If $m49_atc
-        %att_thumb_len = Call 82(3776, 1023)
-      End
-      %att_name_len = Call 48($m49_cnd, 56452, 8, 4800)
+      %att_name_len = Call 48($m49_cnd, 56452, 8, 50000)
+      %att_name_len = Call 83(%att_name_len, 4800, 511)
       $m49_an0 = CmpLt %att_name_len 1
       If $m49_an0
-        %att_name_len = Call 48($m49_cnd, 16302, 5, 4800)
+        %att_name_len = Call 48($m49_cnd, 16302, 5, 50000)
+        %att_name_len = Call 83(%att_name_len, 4800, 511)
       End
-      $m49_anc = CmpGt %att_name_len 511
-      If $m49_anc
-        %att_name_len = Call 82(4800, 511)
-      End
-      %act_len = Call 48($m49_cnd, 47162, 6, 24576)
-      $m49_acto = CmpGt %act_len 256
-      If $m49_acto
-        %act_len = Call 82(24576, 256)
-      End
-      %ctitle_len = Call 48($m49_cnd, 16302, 5, 24832)
-      $m49_cto = CmpGt %ctitle_len 1024
-      If $m49_cto
-        %ctitle_len = Call 82(24832, 1024)
-      End
+      %act_len = Call 48($m49_cnd, 47162, 6, 50000)
+      %act_len = Call 83(%act_len, 24576, 256)
+      %ctitle_len = Call 48($m49_cnd, 16302, 5, 50000)
+      %ctitle_len = Call 83(%ctitle_len, 24832, 1024)
       $m49_pnd = Call 39($m49_cnd, 47168, 6)
       $m49_hpnd = CmpGt $m49_pnd -1
       If $m49_hpnd
         $m49_pk = Call json::node_kind($m49_pnd)
         $m49_pks = CmpEq $m49_pk 5
         If $m49_pks
-          %params_len = Call 48($m49_cnd, 47168, 6, 25856)
-          $m49_plcap = CmpGt %params_len 4000
-          If $m49_plcap
-            %params_len = Call 82(25856, 4000)
-          End
+          %params_len = Call 48($m49_cnd, 47168, 6, 50000)
+          %params_len = Call 83(%params_len, 25856, 4000)
         Else
           $m49_pko = CmpEq $m49_pk 7
           $m49_pka = CmpEq $m49_pk 6
@@ -1526,7 +1523,7 @@ If $m49_ch
             %params_len = $m49_pl
             $m49_plcap2 = CmpGt %params_len 4000
             If $m49_plcap2
-              %params_len = Call 82(25856, 4000)
+              %params_len = 4000
             Else
               %params_raw = 2
             End
@@ -1544,33 +1541,45 @@ If $m49_ch
                 Br 0
               End
             End
+            If $m49_plcap2
+              %params_len = Call 82(25856, 4000)
+            End
           End
         End
       End
       If $m49_isst1
-        %stkid_len = Call 48($m49_cnd, 47176, 9, 29952)
+        %stkid_len = Call 48($m49_cnd, 47176, 9, 50000)
+        %stkid_len = Call 83(%stkid_len, 29952, 256)
         $m49_os0 = CmpLt %stkid_len 1
         If $m49_os0
-          %stkid_len = Call 48($m49_cnd, 47174, 2, 29952)
+          %stkid_len = Call 48($m49_cnd, 47174, 2, 50000)
+          %stkid_len = Call 83(%stkid_len, 29952, 256)
         End
-        %catid_len = Call 48($m49_cnd, 47190, 6, 30208)
+        %catid_len = Call 48($m49_cnd, 47190, 6, 50000)
+        %catid_len = Call 83(%catid_len, 30208, 256)
         $m49_oc0 = CmpLt %catid_len 1
         If $m49_oc0
-          %catid_len = Call 48($m49_cnd, 47185, 5, 30208)
+          %catid_len = Call 48($m49_cnd, 47185, 5, 50000)
+          %catid_len = Call 83(%catid_len, 30208, 256)
         End
-        %stktype_len = Call 48($m49_cnd, 47196, 4, 30464)
+        %stktype_len = Call 48($m49_cnd, 47196, 4, 50000)
+        %stktype_len = Call 83(%stktype_len, 30464, 256)
         $m49_ot0 = CmpLt %stktype_len 1
         If $m49_ot0
-          %stktype_len = Call 48($m49_cnd, 47200, 11, 30464)
+          %stktype_len = Call 48($m49_cnd, 47200, 11, 50000)
+          %stktype_len = Call 83(%stktype_len, 30464, 256)
         End
-        %stkurl_len = Call 48($m49_cnd, 47211, 10, 30720)
+        %stkurl_len = Call 48($m49_cnd, 47211, 10, 50000)
+        %stkurl_len = Call 83(%stkurl_len, 30720, 2047)
         $m49_ou0 = CmpLt %stkurl_len 1
         If $m49_ou0
-          %stkurl_len = Call 48($m49_cnd, 47221, 14, 30720)
+          %stkurl_len = Call 48($m49_cnd, 47221, 14, 50000)
+          %stkurl_len = Call 83(%stkurl_len, 30720, 2047)
         End
         $m49_ou1 = CmpLt %stkurl_len 1
         If $m49_ou1
-          %stkurl_len = Call 48($m49_cnd, 16333, 3, 30720)
+          %stkurl_len = Call 48($m49_cnd, 16333, 3, 50000)
+          %stkurl_len = Call 83(%stkurl_len, 30720, 2047)
         End
       End
     End
@@ -1636,8 +1645,10 @@ If $m49_hasq
   End
   $m49_qio = CmpEq $m49_qk 7
   If $m49_qio
-    %q_gid_len = Call 48($m49_qnd, 16265, 11, 2240)
-    %q_cid_len = Call 48($m49_qnd, 16203, 8, 2496)
+    %q_gid_len = Call 48($m49_qnd, 16265, 11, 50000)
+    %q_gid_len = Call 83(%q_gid_len, 2240, 256)
+    %q_cid_len = Call 48($m49_qnd, 16203, 8, 50000)
+    %q_cid_len = Call 83(%q_cid_len, 2496, 256)
   End
 Else
 # _consumed_else
@@ -1829,6 +1840,9 @@ If $m49_rcap
   %raw_len = 32768
 End
 _ = Call 36($m49_mo_raw, %raw_len, 458752)
+If $m49_rcap
+  %raw_len = Call 82(524288, %raw_len)
+End
 %existing_id = 0
 $m49_hd1 = CmpGt %msgid_len 0
 $m49_hd2 = CmpGt %climsg_len 0
@@ -2136,26 +2150,33 @@ If $u50_ch
     $u50_dm = Call 39($u50_cnd, 16256, 9)
     $u50_dh = CmpGt $u50_dm -1
     If $u50_dh
-      %gid_len = Call 48($u50_dm, 16265, 11, 0)
-      %cid_len = Call 48($u50_dm, 16203, 8, 256)
+      %gid_len = Call 48($u50_dm, 16265, 11, 50000)
+      %gid_len = Call 83(%gid_len, 0, 256)
+      %cid_len = Call 48($u50_dm, 16203, 8, 50000)
+      %cid_len = Call 83(%cid_len, 256, 256)
     Else
 # _consumed_else
-      %gid_len = Call 48($u50_cnd, 16265, 11, 0)
-      %cid_len = Call 48($u50_cnd, 16203, 8, 256)
+      %gid_len = Call 48($u50_cnd, 16265, 11, 50000)
+      %gid_len = Call 83(%gid_len, 0, 256)
+      %cid_len = Call 48($u50_cnd, 16203, 8, 50000)
+      %cid_len = Call 83(%cid_len, 256, 256)
     End
   End
 End
 $u50_g0 = CmpLt %gid_len 1
 If $u50_g0
-  %gid_len = Call 48(%mnode, 16265, 11, 0)
+  %gid_len = Call 48(%mnode, 16265, 11, 50000)
+  %gid_len = Call 83(%gid_len, 0, 256)
 End
 $u50_g0b = CmpLt %gid_len 1
 If $u50_g0b
-  %gid_len = Call 48(%mnode, 16198, 5, 0)
+  %gid_len = Call 48(%mnode, 16198, 5, 50000)
+  %gid_len = Call 83(%gid_len, 0, 256)
 End
 $u50_c0 = CmpLt %cid_len 1
 If $u50_c0
-  %cid_len = Call 48(%mnode, 16203, 8, 256)
+  %cid_len = Call 48(%mnode, 16203, 8, 50000)
+  %cid_len = Call 83(%cid_len, 256, 256)
 End
 %mid = 0
 %cid = 0
@@ -2244,29 +2265,36 @@ $r51_no = MaskNot $r51_iso
 If $r51_no
   Return %out_off
 End
-%gid_len = Call 48(%rnode, 16198, 5, 0)
-%cid_len = Call 48(%rnode, 16203, 8, 256)
+%gid_len = Call 48(%rnode, 16198, 5, 50000)
+%gid_len = Call 83(%gid_len, 0, 256)
+%cid_len = Call 48(%rnode, 16203, 8, 50000)
+%cid_len = Call 83(%cid_len, 256, 256)
 $r51_rm = Call 39(%rnode, 16286, 4)
 $r51_rmh = CmpGt $r51_rm -1
 If $r51_rmh
   $r51_rm0 = Call json::arr_get($r51_rm, 0)
   $r51_rm0h = CmpGt $r51_rm0 -1
   If $r51_rm0h
-    %gg = Call 48($r51_rm0, 16290, 6, 0)
+    %gg = Call 48($r51_rm0, 16290, 6, 50000)
+    %gg = Call 83(%gg, 0, 256)
     $r51_ggp = CmpGt %gg 0
     If $r51_ggp
       %gid_len = %gg
     End
-    %cc = Call 48($r51_rm0, 16296, 6, 256)
+    %cc = Call 48($r51_rm0, 16296, 6, 50000)
+    %cc = Call 83(%cc, 256, 256)
     $r51_ccp = CmpGt %cc 0
     If $r51_ccp
       %cid_len = %cc
     End
   End
 End
-%actor_len = Call 48(%rnode, 16211, 7, 512)
-%idto_len = Call 48(%rnode, 16218, 4, 768)
-%icon_len = Call 48(%rnode, 16276, 5, 1024)
+%actor_len = Call 48(%rnode, 16211, 7, 50000)
+%actor_len = Call 83(%actor_len, 512, 256)
+%idto_len = Call 48(%rnode, 16218, 4, 50000)
+%idto_len = Call 83(%idto_len, 768, 256)
+%icon_len = Call 48(%rnode, 16276, 5, 50000)
+%icon_len = Call 83(%icon_len, 1024, 64)
 %rt = 0
 %rt_has = 0
 $r51_rtnd = Call 39(%rnode, 16281, 5)
@@ -2288,19 +2316,22 @@ If $r51_cnh
       $r51_orm0 = Call json::arr_get($r51_orm, 0)
       $r51_orm0h = CmpGt $r51_orm0 -1
       If $r51_orm0h
-        %gg = Call 48($r51_orm0, 16290, 6, 0)
+        %gg = Call 48($r51_orm0, 16290, 6, 50000)
+        %gg = Call 83(%gg, 0, 256)
         $r51_oggp = CmpGt %gg 0
         If $r51_oggp
           %gid_len = %gg
         End
-        %cc = Call 48($r51_orm0, 16296, 6, 256)
+        %cc = Call 48($r51_orm0, 16296, 6, 50000)
+        %cc = Call 83(%cc, 256, 256)
         $r51_occp = CmpGt %cc 0
         If $r51_occp
           %cid_len = %cc
         End
       End
     End
-    %n = Call 48($r51_cn, 16276, 5, 1024)
+    %n = Call 48($r51_cn, 16276, 5, 50000)
+    %n = Call 83(%n, 1024, 64)
     $r51_onp = CmpGt %n 0
     If $r51_onp
       %icon_len = %n
@@ -2326,7 +2357,7 @@ If $r51_cnh
         If $r51_inp
           $r51_icp = CmpGt %n 64
           If $r51_icp
-            %n = 64
+            %n = Call 82(53200, 64)
           End
           _ = Call 78(53200, %n, 1024)
           %icon_len = %n
@@ -3286,22 +3317,28 @@ If $z61_hasj
   If $z61_pok
     $z61_im0 = CmpLt %imei_len 1
     If $z61_im0
-      %imei_len = Call 48(0, 16360, 4, 0)
+      %imei_len = Call 48(0, 16360, 4, 50000)
+      %imei_len = Call 83(%imei_len, 0, 250)
     End
     $z61_u0 = CmpLt %uid_len 1
     If $z61_u0
-      %uid_len = Call 48(0, 16349, 3, 1088)
+      %uid_len = Call 48(0, 16349, 3, 50000)
+      %uid_len = Call 83(%uid_len, 1088, 250)
       $z61_u0b = CmpLt %uid_len 1
       If $z61_u0b
-        %uid_len = Call 48(0, 16352, 8, 1088)
+        %uid_len = Call 48(0, 16352, 8, 50000)
+        %uid_len = Call 83(%uid_len, 1088, 250)
       End
     End
-    %dn_len = Call 48(0, 16364, 12, 1344)
+    %dn_len = Call 48(0, 16364, 12, 50000)
+    %dn_len = Call 83(%dn_len, 1344, 512)
     $z61_d0 = CmpLt %dn_len 1
     If $z61_d0
-      %dn_len = Call 48(0, 16376, 11, 1344)
+      %dn_len = Call 48(0, 16376, 11, 50000)
+      %dn_len = Call 83(%dn_len, 1344, 512)
     End
-    %av_len = Call 48(0, 16387, 6, 1856)
+    %av_len = Call 48(0, 16387, 6, 50000)
+    %av_len = Call 83(%av_len, 1856, 2048)
   End
 End
 $z61_noim = CmpLt %imei_len 1
@@ -3617,7 +3654,8 @@ If $z63_ism
               %cur = Call 49(%acc, $z63m_el, %pg, %cur)
               %cp_len = 0
               If $z63m_old
-                %cp_len = Call 48($z63m_el, 16198, 5, 61440)
+                %cp_len = Call 48($z63m_el, 16198, 5, 50000)
+                %cp_len = Call 83(%cp_len, 61440, 512)
               End
               $z63m_has = CmpGt %cp_len 0
               If $z63m_has
@@ -3662,10 +3700,12 @@ If $z63_ism
         %stream_id = 1
       End
     End
-    %exp_len = Call 48($z63_dnd, 18797, 12, 61440)
+    %exp_len = Call 48($z63_dnd, 18797, 12, 50000)
+    %exp_len = Call 83(%exp_len, 61440, 512)
     $z63_me0 = CmpLt %exp_len 1
     If $z63_me0
-      %exp_len = Call 48($z63_dnd, 18809, 6, 61440)
+      %exp_len = Call 48($z63_dnd, 18809, 6, 50000)
+      %exp_len = Call 83(%exp_len, 61440, 512)
     End
     $m58 = Add ZDB_S64_META 16
     RegionStore i64x1 11 $m58 %stream_id
@@ -3826,10 +3866,12 @@ If $z63_isr
               BrIf $z63r_anot 1
               $z63r_el = Call json::arr_get(%cur_arr, %ai)
               %cur = Call 51(%acc, $z63r_el, %pg, %cur)
-              %cp_len = Call 48($z63r_el, 18789, 8, 61440)
+              %cp_len = Call 48($z63r_el, 18789, 8, 50000)
+              %cp_len = Call 83(%cp_len, 61440, 512)
               $z63r_cp0 = CmpLt %cp_len 1
               If $z63r_cp0
-                %cp_len = Call 48($z63r_el, 16198, 5, 61440)
+                %cp_len = Call 48($z63r_el, 16198, 5, 50000)
+                %cp_len = Call 83(%cp_len, 61440, 512)
               End
               $z63r_cp1 = CmpLt %cp_len 1
               If $z63r_cp1
@@ -3839,7 +3881,8 @@ If $z63_isr
                   $z63r_rm0 = Call json::arr_get($z63r_rm, 0)
                   $z63r_rm0h = CmpGt $z63r_rm0 -1
                   If $z63r_rm0h
-                    %cp_len = Call 48($z63r_rm0, 16290, 6, 61440)
+                    %cp_len = Call 48($z63r_rm0, 16290, 6, 50000)
+                    %cp_len = Call 83(%cp_len, 61440, 512)
                   End
                 End
               End
@@ -3886,10 +3929,12 @@ If $z63_isr
         %stream_id = 3
       End
     End
-    %exp_len = Call 48($z63_dnd, 18797, 12, 61440)
+    %exp_len = Call 48($z63_dnd, 18797, 12, 50000)
+    %exp_len = Call 83(%exp_len, 61440, 512)
     $z63_re0 = CmpLt %exp_len 1
     If $z63_re0
-      %exp_len = Call 48($z63_dnd, 18809, 6, 61440)
+      %exp_len = Call 48($z63_dnd, 18809, 6, 50000)
+      %exp_len = Call 83(%exp_len, 61440, 512)
     End
     $z63_rehas = CmpGt %exp_len 0
     If $z63_rehas
@@ -4496,6 +4541,7 @@ Block
       End
       $f72_mret1 = CmpEq %match 1
       If $f72_mret1
+        %out = Call 82(%doff, %out)
         Return %out
       End
     Else
@@ -4743,11 +4789,13 @@ If $r75_no
   Return %out_off
 End
 # 1. Effective msgId: prefer msgId if valid (!="" && !="0"), else realMsgId (R-03)
-%mid_len = Call 48(%rnode, 16198, 5, 0)
+%mid_len = Call 48(%rnode, 16198, 5, 50000)
+%mid_len = Call 83(%mid_len, 0, 256)
 $r75_mv = Call 74(0, %mid_len)
 $r75_mbad = CmpEq $r75_mv 0
 If $r75_mbad
-  %mid_len = Call 48(%rnode, 47108, 9, 0)
+  %mid_len = Call 48(%rnode, 47108, 9, 50000)
+  %mid_len = Call 83(%mid_len, 0, 256)
   $r75_mv2 = Call 74(0, %mid_len)
   $r75_mbad2 = CmpEq $r75_mv2 0
   If $r75_mbad2
@@ -4770,7 +4818,8 @@ End
 $r75_m0 = CmpEq %mode 0
 If $r75_m0
   # delivereds entry
-  %ts_len = Call 48(%rnode, 47145, 6, 1536)
+  %ts_len = Call 48(%rnode, 47145, 6, 50000)
+  %ts_len = Call 83(%ts_len, 1536, 128)
   $r75_snd = Call 39(%rnode, 47070, 4)
   $r75_sh = CmpGt $r75_snd -1
   If $r75_sh
@@ -4963,7 +5012,8 @@ If $r75_m0
   End
   $r75_ig0 = CmpEq %is_grp 1
   If $r75_ig0
-    %th_len = Call 48(%rnode, 47138, 7, 1792)
+    %th_len = Call 48(%rnode, 47138, 7, 50000)
+    %th_len = Call 83(%th_len, 1792, 256)
   Else
     # R-02: prefer deliveredUids[0], fallback to seenUids[0]
     $r75_hduf = CmpGt %du_first 0
@@ -5020,12 +5070,14 @@ Else
     # seens (direct)
     %is_read = 1
     %is_grp = 0
-    %th_len = Call 48(%rnode, 16218, 4, 1792)
+    %th_len = Call 48(%rnode, 16218, 4, 50000)
+    %th_len = Call 83(%th_len, 1792, 256)
   Else
     # groupSeens (group)
     %is_read = 1
     %is_grp = 1
-    %th_len = Call 48(%rnode, 47138, 7, 1792)
+    %th_len = Call 48(%rnode, 47138, 7, 50000)
+    %th_len = Call 83(%th_len, 1792, 256)
     %su_nd = Call 39(%rnode, 47130, 8)
     $r75_hgs = CmpGt %su_nd -1
     If $r75_hgs
@@ -5069,6 +5121,9 @@ If $r75_rcap
   %raw_len = 16384
 End
 _ = Call 36($r75_ro, %raw_len, 458752)
+If $r75_rcap
+  %raw_len = Call 82(524288, %raw_len)
+End
 # 2. Lookup conversation_id
 %conv_id = 0
 $r75_pc = Call 44(12, 12936, 110)
@@ -5606,7 +5661,7 @@ If $s79_z
 End
 $s79_c = CmpGt %n 255
 If $s79_c
-  %n = 255
+  %n = Call 82(%tmp, 255)
 End
 End %n
 
@@ -5706,5 +5761,20 @@ $f82_fin = Add %i %off
 $f82_cut = CmpGt $f82_fin %len
 If $f82_cut
   Return %i
+End
+End %len
+
+# func 83: put_capped(len, dst_off, cap) -> len <= cap; funcs 48/72 write into temp 50000, only the capped bytes reach the slot (RS #667)
+Func 83
+local %len = 0
+local %doff = 1
+local %cap = 2
+$f83_over = CmpGt %len %cap
+If $f83_over
+  %len = Call 82(50000, %cap)
+End
+$f83_has = CmpGt %len 0
+If $f83_has
+  _ = Call 78(50000, %len, %doff)
 End
 End %len
