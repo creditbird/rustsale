@@ -103,7 +103,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     else stuck = true; // hang / flaky: like the real sidecar, nothing behind a hung website is read
   } else if (line.includes("scrape_unit")) {
     for (const p of JSON.parse(readFileSync(dir + "/places.json", "utf8"))) say({ event: "result", address: "1 Test St", ...p });
-    say({ event: "unit_done" });
+    say({ id: req.id, ok: true, result: { places: [], placeUrls: [], reachedEnd: true } });
   }
 }
 `;
