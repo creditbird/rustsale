@@ -572,13 +572,27 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("maps", "create", "--keyword", "cafe", "--location", "Hanoi")).toEqual({
       target: "engine",
       op: "googleMaps.createJob",
-      args: { mode: "keyword", keyword: "cafe", location: "Hanoi", headless: true },
+      args: { mode: "keyword", keyword: "cafe", location: "Hanoi", headless: true, start: true },
     });
     expect(runRpc("maps", "create", "--keyword", "spa", "--location", "HCM", "--mode", "grid", "--headless", "false")).toEqual({
       target: "engine",
       op: "googleMaps.createJob",
-      args: { mode: "grid", keyword: "spa", location: "HCM", headless: false },
+      args: { mode: "grid", keyword: "spa", location: "HCM", headless: false, start: true },
     });
+    // RS #642: grid box and step are forwarded as numbers; the server owns range and cell-cap checks.
+    const grid = ["maps", "create", "--keyword", "spa", "--location", "HCM", "--mode", "grid"];
+    expect(runRpc(...grid, "--bbox", "10.7,10.8,106.6,106.7", "--step-km", "0.5", "--start", "false").args).toEqual({
+      mode: "grid", keyword: "spa", location: "HCM", bbox: [10.7, 10.8, 106.6, 106.7], step_km: 0.5, headless: true, start: false,
+    });
+    expect(runRpc(...grid, "--bbox=-34,-33,-71,-70", "--step-km", "-1").args).toMatchObject({ bbox: [-34, -33, -71, -70], step_km: -1 });
+    expect(runRpc(...grid, "--bbox", "-34,-33,-71,-70", "--step-km=0").args).toMatchObject({ bbox: [-34, -33, -71, -70], step_km: 0 });
+    // Text that is not a number list stays a string, so the server's error still names the flag.
+    for (const bad of ["10,11,106", "1,,2,3", "10.7, 10.8,106.6,106.7", "a,b,c,d", '1,2],"x":[3']) {
+      const sent = runRpc(...grid, "--bbox", bad, "--step-km", "1km").args as Record<string, unknown>;
+      expect(sent.step_km).toBe("1km");
+      expect(sent.bbox).toEqual(bad === "10,11,106" ? [10, 11, 106] : bad);
+    }
+    expect(runRpc(...grid, "--step-km", "1,2").args).toMatchObject({ step_km: "1,2" });
     expect(runRpc("maps", "pause", "--id", "job-1")).toEqual({
       target: "engine",
       op: "googleMaps.pauseJob",
