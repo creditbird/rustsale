@@ -34,9 +34,6 @@ interface Job {
   /** Null until the job first runs: a queued job that never ran has no start. */
   started_at?: string | null;
 }
-// RS #655: the Rul engine has no email step yet, so the retry would collect nothing. Turned on with that step.
-const EMAIL_STEP_READY: boolean = false;
-
 interface Place { id: string; name: string; address: string | null; phone: string | null; email?: string | null; import_status: string }
 
 /** The results filter chips: "imported" keeps the places saved as leads, "phone" the ones with a phone number. */
@@ -551,7 +548,7 @@ export function ScraperScreen() {
                   <If when={canRetryUnits(j().status, j().failed_units)}>
                     <Button testID={`retry-units-${j().id}`} size="sm" label={`Thử lại ${j().failed_units} ô lỗi`} disabled={retrying() !== null} onPress={() => { void retry(j(), "units"); }} />
                   </If>
-                  <If when={EMAIL_STEP_READY && canRetryEmail(j().status)}>
+                  <If when={canRetryEmail(j().status)}>
                     <Button testID={`retry-email-${j().id}`} size="sm" label="Thử lại tìm email" disabled={retrying() !== null} onPress={() => { void retry(j(), "email"); }} />
                   </If>
                   <If when={canCancel(j().status)}>
