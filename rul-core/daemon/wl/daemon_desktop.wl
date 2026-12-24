@@ -26,6 +26,8 @@ region sv_cfg  "sv.cfg"    17 u8  16384    import;
 region sv_name "sv.name"   18 u8  256      import;
 region sv_val  "sv.val"    19 u8  131072   import;
 region sv_meta "sv.meta"   20 i64 64       import;
+region agbuf "dagent.buf"  21 u8  458752   import;
+region agaux "dagent.aux"  22 u8  4096     import;
 
 import json::parse(1)              @jsrc,jtape,jstk;
 import json::node_kind(1)          @jtape;
@@ -60,6 +62,7 @@ import dstore::shutdown_maintenance(0)  @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,
 import dstore::rpc_summary(0)           @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
 import dstore::rpc_clear_cache(1)       @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
 import dstore::rpc_set_limit(1)         @meta,paths,dsbuf,dsaux,jsrc,jtape,jstk,jout;
+import dagent::run(2)                 @agbuf,meta,paths,agaux;
 
 ffi c_open       "libc.so.6" "open"       (nul, i, i)          -> i32;
 ffi c_close      "libc.so.6" "close"      (i)                  -> i32;
@@ -173,6 +176,9 @@ data T_DAEMON      str "daemon";
 data OP_PING       str "ping";
 data OP_DAEMON_PFX str "daemon.";
 data OP_ACC_PFX    str "accounts.";
+data OP_AGENT_PFX  str "agent.";
+data M_AG_UNSUP    str "unsupported operation";
+data M_AG_FAIL     str "agent request failed";
 data OP_D_INFO     str "daemon.info";
 data OP_D_STATUS   str "daemon.channelStatus";
 data OP_D_START    str "daemon.startChannel";
@@ -1175,6 +1181,32 @@ func reply_accounts_pb(reply_fd, id_len, http_st) {
   return send_reply_fd(reply_fd, p - D_TX);
 }
 
+// RS #600: agent.* from the desktop app, which is the local session (no scopes to check).
+// daemon_agent.rul reads the request line at agbuf[393216] and writes the reply at agbuf[131072].
+func agent_line(reply_fd, line_len, id_len) {
+  if (line_len > 65536) {
+    return reply_err(reply_fd, id_len, -100, sp(M_BAD_REQ.off, M_BAD_REQ.len));
+  }
+  let i = 0;
+  while (i < line_len) {
+    agbuf[393216 + i] = jsrc[i];
+    i += 1;
+  }
+  let n = dagent::run(line_len, 1);
+  if (n == -1) {
+    return reply_err(reply_fd, id_len, -104, sp(M_AG_UNSUP.off, M_AG_UNSUP.len));
+  }
+  if (n < 1) {
+    return reply_err(reply_fd, id_len, -100, sp(M_AG_FAIL.off, M_AG_FAIL.len));
+  }
+  i = 0;
+  while (i < n) {
+    buf[D_TX + i] = agbuf[131072 + i];
+    i += 1;
+  }
+  return send_reply_fd(reply_fd, n);
+}
+
 func handle_desktop_line(reply_fd, line_off, line_len) {
   // Default id = null
   put_cd(D_IDBUF, J_NULL.off, J_NULL.len);
@@ -1251,6 +1283,12 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     i = 0;
     while (i < al) { tx[256 + i] = jsrc[ao + i]; i += 1; }
     args_len = al;
+  }
+
+  if (tx_starts_cd(op_len, OP_AGENT_PFX.off, OP_AGENT_PFX.len) == 1) {
+    let agw = agent_line(reply_fd, line_len, id_len);
+    check_channel_state_changes();
+    return agw;
   }
 
   // Fast-path accounts.* management RPCs (target == daemon or omitted)
