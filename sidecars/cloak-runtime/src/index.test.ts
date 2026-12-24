@@ -1953,4 +1953,49 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
     )) as unknown as { place_urls: string[] };
     expect(result.place_urls).toHaveLength(1);
   });
+
+  // RS #638: card text is never an empty-result message.
+  const lateLink = (doc: Document) => {
+    setTimeout(() => {
+      (doc.querySelector('div[role="feed"]') as Element).innerHTML =
+        placeLink('Cannot_Find_Bar') + "<p>You've reached the end of the list.</p>";
+    }, 120);
+  };
+
+  test.each([
+    ['bare card', '<div><div>Cannot Find Bar</div></div>'],
+    ['article card', '<div role="article" aria-label="Cannot Find Bar"><div>Cannot Find Bar</div></div>'],
+    ['bare card named like the message', '<div><div>No Results Found Bar</div></div>'],
+  ])('RS #638: a %s whose link appears late is scraped, not completed 0', async (_label, card) => {
+    const result = (await run(`${HEADING_SHELL}<div role="feed">${card}</div>`, lateLink)) as unknown as {
+      place_urls: string[];
+    };
+    expect(result.place_urls).toHaveLength(1);
+  });
+
+  test.each([
+    ['bare review', "<div><span>Quán A</span><span>We couldn't find parking nearby</span></div>"],
+    ['review only', "<div><span>We couldn't find parking nearby</span></div>"],
+    ['VI review', '<div><span>Chúng tôi không tìm thấy chỗ đỗ xe</span></div>'],
+    ['article review', '<div role="article"><span>No results found</span></div>'],
+    ['unrecognised link', '<a href="/maps/preview/x">No results found</a>'],
+    ['card beside a message', '<p>No results found</p><div role="article">Quán A</div>'],
+  ])('RS #638: a feed holding a card without a place link (%s) is feed_not_found', async (_label, card) => {
+    const caught = await rejection(run(`${HEADING_SHELL}<div role="feed">${card}</div>`));
+    expect((caught as RuntimeFault | undefined)?.kind).toBe('feed_not_found');
+  });
+
+  test.each([
+    ['EN with spelling hint', "<div>Google Maps can't find van tai</div><div>Make sure your search is spelled correctly. Try adding a city, state, or zip code.</div>"],
+    ['VI Maps sentence', '<div>Google Maps không thể tìm thấy van tai</div>'],
+    ['JA', '<div>検索結果はありません。</div>'],
+    ['TH', '<div>ไม่พบผลลัพธ์</div>'],
+  ])('RS #638: a genuine empty message in a feed (%s) still completes with 0', async (_label, inner) => {
+    const result = (await run(`${HEADING_SHELL}<div role="feed">${inner}</div>`)) as unknown as {
+      raw_listing_count: number;
+      reached_end: boolean;
+    };
+    expect(result.raw_listing_count).toBe(0);
+    expect(result.reached_end).toBe(true);
+  });
 });
