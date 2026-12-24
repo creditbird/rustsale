@@ -294,9 +294,11 @@ func bind_mem(slot, idx, off, len) {
     sql_b[0] = 0;
     return sqlitx::bind_text(slot, idx, 0) == SQLITE_OK ? 0 : -1;
   }
-  mem2sqlb(off, len);
-  let r = sqlitx::bind_text(slot, idx, len) == SQLITE_OK ? 0 : -1;
-  sqlb_wipe(len);
+  let sp = utf8_gate(off, len);
+  let n = sp >> 32;
+  mem2sqlb(sp & 0xFFFFFFFF, n);
+  let r = sqlitx::bind_text(slot, idx, n) == SQLITE_OK ? 0 : -1;
+  sqlb_wipe(n);
   return r;
 }
 
@@ -1236,6 +1238,8 @@ export func ingest_inbound(acc_id) {
   let nso = sp_off(nsubj_sp); let nsl = sp_len(nsubj_sp);
   let i = 0;
   while (i < nsl && i < 200) { mem[tp + i] = to_lo(mem[nso + i]); i += 1; }
+  // RS #657: never cut inside a UTF-8 character.
+  while (i > 0 && i < nsl && (mem[nso + i] & 0xC0) == 0x80) { i -= 1; }
   tp += i;
   let ext_len = tp - M_TMP1;
 
