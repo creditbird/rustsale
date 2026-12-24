@@ -250,3 +250,70 @@ describe("RS #646 one live owner per Maps database", () => {
     expect(r).toBeDefined();
   }, 15_000);
 });
+
+/** A finished job with one result whose email step failed: what "retry email" acts on. */
+async function finishedJobWithFailedEmail(w: Worker, dir: string): Promise<string> {
+  const id = await newJob(w, "cafe");
+  const db = new Database(join(dir, "rustsale.db"));
+  db.query("UPDATE google_maps_scrape_jobs SET status='completed' WHERE id=?").run(id);
+  db.query("UPDATE google_maps_scrape_units SET status='done' WHERE job_id=?").run(id);
+  db.query(
+    "INSERT INTO google_maps_scrape_results (id,job_id,source_unit_id,dedup_key,name,detail_status,enrichment_status,import_status,first_seen_at,last_seen_at) VALUES ('r1',?,'u1','k1','Cafe','done','failed','pending',datetime('now'),datetime('now'))",
+  ).run(id);
+  db.close();
+  return id;
+}
+
+async function until(check: () => boolean | Promise<boolean>, ms = 4000): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await check()) return true;
+    await Bun.sleep(100);
+  }
+  return false;
+}
+
+describe("RS #652 pause and cancel from the other worker", () => {
+  for (const [op, status] of [
+    ["googleMaps.pauseJob", "paused"],
+    ["googleMaps.cancelJob", "cancelled"],
+  ] as const) {
+    test(`${op} stops the owner's running job`, async () => {
+      const dir = freshDir(`remote-${status}`);
+      const owner = new Worker(dir);
+      const job = await newJob(owner, "cafe");
+      const next = await newJob(owner, "spa");
+      expect((await owner.call("googleMaps.resumeJob", { jobId: job })).err).toBeUndefined();
+
+      const other = new Worker(dir);
+      expect((await other.call(op, { jobId: job })).err).toBeUndefined();
+
+      // The owner lets the database go only once its child is stopped.
+      expect(await until(async () => (await other.call("googleMaps.resumeJob", { jobId: next })).err === undefined)).toBe(true);
+      expect(row(dir, job).status).toBe(status);
+      const db = new Database(join(dir, "rustsale.db"));
+      const busy = db.query("SELECT COUNT(*) AS n FROM google_maps_scrape_units WHERE job_id=? AND status='running'").get(job) as { n: number };
+      db.close();
+      expect(busy.n).toBe(0);
+    }, 15_000);
+  }
+});
+
+describe("RS #652 retrying the email step", () => {
+  test("without a scraper the job is not set to running", async () => {
+    const dir = freshDir("email-no-sidecar");
+    const w = new Worker(dir, "/nonexistent/cloak-runtime");
+    const job = await finishedJobWithFailedEmail(w, dir);
+    const r = await w.call("googleMapsMore.retryEmailEnrichment", { jobId: job });
+    expect(JSON.stringify(r.err)).toContain("sidecar is unavailable");
+    expect(row(dir, job).status).toBe("completed");
+  });
+
+  test("with a scraper the job does not stay running with nobody working on it", async () => {
+    const dir = freshDir("email-sidecar");
+    const w = new Worker(dir);
+    const job = await finishedJobWithFailedEmail(w, dir);
+    expect((await w.call("googleMapsMore.retryEmailEnrichment", { jobId: job })).err).toBeUndefined();
+    expect(await until(() => row(dir, job).status === "completed")).toBe(true);
+  }, 15_000);
+});

@@ -246,6 +246,7 @@ proof auto rule=func_sig target=scr::dispatch_op lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=102 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=103 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=108 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=112 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=109 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=101 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=82 lo=0 hi=0 witness=i64
@@ -348,6 +349,7 @@ func_region_effect func=91 slots=0..=27 pre=owned post=owned
 func_region_effect func=92 slots=0..=27 pre=owned post=owned
 func_region_effect func=107 slots=0..=27 pre=owned post=owned
 func_region_effect func=108 slots=0..=27 pre=owned post=owned
+func_region_effect func=112 slots=0..=27 pre=owned post=owned
 func_region_effect func=109 slots=0..=27 pre=owned post=owned
 func_region_effect func=101 slots=0..=27 pre=owned post=owned
 func_region_effect func=82 slots=0..=27 pre=owned post=owned
@@ -10032,6 +10034,28 @@ If $f95_mn4
   $f95_cr8 = Call 38($f95_c5, $f95_c6, $f95_c7)
   Return $f95_cr8
 End
+$f95_bz = ConstI64 i64x1 const_i64=5
+$f95_bp = RegionLoad i64x1 24 $f95_bz
+$f95_b0 = ConstI64 i64x1 const_i64=0
+$f95_busy = CmpGt maskx1 $f95_bp $f95_b0
+If $f95_busy
+  $f95_b1 = ConstI64 i64x1 const_i64=1
+  $f95_b2 = ConstI64 i64x1 const_i64=326
+  $f95_b3 = ConstI64 i64x1 const_i64=36
+  $f95_ber = Call 38($f95_b1, $f95_b2, $f95_b3)
+  Return $f95_ber
+End
+$f95_have = Call 49()
+$f95_h1 = ConstI64 i64x1 const_i64=1
+$f95_found = CmpEq maskx1 $f95_have $f95_h1
+$f95_absent = MaskNot maskx1 $f95_found
+If $f95_absent
+  $f95_s1 = ConstI64 i64x1 const_i64=1
+  $f95_s2 = ConstI64 i64x1 const_i64=452
+  $f95_s3 = ConstI64 i64x1 const_i64=36
+  $f95_ser = Call 38($f95_s1, $f95_s2, $f95_s3)
+  Return $f95_ser
+End
 $f95_cr9 = Call 64()
 $f95_c10 = ConstI64 i64x1 const_i64=0
 $f95_cmp11 = CmpEq maskx1 $f95_cr9 $f95_c10
@@ -10114,6 +10138,7 @@ $f95_c70 = ConstI64 i64x1 const_i64=25
 $f95_cr71 = Call 71($f95_c68, $f95_cr1, $f95_c69, $f95_c70)
 $f95_c72 = ConstI64 i64x1 const_i64=96512
 $f95_cr73 = Call 70($f95_c72, $f95_cr1)
+$f95_go = Call 91($f95_c72, $f95_cr1)
 $f95_cr74 = Call 10()
 $f95_c75 = ConstI64 i64x1 const_i64=0
 $f95_c76 = ConstI64 i64x1 const_i64=0
@@ -13041,6 +13066,128 @@ End $f110_r
 
 # func 111: poll_child_step, then release the lock when the job has ended
 Func 111
+$f111_own = Call 112()
 $f111_r = Call 82()
 $f111_rel = Call 109()
 End $f111_r
+
+# func 112: stop_job_if_released (RS #652): another worker can only pause, cancel or delete our job in the database,
+# so the owner of the running child looks at its row (at most every 250 ms) and stops the child when it left 'running'.
+Func 112
+$f112_z = ConstI64 i64x1 const_i64=0
+$f112_one = ConstI64 i64x1 const_i64=1
+$f112_s5 = ConstI64 i64x1 const_i64=5
+$f112_pid = RegionLoad i64x1 24 $f112_s5
+$f112_idle = CmpLt maskx1 $f112_pid $f112_one
+If $f112_idle
+  Return $f112_z
+End
+$f112_now = Call 50()
+$f112_slot = ConstI64 i64x1 const_i64=450
+$f112_last = RegionLoad i64x1 24 $f112_slot
+$f112_since = Sub i64x1 $f112_now $f112_last
+$f112_gap = ConstI64 i64x1 const_i64=250
+$f112_soon = CmpLt maskx1 $f112_since $f112_gap
+If $f112_soon
+  Return $f112_z
+End
+_ = RegionStore i64x1 24 $f112_slot $f112_now
+$f112_db = Call 64()
+$f112_dbok = CmpEq maskx1 $f112_db $f112_z
+$f112_dbbad = MaskNot maskx1 $f112_dbok
+If $f112_dbbad
+  Return $f112_z
+End
+$f112_s8 = ConstI64 i64x1 const_i64=8
+$f112_len = RegionLoad i64x1 24 $f112_s8
+$f112_sqla0 = ConstI64 i64x1 const_i64=4388
+$f112_sqla1 = ConstI64 i64x1 const_i64=389
+$f112_sql = Call 31($f112_sqla0, $f112_sqla1)
+$f112_prepa1 = ConstI64 i64x1 const_i64=12
+$f112_prep = Call 13($f112_sql, $f112_prepa1)
+$f112_binda0 = ConstI64 i64x1 const_i64=12
+$f112_binda1 = ConstI64 i64x1 const_i64=1
+$f112_binda2 = ConstI64 i64x1 const_i64=3072
+$f112_bind = Call 67($f112_binda0, $f112_binda1, $f112_binda2, $f112_len)
+$f112_stepa0 = ConstI64 i64x1 const_i64=12
+$f112_step = Call 18($f112_stepa0)
+$f112_row = ConstI64 i64x1 const_i64=100
+$f112_done = ConstI64 i64x1 const_i64=101
+$f112_isrow = CmpEq maskx1 $f112_step $f112_row
+$f112_gone = CmpEq maskx1 $f112_step $f112_done
+$f112_known = MaskOr maskx1 $f112_isrow $f112_gone
+$f112_unknown = MaskNot maskx1 $f112_known
+If $f112_unknown
+  $f112_f1a0 = ConstI64 i64x1 const_i64=12
+  $f112_f1 = Call 20($f112_f1a0)
+  $f112_c1 = Call 10()
+  Return $f112_z
+End
+_ = LocalSet i64x1 a=0 b=$f112_z
+If $f112_isrow
+  $f112_tla0 = ConstI64 i64x1 const_i64=12
+  $f112_tla1 = ConstI64 i64x1 const_i64=9
+  $f112_tl = Call 21($f112_tla0, $f112_tla1)
+  $f112_seven = ConstI64 i64x1 const_i64=7
+  $f112_l7 = CmpEq maskx1 $f112_tl $f112_seven
+  $f112_b0 = RegionLoad u8x1 15 $f112_z
+  $f112_c0 = Cast i64x1 $f112_b0
+  $f112_r = ConstI64 i64x1 const_i64=114
+  $f112_isr = CmpEq maskx1 $f112_c0 $f112_r
+  $f112_running = MaskAnd maskx1 $f112_l7 $f112_isr
+  If $f112_running
+    $f112_f2a0 = ConstI64 i64x1 const_i64=12
+    $f112_f2 = Call 20($f112_f2a0)
+    $f112_c2 = Call 10()
+    Return $f112_z
+  End
+  $f112_six = ConstI64 i64x1 const_i64=6
+  $f112_l6 = CmpEq maskx1 $f112_tl $f112_six
+  $f112_p = ConstI64 i64x1 const_i64=112
+  $f112_isp = CmpEq maskx1 $f112_c0 $f112_p
+  $f112_paused = MaskAnd maskx1 $f112_l6 $f112_isp
+  If $f112_paused
+    _ = LocalSet i64x1 a=0 b=$f112_one
+  End
+End
+$f112_f3a0 = ConstI64 i64x1 const_i64=12
+$f112_f3 = Call 20($f112_f3a0)
+$f112_down = Call 72()
+_ = RegionStore i64x1 24 $f112_slot $f112_z
+$f112_s10 = ConstI64 i64x1 const_i64=10
+_ = RegionStore i64x1 24 $f112_s10 $f112_z
+$f112_ts = Call 66()
+$f112_usqla0 = ConstI64 i64x1 const_i64=4777
+$f112_usqla1 = ConstI64 i64x1 const_i64=160
+$f112_usql = Call 31($f112_usqla0, $f112_usqla1)
+$f112_uprepa1 = ConstI64 i64x1 const_i64=1
+$f112_uprep = Call 13($f112_usql, $f112_uprepa1)
+$f112_ub1a0 = ConstI64 i64x1 const_i64=1
+$f112_ub1a1 = ConstI64 i64x1 const_i64=1
+$f112_ub1a2 = ConstI64 i64x1 const_i64=6272
+$f112_ub1 = Call 67($f112_ub1a0, $f112_ub1a1, $f112_ub1a2, $f112_ts)
+$f112_ub2a0 = ConstI64 i64x1 const_i64=1
+$f112_ub2a1 = ConstI64 i64x1 const_i64=2
+$f112_ub2a2 = ConstI64 i64x1 const_i64=3072
+$f112_ub2 = Call 67($f112_ub2a0, $f112_ub2a1, $f112_ub2a2, $f112_len)
+$f112_ustepa0 = ConstI64 i64x1 const_i64=1
+$f112_ustep = Call 18($f112_ustepa0)
+$f112_ufina0 = ConstI64 i64x1 const_i64=1
+$f112_ufin = Call 20($f112_ufina0)
+$f112_how = LocalGet i64x1 a=0 b=0
+$f112_waspause = CmpEq maskx1 $f112_how $f112_one
+If $f112_waspause
+  $f112_evpa0 = ConstI64 i64x1 const_i64=3072
+  $f112_evpa2 = ConstI64 i64x1 const_i64=10775
+  $f112_evpa3 = ConstI64 i64x1 const_i64=18
+  $f112_evp = Call 71($f112_evpa0, $f112_len, $f112_evpa2, $f112_evpa3)
+Else
+  $f112_evca0 = ConstI64 i64x1 const_i64=3072
+  $f112_evca2 = ConstI64 i64x1 const_i64=10804
+  $f112_evca3 = ConstI64 i64x1 const_i64=21
+  $f112_evc = Call 71($f112_evca0, $f112_len, $f112_evca2, $f112_evca3)
+End
+$f112_c3 = Call 10()
+$f112_gca0 = ConstI64 i64x1 const_i64=3072
+$f112_gc = Call 106($f112_gca0, $f112_len)
+End $f112_one
