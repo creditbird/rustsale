@@ -9,6 +9,7 @@ import { join } from "node:path";
 const REPO_ROOT = join(import.meta.dir, "../../..");
 
 const BINS = {
+  DAEMON: "daemon",
   WORKER: "worker",
   WA_WORKER: "wa-worker",
   ZALO_WORKER: "zalo-worker",
@@ -51,6 +52,6 @@ export function localBin(kind: keyof typeof BINS): string {
 /** For spawns that start from a scrubbed environment. */
 export const WORKER_ENV: Record<string, string> = Object.fromEntries(
   (Object.keys(BINS) as (keyof typeof BINS)[])
-    .filter((k) => k !== "MCP")
+    .filter((k) => k !== "DAEMON" && k !== "MCP")
     .map((k) => [`RUSTSALE_${k}_BIN`, localBin(k)]),
 );

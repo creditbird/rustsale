@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import {
@@ -31,6 +31,10 @@ function buildBin(script: string, outDir: string): string {
   const lines = res.stdout.toString().trim().split("\n");
   return lines[lines.length - 1]!.trim();
 }
+
+// RS #622: these limits only stop a hung run, they are not performance targets.
+const HANG_MS = 60_000;
+setDefaultTimeout(5 * HANG_MS);
 
 function sha256Hex(s: string): string {
   return createHash("sha256").update(s).digest("hex");
@@ -99,7 +103,7 @@ class StdioNdjsonClient {
       const timer = setTimeout(() => {
         this.pending.delete(String(id));
         rejectPromise(new Error(`RPC timeout for ${target ?? ""}:${op}`));
-      }, 15_000);
+      }, HANG_MS);
       this.pending.set(String(id), (msg) => {
         clearTimeout(timer);
         resolvePromise(msg);
@@ -125,7 +129,7 @@ class StdioNdjsonClient {
   }
 }
 
-async function waitForDaemonHttpPort(stderrPath: string, timeoutMs = 10_000): Promise<number> {
+async function waitForDaemonHttpPort(stderrPath: string, timeoutMs = HANG_MS): Promise<number> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (existsSync(stderrPath)) {
@@ -465,9 +469,16 @@ describe("RS #564 (Epic #561 P2): SQLite FTS5 & storage.* RPCs (Desktop NDJSON +
     writeFileSync(secretTarget, "DO_NOT_DELETE");
     symlinkSync(secretTarget, join(dir, "thumbs", "evil-link.webp"));
 
+    // RS #622: the sizes below are compared byte for byte, so nothing may write into the data dir
+    // while the test reads it. A running zalo worker creates logs/zalo-worker.log at any moment.
+    const quietArgs = [
+      "--desktop", "--data-dir", dir, "--port", "0", "--worker-bin", workerBin,
+      "--zalo-worker-bin", join(tmpRoot, "no-zalo-worker"),
+    ];
+
     const desktop = new StdioNdjsonClient(
       daemonBin,
-      ["--desktop", "--data-dir", dir, "--port", "0", "--worker-bin", workerBin],
+      quietArgs,
       { RSALE_GC_DISABLED: "1", RSALE_MAINT_DISABLED: "1" },
     );
 
@@ -520,7 +531,7 @@ describe("RS #564 (Epic #561 P2): SQLite FTS5 & storage.* RPCs (Desktop NDJSON +
       // 2b. Proxy mode over daemon.sock relays storage.summary transparently
       const proxy = new StdioNdjsonClient(
         daemonBin,
-        ["--desktop", "--data-dir", dir, "--port", "0", "--worker-bin", workerBin],
+        quietArgs,
         { RSALE_GC_DISABLED: "1", RSALE_MAINT_DISABLED: "1" },
       );
       try {

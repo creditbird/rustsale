@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -19,15 +19,16 @@ import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { DesktopDaemonClient, type DaemonChannelStatePayload } from "../../../app/daemon/client";
 import type { ChildExit, ChildLike } from "../../../app/worker/client";
-import "./local_workers";
+import { localBin } from "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
-const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
-const BUILD_ZALO = join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh");
-const BUILD_WORKER = join(REPO_ROOT, "scripts/v4/build-rul-worker.sh");
-const BUILD_WA = join(REPO_ROOT, "scripts/v4/build-rul-wa-worker.sh");
-const BUILD_TG = join(REPO_ROOT, "scripts/v4/build-rul-tg-worker.sh");
-const BUILD_MCP = join(REPO_ROOT, "scripts/v4/build-rul-mcp.sh");
+
+// RS #622: every time limit here only stops a hung run; none of them is a performance target, so a
+// starved CPU must not reach them. Binaries are built while the file loads, outside any test or hook.
+const HANG_MS = 60_000;
+setDefaultTimeout(5 * HANG_MS);
+const DAEMON_BIN = localBin("DAEMON");
+const MCP_BIN = localBin("MCP");
 
 function sha256Hex(s: string): string {
   return createHash("sha256").update(s).digest("hex");
@@ -137,7 +138,7 @@ class NdjsonProc {
     (this.proc.stdin as any).end();
   }
 
-  async waitFor(pred: (msg: any) => boolean, timeoutMs = 8000): Promise<any> {
+  async waitFor(pred: (msg: any) => boolean, timeoutMs = HANG_MS): Promise<any> {
     for (const m of this.lines) {
       if (pred(m)) return m;
     }
@@ -163,7 +164,7 @@ class NdjsonProc {
     );
   }
 
-  async rpc(req: Record<string, unknown>, timeoutMs = 8000): Promise<any> {
+  async rpc(req: Record<string, unknown>, timeoutMs = HANG_MS): Promise<any> {
     const id = req.id;
     this.send(req);
     return this.waitFor((m) => m && Object.prototype.hasOwnProperty.call(m, "id") && m.id === id, timeoutMs);
@@ -188,7 +189,7 @@ class NdjsonProc {
   }
 }
 
-async function waitForListeningPort(stderrPath: string, timeoutMs = 8000): Promise<number> {
+async function waitForListeningPort(stderrPath: string, timeoutMs = HANG_MS): Promise<number> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (existsSync(stderrPath)) {
@@ -204,6 +205,8 @@ async function waitForListeningPort(stderrPath: string, timeoutMs = 8000): Promi
 
 function seedConversationsDb(dbPath: string): { waConvId: number; zaloConvId: number } {
   const db = new Database(dbPath);
+  // The daemon's workers are live on this file; wait for their write lock instead of SQLITE_BUSY.
+  db.run(`PRAGMA busy_timeout = ${HANG_MS}`);
   const nowIso = new Date().toISOString();
   db.run(
     `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
@@ -286,22 +289,12 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
     binDir = join(rootTmp, "bin");
     mkdirSync(binDir, { recursive: true });
 
-    const ensureBin = (envVar: string, name: string, script: string): string => {
-      const fromEnv = process.env[envVar];
-      if (fromEnv && existsSync(fromEnv)) return fromEnv;
-      const r = Bun.spawnSync(["bash", script, binDir], { cwd: REPO_ROOT });
-      if (r.exitCode !== 0) {
-        throw new Error(`failed to build ${name}: ${r.stderr.toString()}`);
-      }
-      return join(binDir, name);
-    };
-
-    daemonBin = ensureBin("RUSTSALE_DAEMON_BIN", "rsale-daemon", BUILD_DAEMON);
-    zaloBin = ensureBin("RUSTSALE_ZALO_WORKER_BIN", "rsale-zalo-worker", BUILD_ZALO);
-    workerBin = ensureBin("RUSTSALE_WORKER_BIN", "rsale-rul-worker", BUILD_WORKER);
-    waBin = ensureBin("RUSTSALE_WA_WORKER_BIN", "rsale-wa-worker", BUILD_WA);
-    tgBin = ensureBin("RUSTSALE_TG_WORKER_BIN", "rsale-tg-worker", BUILD_TG);
-    mcpBin = ensureBin("RUSTSALE_MCP_BIN", "rsale-mcp", BUILD_MCP);
+    daemonBin = DAEMON_BIN;
+    zaloBin = localBin("ZALO_WORKER");
+    workerBin = localBin("WORKER");
+    waBin = localBin("WA_WORKER");
+    tgBin = localBin("TG_WORKER");
+    mcpBin = MCP_BIN;
   });
 
   afterAll(() => {
@@ -512,7 +505,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
             m.event === "conversation-invalidated" &&
             m.data?.conversationId === zaloConvId &&
             m.data?.reason === "local_api",
-          3000,
+          HANG_MS,
         );
         expect(invEv1.data.conversationId).toBe(zaloConvId);
 
@@ -535,7 +528,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
             m.event === "conversation-invalidated" &&
             m.data?.conversationId === waConvId &&
             m.data?.reason === "local_api",
-          3000,
+          HANG_MS,
         );
         expect(invEv2.data.conversationId).toBe(waConvId);
 
@@ -712,7 +705,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
 
       // Closing proxy stdin -> proxy exits 0, standalone primary keeps running!
       proxy.closeStdin();
-      const proxyCode = await Promise.race([proxy.proc.exited, Bun.sleep(3000).then(() => -999)]);
+      const proxyCode = await Promise.race([proxy.proc.exited, Bun.sleep(HANG_MS).then(() => -999)]);
       expect(proxyCode).toBe(0);
 
       const hzAfter = await fetch(`${baseUrl}/healthz`);
@@ -739,7 +732,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       await proxy2.waitFor((m) => m.event === "daemon-channel-state");
       standalone.kill("SIGKILL");
       await standalone.exited;
-      const proxy2Code = await Promise.race([proxy2.proc.exited, Bun.sleep(3000).then(() => -999)]);
+      const proxy2Code = await Promise.race([proxy2.proc.exited, Bun.sleep(HANG_MS).then(() => -999)]);
       expect(proxy2Code).toBe(1);
     } finally {
       try {
@@ -788,7 +781,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
 
     // Send stdin EOF
     d.closeStdin();
-    const exitCode = await Promise.race([d.proc.exited, Bun.sleep(5000).then(() => -999)]);
+    const exitCode = await Promise.race([d.proc.exited, Bun.sleep(HANG_MS).then(() => -999)]);
     expect(exitCode).toBe(0);
 
     // daemon.sock MUST be unlinked
@@ -1177,7 +1170,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       client.start();
       await Promise.race([
         readyPromise,
-        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("DesktopDaemonClient ready timeout")), 10_000)),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("DesktopDaemonClient ready timeout")), HANG_MS)),
       ]);
       expect(client.state).toBe("running");
 
@@ -1194,7 +1187,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       // Verify direct targeted channel RPCs through real DesktopDaemonClient (WA lazy-spawns on first op)
       const waInfo = (await client.callTarget("wa", "engine.info")) as any;
       expect(waInfo).toBeTruthy();
-      const waEvDeadline = Date.now() + 3000;
+      const waEvDeadline = Date.now() + HANG_MS;
       while (Date.now() < waEvDeadline && !channelStates.some((s) => s.wa === "running")) {
         await Bun.sleep(25);
       }
@@ -1216,7 +1209,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(mr.status).toBe(200);
 
       // Wait briefly for live event delivery via stdout into DesktopDaemonClient.onCoreEvent
-      const evDeadline = Date.now() + 3000;
+      const evDeadline = Date.now() + HANG_MS;
       while (
         Date.now() < evDeadline &&
         !coreEvents.some((e) => e.name === "conversation-invalidated" && (e.payload as any)?.conversationId === zaloConvId)
