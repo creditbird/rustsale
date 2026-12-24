@@ -2597,7 +2597,7 @@ End 0
 $fn_60 = Func 60
 _ = RegionNew u8x1 10 3670016
 $f60_1 = Call 25()
-$f60_2 = Call 35(3552256, -1)
+$f60_2 = Call 35(3555904, -1)
 $f60_3 = Cast u8x1 0
 _ = RegionStore u8x1 10 3551872 $f60_3
 _ = RegionStore i64x1 4 116 -1
@@ -3633,7 +3633,7 @@ End 0
 $fn_70 = Func 70
 local %i_0_0 = 0
 local %sfd_1_1 = 1
-$f70_1 = Call 38(3552256)
+$f70_1 = Call 38(3555904)
 $f70_3 = CmpLt $f70_1 0
 $f70_2 = MaskNot $f70_3
 If $f70_2
@@ -3700,7 +3700,7 @@ $f70_44 = ShrS $f70_43 32
 $f70_46 = CmpLt %sfd_1_1 0
 $f70_45 = MaskNot $f70_46
 If $f70_45
-$f70_47 = Call 35(3552256, %sfd_1_1)
+$f70_47 = Call 35(3555904, %sfd_1_1)
 End
 End
 Return 0
@@ -5548,7 +5548,7 @@ $f85_7 = Call 6(2)
 $f85_8 = Call 6(1)
 $f85_9 = Call 6(0)
 $f85_10 = Call 29()
-$f85_11 = Call 38(3552256)
+$f85_11 = Call 38(3555904)
 %sfd_1_0 = $f85_11
 $f85_13 = CmpLt %sfd_1_0 0
 $f85_12 = MaskNot $f85_13
@@ -5557,7 +5557,7 @@ $f85_14 = Add %sfd_1_0 0
 $f85_15 = FfiCall i64x1 a=1 b=$f85_14 c=none d=none
 $f85_16 = Shl $f85_15 32
 $f85_17 = ShrS $f85_16 32
-$f85_18 = Call 35(3552256, -1)
+$f85_18 = Call 35(3555904, -1)
 End
 $f85_19 = RegionLoad i64x1 4 124
 $f85_21 = CmpLt $f85_19 0
@@ -5829,7 +5829,7 @@ End
 %idx_s4_11_9 = -1
 %idx_s5_12_10 = -1
 %idx_s6_13_11 = -1
-$f88_18 = Call 38(3552256)
+$f88_18 = Call 38(3555904)
 %sigfd_14_12 = $f88_18
 $f88_20 = CmpLt %sigfd_14_12 0
 $f88_19 = MaskNot $f88_20

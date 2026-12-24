@@ -111,10 +111,12 @@ const D_STATX    = 3551488;  // struct statx (256 B)
 const D_EMPTY    = 3551872;  // "" NUL (8 B)
 const D_SIGSET   = 3552000;  // sigset_t (128 B)
 const D_SIGINFO  = 3552128;  // signalfd_siginfo (128 B)
-const D_SIGFD    = 3552256;  // i64 signalfd fd (-1 if inactive)
 const D_POLL     = 3555328;  // pollfd[64] (512 B)
 const D_PMAP_P   = 3555840;  // 32 bytes: poll idx for pool slots 0..31 (255 = unused)
 const D_PMAP_E   = 3555872;  // 8 bytes: poll idx for ephemeral slots 0..7 (255 = unused)
+// #614: long-lived state. It must stay outside D_SCR, which stderr messages and setsockopt reuse as
+// scratch: when the socket-path warning overwrote this slot, the daemon polled fd 1 as its signalfd.
+const D_SIGFD    = 3555904;  // i64 signalfd fd (-1 if inactive)
 const D_PROXY_B  = 3244032;  // 64 KiB proxy relay buffer (inside D_SYNC)
 const PB_RESP_OFF = 5817600; // matches dpool::PB_RESP
 
