@@ -26,7 +26,10 @@ ffi 11 lib="libc.so.6" sym="kill" params=i64,i64 ret=i64 worker_safe=true
 ffi 12 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 13 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 14 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64 worker_safe=true
-data seg 0 "/proc/self/exe\0/rsale-cli\0/opt/rsale/rsale-cli\0rsale-cli\0agent\0rpc\0rsale-agent\0{\"dataDir\":\"\",\"port\":,\"stdio\":,\"req\":}"
+ffi 15 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 17 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+data seg 0 "/proc/self/exe\0/rsale-cli\0/opt/rsale/rsale-cli\0rsale-cli\0agent\0rpc\0rsale-agent\0{\"dataDir\":\"\",\"port\":,\"stdio\":,\"req\":}RSALE_CLI_BIN\0"
 proof 1 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
 proof 2 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=458752 witness=u8:plain
@@ -267,10 +270,44 @@ $r = Add %dst %len
 Return $r
 End 0
 
-# cli_path() -> length (with NUL) when buf[0..] names an executable rsale-cli (beside the daemon, else /opt/rsale), else 0
+# cli_path() -> length (with NUL) when buf[0..] names an executable rsale-cli
+# (RSALE_CLI_BIN strictly if set and non-empty; else beside the daemon, else /opt/rsale), else 0
 Func 3
 local %len = 0
 local %i = 1
+local %env = 2
+local %elen = 3
+$ae = Call 6(117, 14)
+RegionLease u8x1 3
+$en = FfiBuf 3 ptr_nul 0 14
+%env = FfiCall 15 $en
+RegionEndLease u8x1 3
+$env_null = CmpEq %env 0
+$has_env = MaskNot $env_null
+If $has_env
+%elen = FfiCall 16 %env
+$env_set = CmpGt %elen 0
+If $env_set
+$too_long = CmpGt %elen 4095
+If $too_long
+Return 0
+End
+$edst = FfiBuf 2 ptr_mut 0 %elen
+$ecp = FfiCall 17 $edst %env %elen
+$enul = Cast u8x1 0
+RegionStore u8x1 2 %elen $enul
+$e0 = Add %elen 1
+RegionLease u8x1 2
+$p0 = FfiBuf 2 ptr_nul 0 $e0
+$ok0 = FfiCall 14 $p0 1
+RegionEndLease u8x1 2
+$y0 = CmpEq $ok0 0
+If $y0
+Return $e0
+End
+Return 0
+End
+End
 $a = Call 6(0, 15)
 RegionLease u8x1 3
 $ep = FfiBuf 3 ptr_nul 0 15

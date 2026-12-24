@@ -32,6 +32,7 @@ const cursorCfg = join(cursorDir, "mcp.json");
 const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: home };
 
 let daemonBin = "";
+let cliBin = "";
 let daemon: ReturnType<typeof Bun.spawn>;
 let baseUrl = "";
 let port = 0;
@@ -44,13 +45,13 @@ function build(script: string): string {
   return r.stdout.toString().trim().split("\n").pop()!;
 }
 
-async function start(bin: string, stderrName: string, dir = dataDir) {
+async function start(bin: string, stderrName: string, dir = dataDir, extraEnv: Record<string, string> = {}) {
   const stderrPath = join(root, stderrName);
   const proc = Bun.spawn([bin, "--data-dir", dir, "--secret-store", "file", "--port", "0"], {
     stdin: "ignore",
     stdout: "ignore",
     stderr: Bun.file(stderrPath),
-    env,
+    env: { ...env, ...extraEnv },
   });
   const deadline = Date.now() + 10_000;
   let url = "";
@@ -140,7 +141,7 @@ beforeAll(async () => {
     { mode: 0o600 },
   );
   daemonBin = build("build-rul-daemon.sh");
-  build("build-rul-cli.sh");
+  cliBin = build("build-rul-cli.sh");
   ({ proc: daemon, url: baseUrl } = await start(daemonBin, "daemon.stderr.log"));
   port = Number(new URL(baseUrl).port);
 }, 240_000);
@@ -298,24 +299,72 @@ describe("RS #600 agent.*", () => {
     expect(nope.err.code).toBe(-104);
   });
 
-  // Skipped where an installed /opt/rsale/rsale-cli would be picked up as the fallback.
-  test.skipIf(existsSync("/opt/rsale/rsale-cli"))("a daemon without rsale-cli answers unsupported_op", async () => {
+  test("a daemon without rsale-cli answers unsupported_op", async () => {
     const lone = join(root, "lone");
-    mkdirSync(lone);
+    mkdirSync(lone, { recursive: true });
     const bin = join(lone, "rsale-daemon");
     copyFileSync(daemonBin, bin);
     chmodSync(bin, 0o755);
     // its own data dir: the main daemon holds the single-owner lock of the shared one
     const loneData = join(lone, "data");
-    mkdirSync(loneData, { mode: 0o700 });
+    mkdirSync(loneData, { recursive: true, mode: 0o700 });
     copyFileSync(join(dataDir, "local-api-clients.json"), join(loneData, "local-api-clients.json"));
-    const d = await start(bin, "lone.stderr.log", loneData);
+    const missingCli = join(lone, "missing-rsale-cli");
+    // RSALE_CLI_BIN disables fallback to sibling or /opt/rsale/rsale-cli
+    const d = await start(bin, "lone.stderr.log", loneData, { RSALE_CLI_BIN: missingCli });
     try {
       const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, d.url);
+      expect(r.json.ok).toBe(false);
       expect(r.json.error.code).toBe("UNSUPPORTED_OP");
+      expect(r.json.error.rpc_code).toBe(-104);
     } finally {
       d.proc.kill("SIGTERM");
       await d.proc.exited;
+    }
+
+    // Even when a real rsale-cli sits right beside rsale-daemon, a missing RSALE_CLI_BIN must not fall back
+    const dOverride = await start(daemonBin, "override-missing.stderr.log", loneData, { RSALE_CLI_BIN: missingCli });
+    try {
+      const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, dOverride.url);
+      expect(r.json.ok).toBe(false);
+      expect(r.json.error.code).toBe("UNSUPPORTED_OP");
+      expect(r.json.error.rpc_code).toBe(-104);
+    } finally {
+      dOverride.proc.kill("SIGTERM");
+      await dOverride.proc.exited;
+    }
+  });
+
+  test("RSALE_CLI_BIN runs the configured rsale-cli even without a sibling binary", async () => {
+    const lone = join(root, "lone-with-env");
+    mkdirSync(lone, { recursive: true });
+    const bin = join(lone, "rsale-daemon");
+    copyFileSync(daemonBin, bin);
+    chmodSync(bin, 0o755);
+    const loneData = join(lone, "data");
+    mkdirSync(loneData, { recursive: true, mode: 0o700 });
+    copyFileSync(join(dataDir, "local-api-clients.json"), join(loneData, "local-api-clients.json"));
+    const d = await start(bin, "lone-env.stderr.log", loneData, { RSALE_CLI_BIN: cliBin });
+    try {
+      const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, d.url);
+      expect(r.status).toBe(200);
+      expect(r.json.ok).toBe(true);
+      expect(r.json.result.daemon).toEqual({ reachable: true, port: Number(new URL(d.url).port) });
+    } finally {
+      d.proc.kill("SIGTERM");
+      await d.proc.exited;
+    }
+
+    // Empty RSALE_CLI_BIN keeps the default lookup (sibling rsale-cli beside rsale-daemon)
+    const dEmpty = await start(daemonBin, "empty-env.stderr.log", loneData, { RSALE_CLI_BIN: "" });
+    try {
+      const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, dEmpty.url);
+      expect(r.status).toBe(200);
+      expect(r.json.ok).toBe(true);
+      expect(r.json.result.daemon).toEqual({ reachable: true, port: Number(new URL(dEmpty.url).port) });
+    } finally {
+      dEmpty.proc.kill("SIGTERM");
+      await dEmpty.proc.exited;
     }
   });
 });
