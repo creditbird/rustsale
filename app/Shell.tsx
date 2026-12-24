@@ -197,7 +197,7 @@ export function Shell() {
   const unreadBadge = computed(() => inboxUnreadTotal());
 
   return (
-    <View class="flex-1 flex-row bg-app">
+    <View class="flex-1 flex-row bg-app leading-[1.25]">
       <View testID="sidebar" class={`${sidebarCollapsed() ? "w-16" : "w-56"} shrink-0 gap-2 border-r-[0.5px] border-edge bg-panel p-3`}>
         <View class={`h-8 flex-row items-center ${sidebarCollapsed() ? "justify-center" : "gap-2 px-2.5"}`}>
           <If when={!sidebarCollapsed()}>
