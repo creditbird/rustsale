@@ -1928,7 +1928,9 @@ export function SettingsScreen() {
             { id: "agents", label: t("settings.tabAgents"), testID: "settings-tab-agents" },
           ]} />
       </View>
-      <Scroll class="min-h-0 flex-1">
+      {/* The GTK host cuts descenders off text left at the default line height when a row lands on a fractional
+          pixel (#616). Line height is inherited, so one value here covers every Settings tab. */}
+      <Scroll class="min-h-0 flex-1 leading-[1.45]">
         <If when={tab() === "general"}><GeneralSettings /></If>
         <If when={tab() === "accounts"}><AccountsSettings /></If>
         <If when={tab() === "agents"}><AiAgentsPanel /></If>
