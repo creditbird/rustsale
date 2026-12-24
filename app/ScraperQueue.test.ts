@@ -10,6 +10,7 @@ import { mapEngineError } from "./stores/engineBridge";
 import {
   DRAIN_STATUSES,
   SCRAPE_JOB_EVENT,
+  START_TRIES,
   drainScraperQueue,
   eventJobId,
   eventStatus,
@@ -469,6 +470,92 @@ test("Q-W3: a pull refused because the engine is still held is tried again", asy
   await tick();
   expect(r.resumed).toEqual([]);
   r.resumeError = null;
+  await tick();
+  expect(r.resumed).toEqual(["q1"]);
+  stop();
+});
+
+// ── RS #663: a short daemon job, and a start that fails ───────────────────────────────────────────────────────
+
+test("Q-W4: a daemon job that started and ended between two looks still pulls the next one", async () => {
+  for (const status of ["completed", "partial", "failed"]) {
+    const { r, tick } = watched([j("q1", "queued", "2")]);
+    const stop = startScraperQueue(r.deps);
+    await settle();
+    await tick();
+    expect(r.resumed).toEqual([]);
+    r.jobs.push(j("d1", status, "3", "t"));
+    await tick();
+    expect(r.resumed).toEqual(["q1"]);
+    stop();
+  }
+});
+
+test("Q-W5: a job seen queued and next seen completed counts as ended too", async () => {
+  const { r, tick } = watched([j("d1", "queued", "1"), j("q1", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs[0] = j("d1", "completed", "1", "t");
+  await tick();
+  expect(r.resumed).toEqual(["q1"]);
+  stop();
+});
+
+test("Q-W6: a first-seen cancelled job pulls only if it had started; the first look without a seed pulls nothing", async () => {
+  const { r, tick } = watched([j("q1", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs.push(j("c1", "cancelled", "3", null));
+  await tick();
+  expect(r.resumed).toEqual([]);
+  r.jobs.push(j("c2", "cancelled", "4", "t"));
+  await tick();
+  expect(r.resumed).toEqual(["q1"]);
+  stop();
+
+  // the start-up seed failed: old finished jobs in the first list are history, not an end
+  const unseeded = watched([j("old", "completed", "1", "t"), j("q1", "queued", "2")]);
+  const list = unseeded.r.deps.listJobs;
+  let fail = true;
+  unseeded.r.deps.listJobs = async () => { if (fail) throw new Error("not ready"); return list(); };
+  const stop2 = startScraperQueue(unseeded.r.deps);
+  await settle();
+  fail = false;
+  await unseeded.tick();
+  await unseeded.tick();
+  expect(unseeded.r.resumed).toEqual([]);
+  stop2();
+});
+
+test("Q-W7: a start that fails for another reason is tried again", async () => {
+  const { r, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs[0].status = "completed";
+  r.resumeError = new CoreError("unavailable", "worker is restarting");
+  await tick();
+  await tick();
+  expect(r.resumed).toEqual([]);
+  r.resumeError = null;
+  await tick();
+  expect(r.resumed).toEqual(["q1"]);
+  stop();
+});
+
+test("Q-W8: a start that keeps failing is given up, until another job ends", async () => {
+  const { r, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2")]);
+  let tries = 0;
+  let fail = true;
+  r.deps.resumeJob = async (id) => { tries += 1; if (fail) throw new CoreError("internal", "boom"); r.resumed.push(id); return { id }; };
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs[0].status = "completed";
+  for (let i = 0; i < START_TRIES + 5; i += 1) await tick();
+  expect(tries).toBe(START_TRIES);
+  fail = false;
+  await tick();
+  expect(r.resumed).toEqual([]);
+  r.jobs.push(j("d2", "completed", "3", "t"));
   await tick();
   expect(r.resumed).toEqual(["q1"]);
   stop();
