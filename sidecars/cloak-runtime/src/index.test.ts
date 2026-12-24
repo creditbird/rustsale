@@ -280,16 +280,48 @@ describe('empty_or_single_result (RS #551)', () => {
     baseUrl: FIXTURE_BASE,
   } as const;
 
+  // RS #631: a place card that cannot be read is an error, never a completed 0-result unit.
+  const NO_NAME_CARD = `${SEARCH_BOX}
+    <div role="main"><h1></h1><button data-item-id="address">SECRET-CARD-COPY</button></div>
+    <h1>Results</h1>
+    <meta property="og:url" content="${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam">`;
+  const NO_URL_CARD = `${SEARCH_BOX}
+    <div role="main"><h1>Cafe Sam</h1><button data-item-id="address">SECRET-CARD-COPY</button></div>`;
+  const UNITS = [
+    ['keyword', {}],
+    ['grid', { unitType: 'grid_cell', unitPayload: { center_lat: 10.77, center_lng: 106.7 } }],
+  ] as const;
+
+  for (const [unit, extra] of UNITS) {
+    test.each([
+      ['no readable name', NO_NAME_CARD],
+      ['no place URL', NO_URL_CARD],
+    ])(`RS #631: ${unit} unit, single place card with %s fails instead of completing 0`, async (_label, html) => {
+      expect((await inspectFixture(html, SEARCH_URL)).hasPlaceDetail).toBe(true);
+      let caught: unknown;
+      try {
+        await scrapeListing(html, extra);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(RuntimeFault);
+      const fault = caught as RuntimeFault;
+      expect(fault.kind).toBe('invalid_response');
+      expect(fault.retryable).toBe(true);
+      for (const leak of ['SECRET-CARD-COPY', 'Cafe', 'van tai', 'van+tai', 'http', '127.0.0.1']) {
+        expect(fault.message).not.toContain(leak);
+      }
+    });
+  }
+
   test('classifies unrecognised-locale 0 results and feedless single places', () => {
     expect(
       classifyGoogleMapsPageState({
         url: 'https://www.google.com/maps/search/van+tai',
         hasSearchBox: true,
-        // RS #587: the empty panel must carry its own message; a bare shell is feed_not_found.
-        hasEmptyPanelMessage: true,
         bodyText: '検索結果はありません',
       }),
-    ).toBe('empty_or_single_result');
+    ).toBe('empty_results');
     expect(
       classifyGoogleMapsPageState({
         url: 'https://www.google.com/maps/search/van+tai',
@@ -343,11 +375,11 @@ describe('empty_or_single_result (RS #551)', () => {
   });
 
   test.each([
-    ['unmatched locale (JA)', '検索結果はありません'],
-    ['unmatched locale (TH)', 'ไม่พบผลลัพธ์'],
+    ['non-EN/VI phrase (JA)', '検索結果はありません'],
+    ['non-EN/VI phrase (TH)', 'ไม่พบผลลัพธ์'],
   ])('0 results, %s: unit completes with 0 places', async (_label, copy) => {
     const html = `${SEARCH_BOX}<div role="main"><p>${copy}</p></div>`;
-    expect((await inspectFixture(html, SEARCH_URL)).state).toBe('empty_or_single_result');
+    expect((await inspectFixture(html, SEARCH_URL)).state).toBe('empty_results');
     const result = await scrapeListing(html);
     expect(result).toEqual({
       place_urls: [],
@@ -377,13 +409,6 @@ describe('empty_or_single_result (RS #551)', () => {
     });
     expect(grid.place_urls).toHaveLength(1);
     expect(grid.raw_listing_count).toBe(1);
-  });
-
-  test('a single-place page with no usable place URL completes with 0 places, not a fault', async () => {
-    const html = SINGLE_PLACE_HTML.replace(/<meta[^>]*>/, '');
-    const result = await scrapeListing(html);
-    expect(result.raw_listing_count).toBe(0);
-    expect(result.place_urls).toEqual([]);
   });
 
   describe('B1: DOM drift on /maps/place/ pages is not swallowed', () => {
@@ -1742,9 +1767,9 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
     };
     expect(classifyGoogleMapsPageState(shell)).toBe('feed_not_found');
     expect(classifyGoogleMapsPageState({ ...shell, hasPlaceHeading: false })).toBe('feed_not_found');
-    // Evidence of a real (unrecognised-locale) empty panel keeps the #551 verdict.
-    expect(classifyGoogleMapsPageState({ ...shell, hasEmptyPanelMessage: true })).toBe(
-      'empty_or_single_result',
+    // A known phrase is the only copy that makes it a 0-result search (RS #631).
+    expect(classifyGoogleMapsPageState({ ...shell, bodyText: '検索結果はありません' })).toBe(
+      'empty_results',
     );
   });
 
@@ -1760,7 +1785,7 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
     expect((caught as RuntimeFault | undefined)?.kind).toBe('feed_not_found');
   });
 
-  test('an unrecognised-locale empty panel message still completes with 0 places', async () => {
+  test('a non-EN/VI empty panel message still completes with 0 places', async () => {
     const result = (await run(
       `${SEARCH_BOX}<div role="main"><p>検索結果はありません</p></div>`,
     )) as unknown as { place_urls: string[]; raw_listing_count: number };
@@ -1852,7 +1877,6 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
       'feeds=0',
       'placeLinks=0',
       'headings=1',
-      'emptyPanel=false',
     ]) {
       expect(caught.message).toContain(field);
     }
@@ -1886,12 +1910,47 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
     });
   });
 
-  test('N3: the empty-panel scan is skipped once a feed is mounted', async () => {
-    const result = await inspectFixture(
-      `${SEARCH_BOX}<div role="main"><p>A long sentence inside the panel</p></div><div role="feed">${placeLink('Opera_House')}</div>`,
-      SEARCH_URL,
-    );
-    expect(result.state).toBe('ready');
-    expect(result.diag?.hasEmptyPanelMessage).toBe(false);
+  // RS #631 N1: text in the results panel is not evidence of an empty result by itself.
+  test.each([
+    ['foreign heading', '<div>Ergebnisse</div>'],
+    ['sponsored label', '<span>Sponsored</span>'],
+    ['results-for line', '<span>Results for Nhà hát Lớn Hà Nội</span>'],
+  ])('RS #631 N1: shell with only a %s is feed_not_found, not completed 0', async (_label, inner) => {
+    const caught = await rejection(run(`${SEARCH_BOX}<div role="main">${inner}</div>`));
+    expect((caught as RuntimeFault | undefined)?.kind).toBe('feed_not_found');
+  });
+
+  // RS #631 N2: a recognised empty-result message inside a mounted feed is a real 0.
+  test.each([
+    ['EN', 'No results found'],
+    ['VI', 'Không tìm thấy kết quả nào'],
+    ['curly apostrophe', 'Google Maps can’t find van tai'],
+  ])('RS #631 N2: mounted feed with 0 places and an empty message (%s) completes with 0', async (_label, copy) => {
+    const result = (await run(
+      `${HEADING_SHELL}<div role="feed"><p>${copy}</p></div>`,
+    )) as unknown as { place_urls: string[]; raw_listing_count: number; reached_end: boolean };
+    expect(result.place_urls).toEqual([]);
+    expect(result.raw_listing_count).toBe(0);
+    expect(result.reached_end).toBe(true);
+  });
+
+  test('RS #631: a curly-apostrophe empty message outside a feed completes with 0', async () => {
+    const result = (await run(
+      `${SEARCH_BOX}<div role="main"><p>Google Maps can’t find van tai</p></div>`,
+    )) as unknown as { raw_listing_count: number };
+    expect(result.raw_listing_count).toBe(0);
+  });
+
+  test('RS #631: an empty message does not cut short a feed that is still loading', async () => {
+    const result = (await run(
+      `${HEADING_SHELL}<div role="feed"><p>No results found</p><div role="progressbar"></div></div>`,
+      (doc) => {
+        setTimeout(() => {
+          (doc.querySelector('div[role="feed"]') as Element).innerHTML =
+            placeLink('Opera_House') + "<p>You've reached the end of the list.</p>";
+        }, 120);
+      },
+    )) as unknown as { place_urls: string[] };
+    expect(result.place_urls).toHaveLength(1);
   });
 });

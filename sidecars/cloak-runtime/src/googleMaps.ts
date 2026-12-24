@@ -8,8 +8,8 @@ export type GoogleMapsPageState =
   | 'consent_required'
   | 'rate_limited'
   | 'blank_page'
-  // RS #551: a search that resolved to 0 listings (copy we do not recognise) or
-  // straight to one place without a `div[role="feed"]`. Not DOM breakage.
+  // RS #551: a search that resolved straight to one place without a
+  // `div[role="feed"]`. Not DOM breakage.
   | 'empty_or_single_result'
   // RS #587: a search page that has the Maps shell but no feed, no place link, no
   // place card and no empty-result copy. We cannot tell a 0-result query from a page
@@ -30,10 +30,6 @@ export interface GoogleMapsPageSnapshot {
   hasPlaceDetail?: boolean;
   hasConsentDialog?: boolean;
   hasCaptchaChallenge?: boolean;
-  // RS #587: the results panel carries a sentence of its own (not just the heading,
-  // buttons, links or an echo of the query), i.e. evidence of a rendered empty-result
-  // message in a locale we have no phrase for.
-  hasEmptyPanelMessage?: boolean;
 }
 
 export interface GoogleMapsClassification {
@@ -132,22 +128,7 @@ export function classifyGoogleMapsPage(snapshot: GoogleMapsPageSnapshot): Google
     return { state: 'rate_limited', reason: 'rate_limit_text' };
   }
 
-  if (
-    body.includes('no results found') ||
-    body.includes('không tìm thấy kết quả') ||
-    body.includes('không tìm thấy bất kỳ kết quả') ||
-    body.includes('không thể tìm thấy') ||
-    body.includes('google maps không thể tìm thấy') ||
-    body.includes('google maps không tìm thấy') ||
-    body.includes('chúng tôi không tìm thấy') ||
-    body.includes('không có kết quả') ||
-    body.includes('couldn\'t find') ||
-    body.includes('cannot find') ||
-    body.includes('google maps can\'t find') ||
-    body.includes('google maps cannot find') ||
-    body.includes('make sure your search is spelled correctly') ||
-    body.includes('đảm bảo rằng tất cả các từ đều đúng chính tả')
-  ) {
+  if (hasEmptyResultCopy(body)) {
     return isPlaceUrl
       ? { state: 'place_unavailable', reason: 'empty_copy_on_place_url' }
       : { state: 'empty_results', reason: 'empty_copy_recognised' };
@@ -165,25 +146,47 @@ export function classifyGoogleMapsPage(snapshot: GoogleMapsPageSnapshot): Google
     return { state: 'blank_page', reason: 'blank_body' };
   }
 
-  // 6. RS #551 / #587: the Maps search shell is present (search box) but there is no
-  // feed, no place link and no place detail, and the copy matched none of the known
-  // empty-result phrases. Only a results panel that carries a sentence of its own
-  // (hasEmptyPanelMessage: an unrecognised-locale "no results" message) is evidence of
-  // a query with 0 results. Without it the page may simply not have rendered, so it is
-  // `feed_not_found`, never a completed 0-result unit. If the feed container merely
+  // 6. RS #551 / #587 / #631: the Maps search shell is present (search box) but there is
+  // no feed, no place link, no place detail and no known empty-result phrase. Other text in
+  // the panel ("Sponsored", a heading) proves nothing, so this is never a completed 0-result
+  // unit. Search URLs pin `hl=en`, so a locale we have no phrase for should not occur; if it
+  // does, the job reports it instead of silently returning 0. If the feed container merely
   // changed, place links would still be present, so that case keeps reporting
   // selector_changed.
   // A /maps/place/ URL always renders the search box, so this rule never applies
   // there: a place page that lost its content is DOM drift (selector_changed).
   if (!isPlaceUrl && snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
-    return snapshot.hasEmptyPanelMessage
-      ? { state: 'empty_or_single_result', reason: 'empty_panel_message_unrecognised_locale' }
-      : { state: 'feed_not_found', reason: 'search_shell_without_feed_or_empty_copy' };
+    return { state: 'feed_not_found', reason: 'search_shell_without_feed_or_empty_copy' };
   }
   return {
     state: 'selector_changed',
     reason: snapshot.hasPlaceLinks ? 'place_links_without_feed' : 'unknown_page_layout',
   };
+}
+
+const EMPTY_RESULT_PHRASES = [
+  'no results found',
+  'không tìm thấy kết quả',
+  'không tìm thấy bất kỳ kết quả',
+  'không thể tìm thấy',
+  'google maps không thể tìm thấy',
+  'google maps không tìm thấy',
+  'chúng tôi không tìm thấy',
+  'không có kết quả',
+  "couldn't find",
+  'cannot find',
+  "google maps can't find",
+  'google maps cannot find',
+  'make sure your search is spelled correctly',
+  'đảm bảo rằng tất cả các từ đều đúng chính tả',
+  '検索結果はありません',
+  'ไม่พบผลลัพธ์',
+];
+
+/** Whether `text` carries an empty-result message we recognise. */
+export function hasEmptyResultCopy(text: string): boolean {
+  const normalised = text.toLowerCase().replace(/’/g, "'");
+  return EMPTY_RESULT_PHRASES.some((phrase) => normalised.includes(phrase));
 }
 
 function looksLikeErrorPage(title: string, body: string): boolean {
@@ -209,7 +212,6 @@ export interface GoogleMapsPageDiagnostics {
   headings: number;
   hasSearchBox: boolean;
   hasPlaceDetail: boolean;
-  hasEmptyPanelMessage: boolean;
   bodyChars: number;
 }
 
@@ -237,34 +239,7 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
     const hasAnyNonEmptyHeading = Array.from(document.querySelectorAll('h1')).some(
       (heading) => (heading.textContent ?? '').trim().length > 0,
     );
-    const searchInput = document.querySelector(
-      'input#searchboxinput, input[name="q"], [role="search"] input',
-    ) as HTMLInputElement | null;
-    const queryEcho = (searchInput?.value ?? '').trim().toLowerCase();
-    // RS #587: a sentence in the results panel that is not chrome (heading, button,
-    // link, input) and not an echo of the query. Evidence of a rendered empty-result
-    // message in a locale we do not have a phrase for.
-    // RS #587 N3: skipped when a feed is mounted (the verdict is `ready` regardless), and
-    // the scan stops at the first matching sentence.
-    let hasEmptyPanelMessage = false;
-    const panel = document.querySelector('div[role="feed"]')
-      ? null
-      : document.querySelector('[role="main"]');
-    if (panel) {
-      scan: for (const element of Array.from(panel.querySelectorAll('*'))) {
-        if (element.closest('h1, button, a, input, script, style, [aria-hidden="true"]')) continue;
-        for (const node of Array.from(element.childNodes)) {
-          if (node.nodeType !== 3) continue;
-          const text = (node.textContent ?? '').trim();
-          if (text.length >= 8 && text.toLowerCase() !== queryEcho) {
-            hasEmptyPanelMessage = true;
-            break scan;
-          }
-        }
-      }
-    }
     return {
-      hasEmptyPanelMessage,
       feeds: document.querySelectorAll('div[role="feed"]').length,
       placeLinkCount: document.querySelectorAll('a[href*="/maps/place/"]').length,
       headingCount: document.querySelectorAll('h1').length,
@@ -314,7 +289,6 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
       headings: snapshot.headingCount,
       hasSearchBox: Boolean(snapshot.hasSearchBox),
       hasPlaceDetail: Boolean(snapshot.hasPlaceDetail),
-      hasEmptyPanelMessage: Boolean(snapshot.hasEmptyPanelMessage),
       bodyChars: (snapshot.bodyText ?? '').length,
     },
   };
