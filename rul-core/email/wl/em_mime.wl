@@ -62,6 +62,15 @@ data K_CS_ASCII str "us-ascii";
 data K_CS_L1 str "iso-8859-1";
 data K_CS_L9 str "iso-8859-15";
 data K_CS_LATIN1 str "latin1";
+data K_CS_ASCII2 str "ascii";
+data K_CS_L1B str "iso8859-1";
+data K_CS_L1C str "iso_8859-1";
+data K_CS_L1D str "latin-1";
+data K_CS_XCP1252 str "x-cp1252";
+data K_CS_L9B str "iso8859-15";
+data K_CS_L9C str "iso_8859-15";
+data K_CS_UTF8 str "utf-8";
+data K_CS_UTF8B str "utf8";
 data K_CS_W1252 str "windows-1252";
 data K_CS_CP1252 str "cp1252";
 data K_CS_W1258 str "windows-1258";
@@ -583,9 +592,10 @@ export func decode_rfc2047(src_off, src_len, dst_off, dst_cap) {
               } else { mem[dst_off + op] = ch; op += 1; k += 1; }
             }
           }
-          // utf-8 words stay raw: one character may be split across two words.
+          // utf-8 words stay raw: one character may be split across two words. An unsupported charset is
+          // treated like in a body (RS #666).
           let mode = charset_mode(src_off + i + 2, q1 - (i + 2));
-          if (mode >= 2) { op = word_st + utf8_in_place(dst_off + word_st, op - word_st, dst_cap - word_st, mode); }
+          if (mode >= 2 || (mode == 1 && !is_utf8_name(src_off + i + 2, q1 - (i + 2)))) { op = word_st + utf8_in_place(dst_off + word_st, op - word_st, dst_cap - word_st, mode); }
           i = pay_en + 2;
           prev_ew = 1;
           continue;
@@ -687,10 +697,19 @@ func utf8_in_place(off, len, cap, cs) {
   return n;
 }
 
+// Prefix match: RFC 2231 allows a language suffix, as in "utf-8*vi".
+func is_utf8_name(off, len) {
+  if (len >= 5 && m_eq_ci_cd(off, 5, K_CS_UTF8.off, K_CS_UTF8.len)) { return 1; }
+  if (len >= 4 && m_eq_ci_cd(off, 4, K_CS_UTF8B.off, K_CS_UTF8B.len)) { return 1; }
+  return 0;
+}
+
 func charset_mode(off, len) {
-  if (len <= 0 || m_eq_ci_cd(off, len, K_CS_ASCII.off, K_CS_ASCII.len)) { return 0; }
-  if (m_eq_ci_cd(off, len, K_CS_L1.off, K_CS_L1.len) || m_eq_ci_cd(off, len, K_CS_L9.off, K_CS_L9.len)) { return 2; }
-  if (m_eq_ci_cd(off, len, K_CS_LATIN1.off, K_CS_LATIN1.len)) { return 2; }
+  if (len <= 0 || m_eq_ci_cd(off, len, K_CS_ASCII.off, K_CS_ASCII.len) || m_eq_ci_cd(off, len, K_CS_ASCII2.off, K_CS_ASCII2.len)) { return 0; }
+  if (m_eq_ci_cd(off, len, K_CS_L9.off, K_CS_L9.len) || m_eq_ci_cd(off, len, K_CS_L9B.off, K_CS_L9B.len) || m_eq_ci_cd(off, len, K_CS_L9C.off, K_CS_L9C.len)) { return 4; }
+  if (m_eq_ci_cd(off, len, K_CS_L1.off, K_CS_L1.len) || m_eq_ci_cd(off, len, K_CS_L1B.off, K_CS_L1B.len)) { return 2; }
+  if (m_eq_ci_cd(off, len, K_CS_L1C.off, K_CS_L1C.len) || m_eq_ci_cd(off, len, K_CS_L1D.off, K_CS_L1D.len)) { return 2; }
+  if (m_eq_ci_cd(off, len, K_CS_LATIN1.off, K_CS_LATIN1.len) || m_eq_ci_cd(off, len, K_CS_XCP1252.off, K_CS_XCP1252.len)) { return 2; }
   if (m_eq_ci_cd(off, len, K_CS_W1252.off, K_CS_W1252.len) || m_eq_ci_cd(off, len, K_CS_CP1252.off, K_CS_CP1252.len)) { return 2; }
   if (m_eq_ci_cd(off, len, K_CS_W1258.off, K_CS_W1258.len) || m_eq_ci_cd(off, len, K_CS_CP1258.off, K_CS_CP1258.len)) { return 3; }
   return 1;

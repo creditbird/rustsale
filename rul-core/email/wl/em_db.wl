@@ -1232,6 +1232,8 @@ export func ingest_inbound(acc_id) {
   }
 
   // Build fallback external_thread_id: "<lower_peer_email>|<lower_norm_subject>" at M_TMP1
+  // Accepted (RS #666): a key stored with wrongly decoded subject bytes, before #661/#666, does not match the
+  // correct key, so a reply without In-Reply-To/References starts a second thread. Old rows are not rewritten.
   let nsubj_sp = st[PM_NORM_SUBJ];
   let tp = m_cpy(M_TMP1, sp_off(fe_sp), sp_len(fe_sp));
   mem[tp] = 124; tp += 1;
