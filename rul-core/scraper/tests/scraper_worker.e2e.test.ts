@@ -344,7 +344,8 @@ while IFS= read -r line; do
     echo '{"event":"result","name":"Nha Khoa Kim","phone":"0909888777","email":"","address":"88 Dong Khoi, Q1","website":"","place_id":"ChIJ_NK_03"}'
     # Wait briefly so supervisor non-blocking poll() can answer ping/pauseJob mid-run
     sleep 0.35
-    echo '{"event":"unit_done"}'
+    id="\${line#*\\"id\\":\\"}"
+    echo "{\\"id\\":\\"\${id%%\\"*}\\",\\"ok\\":true,\\"result\\":{\\"places\\":[],\\"placeUrls\\":[],\\"reachedEnd\\":true}}"
   elif [[ "$line" == *'"enrich_email"'* ]]; then
     id="\${line#*\\"id\\":\\"}"
     echo "{\\"id\\":\\"\${id%%\\"*}\\",\\"ok\\":true,\\"result\\":{\\"status\\":\\"not_found\\",\\"email\\":null}}"

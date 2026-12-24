@@ -457,6 +457,18 @@ function robotsAllows(rules: RobotsRule[], url: URL): boolean {
   return best ? best.allow : true;
 }
 
+// getaddrinfo takes no signal and no timeout, so the lookup is raced: a late answer is ignored.
+function resolveWithin(url: URL, dnsLookup: DnsLookupFn, limitMs: number): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new RuntimeFault('transient_network', `enrichment DNS lookup timed out for ${url.hostname}`, true));
+    }, limitMs);
+    resolveSafeDestination(url, dnsLookup)
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
+  });
+}
+
 // `aborted` rejects when the request is aborted: a stalled body must not outlive the deadline.
 async function readBodyCapped(response: Response, maxBytes: number, aborted: Promise<never>): Promise<string> {
   const contentLength = response.headers.get('content-length');
@@ -537,9 +549,16 @@ async function safeFetch(
       );
     }
     // Every hop is resolved, checked and pinned again. null = test mode, which connects by name.
+    // The request limit starts here: what the lookup uses is taken off the request.
+    const lookupStarted = Date.now();
     const addresses: (string | null)[] = opts.allowPrivate
       ? [null]
-      : await resolveSafeDestination(currentUrl, opts.dnsLookup);
+      : await resolveWithin(
+          currentUrl,
+          opts.dnsLookup,
+          Math.max(0, Math.min(opts.timeoutMs, opts.deadlineAt - lookupStarted)),
+        );
+    const requestMs = Math.max(0, opts.timeoutMs - (Date.now() - lookupStarted));
 
     let response: Response | null = null;
     // The timer and abort signal of the request that answered. They cover its body too.
@@ -556,7 +575,7 @@ async function safeFetch(
         );
       }
       const controller = new AbortController();
-      timer = setTimeout(() => controller.abort(), Math.min(opts.timeoutMs, remainingMs));
+      timer = setTimeout(() => controller.abort(), Math.min(requestMs, remainingMs));
       aborted = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(new Error('request timed out')), { once: true });
       });
