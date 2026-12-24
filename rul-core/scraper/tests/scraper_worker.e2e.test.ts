@@ -345,6 +345,9 @@ while IFS= read -r line; do
     # Wait briefly so supervisor non-blocking poll() can answer ping/pauseJob mid-run
     sleep 0.35
     echo '{"event":"unit_done"}'
+  elif [[ "$line" == *'"enrich_email"'* ]]; then
+    id="\${line#*\\"id\\":\\"}"
+    echo "{\\"id\\":\\"\${id%%\\"*}\\",\\"ok\\":true,\\"result\\":{\\"status\\":\\"not_found\\",\\"email\\":null}}"
   elif [[ "$line" == *'"shutdown"'* ]]; then
     echo '{"id":"sd-1","ok":true,"result":{"closed":true}}'
     exit 0
@@ -813,6 +816,16 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     expect(retryEmail.err).toBeUndefined();
     expect(retryEmail.ok.status).toBe("running");
     expect(retryEmail.ok.stage).toBe("email_enrichment");
+    // RS #655: the email step really runs now; the job is busy until the sidecar has answered every website.
+    const emailDeadline = Date.now() + 5000;
+    for (;;) {
+      const probe = new Database(join(dataDir, "rustsale.db"));
+      probe.run("PRAGMA busy_timeout=5000");
+      const state = probe.query("SELECT status FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as { status: string };
+      probe.close();
+      if (state.status !== "running" || Date.now() > emailDeadline) break;
+      await Bun.sleep(100);
+    }
 
     const retryUnits = await w.call("googleMapsMore.retryFailedUnits", { job_id: jobId });
     expect(retryUnits.err).toBeUndefined();
