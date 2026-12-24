@@ -11,6 +11,10 @@ export type GoogleMapsPageState =
   // RS #551: a search that resolved to 0 listings (copy we do not recognise) or
   // straight to one place without a `div[role="feed"]`. Not DOM breakage.
   | 'empty_or_single_result'
+  // RS #587: a search page that has the Maps shell but no feed, no place link, no
+  // place card and no empty-result copy. We cannot tell a 0-result query from a page
+  // that did not render, so it must never be reported as a completed 0-result unit.
+  | 'feed_not_found'
   | 'selector_changed';
 
 export interface GoogleMapsPageSnapshot {
@@ -26,11 +30,25 @@ export interface GoogleMapsPageSnapshot {
   hasPlaceDetail?: boolean;
   hasConsentDialog?: boolean;
   hasCaptchaChallenge?: boolean;
+  // RS #587: the results panel carries a sentence of its own (not just the heading,
+  // buttons, links or an echo of the query), i.e. evidence of a rendered empty-result
+  // message in a locale we have no phrase for.
+  hasEmptyPanelMessage?: boolean;
+}
+
+export interface GoogleMapsClassification {
+  state: GoogleMapsPageState;
+  // Stable snake_case code naming the rule that produced `state`, for diagnostics.
+  reason: string;
 }
 
 export function classifyGoogleMapsPageState(
   snapshot: GoogleMapsPageSnapshot,
 ): GoogleMapsPageState {
+  return classifyGoogleMapsPage(snapshot).state;
+}
+
+export function classifyGoogleMapsPage(snapshot: GoogleMapsPageSnapshot): GoogleMapsClassification {
   const url = snapshot.url.toLowerCase();
   const body = (snapshot.bodyText ?? '').toLowerCase();
   const isPlaceUrl = url.includes('/maps/place/');
@@ -54,18 +72,18 @@ export function classifyGoogleMapsPageState(
     body.includes('không phải là người máy') ||
     body.includes('xác minh bạn là con người')
   ) {
-    return 'captcha';
+    return { state: 'captcha', reason: 'captcha_signal' };
   }
 
   if (url.includes('consent.google.') || snapshot.hasConsentDialog) {
-    return 'consent_required';
+    return { state: 'consent_required', reason: 'consent_structural' };
   }
 
   // 2. An error page can render an h1 (for example "Error") without being a
   // place or a result list, so it must not count as ready through the heading
   // signal alone.
   if (!snapshot.hasFeed && looksLikeErrorPage(snapshot.title ?? '', body)) {
-    return 'selector_changed';
+    return { state: 'selector_changed', reason: 'error_page' };
   }
 
   // 3. Structural presence of the search results feed, or of a place heading on a
@@ -77,7 +95,10 @@ export function classifyGoogleMapsPageState(
   // 3b, an empty shell is polled until the feed mounts (step 6), and place links
   // without a feed stay selector_changed.
   if (snapshot.hasFeed || (snapshot.hasPlaceHeading && isPlaceUrl)) {
-    return 'ready';
+    return {
+      state: 'ready',
+      reason: snapshot.hasFeed ? 'feed_mounted' : 'place_heading_on_place_url',
+    };
   }
 
   // 3b. RS #551: a single place rendered without a feed and without the map
@@ -85,7 +106,7 @@ export function classifyGoogleMapsPageState(
   // checked before the body-text fallbacks (a place's reviews can contain
   // "try again later" or "no results found").
   if (snapshot.hasPlaceDetail) {
-    return 'empty_or_single_result';
+    return { state: 'empty_or_single_result', reason: 'place_detail_without_feed' };
   }
 
   // 4. Fallback text inspection when structural feed/heading is absent
@@ -97,7 +118,7 @@ export function classifyGoogleMapsPageState(
     body.includes('chấp nhận tất cả') ||
     body.includes('đồng ý tất cả')
   ) {
-    return 'consent_required';
+    return { state: 'consent_required', reason: 'consent_text' };
   }
 
   if (
@@ -108,7 +129,7 @@ export function classifyGoogleMapsPageState(
     body.includes('thử lại sau') ||
     body.includes('vui lòng thử lại sau')
   ) {
-    return 'rate_limited';
+    return { state: 'rate_limited', reason: 'rate_limit_text' };
   }
 
   if (
@@ -127,7 +148,9 @@ export function classifyGoogleMapsPageState(
     body.includes('make sure your search is spelled correctly') ||
     body.includes('đảm bảo rằng tất cả các từ đều đúng chính tả')
   ) {
-    return isPlaceUrl ? 'place_unavailable' : 'empty_results';
+    return isPlaceUrl
+      ? { state: 'place_unavailable', reason: 'empty_copy_on_place_url' }
+      : { state: 'empty_results', reason: 'empty_copy_recognised' };
   }
 
   // 5. A withdrawn or non-existent /maps/place/ URL renders an empty (hidden)
@@ -135,24 +158,32 @@ export function classifyGoogleMapsPageState(
   // heading. Report it explicitly so the Rust scraper can apply a short settle
   // window and classify it as PlaceUnavailable without 20 s SelectorChanged polling.
   if (isPlaceUrl && snapshot.hasEmptyPlaceHeading) {
-    return 'place_unavailable';
+    return { state: 'place_unavailable', reason: 'empty_place_heading' };
   }
 
   if (body.trim().length === 0) {
-    return 'blank_page';
+    return { state: 'blank_page', reason: 'blank_body' };
   }
 
-  // 6. RS #551: the Maps search shell is present (search box) but there is no
-  // feed, no place link and no place detail, and the copy matched none of the
-  // known empty-result phrases (unrecognised locale). That is a query with 0
-  // results. If the feed container merely changed, place links would still be
-  // present, so that case keeps reporting selector_changed.
+  // 6. RS #551 / #587: the Maps search shell is present (search box) but there is no
+  // feed, no place link and no place detail, and the copy matched none of the known
+  // empty-result phrases. Only a results panel that carries a sentence of its own
+  // (hasEmptyPanelMessage: an unrecognised-locale "no results" message) is evidence of
+  // a query with 0 results. Without it the page may simply not have rendered, so it is
+  // `feed_not_found`, never a completed 0-result unit. If the feed container merely
+  // changed, place links would still be present, so that case keeps reporting
+  // selector_changed.
   // A /maps/place/ URL always renders the search box, so this rule never applies
   // there: a place page that lost its content is DOM drift (selector_changed).
   if (!isPlaceUrl && snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
-    return 'empty_or_single_result';
+    return snapshot.hasEmptyPanelMessage
+      ? { state: 'empty_or_single_result', reason: 'empty_panel_message_unrecognised_locale' }
+      : { state: 'feed_not_found', reason: 'search_shell_without_feed_or_empty_copy' };
   }
-  return 'selector_changed';
+  return {
+    state: 'selector_changed',
+    reason: snapshot.hasPlaceLinks ? 'place_links_without_feed' : 'unknown_page_layout',
+  };
 }
 
 function looksLikeErrorPage(title: string, body: string): boolean {
@@ -168,11 +199,34 @@ function looksLikeErrorPage(title: string, body: string): boolean {
   );
 }
 
+export type GoogleMapsUrlKind = 'search' | 'place' | 'other';
+
+/** Bounded counters describing a probed page. Never contains page text, URLs or the query. */
+export interface GoogleMapsPageDiagnostics {
+  urlKind: GoogleMapsUrlKind;
+  feeds: number;
+  placeLinks: number;
+  headings: number;
+  hasSearchBox: boolean;
+  hasPlaceDetail: boolean;
+  hasEmptyPanelMessage: boolean;
+  bodyChars: number;
+}
+
+export function urlKindOf(rawUrl: string): GoogleMapsUrlKind {
+  const url = rawUrl.toLowerCase();
+  if (url.includes('/maps/place/')) return 'place';
+  if (url.includes('/maps/search/')) return 'search';
+  return 'other';
+}
+
 export async function inspectGoogleMapsPage(page: Page): Promise<{
   state: GoogleMapsPageState;
   url: string;
   title: string;
   hasPlaceDetail?: boolean;
+  reason?: string;
+  diag?: GoogleMapsPageDiagnostics;
 }> {
   const snapshot = await page.evaluate(() => {
     const mainHeadings = Array.from(document.querySelectorAll('[role="main"] h1'));
@@ -183,7 +237,37 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
     const hasAnyNonEmptyHeading = Array.from(document.querySelectorAll('h1')).some(
       (heading) => (heading.textContent ?? '').trim().length > 0,
     );
+    const searchInput = document.querySelector(
+      'input#searchboxinput, input[name="q"], [role="search"] input',
+    ) as HTMLInputElement | null;
+    const queryEcho = (searchInput?.value ?? '').trim().toLowerCase();
+    // RS #587: a sentence in the results panel that is not chrome (heading, button,
+    // link, input) and not an echo of the query. Evidence of a rendered empty-result
+    // message in a locale we do not have a phrase for.
+    // RS #587 N3: skipped when a feed is mounted (the verdict is `ready` regardless), and
+    // the scan stops at the first matching sentence.
+    let hasEmptyPanelMessage = false;
+    const panel = document.querySelector('div[role="feed"]')
+      ? null
+      : document.querySelector('[role="main"]');
+    if (panel) {
+      scan: for (const element of Array.from(panel.querySelectorAll('*'))) {
+        if (element.closest('h1, button, a, input, script, style, [aria-hidden="true"]')) continue;
+        for (const node of Array.from(element.childNodes)) {
+          if (node.nodeType !== 3) continue;
+          const text = (node.textContent ?? '').trim();
+          if (text.length >= 8 && text.toLowerCase() !== queryEcho) {
+            hasEmptyPanelMessage = true;
+            break scan;
+          }
+        }
+      }
+    }
     return {
+      hasEmptyPanelMessage,
+      feeds: document.querySelectorAll('div[role="feed"]').length,
+      placeLinkCount: document.querySelectorAll('a[href*="/maps/place/"]').length,
+      headingCount: document.querySelectorAll('h1').length,
       url: window.location.href,
       title: document.title,
       bodyText: document.body?.innerText.slice(0, 20_000) ?? '',
@@ -216,10 +300,22 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
       ),
     };
   });
+  const classification = classifyGoogleMapsPage(snapshot);
   return {
-    state: classifyGoogleMapsPageState(snapshot),
+    state: classification.state,
+    reason: classification.reason,
     url: snapshot.url,
     title: snapshot.title,
     hasPlaceDetail: snapshot.hasPlaceDetail,
+    diag: {
+      urlKind: urlKindOf(snapshot.url),
+      feeds: snapshot.feeds,
+      placeLinks: snapshot.placeLinkCount,
+      headings: snapshot.headingCount,
+      hasSearchBox: Boolean(snapshot.hasSearchBox),
+      hasPlaceDetail: Boolean(snapshot.hasPlaceDetail),
+      hasEmptyPanelMessage: Boolean(snapshot.hasEmptyPanelMessage),
+      bodyChars: (snapshot.bodyText ?? '').length,
+    },
   };
 }

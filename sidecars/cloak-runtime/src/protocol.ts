@@ -19,6 +19,8 @@ export type RuntimeErrorKind =
   | 'consent_required'
   | 'rate_limited'
   | 'selector_changed'
+  // RS #587: search page rendered but no result feed / empty-result evidence was found.
+  | 'feed_not_found'
   | 'place_unavailable'
   | 'invalid_response'
   | 'browser_startup'
