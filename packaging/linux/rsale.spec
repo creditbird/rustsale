@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-60
+- RS #600 (PR #612): Settings > AI Agents tab and agent.* daemon RPCs (agent.status and connect/disconnect, token management) (0 Rust)
+
 * Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-59
 - RS #609/#599/#589/#603/#602/#608: ForwardEmailDialog + multi-attachment MIME, 16-tool thin MCP, linear HTML sanitizer hardening, non-blocking daemon request intake (healthz), full daemon tests in CI (0 Rust)
 
