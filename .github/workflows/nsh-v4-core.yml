@@ -33,6 +33,7 @@ on:
       - 'scripts/v4/check-zero-new-rust.sh'
       - 'scripts/v4/check-compact-rul.sh'
       - 'scripts/v4/check-wl-sync.ts'
+      - 'scripts/v4/check-wl-sync.test.ts'
       - 'packaging/**'
       - 'app/stores/**'
       - 'skills/**'
@@ -53,6 +54,7 @@ on:
       - 'scripts/v4/check-zero-new-rust.sh'
       - 'scripts/v4/check-compact-rul.sh'
       - 'scripts/v4/check-wl-sync.ts'
+      - 'scripts/v4/check-wl-sync.test.ts'
       - 'packaging/**'
       - 'app/stores/**'
       - 'skills/**'
@@ -503,6 +505,8 @@ jobs:
           bun-version: 1.3.11
       - name: Regenerate every pair and compare
         run: bun scripts/v4/check-wl-sync.ts
+      - name: The gate still catches deleted files
+        run: bun test ./scripts/v4/check-wl-sync.test.ts
 
   # RS-V4 #354: rsale_worker.rul is hand-maintained pure Rul now (gen-worker is retired). This job proves the
   # committed module still links, verifies and cross-compiles for all four targets and that each binary passes
