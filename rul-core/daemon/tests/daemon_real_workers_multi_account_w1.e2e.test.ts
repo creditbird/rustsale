@@ -802,6 +802,8 @@ describe("RS #569 Wave 1 Full-Stack Real-Workers Multi-Account E2E (1 rsale-daem
         ];
         for (const lf of expectedLocks) {
           const full = path.join(dataDir, "locks", lf);
+          // RS #662: `workerRunning` turns true at fork, before the worker has created its lock file.
+          await pollUntil(() => fs.existsSync(full), 10000, `lock file ${lf}`);
           expect(fs.existsSync(full)).toBe(true);
           expect(fs.statSync(full).mode & 0o777).toBe(0o600);
         }
