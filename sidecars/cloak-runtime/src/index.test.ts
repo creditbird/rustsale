@@ -280,6 +280,40 @@ describe('empty_or_single_result (RS #551)', () => {
     baseUrl: FIXTURE_BASE,
   } as const;
 
+  // RS #631: a place card that cannot be read is an error, never a completed 0-result unit.
+  const NO_NAME_CARD = `${SEARCH_BOX}
+    <div role="main"><h1></h1><button data-item-id="address">SECRET-CARD-COPY</button></div>
+    <h1>Results</h1>
+    <meta property="og:url" content="${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam">`;
+  const NO_URL_CARD = `${SEARCH_BOX}
+    <div role="main"><h1>Cafe Sam</h1><button data-item-id="address">SECRET-CARD-COPY</button></div>`;
+  const UNITS = [
+    ['keyword', {}],
+    ['grid', { unitType: 'grid_cell', unitPayload: { center_lat: 10.77, center_lng: 106.7 } }],
+  ] as const;
+
+  for (const [unit, extra] of UNITS) {
+    test.each([
+      ['no readable name', NO_NAME_CARD],
+      ['no place URL', NO_URL_CARD],
+    ])(`RS #631: ${unit} unit, single place card with %s fails instead of completing 0`, async (_label, html) => {
+      expect((await inspectFixture(html, SEARCH_URL)).hasPlaceDetail).toBe(true);
+      let caught: unknown;
+      try {
+        await scrapeListing(html, extra);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(RuntimeFault);
+      const fault = caught as RuntimeFault;
+      expect(fault.kind).toBe('invalid_response');
+      expect(fault.retryable).toBe(true);
+      for (const leak of ['SECRET-CARD-COPY', 'Cafe', 'van tai', 'van+tai', 'http', '127.0.0.1']) {
+        expect(fault.message).not.toContain(leak);
+      }
+    });
+  }
+
   test('classifies unrecognised-locale 0 results and feedless single places', () => {
     expect(
       classifyGoogleMapsPageState({
@@ -375,13 +409,6 @@ describe('empty_or_single_result (RS #551)', () => {
     });
     expect(grid.place_urls).toHaveLength(1);
     expect(grid.raw_listing_count).toBe(1);
-  });
-
-  test('a single-place page with no usable place URL completes with 0 places, not a fault', async () => {
-    const html = SINGLE_PLACE_HTML.replace(/<meta[^>]*>/, '');
-    const result = await scrapeListing(html);
-    expect(result.raw_listing_count).toBe(0);
-    expect(result.place_urls).toEqual([]);
   });
 
   describe('B1: DOM drift on /maps/place/ pages is not swallowed', () => {

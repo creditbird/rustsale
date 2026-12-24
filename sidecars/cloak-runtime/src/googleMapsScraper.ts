@@ -893,29 +893,28 @@ export async function scrapeUnitOnPage(
 
   if (health.state === 'empty_or_single_result' && !health.url.includes('/maps/place/')) {
     // RS #551: no feed, one place rendered inline. Not a DOM change.
-    if (health.hasPlaceDetail) {
-      const place = await extractSinglePlaceOrNull(page);
-      if (place) {
-        if (!isGridUnit) {
-          return {
-            places: [place],
-            reached_end: true,
-            raw_listing_count: 1,
-            subdivide_recommended: false,
-          };
-        }
-        return {
-          place_urls: [place.canonical_url],
-          reached_end: true,
-          raw_listing_count: 1,
-          subdivide_recommended: false,
-        };
-      }
+    // RS #631: without a readable card there is no evidence of 0 results. The message
+    // stays fixed: it lands in the job's last_error_message.
+    const place = health.hasPlaceDetail ? await extractSinglePlaceOrNull(page) : null;
+    if (!place) {
+      throw new RuntimeFault(
+        'invalid_response',
+        'Google Maps showed a single place card that could not be read',
+        true,
+      );
+    }
+    if (!isGridUnit) {
+      return {
+        places: [place],
+        reached_end: true,
+        raw_listing_count: 1,
+        subdivide_recommended: false,
+      };
     }
     return {
-      place_urls: [],
+      place_urls: [place.canonical_url],
       reached_end: true,
-      raw_listing_count: 0,
+      raw_listing_count: 1,
       subdivide_recommended: false,
     };
   }
