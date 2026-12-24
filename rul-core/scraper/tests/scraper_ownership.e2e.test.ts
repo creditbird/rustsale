@@ -87,15 +87,22 @@ function freshDir(name: string): string {
   return dir;
 }
 
-function row(dataDir: string, id: string): any {
+/** The test's own reader. It waits like the workers do: a live owner looks at its job row and may hold the file. */
+function openDb(dataDir: string): Database {
   const db = new Database(join(dataDir, "rustsale.db"));
+  db.run("PRAGMA busy_timeout=5000");
+  return db;
+}
+
+function row(dataDir: string, id: string): any {
+  const db = openDb(dataDir);
   const r = db.query("SELECT status, event_sequence, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(id);
   db.close();
   return r;
 }
 
 function countRunning(dataDir: string): number {
-  const db = new Database(join(dataDir, "rustsale.db"));
+  const db = openDb(dataDir);
   const r = db.query("SELECT COUNT(*) AS n FROM google_maps_scrape_jobs WHERE status='running'").get() as { n: number };
   db.close();
   return r.n;
@@ -315,5 +322,42 @@ describe("RS #652 retrying the email step", () => {
     const job = await finishedJobWithFailedEmail(w, dir);
     expect((await w.call("googleMapsMore.retryEmailEnrichment", { jobId: job })).err).toBeUndefined();
     expect(await until(() => row(dir, job).status === "completed")).toBe(true);
+  }, 15_000);
+});
+
+describe("RS #652 what a second worker is told about the lock", () => {
+  test("a lock file that cannot be opened is not reported as a running job", async () => {
+    const dir = freshDir("lock-unopenable");
+    // A directory in the lock file's place: opening it for writing fails for every user.
+    mkdirSync(join(dir, "maps-job.lock"));
+    const w = new Worker(dir);
+    const job = await newJob(w, "cafe");
+    const r = await w.call("googleMaps.resumeJob", { jobId: job });
+    expect(JSON.stringify(r.err)).toContain("cannot open maps-job.lock");
+    expect(JSON.stringify(r.err)).not.toContain("already active");
+  });
+
+  test("a job that just completed does not refuse the next one while its sidecar exits", async () => {
+    const slow = join(root, "slow-exit-sidecar.sh");
+    writeFileSync(
+      slow,
+      `#!/usr/bin/env bash
+while IFS= read -r line; do
+  if [[ "$line" == *'"shutdown"'* ]]; then sleep 0.6; exit 0; fi
+  echo '{"event":"unit_done"}'
+done
+`,
+    );
+    chmodSync(slow, 0o755);
+    const dir = freshDir("slow-exit");
+    const owner = new Worker(dir, slow);
+    const job = await newJob(owner, "cafe");
+    const next = await newJob(owner, "spa");
+    const other = new Worker(dir);
+    const started = owner.call("googleMaps.resumeJob", { jobId: job });
+    expect(await until(() => row(dir, job).status === "completed")).toBe(true);
+    const r = await other.call("googleMaps.resumeJob", { jobId: next });
+    expect(r.err).toBeUndefined();
+    await started;
   }, 15_000);
 });
