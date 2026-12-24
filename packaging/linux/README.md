@@ -1,6 +1,6 @@
 # RSale (`rsale`, formerly `rustsale-v4`) Linux Packages (GTK 4 / NSH `v0.10.1`)
 
-The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **15 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-62`).
+The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **15 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-63`).
 The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (`DT_NEEDED`), so a missing
 library stops the binary before it starts. WebKitGTK 6.0 is lazy-loaded via `dlopen` on demand (never `DT_NEEDED`). The
 packages here declare those dependencies, which the plain nsh `.tar.gz` does not.
@@ -63,7 +63,7 @@ Since RS #484 the Arch package is called `rsale` (it `provides`, `conflicts` wit
 (`4` is the "answer yes to conflict/removal questions" bit of `pacman --ask`):
 
 ```sh
-sudo pacman -U --ask 4 rsale-0.1.0-62-x86_64.pkg.tar.zst
+sudo pacman -U --ask 4 rsale-0.1.0-63-x86_64.pkg.tar.zst
 ```
 
 - Tested in a clean `archlinux:latest` (20/12/2026, RS #489): `rustsale-v4 0.1.0-36` installed, then `pacman -U --ask 4 --noconfirm rsale-*.pkg.tar.zst` removes `rustsale-v4`, pulls `openssl-3` and installs `rsale`; without `--ask 4` the conflict question defaults to No and the transaction stops.

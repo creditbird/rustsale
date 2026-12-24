@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-63
+- RS #640 (PR #641): cloak-runtime no longer reports 0 results from unrelated text on a Maps page without a feed; #642 (PR #643): maps jobs created from the CLI now run and accept grid flags; #630 (PR #644): oversize agent.* HTTP requests are answered with 400, not 502; #629 (PR #645): the inbox reads display columns only for the returned rows; #646 (PR #649): the Maps job of a live worker has a single owner (flock on maps-job.lock, no schema change), so the app worker and the daemon worker no longer interrupt each other's job; #647 (PR #648): the scraper e2e suite runs in CI and tests no longer read the real database (0 Rust)
+
 * Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-62
 - RS #587 (PR #588), #631 (PR #636), #638 (PR #639): a Google Maps page the scraper cannot recognise now ends as feed_not_found instead of a silent completed job with 0 results, and card text is never read as an empty-result message; #625 (PR #626): four cramped layouts fixed at the 960x600 minimum window; #624 (PR #628): every agent.* daemon line is answered and deleted files are caught in wl-sync; #622 (PR #627) and #632 (PR #635): deterministic daemon tests and cloak-runtime tests in CI (0 Rust)
 
