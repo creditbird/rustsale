@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import "./local_workers";
@@ -365,15 +365,27 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
     }
   });
 
-  test("1. Idempotent 2x migration (temp copy of live DB when present + fresh DB) & all 6 accounts.* RPCs over Desktop NDJSON + HTTP /v1/rpc (401/403 scope checks)", async () => {
-    // 1a. If live DB exists on host, test 2x migration on a READ-ONLY backup temp copy (never touch live DB!)
-    const liveDb = join(homedir(), ".local/share/rsale/rustsale.db");
-    if (existsSync(liveDb)) {
-      const liveCopyDir = join(rootTmp, "t1-live-copy");
-      mkdirSync(liveCopyDir, { recursive: true });
-      const copyDbPath = join(liveCopyDir, "rustsale.db");
-      const bk = Bun.spawnSync(["sqlite3", "-readonly", liveDb, `.backup ${copyDbPath}`]);
-      expect(bk.exitCode).toBe(0);
+  test("1. Idempotent 2x migration (generated pre-#569 DB + fresh DB) & all 6 accounts.* RPCs over Desktop NDJSON + HTTP /v1/rpc (401/403 scope checks)", async () => {
+    // 1a. 2x migration of a pre-#569 database built here. The developer's real database is never read.
+    {
+      const legacyDir = join(rootTmp, "t1-legacy");
+      mkdirSync(legacyDir, { recursive: true });
+      const legacyDbPath = initBaseDb(workerBin, realTgBin, legacyDir);
+      {
+        const db = new Database(legacyDbPath);
+        db.run(
+          `INSERT INTO channel_accounts (channel, provider_account_key, display_name, created_at, updated_at)
+           VALUES ('zalo', 'legacy-zl-1', 'Legacy Zalo One', '2026-01-01', '2026-01-01'),
+                  ('zalo', 'legacy-zl-2', 'Legacy Zalo Two', '2026-01-02', '2026-01-02'),
+                  ('whatsapp', 'legacy-wa-1', 'Legacy WA', '2026-01-03', '2026-01-03')`,
+        );
+        // A used database has counter rows; the migration must keep them.
+        db.run(
+          `INSERT INTO account_daily_counters (channel_account_id, day_utc, outbound_count, cold_outbound_count, failed_count)
+           VALUES (1, '2026-01-03', 3, 1, 0)`,
+        );
+        db.close();
+      }
 
       const snapshotCounts = (p: string) => {
         const db = new Database(p, { readonly: true });
@@ -393,8 +405,11 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
         return { integ, counts, cols, idxs };
       };
 
-      const before = snapshotCounts(copyDbPath);
+      const before = snapshotCounts(legacyDbPath);
       expect(before.integ).toEqual(["ok"]);
+      expect(before.cols).not.toContain("label");
+      expect(before.counts["channel_accounts"]).toBe(3);
+      expect(before.counts["account_daily_counters"]).toBe(1);
 
       for (const run of [1, 2]) {
         const d = new NdjsonProc(
@@ -402,7 +417,7 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
             daemonBin,
             "--desktop",
             "--data-dir",
-            liveCopyDir,
+            legacyDir,
             "--secret-store",
             "env",
             "--port",
@@ -417,7 +432,7 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
             join(rootTmp, "no-tg"),
           ],
           {
-            stderrPath: join(rootTmp, `t1-live-run${run}.err`),
+            stderrPath: join(rootTmp, `t1-legacy-run${run}.err`),
             env: { RSALE_MAINT_DISABLED: "1", RSALE_GC_DISABLED: "1" },
           },
         );
@@ -425,11 +440,11 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
           await d.waitFor((m) => m.event === "daemon-channel-state");
           const listResp = await d.rpc({ id: run, op: "accounts.list", args: { includeDisabled: true } });
           expect(Array.isArray(listResp.ok)).toBe(true);
-          expect(listResp.ok.length).toBe(before.counts["channel_accounts"] ?? 0);
+          expect(listResp.ok.length).toBe(before.counts["channel_accounts"]);
         } finally {
           await d.stop();
         }
-        const after = snapshotCounts(copyDbPath);
+        const after = snapshotCounts(legacyDbPath);
         expect(after.integ).toEqual(["ok"]);
         for (const [tbl, cnt] of Object.entries(before.counts)) {
           if (tbl === "app_metadata") {
@@ -450,7 +465,6 @@ describe("RS #569 Wave 1 Track 2: Multi-Account Schema, 6 accounts.* RPCs, Dynam
           expect(after.cols).toContain(col);
         }
         expect(after.idxs).toContain("idx_channel_accounts_default_per_channel");
-        expect(after.counts["account_daily_counters"]).toBe(0);
       }
     }
 
