@@ -44,6 +44,7 @@ import {
   type Req,
 } from "../../tg/tests/tg_mock";
 import { authorization, ID, loginToken, loginUpdate } from "../../tg/tests/tg_srp";
+import { WORKER_ENV } from "./local_workers";
 
 const REPO = path.resolve(import.meta.dir, "../../..");
 const SCHEMA_SQL = fs.readFileSync(path.join(REPO, "rul-core/db/legacy_schema.sql"), "utf8");
@@ -463,6 +464,7 @@ class RealDaemon {
           PATH: process.env.PATH ?? "",
           RSALE_TG_API_ID: TG_API_ID,
           RSALE_TG_API_HASH: TG_API_HASH,
+          ...WORKER_ENV,
           ...env,
         },
       },

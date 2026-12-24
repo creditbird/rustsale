@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as tls from "node:tls";
 import { Database } from "bun:sqlite";
+import "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 

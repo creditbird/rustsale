@@ -69,6 +69,70 @@ env:
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
+  # RS #608: every file in rul-core/daemon/tests/, with no *_BIN env set and a fake "installed RSale" in /opt
+  # that records any execution. New test files in that directory are picked up without editing this job.
+  daemon-e2e:
+    name: daemon-e2e (all daemon tests, local workers only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Install media & GStreamer runtime libs
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgdk-pixbuf-2.0-0 webp-pixbuf-loader \
+            ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base-apps \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libsoup-3.0-0
+      - name: Plant a fake installed RSale (any execution is recorded)
+        run: |
+          set -euo pipefail
+          trap_bin="$RUNNER_TEMP/installed-trap.sh"
+          printf '#!/bin/sh\necho "$0 $*" >> %s/installed-rsale-used.log\nexit 97\n' "$RUNNER_TEMP" > "$trap_bin"
+          sudo mkdir -p /opt/rsale /opt/rustsale-v4
+          for n in daemon cli mcp engine rul-worker wa-worker zalo-worker tg-worker email-worker \
+                   media-worker license-worker util-worker scraper-worker; do
+            sudo install -m 0755 "$trap_bin" "/opt/rsale/rsale-$n"
+            sudo install -m 0755 "$trap_bin" "/opt/rustsale-v4/rustsale-$n"
+          done
+      - name: Run rul-core/daemon/tests/ (fail on silent skip, missing file or installed RSale use)
+        run: |
+          set -euo pipefail
+          if env | grep -E '^(RSALE|RUSTSALE)_[A-Z_]*BIN='; then echo "::error::no *_BIN may be preset here" >&2; exit 1; fi
+          rc=0
+          NO_COLOR=1 bun test rul-core/daemon/tests/ 2>&1 | tee "$RUNNER_TEMP/daemon-e2e.log" || rc=$?
+          {
+            echo "### rul-core/daemon/tests"
+            echo '```'
+            grep -E '^rul-core/daemon/tests/|^\(fail\)|^ *[0-9]+ (pass|fail|skip)|^Ran ' "$RUNNER_TEMP/daemon-e2e.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$RUNNER_TEMP/installed-rsale-used.log" ]; then
+            echo "::error::tests executed the installed RSale:" >&2
+            sort "$RUNNER_TEMP/installed-rsale-used.log" | uniq -c >&2
+            exit 1
+          fi
+          echo "installed RSale executions: 0" | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in rul-core/daemon/tests/*.test.ts; do
+            grep -q "$f:" "$RUNNER_TEMP/daemon-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
+          done
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/daemon-e2e.log"; then
+            echo "::error::daemon tests were silently skipped" >&2
+            exit 1
+          fi
+          exit "$rc"
+
   core:
     name: core (rsale-wa-worker build, ldd, smoke & wa tests)
     runs-on: ubuntu-24.04
@@ -643,7 +707,7 @@ jobs:
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [core, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
+    needs: [core, daemon-e2e, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

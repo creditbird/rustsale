@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 

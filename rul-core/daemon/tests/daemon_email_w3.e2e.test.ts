@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");

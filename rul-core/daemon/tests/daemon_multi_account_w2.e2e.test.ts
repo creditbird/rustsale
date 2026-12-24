@@ -26,12 +26,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import { localBin } from "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_DAEMON = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
 const BUILD_MCP = join(REPO_ROOT, "scripts/v4/build-rul-mcp.sh");
-const BUILD_WORKER = join(REPO_ROOT, "scripts/v4/build-rul-worker.sh");
-const BUILD_TG = join(REPO_ROOT, "scripts/v4/build-rul-tg-worker.sh");
 
 const EXPECTED_TOOLS = [
   "inbox_unread",
@@ -218,19 +217,8 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     if (bMcp.exitCode !== 0) throw new Error(`build-rul-mcp failed:\n${bMcp.stderr.toString()}`);
     mcpBin = bMcp.stdout.toString().trim();
 
-    const envWorkerBin = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN;
-    workerBin = envWorkerBin && existsSync(envWorkerBin)
-      ? envWorkerBin
-      : existsSync("/opt/rsale/rsale-rul-worker")
-        ? "/opt/rsale/rsale-rul-worker"
-        : (await Bun.$`${BUILD_WORKER} ${join(binDir, "worker")}`.text()).trim();
-
-    const envTgBin = process.env.RSALE_TG_WORKER_BIN || process.env.RUSTSALE_TG_WORKER_BIN;
-    tgBin = envTgBin && existsSync(envTgBin)
-      ? envTgBin
-      : existsSync("/opt/rsale/rsale-tg-worker")
-        ? "/opt/rsale/rsale-tg-worker"
-        : (await Bun.$`${BUILD_TG} ${join(binDir, "tg")}`.text()).trim();
+    workerBin = localBin("WORKER");
+    tgBin = localBin("TG_WORKER");
 
     const mockWa = join(binDir, "mock-wa-worker");
     const mockZalo = join(binDir, "mock-zalo-worker");
@@ -468,7 +456,7 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     // 6. Start real standalone rsale-mcp --http pointing at our real rsale-daemon
     mcpHttpProc = Bun.spawn(
       [mcpBin, "--http", "--listen", "127.0.0.1", "--port", "0", "--api-url", daemonUrl],
-      { stdin: "pipe", stdout: "pipe", stderr: Bun.file(mcpStderr) },
+      { stdin: "pipe", stdout: "pipe", stderr: Bun.file(mcpStderr), env: { ...process.env } },
     );
     const mm = await waitForMatch(mcpStderr, /rsale-mcp listening on (http:\/\/[^\s]+)\/mcp/);
     mcpHttpUrl = mm[1];
