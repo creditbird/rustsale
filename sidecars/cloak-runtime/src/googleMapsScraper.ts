@@ -361,6 +361,7 @@ export async function waitForPageHealth(
   const totalAttempts = blankLimit + Math.max(0, timings.slowRenderExtraAttempts);
   let placeUnavailableSeen = 0;
   let emptyOrSingleSeen = 0;
+  let emptyResultsSeen = 0;
   const startedAt = Date.now();
   let polls = 0;
   let lastState: GoogleMapsPageState | null = null;
@@ -389,7 +390,30 @@ export async function waitForPageHealth(
       lastState = health.state;
       trace('state_change', health, false);
     }
-    if (health.state === 'empty_or_single_result') {
+    if (health.state !== 'empty_results') emptyResultsSeen = 0;
+    if (health.state === 'empty_results') {
+      // RS #640: one look is not enough, the feed may still be on its way.
+      emptyResultsSeen += 1;
+      if (emptyResultsSeen >= STABLE_FEED_OBSERVATIONS) {
+        trace('settled', health, true);
+        return health;
+      }
+      if (attempt + 1 >= totalAttempts) {
+        trace('feed_not_found', health, true);
+        const summary = formatDiagSummary({
+          state: 'feed_not_found',
+          reason: 'empty_copy_not_stable',
+          urlKind: health.diag?.urlKind,
+          polls,
+          waitedMs: Date.now() - startedAt,
+        });
+        throw new RuntimeFault(
+          'feed_not_found',
+          `Google Maps empty-result message did not stay on the search page ${summary}`,
+          true,
+        );
+      }
+    } else if (health.state === 'empty_or_single_result') {
       // RS #551: the search shell can be visible before the feed mounts. A single
       // place card with data rows settles after a few observations.
       emptyOrSingleSeen += 1;
@@ -886,6 +910,14 @@ export async function scrapeUnitOnPage(
     throw faultForBlockedState(health.state, health.url || searchUrl, 'search');
   }
 
+  // RS #640: a search that landed on a place URL is 0 results only on a strict message.
+  if (health.state === 'place_unavailable' && health.reason !== 'empty_message_on_place_url') {
+    throw new RuntimeFault(
+      'feed_not_found',
+      'Google Maps opened a place page without a place or an empty-result message',
+      true,
+    );
+  }
   if (health.state === 'empty_results' || health.state === 'place_unavailable') {
     return {
       place_urls: [],
