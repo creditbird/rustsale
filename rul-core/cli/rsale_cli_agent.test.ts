@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "../..");
@@ -341,7 +341,7 @@ describe("agent setup --register-mcp never destroys a config", () => {
 });
 
 describe("agent setup --install-skills", () => {
-  test("writes only into skill dirs that already exist, updates the rsale-cli mirror", () => {
+  test("writes into the skill dirs of detected apps only, updates the rsale-cli mirror", () => {
     const w = world();
     mkdirSync(join(w.home, ".claude/skills"), { recursive: true });
     mkdirSync(join(w.home, ".codex"), { recursive: true });
@@ -351,10 +351,10 @@ describe("agent setup --install-skills", () => {
     expect(w.read(".claude/skills/rsale/SKILL.md")).toBe(SKILL);
     expect(w.read(".agents/skills/rsale/SKILL.md")).toBe(SKILL);
     expect(w.read(".agents/skills/rsale-cli/SKILL.md")).toBe(readFileSync(join(ROOT, "skills/rsale-cli/SKILL.md"), "utf8"));
-    expect(existsSync(join(w.home, ".codex/skills"))).toBe(false);
+    expect(w.read(".codex/skills/rsale/SKILL.md")).toBe(SKILL);
     expect(existsSync(join(w.home, ".config/opencode"))).toBe(false);
     const again = JSON.parse(w.run("agent", "setup", "--install-skills").out);
-    expect(again.skills.map((s: any) => s.action)).toEqual(["unchanged", "unchanged", "unchanged"]);
+    expect(again.skills.map((s: any) => s.action)).toEqual(["unchanged", "unchanged", "unchanged", "unchanged"]);
   });
 });
 
@@ -396,5 +396,138 @@ describe("agent status and the default token location", () => {
       expect((await run(["inbox", "list"])).code).toBe(0);
       expect(auth).toEqual([`Bearer ${w.token()}`]);
     } finally { server.stop(true); }
+  });
+});
+
+// Alice QA on PR #612: B2 read-only files, B3 missing skills dir, M1 the 64 token limit.
+describe("agent setup: read-only files, missing skills dirs, token limit", () => {
+  const entry = (name: string, disabled = false) => ({ name, sha256: sha(name), scopes: ["read"], disabled });
+  const many = (n: number, disabled = false) => Array.from({ length: n }, (_, i) => entry(`${disabled ? "old" : "live"}-${i}`, disabled));
+  const REG = ".local/share/rsale/local-api-clients.json";
+
+  for (const [client, rel, body] of [["claude-code", ".claude.json", '{"keep":1}'], ["cursor", ".cursor/mcp.json", '{"keep":1}'], ["codex", ".codex/config.toml", 'model = "keep"\n']] as const) {
+    test(`B2: a read-only ${rel} is refused; content, mode and directory untouched`, () => {
+      const w = world();
+      const f = w.put(rel, body);
+      chmodSync(f, 0o400);
+      const before = readdirSync(dirname(f)).sort();
+      const r = w.run("agent", "setup", "--register-mcp", client);
+      expect(JSON.parse(r.out).mcp[0]).toMatchObject({ client, action: "refused-read-only", backup: null });
+      expect(JSON.parse(r.out).ok).toBe(false);
+      expect(r.code).toBe(1);
+      expect(readFileSync(f, "utf8")).toBe(body);
+      expect(mode(f)).toBe(0o400);
+      expect(readdirSync(dirname(f)).filter((n) => before.includes(n) || n.startsWith(basename(f))).sort()).toEqual(before);
+    });
+  }
+
+  test("B2: a read-only SKILL.md is refused and left as it is", () => {
+    const w = world();
+    const f = w.put(".claude/skills/rsale/SKILL.md", "mine");
+    chmodSync(f, 0o400);
+    const r = w.run("agent", "setup", "--install-skills");
+    expect(JSON.parse(r.out).skills.find((s: any) => s.id === "claude-code").action).toBe("refused-read-only");
+    expect(r.code).toBe(1);
+    expect(readFileSync(f, "utf8")).toBe("mine");
+    expect(mode(f)).toBe(0o400);
+  });
+
+  test("B3: detected apps without a skills dir get one; undetected apps get nothing", () => {
+    const w = world();
+    w.put(".claude.json", "{}");
+    mkdirSync(join(w.home, ".codex"));
+    const r = w.run("agent", "setup", "--install-skills");
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).skills.map((s: any) => [s.id, s.action])).toEqual([["claude-code", "installed"], ["codex", "installed"]]);
+    expect(w.read(".claude/skills/rsale/SKILL.md")).toContain("rsale");
+    expect(w.read(".codex/skills/rsale/SKILL.md")).toContain("rsale");
+    expect(existsSync(join(w.home, ".config/opencode"))).toBe(false);
+    expect(existsSync(join(w.home, ".agents"))).toBe(false);
+  });
+
+  test("B3: a skills dir that cannot be created is reported, not a success", () => {
+    const w = world();
+    mkdirSync(join(w.home, ".claude"), { mode: 0o500 });
+    try {
+      const r = w.run("agent", "setup", "--install-skills");
+      expect(JSON.parse(r.out).skills.map((s: any) => [s.id, s.action])).toEqual([["claude-code", "refused-cannot-create"]]);
+      expect(JSON.parse(r.out).ok).toBe(false);
+      expect(r.code).toBe(1);
+    } finally {
+      chmodSync(join(w.home, ".claude"), 0o700);
+    }
+  });
+
+  test("M1: revoked entries are dropped from the registry and do not count", () => {
+    const w = world();
+    w.put(REG, JSON.stringify([...many(70, true), entry("keeper")]));
+    const r = w.run("agent", "setup");
+    expect(r.code).toBe(0);
+    expect(w.clients().map((c: any) => c.name)).toEqual(["keeper", "rsale-agent"]);
+  });
+
+  test("M1: with 64 live tokens setup refuses with TOKEN_LIMIT and changes nothing", () => {
+    const w = world();
+    const body = JSON.stringify(many(64));
+    w.put(REG, body);
+    const r = w.run("agent", "setup", "--install-skills", "--register-mcp", "cursor");
+    expect(r.out + r.err).toContain("TOKEN_LIMIT");
+    expect(r.code).toBe(1);
+    expect(w.read(REG)).toBe(body);
+    expect(existsSync(join(w.data, "cli.token"))).toBe(false);
+    expect(existsSync(join(w.home, ".cursor"))).toBe(false);
+  });
+
+  test("M1: replacing its own entry is allowed at the limit", () => {
+    const w = world();
+    w.put(REG, JSON.stringify([...many(63), entry("rsale-agent")]));
+    expect(w.run("agent", "setup").code).toBe(0);
+    expect(w.clients().length).toBe(64);
+    expect(w.clients()[63].sha256).toBe(sha(w.token()));
+  });
+
+  test("M1: a kept token the daemon would not load is not reported as success", () => {
+    const w = world();
+    w.put(".local/share/rsale/cli.token", "tok-late\n");
+    w.put(REG, JSON.stringify([...many(64), { name: "rsale-agent", sha256: sha("tok-late"), scopes: ["inbox", "timeline", "read", "crm_write"], disabled: false }]));
+    const r = w.run("agent", "setup");
+    expect(r.out + r.err).toContain("TOKEN_LIMIT");
+    expect(r.code).toBe(1);
+  });
+
+  test("backup is omitted when the config directory is read-only, and points to a real file when writable", () => {
+    // Read-only config directory: backup cannot be written -> action=failed and backup=null
+    const wRo = world();
+    const roBody = '{"mcpServers":{"other":{"command":"x"}}}';
+    const roCfg = wRo.put(".cursor/mcp.json", roBody);
+    chmodSync(roCfg, 0o600);
+    chmodSync(dirname(roCfg), 0o500);
+    try {
+      const r = wRo.run("agent", "setup", "--register-mcp", "cursor");
+      expect(r.code).toBe(1);
+      const out = JSON.parse(r.out);
+      expect(out.ok).toBe(false);
+      expect(out.mcp[0]).toMatchObject({ client: "cursor", action: "failed", backup: null });
+    } finally {
+      chmodSync(dirname(roCfg), 0o700);
+    }
+    expect(readFileSync(roCfg, "utf8")).toBe(roBody);
+    expect(readdirSync(dirname(roCfg))).toEqual(["mcp.json"]);
+
+    // Writable config directory: backup is written -> backup points to an existing 0600 file with original bytes
+    const wOk = world();
+    const okBody = '{"mcpServers":{"other":{"command":"x"}}}';
+    wOk.put(".cursor/mcp.json", okBody);
+    const rOk = wOk.run("agent", "setup", "--register-mcp", "cursor");
+    expect(rOk.code).toBe(0);
+    const outOk = JSON.parse(rOk.out);
+    expect(outOk.ok).toBe(true);
+    const entry = outOk.mcp[0];
+    expect(entry.action).toBe("registered");
+    expect(typeof entry.backup).toBe("string");
+    expect(entry.backup.length).toBeGreaterThan(0);
+    expect(existsSync(entry.backup)).toBe(true);
+    expect(readFileSync(entry.backup, "utf8")).toBe(okBody);
+    expect(mode(entry.backup)).toBe(0o600);
   });
 });

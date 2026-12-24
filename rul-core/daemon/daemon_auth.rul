@@ -444,7 +444,11 @@ End
 $156 = Mul $90 4
 $157 = Add $156 2
 RegionStore 10 $157 %23
+$live = CmpEq %23 0
+$use = MaskAnd $115 $live
+If $use
 %7 = Add $90 1
+End
 End
 End
 End

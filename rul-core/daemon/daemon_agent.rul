@@ -1,0 +1,446 @@
+# RS #600: daemon side of agent.* . The daemon holds no agent logic: it runs
+# `rsale-cli agent rpc` (same code as `rsale-cli agent`), with the request on stdin via a memfd
+# (never argv, so no SIGPIPE and nothing visible in ps), and relays the one reply line.
+# Nothing here logs: a tokens.create reply carries the raw token.
+# dagent.buf: [0) cli path, [4096) exe, [8192) argv, [12288) fds/pollfd/status,
+#             [16384) envelope, [131072) reply, [393216) raw request (written by the caller).
+cap FFI|DIVERGE
+import region dch.meta 0
+import region dch.paths 1
+export region dagent.buf 2
+export region dagent.aux 3
+export func dagent::init 0
+export func dagent::run 1
+ffi 0 lib="libc.so.6" sym="memfd_create" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="lseek" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="fork" params=none ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="execlp" params=ptr_nul,ptr_nul,ptr_ro,ptr_ro,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="_exit" params=i64 ret=void worker_safe=true
+ffi 8 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="kill" params=i64,i64 ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 13 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 17 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+data seg 0 "/proc/self/exe\0/rsale-cli\0/opt/rsale/rsale-cli\0rsale-cli\0agent\0rpc\0rsale-agent\0{\"dataDir\":\"\",\"port\":,\"stdio\":,\"req\":}RSALE_CLI_BIN\0"
+proof 1 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
+proof 2 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=458752 witness=u8:plain
+proof 30 rule=region_decl target=3 lo=0 hi=4096 witness=u8:plain
+proof 31 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof 4 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 5 rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
+proof 6 rule=func_sig target=2 lo=3 hi=i64,i64,i64 witness=i64
+proof 7 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 8 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
+proof 9 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+func_region_effect func=0 slots=2..=3 pre=owned post=owned
+func_region_effect func=1 slots=0..=3 pre=owned post=owned
+func_region_effect func=2 slot=2 pre=owned post=owned
+func_region_effect func=3 slots=2..=3 pre=owned post=owned
+func_region_effect func=4 slot=2 pre=owned post=owned
+func_region_effect func=5 slot=2 pre=owned post=owned
+func_region_effect func=6 slot=3 pre=owned post=owned
+
+# dagent::init()
+Func 0
+RegionNew u8x1 2 458752
+RegionNew u8x1 3 4096
+End 0
+
+# dagent::run(req_len, stdio) -> reply length at buf[131072], -1 no rsale-cli, -2 failed
+Func 1
+local %req = 0
+local %stdio = 1
+local %n = 2
+local %pos = 3
+local %i = 4
+local %dl = 5
+local %port = 6
+local %pid = 7
+local %rfd = 8
+local %wfd = 9
+local %mfd = 10
+$has = Call 3()
+$none = CmpEq $has 0
+If $none
+$m1 = Sub 0 1
+Return $m1
+End
+# envelope prefix with the JSON-escaped data dir
+%pos = Call 2(79, 12, 16384)
+%dl = RegionLoad 0 20
+$dlbig = CmpGt %dl 4000
+If $dlbig
+$m2 = Sub 0 2
+Return $m2
+End
+%i = 0
+Block
+Loop
+$c = CmpLt %i %dl
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 1 %i
+$v = Cast $b
+$q = CmpEq $v 34
+$bs = CmpEq $v 92
+$need = MaskOr $q $bs
+If $need
+$esc = Cast u8x1 92
+RegionStore u8x1 2 %pos $esc
+%pos = Add %pos 1
+End
+RegionStore u8x1 2 %pos $b
+%pos = Add %pos 1
+%i = Add %i 1
+Br 0
+End
+End
+%pos = Call 2(91, 9, %pos)
+%port = RegionLoad 0 106
+$neg = CmpLt %port 0
+If $neg
+%port = 0
+End
+%pos = Call 4(%pos, %port)
+%pos = Call 2(100, 9, %pos)
+%pos = Call 4(%pos, %stdio)
+%pos = Call 2(109, 7, %pos)
+%i = 0
+Block
+Loop
+$c2 = CmpLt %i %req
+$d2 = MaskNot $c2
+BrIf $d2 1
+$s = Add %i 393216
+$b2 = RegionLoad u8x1 2 $s
+RegionStore u8x1 2 %pos $b2
+%pos = Add %pos 1
+%i = Add %i 1
+Br 0
+End
+End
+%pos = Call 2(116, 1, %pos)
+$c0 = Call 2(67, 12, 8288)
+RegionLease u8x1 2
+$mn = FfiBuf 2 ptr_nul 8288 12
+%mfd = FfiCall 0 $mn 1
+RegionEndLease u8x1 2
+$mbad = CmpLt %mfd 0
+If $mbad
+$m3 = Sub 0 2
+Return $m3
+End
+$elen = Sub %pos 16384
+RegionLease u8x1 2
+$eb = FfiBuf 2 ptr_ro 16384 $elen
+$wr = FfiCall 1 %mfd $eb $elen
+RegionEndLease u8x1 2
+$rew = FfiCall 2 %mfd 0 0
+$pf = FfiBuf 2 ptr_mut 12288 8
+$pr = FfiCall 3 $pf 524288
+$wok = CmpEq $wr $elen
+$wbad = MaskNot $wok
+$pbad = CmpLt $pr 0
+$bad = MaskOr $wbad $pbad
+If $bad
+FfiCall 12 %mfd
+$m4 = Sub 0 2
+Return $m4
+End
+%rfd = Call 5(12288)
+%wfd = Call 5(12292)
+$a0 = Call 2(47, 10, 8192)
+$a1 = Call 2(57, 6, 8224)
+$a2 = Call 2(63, 4, 8256)
+%pid = FfiCall 4
+$child = CmpEq %pid 0
+If $child
+FfiCall 5 %mfd 0
+FfiCall 5 %wfd 1
+RegionLease u8x1 2
+$p0 = FfiBuf 2 ptr_nul 0 $has
+$p1 = FfiBuf 2 ptr_nul 8192 10
+$p2 = FfiBuf 2 ptr_ro 8224 6
+$p3 = FfiBuf 2 ptr_ro 8256 4
+$z0 = ConstI64 0
+$nil = FfiBuf 2 ptr_ro -1 0
+CallArg proof=1 a=$p3 b=$nil c=$z0
+FfiCall 6 $p0 $p1 $p2
+RegionEndLease u8x1 2
+FfiCall 7 127
+End
+FfiCall 12 %mfd
+FfiCall 12 %wfd
+$nofork = CmpLt %pid 0
+If $nofork
+FfiCall 12 %rfd
+$m5 = Sub 0 2
+Return $m5
+End
+%n = 0
+$b0 = Cast u8x1 %rfd
+$r8 = Div %rfd 256
+$b1 = Cast u8x1 $r8
+RegionStore u8x1 2 12296 $b0
+RegionStore u8x1 2 12297 $b1
+$z = Cast u8x1 0
+RegionStore u8x1 2 12298 $z
+RegionStore u8x1 2 12299 $z
+$in = Cast u8x1 1
+RegionStore u8x1 2 12300 $in
+RegionStore u8x1 2 12301 $z
+Block
+Loop
+$room = CmpLt %n 262144
+$full = MaskNot $room
+BrIf $full 1
+RegionStore u8x1 2 12302 $z
+RegionStore u8x1 2 12303 $z
+$pp = FfiBuf 2 ptr_mut 12296 8
+$ev = FfiCall 8 $pp 1 60000
+$ready = CmpGt $ev 0
+$late = MaskNot $ready
+If $late
+FfiCall 11 %pid 9
+%n = 0
+Br 2
+End
+$dst = Add %n 131072
+$rem = Sub 262144 %n
+$rb = FfiBuf 2 ptr_mut $dst $rem
+$got = FfiCall 9 %rfd $rb $rem
+$more = CmpGt $got 0
+$eof = MaskNot $more
+If $eof
+Br 2
+End
+%n = Add %n $got
+Br 0
+End
+End
+FfiCall 12 %rfd
+$st = FfiBuf 2 ptr_mut 12304 8
+$w = FfiCall 10 %pid $st 0
+$empty = CmpEq %n 0
+$fit = CmpLt %n 262144
+$over = MaskNot $fit
+$h = RegionLoad u8x1 2 131072
+$hv = Cast $h
+$brace = CmpEq $hv 123
+$junk = MaskNot $brace
+$f0 = MaskOr $empty $over
+$fail = MaskOr $f0 $junk
+If $fail
+$m6 = Sub 0 2
+Return $m6
+End
+Return %n
+End 0
+
+# copy_const(seg_off, len, dst) -> dst + len
+Func 2
+local %off = 0
+local %len = 1
+local %dst = 2
+local %i = 3
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+$t = Add %dst %i
+RegionStore u8x1 2 $t $b
+%i = Add %i 1
+Br 0
+End
+End
+$r = Add %dst %len
+Return $r
+End 0
+
+# cli_path() -> length (with NUL) when buf[0..] names an executable rsale-cli
+# (RSALE_CLI_BIN strictly if set and non-empty, and must be an absolute path starting with "/";
+#  else beside the daemon, else /opt/rsale), else 0
+Func 3
+local %len = 0
+local %i = 1
+local %env = 2
+local %elen = 3
+$ae = Call 6(117, 14)
+RegionLease u8x1 3
+$en = FfiBuf 3 ptr_nul 0 14
+%env = FfiCall 15 $en
+RegionEndLease u8x1 3
+$env_null = CmpEq %env 0
+$has_env = MaskNot $env_null
+If $has_env
+%elen = FfiCall 16 %env
+$env_set = CmpGt %elen 0
+If $env_set
+$too_long = CmpGt %elen 4095
+If $too_long
+Return 0
+End
+$edst = FfiBuf 2 ptr_mut 0 %elen
+$ecp = FfiCall 17 $edst %env %elen
+$enul = Cast u8x1 0
+RegionStore u8x1 2 %elen $enul
+$efirst = RegionLoad u8x1 2 0
+$efv = Cast $efirst
+$eabs = CmpEq $efv 47
+$enotabs = MaskNot $eabs
+If $enotabs
+Return 0
+End
+$e0 = Add %elen 1
+RegionLease u8x1 2
+$p0 = FfiBuf 2 ptr_nul 0 $e0
+$ok0 = FfiCall 14 $p0 1
+RegionEndLease u8x1 2
+$y0 = CmpEq $ok0 0
+If $y0
+Return $e0
+End
+Return 0
+End
+End
+$a = Call 6(0, 15)
+RegionLease u8x1 3
+$ep = FfiBuf 3 ptr_nul 0 15
+$eb = FfiBuf 2 ptr_mut 4096 3968
+%len = FfiCall 13 $ep $eb 3968
+RegionEndLease u8x1 3
+Block
+Loop
+$c = CmpGt %len 0
+$d = MaskNot $c
+BrIf $d 1
+%len = Sub %len 1
+$s = Add %len 4096
+$b = RegionLoad u8x1 2 $s
+$v = Cast $b
+$sl = CmpEq $v 47
+If $sl
+Br 2
+End
+Br 0
+End
+End
+$some = CmpGt %len 0
+If $some
+%i = 0
+Block
+Loop
+$c2 = CmpLt %i %len
+$d2 = MaskNot $c2
+BrIf $d2 1
+$s2 = Add %i 4096
+$b2 = RegionLoad u8x1 2 $s2
+RegionStore u8x1 2 %i $b2
+%i = Add %i 1
+Br 0
+End
+End
+$e1 = Call 2(15, 11, %len)
+RegionLease u8x1 2
+$p1 = FfiBuf 2 ptr_nul 0 $e1
+$ok1 = FfiCall 14 $p1 1
+RegionEndLease u8x1 2
+$y1 = CmpEq $ok1 0
+If $y1
+Return $e1
+End
+End
+$e2 = Call 2(26, 21, 0)
+RegionLease u8x1 2
+$p2 = FfiBuf 2 ptr_nul 0 $e2
+$ok2 = FfiCall 14 $p2 1
+RegionEndLease u8x1 2
+$y2 = CmpEq $ok2 0
+If $y2
+Return $e2
+End
+Return 0
+End 0
+
+# put_u(pos, n) -> pos after the decimal digits of n (n >= 0)
+Func 4
+local %pos = 0
+local %n = 1
+local %div = 2
+%div = 1
+Block
+Loop
+$q = Div %n %div
+$c = CmpGt $q 9
+$d = MaskNot $c
+BrIf $d 1
+%div = Mul %div 10
+Br 0
+End
+End
+Block
+Loop
+$more = CmpGt %div 0
+$d2 = MaskNot $more
+BrIf $d2 1
+$dg = Div %n %div
+$dq = Div $dg 10
+$dt = Mul $dq 10
+$m = Sub $dg $dt
+$ch = Add $m 48
+$b = Cast u8x1 $ch
+RegionStore u8x1 2 %pos $b
+%pos = Add %pos 1
+%div = Div %div 10
+Br 0
+End
+End
+Return %pos
+End 0
+
+# fd_at(off) -> the low 16 bits of the int written by pipe2 (descriptors are small)
+Func 5
+local %off = 0
+$b0 = RegionLoad u8x1 2 %off
+$o1 = Add %off 1
+$b1 = RegionLoad u8x1 2 $o1
+$v0 = Cast $b0
+$v1 = Cast $b1
+$h = Mul $v1 256
+$r = Add $h $v0
+Return $r
+End 0
+
+# put_aux(seg_off, len): copy a constant into dagent.aux[0..)
+Func 6
+local %off = 0
+local %len = 1
+local %i = 2
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$s = Add %off %i
+$b = ConstDataLoad u8x1 0 $s
+RegionStore u8x1 3 %i $b
+%i = Add %i 1
+Br 0
+End
+End
+Return 0
+End 0
