@@ -290,3 +290,15 @@ test("AI Agents tab: read-only, cannot-create and the 64-token limit are explain
   await app.press("id:agents-token-create");
   await eventually(async () => { return (await app.texts()).join("\n").includes("Đã đủ 64 token còn hiệu lực."); });
 });
+
+// RS #616: at the default line height the GTK host cuts descenders off rows that land on a fractional pixel.
+// Headless runs do not draw, so this holds the inherited line height the Settings scroll area gives every row.
+test("Settings text has an explicit line height", async () => {
+  const d = fakeDaemon();
+  const app = await openAgents(d.overrides);
+  await app.waitFor("id:agents-token-row-cli");
+  for (const label of ["Token dòng lệnh (cli.token)", "Cấp quyền cho AI Agent đang cài trên máy này đọc và thao tác dữ liệu RSale."]) {
+    const style = app.spanStyle(label);
+    expect(style.lineHeight ?? 0).toBeGreaterThan(style.fontSize * 1.4);
+  }
+});
