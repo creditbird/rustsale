@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-62
+- RS #587 (PR #588), #631 (PR #636), #638 (PR #639): a Google Maps page the scraper cannot recognise now ends as feed_not_found instead of a silent completed job with 0 results, and card text is never read as an empty-result message; #625 (PR #626): four cramped layouts fixed at the 960x600 minimum window; #624 (PR #628): every agent.* daemon line is answered and deleted files are caught in wl-sync; #622 (PR #627) and #632 (PR #635): deterministic daemon tests and cloak-runtime tests in CI (0 Rust)
+
 * Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-61
 - RS #614 (PR #615): signalfd slot kept out of the scratch buffer for long data dirs; #616 (PR #618) and #619 (PR #621): descenders no longer clipped in Settings text and the Shell root; #617 (PR #620): agent.* in daemon_desktop.wl plus a .wl/.rul drift gate; PR #623: stable #488 N4 and #510 P99 tests (0 Rust)
 
