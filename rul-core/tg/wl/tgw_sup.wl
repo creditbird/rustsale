@@ -197,8 +197,19 @@ func sup_in_alloc(n) {
   st64le(IN_SP, p + n);
   return p;
 }
+// RS #667: callers cap by bytes; drop a trailing UTF-8 character the cap left incomplete (complete input is unchanged).
+func sup_utf8_len(src, len) {
+  let i = len - 1;
+  while (i > 0 && i > len - 4 && (mem[src + i] & 192) == 128) { i = i - 1; }
+  let lead = mem[src + i];
+  let need = lead >= 240 ? 4 : (lead >= 224 ? 3 : (lead >= 192 ? 2 : 1));
+  if (i + need > len) { return i; }
+  return len;
+}
 func sup_in_copy(src, len) {
   if (src == 0 || len <= 0) { return 0; }
+  len = sup_utf8_len(src, len);
+  if (len <= 0) { return 0; }
   let d = sup_in_alloc(len + 1);
   if (d == 0) { return 0; }
   cpy(d, src, len);

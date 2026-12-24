@@ -173,6 +173,7 @@ proof auto rule=func_sig target=78 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=79 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=80 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=81 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=82 lo=2 hi=i64,i64 witness=i64
 
 func_region_effect func=json::init slots=0..=3 pre=owned post=owned
 func_region_effect func=json::parse slots=0..=2 pre=owned post=owned
@@ -256,6 +257,7 @@ func_region_effect func=78 slot=10 pre=owned post=owned
 func_region_effect func=79 slot=10 pre=owned post=owned
 func_region_effect func=80 slot=1 pre=owned post=owned
 func_region_effect func=81 slots=0,1,3 pre=owned post=owned
+func_region_effect func=82 slot=10 pre=owned post=owned
 
 # func 28: sext32(v) -> i64
 Func 28
@@ -706,6 +708,7 @@ Block
     Br 0
   End
 End
+%len = Call 82(%doff, %len)
 End %len
 
 # func 41: json_str_eq_seg
@@ -1033,6 +1036,7 @@ If $c48_iss
       Br 0
     End
   End
+  %len = Call 82(%doff, %len)
   Return %len
 End
 $c48_isn = CmpEq $c48_k 4
@@ -1157,7 +1161,12 @@ End
 %climsg_len = Call 48(%mnode, 16203, 8, 256)
 %uidfrom_len = Call 48(%mnode, 16211, 7, 512)
 %idto_len = Call 48(%mnode, 16218, 4, 768)
-%dname_len = Call 48(%mnode, 16222, 5, 1024)
+%dname_len = Call 48(%mnode, 16222, 5, 50000)
+$m49_dnc = CmpGt %dname_len 512
+If $m49_dnc
+  %dname_len = Call 82(50000, 512)
+End
+_ = Call 78(50000, %dname_len, 1024)
 %ts_len = Call 48(%mnode, 16227, 2, 1536)
 %is_out = 0
 $m49_uz = Call 42(512, %uidfrom_len, 16476, 1)
@@ -1328,7 +1337,15 @@ If $m49_ch
           End
         End
         %act_len = Call 72(%jstr_len, 47162, 6, 24576)
+        $m49_actj = CmpGt %act_len 256
+        If $m49_actj
+          %act_len = Call 82(24576, 256)
+        End
         %ctitle_len = Call 72(%jstr_len, 16302, 5, 24832)
+        $m49_ctj = CmpGt %ctitle_len 1024
+        If $m49_ctj
+          %ctitle_len = Call 82(24832, 1024)
+        End
         %params_len = Call 72(%jstr_len, 47168, 6, 25856)
         $m49_jnst = MaskNot $m49_isst1
         If $m49_jnst
@@ -1341,7 +1358,7 @@ If $m49_ch
           If $m49_jau1
             $m49_jauc = CmpGt %au1 1023
             If $m49_jauc
-              %au1 = 1023
+              %au1 = Call 82(50000, 1023)
             End
             %att_url_len = Call 78(50000, %au1, 2752)
           End
@@ -1354,7 +1371,7 @@ If $m49_ch
           If $m49_jat1
             $m49_jatc = CmpGt %at1 1023
             If $m49_jatc
-              %at1 = 1023
+              %at1 = Call 82(50000, 1023)
             End
             %att_thumb_len = Call 78(50000, %at1, 3776)
           End
@@ -1363,7 +1380,7 @@ If $m49_ch
           If $m49_jfn1
             $m49_jfnc = CmpGt %au2 511
             If $m49_jfnc
-              %au2 = 511
+              %au2 = Call 82(50000, 511)
             End
             %att_name_len = Call 78(50000, %au2, 4800)
           Else
@@ -1372,7 +1389,7 @@ If $m49_ch
               %at2 = %ctitle_len
               $m49_jctc = CmpGt %at2 511
               If $m49_jctc
-                %at2 = 511
+                %at2 = Call 82(24832, 511)
               End
               %att_name_len = Call 78(24832, %at2, 4800)
             End
@@ -1463,11 +1480,11 @@ If $m49_ch
       End
       $m49_auc = CmpGt %att_url_len 1023
       If $m49_auc
-        %att_url_len = 1023
+        %att_url_len = Call 82(2752, 1023)
       End
       $m49_atc = CmpGt %att_thumb_len 1023
       If $m49_atc
-        %att_thumb_len = 1023
+        %att_thumb_len = Call 82(3776, 1023)
       End
       %att_name_len = Call 48($m49_cnd, 56452, 8, 4800)
       $m49_an0 = CmpLt %att_name_len 1
@@ -1476,10 +1493,18 @@ If $m49_ch
       End
       $m49_anc = CmpGt %att_name_len 511
       If $m49_anc
-        %att_name_len = 511
+        %att_name_len = Call 82(4800, 511)
       End
       %act_len = Call 48($m49_cnd, 47162, 6, 24576)
+      $m49_acto = CmpGt %act_len 256
+      If $m49_acto
+        %act_len = Call 82(24576, 256)
+      End
       %ctitle_len = Call 48($m49_cnd, 16302, 5, 24832)
+      $m49_cto = CmpGt %ctitle_len 1024
+      If $m49_cto
+        %ctitle_len = Call 82(24832, 1024)
+      End
       $m49_pnd = Call 39($m49_cnd, 47168, 6)
       $m49_hpnd = CmpGt $m49_pnd -1
       If $m49_hpnd
@@ -1489,7 +1514,7 @@ If $m49_ch
           %params_len = Call 48($m49_cnd, 47168, 6, 25856)
           $m49_plcap = CmpGt %params_len 4000
           If $m49_plcap
-            %params_len = 4000
+            %params_len = Call 82(25856, 4000)
           End
         Else
           $m49_pko = CmpEq $m49_pk 7
@@ -1501,7 +1526,7 @@ If $m49_ch
             %params_len = $m49_pl
             $m49_plcap2 = CmpGt %params_len 4000
             If $m49_plcap2
-              %params_len = 4000
+              %params_len = Call 82(25856, 4000)
             Else
               %params_raw = 2
             End
@@ -4541,6 +4566,7 @@ Block
         End
         $f72_mret2 = CmpEq %match 1
         If $f72_mret2
+          %out = Call 82(%doff, %out)
           Return %out
         End
       Else
@@ -5629,3 +5655,56 @@ If $f81_n
   Return 1
 End
 End -1
+
+# func 82: zsql_utf8_trim(off, len) -> len without a trailing character the byte cap left incomplete (RS #667)
+Func 82
+local %off = 0
+local %len = 1
+local %i = 2
+$f82_empty = CmpLt %len 1
+If $f82_empty
+  Return %len
+End
+%i = Sub %len 1
+Block
+  Loop
+    $f82_min = Sub %len 4
+    $f82_g1 = CmpGt %i 0
+    $f82_g2 = CmpGt %i $f82_min
+    $f82_g = MaskAnd $f82_g1 $f82_g2
+    $f82_stop = MaskNot $f82_g
+    BrIf $f82_stop 1
+    $f82_p = Add %off %i
+    $f82_b = RegionLoad u8x1 10 $f82_p
+    $f82_bi = Cast i64x1 $f82_b
+    $f82_c1 = CmpGt $f82_bi 127
+    $f82_c2 = CmpLt $f82_bi 192
+    $f82_cont = MaskAnd $f82_c1 $f82_c2
+    $f82_lead = MaskNot $f82_cont
+    BrIf $f82_lead 1
+    %i = Sub %i 1
+    Br 0
+  End
+End
+$f82_q = Add %off %i
+$f82_l = RegionLoad u8x1 10 $f82_q
+$f82_li = Cast i64x1 $f82_l
+%off = 1
+$f82_m2 = CmpGt $f82_li 191
+If $f82_m2
+  %off = 2
+End
+$f82_m3 = CmpGt $f82_li 223
+If $f82_m3
+  %off = 3
+End
+$f82_m4 = CmpGt $f82_li 239
+If $f82_m4
+  %off = 4
+End
+$f82_fin = Add %i %off
+$f82_cut = CmpGt $f82_fin %len
+If $f82_cut
+  Return %i
+End
+End %len

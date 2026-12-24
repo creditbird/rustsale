@@ -1427,3 +1427,71 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
     }
   }, 60_000);
 });
+
+// =============================================================================================
+// RS #667: fixed byte buffers must not split a UTF-8 character
+// =============================================================================================
+describe("RS #667 — zalo worker UTF-8 safe cuts", () => {
+  test("long title / action / sender name / text (object and string content) are stored as valid UTF-8", async () => {
+    const title = "a" + "ạ".repeat(600); // 1801 bytes: title buffer is 1024 and params follow it
+    const card = { title, action: "ab" + "ạ".repeat(100), href: "https://example.test/f", params: { k: "p".repeat(200) } };
+    const dName = "a" + "é".repeat(300); // 601 bytes: name buffer is 512
+    const text = "a" + "ạ".repeat(3000); // 9001 bytes: text buffer is 8192
+    const env = await startEnv({
+      tag: "u8",
+      seed: (db) => seedGroup(db, 10, "grp_alpha", "Nhom Alpha"),
+      onWsOpen(c) {
+        c.zca(521, 0, 2, {
+          data: {
+            msgs: [],
+            groupMsgs: [
+              gm("u8_obj", { msgType: "chat.ecard", dName, content: card, actionId: "62001" }),
+              gm("u8_str", { msgType: "chat.ecard", content: JSON.stringify(card), actionId: "62002", ts: String(T1 + 1000) }),
+              gm("u8_txt", { content: text, actionId: "62003", ts: String(T1 + 2000) }),
+            ],
+          },
+        });
+        // a 1-1 chat from an unseen sender takes its conversation title from dName
+        c.zca(501, 0, 2, { data: { msgs: [gm("u8_dm", { uidFrom: "88009", idTo: SELF_UID, dName, actionId: "62004", ts: String(T1 + 3000) })] } });
+      },
+    });
+    try {
+      const wanted = ["u8_obj", "u8_str", "u8_txt", "u8_dm"];
+      await waitUntil(() => wanted.every((id) => env.worker.deltaIds().includes(id)), 20000, "4 deltas");
+      const d = env.ro();
+      try {
+        const bad: string[] = [];
+        for (const [table, col] of [
+          ["messages", "text_content"],
+          ["messages", "content_json"],
+          ["channel_identities", "display_name"],
+          ["channel_conversations", "title"],
+          ["message_attachments", "file_name"],
+        ] as const) {
+          const rows = d.query(`SELECT CAST(${col} AS BLOB) b FROM ${table} WHERE ${col} IS NOT NULL`).all() as { b: Uint8Array }[];
+          for (const r of rows) {
+            try {
+              new TextDecoder("utf-8", { fatal: true }).decode(r.b);
+            } catch {
+              bad.push(`${table}.${col}(${r.b.length}B)`);
+            }
+          }
+        }
+        expect(bad).toEqual([]);
+        const name = d.query("SELECT display_name n FROM channel_identities WHERE external_id='88009'").get() as any;
+        expect(name.n).toBe("a" + "é".repeat(255));
+        for (const id of ["u8_obj", "u8_str"]) {
+          const row = d.query("SELECT content_json j FROM messages WHERE provider_message_id=?1").get(id) as any;
+          const c = JSON.parse(row.j);
+          expect(title.startsWith(c.title)).toBe(true);
+          expect(Buffer.byteLength(c.title)).toBeGreaterThan(1020);
+          expect(card.action.startsWith(c.action)).toBe(true);
+        }
+      } finally {
+        d.close();
+      }
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+});
