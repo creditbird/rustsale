@@ -246,18 +246,18 @@ function validateEnrichmentUrl(raw: string, allowPrivate: boolean): URL {
   return url;
 }
 
-async function assertSafeDestination(
+// Returns the checked addresses of the destination. The caller must connect to one of them and never resolve the
+// name again: a second lookup can answer with a private address (DNS rebinding, RS #655).
+async function resolveSafeDestination(
   url: URL,
-  allowPrivate: boolean,
   dnsLookup: DnsLookupFn,
-): Promise<void> {
-  if (allowPrivate) return;
+): Promise<string[]> {
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (isIP(host) !== 0) {
     if (isDisallowedIp(host)) {
       throw new RuntimeFault('invalid_input', `enrichment destination is not public: ${host}`, false);
     }
-    return;
+    return [host];
   }
   let addresses: string[];
   try {
@@ -274,6 +274,30 @@ async function assertSafeDestination(
       throw new RuntimeFault('invalid_input', `enrichment destination is not public: ${addr}`, false);
     }
   }
+  return addresses;
+}
+
+export type PinnedRequestInit = RequestInit & { tls?: { serverName?: string; ca?: string } };
+
+// Rewrites a request so the connection goes to `address` while Host, SNI and certificate verification keep using
+// the original name. keepalive is off so a pooled connection is never reused for another name on the same address.
+export function pinToAddress(url: URL, address: string, init: PinnedRequestInit): { url: string; init: PinnedRequestInit } {
+  const pinned = new URL(url.toString());
+  pinned.hostname = isIP(address) === 6 ? `[${address}]` : address;
+  // The URL setter ignores a value it cannot parse, which would leave the name in place.
+  if (isIP(pinned.hostname.replace(/^\[|\]$/g, '')) === 0) {
+    throw new RuntimeFault('invalid_input', `cannot connect to resolved address: ${address}`, false);
+  }
+  const name = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return {
+    url: pinned.toString(),
+    init: {
+      ...init,
+      keepalive: false,
+      headers: { ...(init.headers as Record<string, string> | undefined), host: url.host },
+      ...(url.protocol === 'https:' && isIP(name) === 0 ? { tls: { ...init.tls, serverName: name } } : {}),
+    },
+  };
 }
 
 export function normalizeEmail(raw: string): string | null {
@@ -505,23 +529,25 @@ async function safeFetch(
         false,
       );
     }
-    await assertSafeDestination(currentUrl, opts.allowPrivate, opts.dnsLookup);
+    // Every hop is resolved, checked and pinned again. null = test mode, which connects by name.
+    const addresses: (string | null)[] = opts.allowPrivate
+      ? [null]
+      : await resolveSafeDestination(currentUrl, opts.dnsLookup);
 
-    const remainingMs = opts.deadlineAt - Date.now();
-    if (remainingMs <= 0) {
-      throw new RuntimeFault(
-        'transient_network',
-        `enrichment of ${initialUrl.hostname} exceeded site deadline`,
-        true,
-      );
-    }
-    const reqTimeout = Math.min(opts.timeoutMs, remainingMs);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), reqTimeout);
-
-    let response: Response;
-    try {
-      response = await opts.fetchFn(currentUrl.toString(), {
+    let response: Response | null = null;
+    let failure = '';
+    for (const address of addresses) {
+      const remainingMs = opts.deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        throw new RuntimeFault(
+          'transient_network',
+          `enrichment of ${initialUrl.hostname} exceeded site deadline`,
+          true,
+        );
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(opts.timeoutMs, remainingMs));
+      const init: PinnedRequestInit = {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
@@ -529,12 +555,20 @@ async function safeFetch(
           'user-agent': ENRICHMENT_USER_AGENT,
           accept: kind === 'robots' ? 'text/plain,*/*;q=0.5' : 'text/html,text/plain;q=0.9',
         },
-      });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      throw new RuntimeFault('transient_network', `enrichment request failed: ${msg}`, true);
-    } finally {
-      clearTimeout(timer);
+      };
+      const target = address === null ? { url: currentUrl.toString(), init } : pinToAddress(currentUrl, address, init);
+      try {
+        response = await opts.fetchFn(target.url, target.init);
+        break;
+      } catch (error) {
+        // Try the next checked address, for example when the first is IPv6 and there is no IPv6 route.
+        failure = error instanceof Error ? error.message : String(error);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (!response) {
+      throw new RuntimeFault('transient_network', `enrichment request failed: ${failure}`, true);
     }
 
     if (response.status >= 300 && response.status < 400) {
