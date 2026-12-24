@@ -83,7 +83,7 @@ export function RotationStrategyPicker(props: RotationStrategyPickerProps) {
                 accessibilityLabel={s().title}
                 tooltip={<Tooltip text={s().description} placement="top" delay={250} />}
                 onPress={() => props.onChange(s().id)}
-                class={`min-w-[200px] flex-1 flex-row items-start gap-2 rounded-[10px] border px-2.5 py-2 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out motion-reduce:transition-none ${PRESS_SCALE} ${FOCUS} ${
+                class={`${props.compact ? "w-full" : "min-w-[200px] flex-1"} flex-row items-start gap-2 rounded-[10px] border px-2.5 py-2 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out motion-reduce:transition-none ${PRESS_SCALE} ${FOCUS} ${
                   active()
                     ? "border-accent bg-accent/10"
                     : "border-edge bg-inset hover:border-hairline hover:bg-ink/6"
