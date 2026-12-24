@@ -424,3 +424,52 @@ test("RS #414: realScraperQueueDeps().listJobs()/resumeJob() wait for startCore(
     configureCoreRuntime(null);
   }
 });
+
+// ── RS #652: the daemon's worker sends this app no event ──────────────────────────────────────────────────────
+
+/** The rig plus a hand-cranked clock: `tick` is one periodic look at the list. */
+function watched(jobs: QueueJob[]) {
+  const r = rig(jobs);
+  const clock = { run: null as (() => Promise<void>) | null, stopped: false };
+  r.deps.every = (_ms, run) => { clock.run = run; return () => { clock.stopped = true; }; };
+  const tick = async () => { await clock.run?.(); await settle(); };
+  return { r, clock, tick };
+}
+
+test("Q-W1: a queued job starts when the daemon's job ends, without any event", async () => {
+  const { r, clock, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  await tick();
+  expect(r.resumed).toEqual([]);
+  r.jobs[0].status = "completed";
+  await tick();
+  expect(r.resumed).toEqual(["q1"]);
+  stop();
+  expect(clock.stopped).toBe(true);
+  expect(r.stopped).toBe(true);
+});
+
+test("Q-W2: a job the other worker pauses does not move the queue", async () => {
+  const { r, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs[0].status = "paused";
+  await tick();
+  expect(r.resumed).toEqual([]);
+  stop();
+});
+
+test("Q-W3: a pull refused because the engine is still held is tried again", async () => {
+  const { r, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs[0].status = "completed";
+  r.resumeError = new Error("another scrape job is already active");
+  await tick();
+  expect(r.resumed).toEqual([]);
+  r.resumeError = null;
+  await tick();
+  expect(r.resumed).toEqual(["q1"]);
+  stop();
+});
