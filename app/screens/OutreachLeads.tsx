@@ -74,7 +74,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
         <Chip testID={t("filter-mobile")} label="Số di động" selected={p.mobileOnly()} onPress={p.toggleMobile} />
       </View>
 
-      <View class="flex-row items-center justify-between">
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="flex-row items-center gap-2">
           <Button testID={t("select-all")} label="Chọn tất cả" size="sm" onPress={p.selectAll} />
           <Button testID={t("clear")} label="Bỏ chọn" size="sm" variant="ghost" onPress={p.clearChoice} />
