@@ -296,6 +296,13 @@ $edst = FfiBuf 2 ptr_mut 0 %elen
 $ecp = FfiCall 17 $edst %env %elen
 $enul = Cast u8x1 0
 RegionStore u8x1 2 %elen $enul
+$efirst = RegionLoad u8x1 2 0
+$efv = Cast $efirst
+$eabs = CmpEq $efv 47
+$enotabs = MaskNot $eabs
+If $enotabs
+Return 0
+End
 $e0 = Add %elen 1
 RegionLease u8x1 2
 $p0 = FfiBuf 2 ptr_nul 0 $e0

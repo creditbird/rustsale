@@ -15,7 +15,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { WORKER_ENV } from "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const TOK_ADMIN = "tok-600-admin-secret";
@@ -29,7 +30,7 @@ const home = join(root, "home");
 const dataDir = join(home, ".local/share/rsale");
 const cursorDir = join(home, ".cursor");
 const cursorCfg = join(cursorDir, "mcp.json");
-const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: home };
+const env: Record<string, string> = { ...WORKER_ENV, PATH: process.env.PATH ?? "", HOME: home };
 
 let daemonBin = "";
 let cliBin = "";
@@ -365,6 +366,48 @@ describe("RS #600 agent.*", () => {
     } finally {
       dEmpty.proc.kill("SIGTERM");
       await dEmpty.proc.exited;
+    }
+  });
+
+  test("RSALE_CLI_BIN rejects bare name even when rsale-cli is executable on PATH", async () => {
+    const lone = join(root, "lone-bare-name");
+    mkdirSync(lone, { recursive: true });
+    const bin = join(lone, "rsale-daemon");
+    copyFileSync(daemonBin, bin);
+    chmodSync(bin, 0o755);
+    const loneData = join(lone, "data");
+    mkdirSync(loneData, { recursive: true, mode: 0o700 });
+    copyFileSync(join(dataDir, "local-api-clients.json"), join(loneData, "local-api-clients.json"));
+    const pathWithCli = `${dirname(cliBin)}:${process.env.PATH ?? ""}`;
+
+    // Bare name "rsale-cli" must be rejected (UNSUPPORTED_OP), never searched on PATH or fallen back
+    const dBare = await start(bin, "lone-bare.stderr.log", loneData, {
+      PATH: pathWithCli,
+      RSALE_CLI_BIN: "rsale-cli",
+    });
+    try {
+      const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, dBare.url);
+      expect(r.json.ok).toBe(false);
+      expect(r.json.error.code).toBe("UNSUPPORTED_OP");
+      expect(r.json.error.rpc_code).toBe(-104);
+    } finally {
+      dBare.proc.kill("SIGTERM");
+      await dBare.proc.exited;
+    }
+
+    // Even when a real rsale-cli sits beside rsale-daemon, a relative RSALE_CLI_BIN must not fall back
+    const dSibling = await start(daemonBin, "sibling-bare.stderr.log", loneData, {
+      PATH: pathWithCli,
+      RSALE_CLI_BIN: "rsale-cli",
+    });
+    try {
+      const r = await rpc(TOK_ADMIN, "agent.status", {}, {}, dSibling.url);
+      expect(r.json.ok).toBe(false);
+      expect(r.json.error.code).toBe("UNSUPPORTED_OP");
+      expect(r.json.error.rpc_code).toBe(-104);
+    } finally {
+      dSibling.proc.kill("SIGTERM");
+      await dSibling.proc.exited;
     }
   });
 });
