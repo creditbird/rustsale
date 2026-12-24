@@ -55,7 +55,8 @@ RegionNew u8x1 2 458752
 RegionNew u8x1 3 4096
 End 0
 
-# dagent::run(req_len, stdio) -> reply length at buf[131072], -1 no rsale-cli, -2 failed
+# dagent::run(req_len, stdio) -> reply length at buf[131072], -1 no rsale-cli, -2 failed,
+# -3 envelope larger than the 64 KiB `rsale-cli agent rpc` reads (RS #624)
 Func 1
 local %req = 0
 local %stdio = 1
@@ -129,6 +130,12 @@ Br 0
 End
 End
 %pos = Call 2(116, 1, %pos)
+$esz = Sub %pos 16384
+$huge = CmpGt $esz 65536
+If $huge
+$m8 = Sub 0 3
+Return $m8
+End
 $c0 = Call 2(67, 12, 8288)
 RegionLease u8x1 2
 $mn = FfiBuf 2 ptr_nul 8288 12

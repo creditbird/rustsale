@@ -129,6 +129,7 @@ data seg 0 {
   OP_AGENT_PFX = hex "6167656e742e"
   M_AG_UNSUP = hex "756e737570706f72746564206f7065726174696f6e"
   M_AG_FAIL = hex "6167656e742072657175657374206661696c6564"
+  M_AG_BIG = hex "6167656e74207265717565737420746f6f206c61726765"
   OP_D_INFO = hex "6461656d6f6e2e696e666f"
   OP_D_STATUS = hex "6461656d6f6e2e6368616e6e656c537461747573"
   OP_D_START = hex "6461656d6f6e2e73746172744368616e6e656c"
@@ -4907,32 +4908,38 @@ $f83_12 = Call 75(M_AG_UNSUP.off, M_AG_UNSUP.len)
 $f83_13 = Call 74(%reply_fd_0, %id_len_2, -104, $f83_12)
 Return $f83_13
 End
-$f83_14 = CmpLt %n_4_1 1
+$f83_14 = CmpEq %n_4_1 -3
 If $f83_14
-$f83_15 = Call 75(M_AG_FAIL.off, M_AG_FAIL.len)
+$f83_15 = Call 75(M_AG_BIG.off, M_AG_BIG.len)
 $f83_16 = Call 74(%reply_fd_0, %id_len_2, -100, $f83_15)
 Return $f83_16
+End
+$f83_17 = CmpLt %n_4_1 1
+If $f83_17
+$f83_18 = Call 75(M_AG_FAIL.off, M_AG_FAIL.len)
+$f83_19 = Call 74(%reply_fd_0, %id_len_2, -100, $f83_18)
+Return $f83_19
 End
 %i_3_0 = 0
 Block
 Loop proof=0
-$f83_17 = CmpLt %i_3_0 %n_4_1
-$f83_18 = MaskNot $f83_17
-BrIf $f83_18 1
+$f83_20 = CmpLt %i_3_0 %n_4_1
+$f83_21 = MaskNot $f83_20
+BrIf $f83_21 1
 Block
-$f83_19 = Add 2162688 %i_3_0
-$f83_20 = Add 131072 %i_3_0
-$f83_21 = RegionLoad u8x1 21 $f83_20
-$f83_22 = Cast $f83_21
-$f83_23 = Cast u8x1 $f83_22
-_ = RegionStore u8x1 10 $f83_19 $f83_23
+$f83_22 = Add 2162688 %i_3_0
+$f83_23 = Add 131072 %i_3_0
+$f83_24 = RegionLoad u8x1 21 $f83_23
+$f83_25 = Cast $f83_24
+$f83_26 = Cast u8x1 $f83_25
+_ = RegionStore u8x1 10 $f83_22 $f83_26
 %i_3_0 = Add %i_3_0 1
 End
 Br 0
 End
 End
-$f83_24 = Call 73(%reply_fd_0, %n_4_1)
-Return $f83_24
+$f83_27 = Call 73(%reply_fd_0, %n_4_1)
+Return $f83_27
 End 0
 
 # func 84: handle_desktop_line

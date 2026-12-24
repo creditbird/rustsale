@@ -295,6 +295,29 @@ describe("RS #600 agent.*", () => {
     expect(status.clients.find((c: any) => c.id === "cursor").registered).toBe(true);
   });
 
+  // RS #624: the daemon wraps the line in an envelope that `rsale-cli agent rpc` reads up to 64 KiB.
+  // Lines that no longer fit got back a reply without an id, so the app saw no reply at all.
+  test("--desktop stdio: every agent.* line length around the 64 KiB limit is answered with its id", async () => {
+    const lengths = Array.from({ length: 65_538 - 65_300 + 1 }, (_, i) => 65_300 + i);
+    const requests = lengths.map((len, i) => {
+      const q = { op: "agent.nope", args: { p: "" } };
+      // the line desktop() writes for this request
+      const empty = JSON.stringify({ id: i + 1, target: "daemon", op: q.op, args: q.args }).length;
+      q.args.p = "x".repeat(len - empty);
+      return q;
+    });
+    const replies = await desktop(requests);
+    const seen = replies.map((r) => r?.err?.message ?? "no reply");
+    const fits = seen.lastIndexOf("unsupported operation") + 1;
+    expect(fits).toBeGreaterThan(0);
+    expect(lengths[fits]).toBeLessThanOrEqual(65_536);
+    expect(seen.slice(0, fits).every((m) => m === "unsupported operation")).toBe(true);
+    // up to the line limit the envelope is what overflows; past it the line itself is refused
+    const tooLarge = lengths.filter((len) => len <= 65_536).length;
+    expect(seen.slice(fits, tooLarge).every((m) => m === "agent request too large")).toBe(true);
+    expect(seen.slice(tooLarge)).toEqual(["invalid request", "invalid request"]);
+  }, 60_000);
+
   test("--desktop stdio: {id,ok} replies, and {code:-104} for an unknown op", async () => {
     const [status, made, nope] = await desktop([
       { op: "agent.status" },
