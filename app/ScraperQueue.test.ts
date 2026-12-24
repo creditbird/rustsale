@@ -560,3 +560,23 @@ test("Q-W8: a start that keeps failing is given up, until another job ends", asy
   expect(r.resumed).toEqual(["q1"]);
   stop();
 });
+
+// RS #669: after a failed start, a job started by hand and paused before the next look leaves the queue to the person.
+for (const [name, withEvent] of [["with its pause event", true], ["without any event (daemon-run job)", false]] as const) {
+  test(`Q-W9: a manual start paused within one look stops the retry, ${name}`, async () => {
+    const { r, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2"), j("q2", "queued", "3")]);
+    const stop = startScraperQueue(r.deps);
+    await settle();
+    r.jobs[0].status = "completed";
+    r.resumeError = new CoreError("unavailable", "worker is restarting");
+    await tick();
+    r.resumeError = null;
+    // Between two looks the person starts q1 and pauses it.
+    r.jobs[1].status = "paused";
+    if (withEvent) r.fire(SCRAPE_JOB_EVENT, { job_id: "q1", status: "paused" });
+    await tick();
+    await tick();
+    expect(r.resumed).toEqual([]);
+    stop();
+  });
+}

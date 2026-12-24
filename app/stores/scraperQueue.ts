@@ -206,9 +206,10 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
       const before = lastStatus.get(job.id);
       lastStatus.set(job.id, job.status);
       if (before === job.status) continue;
+      // RS #669: a job stopped since the last look, even one started and paused between two looks, ends the retry.
+      if (listed && STOPPED_STATUSES.includes(job.status)) waiting = false;
       if (before === "running") {
         if (DRAIN_STATUSES.includes(job.status)) ended = job.id;
-        else waiting = false; // Paused or interrupted: the person decides what the queued job does.
       } else if (listed && (before === undefined || before === "queued") && DRAIN_STATUSES.includes(job.status)) {
         if (job.status === "cancelled") cancelled = job.id;
         else ended = job.id;
@@ -226,6 +227,8 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
     if (status === null) return;
     const before = jobId === null ? undefined : lastStatus.get(jobId);
     if (jobId !== null) lastStatus.set(jobId, status);
+    // RS #669: a pause (or interrupt/limit) leaves the queued job to the person, so a pending retry is dropped.
+    if (STOPPED_STATUSES.includes(status)) waiting = false;
     if (!shouldDrain(payload)) return;
     // Only a job that ran can end as completed/partial/failed; `cancelled` also comes from queued/paused jobs.
     if (status !== "cancelled") { void drain(jobId, false); return; }
