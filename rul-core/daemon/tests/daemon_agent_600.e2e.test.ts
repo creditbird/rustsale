@@ -318,6 +318,30 @@ describe("RS #600 agent.*", () => {
     expect(seen.slice(tooLarge)).toEqual(["invalid request", "invalid request"]);
   }, 60_000);
 
+  // RS #630: over HTTP the same overflow came back as 502 "worker or engine unavailable".
+  test("HTTP: every agent.* body length around the 64 KiB limit gets 400 with the reason, never 502", async () => {
+    const send = async (len: number) => {
+      const empty = JSON.stringify({ id: 1, target: "daemon", op: "agent.nope", args: { p: "" } });
+      const body = empty.replace('"p":""', `"p":"${"x".repeat(len - empty.length)}"`);
+      expect(body.length).toBe(len);
+      const res = await fetch(`${baseUrl}/v1/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOK_ADMIN}` },
+        body,
+      });
+      return { len, status: res.status, message: ((await res.json()) as any).error?.message as string };
+    };
+    const seen: Awaited<ReturnType<typeof send>>[] = [];
+    for (let len = 65_300; len <= 65_538; len++) seen.push(await send(len));
+    seen.push(await send(70_000));
+
+    expect(seen.filter((r) => r.status !== 400)).toEqual([]);
+    const fits = seen.findIndex((r) => r.message !== "unsupported operation");
+    expect(fits).toBeGreaterThan(0);
+    expect(seen[fits].len).toBeLessThanOrEqual(65_536);
+    expect(seen.slice(fits).filter((r) => r.message !== "agent request too large")).toEqual([]);
+  }, 60_000);
+
   test("--desktop stdio: {id,ok} replies, and {code:-104} for an unknown op", async () => {
     const [status, made, nope] = await desktop([
       { op: "agent.status" },
