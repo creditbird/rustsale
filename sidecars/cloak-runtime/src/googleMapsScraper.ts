@@ -1,5 +1,9 @@
 import type { Page } from 'playwright-core';
-import { inspectGoogleMapsPage, type GoogleMapsPageState } from './googleMaps';
+import {
+  inspectGoogleMapsPage,
+  type GoogleMapsPageDiagnostics,
+  type GoogleMapsPageState,
+} from './googleMaps';
 import { RuntimeFault, type ScrapeUnitBbox, type ScrapeUnitPayload } from './protocol';
 
 export interface ScrapedPlace {
@@ -49,6 +53,7 @@ interface ScrollInfo {
   place_count: number;
   feed_missing?: boolean;
   loading?: boolean;
+  headings?: number;
 }
 
 interface RawPlaceCandidate {
@@ -305,19 +310,82 @@ function sleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
+const DIAG_PREFIX = '[cloak-runtime] [gmaps-diag]';
+// Upper bound on diagnostic lines per readiness wait (state changes + the final line).
+const DIAG_MAX_LINES_PER_WAIT = 10;
+
+/**
+ * RS #587 B1: the Rul worker keeps only the first ~1000 bytes of the sidecar's stderr
+ * (used as last_error_message when the sidecar crashes) and forwards none of it, so
+ * unconditional diagnostics both go nowhere and push a crash reason out of that
+ * window. They are therefore opt-in (RSALE_GMAPS_DIAG=1, for local runs); the
+ * production evidence travels in the message of the feed_not_found fault instead.
+ */
+export function gmapsDiagEnabled(): boolean {
+  return process.env.RSALE_GMAPS_DIAG === '1';
+}
+
+/** Opt-in: one JSON line on stderr. Only counters, enums and timings; no page text, URL or keyword. */
+export function logGmapsDiag(fields: Record<string, unknown>): void {
+  if (!gmapsDiagEnabled()) return;
+  console.error(`${DIAG_PREFIX} ${JSON.stringify(fields)}`);
+}
+
+/**
+ * Compact `key=value` summary appended to a fault message so it lands in the job's
+ * last_error_message. Numbers and enum codes only (no URL, keyword or page text);
+ * kept well under 500 bytes.
+ */
+export function formatDiagSummary(fields: Record<string, string | number | boolean | null | undefined>): string {
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === null || value === undefined) continue;
+    const text = String(value).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64);
+    parts.push(`${key}=${text}`);
+  }
+  return `(diag ${parts.join(' ')})`;
+}
+
+type HealthProbe = Awaited<ReturnType<typeof inspectGoogleMapsPage>>;
+
 export async function waitForPageHealth(
   page: Page,
   timings: ScrapeTimings,
   inspectFn: typeof inspectGoogleMapsPage = inspectGoogleMapsPage,
-): Promise<{ state: GoogleMapsPageState; url: string; title: string; hasPlaceDetail?: boolean }> {
+): Promise<HealthProbe> {
   const blankLimit = Math.max(1, timings.readyAttempts);
   const placeUnavailableLimit = Math.max(1, timings.placeUnavailableAttempts);
   const totalAttempts = blankLimit + Math.max(0, timings.slowRenderExtraAttempts);
   let placeUnavailableSeen = 0;
   let emptyOrSingleSeen = 0;
+  const startedAt = Date.now();
+  let polls = 0;
+  let lastState: GoogleMapsPageState | null = null;
+  let diagLines = 0;
+
+  const trace = (outcome: string, health: HealthProbe | null, final: boolean): void => {
+    if (!final && diagLines >= DIAG_MAX_LINES_PER_WAIT - 1) return;
+    diagLines += 1;
+    logGmapsDiag({
+      phase: 'ready_probe',
+      outcome,
+      state: health?.state ?? null,
+      reason: health?.reason ?? null,
+      ...(health?.diag ?? {}),
+      polls,
+      waitedMs: Date.now() - startedAt,
+      totalAttempts,
+      readyDelayMs: timings.readyDelayMs,
+    });
+  };
 
   for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
     const health = await inspectFn(page);
+    polls += 1;
+    if (health.state !== lastState) {
+      lastState = health.state;
+      trace('state_change', health, false);
+    }
     if (health.state === 'empty_or_single_result') {
       // RS #551: the search shell can be visible before the feed mounts, so a
       // 0-result verdict is only final once the whole render window passed. A
@@ -325,6 +393,7 @@ export async function waitForPageHealth(
       emptyOrSingleSeen += 1;
       const settleLimit = health.hasPlaceDetail ? placeUnavailableLimit : totalAttempts;
       if (emptyOrSingleSeen >= settleLimit || attempt + 1 >= totalAttempts) {
+        trace('settled', health, true);
         return health;
       }
       placeUnavailableSeen = 0;
@@ -332,17 +401,43 @@ export async function waitForPageHealth(
       emptyOrSingleSeen = 0;
       placeUnavailableSeen += 1;
       if (placeUnavailableSeen >= placeUnavailableLimit || attempt + 1 >= totalAttempts) {
+        trace('settled', health, true);
         return health;
       }
-    } else if (health.state === 'blank_page' || health.state === 'selector_changed') {
+    } else if (
+      health.state === 'blank_page' ||
+      health.state === 'selector_changed' ||
+      health.state === 'feed_not_found'
+    ) {
       placeUnavailableSeen = 0;
       emptyOrSingleSeen = 0;
       const limit = health.state === 'blank_page' ? blankLimit : totalAttempts;
       if (attempt + 1 >= limit) {
+        trace(health.state, health, true);
         if (health.state === 'blank_page') {
           throw new RuntimeFault(
             'transient_network',
             'Google Maps rendered a blank page after navigation',
+            true,
+          );
+        }
+        if (health.state === 'feed_not_found') {
+          // RS #587: not a verified 0-result page. Retryable: the page may simply not
+          // have rendered its results.
+          const summary = formatDiagSummary({
+            state: health.state,
+            reason: health.reason,
+            urlKind: health.diag?.urlKind,
+            feeds: health.diag?.feeds,
+            placeLinks: health.diag?.placeLinks,
+            headings: health.diag?.headings,
+            emptyPanel: health.diag?.hasEmptyPanelMessage,
+            polls,
+            waitedMs: Date.now() - startedAt,
+          });
+          throw new RuntimeFault(
+            'feed_not_found',
+            `Google Maps search page rendered no result feed and no recognisable empty-result message ${summary}`,
             true,
           );
         }
@@ -353,11 +448,13 @@ export async function waitForPageHealth(
         );
       }
     } else {
+      trace('settled', health, true);
       return health;
     }
     await sleep(timings.readyDelayMs);
   }
 
+  trace('exhausted', null, true);
   throw new RuntimeFault('selector_changed', 'Google Maps readiness probe exhausted', false);
 }
 
@@ -411,6 +508,24 @@ async function scrollFeed(
   // readiness probe. Give it the same window the probe used before calling it drift.
   const missingLimit = Math.max(1, timings.readyAttempts + Math.max(0, timings.slowRenderExtraAttempts));
   let missingObservations = 0;
+  // RS #587: a mounted feed with no place link yet is a skeleton, not an empty result
+  // (a real empty result has no feed). Wait for listings for the same window before
+  // concluding, instead of counting three stable empty observations as "end of list".
+  let emptyFeedObservations = 0;
+  let headings = 0;
+  const startedAt = Date.now();
+  let scrolls = 0;
+  const traceFeed = (outcome: string): void =>
+    logGmapsDiag({
+      phase: 'feed_scroll',
+      outcome,
+      placeCount: observedCount,
+      scrolls,
+      missingPolls: missingObservations,
+      emptyFeedPolls: emptyFeedObservations,
+      reachedEnd,
+      waitedMs: Date.now() - startedAt,
+    });
   for (let i = 0; i < attempts; i += 1) {
     const info = await page.evaluate((): ScrollInfo => {
       const feed = document.querySelector('div[role="feed"]');
@@ -427,6 +542,7 @@ async function scrollFeed(
           is_end: isEnd || placeCount >= 120,
           place_count: placeCount,
           loading: Boolean(feed.querySelector('[role="progressbar"], [aria-busy="true"]')),
+          headings: document.querySelectorAll('h1').length,
         };
       }
       window.scrollBy(0, 1500);
@@ -446,6 +562,7 @@ async function scrollFeed(
         i -= 1;
         continue;
       }
+      traceFeed('feed_missing');
       throw new RuntimeFault(
         'selector_changed',
         'Google Maps result feed is missing after the page reported ready',
@@ -453,6 +570,34 @@ async function scrollFeed(
       );
     }
 
+    if (info.place_count === 0 && observedCount === 0) {
+      emptyFeedObservations += 1;
+      headings = info.headings ?? 0;
+      if (emptyFeedObservations < missingLimit) {
+        await sleep(timings.readyDelayMs);
+        // Waiting for the first listing does not consume a scroll attempt.
+        i -= 1;
+        continue;
+      }
+      traceFeed('feed_empty');
+      const summary = formatDiagSummary({
+        state: 'feed_not_found',
+        reason: 'feed_mounted_without_places',
+        urlKind: 'search',
+        feeds: 1,
+        placeLinks: 0,
+        headings,
+        polls: emptyFeedObservations,
+        waitedMs: Date.now() - startedAt,
+      });
+      throw new RuntimeFault(
+        'feed_not_found',
+        `Google Maps result feed mounted but never listed a place ${summary}`,
+        true,
+      );
+    }
+
+    scrolls += 1;
     observedCount = Math.max(observedCount, info.place_count);
     if (info.is_end) {
       reachedEnd = true;
@@ -478,6 +623,7 @@ async function scrollFeed(
     await sleep(timings.scrollDelayMs);
   }
 
+  traceFeed(reachedEnd ? 'end_of_list' : 'scroll_limit');
   return { reached_end: reachedEnd, observed_count: observedCount };
 }
 
@@ -792,6 +938,14 @@ export async function scrapeUnitOnPage(
   const { reached_end, observed_count } = await scrollFeed(page, timings);
   const placeUrls = await collectPlaceUrls(page);
   const rawCount = Math.max(observed_count, placeUrls.length);
+  logGmapsDiag({
+    phase: 'unit_result',
+    outcome: 'listing',
+    placeUrls: placeUrls.length,
+    observedCount: observed_count,
+    reachedEnd: reached_end,
+    gridUnit: isGridUnit,
+  });
   const subdivideRecommended =
     isGridUnit && (!reached_end || placeUrls.length >= GRID_SATURATION_THRESHOLD);
 
