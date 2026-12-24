@@ -57,6 +57,15 @@ data K_MULTIPART str "multipart/";
 data K_TEXT_PLAIN str "text/plain";
 data K_TEXT_HTML str "text/html";
 data K_BOUNDARY str "boundary=";
+data K_CHARSET str "charset=";
+data K_CS_ASCII str "us-ascii";
+data K_CS_L1 str "iso-8859-1";
+data K_CS_L9 str "iso-8859-15";
+data K_CS_LATIN1 str "latin1";
+data K_CS_W1252 str "windows-1252";
+data K_CS_CP1252 str "cp1252";
+data K_CS_W1258 str "windows-1258";
+data K_CS_CP1258 str "cp1258";
 data K_FILENAME str "filename=";
 data K_NAME str "name=";
 data K_ATTACHMENT str "attachment";
@@ -331,6 +340,7 @@ include "em_layout.wl";
 //   [0x12F000 .. 0x147000) parsed header storage (96 KiB, allocated linearly)
 //   [0x147000 .. 0x14B000) unfolded header line scratch (16 KiB)
 //   [0x14B000 .. 0x14F000) boundaries (depth 0..3), part headers & small scratch (16 KiB)
+const MH_CS = 0x14ED00;        // 64 B charset name scratch
 const MH_CUR = 0x12F000;
 const MH_LIM = 0x147000;
 const MH_LINE = 0x147000;      // 16 KiB unfolded header line scratch
@@ -556,6 +566,7 @@ export func decode_rfc2047(src_off, src_len, dst_off, dst_cap) {
           pay_en += 1;
         }
         if (pay_en + 1 < src_len && mem[src_off + pay_en] == 63 && mem[src_off + pay_en + 1] == 61 && (enc == 98 || enc == 113)) {
+          let word_st = op;
           if (enc == 98) {
             let dl = b64_dec_mem_to_mem(src_off + pay_st, pay_en - pay_st, dst_off + op, dst_cap - op);
             op += dl;
@@ -572,6 +583,9 @@ export func decode_rfc2047(src_off, src_len, dst_off, dst_cap) {
               } else { mem[dst_off + op] = ch; op += 1; k += 1; }
             }
           }
+          // utf-8 words stay raw: one character may be split across two words.
+          let mode = charset_mode(src_off + i + 2, q1 - (i + 2));
+          if (mode >= 2) { op = word_st + utf8_in_place(dst_off + word_st, op - word_st, dst_cap - word_st, mode); }
           i = pay_en + 2;
           prev_ew = 1;
           continue;
@@ -658,6 +672,37 @@ func extract_param(h_sp, p_sp, dst, cap) {
   return op;
 }
 
+// ---------------- RS #657: stored text is always valid UTF-8 ----------------
+// Repairs mem[off..off+len) in place (result <= cap). Small spans use MH_CSS_ATTR so that live
+// attachment bytes above M_DYNAMIC are never touched.
+func utf8_in_place(off, len, cap, cs) {
+  if (len <= 0 || utf8_scan(off, len) == 1) { return len; }
+  let scr = MH_CSS_ATTR;
+  if (cap > 8192) {
+    if (em_ensure_mem(UTF_SCR + cap) < 0) { return 0; }
+    scr = UTF_SCR;
+  }
+  let n = utf8_fix(off, len, sp_mk(scr, cap), cs);
+  m_cpy(off, scr, n);
+  return n;
+}
+
+func charset_mode(off, len) {
+  if (len <= 0 || m_eq_ci_cd(off, len, K_CS_ASCII.off, K_CS_ASCII.len)) { return 0; }
+  if (m_eq_ci_cd(off, len, K_CS_L1.off, K_CS_L1.len) || m_eq_ci_cd(off, len, K_CS_L9.off, K_CS_L9.len)) { return 2; }
+  if (m_eq_ci_cd(off, len, K_CS_LATIN1.off, K_CS_LATIN1.len)) { return 2; }
+  if (m_eq_ci_cd(off, len, K_CS_W1252.off, K_CS_W1252.len) || m_eq_ci_cd(off, len, K_CS_CP1252.off, K_CS_CP1252.len)) { return 2; }
+  if (m_eq_ci_cd(off, len, K_CS_W1258.off, K_CS_W1258.len) || m_eq_ci_cd(off, len, K_CS_CP1258.off, K_CS_CP1258.len)) { return 3; }
+  return 1;
+}
+
+// Charset mode declared by a Content-Type value in mem[ct_off..ct_off+ct_len).
+func content_type_charset(ct_off, ct_len) {
+  if (ct_len <= 0) { return 0; }
+  let n = extract_param(sp_mk(ct_off, ct_len), sp_mk(K_CHARSET.off, K_CHARSET.len), MH_CS, 40);
+  return charset_mode(MH_CS, n);
+}
+
 // Extracts bare lowercase email address and optional display name from From header in mem[hoff..hoff+hlen).
 func parse_from_addr(hoff, hlen) {
   let lt = -1;
@@ -689,6 +734,7 @@ func parse_from_addr(hoff, hlen) {
   while (n_en > n_st && (mem[hoff + n_en - 1] <= 32 || mem[hoff + n_en - 1] == 34)) { n_en -= 1; }
   if (n_en > n_st) {
     let dl = decode_rfc2047(hoff + n_st, n_en - n_st, M_TMP2, 512);
+    dl = utf8_in_place(M_TMP2, dl, 512, dl >= 512 ? UTF_CUT : 0);
     // Strip outer quotes if RFC 2047 decoded name was quoted
     let ds = 0; let de = dl;
     while (ds < de && (mem[M_TMP2 + ds] <= 32 || mem[M_TMP2 + ds] == 34)) { ds += 1; }
@@ -2386,7 +2432,7 @@ func spool_html(data_off, data_len) {
 
 // Processes a text/html MIME part: decodes, runs html_to_clean_text (if no plain text yet),
 // sanitizes HTML (<= 2 MiB), and spools to email-html-spool/<sha256>.html.
-func process_html_part(b_st, body_len, cte) {
+func process_html_part(b_st, body_len, cte, cs) {
   if (st[MS_HAS_HTML] != 0 || body_len <= 0) { return 0; }
   if (em_ensure_mem(HTML_MEM_NEED) < 0) { return -1; }
 
@@ -2406,12 +2452,15 @@ func process_html_part(b_st, body_len, cte) {
     while (k < dl) { mem[HTML_RAW_OFF + k] = io[b_st + k]; k += 1; }
   }
 
+  dl = utf8_in_place(HTML_RAW_OFF, dl, MAX_HTML_BYTES + 4, over_cap ? cs + UTF_CUT : cs);
+  if (dl > MAX_HTML_BYTES) { over_cap = 1; dl = MAX_HTML_BYTES; }
   while (dl > 0 && (mem[HTML_RAW_OFF + dl - 1] == 10 || mem[HTML_RAW_OFF + dl - 1] == 13)) { dl -= 1; }
 
   // Always populate clean plain text fallback if no non-empty text/plain yet
   if (st[MS_HAS_PLAIN] == 0) {
     let text_in = dl < 500000 ? dl : 500000;
     let cl = html_to_clean_text(HTML_RAW_OFF, text_in, M_MIME_TEXT, 500000);
+    cl = utf8_in_place(M_MIME_TEXT, cl, 500000, UTF_CUT + 1);
     st[PM_BODY_OFF] = M_MIME_TEXT;
     st[PM_BODY_LEN] = cl;
   }
@@ -2505,6 +2554,7 @@ func spool_attachment(data_off, data_len, fn_sp, inline_cid_sp) {
 
   // Decode & sanitize filename (or synthesize from MIME when missing)
   let dfn_len = fn_len > 0 ? decode_rfc2047(fn_off, fn_len, MH_FN2, 240) : 0;
+  dfn_len = utf8_in_place(MH_FN2, dfn_len, 240, (fn_len >= 240 || dfn_len >= 240) ? UTF_CUT : 0);
   let ext_off = M_TMP2;
   let ext_len = 0;
 
@@ -2793,6 +2843,8 @@ func handle_mime_part(p_st, p_en, depth) {
       let k = 0;
       while (k < dl) { mem[M_MIME_TEXT + k] = io[b_st + k]; k += 1; }
     }
+    let cs = content_type_charset(MH_CT1, ct_len);
+    dl = utf8_in_place(M_MIME_TEXT, dl, cap, dl >= cap ? cs + UTF_CUT : cs);
     while (dl > 0 && (mem[M_MIME_TEXT + dl - 1] == 10 || mem[M_MIME_TEXT + dl - 1] == 13)) { dl -= 1; }
     // Only lock MS_HAS_PLAIN if plain text actually has visible characters (otherwise let HTML fallback fill text_content!)
     let has_vis = 0;
@@ -2804,7 +2856,7 @@ func handle_mime_part(p_st, p_en, depth) {
       st[MS_HAS_PLAIN] = 1;
     }
   } else if (is_html && st[MS_HAS_HTML] == 0) {
-    process_html_part(b_st, body_len, cte);
+    process_html_part(b_st, body_len, cte, content_type_charset(MH_CT1, ct_len));
   }
   return 0;
 }
@@ -2852,6 +2904,11 @@ func parse_multipart_body(b_st, p_en, bnd_sp, depth) {
 func store_hdr_span(slot, src, len) {
   if (len <= 0) { return 0; }
   let n = len < 2048 ? len : 2048;
+  let cs = len > 2048 ? UTF_CUT : 0;
+  if (utf8_scan(src, n) != 1) {
+    n = utf8_fix(src, n, sp_mk(MH_CSS_ATTR, 2048), cs);
+    src = MH_CSS_ATTR;
+  }
   let p = hdr_alloc(n);
   if (p == 0) { return 0; }
   m_cpy(p, src, n);
@@ -2935,6 +2992,7 @@ export func parse_raw_email(raw_off, raw_len) {
       store_hdr_span(PM_REPLY_TO, MH_LINE + vst, vlen);
     } else if (m_eq_ci_cd(MH_LINE, colon, K_SUBJECT.off, K_SUBJECT.len)) {
       let dl = decode_rfc2047(MH_LINE + vst, vlen, M_TMP2, 2048);
+      dl = utf8_in_place(M_TMP2, dl, 2048, dl >= 2048 ? UTF_CUT : 0);
       store_hdr_span(PM_SUBJECT, M_TMP2, dl);
       let nl = normalize_subject(M_TMP2, dl, M_TMP3, 2048);
       store_hdr_span(PM_NORM_SUBJ, M_TMP3, nl);
@@ -2979,8 +3037,9 @@ export func parse_raw_email(raw_off, raw_len) {
     if (body_len > 0) {
       let cap = 500000;
       let cte = st[MS_TOP_CTE];
+      let cs = content_type_charset(MH_CT0, st[MS_TOP_CT_LEN]);
       if (st[MS_TOP_IS_HTML] == 1) {
-        process_html_part(b_st, body_len, cte);
+        process_html_part(b_st, body_len, cte, cs);
       } else {
         let dl = 0;
         if (cte == 1) { dl = b64_dec_io_to_mem(b_st, body_len, M_MIME_TEXT, cap); }
@@ -2990,6 +3049,7 @@ export func parse_raw_email(raw_off, raw_len) {
           let k = 0;
           while (k < dl) { mem[M_MIME_TEXT + k] = io[b_st + k]; k += 1; }
         }
+        dl = utf8_in_place(M_MIME_TEXT, dl, cap, dl >= cap ? cs + UTF_CUT : cs);
         while (dl > 0 && (mem[M_MIME_TEXT + dl - 1] == 10 || mem[M_MIME_TEXT + dl - 1] == 13)) { dl -= 1; }
         st[PM_BODY_OFF] = M_MIME_TEXT;
         st[PM_BODY_LEN] = dl;
