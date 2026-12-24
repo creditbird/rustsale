@@ -122,7 +122,7 @@ import { EmailReaderModal } from "../components/conversation/EmailReaderModal";
 import { EmailLinkConfirm } from "../components/conversation/EmailLinkConfirm";
 import { MessageBubble } from "../components/conversation/MessageBubble";
 import { ConversationAvatar } from "../components/conversation/ConversationAvatar";
-import { ConversationInfoDrawer } from "../components/conversation/ConversationInfoDrawer";
+import { ConversationInfoDrawer, INFO_DRAWER_WIDTH } from "../components/conversation/ConversationInfoDrawer";
 import { hasEnterpriseEmailMeta, parseEmailMessageMeta, validateCcList } from "../stores/emailAccounts";
 import {
   allowImageSender,
@@ -159,6 +159,10 @@ import { dismiss, notify, report } from "../stores/toast";
 
 type Message = TimelineMessage;
 interface TimelinePage { items: Message[]; nextCursor?: unknown | null; nextBefore?: unknown | null }
+
+/** Width of the inbox column, and the narrowest chat that still reads as a conversation. */
+const INBOX_WIDTH = 320;
+const MIN_CHAT_WIDTH = 360;
 
 const KEPT = "Nội dung vẫn được giữ";
 const SEND_SAYS = {
@@ -458,6 +462,7 @@ export function ConversationScreen() {
   // RS #426: "who reacted" popover (one for the whole timeline), right info drawer, multi-select and the "Đã ghim" strip.
   const activeReactionActorsKey = signal<string | null>(null);
   const infoDrawerOpen = signal(false);
+  const screenWidth = signal(0);
   // The drawer stays mounted for its 150ms exit (RS #456), then unmounts; 0ms under reduceMotion().
   const drawerMounted = signal(false);
   const drawerClosing = signal(false);
@@ -484,6 +489,10 @@ export function ConversationScreen() {
       }, 150);
     }
   });
+  // RS #625: inbox + info drawer leave ~100px for the chat at 960x600, so the inbox steps aside (still mounted,
+  // keeping its scroll position) while the drawer is up.
+  const inboxYields = () =>
+    drawerMounted() && screenWidth() > 0 && screenWidth() - INBOX_WIDTH - INFO_DRAWER_WIDTH < MIN_CHAT_WIDTH;
   const selectMode = signal(false);
   const selectedKeys = signal<Set<string>>(new Set());
   const batchDeleteItems = signal<InboxItem[]>([]);
@@ -3134,9 +3143,9 @@ export function ConversationScreen() {
   );
 
   return (
-    <View class="min-h-0 flex-1 flex-row bg-app">
+    <View class="min-h-0 flex-1 flex-row bg-app" onLayout={({ bounds }) => screenWidth.set(bounds.size.width)}>
       {/* Left sidebar: Inbox */}
-      <View testID="inbox-pane" class="w-[320px] shrink-0 border-r-[0.5px] border-edge bg-panel">
+      <View testID="inbox-pane" class={`w-[${INBOX_WIDTH}px] shrink-0 border-r-[0.5px] border-edge bg-panel ${inboxYields() ? "hidden" : ""}`}>
         <View class="gap-2 px-4 pb-1 pt-3">
           <View class="h-8 flex-row items-center justify-between gap-2">
             <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
@@ -3248,7 +3257,7 @@ export function ConversationScreen() {
       </View>
 
       {/* Right pane: Open conversation */}
-      <View class="min-w-0 min-h-0 flex-1 bg-app">
+      <View testID="chat-pane" class="min-w-0 min-h-0 flex-1 bg-app">
         <If when={!current()}><EmptyState icon="message-circle" title="Chọn một hội thoại" hint="Tin nhắn hiện ở đây." /></If>
         <If when={current()}>
           {(c) => (

@@ -20,6 +20,13 @@ const CATEGORY_PAGES = 5;
 /** The status column keeps room for the longest status pill ("Đang chăm sóc") so it never wraps, even at the 960 px minimum window. */
 const STATUS_COL = "w-32 shrink-0";
 
+/** Narrower than this and the owner and value headers run into each other, so the table keeps only the name, status
+ * and edit columns. With the lead panel open it is 328 px at 960x600 and about 650 px at 1280x800. */
+const COMPACT_TABLE_WIDTH = 600;
+
+/** Columns a compact table drops; the lead panel next to it still shows the company. */
+const SECONDARY_COLS = new Set(["company", "owner", "value"]);
+
 const SORTS: { key: string; label: string; w: string }[] = [
   { key: "name", label: "Tên", w: "flex-[2]" },
   { key: "company", label: "Công ty", w: "flex-[2]" },
@@ -73,6 +80,9 @@ function FilterSelect(props: FilterSelectProps) {
 
 /** Leads: a cursor-paged table filtered and sorted in the core, a detail panel and an add dialog. */
 export function LeadsScreen() {
+  const tableWidth = signal(0);
+  const compact = () => tableWidth() > 0 && tableWidth() < COMPACT_TABLE_WIDTH;
+  const secondary = () => (compact() ? "hidden" : "");
   const search = signal("");
   const status = signal("");
   const owner = signal("");
@@ -354,12 +364,12 @@ export function LeadsScreen() {
             <Button testID="lead-filter-clear" label={t("leads.clearFilters")} size="sm" variant="ghost"
               onPress={clearFilters} />
           </View>
-          <View class="min-h-0 flex-1">
+          <View testID="lead-table" class="min-h-0 flex-1" onLayout={({ bounds }) => tableWidth.set(bounds.size.width)}>
             <View class="flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 py-2">
               <Each of={SORTS} key={(c) => c.key}>
                 {(c) => (
                   <Base testID={`sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
-                    class={`group ${c().w} min-w-0 flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
+                    class={`group ${c().w} ${SECONDARY_COLS.has(c().key) ? secondary() : ""} min-w-0 flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
                     onPress={() => setSort(c().key)}>
                     <Text class="truncate text-xs font-medium text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink">{c().label}</Text>
                     <If when={sort() === c().key}>
@@ -386,10 +396,10 @@ export function LeadsScreen() {
                     onPress={() => { void open(row()); }}
                     class={`h-full min-w-0 flex-1 flex-row items-center gap-3 rounded-[6px] cursor-pointer disabled:cursor-default ${FOCUS}`}>
                     <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
-                    <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+                    <Text testID={`lead-company-${row().id}`} class={`min-w-0 flex-[2] truncate text-[13px] text-ink-secondary ${secondary()}`}>{row().company ?? ""}</Text>
                     <View class={`min-w-0 ${STATUS_COL}`}><Badge label={row().status} tone={tone(row().status)} /></View>
-                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
-                    <Text testID={`lead-value-${row().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums">{formatDisplayAmount(row().value, row().currency)}</Text>
+                    <Text class={`min-w-0 flex-1 truncate text-[13px] text-ink-secondary ${secondary()}`}>{row().owner ?? ""}</Text>
+                    <Text testID={`lead-value-${row().id}`} class={`min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums ${secondary()}`}>{formatDisplayAmount(row().value, row().currency)}</Text>
                   </Base>
                   <View class="w-8 shrink-0 items-center justify-center">
                     <IconButton
