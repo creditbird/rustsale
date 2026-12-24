@@ -513,10 +513,11 @@ func uid_list_get(idx) {
 }
 
 // ---------------- RS #657: stored text is always valid UTF-8 ----------------
-const UTF_CUT = 4;
+const UTF_CUT = 8;
 const UTF_SCR = 0x618000;      // above em_mime HTML_MEM_NEED: transcoding scratch for large text
 
-// Charset modes: 0 = undeclared/us-ascii, 1 = utf-8 or unsupported, 2 = latin-1/windows-1252, 3 = windows-1258.
+// Charset modes: 0 = undeclared/us-ascii, 1 = utf-8 or unsupported, 2 = latin-1/windows-1252, 3 = windows-1258,
+// 4 = ISO-8859-15.
 // Adding UTF_CUT says the input was cut at a length cap, so an unfinished last character is dropped.
 
 // Length of the UTF-8 sequence at mem[p] (p < en): 1..4 = complete, 0 = invalid, -1 = valid so far but unfinished.
@@ -555,7 +556,8 @@ func utf8_scan(off, len) {
   return 1;
 }
 
-// Code point of byte b (>= 0x80) in windows-1252 (mode 0/2) or windows-1258 (mode 3).
+// Code point of byte b (>= 0x80) in windows-1252 (mode 0/2), windows-1258 (mode 3)
+// or ISO-8859-15 (mode 4).
 func cp125x(b, mode) {
   if (mode == 3) {
     if (b == 0x8A || b == 0x8E || b == 0x9A || b == 0x9E) { return 0xFFFD; }
@@ -573,6 +575,16 @@ func cp125x(b, mode) {
     if (b == 0xF5) { return 0x1A1; }
     if (b == 0xFD) { return 0x1B0; }
     if (b == 0xFE) { return 0x20AB; }
+  }
+  if (mode == 4) {
+    if (b == 0xA4) { return 0x20AC; }
+    if (b == 0xA6) { return 0x160; }
+    if (b == 0xA8) { return 0x161; }
+    if (b == 0xB4) { return 0x17D; }
+    if (b == 0xB8) { return 0x17E; }
+    if (b == 0xBC) { return 0x152; }
+    if (b == 0xBD) { return 0x153; }
+    if (b == 0xBE) { return 0x178; }
   }
   if (b >= 0xA0) { return b; }
   if (b == 0x80) { return 0x20AC; }
