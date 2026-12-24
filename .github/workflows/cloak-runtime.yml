@@ -15,6 +15,7 @@ on:
       - 'sidecars/cloak-runtime/**'
       - 'package.json'
       - 'bun.lock'
+      - 'scripts/patch-playwright-for-bun-compile.ts'
       - '.github/workflows/cloak-runtime.yml'
   push:
     branches: ['master', 'v4/main']
@@ -22,6 +23,7 @@ on:
       - 'sidecars/cloak-runtime/**'
       - 'package.json'
       - 'bun.lock'
+      - 'scripts/patch-playwright-for-bun-compile.ts'
       - '.github/workflows/cloak-runtime.yml'
 
 permissions:
@@ -45,5 +47,8 @@ jobs:
           bun-version: 1.3.11
       - name: Install pinned dependencies
         run: bun install --frozen-lockfile
+      # Same patch build-cloak-runtime.ts applies before compiling; the tests check it.
+      - name: Patch playwright-core as the sidecar build does
+        run: bun run scripts/patch-playwright-for-bun-compile.ts
       - name: bun test (fixtures only; no browser download, no requests to Google)
         run: bun test sidecars/cloak-runtime/src
