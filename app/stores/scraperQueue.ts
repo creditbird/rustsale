@@ -17,7 +17,8 @@
  *                                                                and tried again on the next look
  *
  * RS #652: a job the daemon's worker runs sends no event to this app, so the coordinator also looks at the list every
- * `WATCH_MS` and treats a job that went from `running` to an ended status like the event it never got.
+ * `WATCH_MS` and treats a job that reached an ended status like the event it never got. That covers a job that started and
+ * ended between two looks (RS #663): first seen already ended, or `queued` then ended.
  */
 import { GoogleMaps } from "./coreBridge";
 import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
@@ -55,6 +56,8 @@ export interface ScraperQueueDeps {
 const SETTLE_TRIES = 4;
 const SETTLE_MS = 300;
 export const WATCH_MS = 3000;
+/** How many times a start that fails (not a conflict) is tried before the queue waits for another job to end. */
+export const START_TRIES = 10;
 
 export function realScraperQueueDeps(): ScraperQueueDeps {
   return {
@@ -124,8 +127,12 @@ function isConflict(e: unknown): boolean {
 export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps()): () => void {
   let draining = false;
   let again = false;
-  /** The last pull was refused because another worker holds the engine: try again on the next look. */
+  /** The last pull was refused or failed: try again on the next look. */
   let waiting = false;
+  /** Starts that failed in a row for another reason than a conflict (RS #663). */
+  let failures = 0;
+  /** A list has been read, so a job missing from `lastStatus` is new and not history. */
+  let listed = false;
   /**
    * The last status seen per job (seeded from `listJobs`, then kept by events). A `cancelled` event only frees the engine when
    * the cancelled job was `running`: cancelling a `queued` or `paused` job (Job1 paused, Job2 queued -> Huỷ) must not pull Job3.
@@ -135,6 +142,9 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
     // Single flight: an event that arrives mid-drain asks for one more pass instead of racing the first one.
     if (draining) { again = true; return; }
     draining = true;
+    if (endedJobId !== null) failures = 0;
+    // A retry skips the `requireStarted` check, so it is only asked for once that check has passed.
+    let checked = !requireStarted;
     try {
       do {
         again = false;
@@ -150,21 +160,26 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
           // frees the engine; a queued job cancelled on its own never started, and a paused one is the person's decision.
           const ended = jobs.find((j) => j.id === endedJobId);
           if (ended === undefined || ended.started_at === null || ended.started_at === undefined || jobs.some((j) => STOPPED_STATUSES.includes(j.status))) continue;
+          checked = true;
         }
         const next = nextQueued(jobs);
         if (next === null) continue;
         try {
           await deps.resumeJob(next.id);
+          failures = 0;
         } catch (e) {
           // The person (or a late event) started a job first: not an error, no toast; the screen only refreshes.
           if (!isConflict(e)) throw e;
+          failures = 0;
           waiting = true;
         }
         deps.emit(SCRAPE_JOB_EVENT, { job_id: next.id, status: "running" });
       } while (again);
     } catch {
       // The coordinator is background work: a failed list/resume must not surface as a toast on an unrelated screen.
-      // The next finished-job event drains again.
+      // It is tried again on the next looks (the worker may be restarting), then left to the next finished job.
+      failures += 1;
+      waiting = checked && failures < START_TRIES;
     } finally {
       draining = false;
     }
@@ -173,6 +188,7 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
   void (async () => {
     try {
       for (const j of (await deps.listJobs()) as QueueJob[]) if (!lastStatus.has(j.id)) lastStatus.set(j.id, j.status);
+      listed = true;
     } catch { /* the fallback in `drain` covers an unseeded job */ }
   })();
   const watch = async (): Promise<void> => {
@@ -184,14 +200,23 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
       return; // Looked at again on the next tick.
     }
     let ended: string | null = null;
+    /** A job that ended as `cancelled` without being seen running: it frees the engine only if it had started. */
+    let cancelled: string | null = null;
     for (const job of jobs) {
-      if (lastStatus.get(job.id) === "running" && job.status !== "running") {
+      const before = lastStatus.get(job.id);
+      lastStatus.set(job.id, job.status);
+      if (before === job.status) continue;
+      if (before === "running") {
         if (DRAIN_STATUSES.includes(job.status)) ended = job.id;
         else waiting = false; // Paused or interrupted: the person decides what the queued job does.
+      } else if (listed && (before === undefined || before === "queued") && DRAIN_STATUSES.includes(job.status)) {
+        if (job.status === "cancelled") cancelled = job.id;
+        else ended = job.id;
       }
-      lastStatus.set(job.id, job.status);
     }
+    listed = true;
     if (ended !== null || waiting) await drain(ended, false);
+    else if (cancelled !== null) await drain(cancelled, true);
   };
   const stopWatch = deps.every?.(WATCH_MS, watch);
   const unsubscribe = deps.subscribe((name, payload) => {
