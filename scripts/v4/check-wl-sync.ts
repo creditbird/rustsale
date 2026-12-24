@@ -29,6 +29,7 @@ const sources = [
   "email/wl/em_vault.wl",
   "media/wl/media_path.wl",
   "scraper/wl/scraper_gc.wl",
+  "scraper/wl/scraper_email.wl",
   "tg/wl/tgw_db.wl",
   "tg/wl/tgw_main.wl",
   "tg/wl/tgw_mig.wl",

@@ -191,6 +191,9 @@ export function isDisallowedIp(rawIp: string): boolean {
     if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
     if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
     if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32 docs
+    if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
+    if (g[0] === 0x2002) return true; // 2002::/16 6to4, the embedded IPv4 can be private
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 1) return true; // 64:ff9b:1::/48 local-use NAT64
     if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
       const ipv4 = `${(g[6] >> 8) & 0xff}.${g[6] & 0xff}.${(g[7] >> 8) & 0xff}.${g[7] & 0xff}`;
       return isDisallowedIpv4(ipv4); // NAT64 64:ff9b::/96
@@ -454,7 +457,8 @@ function robotsAllows(rules: RobotsRule[], url: URL): boolean {
   return best ? best.allow : true;
 }
 
-async function readBodyCapped(response: Response, maxBytes: number): Promise<string> {
+// `aborted` rejects when the request is aborted: a stalled body must not outlive the deadline.
+async function readBodyCapped(response: Response, maxBytes: number, aborted: Promise<never>): Promise<string> {
   const contentLength = response.headers.get('content-length');
   if (contentLength) {
     const declared = Number.parseInt(contentLength, 10);
@@ -468,7 +472,7 @@ async function readBodyCapped(response: Response, maxBytes: number): Promise<str
   }
   const reader = response.body?.getReader();
   if (!reader) {
-    const text = await response.text();
+    const text = await Promise.race([response.text(), aborted]);
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
       throw new RuntimeFault(
         'invalid_response',
@@ -482,7 +486,7 @@ async function readBodyCapped(response: Response, maxBytes: number): Promise<str
   let total = 0;
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await Promise.race([reader.read(), aborted]);
       if (done) break;
       if (value) {
         total += value.byteLength;
@@ -497,6 +501,9 @@ async function readBodyCapped(response: Response, maxBytes: number): Promise<str
         chunks.push(value);
       }
     }
+  } catch (error) {
+    reader.cancel().catch(() => {});
+    throw error;
   } finally {
     reader.releaseLock();
   }
@@ -535,6 +542,9 @@ async function safeFetch(
       : await resolveSafeDestination(currentUrl, opts.dnsLookup);
 
     let response: Response | null = null;
+    // The timer and abort signal of the request that answered. They cover its body too.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let aborted: Promise<never> | undefined;
     let failure = '';
     for (const address of addresses) {
       const remainingMs = opts.deadlineAt - Date.now();
@@ -546,7 +556,11 @@ async function safeFetch(
         );
       }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(opts.timeoutMs, remainingMs));
+      timer = setTimeout(() => controller.abort(), Math.min(opts.timeoutMs, remainingMs));
+      aborted = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => reject(new Error('request timed out')), { once: true });
+      });
+      aborted.catch(() => {});
       const init: PinnedRequestInit = {
         method: 'GET',
         redirect: 'manual',
@@ -563,53 +577,65 @@ async function safeFetch(
       } catch (error) {
         // Try the next checked address, for example when the first is IPv6 and there is no IPv6 route.
         failure = error instanceof Error ? error.message : String(error);
-      } finally {
         clearTimeout(timer);
       }
     }
-    if (!response) {
+    if (!response || !aborted) {
       throw new RuntimeFault('transient_network', `enrichment request failed: ${failure}`, true);
     }
 
-    if (response.status >= 300 && response.status < 400) {
-      if (redirects >= opts.maxRedirects) {
-        throw new RuntimeFault('invalid_response', 'enrichment redirect limit exceeded', false);
+    try {
+      if (response.status >= 300 && response.status < 400) {
+        if (redirects >= opts.maxRedirects) {
+          throw new RuntimeFault('invalid_response', 'enrichment redirect limit exceeded', false);
+        }
+        const location = response.headers.get('location');
+        if (!location) {
+          throw new RuntimeFault('invalid_response', 'enrichment redirect omitted Location header', false);
+        }
+        try {
+          currentUrl = new URL(location, currentUrl);
+        } catch {
+          throw new RuntimeFault('invalid_response', `invalid enrichment redirect URL: ${location}`, false);
+        }
+        redirects += 1;
+        continue;
       }
-      const location = response.headers.get('location');
-      if (!location) {
-        throw new RuntimeFault('invalid_response', 'enrichment redirect omitted Location header', false);
+
+      if (kind === 'robots' && response.status >= 400 && response.status < 500 && response.status !== 429) {
+        return { finalUrl: currentUrl, status: response.status, body: '' };
       }
+
+      if (response.status < 200 || response.status >= 300) {
+        const retryable = response.status === 429 || response.status >= 500;
+        throw new RuntimeFault(
+          retryable ? 'transient_network' : 'invalid_response',
+          `enrichment HTTP status ${response.status}`,
+          retryable,
+        );
+      }
+
+      if (kind === 'html') {
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (contentType && !contentType.includes('text/html') && !contentType.includes('text/plain') && !contentType.includes('application/xhtml')) {
+          throw new RuntimeFault('invalid_response', `enrichment unsupported content-type: ${contentType}`, false);
+        }
+      }
+
+      let body: string;
       try {
-        currentUrl = new URL(location, currentUrl);
-      } catch {
-        throw new RuntimeFault('invalid_response', `invalid enrichment redirect URL: ${location}`, false);
+        body = await readBodyCapped(response, opts.maxBodyBytes, aborted);
+      } catch (error) {
+        if (error instanceof RuntimeFault) throw error;
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new RuntimeFault('transient_network', `enrichment response body failed: ${reason}`, true);
       }
-      redirects += 1;
-      continue;
+      return { finalUrl: currentUrl, status: response.status, body };
+    } finally {
+      clearTimeout(timer);
+      // Drop a body nobody will read (redirect, error status); a no-op once it has been read.
+      response.body?.cancel().catch(() => {});
     }
-
-    if (kind === 'robots' && response.status >= 400 && response.status < 500 && response.status !== 429) {
-      return { finalUrl: currentUrl, status: response.status, body: '' };
-    }
-
-    if (response.status < 200 || response.status >= 300) {
-      const retryable = response.status === 429 || response.status >= 500;
-      throw new RuntimeFault(
-        retryable ? 'transient_network' : 'invalid_response',
-        `enrichment HTTP status ${response.status}`,
-        retryable,
-      );
-    }
-
-    if (kind === 'html') {
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      if (contentType && !contentType.includes('text/html') && !contentType.includes('text/plain') && !contentType.includes('application/xhtml')) {
-        throw new RuntimeFault('invalid_response', `enrichment unsupported content-type: ${contentType}`, false);
-      }
-    }
-
-    const body = await readBodyCapped(response, opts.maxBodyBytes);
-    return { finalUrl: currentUrl, status: response.status, body };
   }
 }
 
