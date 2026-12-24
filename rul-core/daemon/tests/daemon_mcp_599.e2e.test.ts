@@ -16,14 +16,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { localBin, WORKER_ENV } from "./local_workers";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
-const WORKER_BIN = process.env.RSALE_WORKER_BIN || "/opt/rsale/rsale-rul-worker";
-const ENGINE_BIN =
-  process.env.RSALE_ENGINE_BIN ||
-  (existsSync("/opt/rsale/rsale-wa-worker") ? "/opt/rsale/rsale-wa-worker" : "/opt/rsale/rsale-engine");
-
-const EMAIL_BIN = process.env.RSALE_EMAIL_WORKER_BIN || "/opt/rsale/rsale-email-worker";
+const WORKER_BIN = localBin("WORKER");
+const ENGINE_BIN = process.env.RSALE_ENGINE_BIN || localBin("WA_WORKER");
+const EMAIL_BIN = localBin("EMAIL_WORKER");
 
 const TOK_FULL = "tok-599-full-secret";
 const TOK_RO = "tok-599-readonly-secret";
@@ -100,7 +98,7 @@ beforeAll(async () => {
   mcpBin = build("build-rul-mcp.sh");
   const daemonBin = build("build-rul-daemon.sh");
   // chat_start zalo needs a real Zalo worker; never rely on an installed /opt/rsale copy (absent on CI).
-  const zaloBin = process.env.RSALE_ZALO_WORKER_BIN || build("build-rul-zalo-worker.sh");
+  const zaloBin = localBin("ZALO_WORKER");
   writeFileSync(
     join(dataDir, "local-api-clients.json"),
     JSON.stringify([
@@ -131,7 +129,7 @@ beforeAll(async () => {
       stdin: "ignore",
       stdout: "ignore",
       stderr: Bun.file(stderrPath),
-      env: { ...env, RSALE_EMAIL_WORKER_BIN: EMAIL_BIN, RSALE_RATE_LIMIT_SEND_PER_MIN: "14" },
+      env: { ...env, ...WORKER_ENV, RSALE_EMAIL_WORKER_BIN: EMAIL_BIN, RSALE_RATE_LIMIT_SEND_PER_MIN: "14" },
     },
   );
   const deadline = Date.now() + 10_000;
