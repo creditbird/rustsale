@@ -41,10 +41,12 @@ async function openLeads(
   state: { executed: Options[]; exported: { filename: string; content: string } | null },
   stubs: Record<string, (...args: unknown[]) => unknown> = {},
   sys: FakeSystem = fakeSystem(),
+  clock?: Record<string, never>,
 ) {
   await startTestCore(dir);
   const app = await openTestApp({
     sys,
+    clock,
     overrides: {
       "ImportLeads.inspectFile": () => inspection,
       "ImportLeads.execute": (options: unknown) => {
@@ -113,13 +115,18 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
 
 test("a mapped column can be replaced before the import runs", async () => {
   const state = { executed: [] as Options[], exported: null as { filename: string; content: string } | null };
-  const app = await openLeads(state);
+  // A manual clock, paused below, holds the list in its closing animation: the order that failed on a busy machine.
+  const app = await openLeads(state, {}, fakeSystem(), {});
   await app.press("id:lead-import-open");
   await app.press("id:import-pick");
   await app.waitFor("id:import-estimate");
 
   await app.press("id:import-map-email_col-trigger");
+  await app.clock!.pause();
   await app.press("id:import-map-email_col-item-2");
+  await app.clock!.resume();
+  // Import is covered until the closing list has left the screen.
+  await app.waitFor("id:import-map-email_col-item-2", { state: "gone" });
   await app.press("id:import-run");
   await app.waitFor("id:import-summary");
   expect(state.executed[0].mapping.email_col).toBe(2);
