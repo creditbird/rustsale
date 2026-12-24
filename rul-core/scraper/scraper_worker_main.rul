@@ -2675,24 +2675,14 @@ Block
     $f27_shrs471 = ShrS i64x1 $f27_shl469 $f27_c470
     $f27_c472 = ConstI64 i64x1 const_i64=0
     $f27_cmp473 = CmpGt maskx1 $f27_shrs471 $f27_c472
+    # RS #652: step on every tick, not only on child output, so a pause or cancel from another worker is noticed
+    $f27_c474 = ConstI64 i64x1 const_i64=0
+    $f27_cmp475 = CmpLt maskx1 $f27_cr443 $f27_c474
+    $f27_mn476 = MaskNot maskx1 $f27_cmp475
+    If $f27_mn476
+      $f27_cr486 = Call 14()
+    End
     If $f27_cmp473
-      $f27_c474 = ConstI64 i64x1 const_i64=0
-      $f27_cmp475 = CmpLt maskx1 $f27_cr443 $f27_c474
-      $f27_mn476 = MaskNot maskx1 $f27_cmp475
-      If $f27_mn476
-        $f27_c477 = ConstI64 i64x1 const_i64=17
-        $f27_w478 = RegionLoad i64x1 35 $f27_c477
-        $f27_c479 = ConstI64 i64x1 const_i64=48
-        $f27_shru480 = ShrU i64x1 $f27_w478 $f27_c479
-        $f27_c481 = ConstI64 i64x1 const_i64=65535
-        $f27_bitand482 = BitAnd i64x1 $f27_shru480 $f27_c481
-        $f27_c483 = ConstI64 i64x1 const_i64=0
-        $f27_cmp484 = CmpEq maskx1 $f27_bitand482 $f27_c483
-        $f27_mn485 = MaskNot maskx1 $f27_cmp484
-        If $f27_mn485
-          $f27_cr486 = Call 14()
-        End
-      End
       $f27_c487 = ConstI64 i64x1 const_i64=16
       $f27_w488 = RegionLoad i64x1 35 $f27_c487
       $f27_c489 = ConstI64 i64x1 const_i64=48
