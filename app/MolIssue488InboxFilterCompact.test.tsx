@@ -319,14 +319,28 @@ test("#488 N4 one shared inbox read per list change feeds both the tab counts an
   const rig = createArea5Rig(`/tmp/rs-488-n4-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
   rig.inboxRows = rows();
   const app = await openWith(rig, "5 hội thoại");
-  await app.waitUntil(() => app.shows("id:inbox-tab-count-unread"), { timeout: 6000 });
-  await app.press("id:inbox-channel-filter");
-  await app.waitUntil(() => app.shows("id:inbox-channel-count-zalo"), { timeout: 6000 });
-  await app.keyboard.press("escape");
+  // RS #622: the sidebar's unread badge (Shell, 600 ms after mount) reads the counts too, so "reads since the app opened"
+  // depends on how fast the machine is. Count the reads of ONE list change instead, after both startup readers are done.
+  const fullReads = () => rig.workerCalls.filter((c) => c.op === "conversations.inboxPage" && (c.args as { offset?: number }).offset === 0).length;
+  // `app.wait`, not a bare setTimeout: the app's timers run while the app is being driven (a bare sleep leaves a
+  // debounced recount pending, and it then lands in the middle of the next step).
+  const settle = () => app.wait(1500); // past the 400 ms / 600 ms debounces
+  await app.waitUntil(() => fullReads() >= 2, { timeout: 8000 }); // the screen's count and the sidebar's
+  await app.press("id:inbox-tab-group");
+  await app.waitUntil(() => has(app, "1 hội thoại"), { timeout: 8000 });
+  await settle();
+  rig.workerCalls.length = 0;
+  // back to "Tất cả": the list itself takes the one-call first page (`inboxTop`), so every full read is a count.
+  await app.press("id:inbox-tab-all");
+  await app.waitUntil(() => has(app, "5 hội thoại") && fullReads() >= 1, { timeout: 8000 });
+  await settle();
   // the old code ran TWO full filtered reads (unread + waiting) per refresh; now ONE read (offset 0 = start of one pass)
   // feeds the tab counts, the channel counts and the "present" channels
-  const fullReads = rig.workerCalls.filter((c) => c.op === "conversations.inboxPage" && (c.args as { offset?: number }).offset === 0);
-  expect(fullReads.length).toBe(1);
+  expect(fullReads()).toBe(1);
+  expect(app.shows("id:inbox-tab-count-unread")).toBe(true);
+  await app.press("id:inbox-channel-filter");
+  await app.waitUntil(() => app.shows("id:inbox-channel-count-zalo"), { timeout: 8000 });
+  expect(fullReads()).toBe(1); // opening the channel menu reads nothing more
 });
 
 test("#488 N5 a row on several channels shows the icon of the channel of its LAST message", async () => {
