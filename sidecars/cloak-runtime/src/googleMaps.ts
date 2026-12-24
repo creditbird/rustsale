@@ -189,6 +189,29 @@ export function hasEmptyResultCopy(text: string): boolean {
   return EMPTY_RESULT_PHRASES.some((phrase) => normalised.includes(phrase));
 }
 
+// RS #638: inside a result feed the text may belong to a card (a place name, a review),
+// so a phrase found somewhere in it proves nothing. The whole feed text has to be the
+// message: it starts with a sentence Maps itself writes and nothing unrelated surrounds it.
+const EMPTY_FEED_MESSAGES = [
+  /^no results found( for .+)?\.?$/,
+  /^(không tìm thấy (bất kỳ )?kết quả|không có kết quả)( nào)?( cho .+)?\.?$/,
+  /^google maps (can't|cannot) find .+$/,
+  /^google maps không (thể )?tìm thấy .+$/,
+  /^検索結果はありません。?$/,
+  /^ไม่พบผลลัพธ์\.?$/,
+];
+// The advice Maps prints under the message.
+const SPELLING_HINT = /(make sure your search is spelled correctly|đảm bảo rằng tất cả các từ đều đúng chính tả).*$/;
+
+/** Whether the complete text of a result feed is an empty-result message. */
+export function isEmptyFeedMessage(feedText: string): boolean {
+  const text = feedText.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  if (text.length === 0 || text.length > 500) return false;
+  const message = text.replace(SPELLING_HINT, '').trim();
+  // The hint on its own is also something only Maps writes.
+  return message === '' || EMPTY_FEED_MESSAGES.some((pattern) => pattern.test(message));
+}
+
 function looksLikeErrorPage(title: string, body: string): boolean {
   const text = `${title}\n${body}`.toLowerCase();
   return (

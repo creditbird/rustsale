@@ -1,6 +1,6 @@
 import type { Page } from 'playwright-core';
 import {
-  hasEmptyResultCopy,
+  isEmptyFeedMessage,
   inspectGoogleMapsPage,
   type GoogleMapsPageDiagnostics,
   type GoogleMapsPageState,
@@ -544,7 +544,11 @@ async function scrollFeed(
           is_end: isEnd || placeCount >= 120,
           place_count: placeCount,
           loading: Boolean(feed.querySelector('[role="progressbar"], [aria-busy="true"]')),
-          empty_text: placeCount === 0 ? text.slice(0, 2000) : '',
+          // RS #638: a feed that holds cards is never read as a message.
+          empty_text:
+            placeCount === 0 && !feed.querySelector('[role="article"], a[href], img')
+              ? text.slice(0, 2000)
+              : '',
           headings: document.querySelectorAll('h1').length,
         };
       }
@@ -579,7 +583,7 @@ async function scrollFeed(
       // RS #631 N2: a feed that says it has no results, and is not loading, is a real 0.
       // Ask for the same repeated observations as a stable list before believing it.
       emptyCopyObservations =
-        !info.loading && hasEmptyResultCopy(info.empty_text ?? '') ? emptyCopyObservations + 1 : 0;
+        !info.loading && isEmptyFeedMessage(info.empty_text ?? '') ? emptyCopyObservations + 1 : 0;
       if (emptyCopyObservations >= STABLE_FEED_OBSERVATIONS) {
         reachedEnd = true;
         traceFeed('feed_empty_copy');
