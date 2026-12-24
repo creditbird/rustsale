@@ -23,6 +23,8 @@ import region sv.cfg 17
 import region sv.name 18
 import region sv.val 19
 import region sv.meta 20
+import region dagent.buf 21
+import region dagent.aux 22
 import func json::parse 0
 import func json::node_kind 1
 import func json::node_off 2
@@ -56,6 +58,7 @@ import func dstore::shutdown_maintenance 29
 import func dstore::rpc_summary 30
 import func dstore::rpc_clear_cache 31
 import func dstore::rpc_set_limit 32
+import func dagent::run 89
 export func ddesk::init 60
 export func ddesk::acquire_lock_or_proxy 63
 export func ddesk::setup_unix_socket 64
@@ -123,6 +126,9 @@ data seg 0 {
   OP_PING = hex "70696e67"
   OP_DAEMON_PFX = hex "6461656d6f6e2e"
   OP_ACC_PFX = hex "6163636f756e74732e"
+  OP_AGENT_PFX = hex "6167656e742e"
+  M_AG_UNSUP = hex "756e737570706f72746564206f7065726174696f6e"
+  M_AG_FAIL = hex "6167656e742072657175657374206661696c6564"
   OP_D_INFO = hex "6461656d6f6e2e696e666f"
   OP_D_STATUS = hex "6461656d6f6e2e6368616e6e656c537461747573"
   OP_D_START = hex "6461656d6f6e2e73746172744368616e6e656c"
@@ -1841,6 +1847,43 @@ proof 1659 rule=func_region_effect func=88 slot=17 pre=owned post=owned
 proof 1660 rule=func_region_effect func=88 slot=18 pre=owned post=owned
 proof 1661 rule=func_region_effect func=88 slot=19 pre=owned post=owned
 proof 1662 rule=func_region_effect func=88 slot=20 pre=owned post=owned
+proof 1663 rule=region_decl target=21 lo=0 hi=458752 witness=u8:plain
+proof 1664 rule=func_sig target=89 lo=2 hi=i64,i64 witness=i64
+proof 1665 rule=func_sig target=90 lo=3 hi=i64,i64,i64 witness=i64
+proof 1666 rule=func_region_effect func=89 slot=21 pre=owned post=owned
+proof 1667 rule=func_region_effect func=90 slot=0 pre=owned post=owned
+proof 1668 rule=func_region_effect func=90 slot=1 pre=owned post=owned
+proof 1669 rule=func_region_effect func=90 slot=2 pre=owned post=owned
+proof 1670 rule=func_region_effect func=90 slot=3 pre=owned post=owned
+proof 1671 rule=func_region_effect func=90 slot=4 pre=owned post=owned
+proof 1672 rule=func_region_effect func=90 slot=5 pre=owned post=owned
+proof 1673 rule=func_region_effect func=90 slot=6 pre=owned post=owned
+proof 1674 rule=func_region_effect func=90 slot=7 pre=owned post=owned
+proof 1675 rule=func_region_effect func=90 slot=8 pre=owned post=owned
+proof 1676 rule=func_region_effect func=90 slot=9 pre=owned post=owned
+proof 1677 rule=func_region_effect func=90 slot=10 pre=owned post=owned
+proof 1678 rule=func_region_effect func=90 slot=11 pre=owned post=owned
+proof 1679 rule=func_region_effect func=90 slot=12 pre=owned post=owned
+proof 1680 rule=func_region_effect func=90 slot=13 pre=owned post=owned
+proof 1681 rule=func_region_effect func=90 slot=14 pre=owned post=owned
+proof 1682 rule=func_region_effect func=90 slot=15 pre=owned post=owned
+proof 1683 rule=func_region_effect func=90 slot=16 pre=owned post=owned
+proof 1684 rule=func_region_effect func=90 slot=17 pre=owned post=owned
+proof 1685 rule=func_region_effect func=90 slot=18 pre=owned post=owned
+proof 1686 rule=func_region_effect func=90 slot=19 pre=owned post=owned
+proof 1687 rule=func_region_effect func=90 slot=20 pre=owned post=owned
+proof 1688 rule=func_region_effect func=90 slot=21 pre=owned post=owned
+proof 1689 rule=func_region_effect func=82 slot=21 pre=owned post=owned
+proof 1690 rule=func_region_effect func=84 slot=21 pre=owned post=owned
+proof 1691 rule=func_region_effect func=88 slot=21 pre=owned post=owned
+proof 1692 rule=region_decl target=22 lo=0 hi=4096 witness=u8:plain
+proof 1693 rule=func_region_effect func=89 slot=4 pre=owned post=owned
+proof 1694 rule=func_region_effect func=89 slot=5 pre=owned post=owned
+proof 1695 rule=func_region_effect func=89 slot=22 pre=owned post=owned
+proof 1696 rule=func_region_effect func=90 slot=22 pre=owned post=owned
+proof 1697 rule=func_region_effect func=82 slot=22 pre=owned post=owned
+proof 1698 rule=func_region_effect func=84 slot=22 pre=owned post=owned
+proof 1699 rule=func_region_effect func=88 slot=22 pre=owned post=owned
 
 # func 33: st16le
 $fn_33 = Func 33
@@ -5011,6 +5054,13 @@ End
 End
 %args_len_13_16 = %al_16_19
 End
+$f82_ag = Call 51(%op_len_9_10, OP_AGENT_PFX.off, OP_AGENT_PFX.len)
+$f82_agh = CmpEq $f82_ag 1
+If $f82_agh
+$f82_agw = Call 90(%reply_fd_0, %line_len_2, %id_len_3_0)
+$f82_agd = Call 59()
+Return $f82_agw
+End
 $f82_105 = Call 51(%op_len_9_10, OP_ACC_PFX.off, OP_ACC_PFX.len)
 $f82_106 = CmpEq $f82_105 1
 If $f82_106
@@ -6240,3 +6290,62 @@ Return 0
 End 0
 
 output $fn_88
+
+# func 90: agent_line(reply_fd, line_len, id_len) -> write result
+# RS #600: agent.* from the desktop app, which is the local session (no scopes to check).
+Func 90
+local %fd = 0
+local %len = 1
+local %idn = 2
+local %i = 3
+local %n = 4
+$big = CmpGt %len 65536
+If $big
+$s1 = Call 74(M_BAD_REQ.off, M_BAD_REQ.len)
+$r1 = Call 73(%fd, %idn, -100, $s1)
+Return $r1
+End
+%i = 0
+Block
+Loop proof=0
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 0 %i
+$p = Add %i 393216
+_ = RegionStore u8x1 21 $p $b
+%i = Add %i 1
+Br 0
+End
+End
+%n = Call 89(%len, 1)
+$none = CmpEq %n -1
+If $none
+$s2 = Call 74(M_AG_UNSUP.off, M_AG_UNSUP.len)
+$r2 = Call 73(%fd, %idn, -104, $s2)
+Return $r2
+End
+$failed = CmpLt %n 1
+If $failed
+$s3 = Call 74(M_AG_FAIL.off, M_AG_FAIL.len)
+$r3 = Call 73(%fd, %idn, -100, $s3)
+Return $r3
+End
+%i = 0
+Block
+Loop proof=0
+$c2 = CmpLt %i %n
+$d2 = MaskNot $c2
+BrIf $d2 1
+$q = Add %i 131072
+$b2 = RegionLoad u8x1 21 $q
+$t = Add %i 2162688
+_ = RegionStore u8x1 10 $t $b2
+%i = Add %i 1
+Br 0
+End
+End
+$w = Call 72(%fd, %n)
+Return $w
+End 0
+

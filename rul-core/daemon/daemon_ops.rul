@@ -43,6 +43,8 @@ import region sv.cfg 38
 import region sv.name 39
 import region sv.val 40
 import region sv.meta 41
+import region dagent.buf 42
+import region dagent.aux 43
 import func json::init 0
 import func json::parse 1
 import func json::node_kind 2
@@ -73,6 +75,7 @@ import func dstore::rpc_summary 65
 import func dstore::rpc_clear_cache 66
 import func dstore::rpc_set_limit 67
 import func dpool::inbox_query 69
+import func dagent::run 73
 export func dops::init 40
 export func dops::handle_v1_rpc 41
 export func dops::check_origin 42
@@ -194,6 +197,10 @@ proof 113 rule=region_decl target=39 lo=0 hi=256 witness=u8:plain
 proof 114 rule=region_decl target=40 lo=0 hi=131072 witness=u8:plain
 proof 115 rule=region_decl target=41 lo=0 hi=64 witness=i64:plain
 proof 116 rule=func_sig target=72 lo=3 hi=i64,i64,i64 witness=i64
+proof 117 rule=region_decl target=42 lo=0 hi=458752 witness=u8:plain
+proof 118 rule=func_sig target=73 lo=2 hi=i64,i64 witness=i64
+proof 119 rule=func_sig target=74 lo=3 hi=i64,i64,i64 witness=i64
+proof 120 rule=region_decl target=43 lo=0 hi=4096 witness=u8:plain
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slots=0..=2 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -235,11 +242,11 @@ func_region_effect func=37 slots=0..=3,9..=12,16..=21,30..=33,36..=41 pre=owned 
 func_region_effect func=38 slots=0..=3,11,13,14,16..=19,30,31 pre=owned post=owned
 func_region_effect func=39 slots=0..=3,13,14,16..=19,30,31 pre=owned post=owned
 func_region_effect func=40 slots=0..=3,22..=31 pre=owned post=owned
-func_region_effect func=41 slots=0..=3,9..=41 pre=owned post=owned
+func_region_effect func=41 slots=0..=3,9..=41,42,43 pre=owned post=owned
 func_region_effect func=42 slot=29 pre=owned post=owned
 func_region_effect func=43 slots=29..=31 pre=owned post=owned
 func_region_effect func=44 slots=19,29..=31 pre=owned post=owned
-func_region_effect func=45 slots=0..=3,9..=41 pre=owned post=owned
+func_region_effect func=45 slots=0..=3,9..=41,42,43 pre=owned post=owned
 func_region_effect func=46 slot=18 pre=owned post=owned
 func_region_effect func=47 slot=18 pre=owned post=owned
 func_region_effect func=48 slots=0..=3,16..=21,32,33,36..=41 pre=owned post=owned
@@ -267,6 +274,8 @@ func_region_effect func=69 slots=0..=3,16..=21,32,33,36..=41 pre=owned post=owne
 func_region_effect func=70 slots=0..=3,16..=21,30..=33,36..=41 pre=owned post=owned
 func_region_effect func=71 slots=0,1,3 pre=owned post=owned
 func_region_effect func=72 slots=0,1,3,29 pre=owned post=owned
+func_region_effect func=73 slots=16,17,42,43 pre=owned post=owned
+func_region_effect func=74 slots=0,13,14,16,17,30,31,42,43 pre=owned post=owned
 # func 20: find_key(i64, i64, i64) -> i64
 Func 20
 %3 = 0
@@ -4753,6 +4762,11 @@ RegionStore u8x1 13 $72 $76
 %9 = Add $69 1
 Br 0
 End
+End
+$ag_st = Call 74($0, $1, $61)
+$ag_hit = CmpGt $ag_st 0
+If $ag_hit
+Return $ag_st
 End
 $acc_st = Call 64($61, $31, $1)
 $acc_hit = CmpGt $acc_st 0
@@ -9555,3 +9569,132 @@ End
 $b221 = ConstI64 -1
 End $b221
 output $f40
+# func 74: agent_rpc(body_len, scope, op_len) -> HTTP status, or 0 when the op is not agent.*
+# RS #600. Only the local session (legacy env token) or an admin client carries all scope bits (255);
+# a scoped token never does.
+Func 74
+local %len = 0
+local %scope = 1
+local %oplen = 2
+local %hit = 3
+local %i = 4
+local %n = 5
+$short = CmpLt %oplen 6
+If $short
+Return 0
+End
+$b0 = RegionLoad u8x1 13 37888
+$v0 = Cast $b0
+$e0 = CmpEq $v0 97
+%hit = $e0
+$b1 = RegionLoad u8x1 13 37889
+$v1 = Cast $b1
+$e1 = CmpEq $v1 103
+%hit = MaskAnd %hit $e1
+$b2 = RegionLoad u8x1 13 37890
+$v2 = Cast $b2
+$e2 = CmpEq $v2 101
+%hit = MaskAnd %hit $e2
+$b3 = RegionLoad u8x1 13 37891
+$v3 = Cast $b3
+$e3 = CmpEq $v3 110
+%hit = MaskAnd %hit $e3
+$b4 = RegionLoad u8x1 13 37892
+$v4 = Cast $b4
+$e4 = CmpEq $v4 116
+%hit = MaskAnd %hit $e4
+$b5 = RegionLoad u8x1 13 37893
+$v5 = Cast $b5
+$e5 = CmpEq $v5 46
+%hit = MaskAnd %hit $e5
+$other = MaskNot %hit
+If $other
+Return 0
+End
+$adm = CmpEq %scope 255
+$deny = MaskNot $adm
+If $deny
+Call 14(128, %oplen, 2, 0)
+$f = Call 29(128)
+Return $f
+End
+$big = CmpGt %len 65536
+If $big
+$br = Call 24(400, 1205, 87)
+Return $br
+End
+%i = 0
+Block
+Loop
+$c = CmpLt %i %len
+$d = MaskNot $c
+BrIf $d 1
+$b = RegionLoad u8x1 0 %i
+$p = Add %i 393216
+RegionStore u8x1 42 $p $b
+%i = Add %i 1
+Br 0
+End
+End
+%n = Call 73(%len, 0)
+$none = CmpEq %n -1
+If $none
+Call 14(128, %oplen, 4, 0)
+$u = Call 24(400, 1292, 96)
+Return $u
+End
+$failed = CmpLt %n 1
+If $failed
+Call 14(128, %oplen, 4, 0)
+$fr = Call 24(502, 2024, 106)
+Return $fr
+End
+$have = RegionLen 30
+$grow = CmpLt $have %n
+If $grow
+$more = Sub %n $have
+%i = $more
+$small = CmpLt $more 65536
+If $small
+%i = 65536
+End
+RegionGrow 30 %i
+End
+%i = 0
+Block
+Loop
+$c2 = CmpLt %i %n
+$d2 = MaskNot $c2
+BrIf $d2 1
+$q = Add %i 131072
+$b9 = RegionLoad u8x1 42 $q
+RegionStore u8x1 30 %i $b9
+%i = Add %i 1
+Br 0
+End
+End
+$last = Sub %n 1
+$lb = RegionLoad u8x1 30 $last
+$lv = Cast $lb
+$nl = CmpEq $lv 10
+If $nl
+%n = Sub %n 1
+End
+%i = 200
+$s6 = RegionLoad u8x1 30 6
+$v6 = Cast $s6
+$err = CmpEq $v6 102
+If $err
+%i = 400
+End
+RegionStore 31 0 %n
+RegionStore 31 1 %i
+$bad = CmpEq %i 400
+If $bad
+Call 14(128, %oplen, 4, 0)
+Else
+Call 14(128, %oplen, 0, 0)
+End
+Return %i
+End 0
+

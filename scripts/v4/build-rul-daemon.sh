@@ -37,6 +37,7 @@ mkdir -p "$out"
 for m in \
   daemon_sha256.rul \
   daemon_media.rul \
+  daemon_agent.rul \
   daemon_auth.rul \
   daemon_children.rul \
   daemon_pool.rul \
@@ -57,6 +58,7 @@ done
   "$root/rul-core/campaigns/campaign_sched.rul" \
   "$root/rul-core/daemon/daemon_sha256.rul" \
   "$root/rul-core/daemon/daemon_media.rul" \
+  "$root/rul-core/daemon/daemon_agent.rul" \
   "$root/rul-core/daemon/daemon_auth.rul" \
   "$root/rul-core/daemon/daemon_children.rul" \
   "$root/rul-core/common/proxy_dial.rul" \
