@@ -179,6 +179,7 @@ data OP_ACC_PFX    str "accounts.";
 data OP_AGENT_PFX  str "agent.";
 data M_AG_UNSUP    str "unsupported operation";
 data M_AG_FAIL     str "agent request failed";
+data M_AG_BIG      str "agent request too large";
 data OP_D_INFO     str "daemon.info";
 data OP_D_STATUS   str "daemon.channelStatus";
 data OP_D_START    str "daemon.startChannel";
@@ -1195,6 +1196,9 @@ func agent_line(reply_fd, line_len, id_len) {
   let n = dagent::run(line_len, 1);
   if (n == -1) {
     return reply_err(reply_fd, id_len, -104, sp(M_AG_UNSUP.off, M_AG_UNSUP.len));
+  }
+  if (n == -3) {
+    return reply_err(reply_fd, id_len, -100, sp(M_AG_BIG.off, M_AG_BIG.len));
   }
   if (n < 1) {
     return reply_err(reply_fd, id_len, -100, sp(M_AG_FAIL.off, M_AG_FAIL.len));
