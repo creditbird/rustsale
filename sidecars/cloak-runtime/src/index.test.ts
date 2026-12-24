@@ -1566,7 +1566,10 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
       { url: 'https://vantai.vn/' },
       {
         dnsLookup: async () => ['93.184.216.34'],
-        fetchFn: async (input) => pages[input] ?? new Response('Not found', { status: 404 }),
+        // The fetch target carries the checked address; the site name travels in the Host header.
+        fetchFn: async (input, init) =>
+          pages[input.replace('93.184.216.34', (init.headers as Record<string, string>).host)] ??
+          new Response('Not found', { status: 404 }),
       },
     );
     expect(res).toEqual({
