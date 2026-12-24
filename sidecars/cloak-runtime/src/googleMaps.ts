@@ -24,6 +24,9 @@ export interface GoogleMapsPageSnapshot {
   hasFeed?: boolean;
   hasPlaceHeading?: boolean;
   hasEmptyPlaceHeading?: boolean;
+  // RS #640: text of each results panel that holds no card and is not loading. The body
+  // stands in when there is no [role="main"]; absent means only `bodyText` is known.
+  panelTexts?: string[];
   // RS #551 structural signals for layouts without a result feed.
   hasSearchBox?: boolean;
   hasPlaceLinks?: boolean;
@@ -128,10 +131,17 @@ export function classifyGoogleMapsPage(snapshot: GoogleMapsPageSnapshot): Google
     return { state: 'rate_limited', reason: 'rate_limit_text' };
   }
 
-  if (hasEmptyResultCopy(body)) {
+  // RS #640: without a feed, only a panel that is wholly a Maps message means 0 results,
+  // and never on a page that lists places. The scraper also asks for it to stay.
+  if (!snapshot.hasPlaceLinks && (snapshot.panelTexts ?? [body]).some(isEmptyFeedMessage)) {
     return isPlaceUrl
-      ? { state: 'place_unavailable', reason: 'empty_copy_on_place_url' }
+      ? { state: 'place_unavailable', reason: 'empty_message_on_place_url' }
       : { state: 'empty_results', reason: 'empty_copy_recognised' };
+  }
+  // A place unit may still call a withdrawn place gone from the phrase alone. A search
+  // unit does not count this verdict as 0 results.
+  if (isPlaceUrl && hasEmptyResultCopy(body)) {
+    return { state: 'place_unavailable', reason: 'empty_copy_on_place_url' };
   }
 
   // 5. A withdrawn or non-existent /maps/place/ URL renders an empty (hidden)
@@ -201,9 +211,9 @@ const EMPTY_FEED_MESSAGES = [
   /^ไม่พบผลลัพธ์\.?$/,
 ];
 // The advice Maps prints under the message.
-const SPELLING_HINT = /(make sure your search is spelled correctly|đảm bảo rằng tất cả các từ đều đúng chính tả).*$/;
+const SPELLING_HINT = /(make sure your search is spelled correctly|(hãy )?đảm bảo rằng tất cả các từ đều đúng chính tả).*$/;
 
-/** Whether the complete text of a result feed is an empty-result message. */
+/** Whether the complete text of a result feed or panel is an empty-result message. */
 export function isEmptyFeedMessage(feedText: string): boolean {
   const text = feedText.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
   if (text.length === 0 || text.length > 500) return false;
@@ -262,7 +272,17 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
     const hasAnyNonEmptyHeading = Array.from(document.querySelectorAll('h1')).some(
       (heading) => (heading.textContent ?? '').trim().length > 0,
     );
+    const mainPanels = Array.from(document.querySelectorAll('[role="main"]'));
+    const panelTexts = (mainPanels.length > 0 ? mainPanels : document.body ? [document.body] : [])
+      .filter(
+        (panel) =>
+          !panel.querySelector('[role="article"], a[href], img, [role="progressbar"], [aria-busy="true"]'),
+      )
+      .map((panel) =>
+        ((panel === document.body ? document.body.innerText : panel.textContent) ?? '').slice(0, 2000),
+      );
     return {
+      panelTexts,
       feeds: document.querySelectorAll('div[role="feed"]').length,
       placeLinkCount: document.querySelectorAll('a[href*="/maps/place/"]').length,
       headingCount: document.querySelectorAll('h1').length,
