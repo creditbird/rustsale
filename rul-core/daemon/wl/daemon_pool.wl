@@ -859,8 +859,17 @@ func read_col_str(stmt, col, dst, max_len) {
   let ptr = sql_col_txt(stmt, col);
   let n = sql_col_len(stmt, col);
   if (ptr == 0 || n < 0) { return 0; }
-  if (n > max_len) { n = max_len; }
+  let cut = n > max_len ? 1 : 0;
+  if (cut == 1) { n = max_len; }
   if (n > 0) { c_memcpy(@pb(dst, n), ptr, n); }
+  // RS #650: a byte limit can split a character. Find the last lead byte and drop its character when incomplete.
+  if (cut == 1 && n > 0) {
+    let i = n - 1;
+    while (i > 0 && i > n - 4 && (pb[dst + i] & 192) == 128) { i -= 1; }
+    let lead = pb[dst + i];
+    let need = lead >= 240 ? 4 : (lead >= 224 ? 3 : (lead >= 192 ? 2 : 1));
+    if (i + need > n) { n = i; }
+  }
   pb[dst + n] = 0;
   return n;
 }

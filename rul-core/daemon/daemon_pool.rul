@@ -4839,6 +4839,15 @@ local %max_len_3 = 3
 local %ct_4_0 = 4
 local %ptr_5_1 = 5
 local %n_6_2 = 6
+local %t_7_3 = 7
+local %cut_8_4 = 8
+local %i_9_5 = 9
+local %t_10_6 = 10
+local %lead_11_7 = 11
+local %t_12_8 = 12
+local %t_13_9 = 13
+local %t_14_10 = 14
+local %need_15_11 = 15
 $f66_1 = Add %stmt_0 0
 $f66_2 = Add %col_1 0
 $f66_3 = FfiCall i64x1 a=24 b=$f66_1 c=$f66_2 d=none
@@ -4867,20 +4876,91 @@ Return 0
 End
 $f66_18 = CmpGt %n_6_2 %max_len_3
 If $f66_18
+%t_7_3 = 1
+Else
+%t_7_3 = 0
+End
+%cut_8_4 = %t_7_3
+$f66_19 = CmpEq %cut_8_4 1
+If $f66_19
 %n_6_2 = %max_len_3
 End
-$f66_19 = CmpGt %n_6_2 0
-If $f66_19
-$f66_20 = Add %dst_2 0
-$f66_21 = Add %n_6_2 0
-$f66_22 = Add %ptr_5_1 0
-$f66_23 = Add %n_6_2 0
-$f66_24 = FfiBuf i64x1 a=11 b=ptr_mut c=$f66_20 d=$f66_21
-$f66_25 = FfiCall i64x1 a=14 b=$f66_24 c=$f66_22 d=$f66_23
+$f66_20 = CmpGt %n_6_2 0
+If $f66_20
+$f66_21 = Add %dst_2 0
+$f66_22 = Add %n_6_2 0
+$f66_23 = Add %ptr_5_1 0
+$f66_24 = Add %n_6_2 0
+$f66_25 = FfiBuf i64x1 a=11 b=ptr_mut c=$f66_21 d=$f66_22
+$f66_26 = FfiCall i64x1 a=14 b=$f66_25 c=$f66_23 d=$f66_24
 End
-$f66_26 = Add %dst_2 %n_6_2
-$f66_27 = Cast u8x1 0
-_ = RegionStore u8x1 11 $f66_26 $f66_27
+$f66_27 = CmpEq %cut_8_4 1
+$f66_28 = CmpGt %n_6_2 0
+$f66_29 = MaskAnd $f66_27 $f66_28
+If $f66_29
+$f66_30 = Sub %n_6_2 1
+%i_9_5 = $f66_30
+Block
+Loop proof=0
+%t_10_6 = 0
+$f66_31 = CmpGt %i_9_5 0
+$f66_32 = Sub %n_6_2 4
+$f66_33 = CmpGt %i_9_5 $f66_32
+$f66_34 = MaskAnd $f66_31 $f66_33
+If $f66_34
+$f66_35 = Add %dst_2 %i_9_5
+$f66_36 = RegionLoad u8x1 11 $f66_35
+$f66_37 = Cast $f66_36
+$f66_38 = BitAnd $f66_37 192
+$f66_39 = CmpEq $f66_38 128
+If $f66_39
+%t_10_6 = 1
+End
+End
+$f66_40 = CmpEq %t_10_6 1
+$f66_41 = MaskNot $f66_40
+BrIf $f66_41 1
+Block
+%i_9_5 = Sub %i_9_5 1
+End
+Br 0
+End
+End
+$f66_42 = Add %dst_2 %i_9_5
+$f66_43 = RegionLoad u8x1 11 $f66_42
+$f66_44 = Cast $f66_43
+%lead_11_7 = $f66_44
+$f66_46 = CmpLt %lead_11_7 240
+$f66_45 = MaskNot $f66_46
+If $f66_45
+%t_12_8 = 4
+Else
+$f66_48 = CmpLt %lead_11_7 224
+$f66_47 = MaskNot $f66_48
+If $f66_47
+%t_13_9 = 3
+Else
+$f66_50 = CmpLt %lead_11_7 192
+$f66_49 = MaskNot $f66_50
+If $f66_49
+%t_14_10 = 2
+Else
+%t_14_10 = 1
+End
+%t_13_9 = %t_14_10
+End
+%t_12_8 = %t_13_9
+End
+%need_15_11 = %t_12_8
+$f66_51 = Add %i_9_5 %need_15_11
+$f66_52 = CmpGt $f66_51 %n_6_2
+If $f66_52
+%n_6_2 = %i_9_5
+End
+End
+$f66_53 = Add %dst_2 %n_6_2
+$f66_54 = Cast u8x1 0
+_ = RegionStore u8x1 11 $f66_53 $f66_54
 Return %n_6_2
 End 0
 
