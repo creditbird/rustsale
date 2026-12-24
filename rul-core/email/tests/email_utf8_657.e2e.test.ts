@@ -468,6 +468,33 @@ describe("RS #657: stored email text is valid UTF-8", () => {
     expect(byId("subjsplit").title).toBe("giá");
   }, 90000);
 
+  test("RS #666: ISO-8859-15, charset aliases and unsupported charsets in subjects", async () => {
+    // The eight bytes where ISO-8859-15 differs from windows-1252.
+    const l9 = Buffer.from([0xa4, 0xa6, 0xa8, 0xb4, 0xb8, 0xbc, 0xbd, 0xbe]);
+    const L9_TEXT = "€ŠšŽžŒœŸ";
+    const aliases = ["ascii", "iso8859-1", "iso_8859-1", "latin-1", "x-cp1252"];
+    const { bad, byId } = await ingest([
+      mail("l9body", [textPlain("ISO-8859-15")], l9),
+      mail("l9subj", [], utf8("x"), "=?iso-8859-15?Q?=A4=A6=A8=B4=B8=BC=BD=BE?="),
+      // The accent is the last byte: it used to be dropped.
+      ...aliases.map((cs) => mail(`body-${cs}`, [textPlain(cs)], latin1("déjà café"))),
+      ...aliases.map((cs) => mail(`subj-${cs}`, [], utf8("x"), `=?${cs}?Q?caf=E9?=`)),
+      mail("koi8", [], utf8("x"), "=?koi8-r?Q?=F0=D2=C9_ok?="),
+      mail("koi8body", [textPlain("koi8-r")], Buffer.from([0xf0, 0xd2, 0xc9, 0x20, 0x6f, 0x6b])),
+      // utf-8 with an RFC 2231 language suffix still rejoins a split character.
+      mail("lang", [], utf8("x"), "=?utf-8*vi?Q?gi=C3?= =?UTF8?Q?=A1?="),
+    ]);
+    expect(bad).toEqual([]);
+    expect(byId("l9body").text).toBe(L9_TEXT);
+    expect(byId("l9subj").title).toBe(L9_TEXT);
+    for (const cs of aliases) {
+      expect([cs, byId(`body-${cs}`).text, byId(`subj-${cs}`).title]).toEqual([cs, "déjà café", "café"]);
+    }
+    expect(byId("koi8body").text).toBe("\ufffd\ufffd\ufffd ok");
+    expect(byId("koi8").title).toBe("\ufffd\ufffd\ufffd ok");
+    expect(byId("lang").title).toBe("giá");
+  }, 90000);
+
   test("long bodies and headers are cut on a character boundary at every position", async () => {
     const BODY_CAP = 500000;
     const HDR_CAP = 2048;
