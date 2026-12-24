@@ -27,6 +27,7 @@ on:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - 'rul-core/**'
+      - 'sidecars/cloak-runtime/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/v4/**'
@@ -48,6 +49,7 @@ on:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - 'rul-core/**'
+      - 'sidecars/cloak-runtime/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/v4/**'
@@ -136,6 +138,53 @@ jobs:
             exit 1
           fi
           exit "$rc"
+
+  # RS #647: the scraper worker E2E suite (fake sidecars, plus the real sidecar and Chromium against a local
+  # fixture). Google hostnames are pointed at loopback so no case can reach the real service.
+  scraper-e2e:
+    name: scraper-e2e (scraper worker, fake sidecar, no real Google)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Fetch the pinned CloakBrowser Chromium
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bun -e 'import { ensureBinary } from "cloakbrowser";
+            import { PINNED_CLOAKBROWSER_BINARY_VERSION as v } from "./sidecars/cloak-runtime/src/runtime.ts";
+            console.log(await ensureBinary(undefined, v));'
+      - name: Block real Google
+        run: |
+          set -euo pipefail
+          echo "127.0.0.1 google.com www.google.com maps.google.com consent.google.com www.gstatic.com" | sudo tee -a /etc/hosts
+          getent hosts www.google.com
+      - name: Run rul-core/scraper/tests/ (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test rul-core/scraper/tests/ 2>&1 | tee "$RUNNER_TEMP/scraper-e2e.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/scraper-e2e.log"; then
+            echo "::error::scraper tests were silently skipped" >&2
+            exit 1
+          fi
+          for f in rul-core/scraper/tests/*.test.ts; do
+            grep -q "$f:" "$RUNNER_TEMP/scraper-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
+          done
+          {
+            echo "### rul-core/scraper/tests"
+            echo '```'
+            grep -E '^rul-core/scraper/tests/|^\((pass|fail)\)|^ *[0-9]+ (pass|fail|skip)|^Ran ' "$RUNNER_TEMP/scraper-e2e.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   core:
     name: core (rsale-wa-worker build, ldd, smoke & wa tests)

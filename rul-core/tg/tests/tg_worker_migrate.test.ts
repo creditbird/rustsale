@@ -2,10 +2,10 @@
  * RS #499 M4: `telegram.migrateDb` of rsale-tg-worker (tgw_mig.wl) - widens the `channel IN (...)` CHECK of channel_accounts,
  * channel_identities, conversation_deltas, contact_suppression_list so that rustsale.db accepts 'telegram'.
  * Owner conditions 2026-12-20: backup first (VACUUM INTO, 0600), one transaction, integrity/quick check, run once, only add
- * 'telegram', tested on a READ-ONLY COPY of the real DB (never the real one), zlib dependency in packages.
+ * 'telegram', tested on a READ-ONLY COPY of the real DB (never the real one, and only when RSALE_REAL_DB is set), zlib dependency in packages.
  *
  *   RUSTSALE_TG_WORKER_BIN=/path/rsale-tg-worker bun test rul-core/tg/tests/tg_worker_migrate.test.ts
- * The real-DB-copy test runs only when ~/.local/share/rsale/rustsale.db exists (or RSALE_REAL_DB=/path); it copies it with
+ * The real-DB-copy test is opt-in: it runs only when RSALE_REAL_DB=/path is set; it copies it with
  * `sqlite3 -readonly ... ".backup"` into a temp dir and never opens the original for writing.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -206,8 +206,9 @@ describe("telegram.migrateDb", () => {
     }
   }, 30000);
 
-  const realDb = process.env.RSALE_REAL_DB || path.join(os.homedir(), ".local/share/rsale/rustsale.db");
-  if (fs.existsSync(realDb)) {
+  // Opt-in only: the real database is never read unless RSALE_REAL_DB names it.
+  const realDb = process.env.RSALE_REAL_DB;
+  if (realDb && fs.existsSync(realDb)) {
     test("read-only copy of the real DB: integrity ok, row counts equal, telegram row insertable", async () => {
       const dir = newDir();
       const cp = spawnSync("sqlite3", ["-readonly", realDb, `.backup '${path.join(dir, "rustsale.db")}'`], { encoding: "utf8", timeout: 120000 });

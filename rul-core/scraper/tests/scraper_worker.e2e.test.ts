@@ -1527,21 +1527,17 @@ for await (const line of rl) {
     // Resolve or compile the REAL cloak-runtime ELF64 binary
     let realSidecarPath = process.env.RUSTSALE_REAL_SIDECAR_PATH || "";
     if (!realSidecarPath || !existsSync(realSidecarPath)) {
-      const prebuilt = "/tmp/rs424-sidecar-check/cloak-runtime";
-      if (existsSync(prebuilt)) {
-        realSidecarPath = prebuilt;
-      } else {
-        const sidecarOutDir = join(tmpRoot, "real-sidecar-bin");
-        const buildSidecar = Bun.spawnSync({
-          cmd: [join(REPO_ROOT, "packaging", "linux", "build-sidecar.sh"), sidecarOutDir],
-          cwd: REPO_ROOT,
-          env: { ...process.env, SKIP_CLEAN_ROOM_SMOKE: "1" },
-        });
-        if (buildSidecar.exitCode !== 0) {
-          throw new Error(`Failed to build real cloak-runtime:\n${buildSidecar.stderr.toString()}`);
-        }
-        realSidecarPath = join(sidecarOutDir, "cloak-runtime");
+      // Always built from this checkout: a leftover binary elsewhere would test old sidecar code.
+      const sidecarOutDir = join(tmpRoot, "real-sidecar-bin");
+      const buildSidecar = Bun.spawnSync({
+        cmd: [join(REPO_ROOT, "packaging", "linux", "build-sidecar.sh"), sidecarOutDir],
+        cwd: REPO_ROOT,
+        env: { ...process.env, SKIP_CLEAN_ROOM_SMOKE: "1" },
+      });
+      if (buildSidecar.exitCode !== 0) {
+        throw new Error(`Failed to build real cloak-runtime:\n${buildSidecar.stderr.toString()}`);
       }
+      realSidecarPath = join(sidecarOutDir, "cloak-runtime");
     }
     expect(existsSync(realSidecarPath)).toBe(true);
 
@@ -1566,7 +1562,7 @@ for await (const line of rl) {
           if (modeBehavior === "captcha") {
             return new Response(
               `<!doctype html><html><head><title>Sorry</title></head><body>
-                <form id="captcha-form"><iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe></form>
+                <form id="captcha-form"><iframe src="/recaptcha/api2/anchor"></iframe></form>
                 <p>Our systems have detected unusual traffic from your computer network.</p>
               </body></html>`,
               { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
