@@ -735,8 +735,8 @@ test("M2-18: each status shows exactly the buttons the core accepts for it", asy
   await app.waitFor("id:job-q");
   const expected: Record<string, string[]> = {
     q: ["pause", "cancel"], r: ["pause", "cancel"], p: ["resume", "cancel"], a: ["resume", "cancel"], l: ["resume", "cancel"],
-    i: ["resume", "cancel"], c: ["delete"], cf: ["retry-units", "retry-email", "delete"], ff: ["retry-units", "delete"],
-    pt: ["retry-units", "retry-email", "delete"], f: ["delete"], x: ["delete"],
+    i: ["resume", "cancel"], c: ["delete"], cf: ["retry-units", "delete"], ff: ["retry-units", "delete"],
+    pt: ["retry-units", "delete"], f: ["delete"], x: ["delete"],
   };
   for (const [id, want] of Object.entries(expected)) {
     await app.waitFor(`id:job-${id}`);
@@ -788,9 +788,7 @@ test("M2-20: pause, resume, cancel, delete and the retries call the core with th
   await app.press("id:retry-units-cf");
   await app.waitUntil(() => rig.retryUnits.length === 1);
   expect(rig.retryUnits).toEqual(["cf"]);
-  await app.press("id:retry-email-cf");
-  await app.waitUntil(() => rig.retryEmail.length === 1);
-  expect(rig.retryEmail).toEqual(["cf"]);
+  expect(app.shows("id:retry-email-cf")).toBe(false); // RS #655: no email step yet
   expect(has(app, "Thử lại 4 ô lỗi")).toBe(true);
 
   await app.press("id:cancel-p");

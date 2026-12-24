@@ -82,13 +82,13 @@ test("the plan line names cells and, over the limit, the step to use", () => {
 test("a job that finished with gaps offers the retries; a completed one does not", async () => {
   const app = await openScraper();
   await app.waitFor("id:retry-units-demo-job-3");
-  await app.waitFor("id:retry-email-demo-job-3");
+  expect(app.shows("id:retry-email-demo-job-3")).toBe(false); // RS #655: no email step yet
   expect(has(app, "Thử lại 1 ô lỗi")).toBe(true);
   expect(has(app, "1 ô lỗi")).toBe(true);
   expect(app.shows("id:retry-units-demo-job-1")).toBe(false);
   expect(app.shows("id:retry-email-demo-job-1")).toBe(false);
   expect(app.shows("id:retry-units-demo-job-4")).toBe(false);
-  await app.waitFor("id:retry-email-demo-job-4");
+  expect(app.shows("id:retry-email-demo-job-4")).toBe(false);
 });
 
 test("'Thử lại ô lỗi' asks the core and the job leaves the partial state", async () => {
@@ -98,15 +98,6 @@ test("'Thử lại ô lỗi' asks the core and the job leaves the partial state"
   expect(before.status).toBe("partial");
   await app.press("id:retry-units-demo-job-3");
   await eventually(async () => ((await GoogleMaps.getJob("demo-job-3")) as Job).version > before.version);
-});
-
-test("'Thử lại tìm email' reopens the partial job through the core", async () => {
-  const app = await openScraper();
-  await app.waitFor("id:retry-email-demo-job-4");
-  const before = (await GoogleMaps.getJob("demo-job-4")) as Job;
-  expect(before.status).toBe("partial");
-  await app.press("id:retry-email-demo-job-4");
-  await eventually(async () => ((await GoogleMaps.getJob("demo-job-4")) as Job).version > before.version);
 });
 
 test("grid mode estimates the cells of the typed box and refuses a step the backend refuses", async () => {
