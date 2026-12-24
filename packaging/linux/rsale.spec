@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-61
+- RS #614 (PR #615): signalfd slot kept out of the scratch buffer for long data dirs; #616 (PR #618) and #619 (PR #621): descenders no longer clipped in Settings text and the Shell root; #617 (PR #620): agent.* in daemon_desktop.wl plus a .wl/.rul drift gate; PR #623: stable #488 N4 and #510 P99 tests (0 Rust)
+
 * Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-60
 - RS #600 (PR #612): Settings > AI Agents tab and agent.* daemon RPCs (agent.status and connect/disconnect, token management) (0 Rust)
 
