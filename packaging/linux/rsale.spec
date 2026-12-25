@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Fri Dec 25 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-64
+- RS #655 (PR #658, #659, #660, #672, #674): the Maps job now runs the email step itself (no schema change; it fills email columns that already exist), the sidecar connects only to the DNS address that passed the SSRF check, and the DNS lookup counts against the request and site limits; #652 (PR #656), #663 (PR #665), #669 (PR #671, #675): the Maps queue follows jobs across the app and the daemon worker, starts the next job after a short daemon job, retries a failed start, and keeps a manual pause; #657 (PR #661, #673) and #676 (PR #678): inbound email text, subjects and encoded words are stored as valid UTF-8 (latin-1, windows-125x, ISO-8859-15; existing rows are not rewritten); #650 (PR #654) and #667 (PR #670): daemon, Zalo and Telegram text caps never cut a UTF-8 character; #677 (PR #679): the scraper skips places listed under a Google Maps partial-match notice; #651 (PR #653), #662 (PR #664): test-only fixes (0 Rust)
+
 * Thu Dec 24 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-63
 - RS #640 (PR #641): cloak-runtime no longer reports 0 results from unrelated text on a Maps page without a feed; #642 (PR #643): maps jobs created from the CLI now run and accept grid flags; #630 (PR #644): oversize agent.* HTTP requests are answered with 400, not 502; #629 (PR #645): the inbox reads display columns only for the returned rows; #646 (PR #649): the Maps job of a live worker has a single owner (flock on maps-job.lock, no schema change), so the app worker and the daemon worker no longer interrupt each other's job; #647 (PR #648): the scraper e2e suite runs in CI and tests no longer read the real database (0 Rust)
 
