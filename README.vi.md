@@ -73,7 +73,7 @@ Chạy 24/7 trên VPS Linux với **0 gói GTK4 / WebKitGTK / X11 / Wayland** (`
 # Build image từ thư mục chứa 16 binary headless Linux x86_64
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rsale-headless:0.1.0-63 \
+  -t localhost/rsale-headless:0.1.0-64 \
   /duong/dan/toi/16-binaries
 
 # Cài và khởi chạy dịch vụ systemd Quadlet (rootless)
