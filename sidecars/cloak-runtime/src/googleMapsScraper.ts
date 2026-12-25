@@ -667,12 +667,33 @@ async function scrollFeed(
   return { reached_end: reachedEnd, observed_count: observedCount };
 }
 
-async function collectPlaceUrls(page: Page): Promise<string[]> {
-  const rawUrls = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('a[href*="/maps/place/"]'))
-      .map((anchor) => (anchor as HTMLAnchorElement).href)
-      .filter((href): href is string => typeof href === 'string' && href.length > 0),
-  );
+async function collectPlaceUrls(
+  page: Page,
+): Promise<{ urls: string[]; partialMatch: boolean }> {
+  const { rawUrls, partialMatch } = await page.evaluate(() => {
+    // RS #677: places listed after this notice do not match the query. A result
+    // card that merely contains the phrase is not the notice.
+    const notice = Array.from(document.querySelectorAll('[role="main"] *')).find(
+      (element) =>
+        element.childElementCount === 0 &&
+        ['Partial match', 'Kết quả khớp một phần'].includes(
+          (element.textContent ?? '').trim().normalize('NFC'),
+        ) &&
+        !element.closest('[role="article"]'),
+    );
+    return {
+      partialMatch: notice !== undefined,
+      rawUrls: Array.from(document.querySelectorAll('a[href*="/maps/place/"]'))
+        .filter(
+          (anchor) =>
+            !notice ||
+            // 2 = Node.DOCUMENT_POSITION_PRECEDING: the card comes before the notice.
+            (notice.compareDocumentPosition(anchor) & 2) !== 0,
+        )
+        .map((anchor) => (anchor as HTMLAnchorElement).href)
+        .filter((href): href is string => typeof href === 'string' && href.length > 0),
+    };
+  });
   const seen = new Set<string>();
   const canonicals: string[] = [];
   for (const raw of rawUrls) {
@@ -683,7 +704,7 @@ async function collectPlaceUrls(page: Page): Promise<string[]> {
     }
   }
   canonicals.sort();
-  return canonicals;
+  return { urls: canonicals, partialMatch };
 }
 
 export async function extractCurrentPlace(page: Page): Promise<ScrapedPlace> {
@@ -982,8 +1003,9 @@ export async function scrapeUnitOnPage(
   }
 
   const { reached_end, observed_count } = await scrollFeed(page, timings);
-  const placeUrls = await collectPlaceUrls(page);
-  const rawCount = Math.max(observed_count, placeUrls.length);
+  const { urls: placeUrls, partialMatch } = await collectPlaceUrls(page);
+  // The feed count includes the skipped places.
+  const rawCount = partialMatch ? placeUrls.length : Math.max(observed_count, placeUrls.length);
   logGmapsDiag({
     phase: 'unit_result',
     outcome: 'listing',
@@ -992,12 +1014,14 @@ export async function scrapeUnitOnPage(
     reachedEnd: reached_end,
     gridUnit: isGridUnit,
   });
+  // After a partial-match notice there is nothing more to find, however far the feed scrolls.
+  const listingComplete = reached_end || partialMatch;
   const subdivideRecommended =
-    isGridUnit && (!reached_end || placeUrls.length >= GRID_SATURATION_THRESHOLD);
+    isGridUnit && (!listingComplete || placeUrls.length >= GRID_SATURATION_THRESHOLD);
 
   return {
     place_urls: placeUrls,
-    reached_end,
+    reached_end: listingComplete,
     raw_listing_count: rawCount,
     subdivide_recommended: subdivideRecommended,
   };

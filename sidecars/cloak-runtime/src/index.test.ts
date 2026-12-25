@@ -2163,12 +2163,34 @@ describe('real empty search page (RS #640)', () => {
     expect(fault?.kind).toBe('feed_not_found');
   });
 
-  // Records current behaviour: a partial match is scraped like any result list.
-  test('a partial-match feed returns its place', async () => {
-    const { value, fault } = await scrape(fixture('maps-partial-match-vi'));
+  // RS #677: places under a partial-match notice are not results for the query.
+  test.each(['maps-partial-match-en', 'maps-partial-match-vi'])('%s completes with 0', async (name) => {
+    const { value, fault } = await scrape(fixture(name));
+    expect(fault).toBeUndefined();
+    expect(value).toMatchObject({ place_urls: [], raw_listing_count: 0, reached_end: true });
+  });
+
+  const partial = () => fixture('maps-partial-match-en');
+  const card = (name: string) =>
+    `<div role="article"><a href="https://www.google.com/maps/place/${name}/data=!4m2">${name}</a></div>`;
+  const notice = '<div class="fontHeadlineSmall">Partial match</div>';
+
+  test('real results listed before the notice are kept', async () => {
+    const html = `<div role="main"><div role="feed">${card('Real')}${notice}${card('Junk')}<span>You've reached the end of the list.</span></div></div>`;
+    const { value, fault } = await scrape(html);
     expect(fault).toBeUndefined();
     expect(value?.raw_listing_count).toBe(1);
     expect(value?.place_urls).toHaveLength(1);
-    expect(value?.place_urls[0]).toContain('/maps/place/Ho%C3%A0n+Ki%E1%BA%BFm/');
+    expect(value?.place_urls[0]).toContain('/maps/place/Real/');
+  });
+
+  test('a card that only mentions the phrase stays a result', async () => {
+    const html = partial()
+      .replace('<div class="Bt0TOd fontHeadlineSmall">Partial match</div>', '')
+      .replace('>No reviews<', '>Partial match<');
+    const { value, fault } = await scrape(html);
+    expect(fault).toBeUndefined();
+    expect(value?.raw_listing_count).toBe(1);
+    expect(value?.place_urls).toHaveLength(1);
   });
 });
