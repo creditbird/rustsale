@@ -4461,8 +4461,8 @@ End 0
 # func 51: charset_mode
 $fn_51 = Func 51
 local %off_0 = 0
-local %len_1 = 1
-local %t_2_0 = 2
+local %name_len_1 = 1
+local %len_2_0 = 2
 local %t_3_1 = 3
 local %t_4_2 = 4
 local %t_5_3 = 5
@@ -4471,153 +4471,179 @@ local %t_7_5 = 7
 local %t_8_6 = 8
 local %t_9_7 = 9
 local %t_10_8 = 10
-%t_2_0 = 0
+local %t_11_9 = 11
+local %t_12_10 = 12
+%len_2_0 = 0
+Block
+Loop proof=0
 %t_3_1 = 0
-$f51_2 = CmpGt %len_1 0
-$f51_1 = MaskNot $f51_2
+$f51_1 = CmpLt %len_2_0 %name_len_1
 If $f51_1
-%t_3_1 = 1
-Else
-$f51_3 = Call 15(%off_0, %len_1, K_CS_ASCII.off, K_CS_ASCII.len)
-$f51_4 = CmpEq $f51_3 0
-$f51_5 = MaskNot $f51_4
+$f51_2 = Add %off_0 %len_2_0
+$f51_3 = RegionLoad u8x1 0 $f51_2
+$f51_4 = Cast $f51_3
+$f51_6 = CmpEq $f51_4 42
+$f51_5 = MaskNot $f51_6
 If $f51_5
 %t_3_1 = 1
 End
 End
-$f51_6 = CmpEq %t_3_1 1
-If $f51_6
-%t_2_0 = 1
-Else
-$f51_7 = Call 15(%off_0, %len_1, K_CS_ASCII2.off, K_CS_ASCII2.len)
-$f51_8 = CmpEq $f51_7 0
-$f51_9 = MaskNot $f51_8
-If $f51_9
-%t_2_0 = 1
+$f51_7 = CmpEq %t_3_1 1
+$f51_8 = MaskNot $f51_7
+BrIf $f51_8 1
+Block
+%len_2_0 = Add %len_2_0 1
 End
+Br 0
 End
-$f51_10 = CmpEq %t_2_0 1
-If $f51_10
-Return 0
 End
 %t_4_2 = 0
 %t_5_3 = 0
-$f51_11 = Call 15(%off_0, %len_1, K_CS_L9.off, K_CS_L9.len)
+$f51_10 = CmpGt %len_2_0 0
+$f51_9 = MaskNot $f51_10
+If $f51_9
+%t_5_3 = 1
+Else
+$f51_11 = Call 15(%off_0, %len_2_0, K_CS_ASCII.off, K_CS_ASCII.len)
 $f51_12 = CmpEq $f51_11 0
 $f51_13 = MaskNot $f51_12
 If $f51_13
 %t_5_3 = 1
+End
+End
+$f51_14 = CmpEq %t_5_3 1
+If $f51_14
+%t_4_2 = 1
 Else
-$f51_14 = Call 15(%off_0, %len_1, K_CS_L9B.off, K_CS_L9B.len)
-$f51_15 = CmpEq $f51_14 0
-$f51_16 = MaskNot $f51_15
-If $f51_16
-%t_5_3 = 1
-End
-End
-$f51_17 = CmpEq %t_5_3 1
+$f51_15 = Call 15(%off_0, %len_2_0, K_CS_ASCII2.off, K_CS_ASCII2.len)
+$f51_16 = CmpEq $f51_15 0
+$f51_17 = MaskNot $f51_16
 If $f51_17
 %t_4_2 = 1
-Else
-$f51_18 = Call 15(%off_0, %len_1, K_CS_L9C.off, K_CS_L9C.len)
-$f51_19 = CmpEq $f51_18 0
-$f51_20 = MaskNot $f51_19
-If $f51_20
-%t_4_2 = 1
 End
 End
-$f51_21 = CmpEq %t_4_2 1
-If $f51_21
-Return 4
+$f51_18 = CmpEq %t_4_2 1
+If $f51_18
+Return 0
 End
 %t_6_4 = 0
-$f51_22 = Call 15(%off_0, %len_1, K_CS_L1.off, K_CS_L1.len)
+%t_7_5 = 0
+$f51_19 = Call 15(%off_0, %len_2_0, K_CS_L9.off, K_CS_L9.len)
+$f51_20 = CmpEq $f51_19 0
+$f51_21 = MaskNot $f51_20
+If $f51_21
+%t_7_5 = 1
+Else
+$f51_22 = Call 15(%off_0, %len_2_0, K_CS_L9B.off, K_CS_L9B.len)
 $f51_23 = CmpEq $f51_22 0
 $f51_24 = MaskNot $f51_23
 If $f51_24
+%t_7_5 = 1
+End
+End
+$f51_25 = CmpEq %t_7_5 1
+If $f51_25
 %t_6_4 = 1
 Else
-$f51_25 = Call 15(%off_0, %len_1, K_CS_L1B.off, K_CS_L1B.len)
-$f51_26 = CmpEq $f51_25 0
-$f51_27 = MaskNot $f51_26
-If $f51_27
-%t_6_4 = 1
-End
-End
-$f51_28 = CmpEq %t_6_4 1
+$f51_26 = Call 15(%off_0, %len_2_0, K_CS_L9C.off, K_CS_L9C.len)
+$f51_27 = CmpEq $f51_26 0
+$f51_28 = MaskNot $f51_27
 If $f51_28
-Return 2
-End
-%t_7_5 = 0
-$f51_29 = Call 15(%off_0, %len_1, K_CS_L1C.off, K_CS_L1C.len)
-$f51_30 = CmpEq $f51_29 0
-$f51_31 = MaskNot $f51_30
-If $f51_31
-%t_7_5 = 1
-Else
-$f51_32 = Call 15(%off_0, %len_1, K_CS_L1D.off, K_CS_L1D.len)
-$f51_33 = CmpEq $f51_32 0
-$f51_34 = MaskNot $f51_33
-If $f51_34
-%t_7_5 = 1
+%t_6_4 = 1
 End
 End
-$f51_35 = CmpEq %t_7_5 1
-If $f51_35
-Return 2
+$f51_29 = CmpEq %t_6_4 1
+If $f51_29
+Return 4
 End
 %t_8_6 = 0
-$f51_36 = Call 15(%off_0, %len_1, K_CS_LATIN1.off, K_CS_LATIN1.len)
-$f51_37 = CmpEq $f51_36 0
-$f51_38 = MaskNot $f51_37
-If $f51_38
+$f51_30 = Call 15(%off_0, %len_2_0, K_CS_L1.off, K_CS_L1.len)
+$f51_31 = CmpEq $f51_30 0
+$f51_32 = MaskNot $f51_31
+If $f51_32
 %t_8_6 = 1
 Else
-$f51_39 = Call 15(%off_0, %len_1, K_CS_XCP1252.off, K_CS_XCP1252.len)
-$f51_40 = CmpEq $f51_39 0
-$f51_41 = MaskNot $f51_40
-If $f51_41
+$f51_33 = Call 15(%off_0, %len_2_0, K_CS_L1B.off, K_CS_L1B.len)
+$f51_34 = CmpEq $f51_33 0
+$f51_35 = MaskNot $f51_34
+If $f51_35
 %t_8_6 = 1
 End
 End
-$f51_42 = CmpEq %t_8_6 1
-If $f51_42
+$f51_36 = CmpEq %t_8_6 1
+If $f51_36
 Return 2
 End
 %t_9_7 = 0
-$f51_43 = Call 15(%off_0, %len_1, K_CS_W1252.off, K_CS_W1252.len)
-$f51_44 = CmpEq $f51_43 0
-$f51_45 = MaskNot $f51_44
-If $f51_45
+$f51_37 = Call 15(%off_0, %len_2_0, K_CS_L1C.off, K_CS_L1C.len)
+$f51_38 = CmpEq $f51_37 0
+$f51_39 = MaskNot $f51_38
+If $f51_39
 %t_9_7 = 1
 Else
-$f51_46 = Call 15(%off_0, %len_1, K_CS_CP1252.off, K_CS_CP1252.len)
-$f51_47 = CmpEq $f51_46 0
-$f51_48 = MaskNot $f51_47
-If $f51_48
+$f51_40 = Call 15(%off_0, %len_2_0, K_CS_L1D.off, K_CS_L1D.len)
+$f51_41 = CmpEq $f51_40 0
+$f51_42 = MaskNot $f51_41
+If $f51_42
 %t_9_7 = 1
 End
 End
-$f51_49 = CmpEq %t_9_7 1
-If $f51_49
+$f51_43 = CmpEq %t_9_7 1
+If $f51_43
 Return 2
 End
 %t_10_8 = 0
-$f51_50 = Call 15(%off_0, %len_1, K_CS_W1258.off, K_CS_W1258.len)
-$f51_51 = CmpEq $f51_50 0
-$f51_52 = MaskNot $f51_51
-If $f51_52
+$f51_44 = Call 15(%off_0, %len_2_0, K_CS_LATIN1.off, K_CS_LATIN1.len)
+$f51_45 = CmpEq $f51_44 0
+$f51_46 = MaskNot $f51_45
+If $f51_46
 %t_10_8 = 1
 Else
-$f51_53 = Call 15(%off_0, %len_1, K_CS_CP1258.off, K_CS_CP1258.len)
-$f51_54 = CmpEq $f51_53 0
-$f51_55 = MaskNot $f51_54
-If $f51_55
+$f51_47 = Call 15(%off_0, %len_2_0, K_CS_XCP1252.off, K_CS_XCP1252.len)
+$f51_48 = CmpEq $f51_47 0
+$f51_49 = MaskNot $f51_48
+If $f51_49
 %t_10_8 = 1
 End
 End
-$f51_56 = CmpEq %t_10_8 1
+$f51_50 = CmpEq %t_10_8 1
+If $f51_50
+Return 2
+End
+%t_11_9 = 0
+$f51_51 = Call 15(%off_0, %len_2_0, K_CS_W1252.off, K_CS_W1252.len)
+$f51_52 = CmpEq $f51_51 0
+$f51_53 = MaskNot $f51_52
+If $f51_53
+%t_11_9 = 1
+Else
+$f51_54 = Call 15(%off_0, %len_2_0, K_CS_CP1252.off, K_CS_CP1252.len)
+$f51_55 = CmpEq $f51_54 0
+$f51_56 = MaskNot $f51_55
 If $f51_56
+%t_11_9 = 1
+End
+End
+$f51_57 = CmpEq %t_11_9 1
+If $f51_57
+Return 2
+End
+%t_12_10 = 0
+$f51_58 = Call 15(%off_0, %len_2_0, K_CS_W1258.off, K_CS_W1258.len)
+$f51_59 = CmpEq $f51_58 0
+$f51_60 = MaskNot $f51_59
+If $f51_60
+%t_12_10 = 1
+Else
+$f51_61 = Call 15(%off_0, %len_2_0, K_CS_CP1258.off, K_CS_CP1258.len)
+$f51_62 = CmpEq $f51_61 0
+$f51_63 = MaskNot $f51_62
+If $f51_63
+%t_12_10 = 1
+End
+End
+$f51_64 = CmpEq %t_12_10 1
+If $f51_64
 Return 3
 End
 Return 1

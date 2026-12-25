@@ -704,7 +704,10 @@ func is_utf8_name(off, len) {
   return 0;
 }
 
-func charset_mode(off, len) {
+func charset_mode(off, name_len) {
+  // RS #676: an RFC 2231 language suffix ("iso-8859-1*fr") is not part of the charset name.
+  let len = 0;
+  while (len < name_len && mem[off + len] != 42) { len += 1; }
   if (len <= 0 || m_eq_ci_cd(off, len, K_CS_ASCII.off, K_CS_ASCII.len) || m_eq_ci_cd(off, len, K_CS_ASCII2.off, K_CS_ASCII2.len)) { return 0; }
   if (m_eq_ci_cd(off, len, K_CS_L9.off, K_CS_L9.len) || m_eq_ci_cd(off, len, K_CS_L9B.off, K_CS_L9B.len) || m_eq_ci_cd(off, len, K_CS_L9C.off, K_CS_L9C.len)) { return 4; }
   if (m_eq_ci_cd(off, len, K_CS_L1.off, K_CS_L1.len) || m_eq_ci_cd(off, len, K_CS_L1B.off, K_CS_L1B.len)) { return 2; }
