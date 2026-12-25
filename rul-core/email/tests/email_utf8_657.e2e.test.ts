@@ -495,6 +495,23 @@ describe("RS #657: stored email text is valid UTF-8", () => {
     expect(byId("lang").title).toBe("giá");
   }, 90000);
 
+  test("RS #676: an RFC 2231 language suffix does not hide the charset", async () => {
+    const { bad, byId } = await ingest([
+      mail("l1lang", [], utf8("x"), "=?iso-8859-1*fr?Q?d=E9j=E0?="),
+      mail("l1upper", [], utf8("x"), "=?ISO-8859-1*FR?Q?d=E9j=E0?="),
+      mail("l9lang", [], utf8("x"), "=?iso-8859-15*fr?Q?=A4?="),
+      mail("asciilang", [], utf8("x"), "=?us-ascii*en?Q?ok?="),
+      // An unsupported charset with a suffix is still repaired, not read as windows-1252.
+      mail("koi8lang", [], utf8("x"), "=?KOI8-R*ru?Q?=F0=D2=C9_ok?="),
+    ]);
+    expect(bad).toEqual([]);
+    expect(byId("l1lang").title).toBe("déjà");
+    expect(byId("l1upper").title).toBe("déjà");
+    expect(byId("l9lang").title).toBe("€");
+    expect(byId("asciilang").title).toBe("ok");
+    expect(byId("koi8lang").title).toBe("\ufffd\ufffd\ufffd ok");
+  }, 90000);
+
   test("long bodies and headers are cut on a character boundary at every position", async () => {
     const BODY_CAP = 500000;
     const HDR_CAP = 2048;
