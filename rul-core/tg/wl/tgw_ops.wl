@@ -823,14 +823,14 @@ func on_pwd_needed() {
     if (h >= 0) {
       let sp = tp_span(h, 0, 0, 0);
       hl = sp_len(sp);
-      if (hl > 255) { hl = 255; }
+      if (hl > 255) { hl = sup_utf8_len(sp_off(sp), 255); }
       cpy(L_HINT, sp_off(sp), hl);
     }
     let em = tp_find(0, 8, 0, 0);
     if (em >= 0) {
       let sp2 = tp_span(em, 0, 0, 0);
       el = sp_len(sp2);
-      if (el > 120) { el = 120; }
+      if (el > 120) { el = sup_utf8_len(sp_off(sp2), 120); }
       cpy(L_HINT + 256, sp_off(sp2), el);
     }
     if (tp_find(0, 1, 0, 0) >= 0) { rec = 1; }

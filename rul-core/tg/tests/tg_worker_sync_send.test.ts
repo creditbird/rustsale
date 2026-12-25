@@ -974,3 +974,83 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
     });
   }, 90000);
 });
+
+// RS #667: byte caps must not split a UTF-8 character.
+describe("rsale-tg-worker UTF-8 safe caps (RS #667)", () => {
+  test("long 2/3/4-byte peer names are stored as valid UTF-8", async () => {
+    const dir = fs.mkdtempSync(path.join(TMP, "utf8-"));
+    const dbPath = createLegacyDb(dir);
+    const tok = crypto.randomBytes(32);
+    // The peer record caps names at 140 bytes; each name has one character straddling that byte.
+    const names = ["a" + "é".repeat(150), "ab" + "ạ".repeat(100), "abc" + "😀".repeat(80)];
+    const expected = ["a" + "é".repeat(69), "ab" + "ạ".repeat(46), "abc" + "😀".repeat(34)];
+    let qr = 0;
+    const handler: Handler = (r) => {
+      const id = cid(r);
+      if (id === ID.exportLoginToken) {
+        if (++qr === 1) return [rpcResult(r.mid, loginToken(Math.floor(Date.now() / 1000) + 30, tok)), loginUpdate()];
+        return [rpcResult(r.mid, Buffer.concat([le32(ID.loginTokenSuccess), authorization(777002n)]))];
+      }
+      if (id === M.getDialogs) {
+        const uids = names.map((_, i) => BigInt(900001 + i));
+        return [rpcResult(r.mid, tlDialogs(
+          uids.map((u, i) => tlDialog(u, 201 + i)),
+          uids.map((u, i) => tlMessage({ id: 201 + i, peer: u, from: u, text: "xin chào" })),
+          [],
+          uids.map((u, i) => tlUser(u, 5n, names[i])),
+        ))];
+      }
+      if (id === M.getState) return [rpcResult(r.mid, tlState(10, 1))];
+      return [rpcResult(r.mid, BOOL_TRUE)];
+    };
+    await withDc(handler, async (port, key, salt) => {
+      const w = new Worker(dir, edgeEnv(port, key, salt));
+      try {
+        await w.rpc("conversationNetwork.startTelegramQr", { attemptId: "u8" });
+        await w.event("telegram-login-success");
+        const db = new Database(dbPath);
+        try {
+          const rows = await w.until(() => {
+            const x = db.query("SELECT external_id AS id, CAST(display_name AS BLOB) AS b FROM channel_identities WHERE external_id LIKE '9000%' ORDER BY 1").all() as { b: Uint8Array }[];
+            return x.length === 3 ? x : undefined;
+          }, 10000);
+          const got = rows.map((x) => new TextDecoder("utf-8", { fatal: true }).decode(x.b));
+          expect(got).toEqual(expected);
+        } finally { db.close(); }
+      } finally { await w.stop(); }
+    });
+  }, 60000);
+
+  // the 140-byte cap applies to the first name before the last name is appended, so the broken character is mid-string
+  test("long first name followed by a last name is stored as valid UTF-8", async () => {
+    const dir = fs.mkdtempSync(path.join(TMP, "utf8-last-"));
+    const dbPath = createLegacyDb(dir);
+    const tok = crypto.randomBytes(32);
+    const first = "a" + "ạ".repeat(61);
+    const uid = 900009n;
+    const user = Buffer.concat([le32(0x4b46c37e), le32(7), le32(0), le64(uid), le64(5n), tlstr(first), tlstr("Nguyễn")]);
+    let qr = 0;
+    const handler: Handler = (r) => {
+      const id = cid(r);
+      if (id === ID.exportLoginToken) {
+        if (++qr === 1) return [rpcResult(r.mid, loginToken(Math.floor(Date.now() / 1000) + 30, tok)), loginUpdate()];
+        return [rpcResult(r.mid, Buffer.concat([le32(ID.loginTokenSuccess), authorization(777002n)]))];
+      }
+      if (id === M.getDialogs) return [rpcResult(r.mid, tlDialogs([tlDialog(uid, 301)], [tlMessage({ id: 301, peer: uid, from: uid, text: "xin chào" })], [], [user]))];
+      if (id === M.getState) return [rpcResult(r.mid, tlState(10, 1))];
+      return [rpcResult(r.mid, BOOL_TRUE)];
+    };
+    await withDc(handler, async (port, key, salt) => {
+      const w = new Worker(dir, edgeEnv(port, key, salt));
+      try {
+        await w.rpc("conversationNetwork.startTelegramQr", { attemptId: "u8l" });
+        await w.event("telegram-login-success");
+        const db = new Database(dbPath);
+        try {
+          const row = await w.until(() => db.query("SELECT CAST(display_name AS BLOB) AS b FROM channel_identities WHERE external_id='900009'").get() as { b: Uint8Array } | undefined ?? undefined, 10000);
+          expect(new TextDecoder("utf-8", { fatal: true }).decode(row.b)).toBe("a" + "ạ".repeat(46) + " Nguyễn");
+        } finally { db.close(); }
+      } finally { await w.stop(); }
+    });
+  }, 60000);
+});
