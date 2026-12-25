@@ -36,6 +36,8 @@ export interface QueueJob {
   status: string;
   created_at?: string | null;
   started_at?: string | null;
+  /** Goes up each time the engine starts or resumes the job. */
+  run_generation?: number | null;
 }
 
 /** The statuses of a job the person (or a limit) stopped: it is not running and is never an "ended" job that frees the engine. */
@@ -138,6 +140,10 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
    * the cancelled job was `running`: cancelling a `queued` or `paused` job (Job1 paused, Job2 queued -> Huỷ) must not pull Job3.
    */
   const lastStatus = new Map<string, string>();
+  /** `run_generation` per job as last listed: it shows a job resumed and paused again while its status reads the same. */
+  const lastRun = new Map<string, number>();
+  /** Pause/interrupt/limit events so far: one that arrives while a start is in flight must survive that start's failure. */
+  let stops = 0;
   const drain = async (endedJobId: string | null, requireStarted: boolean): Promise<void> => {
     // Single flight: an event that arrives mid-drain asks for one more pass instead of racing the first one.
     if (draining) { again = true; return; }
@@ -145,10 +151,12 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
     if (endedJobId !== null) failures = 0;
     // A retry skips the `requireStarted` check, so it is only asked for once that check has passed.
     let checked = !requireStarted;
+    let stopsBefore = stops;
     try {
       do {
         again = false;
         waiting = false;
+        stopsBefore = stops;
         let jobs = (await deps.listJobs()) as QueueJob[];
         // The ended job's row can lag its event: wait for it to leave `running` before judging "someone else runs".
         for (let i = 0; i < SETTLE_TRIES && endedJobId !== null && jobs.some((j) => j.id === endedJobId && j.status === "running"); i += 1) {
@@ -171,7 +179,7 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
           // The person (or a late event) started a job first: not an error, no toast; the screen only refreshes.
           if (!isConflict(e)) throw e;
           failures = 0;
-          waiting = true;
+          waiting = stops === stopsBefore;
         }
         deps.emit(SCRAPE_JOB_EVENT, { job_id: next.id, status: "running" });
       } while (again);
@@ -179,7 +187,7 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
       // The coordinator is background work: a failed list/resume must not surface as a toast on an unrelated screen.
       // It is tried again on the next looks (the worker may be restarting), then left to the next finished job.
       failures += 1;
-      waiting = checked && failures < START_TRIES;
+      waiting = checked && failures < START_TRIES && stops === stopsBefore;
     } finally {
       draining = false;
     }
@@ -187,7 +195,10 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
   // Seed what each job was doing when the app opened, so the first `cancelled` event already has a history. Events win over the seed.
   void (async () => {
     try {
-      for (const j of (await deps.listJobs()) as QueueJob[]) if (!lastStatus.has(j.id)) lastStatus.set(j.id, j.status);
+      for (const j of (await deps.listJobs()) as QueueJob[]) {
+        if (!lastStatus.has(j.id)) lastStatus.set(j.id, j.status);
+        if (!lastRun.has(j.id) && typeof j.run_generation === "number") lastRun.set(j.id, j.run_generation);
+      }
       listed = true;
     } catch { /* the fallback in `drain` covers an unseeded job */ }
   })();
@@ -205,6 +216,11 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
     for (const job of jobs) {
       const before = lastStatus.get(job.id);
       lastStatus.set(job.id, job.status);
+      const runBefore = lastRun.get(job.id);
+      if (typeof job.run_generation === "number") lastRun.set(job.id, job.run_generation);
+      const ranAgain = runBefore !== undefined && typeof job.run_generation === "number" && job.run_generation !== runBefore;
+      // RS #669: resumed and paused again between two looks, so only the generation shows it.
+      if (ranAgain && STOPPED_STATUSES.includes(job.status)) waiting = false;
       if (before === job.status) continue;
       // RS #669: a job stopped since the last look, even one started and paused between two looks, ends the retry.
       if (listed && STOPPED_STATUSES.includes(job.status)) waiting = false;
@@ -228,7 +244,7 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
     const before = jobId === null ? undefined : lastStatus.get(jobId);
     if (jobId !== null) lastStatus.set(jobId, status);
     // RS #669: a pause (or interrupt/limit) leaves the queued job to the person, so a pending retry is dropped.
-    if (STOPPED_STATUSES.includes(status)) waiting = false;
+    if (STOPPED_STATUSES.includes(status)) { stops += 1; waiting = false; }
     if (!shouldDrain(payload)) return;
     // Only a job that ran can end as completed/partial/failed; `cancelled` also comes from queued/paused jobs.
     if (status !== "cancelled") { void drain(jobId, false); return; }

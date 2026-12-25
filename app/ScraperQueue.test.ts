@@ -580,3 +580,60 @@ for (const [name, withEvent] of [["with its pause event", true], ["without any e
     stop();
   });
 }
+
+// RS #669: a job already paused that is resumed and paused again between two looks keeps its status; only `run_generation` moves.
+test("Q-W10: a paused job resumed and paused again within one look stops the retry", async () => {
+  for (const restarted of [true, false]) {
+    const { r, tick } = watched([{ ...j("p1", "paused", "1", "t"), run_generation: 1 }, j("d1", "running", "2"), j("q1", "queued", "3")]);
+    const stop = startScraperQueue(r.deps);
+    await settle();
+    r.jobs[1].status = "completed";
+    r.resumeError = new CoreError("unavailable", "worker is restarting");
+    await tick();
+    r.resumeError = null;
+    // Between two looks the person resumes p1 and pauses it again; no event reaches the app.
+    if (restarted) r.jobs[0].run_generation = 2;
+    await tick();
+    await tick();
+    // A job that merely stays paused does not cancel the retry.
+    expect(r.resumed).toEqual(restarted ? [] : ["q1"]);
+    stop();
+  }
+});
+
+// RS #669: the pause lands while the start is in flight, and that start then fails.
+for (const [name, error] of [
+  ["a failed start", new CoreError("unavailable", "worker is restarting")],
+  ["a refused start", new Error("another scrape job is already active")],
+] as const) {
+  test(`Q-W11: a pause arriving during ${name} is not lost`, async () => {
+    const { r, tick } = watched([j("d1", "running", "1"), j("q1", "queued", "2"), j("q2", "queued", "3")]);
+    let refuse: (e: Error) => void = () => undefined;
+    let starts = 0;
+    r.deps.resumeJob = (id) => {
+      starts += 1;
+      if (starts === 1) return new Promise((_resolve, reject) => { refuse = reject; });
+      r.resumed.push(id);
+      return Promise.resolve({ id });
+    };
+    const stop = startScraperQueue(r.deps);
+    await settle();
+    r.jobs[0].status = "completed";
+    // This look stays open until the start answers.
+    const looking = tick();
+    await settle();
+    expect(starts).toBe(1);
+    r.jobs[1].status = "paused";
+    r.fire(SCRAPE_JOB_EVENT, { job_id: "q1", status: "paused" });
+    refuse(error);
+    await looking;
+    await tick();
+    await tick();
+    expect(r.resumed).toEqual([]);
+    // The next job that ends moves the queue again.
+    r.jobs.push(j("d2", "completed", "4", "t"));
+    await tick();
+    expect(r.resumed).toEqual(["q2"]);
+    stop();
+  });
+}
