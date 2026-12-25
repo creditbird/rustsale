@@ -882,6 +882,20 @@ End
 $j51_cap = CmpGt %len 4000
 If $j51_cap
   %len = 4000
+  Block
+    Loop
+      $j51_at = Add 4096 %len
+      $j51_nb = RegionLoad u8x1 5 $j51_at
+      $j51_ni = Cast i64x1 $j51_nb
+      $j51_c1 = CmpGt $j51_ni 127
+      $j51_c2 = CmpLt $j51_ni 192
+      $j51_cont = MaskAnd $j51_c1 $j51_c2
+      $j51_stop = MaskNot $j51_cont
+      BrIf $j51_stop 1
+      %len = Sub %len 1
+      Br 0
+    End
+  End
 End
 %i = 0
 Block
@@ -1524,7 +1538,9 @@ Block
         End
         _ = Call json::parse($q59_il3)
         %av_len = Call 55(0, 655, 6, 1064960)
-        $q59_avn = CmpLt %av_len 0
+        $q59_av0 = CmpLt %av_len 0
+        $q59_av1 = CmpGt %av_len 2048
+        $q59_avn = MaskOr $q59_av0 $q59_av1
         If $q59_avn
           %av_len = 0
         End
