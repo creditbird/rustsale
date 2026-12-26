@@ -118,12 +118,12 @@ export function parseManifest(content: string): Map<string, ManifestEntry> {
 
 export function isSampleVnPhone(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
-  return /^0900000\d{3}$/.test(digits) || /^84900000\d{3}$/.test(digits);
+  return /^(?:0|(?:00)?840?)900000\d{3}$/.test(digits);
 }
 
 export function isSampleUaePhone(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
-  return /^971500000\d{3}$/.test(digits);
+  return /^(?:00)?971500000\d{3}$/.test(digits);
 }
 
 export function isSampleEmailDomain(domain: string): boolean {
@@ -147,7 +147,7 @@ export function isSampleLongId(digits: string): boolean {
 // VN mobile prefixes: 03[2-9], 05[25689], 07[06-9], 08[1-9], 09[0-9]
 const VN_PREFIX = "(?:3[2-9]|5[25689]|7[06-9]|8[1-9]|9[0-9])";
 const VN_PHONE_RE = new RegExp(
-  `(?<![0-9a-fA-F])(?:\\+84[\\s.-]?(?:\\(0\\)[\\s.-]?)?|(?<![A-Za-z0-9_])84(?=${VN_PREFIX}\\d{7}(?:@|[^0-9a-fA-F]|$))|0)(${VN_PREFIX})(?:\\d[\\s.-]?\\d{3}[\\s.-]?\\d{3}|[\\s.-]?\\d{3}[\\s.-]?\\d{4}|[\\s.-]?\\d{4}[\\s.-]?\\d{3}|\\d{7})(?![0-9a-fA-F])`,
+  `(?<![0-9a-fA-F])(?:(?:\\+|00)84[\\s.-]?(?:\\(0\\)[\\s.-]?)?|(?<![A-Za-z0-9_])84(?=${VN_PREFIX}\\d{7}(?:@|[^0-9a-fA-F]|$))|0)(?:\\(${VN_PREFIX}\\d\\)[\\s.-]?\\d{3}[\\s.-]?\\d{3}|${VN_PREFIX}(?:\\d[\\s.-]?\\d{3}[\\s.-]?\\d{3}|[\\s.-]?\\d{3}[\\s.-]?\\d{4}|[\\s.-]?\\d{4}[\\s.-]?\\d{3}|\\d{7}))(?![0-9a-fA-F])`,
   "g",
 );
 

@@ -17,9 +17,13 @@ const META = { commit: "deadbeef01", file: "app/sample.test.ts", line: 10 };
 const REAL_VN_LOCAL = ["091", "234", "5678"].join("");
 const REAL_VN_INTL = ["+84", "987", "654", "321"].join("");
 const REAL_VN_SPACED = ["+84", " 912", " 345", " 678"].join("");
+const REAL_VN_TRUNK_ZERO = ["+84", " (0) ", "909", " 411", " 668"].join("");
+const REAL_VN_PARENS_PREFIX = ["+84", " (909)", "-411", ".668"].join("");
+const REAL_VN_0084 = ["0084", "909", "411", "668"].join("");
 const REAL_VN_JID = ["84", "912", "345", "678", "@s.whatsapp.net"].join("");
 const REAL_UAE = ["+971", "52", "123", "4567"].join("");
 const REAL_UAE_SPACED = ["+971", " 55", " 987", " 6543"].join("");
+const REAL_UAE_00971 = ["00971", "55", "428", "8900"].join("");
 const REAL_UAE_JID = ["971", "50", "888", "7777", "@s.whatsapp.net"].join("");
 const REAL_EMAIL = ["alice", "@", "acme", "-corp", ".com"].join("");
 const REAL_GMAIL = ["user.name", "@", "gm", "ail.com"].join("");
@@ -28,7 +32,15 @@ const REAL_WA_GROUP = ["120363", "198765432109", "@g.us"].join("");
 
 describe("sample-data guard: phone numbers", () => {
   test("blocks non-sample VN mobile numbers with fix instructions", () => {
-    for (const val of [REAL_VN_LOCAL, REAL_VN_INTL, REAL_VN_SPACED, REAL_VN_JID]) {
+    for (const val of [
+      REAL_VN_LOCAL,
+      REAL_VN_INTL,
+      REAL_VN_SPACED,
+      REAL_VN_TRUNK_ZERO,
+      REAL_VN_PARENS_PREFIX,
+      REAL_VN_0084,
+      REAL_VN_JID,
+    ]) {
       const hits = scanAddedLine(`const phone = "${val}";`, META);
       expect(hits.some((h) => h.kind === "vn-phone")).toBe(true);
       expect(hits[0].fix).toContain("0900000xxx");
@@ -41,6 +53,9 @@ describe("sample-data guard: phone numbers", () => {
       "0900 000 123",
       "+84900000999",
       "+84 900 000 042",
+      "+84 (0) 900 000 668",
+      "+84 (900)-000.668",
+      "0084900000668",
       "84900000001@s.whatsapp.net",
     ]) {
       expect(isSampleVnPhone(val)).toBe(true);
@@ -49,7 +64,7 @@ describe("sample-data guard: phone numbers", () => {
   });
 
   test("blocks non-sample UAE mobile numbers with fix instructions", () => {
-    for (const val of [REAL_UAE, REAL_UAE_SPACED, REAL_UAE_JID]) {
+    for (const val of [REAL_UAE, REAL_UAE_SPACED, REAL_UAE_00971, REAL_UAE_JID]) {
       const hits = scanAddedLine(`const phone = "${val}";`, META);
       expect(hits.some((h) => h.kind === "uae-phone")).toBe(true);
       expect(hits[0].fix).toContain("+971500000xxx");
@@ -60,6 +75,7 @@ describe("sample-data guard: phone numbers", () => {
     for (const val of [
       "+971500000001",
       "+971 50 000 0999",
+      "00971500000900",
       "971500000042@s.whatsapp.net",
     ]) {
       expect(isSampleUaePhone(val)).toBe(true);
