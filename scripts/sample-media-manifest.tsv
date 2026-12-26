@@ -1,0 +1,8 @@
+# Sample media manifest for creditbird/rustsale (public repository).
+# Every newly added or modified image, video, or PDF must have an entry here
+# before pushing. Columns are tab-separated:
+#
+#   path<TAB>sha256<TAB>source
+#
+# Example:
+#   docs/v4/ui-baseline/inbox-light-1280x800.png	0123456789abcdef...	app/shots/run.sh

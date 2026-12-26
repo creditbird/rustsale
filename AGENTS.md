@@ -20,6 +20,7 @@ This repository (`creditbird/rustsale`, `master`) is **RSale v4**: a native **GT
    - Desktop packages map `/usr/bin/rsale` -> GUI launcher (`/opt/rsale/RSale`) and `/usr/bin/rsale-cli` -> CLI; the headless container maps `/usr/bin/rsale` -> `rsale-cli`. Compat symlinks `rustsale`, `rustsale-cli`, `rustsale-mcp` remain intact.
    - AI agent skill: [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md).
 8. **Archive Boundary:** Legacy v2/Tauri, v3, and completed migration documents live under [`docs/archive/`](docs/archive/README.md) and are strictly historical.
+9. **Sample Data Only:** Screenshots, fixtures, logs, and test values must use sample data only (`scripts/check-sample-data.ts`, manifest `scripts/sample-media-manifest.tsv`; install hook with `./scripts/install-hooks.sh`).
 
 ## 5 Anti-Escape QA Gates
 

@@ -1,0 +1,175 @@
+import { describe, expect, test } from "bun:test";
+import {
+  isIgnoredTextFile,
+  isMediaFile,
+  isSampleEmailDomain,
+  isSampleLongId,
+  isSampleUaePhone,
+  isSampleVnPhone,
+  parseManifest,
+  scanAddedLine,
+  scanUnifiedDiff,
+} from "./check-sample-data";
+
+const META = { commit: "deadbeef01", file: "app/sample.test.ts", line: 10 };
+
+// Build negative test literals dynamically so this test file itself stays 100% sample-clean.
+const REAL_VN_LOCAL = ["091", "234", "5678"].join("");
+const REAL_VN_INTL = ["+84", "987", "654", "321"].join("");
+const REAL_VN_SPACED = ["+84", " 912", " 345", " 678"].join("");
+const REAL_VN_JID = ["84", "912", "345", "678", "@s.whatsapp.net"].join("");
+const REAL_UAE = ["+971", "52", "123", "4567"].join("");
+const REAL_UAE_SPACED = ["+971", " 55", " 987", " 6543"].join("");
+const REAL_UAE_JID = ["971", "50", "888", "7777", "@s.whatsapp.net"].join("");
+const REAL_EMAIL = ["alice", "@", "acme", "-corp", ".com"].join("");
+const REAL_GMAIL = ["user.name", "@", "gm", "ail.com"].join("");
+const REAL_ZALO_ID = ["806942787", "5904104849"].join("");
+const REAL_WA_GROUP = ["120363", "198765432109", "@g.us"].join("");
+
+describe("sample-data guard: phone numbers", () => {
+  test("blocks non-sample VN mobile numbers with fix instructions", () => {
+    for (const val of [REAL_VN_LOCAL, REAL_VN_INTL, REAL_VN_SPACED, REAL_VN_JID]) {
+      const hits = scanAddedLine(`const phone = "${val}";`, META);
+      expect(hits.some((h) => h.kind === "vn-phone")).toBe(true);
+      expect(hits[0].fix).toContain("0900000xxx");
+    }
+  });
+
+  test("allows sample VN mobile numbers", () => {
+    for (const val of [
+      "0900000001",
+      "0900 000 123",
+      "+84900000999",
+      "+84 900 000 042",
+      "84900000001@s.whatsapp.net",
+    ]) {
+      expect(isSampleVnPhone(val)).toBe(true);
+      expect(scanAddedLine(`const phone = "${val}";`, META)).toHaveLength(0);
+    }
+  });
+
+  test("blocks non-sample UAE mobile numbers with fix instructions", () => {
+    for (const val of [REAL_UAE, REAL_UAE_SPACED, REAL_UAE_JID]) {
+      const hits = scanAddedLine(`const phone = "${val}";`, META);
+      expect(hits.some((h) => h.kind === "uae-phone")).toBe(true);
+      expect(hits[0].fix).toContain("+971500000xxx");
+    }
+  });
+
+  test("allows sample UAE mobile numbers", () => {
+    for (const val of [
+      "+971500000001",
+      "+971 50 000 0999",
+      "971500000042@s.whatsapp.net",
+    ]) {
+      expect(isSampleUaePhone(val)).toBe(true);
+      expect(scanAddedLine(`const phone = "${val}";`, META)).toHaveLength(0);
+    }
+  });
+});
+
+describe("sample-data guard: email addresses", () => {
+  test("blocks non-sample email addresses", () => {
+    for (const val of [REAL_EMAIL, REAL_GMAIL]) {
+      const hits = scanAddedLine(`const email = "${val}";`, META);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].kind).toBe("email");
+      expect(hits[0].fix).toContain("example.com");
+    }
+  });
+
+  test("allows sample email domains and ignores WhatsApp JIDs / semver", () => {
+    for (const dom of [
+      "example.com",
+      "example.org",
+      "example.net",
+      "mail.example.com",
+      "agency.test",
+      "broken.invalid",
+    ]) {
+      expect(isSampleEmailDomain(dom)).toBe(true);
+      expect(scanAddedLine(`const email = "alice@${dom}";`, META)).toHaveLength(0);
+    }
+    // JIDs with sample IDs/phones should not trigger email rule
+    expect(scanAddedLine(`const jid = "120363000000000001@g.us";`, META)).toHaveLength(0);
+    expect(scanAddedLine(`const jid = "84900000001@s.whatsapp.net";`, META)).toHaveLength(0);
+    // Scoped package / semver / GitHub action refs
+    expect(scanAddedLine(`uses: actions/checkout@v4`, META)).toHaveLength(0);
+    expect(scanAddedLine(`pkg@1.2.3`, META)).toHaveLength(0);
+  });
+});
+
+describe("sample-data guard: 17-19 digit IDs", () => {
+  test("blocks non-sample 17-19 digit IDs", () => {
+    for (const val of [REAL_ZALO_ID, REAL_WA_GROUP]) {
+      const hits = scanAddedLine(`const id = "${val}";`, META);
+      expect(hits.some((h) => h.kind === "long-id")).toBe(true);
+      expect(hits[0].fix).toContain("1000000000000000xxx");
+    }
+  });
+
+  test("allows sample Zalo and WhatsApp group IDs and ignores decimals/hashes", () => {
+    for (const val of [
+      "1000000000000000001",
+      "1000000000000000999",
+      "120363000000000001",
+      "120363000000000999",
+    ]) {
+      expect(isSampleLongId(val)).toBe(true);
+    }
+    expect(scanAddedLine(`const z = "1000000000000000042";`, META)).toHaveLength(0);
+    expect(scanAddedLine(`const g = "120363000000000042@g.us";`, META)).toHaveLength(0);
+    expect(scanAddedLine(`const ratio = 0.123456789012345678;`, META)).toHaveLength(0);
+    expect(scanAddedLine(`const sha = "a1234567890123456789b";`, META)).toHaveLength(0);
+  });
+});
+
+describe("sample-data guard: diff filtering, generated files, and manifest", () => {
+  test("ignores removed lines and generated files (*.rul, lockfiles)", () => {
+    const diff = [
+      "diff --git a/app/cleanup.ts b/app/cleanup.ts",
+      "+++ b/app/cleanup.ts",
+      "@@ -1,2 +1,2 @@",
+      `-const oldPhone = "${REAL_VN_LOCAL}";`,
+      `-const oldEmail = "${REAL_EMAIL}";`,
+      `+const newPhone = "0900000001";`,
+      `+const newEmail = "demo@example.com";`,
+      "diff --git a/rul-core/gen/out.rul b/rul-core/gen/out.rul",
+      "+++ b/rul-core/gen/out.rul",
+      "@@ -0,0 +1,1 @@",
+      `+const ignored = "${REAL_VN_LOCAL} ${REAL_EMAIL} ${REAL_ZALO_ID}";`,
+      "diff --git a/bun.lock b/bun.lock",
+      "+++ b/bun.lock",
+      "@@ -0,0 +1,1 @@",
+      `+  "integrity": "${REAL_EMAIL}",`,
+    ].join("\n");
+
+    expect(scanUnifiedDiff(diff, "abc1234567")).toHaveLength(0);
+    expect(isIgnoredTextFile("rul-core/zalo/main.rul")).toBe(true);
+    expect(isIgnoredTextFile("bun.lock")).toBe(true);
+    expect(isIgnoredTextFile("skills-lock.json")).toBe(true);
+    expect(isIgnoredTextFile("app/src/index.ts")).toBe(false);
+  });
+
+  test("parses manifest TSV and detects media extensions", () => {
+    const sha = "a".repeat(64);
+    const parsed = parseManifest(
+      [
+        "# comment",
+        `docs/shots/inbox.png\t${sha}\tapp/shots/run.sh`,
+        "bad-line-missing-cols",
+      ].join("\n"),
+    );
+    expect(parsed.size).toBe(1);
+    expect(parsed.get("docs/shots/inbox.png")).toEqual({
+      path: "docs/shots/inbox.png",
+      sha256: sha,
+      source: "app/shots/run.sh",
+    });
+
+    expect(isMediaFile("docs/shot.png")).toBe(true);
+    expect(isMediaFile("docs/demo.MP4")).toBe(true);
+    expect(isMediaFile("docs/report.pdf")).toBe(true);
+    expect(isMediaFile("docs/README.md")).toBe(false);
+  });
+});

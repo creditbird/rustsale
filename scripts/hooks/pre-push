@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Pre-push hook: block real phone numbers, non-sample emails, real 17-19 digit IDs,
+# and unregistered media files before commits are pushed to the public repository.
+# Installed via: ./scripts/install-hooks.sh
+set -euo pipefail
+
+remote_name="${1:-origin}"
+zero_sha="0000000000000000000000000000000000000000"
+
+# Locate bun (git hooks may run with a minimal PATH).
+bun_bin=""
+if command -v bun >/dev/null 2>&1; then
+  bun_bin="$(command -v bun)"
+elif [ -x "${HOME:-}/.bun/bin/bun" ]; then
+  bun_bin="${HOME}/.bun/bin/bun"
+else
+  echo "pre-push [sample-data-guard]: ERROR — 'bun' not found on PATH or ~/.bun/bin/bun." >&2
+  echo "Install bun or ensure it is on PATH before pushing." >&2
+  exit 1
+fi
+
+hook_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+tmp_checker=""
+trap 'if [ -n "$tmp_checker" ]; then rm -f "$tmp_checker"; fi' EXIT
+
+# Prefer the branch's own script if present, otherwise use the installed copy next to this hook
+# (so pushes from older branches that predate the script still run the guard).
+checker=""
+if [ -f "$repo_root/scripts/check-sample-data.ts" ]; then
+  checker="$repo_root/scripts/check-sample-data.ts"
+elif [ -f "$hook_dir/check-sample-data.ts" ]; then
+  checker="$hook_dir/check-sample-data.ts"
+elif git cat-file -e "origin/master:scripts/check-sample-data.ts" 2>/dev/null; then
+  tmp_checker="$(mktemp "${TMPDIR:-/tmp}/check-sample-data.XXXXXX.ts")"
+  git show "origin/master:scripts/check-sample-data.ts" > "$tmp_checker"
+  checker="$tmp_checker"
+else
+  echo "pre-push [sample-data-guard]: ERROR — check-sample-data.ts not found." >&2
+  echo "Run ./scripts/install-hooks.sh from a branch that contains it." >&2
+  exit 1
+fi
+
+fail=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+  # Branch deletion: nothing added.
+  if [ "$local_sha" = "$zero_sha" ]; then
+    continue
+  fi
+
+  commits=""
+  if [ "$remote_sha" = "$zero_sha" ]; then
+    # New branch on remote: check commits not already reachable from any ref on this remote.
+    commits="$(git rev-list --reverse --no-merges "$local_sha" --not --remotes="$remote_name" 2>/dev/null || true)"
+    if [ -z "$commits" ] && ! git for-each-ref --format='%(refname)' "refs/remotes/$remote_name" | grep -q .; then
+      # Brand-new empty remote with no tracking refs yet.
+      commits="$(git rev-list --reverse --no-merges "$local_sha")"
+    fi
+  else
+    commits="$(git rev-list --reverse --no-merges "${remote_sha}..${local_sha}")"
+  fi
+
+  [ -z "$commits" ] && continue
+
+  commits_csv="$(printf '%s\n' "$commits" | paste -sd, -)"
+  if ! "$bun_bin" "$checker" --commits "$commits_csv" --manifest-ref "$local_sha"; then
+    fail=1
+  fi
+done
+
+exit "$fail"
