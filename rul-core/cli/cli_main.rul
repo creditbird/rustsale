@@ -320,7 +320,8 @@ proof auto rule=func_sig target=151 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=152 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=153 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=154 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 185 rule=func_sig target=155 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=155 lo=1 hi=i64 witness=i64
+proof 185 rule=func_sig target=156 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=4 pre=owned post=owned
 func_region_effect func=1 slot=4 pre=owned post=owned
 func_region_effect func=2 slots=4..=6 pre=owned post=owned
@@ -448,7 +449,7 @@ func_region_effect func=123 slot=5 pre=owned post=owned
 func_region_effect func=124 slot=5 pre=owned post=owned
 func_region_effect func=125 slot=5 pre=owned post=owned
 func_region_effect func=126 slot=5 pre=owned post=owned
-func_region_effect func=155 slots=22,23,4..=10,3,1,2,0,17..=21,14..=16,11..=13,32,33,34 pre=owned post=owned
+func_region_effect func=156 slots=22,23,4..=10,3,1,2,0,17..=21,14..=16,11..=13,32,33,34 pre=owned post=owned
 func_region_effect func=10 slots=25..=31 pre=owned post=owned
 proof 153 rule=region_decl target=24 lo=0 hi=64 witness=i64:plain
 proof 154 rule=region_decl target=25 lo=0 hi=1048576 witness=u8:plain
@@ -463,7 +464,7 @@ proof 162 rule=region_decl target=33 lo=0 hi=1024 witness=i64:plain
 proof 163 rule=region_decl target=34 lo=0 hi=98304 witness=u8:plain
 proof auto rule=region_decl target=35 lo=0 hi=8192 witness=u8:plain
 proof auto rule=region_decl target=36 lo=0 hi=8 witness=i64:plain
-func_region_effect func=155 slots=24..=31,35,36 pre=owned post=owned
+func_region_effect func=156 slots=24..=31,35,36 pre=owned post=owned
 func_region_effect func=127 slot=9 pre=owned post=owned
 func_region_effect func=128 slot=5 pre=owned post=owned
 func_region_effect func=129 slot=5 pre=owned post=owned
@@ -492,6 +493,7 @@ func_region_effect func=151 slot=1 pre=owned post=owned
 func_region_effect func=152 slots=1,8 pre=owned post=owned
 func_region_effect func=153 slots=0,1 pre=owned post=owned
 func_region_effect func=154 slot=1 pre=owned post=owned
+func_region_effect func=155 slot=1 pre=owned post=owned
 data seg 0 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group; run `rsale-cli --help`\"}}\n"
 data seg 1 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"usage: rsale-cli auth <status|zalo-qr|whatsapp-qr|telegram-qr|telegram-phone|telegram-code|telegram-password> [FLAGS]\"}}\n"
 data seg 2 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid command line\"}}\n"
@@ -584,6 +586,10 @@ data seg 88 "/rustsale-v4"
 data seg 89 "{\"ok\":false,\"error\":{\"code\":\"DATA_DIR_ERROR\",\"message\":\"cannot create parent directory: "
 data seg 90 "\"}}\n"
 data seg 91 "{\"ok\":false,\"error\":{\"code\":\"NO_DATA_DIR\",\"message\":\"cannot determine data directory: set HOME, XDG_DATA_HOME, RSALE_DATA_DIR, or pass --data-dir\"}}\n"
+data seg 92 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)\"}}\n"
+data seg 93 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"--data-dir path is too long (max 1500 bytes)\"}}\n"
+data seg 94 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"serve command line is too long (max 1999 bytes)\"}}\n"
+data seg 95 "com.rustsale.crm"
 # __ginit
 Func 46
 RegionNew 3 16
@@ -749,6 +755,14 @@ End
 Br 0
 End
 End
+$pa_n1 = Add %0 %1
+$pa_n2 = Add $pa_n1 %2
+$pa_end = Add $pa_n2 6
+$pa_ov = CmpGt $pa_end 1999
+If $pa_ov
+$pa_m2 = Sub 0 2
+Return $pa_m2
+End
 $9 = LocalGet 0
 $10 = Cast u8x1 32
 RegionStore u8x1 0 $9 $10
@@ -860,6 +874,7 @@ $0 = ConstI64 0
 %14 = $0
 %15 = $0
 %16 = $0
+%17 = $0
 %0 = 4096
 %1 = Sub 0 1
 %2 = Call 72(0)
@@ -1033,27 +1048,50 @@ $67 = LocalGet 10
 $68 = Cast u8x1 39
 RegionStore u8x1 0 $67 $68
 %10 = Add %10 1
-# RS #689 / #694: resolve --data-dir (flag -> RSALE_DATA_DIR -> existing -> default) and create missing parents (0700)
-%2 = Call 150()
-$dd_none = CmpLt %2 0
+# RS #689 / #694: resolve --data-dir (flag -> RSALE_DATA_DIR -> existing -> default), validate before mkdir, check command length
+%17 = Call 150()
+$dd_m1 = ConstI64 -1
+$dd_m2 = ConstI64 -2
+$dd_m3 = ConstI64 -3
+$dd_none = CmpEq %17 $dd_m1
 If $dd_none
 $dd_e1 = Call 152(-1)
 Return $dd_e1
 End
-%10 = Call 153(%10, %2)
+$dd_neg = CmpLt %17 0
+If $dd_neg
+$dd_e_inv = Call 152(-2)
+Return $dd_e_inv
+End
+$vd_ok = Call 155(%17)
+$vd_bad = CmpEq $vd_ok 0
+If $vd_bad
+$dd_e_val = Call 152(-2)
+Return $dd_e_val
+End
+%10 = Call 153(%10, %17)
+$ad_is_long = CmpEq %10 $dd_m2
+If $ad_is_long
+$dd_e_long = Call 152(-3)
+Return $dd_e_long
+End
+$ad_is_ov = CmpEq %10 $dd_m3
+If $ad_is_ov
+$dd_e_ov = Call 152(-4)
+Return $dd_e_ov
+End
 $69 = CmpLt %10 0
 If $69
 $70 = Call 47(5)
 Return $70
 End
-$mk_fail = Call 151(%2)
-$mk_bad = CmpGt $mk_fail 0
-If $mk_bad
-$dd_e2 = Call 152($mk_fail)
-Return $dd_e2
-End
 %2 = Call 78(0)
 %10 = Call 50(%10, %2)
+$ov71 = CmpEq %10 $dd_m2
+If $ov71
+$ove71 = Call 152(-4)
+Return $ove71
+End
 $71 = CmpLt %10 0
 If $71
 $72 = Call 47(5)
@@ -1061,6 +1099,11 @@ Return $72
 End
 %2 = Call 79(0)
 %10 = Call 50(%10, %2)
+$ov73 = CmpEq %10 $dd_m2
+If $ov73
+$ove73 = Call 152(-4)
+Return $ove73
+End
 $73 = CmpLt %10 0
 If $73
 $74 = Call 47(5)
@@ -1068,6 +1111,11 @@ Return $74
 End
 %2 = Call 80(0)
 %10 = Call 50(%10, %2)
+$ov75 = CmpEq %10 $dd_m2
+If $ov75
+$ove75 = Call 152(-4)
+Return $ove75
+End
 $75 = CmpLt %10 0
 If $75
 $76 = Call 47(5)
@@ -1075,6 +1123,11 @@ Return $76
 End
 %2 = Call 81(0)
 %10 = Call 50(%10, %2)
+$ov77 = CmpEq %10 $dd_m2
+If $ov77
+$ove77 = Call 152(-4)
+Return $ove77
+End
 $77 = CmpLt %10 0
 If $77
 $78 = Call 47(5)
@@ -1082,10 +1135,26 @@ Return $78
 End
 %2 = Call 82(0)
 %10 = Call 50(%10, %2)
+$ov79 = CmpEq %10 $dd_m2
+If $ov79
+$ove79 = Call 152(-4)
+Return $ove79
+End
 $79 = CmpLt %10 0
 If $79
 $80 = Call 47(5)
 Return $80
+End
+$cmd_ov = CmpGt %10 1999
+If $cmd_ov
+$cmd_e = Call 152(-4)
+Return $cmd_e
+End
+$mk_fail = Call 151(%17)
+$mk_bad = CmpGt $mk_fail 0
+If $mk_bad
+$dd_e2 = Call 152($mk_fail)
+Return $dd_e2
 End
 $81 = LocalGet 10
 $82 = Cast u8x1 0
@@ -4593,6 +4662,11 @@ $r0 = ConstI64 0
 # 0. Explicit --data-dir flag
 %0 = Call 77(0)
 %1 = Call 7(%0)
+$rs_f0 = CmpEq %1 0
+If $rs_f0
+$rs_fbad = Sub 0 2
+Return $rs_fbad
+End
 $rs_hf = CmpGt %1 0
 If $rs_hf
 $rs_fbig = CmpGt %1 1800
@@ -4673,6 +4747,13 @@ $rs_xbad = MaskOr $rs_xbad1 $rs_xbad2
 If $rs_xbad
 %3 = 0
 Else
+$rs_x0b = RegionLoad u8x1 5 HTTP_S8_VAL
+$rs_x0 = Cast $rs_x0b
+$rs_xabs = CmpEq $rs_x0 47
+$rs_xrel = MaskNot $rs_xabs
+If $rs_xrel
+%3 = 0
+Else
 %2 = 0
 Block
 Loop
@@ -4685,6 +4766,7 @@ $rs_xd = Add %2 4096
 RegionStore u8x1 1 $rs_xd $rs_xb
 %2 = Add %2 1
 Br 0
+End
 End
 End
 End
@@ -4849,11 +4931,69 @@ End
 End
 Return 0
 End 0
-# emit_datadir_err(fail_len) -> 1 (writes JSON error to stdout)
+# emit_datadir_err(code_or_fail_len) -> exit code (writes JSON error to stdout)
+# -1: NO_DATA_DIR (exit 1); -2: invalid --data-dir (exit 2); -3: path >1500 (exit 2); -4: cmd >1999 (exit 2); >0: DATA_DIR_ERROR (exit 1)
 Func 152
 %1 = 0
 %2 = 0
 %3 = 0
+$ed_m2 = ConstI64 -2
+$ed_is2 = CmpEq %0 $ed_m2
+If $ed_is2
+%3 = ConstDataLen 92
+%2 = 0
+Block
+Loop
+$ed_2lt = CmpLt %2 %3
+$ed_2dn = MaskNot $ed_2lt
+BrIf $ed_2dn 1
+$ed_2b = ConstDataLoad u8x1 92 %2
+RegionStore u8x1 8 %2 $ed_2b
+%2 = Add %2 1
+Br 0
+End
+End
+SysWrite 1 8 0 %3
+Return 2
+End
+$ed_m3 = ConstI64 -3
+$ed_is3 = CmpEq %0 $ed_m3
+If $ed_is3
+%3 = ConstDataLen 93
+%2 = 0
+Block
+Loop
+$ed_3lt = CmpLt %2 %3
+$ed_3dn = MaskNot $ed_3lt
+BrIf $ed_3dn 1
+$ed_3b = ConstDataLoad u8x1 93 %2
+RegionStore u8x1 8 %2 $ed_3b
+%2 = Add %2 1
+Br 0
+End
+End
+SysWrite 1 8 0 %3
+Return 2
+End
+$ed_m4 = ConstI64 -4
+$ed_is4 = CmpEq %0 $ed_m4
+If $ed_is4
+%3 = ConstDataLen 94
+%2 = 0
+Block
+Loop
+$ed_4lt = CmpLt %2 %3
+$ed_4dn = MaskNot $ed_4lt
+BrIf $ed_4dn 1
+$ed_4b = ConstDataLoad u8x1 94 %2
+RegionStore u8x1 8 %2 $ed_4b
+%2 = Add %2 1
+Br 0
+End
+End
+SysWrite 1 8 0 %3
+Return 2
+End
 $ed_neg = CmpLt %0 0
 If $ed_neg
 %3 = ConstDataLen 91
@@ -4935,18 +5075,18 @@ End
 SysWrite 1 8 0 %1
 Return 1
 End 0
-# append_datadir_arg(pos, dlen) -> new pos in cli_main.sx, or -1 on quote/overflow
+# append_datadir_arg(pos, dlen) -> new pos in cli_main.sx, -1 on quote, -2 on dlen > 1500, -3 on cmd >= 2000
 Func 153
 %2 = 0
 $ad_lo = CmpLt %1 1
-$ad_hi = CmpGt %1 1500
-$ad_sum = Add %0 %1
-$ad_ov = CmpGt $ad_sum 1950
-$ad_b1 = MaskOr $ad_lo $ad_hi
-$ad_b2 = MaskOr $ad_b1 $ad_ov
-If $ad_b2
+If $ad_lo
 $ad_n1 = Sub 0 1
 Return $ad_n1
+End
+$ad_hi = CmpGt %1 1500
+If $ad_hi
+$ad_n2 = Sub 0 2
+Return $ad_n2
 End
 %2 = 0
 Block
@@ -4958,12 +5098,19 @@ $ad_qb = RegionLoad u8x1 1 %2
 $ad_qi = Cast $ad_qb
 $ad_isq = CmpEq $ad_qi 39
 If $ad_isq
-$ad_n2 = Sub 0 1
-Return $ad_n2
+$ad_nq = Sub 0 1
+Return $ad_nq
 End
 %2 = Add %2 1
 Br 0
 End
+End
+$ad_s1 = Add %0 %1
+$ad_end = Add $ad_s1 16
+$ad_ov = CmpGt $ad_end 1999
+If $ad_ov
+$ad_n3 = Sub 0 3
+Return $ad_n3
 End
 $ad_sp = Cast u8x1 32
 $ad_qt = Cast u8x1 39
@@ -5074,8 +5221,126 @@ $bc_z = Cast u8x1 0
 RegionStore u8x1 1 %5 $bc_z
 Return %5
 End 0
+# validate_serve_data_dir(len) -> 1 if valid (mirrors daemon_main::validate_data_dir: abs, no '..', no NUL, not legacy com.rustsale.crm), else 0
+Func 155
+$vd0 = LocalGet 0
+$vd_lt2 = CmpLt $vd0 2
+$vd_gt = CmpGt $vd0 3900
+$vd_badlen = MaskOr $vd_lt2 $vd_gt
+If $vd_badlen
+Return 0
+End
+$vd_b0 = RegionLoad u8x1 1 0
+$vd_c0 = Cast $vd_b0
+$vd_sl = CmpEq $vd_c0 47
+$vd_nsl = MaskNot $vd_sl
+If $vd_nsl
+Return 0
+End
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+Block
+Loop
+$vd_i = LocalGet 1
+$vd_ilt = CmpLt $vd_i $vd0
+$vd_idn = MaskNot $vd_ilt
+BrIf $vd_idn 1
+$vd_rb = RegionLoad u8x1 1 $vd_i
+$vd_c = Cast $vd_rb
+$vd_nul = CmpEq $vd_c 0
+If $vd_nul
+Return 0
+End
+$vd_dot = CmpEq $vd_c 46
+$vd_ip1 = Add $vd_i 1
+$vd_has1 = CmpLt $vd_ip1 $vd0
+$vd_chk2 = MaskAnd $vd_dot $vd_has1
+If $vd_chk2
+$vd_rb2 = RegionLoad u8x1 1 $vd_ip1
+$vd_c2 = Cast $vd_rb2
+$vd_dot2 = CmpEq $vd_c2 46
+If $vd_dot2
+Return 0
+End
+End
+$vd_i16 = Add $vd_i 16
+$vd_gt16 = CmpGt $vd_i16 $vd0
+$vd_fit16 = MaskNot $vd_gt16
+If $vd_fit16
+%2 = 1
+%3 = 0
+Block
+Loop
+$vd_j = LocalGet 3
+$vd_jlt = CmpLt $vd_j 16
+$vd_jdn = MaskNot $vd_jlt
+BrIf $vd_jdn 1
+$vd_pidx = Add $vd_i $vd_j
+$vd_pb = RegionLoad u8x1 1 $vd_pidx
+$vd_pc = Cast $vd_pb
+$vd_tb = ConstDataLoad u8x1 95 $vd_j
+$vd_tc = Cast $vd_tb
+$vd_eq = CmpEq $vd_pc $vd_tc
+$vd_neq = MaskNot $vd_eq
+If $vd_neq
+%2 = 0
+Br 2
+End
+%3 = Add $vd_j 1
+Br 0
+End
+End
+$vd_matched = CmpEq %2 1
+If $vd_matched
+%4 = 0
+$vd_i19 = Add $vd_i 19
+$vd_gt19 = CmpGt $vd_i19 $vd0
+$vd_fit19 = MaskNot $vd_gt19
+If $vd_fit19
+$vd_a16 = Add $vd_i 16
+$vd_b16 = RegionLoad u8x1 1 $vd_a16
+$vd_c16 = Cast $vd_b16
+$vd_a17 = Add $vd_i 17
+$vd_b17 = RegionLoad u8x1 1 $vd_a17
+$vd_c17 = Cast $vd_b17
+$vd_a18 = Add $vd_i 18
+$vd_b18 = RegionLoad u8x1 1 $vd_a18
+$vd_c18 = Cast $vd_b18
+$vd_isdot = CmpEq $vd_c16 46
+$vd_isv = CmpEq $vd_c17 118
+$vd_is4 = CmpEq $vd_c18 52
+$vd_v4a = MaskAnd $vd_isv $vd_is4
+$vd_v4 = MaskAnd $vd_isdot $vd_v4a
+If $vd_v4
+$vd_atend = CmpEq $vd_i19 $vd0
+If $vd_atend
+%4 = 1
+Else
+$vd_b19 = RegionLoad u8x1 1 $vd_i19
+$vd_c19 = Cast $vd_b19
+$vd_is19sl = CmpEq $vd_c19 47
+If $vd_is19sl
+%4 = 1
+End
+End
+End
+End
+$vd_leg = CmpEq %4 0
+If $vd_leg
+Return 0
+End
+End
+End
+%1 = Add $vd_i 1
+Br 0
+End
+End
+Return 1
+End 0
 # main
-$f155 = Func 155
+$f156 = Func 156
 $0 = ConstI64 0
 %0 = $0
 %1 = $0
@@ -5181,4 +5446,4 @@ End
 $30 = Call 45(%2)
 SysExit $30
 End 0
-output $f155
+output $f156

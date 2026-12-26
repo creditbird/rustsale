@@ -13,8 +13,8 @@ const RUL = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul");
 const TMP = `/tmp/rsv4-p3-ishar-test-${process.pid}`;
 const BIN = join(TMP, "rsale-cli");
 
-function sh(cmd: string[], opts: { stdin?: string | Uint8Array; env?: Record<string, string> } = {}) {
-  const p = Bun.spawnSync(cmd, { stdin: typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...opts.env } });
+function sh(cmd: string[], opts: { stdin?: string | Uint8Array; env?: Record<string, string>; cwd?: string } = {}) {
+  const p = Bun.spawnSync(cmd, { cwd: opts.cwd, stdin: typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...opts.env } });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString(), raw: p.stdout };
 }
 const STDLIB = process.env.RUL_STDLIB_DIR ?? [join(homedir(), "Project/rul/stdlib"), join(ROOT, "../rul/stdlib"), join(ROOT, "../../rul/stdlib")].find((d) => existsSync(join(d, "sqlite_stmt.rul"))) ?? "";
@@ -25,7 +25,7 @@ function build(out: string, mods: string[], opt = false) {
   const b = sh([RUL, "build", rl, "-o", out]);
   if (b.code !== 0) throw new Error(`build failed: ${b.err || b.out}`);
 }
-function run(args: string[], env: Record<string, string> = {}, stdin?: string) { return sh([BIN, ...args], { env, stdin }); }
+function run(args: string[], env: Record<string, string> = {}, stdin?: string, cwd?: string) { return sh([BIN, ...args], { env, stdin, cwd }); }
 async function runAsync(args: string[], env: Record<string, string> = {}, stdin?: string) {
   const p = Bun.spawn([BIN, ...args], {
     stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
@@ -532,6 +532,110 @@ describe("rustsale-cli serve", () => {
     expect(h.out).toMatch(/optional/i);
     expect(h.out).toContain("RSALE_DATA_DIR");
     expect(h.out).toContain(".local/share");
+  });
+
+  test("RS #689 / #694 (F1): explicit --data-dir without a usable value exits 2 and never falls back", () => {
+    const fake = join(TMP, "fake-daemon-f1.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const cases: string[][] = [
+      ["serve", "--data-dir", ""],
+      ["serve", "--data-dir="],
+      ["serve", "--data-dir"],
+      ["serve", "--data-dir", "-tmp/x"],
+      ["serve", "--data-dir", "--port", "9999"],
+    ];
+    cases.forEach((argv, idx) => {
+      const home = join(TMP, `f1-home-${idx}`);
+      const cwd = join(TMP, `f1-cwd-${idx}`);
+      mkdirSync(home, { recursive: true });
+      mkdirSync(cwd, { recursive: true });
+      const r = run(argv, { HOME: home, RSALE_DAEMON_BIN: fake }, undefined, cwd);
+      expect(r.code).toBe(2);
+      expect(r.out).not.toContain("STUB");
+      expect(j(r.out).error.code).toBe("USAGE_ERROR");
+      expect(j(r.out).error.message).toContain("invalid --data-dir");
+      expect(readdirSync(home)).toEqual([]);
+      expect(readdirSync(cwd)).toEqual([]);
+    });
+  });
+
+  test("RS #689 / #694 (F2): invalid --data-dir or env exits 2 before mkdir; relative XDG_DATA_HOME is ignored", () => {
+    const fake = join(TMP, "fake-daemon-f2.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "f2-home");
+    const cwd = join(TMP, "f2-cwd");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+
+    const invalidCases: Array<{ argv: string[]; env: Record<string, string> }> = [
+      { argv: ["serve", "--data-dir", "a/b/c"], env: {} },
+      { argv: ["serve", "--data-dir", `${home}/a/../b/c`], env: {} },
+      { argv: ["serve", "--data-dir", `${home}/com.rustsale.crm`], env: {} },
+      { argv: ["serve", "--data-dir", "/"], env: {} },
+      { argv: ["serve"], env: { RSALE_DATA_DIR: "rel/env/dir" } },
+      { argv: ["serve"], env: { RSALE_DATA_DIR: `${home}/x/../y` } },
+      { argv: ["serve"], env: { RUSTSALE_DATA_DIR: `${home}/com.rustsale.crm/sub` } },
+    ];
+    for (const c of invalidCases) {
+      const r = run(c.argv, { HOME: home, RSALE_DAEMON_BIN: fake, ...c.env }, undefined, cwd);
+      expect(r.code).toBe(2);
+      expect(r.out).not.toContain("STUB");
+      expect(j(r.out).error.code).toBe("USAGE_ERROR");
+      expect(j(r.out).error.message).toBe("invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)");
+      expect(readdirSync(home)).toEqual([]);
+      expect(readdirSync(cwd)).toEqual([]);
+    }
+
+    // com.rustsale.crm.v4 is allowed (matches daemon_main::validate_data_dir)
+    const v4Dir = join(TMP, "f2-v4/com.rustsale.crm.v4");
+    const rv4 = run(["serve", "--data-dir", v4Dir], { HOME: home, RSALE_DAEMON_BIN: fake }, undefined, cwd);
+    expect(rv4.code).toBe(0);
+    expect(rv4.out.trim()).toBe(`STUB --data-dir ${v4Dir}`);
+
+    // Relative XDG_DATA_HOME is ignored -> uses $HOME/.local/share/rsale and does not create ./rel
+    const xdgHome = join(TMP, "f2-rel-xdg-home");
+    const xdgCwd = join(TMP, "f2-rel-xdg-cwd");
+    mkdirSync(xdgHome, { recursive: true });
+    mkdirSync(xdgCwd, { recursive: true });
+    const rx = run(["serve"], { HOME: xdgHome, XDG_DATA_HOME: "rel", RSALE_DAEMON_BIN: fake }, undefined, xdgCwd);
+    expect(rx.code).toBe(0);
+    expect(rx.out.trim()).toBe(`STUB --data-dir ${join(xdgHome, ".local/share/rsale")}`);
+    expect(readdirSync(xdgCwd)).toEqual([]);
+  });
+
+  test("RS #689 / #694 (F3): serve command exceeding 2000-byte buffer exits 2 with clear message", () => {
+    const fake = join(TMP, "fake-daemon-f3.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "f3-cmd-home");
+    mkdirSync(home, { recursive: true });
+
+    // Valid --data-dir (~1050 bytes) + --secrets-dir (~1100 bytes) exceeds 2000-byte /bin/sh command buffer
+    const qSeg = "q".repeat(200);
+    const qPath = `${home}/q/${Array.from({ length: 5 }, () => qSeg).join("/")}`;
+    const longSecrets = `/${"y".repeat(1100)}`;
+    const rCmd = run(["serve", "--data-dir", qPath, "--secrets-dir", longSecrets], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(rCmd.code).toBe(2);
+    expect(rCmd.out).not.toContain("STUB");
+    expect(j(rCmd.out).error.code).toBe("USAGE_ERROR");
+    expect(j(rCmd.out).error.message).toMatch(/too long/i);
+    expect(readdirSync(home)).toEqual([]);
+  });
+
+  test("RS #689 / #694 (F3): --data-dir path >1500 bytes reports too long instead of quote error", () => {
+    const fake = join(TMP, "fake-daemon-f3-long.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "f3-long-home");
+    mkdirSync(home, { recursive: true });
+
+    const seg200 = "x".repeat(200);
+    const longPath = `${home}/${Array.from({ length: 9 }, () => seg200).join("/")}`;
+    const rLong = run(["serve", "--data-dir", longPath], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(rLong.code).toBe(2);
+    expect(rLong.out).not.toContain("STUB");
+    expect(j(rLong.out).error.code).toBe("USAGE_ERROR");
+    expect(j(rLong.out).error.message).toMatch(/too long/i);
+    expect(j(rLong.out).error.message).not.toMatch(/quote/i);
+    expect(readdirSync(home)).toEqual([]);
   });
 });
 
