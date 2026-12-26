@@ -48,6 +48,7 @@ import srcApp from "./App.tsx?url";
 import srcShell from "./Shell.tsx?url";
 import srcUiBadge from "./ui/Badge.tsx?url";
 import srcUiButton from "./ui/Button.tsx?url";
+import srcUiCategorySelect from "./ui/CategorySelect.tsx?url";
 import srcUiCheckbox from "./ui/Checkbox.tsx?url";
 import srcUiChip from "./ui/Chip.tsx?url";
 import srcUiDataTable from "./ui/DataTable.tsx?url";
@@ -133,6 +134,7 @@ const SCANNED_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["Shell.tsx", srcShell],
   ["ui/Badge.tsx", srcUiBadge],
   ["ui/Button.tsx", srcUiButton],
+  ["ui/CategorySelect.tsx", srcUiCategorySelect],
   ["ui/Checkbox.tsx", srcUiCheckbox],
   ["ui/Chip.tsx", srcUiChip],
   ["ui/DataTable.tsx", srcUiDataTable],
@@ -566,8 +568,8 @@ test("#442 guard self-test: catches duration>200ms, transitionDuration, createMo
   expect(badListSignal.map((v) => v.rule)).toEqual(["per-row-signal"]);
 });
 
-test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 83 app/ UI/screen/component sources", async () => {
-  expect(SCANNED_SOURCES.length).toBe(83);
+test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 84 app/ UI/screen/component sources", async () => {
+  expect(SCANNED_SOURCES.length).toBe(84);
 
   const violations: MotionViolation[] = [];
   let scannedBytes = 0;

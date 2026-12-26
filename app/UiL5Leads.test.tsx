@@ -40,11 +40,15 @@ test("the category filter narrows the list in the core", async () => {
   const categoryId = (await Categories.create(`Nhóm lọc ${stamp}`)) as number;
   await Categories.addLeads([leadId], categoryId);
   const app = await openLeads();
-  await app.waitFor(`id:lead-cat-${categoryId}`);
-  await app.press(`id:lead-cat-${categoryId}`);
+  await app.waitFor("id:lead-filter-category-trigger");
+  await app.press("id:lead-filter-category-trigger");
+  await app.waitFor(`id:lead-filter-category-item-${categoryId}`);
+  await app.press(`id:lead-filter-category-item-${categoryId}`);
+  await app.waitFor(`id:lead-filter-category-item-${categoryId}`, { state: "gone" });
   await app.waitUntil(() => has(app, "1 / 1 khách"));
   expect(app.shows(`id:lead-row-${leadId}`)).toBe(true);
-  await app.press("id:lead-cat-all");
+  await app.waitFor("id:lead-filter-category-clear");
+  await app.press("id:lead-filter-category-clear");
   const total = ((await Leads.page({ sort: "name" }, null, 50)) as { total: number }).total;
   await app.waitUntil(() => has(app, `50 / ${total} khách`) || has(app, `${total} / ${total} khách`));
 });

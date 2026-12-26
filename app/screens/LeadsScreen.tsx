@@ -1,7 +1,7 @@
 import { batch, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Leads, LeadsMore, Settings } from "../stores/coreBridge";
-import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
+import { Badge, Button, CategorySelect, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
 import { LeadDetail, STATUSES, tone, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { LeadImportDialog } from "../components/LeadImportDialog";
 import { startCore, type Page } from "../stores/core";
@@ -67,7 +67,7 @@ interface FilterSelectProps {
 /** One dropdown of the filter row: the trigger names the current choice, each item has its id. */
 function FilterSelect(props: FilterSelectProps) {
   return (
-    <View class="w-44">
+    <View class="w-40">
       <UiSelect testID={props.testID}
         label={props.title}
         items={props.items}
@@ -328,18 +328,15 @@ export function LeadsScreen() {
             </Each>
           </View>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-xs text-ink-secondary">{t("leads.categoryLabel")}</Text>
-            <Chip testID="lead-cat-all" label={t("leads.all")} selected={categoryId() === null}
-              onPress={() => pickCategory(null)} />
-            <Each of={categories()} key={(c) => String(c.id)}>
-              {(c) => (
-                <Chip testID={`lead-cat-${c().id}`} label={c().name}
-                  selected={categoryId() === c().id}
-                  onPress={() => pickCategory(c().id)} />
-              )}
-            </Each>
-          </View>
-          <View class="flex-row flex-wrap items-center gap-2">
+            <View class="w-52">
+              <CategorySelect
+                testID="lead-filter-category"
+                categories={categories()}
+                value={categoryId()}
+                allowAll
+                onChange={pickCategory}
+              />
+            </View>
             <FilterSelect testID="lead-filter-owner"
               title={owner() || "Tất cả phụ trách"}
               value={owner()}
@@ -429,6 +426,7 @@ export function LeadsScreen() {
             saving={() => saving()}
             saveError={() => editError()}
             onSent={() => { const lead = selected(); if (lead !== null) void open(lead); }}
+            onCategoriesChanged={() => { if (categoryId() !== null) reload(); }}
           />
         )}
       </If>

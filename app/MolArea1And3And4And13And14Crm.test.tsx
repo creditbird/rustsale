@@ -604,8 +604,11 @@ test("headless regressions: BUG-2 clearFilters clears categoryId, BUG-3 owner re
 
   // Area 3: BUG-2 (clearFilters clears categoryId) & BUG-4 (empty string renders "—")
   await app.press("id:nav-leads");
-  await app.waitFor("id:lead-cat-5");
-  await app.press("id:lead-cat-5");
+  await app.waitFor("id:lead-filter-category-trigger");
+  await app.press("id:lead-filter-category-trigger");
+  await app.waitFor("id:lead-filter-category-item-5");
+  await app.press("id:lead-filter-category-item-5");
+  await app.waitFor("id:lead-filter-category-item-5", { state: "gone" });
   await app.waitUntil(() => queries.some((q) => q.categoryId === 5));
   await app.press("id:lead-filter-clear");
   await app.waitUntil(() => queries[queries.length - 1]?.categoryId === undefined);
@@ -1084,32 +1087,35 @@ test("real-binary E2E Area 4 (CategoriesScreen) + Area 3 category filter & clear
   expect(has(app, "Tên danh mục đã tồn tại.")).toBe(true);
   await app.press("role:button[Huỷ]");
 
-  // Open category -> verify 0 lead count -> search & attach lead 1 -> verify 1 lead count
+  // Open category -> verify 0 khách count -> search & attach lead 1 -> verify 1 khách count
   await app.press("id:cat-open-1");
   await app.waitFor("id:cat-detail-name");
-  await app.waitUntil(() => has(app, "0 lead") && has(app, "Danh mục chưa có lead"), { timeout: 10_000 });
+  await app.waitUntil(() => has(app, "0 khách") && has(app, "Danh mục chưa có khách"), { timeout: 10_000 });
 
   await app.type("id:cat-add-search", "Lê Minh Danh");
   await app.waitFor("id:cat-add-1", { timeout: 10_000 });
   await app.press("id:cat-add-1");
   await app.waitFor("id:cat-lead-1", { timeout: 10_000 });
-  await app.waitUntil(() => has(app, "1 lead"), { timeout: 10_000 });
+  await app.waitUntil(() => has(app, "1 khách"), { timeout: 10_000 });
 
-  // Switch to Leads -> filter by category chip -> BUG-2 clearFilters clears categoryId!
+  // Switch to Leads -> filter by CategorySelect -> BUG-2 clearFilters clears categoryId!
   await app.press("id:nav-leads");
-  await app.waitFor("id:lead-cat-1", { timeout: 10_000 });
-  await app.press("id:lead-cat-1");
+  await app.waitFor("id:lead-filter-category-trigger", { timeout: 10_000 });
+  await app.press("id:lead-filter-category-trigger");
+  await app.waitFor("id:lead-filter-category-item-1", { timeout: 10_000 });
+  await app.press("id:lead-filter-category-item-1");
+  await app.waitFor("id:lead-filter-category-item-1", { state: "gone", timeout: 10_000 });
   await app.waitUntil(() => has(app, "1 / 1 khách"), { timeout: 10_000 });
   await app.press("id:lead-filter-clear");
   await app.waitUntil(() => has(app, "2 / 2 khách"), { timeout: 10_000 });
 
-  // Return to Categories -> remove lead -> verify 0 lead -> delete category -> verify removed
+  // Return to Categories -> remove lead -> verify 0 khách -> delete category -> verify removed
   await app.press("id:nav-categories");
   await app.waitFor("id:cat-open-1");
   await app.press("id:cat-open-1");
   await app.waitFor("id:cat-remove-1", { timeout: 10_000 });
   await app.press("id:cat-remove-1");
-  await app.waitUntil(() => has(app, "0 lead"), { timeout: 10_000 });
+  await app.waitUntil(() => has(app, "0 khách"), { timeout: 10_000 });
 
   await app.press("id:cat-del-1");
   await app.waitFor("id:cat-confirm-del");

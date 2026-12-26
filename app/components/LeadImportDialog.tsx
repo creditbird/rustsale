@@ -1,9 +1,10 @@
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
 import { importDataDir } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { ImportLeads } from "../stores/coreBridge";
+import { categoriesPage, readPages } from "../stores/crmPages";
 import { discardImportFile, pickImportFileNamed } from "../stores/importSpool";
-import { Button, Checkbox, Input, Modal, Select } from "../ui";
+import { Button, CategorySelect, Checkbox, Input, Modal, Select, type CategoryOption } from "../ui";
 import {
   MAPPING_FIELDS,
   autoMap,
@@ -49,6 +50,8 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
   const mapping = signal<ColumnMapping>(emptyMapping());
   const conflict = signal("skip");
   const defaultStatus = signal("");
+  const defaultCategoryId = signal<number | null>(null);
+  const categories = signal<CategoryOption[]>([]);
   const normalizePhone = signal(true);
   const picking = signal(false);
   const running = signal(false);
@@ -97,6 +100,22 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     void discard(path());
   });
 
+  const loadCategories = async () => {
+    try {
+      categories.set((await readPages((after) => categoriesPage(after), 5)).items);
+    } catch {
+      categories.set([]);
+    }
+  };
+  let wasOpen = false;
+  effect(() => {
+    const isOpen = props.open;
+    if (isOpen && !wasOpen) {
+      void loadCategories();
+    }
+    wasOpen = isOpen;
+  });
+
   const reset = () => {
     epoch += 1;
     dropFile();
@@ -107,6 +126,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     error.set(null);
     running.set(false);
     defaultStatus.set("");
+    defaultCategoryId.set(null);
   };
   const close = () => {
     reset();
@@ -183,7 +203,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
         header_row_index: 0,
         mapping: mapping(),
         conflict_strategy: conflict(),
-        default_category_id: null,
+        default_category_id: defaultCategoryId(),
         default_status: defaultStatus().trim() || null,
         default_owner: null,
         default_currency: null,
@@ -283,6 +303,17 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
                       value={conflict()}
                       placeholder="Bỏ qua dòng trùng"
                       onValue={(value) => { conflict.set(value ?? "skip"); }}
+                    />
+                  </View>
+                  <View class="w-56">
+                    <CategorySelect
+                      testID="import-category"
+                      label="Danh mục mặc định"
+                      categories={categories()}
+                      value={defaultCategoryId()}
+                      allowAll
+                      allLabel="Không gắn danh mục"
+                      onChange={(id) => defaultCategoryId.set(id)}
                     />
                   </View>
                   <View class="w-40">
