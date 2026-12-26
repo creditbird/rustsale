@@ -45,6 +45,7 @@ const A_STMT  = 8;
 const P_TS    = 96;
 const P_ENVN  = 128;
 const P_ENVV  = 192;
+const P_NOW   = 256;
 const P_DB    = 4096;
 const P_SQL   = 8192;
 const P_JOB   = 12288;
@@ -79,7 +80,8 @@ data Q_APPLY    str "UPDATE google_maps_scrape_results SET enrichment_status=CAS
 data Q_GIVE_UP  str "UPDATE google_maps_scrape_results SET enrichment_status='retry_wait',last_error_kind='transient_network',last_error_message='email lookup did not answer in time' WHERE id=?1 AND enrichment_status='running';";
 data Q_RELEASE  str "UPDATE google_maps_scrape_results SET enrichment_status='pending' WHERE id=?1 AND enrichment_status='running';";
 data Q_BUMP     str "UPDATE google_maps_scrape_jobs SET event_sequence=event_sequence+1,version=version+1,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?1 AND status='running';";
-data Q_PARTIAL  str "UPDATE google_maps_scrape_jobs SET status='partial' WHERE id=?1 AND status='completed' AND EXISTS(SELECT 1 FROM google_maps_scrape_results WHERE job_id=?1 AND enrichment_status IN ('retry_wait','failed'));";
+data Q_NOW      str "SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now');";
+data Q_FINALIZE str "UPDATE google_maps_scrape_jobs SET status=CASE WHEN failed_units>0 AND processed_units=0 THEN 'failed' WHEN failed_units>0 OR EXISTS(SELECT 1 FROM google_maps_scrape_results WHERE job_id=?1 AND enrichment_status IN ('retry_wait','failed')) THEN 'partial' ELSE 'completed' END,completed_at=?2,updated_at=?2,event_sequence=event_sequence+1,version=version+1 WHERE id=?1 AND status='running';";
 data Q_REQUEUE  str "UPDATE google_maps_scrape_results SET enrichment_status='pending', import_status=CASE WHEN import_status='skipped_no_contact' THEN 'pending' ELSE import_status END, last_error_kind=NULL, last_error_message=NULL WHERE job_id=?1 AND (enrichment_status IN ('retry_wait','failed') OR (enrichment_status='skipped' AND trim(COALESCE(website,''))<>'' AND trim(COALESCE(phone,''))='' AND inside_requested_area=1));";
 
 // ---------------- Helpers ----------------
@@ -346,14 +348,28 @@ export func interrupt(jid_off, jid_len) {
   return 0;
 }
 
-// A job that finished with a website still in error is 'partial', so it can be retried.
+// Writes the final status once (unit counters + email errors together) with version, event_sequence and updated_at.
 export func finalize(jid_off, jid_len) {
   ensure();
   let jl = job_from_sbuf(jid_off, jid_len);
   if (jl == 0) { return 0; }
   let db = db_open(5000);
   if (db == 0) { return 0; }
-  run1(db, prep(db, Q_PARTIAL.off, Q_PARTIAL.len), P_JOB, jl);
+  let tl = 0;
+  let stmt = prep(db, Q_NOW.off, Q_NOW.len);
+  if (stmt != 0) {
+    if (sq_step(stmt) == SQLITE_ROW) { tl = col(stmt, 0, P_NOW, 64); }
+    sq_fin(stmt);
+  }
+  if (tl > 0) {
+    stmt = prep(db, Q_FINALIZE.off, Q_FINALIZE.len);
+    if (stmt != 0) {
+      bind(stmt, 1, P_JOB, jl);
+      bind(stmt, 2, P_NOW, tl);
+      sq_step(stmt);
+      sq_fin(stmt);
+    }
+  }
   sq_close(db);
   return 0;
 }

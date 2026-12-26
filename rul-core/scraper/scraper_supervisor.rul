@@ -5044,23 +5044,6 @@ If $f75_mn21
     Return $f75_em1
   End
   $f75_imp_cr = Call 102($f75_cr7)
-  $f75_c24 = ConstI64 i64x1 const_i64=13787
-  $f75_c25 = ConstI64 i64x1 const_i64=272
-  $f75_cr26 = Call 31($f75_c24, $f75_c25)
-  $f75_c27 = ConstI64 i64x1 const_i64=1
-  $f75_cr28 = Call 13($f75_cr26, $f75_c27)
-  $f75_c29 = ConstI64 i64x1 const_i64=1
-  $f75_c30 = ConstI64 i64x1 const_i64=1
-  $f75_c31 = ConstI64 i64x1 const_i64=6272
-  $f75_cr32 = Call 67($f75_c29, $f75_c30, $f75_c31, $f75_cr7)
-  $f75_c33 = ConstI64 i64x1 const_i64=1
-  $f75_c34 = ConstI64 i64x1 const_i64=2
-  $f75_c35 = ConstI64 i64x1 const_i64=3072
-  $f75_cr36 = Call 67($f75_c33, $f75_c34, $f75_c35, $f75_w2)
-  $f75_c37 = ConstI64 i64x1 const_i64=1
-  $f75_cr38 = Call 18($f75_c37)
-  $f75_c39 = ConstI64 i64x1 const_i64=1
-  $f75_cr40 = Call 20($f75_c39)
   $f75_fz = Call 120($f75_emo, $f75_w2)
   $f75_c41 = ConstI64 i64x1 const_i64=3072
   $f75_c42 = ConstI64 i64x1 const_i64=10139
