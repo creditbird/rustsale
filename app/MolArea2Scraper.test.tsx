@@ -92,15 +92,17 @@ interface Rig {
   holdInstall: boolean;
   planFor: (bbox: number[], step: number) => ReturnType<typeof plan>;
   geocodeAnswer: number[] | null;
-  failWith: Record<string, string>;
+  failWith: Record<string, string | { code: string; message: string }>;
   places: Array<{ id: string; name: string; address: string | null; phone: string | null; email?: string | null; import_status: string }>;
 }
 
 async function openScraper(rig: Rig, entry = "./harness/TestApp.tsx"): Promise<App> {
   await startTestCore(dir);
   const fail = (key: string) => {
-    const code = rig.failWith[key];
-    if (code !== undefined) throw Object.assign(new Error(`${key} failed`), { code });
+    const spec = rig.failWith[key];
+    if (spec === undefined) return;
+    if (typeof spec === "string") throw Object.assign(new Error(`${key} failed`), { code: spec });
+    throw Object.assign(new Error(spec.message), { code: spec.code });
   };
   const app = await openTestApp({
     entry,
@@ -128,7 +130,7 @@ async function openScraper(rig: Rig, entry = "./harness/TestApp.tsx"): Promise<A
         return { items, total: items.length, nextCursor: null };
       },
       "GoogleMapsMore.retryFailedUnits": (id: string) => { fail("retryFailedUnits"); rig.retryUnits.push(id); return { id }; },
-      "GoogleMapsMore.retryEmailEnrichment": (id: string) => { rig.retryEmail.push(id); return { id }; },
+      "GoogleMapsMore.retryEmailEnrichment": (id: string) => { fail("retryEmailEnrichment"); rig.retryEmail.push(id); return { id }; },
       "GoogleMapsMore.prepareRuntime": async () => {
         rig.prepare += 1;
         if (!rig.holdInstall) { rig.installed = true; return { installed: true }; }
@@ -815,6 +817,32 @@ test("M2-21: a conflict from the core is shown as 'Đã cập nhật lại danh 
   rig.failWith = {};
   await app.press("id:retry-units-cf");
   await app.waitUntil(() => rig.retryUnits.length === 1);
+});
+
+test("M2-21b: retrying email when the job has no failed email enrichment shows an info message instead of conflict", async () => {
+  const rig = newRig({
+    jobs: [job("cf", "partial", { failed_units: 2 })],
+    failWith: { retryEmailEnrichment: { code: "conflict", message: "scrape job has no failed email enrichment to retry" } },
+  });
+  const app = await openScraper(rig);
+  await app.waitFor("id:retry-email-cf");
+  await app.press("id:retry-email-cf");
+  await app.waitUntil(() => has(app, "Không có email nào cần tìm lại."));
+  expect(has(app, "Trạng thái tác vụ vừa thay đổi")).toBe(false);
+  expect(rig.retryEmail.length).toBe(0);
+});
+
+test("M2-21c: another conflict on retry email still reports 'Trạng thái tác vụ vừa thay đổi'", async () => {
+  const rig = newRig({
+    jobs: [job("cf", "partial", { failed_units: 2 })],
+    failWith: { retryEmailEnrichment: { code: "conflict", message: "retry requires a partial scrape job" } },
+  });
+  const app = await openScraper(rig);
+  await app.waitFor("id:retry-email-cf");
+  await app.press("id:retry-email-cf");
+  await app.waitUntil(() => has(app, "Trạng thái tác vụ vừa thay đổi. Đã cập nhật lại danh sách."));
+  expect(has(app, "Không có email nào cần tìm lại.")).toBe(false);
+  expect(rig.retryEmail.length).toBe(0);
 });
 
 test("M2-22: pause on a job that is no longer active reports the refresh instead of failing silently", async () => {

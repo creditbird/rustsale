@@ -299,7 +299,16 @@ export function ScraperScreen() {
       else await GoogleMapsMore.retryEmailEnrichment(job.id);
       notify(what === "units" ? "Đang thử lại các ô lỗi" : "Đang tìm lại email", "success");
     } catch (e) {
-      report(e, { refresh: () => { void refresh(); }, retry: () => { void retry(job, what); } });
+      const msg = e instanceof Error
+        ? e.message
+        : typeof (e as { message?: unknown } | null)?.message === "string"
+          ? (e as { message: string }).message
+          : String(e);
+      if (what === "email" && msg.toLowerCase().includes("has no failed email enrichment")) {
+        notify("Không có email nào cần tìm lại.", "info");
+      } else {
+        report(e, { refresh: () => { void refresh(); }, retry: () => { void retry(job, what); } });
+      }
     } finally {
       retrying.set(null);
     }
