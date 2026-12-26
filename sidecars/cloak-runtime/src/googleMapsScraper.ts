@@ -373,6 +373,18 @@ export async function waitForPageHealth(
   let lastState: GoogleMapsPageState | null = null;
   let diagLines = 0;
 
+  const probeDiagSummary = (health: HealthProbe): string =>
+    formatDiagSummary({
+      state: health.state,
+      reason: health.reason,
+      urlKind: health.diag?.urlKind,
+      feeds: health.diag?.feeds,
+      placeLinks: health.diag?.placeLinks,
+      headings: health.diag?.headings,
+      polls,
+      waitedMs: Date.now() - startedAt,
+    });
+
   const trace = (outcome: string, health: HealthProbe | null, final: boolean): void => {
     if (!final && diagLines >= DIAG_MAX_LINES_PER_WAIT - 1) return;
     diagLines += 1;
@@ -459,44 +471,24 @@ export async function waitForPageHealth(
             return health;
           }
           // RS #682: the /maps/place/ panel never rendered even after reloading.
-          const summary = formatDiagSummary({
-            state: health.state,
-            reason: health.reason,
-            urlKind: health.diag?.urlKind,
-            feeds: health.diag?.feeds,
-            placeLinks: health.diag?.placeLinks,
-            headings: health.diag?.headings,
-            polls,
-            waitedMs: Date.now() - startedAt,
-          });
           throw new RuntimeFault(
             'transient_network',
-            `Google Maps place page did not load ${summary}`,
+            `Google Maps place page did not load ${probeDiagSummary(health)}`,
             true,
           );
         }
         if (health.state === 'feed_not_found') {
           // RS #587: not a verified 0-result page. Retryable: the page may simply not
           // have rendered its results.
-          const summary = formatDiagSummary({
-            state: health.state,
-            reason: health.reason,
-            urlKind: health.diag?.urlKind,
-            feeds: health.diag?.feeds,
-            placeLinks: health.diag?.placeLinks,
-            headings: health.diag?.headings,
-            polls,
-            waitedMs: Date.now() - startedAt,
-          });
           throw new RuntimeFault(
             'feed_not_found',
-            `Google Maps search page rendered no result feed and no recognisable empty-result message ${summary}`,
+            `Google Maps search page rendered no result feed and no recognisable empty-result message ${probeDiagSummary(health)}`,
             true,
           );
         }
         throw new RuntimeFault(
           'selector_changed',
-          'Google Maps page did not expose a known result or place selector',
+          `Google Maps page did not expose a known result or place selector ${probeDiagSummary(health)}`,
           false,
         );
       }

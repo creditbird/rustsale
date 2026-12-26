@@ -16,8 +16,8 @@ export type GoogleMapsPageState =
   // that did not render, so it must never be reported as a completed 0-result unit.
   | 'feed_not_found'
   // RS #682: a /maps/place/ page whose place panel never rendered (no [role="main"],
-  // no h1, no place data rows, no place links). Retryable after one reload, unlike
-  // a rendered page whose layout changed (selector_changed).
+  // no h1 with text, no place data rows, no place links). Retryable after one reload,
+  // unlike a rendered page whose layout changed (selector_changed).
   | 'place_not_loaded'
   | 'selector_changed';
 
@@ -173,8 +173,8 @@ export function classifyGoogleMapsPage(snapshot: GoogleMapsPageSnapshot): Google
   // changed, place links would still be present, so that case keeps reporting
   // selector_changed.
   // A /maps/place/ URL always renders the search box, so the search rule never applies
-  // there. Separate an unloaded place shell (no [role="main"], no h1, no place data rows,
-  // no place links) from a rendered page with an unknown layout (RS #682).
+  // there. Separate an unloaded place shell (no [role="main"], no h1 with text, no place
+  // data rows, no place links) from a rendered page with an unknown layout (RS #682).
   if (!isPlaceUrl && snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
     return { state: 'feed_not_found', reason: 'search_shell_without_feed_or_empty_copy' };
   }
@@ -329,7 +329,7 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
       hasPlaceHeading: hasNonEmptyHeading && hasMapChrome,
       hasEmptyPlaceHeading: mainHeadings.length > 0 && !hasNonEmptyHeading && hasMapChrome,
       hasMain: mainPanels.length > 0,
-      hasHeading: document.querySelector('h1') !== null,
+      hasHeading: hasAnyNonEmptyHeading,
       hasPlaceDataRows,
       hasSearchBox: Boolean(
         document.querySelector('input#searchboxinput, input[name="q"], [role="search"] input'),

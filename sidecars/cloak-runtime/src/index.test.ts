@@ -724,6 +724,46 @@ describe('empty_or_single_result (RS #551)', () => {
       expect(rateLimited.caught).toMatchObject({ kind: 'rate_limited', retryable: true });
     });
 
+    test('RS #682: /maps/place/ with an empty h1 outside [role=main] is place_not_loaded and reloads once', async () => {
+      const emptyH1Shell = `${SEARCH_BOX}<h1 class="sr-only"> </h1><div><p>Van tai</p></div>`;
+      expect((await inspectFixture(emptyH1Shell, PLACE_URL)).state).toBe('place_not_loaded');
+
+      const { caught, navigations } = await runUnitLoads(
+        [
+          { html: emptyH1Shell, url: PLACE_URL },
+          { html: emptyH1Shell, url: PLACE_URL },
+        ],
+        placePayload,
+        PLACE_URL,
+      );
+      expect(navigations).toHaveLength(2);
+      expectPlaceNotLoaded(caught);
+    });
+
+    test('RS #682: selector_changed fault includes a compact diagnostic summary without leaking page content', async () => {
+      const driftHtml = `${SEARCH_BOX}<div role="main"><p>SECRET-DRIFT-COPY</p></div>
+        <div><h1>Cafe Sam</h1><button data-row="phone">0901 234 567</button></div>`;
+      const { caught, navigations } = await runUnitLoads(
+        [{ html: driftHtml, url: PLACE_URL }],
+        placePayload,
+        PLACE_URL,
+      );
+      expect(navigations).toHaveLength(1);
+      expectSelectorChanged(caught);
+      const fault = caught as RuntimeFault;
+      expect(fault.message).toMatch(
+        /^Google Maps page did not expose a known result or place selector\b/,
+      );
+      expect(fault.message).toContain('(diag ');
+      expect(fault.message).toContain('state=selector_changed');
+      expect(fault.message).toContain('headings=1');
+      expect(fault.message).toMatch(/polls=\d+ waitedMs=\d+/);
+      expect(Buffer.byteLength(fault.message)).toBeLessThan(500);
+      for (const leak of ['SECRET-DRIFT-COPY', 'Cafe', '0901', 'http', '127.0.0.1']) {
+        expect(fault.message).not.toContain(leak);
+      }
+    });
+
     test('place unit with a real place card (data rows) still extracts the place', async () => {
       const html = `${SEARCH_BOX}<div><h1>Cafe Sam</h1>
         <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
