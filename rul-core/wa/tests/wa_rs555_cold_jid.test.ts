@@ -2,9 +2,9 @@
  * RS #555 (Bug A): WhatsApp worker outbox regression tests (real `rsale-wa-worker` ELF64 + MockWaEdgeServer, temp DB only).
  *
  * Verifies:
- *  1. Defense-in-depth: legacy/raw `external_thread_id` (`+971554288900`, no `@s.whatsapp.net`) is normalized
+ *  1. Defense-in-depth: legacy/raw `external_thread_id` (`+971500000900`, no `@s.whatsapp.net`) is normalized
  *     in memory -> usync -> cold-JID prekey fetch -> X3DH `pkmsg` delivered cleanly without mutating the DB row.
- *  2. Cold-JID first-ever message to `84909411668@s.whatsapp.net` (0 prior Signal sessions): usync + prekey
+ *  2. Cold-JID first-ever message to `84900000668@s.whatsapp.net` (0 prior Signal sessions): usync + prekey
  *     fetch + X3DH `pkmsg` decrypts byte-exact on the recipient's independent Signal session.
  *  3. `not_on_whatsapp` detection via `<contact type="out"/>` in usync result -> permanent failure with
  *     `not_on_whatsapp` error + suppression list entry, 0 stanzas sent.
@@ -147,15 +147,15 @@ const jobState = (rig: Rig, mid: number) =>
     .get(mid) as { status: string; last_error: string | null };
 
 describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, cold-JID prekey & not_on_whatsapp", () => {
-  test("1. Raw legacy external_thread_id '+971554288900' is normalized in-memory -> usync -> prekey -> pkmsg sent (DB row untouched)", async () => {
+  test("1. Raw legacy external_thread_id '+971500000900' is normalized in-memory -> usync -> prekey -> pkmsg sent (DB row untouched)", async () => {
     if (skip()) return;
     const rig = await makeRig("raw-jid");
     try {
-      const mid = enqueue(rig, "+971554288900", "Hello UAE cold lead");
+      const mid = enqueue(rig, "+971500000900", "Hello UAE cold lead");
       const sent = await rig.edge.waitForOutboundMessage(1, 15000);
-      expect(sent.node.attrs.to).toBe("971554288900@s.whatsapp.net");
-      expect(rig.edge.usyncRequests.some((r) => r.jids.includes("971554288900@s.whatsapp.net"))).toBe(true);
-      expect(rig.edge.preKeyFetchRequests.some((r) => r.jids.includes("971554288900@s.whatsapp.net"))).toBe(true);
+      expect(sent.node.attrs.to).toBe("971500000900@s.whatsapp.net");
+      expect(rig.edge.usyncRequests.some((r) => r.jids.includes("971500000900@s.whatsapp.net"))).toBe(true);
+      expect(rig.edge.preKeyFetchRequests.some((r) => r.jids.includes("971500000900@s.whatsapp.net"))).toBe(true);
       const kids = Array.isArray(sent.node.content) ? sent.node.content : [];
       expect(kids.some((c: any) => c.tag === "enc" && c.attrs.type === "pkmsg")).toBe(true);
       await pollUntil(() => jobState(rig, mid).status === "completed", 10000, 50, "job completed");
@@ -163,17 +163,17 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
       const row = rig.db
         .query("SELECT external_thread_id FROM channel_conversations WHERE channel_account_id = ?")
         .get(rig.accountId) as { external_thread_id: string };
-      expect(row.external_thread_id).toBe("+971554288900");
+      expect(row.external_thread_id).toBe("+971500000900");
     } finally {
       await rig.stop();
     }
   }, T);
 
-  test("2. Cold JID '84909411668@s.whatsapp.net' (0 prior Signal sessions) fetches prekey & sends pkmsg cleanly", async () => {
+  test("2. Cold JID '84900000668@s.whatsapp.net' (0 prior Signal sessions) fetches prekey & sends pkmsg cleanly", async () => {
     if (skip()) return;
     const rig = await makeRig("cold-jid");
     try {
-      const target = "84909411668@s.whatsapp.net";
+      const target = "84900000668@s.whatsapp.net";
       const mid = enqueue(rig, target, "Chao khach moi");
       const sent = await rig.edge.waitForOutboundMessage(1, 15000);
       expect(sent.node.attrs.to).toBe(target);
@@ -188,7 +188,7 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
     if (skip()) return;
     const rig = await makeRig("not-on-wa-contact", { autoRespondUsync: false });
     try {
-      const target = "971554288901@s.whatsapp.net";
+      const target = "971500000901@s.whatsapp.net";
       const mid = enqueue(rig, target, "Unregistered contact");
       await pollUntil(() => rig.edge.usyncRequests.length >= 1, 10000, 50, "usync request");
       const req = rig.edge.usyncRequests[0]!;
@@ -219,7 +219,7 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
       expect(jobState(rig, mid).last_error ?? "").toContain("not_on_whatsapp");
       expect(rig.edge.outboundMessages.length).toBe(0);
       const supp = rig.db
-        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971554288901'")
+        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971500000901'")
         .get() as { reason: string } | null;
       expect(supp?.reason).toBe("invalid_number");
     } finally {
@@ -231,7 +231,7 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
     if (skip()) return;
     const rig = await makeRig("not-on-wa-404", { autoRespondPreKey: false });
     try {
-      const target = "971554288902@s.whatsapp.net";
+      const target = "971500000902@s.whatsapp.net";
       rig.edge.usyncDevices.set(target, []);
       const mid = enqueue(rig, target, "Unregistered 404");
       await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "prekey fetch request");
@@ -257,7 +257,7 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
       expect(jobState(rig, mid).last_error ?? "").toContain("not_on_whatsapp");
       expect(rig.edge.outboundMessages.length).toBe(0);
       const supp = rig.db
-        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971554288902'")
+        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971500000902'")
         .get() as { reason: string } | null;
       expect(supp?.reason).toBe("invalid_number");
     } finally {
@@ -269,7 +269,7 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
     if (skip()) return;
     const rig = await makeRig("pk-500-no-supp", { autoRespondPreKey: false });
     try {
-      const target = "971554288903@s.whatsapp.net";
+      const target = "971500000903@s.whatsapp.net";
       rig.edge.usyncDevices.set(target, []);
       const mid = enqueue(rig, target, "Transient prekey 500");
       await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "prekey fetch request");
@@ -297,7 +297,7 @@ describe("RS #555 Bug A: WhatsApp outbox defense-in-depth JID normalization, col
       expect(err).not.toContain("not_on_whatsapp");
       expect(rig.edge.outboundMessages.length).toBe(0);
       const supp = rig.db
-        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971554288903'")
+        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971500000903'")
         .get() as { reason: string } | null;
       expect(supp).toBeNull();
     } finally {

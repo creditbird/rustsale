@@ -3,8 +3,8 @@
  * against the real `rsale-media-worker` ELF64 binary + production `legacy_schema.sql` (temp DB only).
  *
  * Verifies:
- *  1. WhatsApp phone normalization (`+971554288900`, `+84909411668`, `0909411668`, `+84 909-411.668`,
- *     `00971554288900`, `@s.whatsapp.net`, `@c.us`, `@lid`, `@g.us`) -> canonical `external_thread_id`.
+ *  1. WhatsApp phone normalization (`+971500000900`, `+84900000668`, `0900000668`, `+84 900-000.668`,
+ *     `00971500000900`, `@s.whatsapp.net`, `@c.us`, `@lid`, `@g.us`) -> canonical `external_thread_id`.
  *  2. Deduplication across equivalent phone formats (reuses the same conversation row).
  *  3. Upsert of `channel_identities` (`identity_namespace='phone'`, `external_id=<digits>`) +
  *     `conversation_participants` + automatic `leads` phone_match linking.
@@ -126,7 +126,7 @@ beforeAll(async () => {
       (1, 'whatsapp', 'wa-acct-1', 'WA Main', 1, 'connected', '${now}', '${now}'),
       (2, 'messenger', 'fb-acct-2', 'FB Disconnected', 1, 'disconnected', '${now}', '${now}');
     INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency)
-    VALUES (42, 'Khach VN Test', 'Demo Co', 'NEW', 0, '${now}', '', '', '0909411668', 'VND');
+    VALUES (42, 'Khach VN Test', 'Demo Co', 'NEW', 0, '${now}', '', '', '0900000668', 'VND');
   `);
 
   worker = new MediaWorkerClient(binPath, dataDir);
@@ -139,10 +139,10 @@ afterAll(async () => {
 });
 
 describe("RS #555 Bug A: outbox_ops startDirect WhatsApp JID normalization & channel auto-resolution", () => {
-  test("normalizes international +971554288900 -> 971554288900@s.whatsapp.net and upserts identity + participant", async () => {
+  test("normalizes international +971500000900 -> 971500000900@s.whatsapp.net and upserts identity + participant", async () => {
     const res = await worker.call("conversationNetwork.startDirect", {
       channel: "whatsapp",
-      phoneOrExternalId: "+971554288900",
+      phoneOrExternalId: "+971500000900",
       initialMessage: "Hello UAE test",
     });
     expect(res.err).toBeUndefined();
@@ -155,21 +155,21 @@ describe("RS #555 Bug A: outbox_ops startDirect WhatsApp JID normalization & cha
       .query("SELECT external_thread_id, kind, title FROM channel_conversations WHERE id = ?")
       .get(res.ok.conversationId) as { external_thread_id: string; kind: string; title: string };
     expect(conv).toEqual({
-      external_thread_id: "971554288900@s.whatsapp.net",
+      external_thread_id: "971500000900@s.whatsapp.net",
       kind: "direct",
-      title: "+971554288900",
+      title: "+971500000900",
     });
 
     const ident = db
       .query(
-        "SELECT id, identity_namespace, external_id, normalized_address, display_name, link_source FROM channel_identities WHERE channel='whatsapp' AND channel_account_id=1 AND external_id='971554288900'",
+        "SELECT id, identity_namespace, external_id, normalized_address, display_name, link_source FROM channel_identities WHERE channel='whatsapp' AND channel_account_id=1 AND external_id='971500000900'",
       )
       .get() as any;
     expect(ident).toMatchObject({
       identity_namespace: "phone",
-      external_id: "971554288900",
-      normalized_address: "971554288900",
-      display_name: "+971554288900",
+      external_id: "971500000900",
+      normalized_address: "971500000900",
+      display_name: "+971500000900",
       link_source: "unlinked",
     });
 
@@ -179,17 +179,17 @@ describe("RS #555 Bug A: outbox_ops startDirect WhatsApp JID normalization & cha
     expect(part?.ok).toBe(1);
   });
 
-  test("normalizes +84909411668, 0909411668, and formatted +84 909-411.668 to the SAME 84909411668@s.whatsapp.net & links matching lead", async () => {
+  test("normalizes +84900000668, 0900000668, and formatted +84 900-000.668 to the SAME 84900000668@s.whatsapp.net & links matching lead", async () => {
     const r1 = await worker.call("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "+84909411668",
+      phoneOrExternalId: "+84900000668",
       initialMessage: "Msg 1",
     });
     expect(r1.err).toBeUndefined();
 
     const r2 = await worker.call("conversationNetwork.startDirect", {
       channel: "whatsapp",
-      phoneOrExternalId: "0909411668",
+      phoneOrExternalId: "0900000668",
       initialMessage: "Msg 2",
     });
     expect(r2.err).toBeUndefined();
@@ -197,16 +197,16 @@ describe("RS #555 Bug A: outbox_ops startDirect WhatsApp JID normalization & cha
 
     const r3 = await worker.call("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "+84 (909)-411.668",
+      phoneOrExternalId: "+84 (900)-000.668",
     });
     expect(r3.err).toBeUndefined();
     expect(r3.ok.conversationId).toBe(r1.ok.conversationId);
-    expect(r3.ok.externalThreadId).toBe("84909411668@s.whatsapp.net");
+    expect(r3.ok.externalThreadId).toBe("84900000668@s.whatsapp.net");
     expect(r3.ok.status).toBe("created");
 
     const ident = db
       .query(
-        "SELECT lead_id, link_source FROM channel_identities WHERE channel='whatsapp' AND channel_account_id=1 AND external_id='84909411668'",
+        "SELECT lead_id, link_source FROM channel_identities WHERE channel='whatsapp' AND channel_account_id=1 AND external_id='84900000668'",
       )
       .get() as { lead_id: number | null; link_source: string };
     expect(ident.lead_id).toBe(42);
