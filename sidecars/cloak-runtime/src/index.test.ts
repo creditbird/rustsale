@@ -1687,12 +1687,12 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
     });
 
     const emailResp = await dispatch(
-      { id: 'em-1', command: 'enrich_email', payload: { url: 'https://company.vn' } },
+      { id: 'em-1', command: 'enrich_email', payload: { url: 'https://company.test' } },
       runtime({
         enrichEmail: async () => ({
           status: 'found',
-          email: 'sales@company.vn',
-          finalUrl: 'https://company.vn/lien-he',
+          email: 'sales@company.test',
+          finalUrl: 'https://company.test/lien-he',
         }),
       }),
     );
@@ -1701,8 +1701,8 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
       ok: true,
       result: {
         status: 'found',
-        email: 'sales@company.vn',
-        finalUrl: 'https://company.vn/lien-he',
+        email: 'sales@company.test',
+        finalUrl: 'https://company.test/lien-he',
       },
     });
   });
@@ -1805,7 +1805,7 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
       'http://192.168.1.10/',
       'http://[::1]/',
       'file:///etc/passwd',
-      'https://user:pass@company.vn/',
+      'https://user:pass@company.test/',
     ]) {
       await expect(enrichEmailFromWebsite({ url: forbiddenUrl })).rejects.toMatchObject({
         kind: 'invalid_input',
@@ -1817,7 +1817,7 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
     let fetchCalled = false;
     await expect(
       enrichEmailFromWebsite(
-        { url: 'https://rebind.company.vn/' },
+        { url: 'https://rebind.company.test/' },
         {
           dnsLookup: async () => ['169.254.169.254'],
           fetchFn: async () => {
@@ -1984,7 +1984,7 @@ describe('result feed readiness on search pages (RS #585)', () => {
       '<input id="searchboxinput" name="q" value="Nhà hát Lớn Hà Nội">' +
       '<div role="main"><h1>Nhà hát Lớn Hà Nội</h1><button aria-label="Zoom in">+</button>' +
       '<button data-item-id="address" aria-label="Address: 1 Tràng Tiền">1 Tràng Tiền</button>' +
-      '<button data-item-id="phone:tel:0243933 0113" aria-label="Phone">024 3933 0113</button></div>' +
+      '<button data-item-id="phone:tel:0900000113" aria-label="Phone">0900 000 113</button></div>' +
       `<meta property="og:url" content="${FIXTURE_BASE}/place/Opera/data=!4m7!3m6!1s0xopera!8m2!3d21.0243!4d105.8575">`;
     const result = (await withFixturePage(html, SEARCH_URL, (page) =>
       scrapeUnitOnPage(page, payload as never, navigate),

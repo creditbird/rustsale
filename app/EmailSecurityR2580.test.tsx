@@ -108,7 +108,7 @@ test("RS #580 R2 B3: entity-encoded javascript:/vbscript:/data:text/html/data:im
     expect(out.includes("<object")).toBe(false);
   }
   // Harmless URLs stay.
-  expect(sanitizeEmailHtml(`<a href="https://creditbird.vn/x">x</a>`).includes("https://creditbird.vn/x")).toBe(true);
+  expect(sanitizeEmailHtml(`<a href="https://example.org/x">x</a>`).includes("https://example.org/x")).toBe(true);
   expect(sanitizeEmailHtml(`<img src="data:image/png;base64,AAAA">`).includes("data:image/png")).toBe(true);
   expect(isDangerousEmailUrl("javascript&colon;alert(1)")).toBe(true);
   expect(isDangerousEmailUrl("https://ok.test")).toBe(false);
@@ -156,7 +156,7 @@ test("RS #580 R2 B3 zero-click: onError ERR_ACCESS_DENIED only records a pending
   const confirmBody = src.slice(end, end + 400);
   expect(confirmBody.includes("openEmailExternalUrl")).toBe(true);
   // a denied navigation still yields a safe url; javascript: yields none
-  expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "https://creditbird.vn/a" })).toBe("https://creditbird.vn/a");
+  expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "https://example.org/a" })).toBe("https://example.org/a");
   expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "javascript:alert(1)" })).toBe(null);
 });
 
@@ -165,7 +165,7 @@ test("RS #580 R2 B3 zero-click: EmailLinkConfirm shows host, Mở/Hủy test ids
   expect(confirmSrc.includes("-open")).toBe(true);
   expect(confirmSrc.includes("-cancel")).toBe(true);
   expect(/#[0-9a-fA-F]{3,8}\b/u.test(confirmSrc)).toBe(false);
-  expect(emailLinkDisplay("https://creditbird.vn/path?q=1").includes("creditbird.vn")).toBe(true);
+  expect(emailLinkDisplay("https://example.org/path?q=1").includes("example.org")).toBe(true);
   expect(emailLinkDisplay(`https://x.test/${"a".repeat(300)}`).length).toBeLessThan(120);
   expect(EmailReaderModal.toString().includes("EmailLinkConfirm")).toBe(true);
 });
