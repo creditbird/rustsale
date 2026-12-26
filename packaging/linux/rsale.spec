@@ -54,7 +54,7 @@ cp -a . %{buildroot}/
 
 %changelog
 * Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-66
-- RS #600 (PR #686): the agent flow no longer breaks. `rsale-cli chat timeline` / `contacts timeline --before` and the `rsale-mcp` / daemon `/mcp` `read_timeline` tool take the `nextCursor` object, so page 2 works instead of failing with -100; the bundled SKILL.md now shows `rsale-cli serve --data-dir "$HOME/.local/share/rsale"` (the flag is required) and tells `rsale-mcp` users where the daemon and token are; includes everything in 0.1.0-65 (0 Rust, no schema change)
+- RS #600 (PR #686): the agent flow no longer breaks. `rsale-cli chat timeline` / `contacts timeline --before` and the `rsale-mcp` / daemon `/mcp` `read_timeline` tool take the `nextCursor` object, so page 2 works instead of failing with -100; the bundled agent guide now shows the required `--data-dir` flag for `rsale-cli serve` and tells `rsale-mcp` users where the daemon and token are; includes everything in 0.1.0-65 (0 Rust, no schema change)
 
 * Sat Dec 26 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-65
 - RS #680 (PR #681): the Google Maps scraper now waits for the place URL when a search opens a single place directly, so that place is no longer lost or reported as an error; includes everything in 0.1.0-64 (0 Rust, no schema change)
