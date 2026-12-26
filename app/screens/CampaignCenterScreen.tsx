@@ -1,7 +1,7 @@
 import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import { Accounts, Campaigns, Leads, Templates } from "../stores/coreBridge";
 import { categoriesPage, readPages } from "../stores/crmPages";
-import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, CategorySelect, Checkbox, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
 import { Button as Base } from "nsh/base";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
@@ -913,15 +913,20 @@ export function CampaignCenterScreen() {
       <Modal open={enrolFor() !== null} title={`Ghi danh vào: ${enrolFor()?.name ?? ""}`}
         onClose={() => enrolFor.set(null)} class="m-auto h-[560px] max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="flex-1 gap-3">
-          <Input testID="cc-enrol-search" variant="search" value={search()} placeholder="Tìm theo tên, SĐT, công ty"
-            onValue={(v) => { search.set(v); void loadLeads(); }} />
-          <View class="flex-row flex-wrap gap-1">
-            <Chip testID="cc-enrol-cat-all" label="Tất cả" selected={categoryId() === null} onPress={() => { categoryId.set(null); void loadLeads(); }} />
-            <Each of={categories()} key={(c) => String(c.id)}>
-              {(c) => (
-                <Chip testID={`cc-enrol-cat-${c().id}`} label={c().name} selected={categoryId() === c().id} onPress={() => { categoryId.set(c().id); void loadLeads(); }} />
-              )}
-            </Each>
+          <View class="flex-row items-center gap-2">
+            <View class="min-w-0 flex-1">
+              <Input testID="cc-enrol-search" variant="search" value={search()} placeholder="Tìm theo tên, SĐT, công ty"
+                onValue={(v) => { search.set(v); void loadLeads(); }} />
+            </View>
+            <View class="w-56 shrink-0">
+              <CategorySelect
+                testID="cc-enrol-category"
+                categories={categories()}
+                value={categoryId()}
+                allowAll
+                onChange={(id) => { categoryId.set(id); void loadLeads(); }}
+              />
+            </View>
           </View>
           <View class="flex-row items-center gap-2">
             <Button testID="cc-enrol-all" label={`Chọn tất cả (${leads().length})`} size="sm"

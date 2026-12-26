@@ -668,8 +668,11 @@ test("8.3 LeadsScreen keeps stale rows visible (zero LoadingState flicker) while
   await app.waitFor(`id:lead-row-${idA}`);
 
   // Switch filter to category -> triggers SWR reload() taking 120ms
-  await app.waitFor(`id:lead-cat-${catId}`);
-  await app.press(`id:lead-cat-${catId}`);
+  await app.waitFor("id:lead-filter-category-trigger");
+  await app.press("id:lead-filter-category-trigger");
+  await app.waitFor(`id:lead-filter-category-item-${catId}`);
+  await app.press(`id:lead-filter-category-item-${catId}`);
+  await app.waitFor(`id:lead-filter-category-item-${catId}`, { state: "gone" });
   await app.waitFor(`id:lead-row-${idB}`);
   await app.waitUntil(() => !app.shows(`id:lead-row-${idA}`));
 

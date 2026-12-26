@@ -1,6 +1,6 @@
 import { List, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, LoadingState, ROW, Select } from "../ui";
+import { Badge, Button, CARD, CategorySelect, Chip, EmptyState, ErrorState, Input, LoadingState, ROW, Select } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { SEGMENTATIONS, type OutreachPicker, type Segmentation } from "../stores/outreach";
 
@@ -41,14 +41,14 @@ export function OutreachLeads(props: OutreachLeadsProps) {
         <View class="w-64">
           <Input testID={t("search")} variant="search" value={p.search()} placeholder="Tìm tên, công ty, SĐT…" onValue={p.setSearch} />
         </View>
-        <View class="w-48">
-          <Select testID={t("category")}
-            label="Danh mục"
-            items={[{ value: "all", title: "Tất cả danh mục" },
-            ...p.categories().map((c) => ({ value: String(c.id), title: c.name }))]}
-            value={p.categoryId() === null ? "all" : String(p.categoryId())}
-            placeholder="Tất cả danh mục"
-            onValue={(value) => p.setCategory(value === null || value === "all" ? null : Number(value))} />
+        <View class="w-56">
+          <CategorySelect
+            testID={t("category")}
+            categories={p.categories()}
+            value={p.categoryId()}
+            allowAll
+            onChange={(id) => p.setCategory(id)}
+          />
         </View>
         <If when={props.showSegmentation ?? true}>
           <Each of={SEGMENTATIONS} key={(s) => s.key}>

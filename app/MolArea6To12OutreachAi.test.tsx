@@ -620,10 +620,13 @@ test("Area 6 (Chiến dịch): molecular CRUD, steps, delays, conditions, templa
   await app.waitUntil(() => has(app, "Tạm dừng"));
   await app.press("id:cc-refresh");
 
-  // Enrol modal: category filter, select all, clear, individual checkbox, confirm
+  // Enrol modal: category filter via CategorySelect, select all, clear, individual checkbox, confirm
   await app.press(`id:cc-enrol-${id}`);
-  await app.waitFor(`id:cc-enrol-cat-${catId}`);
-  await app.press(`id:cc-enrol-cat-${catId}`);
+  await app.waitFor("id:cc-enrol-category-trigger");
+  await app.press("id:cc-enrol-category-trigger");
+  await app.waitFor(`id:cc-enrol-category-item-${catId}`);
+  await app.press(`id:cc-enrol-category-item-${catId}`);
+  await app.waitFor(`id:cc-enrol-category-item-${catId}`, { state: "gone" });
   await app.waitFor(`id:cc-enrol-lead-${leadId}`);
   await app.press("id:cc-enrol-all");
   await app.waitUntil(() => has(app, "Đã chọn 1 khách"));

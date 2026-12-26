@@ -1,7 +1,8 @@
-import { effect, signal, Text, View } from "nsh";
-import { Campaigns } from "../stores/coreBridge";
-import { LeadsMore, Templates, Zalo } from "../stores/coreBridge";
-import { Badge, Button, Chip, DetailPanel, IconButton, Input, Modal, Section, Select, Textarea } from "../ui";
+import { computed, effect, signal, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Campaigns, Categories, LeadsMore, Templates, Zalo } from "../stores/coreBridge";
+import { categoriesPage, readPages } from "../stores/crmPages";
+import { Badge, Button, CategorySelect, Chip, DetailPanel, FOCUS, Icon, IconButton, Input, Modal, PRESS, Section, Select, Textarea, Tooltip, type CategoryOption } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { notify, report } from "../stores/toast";
 import { hasValidZaloUid, isVnMobile, parseZaloOutreachResult } from "../stores/zaloTarget";
@@ -102,6 +103,8 @@ export interface LeadDetailProps {
   initialEditing?: boolean;
   /** Incremented by the host screen to jump directly into edit mode for the active lead. */
   editTrigger?: () => number;
+  /** Called after the user attaches or detaches a category on this lead. */
+  onCategoriesChanged?: () => void;
 }
 
 export interface ZaloAccount {
@@ -179,6 +182,62 @@ export function LeadDetail(props: LeadDetailProps) {
   const emailTemplateId = signal<number | null>(null);
   const emailBusy = signal(false);
   const emailError = signal<string | null>(null);
+  const leadCategories = signal<CategoryOption[]>([]);
+  const allCategories = signal<CategoryOption[]>([]);
+  const categoryBusy = signal(false);
+  let catLoadGen = 0;
+
+  const availableCategories = computed<CategoryOption[]>(() => {
+    const assignedIds = new Set(leadCategories().map((c) => c.id));
+    return allCategories().filter((c) => !assignedIds.has(c.id));
+  });
+
+  const loadCategories = async (leadId: number) => {
+    catLoadGen += 1;
+    const mine = catLoadGen;
+    const [assigned, all] = await Promise.all([
+      Promise.resolve().then(() => Categories.forLead(leadId)).catch(() => []),
+      readPages((after) => categoriesPage(after), 5).then((p) => p.items).catch(() => []),
+    ]);
+    if (mine !== catLoadGen || props.lead().id !== leadId) return;
+    leadCategories.set(Array.isArray(assigned) ? (assigned as CategoryOption[]) : []);
+    allCategories.set(Array.isArray(all) ? (all as CategoryOption[]) : []);
+  };
+
+  const attachCategory = async (categoryId: number | null) => {
+    if (categoryId === null || categoryBusy()) return;
+    const lead = props.lead();
+    categoryBusy.set(true);
+    try {
+      await Categories.addLeads([lead.id], categoryId);
+      const added = allCategories().find((c) => c.id === categoryId);
+      if (added && !leadCategories().some((c) => c.id === categoryId)) {
+        leadCategories.set([...leadCategories(), added]);
+      }
+      notify("Đã gắn danh mục", "success");
+      props.onCategoriesChanged?.();
+    } catch (e) {
+      report(e, { retry: () => { void attachCategory(categoryId); } });
+    } finally {
+      categoryBusy.set(false);
+    }
+  };
+
+  const detachCategory = async (category: CategoryOption) => {
+    if (categoryBusy()) return;
+    const lead = props.lead();
+    categoryBusy.set(true);
+    try {
+      await Categories.removeLeads([lead.id], category.id);
+      leadCategories.set(leadCategories().filter((c) => c.id !== category.id));
+      notify("Đã gỡ danh mục", "success");
+      props.onCategoriesChanged?.();
+    } catch (e) {
+      report(e, { retry: () => { void detachCategory(category); } });
+    } finally {
+      categoryBusy.set(false);
+    }
+  };
 
   const zaloLabel = (account: ZaloAccount) => account.display_name || account.account_key;
   const hasValidZaloAccount = () =>
@@ -381,6 +440,9 @@ export function LeadDetail(props: LeadDetailProps) {
     lastLeadId = lead.id;
     lastEditTrigger = trigger;
 
+    if (isFirstRun || leadChanged) {
+      void loadCategories(lead.id);
+    }
     if (props.onSave !== undefined && ((triggerChanged && trigger > 0) || (isFirstRun && props.initialEditing === true))) {
       startEdit();
     } else if (leadChanged || (triggerChanged && trigger === 0)) {
@@ -509,6 +571,52 @@ export function LeadDetail(props: LeadDetailProps) {
                   onPress={() => { void openEmail(); }} />
               </View>
             </If>
+
+            <Section title="Danh mục">
+              <View testID="lead-detail-categories" class="gap-2">
+                <If when={leadCategories().length === 0}>
+                  <Text testID="lead-detail-cat-empty" class="text-[13px] text-ink-secondary">Chưa gắn danh mục.</Text>
+                </If>
+                <If when={leadCategories().length > 0}>
+                  <View class="flex-row flex-wrap gap-1.5">
+                    <Each of={leadCategories()} key={(c) => String(c.id)}>
+                      {(c) => (
+                        <View
+                          testID={`lead-detail-cat-${c().id}`}
+                          tooltip={<Tooltip text={c().name} placement="top" delay={250} />}
+                          class="max-w-full flex-row items-center gap-1 rounded-full bg-ink/8 py-0.5 pl-2.5 pr-1"
+                        >
+                          <Icon name="tag" size={12} class="shrink-0 tint-ink-secondary" />
+                          <Text class="min-w-0 max-w-[220px] truncate text-xs font-medium text-ink">{c().name}</Text>
+                          <BaseButton
+                            testID={`lead-detail-cat-remove-${c().id}`}
+                            accessibilityLabel={`Gỡ danh mục ${c().name}`}
+                            tooltip={<Tooltip text="Gỡ danh mục" placement="top" delay={250} />}
+                            disabled={categoryBusy()}
+                            onPress={() => { void detachCategory(c()); }}
+                            class={`h-4 w-4 shrink-0 items-center justify-center rounded-full cursor-pointer disabled:cursor-default disabled:opacity-40 ${PRESS} ${FOCUS}`}
+                          >
+                            <Icon name="x" size={11} class="tint-ink-secondary" />
+                          </BaseButton>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+                <If when={availableCategories().length > 0}>
+                  <CategorySelect
+                    testID="lead-detail-cat-add"
+                    label="Gắn danh mục"
+                    placeholder="Thêm danh mục…"
+                    categories={availableCategories()}
+                    value={null}
+                    cleanable={false}
+                    disabled={categoryBusy()}
+                    onChange={(id) => { void attachCategory(id); }}
+                  />
+                </If>
+              </View>
+            </Section>
 
             <Section title="Hoạt động gần đây">
               <If when={props.activities().length === 0}>

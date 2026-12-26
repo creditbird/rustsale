@@ -1,7 +1,7 @@
-import { computed, List, signal, Text, View } from "nsh";
+import { computed, List, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Categories, Leads } from "../stores/coreBridge";
-import { Badge, Button, CARD, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, ROW } from "../ui";
+import { Badge, Button, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, Modal, ROW, Tooltip } from "../ui";
 import { tone, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { PAGE, categoriesPage, categoryLeadsPage, readPages } from "../stores/crmPages";
@@ -12,20 +12,27 @@ interface Category { id: number; name: string }
 /** The category list reads at most this many pages of 200 (1,000 categories); a person never makes that many. */
 const CATEGORY_PAGES = 5;
 
-const LEAD_COLUMNS: { label: string; w: string }[] = [
-  { label: "Tên", w: "flex-[2]" },
-  { label: "Công ty", w: "flex-[2]" },
-  { label: "Điện thoại", w: "flex-1" },
-  { label: "Trạng thái", w: "flex-1" },
+/** Below this content width (e.g. 960x600 window with sidebar open), narrow the left pane from 320px to 256px. */
+const COMPACT_SIDEBAR_THRESHOLD = 860;
+
+const LEAD_COLUMNS: { key: string; label: string; w: string }[] = [
+  { key: "name", label: "Tên", w: "flex-[2]" },
+  { key: "company", label: "Công ty", w: "flex-[2]" },
+  { key: "phone", label: "Điện thoại", w: "flex-1" },
+  { key: "status", label: "Trạng thái", w: "w-32 shrink-0" },
 ];
 
-/** Categories: the category list on the left, its leads on the right, with add, create and delete. */
+/** Categories: responsive searchable sidebar on the left, compact add/filter toolbar + customer table on the right. */
 export function CategoriesScreen() {
+  const screenWidth = signal(0);
+  const compactSidebar = () => screenWidth() > 0 && screenWidth() < COMPACT_SIDEBAR_THRESHOLD;
   const categories = signal<Category[]>([]);
+  const catSearch = signal("");
   const ready = signal(false);
   const failed = signal(false);
   const selectedId = signal<number | null>(null);
   const leads = signal<Lead[]>([]);
+  const leadsFilter = signal("");
   const leadsReady = signal(false);
   const leadsFailed = signal(false);
   /** The cursor of the next page of the open category's leads, or null when every lead is loaded. */
@@ -41,7 +48,40 @@ export function CategoriesScreen() {
   const saving = signal(false);
   const removingLead = signal(false);
 
+  const filteredCategories = computed(() => {
+    const q = catSearch().trim().toLowerCase();
+    if (q === "") return categories();
+    return categories().filter((c) => c.name.toLowerCase().includes(q));
+  });
+
+  const selectedCategory = computed(() => categories().find((c) => c.id === selectedId()) ?? null);
+
+  const filteredLeads = computed(() => {
+    const q = leadsFilter().trim().toLowerCase();
+    if (q === "") return leads();
+    return leads().filter((l) =>
+      l.name.toLowerCase().includes(q)
+      || (l.company ?? "").toLowerCase().includes(q)
+      || (l.phone ?? "").toLowerCase().includes(q)
+      || (l.email ?? "").toLowerCase().includes(q),
+    );
+  });
+
   const available = computed(() => addRows().filter((r) => !leads().some((l) => l.id === r.id)));
+
+  const countText = () => {
+    const total = categories().length;
+    if (catSearch().trim() === "") return `${total} danh mục`;
+    return `${filteredCategories().length} / ${total} danh mục`;
+  };
+
+  const detailCaption = () => {
+    if (!leadsReady()) return "Đang mở…";
+    if (leadsFailed()) return "Chưa tải được";
+    const suffix = leadsNext() !== null ? "+" : "";
+    if (leadsFilter().trim() !== "") return `${filteredLeads().length} / ${leads().length}${suffix} khách`;
+    return `${leads().length}${suffix} khách`;
+  };
 
   const loadCategories = async () => {
     try {
@@ -77,7 +117,7 @@ export function CategoriesScreen() {
     }
   };
 
-  /** Appends the next page of the open category's leads (the "Tải thêm" button). */
+  /** Appends the next page of the open category's customers (the "Tải thêm" button). */
   const loadMoreLeads = async () => {
     const id = selectedId();
     const after = leadsNext();
@@ -99,6 +139,7 @@ export function CategoriesScreen() {
     selectedId.set(category.id);
     leads.set([]);
     leadsNext.set(null);
+    leadsFilter.set("");
     addSearch.set("");
     addRows.set([]);
     void loadLeads(category.id);
@@ -148,6 +189,7 @@ export function CategoriesScreen() {
     if (selectedId() === category.id) {
       selectedId.set(null);
       leads.set([]);
+      leadsFilter.set("");
     }
     await loadCategories();
   };
@@ -172,7 +214,7 @@ export function CategoriesScreen() {
     adding.set(true);
     try {
       await Categories.addLeads([lead.id], id);
-      notify("Đã thêm lead vào danh mục", "success");
+      notify("Đã thêm khách vào danh mục", "success");
       addRows.set(addRows().filter((r) => r.id !== lead.id));
       await loadLeads(id);
     } catch (e) {
@@ -190,7 +232,7 @@ export function CategoriesScreen() {
     removingLead.set(true);
     try {
       await Categories.removeLeads([lead.id], id);
-      notify("Đã bỏ lead khỏi danh mục", "success");
+      notify("Đã bỏ khách khỏi danh mục", "success");
       await loadLeads(id);
     } catch (e) {
       report(e, {
@@ -205,98 +247,192 @@ export function CategoriesScreen() {
   void loadCategories();
 
   return (
-    <View class="min-h-0 flex-1 flex-row bg-app">
-      <View class="w-72 shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4">
-        <View class="flex-row items-center justify-between">
-          <Text class="text-[20px] font-semibold text-ink">Danh mục</Text>
+    <View
+      class="min-h-0 flex-1 flex-row bg-app"
+      onLayout={({ bounds }) => screenWidth.set(bounds.size.width)}
+    >
+      <View
+        class={`${compactSidebar() ? "w-64" : "w-80"} shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4`}
+      >
+        <View class="flex-row items-start justify-between gap-2">
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-[20px] font-semibold text-ink">Danh mục</Text>
+            <Text testID="cat-count" class="text-xs text-ink-secondary tabular-nums">
+              {ready() ? countText() : "Đang mở…"}
+            </Text>
+          </View>
           <Button testID="cat-create" label="Tạo" icon="plus" variant="primary" size="sm" onPress={openCreate} />
         </View>
+        <Input
+          testID="cat-search"
+          variant="search"
+          value={catSearch()}
+          placeholder="Tìm danh mục…"
+          onValue={(v) => catSearch.set(v)}
+        />
         <View class="min-h-0 flex-1">
-          <If when={!ready()}><LoadingState rows={4} /></If>
+          <If when={!ready()}><LoadingState rows={5} /></If>
           <If when={ready() && failed() && categories().length === 0}>
             <ErrorState message="Chưa tải được danh mục. Thử lại." onRetry={() => { void loadCategories(); }} />
           </If>
           <If when={ready() && !failed() && categories().length === 0}>
             <EmptyState icon="inbox" title="Chưa có danh mục" hint="Bấm “Tạo” để thêm danh mục đầu tiên." />
           </If>
-          <List testID="cat-list" each={categories()} keyExtractor={(c) => String(c.id)} estimatedItemSize={40} class="min-h-0 flex-1">
+          <If when={ready() && !failed() && categories().length > 0 && filteredCategories().length === 0}>
+            <EmptyState icon="search" title="Không tìm thấy danh mục" hint="Thử từ khoá khác hoặc tạo danh mục mới." />
+          </If>
+          <List testID="cat-list" each={filteredCategories()} keyExtractor={(c) => String(c.id)} estimatedItemSize={40} class="min-h-0 flex-1">
             {(row) => (
-              <View testID={`cat-row-${row().id}`} class="flex-row items-center gap-1">
-                <Base testID={`cat-open-${row().id}`} accessibilityLabel={row().name}
-                  selected={selectedId() === row().id} onPress={() => select(row())}
-                  class={`h-9 min-w-0 flex-1 flex-row items-center px-3 cursor-pointer disabled:cursor-default ${ROW}`}>
-                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{row().name}</Text>
+              <View testID={`cat-row-${row().id}`} class="flex-row items-center gap-1 py-0.5">
+                <Base
+                  testID={`cat-open-${row().id}`}
+                  accessibilityLabel={row().name}
+                  selected={selectedId() === row().id}
+                  tooltip={<Tooltip text={row().name} placement="right" delay={300} />}
+                  onPress={() => select(row())}
+                  class={`h-9 min-w-0 flex-1 flex-row items-center gap-2 px-2.5 cursor-pointer disabled:cursor-default ${ROW}`}
+                >
+                  <Icon
+                    name="tag"
+                    size={14}
+                    class={`shrink-0 ${selectedId() === row().id ? "tint-accent" : "tint-ink-tertiary"}`}
+                  />
+                  <Text
+                    class={`min-w-0 flex-1 truncate text-[13px] ${selectedId() === row().id ? "font-medium text-ink" : "text-ink"}`}
+                  >
+                    {row().name}
+                  </Text>
                 </Base>
-                <View class="shrink-0"><IconButton testID={`cat-del-${row().id}`} icon="trash-2" label="Xoá danh mục" onPress={() => removing.set(row())} /></View>
+                <View class="shrink-0">
+                  <IconButton
+                    testID={`cat-del-${row().id}`}
+                    icon="trash-2"
+                    iconSize={14}
+                    label="Xoá danh mục"
+                    tooltip="Xoá danh mục"
+                    iconClass="tint-ink-tertiary transition-colors duration-150 ease-out group-hover:tint-danger"
+                    class="group hover:bg-danger/10"
+                    onPress={() => removing.set(row())}
+                  />
+                </View>
               </View>
             )}
           </List>
         </View>
       </View>
 
-      <View class="min-w-0 flex-1 gap-3 p-6">
+      <View class={`min-w-0 flex-1 gap-3 ${compactSidebar() ? "p-4" : "p-6"}`}>
         <If when={selectedId() === null}>
-          <EmptyState icon="inbox" title="Chọn một danh mục" hint="Chọn danh mục bên trái để xem lead, hoặc tạo danh mục mới." />
+          <EmptyState icon="inbox" title="Chọn một danh mục" hint="Chọn danh mục bên trái để xem khách hàng, hoặc tạo danh mục mới." />
         </If>
         <If when={selectedId() !== null}>
           <View class="min-h-0 flex-1 gap-3">
             <View class="flex-row items-center justify-between gap-3">
-              <Text testID="cat-detail-name" class="min-w-0 flex-1 truncate text-[20px] font-semibold text-ink">
-                {categories().find((c) => c.id === selectedId())?.name ?? ""}
-              </Text>
-              <Text testID="cat-caption" class="text-xs text-ink-secondary tabular-nums">
-                {leadsReady() ? (leadsFailed() ? "Chưa tải được" : `${leads().length}${leadsNext() !== null ? "+" : ""} lead`) : "Đang mở…"}
+              <View
+                tooltip={<Tooltip text={selectedCategory()?.name ?? ""} placement="bottom" delay={250} />}
+                class="min-w-0 flex-1 flex-row items-center gap-2"
+              >
+                <Icon name="tag" size={16} class="shrink-0 tint-accent" />
+                <Text testID="cat-detail-name" class="min-w-0 flex-1 truncate text-[20px] font-semibold text-ink">
+                  {selectedCategory()?.name ?? ""}
+                </Text>
+              </View>
+              <Text testID="cat-caption" class="shrink-0 text-xs text-ink-secondary tabular-nums">
+                {detailCaption()}
               </Text>
             </View>
 
-            <View class={`gap-2 p-3 ${CARD}`}>
-              <Text class="text-xs font-medium text-ink-secondary">Thêm lead vào danh mục</Text>
-              <Input testID="cat-add-search" variant="search" value={addSearch()} placeholder="Tìm lead theo tên, công ty, SĐT…" onValue={searchAdd} />
+            <View class="gap-2">
+              <View class="flex-row flex-wrap items-center gap-2">
+                <View class="min-w-[180px] flex-1">
+                  <Input
+                    testID="cat-add-search"
+                    variant="search"
+                    value={addSearch()}
+                    placeholder="Tìm & thêm khách vào danh mục…"
+                    onValue={searchAdd}
+                  />
+                </View>
+                <View class={`${compactSidebar() ? "w-44" : "w-56"} shrink-0`}>
+                  <Input
+                    testID="cat-leads-filter"
+                    variant="search"
+                    value={leadsFilter()}
+                    placeholder="Lọc khách trong danh mục…"
+                    onValue={(v) => leadsFilter.set(v)}
+                  />
+                </View>
+              </View>
               <If when={addSearch().trim() !== ""}>
-                <View class="gap-1 rounded-[8px] bg-inset p-2">
+                <View testID="cat-add-results" class="max-h-[200px] gap-1 rounded-[8px] border border-edge bg-inset p-2">
                   <If when={available().length === 0}>
-                    <Text class="text-[13px] text-ink-secondary">Không còn lead nào để thêm.</Text>
+                    <Text class="px-2 py-1 text-[13px] text-ink-secondary">Không còn khách nào để thêm.</Text>
                   </If>
-                  <Each of={available()} key={(l) => String(l.id)}>
-                    {(l) => (
-                      <View class="flex-row items-center gap-2">
-                        <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{l().name}</Text>
-                        <Text class="min-w-0 truncate text-[13px] text-ink-secondary">{l().company ?? ""}</Text>
-                        <IconButton testID={`cat-add-${l().id}`} icon="plus" label="Thêm vào danh mục" onPress={() => { void addLead(l()); }} />
+                  <If when={available().length > 0}>
+                    <Scroll class="max-h-[180px]">
+                      <View class="gap-1">
+                        <Each of={available()} key={(l) => String(l.id)}>
+                          {(l) => (
+                            <View class="flex-row items-center gap-2 rounded-[6px] px-2 py-1 transition-colors duration-150 ease-out hover:bg-ink/6">
+                              <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{l().name}</Text>
+                              <Text class="min-w-0 truncate text-[13px] text-ink-secondary">{l().company ?? ""}</Text>
+                              <IconButton
+                                testID={`cat-add-${l().id}`}
+                                icon="plus"
+                                label="Thêm vào danh mục"
+                                tooltip="Thêm vào danh mục"
+                                onPress={() => { void addLead(l()); }}
+                              />
+                            </View>
+                          )}
+                        </Each>
                       </View>
-                    )}
-                  </Each>
+                    </Scroll>
+                  </If>
                 </View>
               </If>
             </View>
 
             <View class="min-h-0 flex-1">
               <View class="flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 py-2">
-                <Each of={LEAD_COLUMNS} key={(c) => c.label}>
+                <Each of={LEAD_COLUMNS} key={(c) => c.key}>
                   {(c) => (
-                    <View class={`${c().w} min-w-0`}>
+                    <View class={`${c().w} ${c().key === "phone" && compactSidebar() ? "hidden" : ""} min-w-0`}>
                       <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
                     </View>
                   )}
                 </Each>
-                <View class="w-16" />
+                <View class="w-10 shrink-0" />
               </View>
               <If when={!leadsReady()}><LoadingState rows={4} /></If>
               <If when={leadsReady() && leadsFailed() && leads().length === 0}>
-                <ErrorState message="Chưa tải được danh sách lead của danh mục này." onRetry={() => { const id = selectedId(); if (id !== null) void loadLeads(id); }} />
+                <ErrorState message="Chưa tải được danh sách khách của danh mục này." onRetry={() => { const id = selectedId(); if (id !== null) void loadLeads(id); }} />
               </If>
               <If when={leadsReady() && !leadsFailed() && leads().length === 0}>
-                <EmptyState icon="users" title="Danh mục chưa có lead" hint="Dùng ô tìm phía trên để thêm lead." />
+                <EmptyState icon="users" title="Danh mục chưa có khách" hint="Dùng ô tìm phía trên để thêm khách vào danh mục." />
               </If>
-              <List testID="cat-leads" each={leads()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40} class="min-h-0 flex-1">
+              <If when={leadsReady() && !leadsFailed() && leads().length > 0 && filteredLeads().length === 0}>
+                <EmptyState icon="search" title="Không tìm thấy khách phù hợp" hint="Thử đổi từ khoá lọc hoặc xoá bộ lọc." />
+              </If>
+              <List testID="cat-leads" each={filteredLeads()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40} class="min-h-0 flex-1">
                 {(row) => (
-                  <View testID={`cat-lead-${row().id}`} class="h-10 flex-row items-center gap-3 border-b-[0.5px] border-edge px-3">
+                  <View
+                    testID={`cat-lead-${row().id}`}
+                    class="h-10 flex-row items-center gap-3 rounded-[6px] border-b-[0.5px] border-edge px-3 transition-colors duration-150 ease-out hover:bg-ink/6"
+                  >
                     <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
                     <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
-                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().phone ?? "—"}</Text>
-                    <View class="min-w-0 flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
-                    <View class="w-16 items-end">
-                      <IconButton testID={`cat-remove-${row().id}`} icon="x" label="Bỏ khỏi danh mục" onPress={() => { void removeLead(row()); }} />
+                    <Text class={`min-w-0 flex-1 truncate text-[13px] text-ink-secondary tabular-nums ${compactSidebar() ? "hidden" : ""}`}>{row().phone ?? "—"}</Text>
+                    <View class="min-w-0 w-32 shrink-0"><Badge label={row().status} tone={tone(row().status)} /></View>
+                    <View class="w-10 shrink-0 items-end">
+                      <IconButton
+                        testID={`cat-remove-${row().id}`}
+                        icon="x"
+                        iconSize={14}
+                        label="Bỏ khỏi danh mục"
+                        tooltip="Bỏ khỏi danh mục"
+                        onPress={() => { void removeLead(row()); }}
+                      />
                     </View>
                   </View>
                 )}
@@ -326,7 +462,7 @@ export function CategoriesScreen() {
 
       <Modal open={removing() !== null} title="Xoá danh mục?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá. Lead vẫn được giữ.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá. Khách hàng vẫn được giữ.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="cat-confirm-del" variant="destructive" label="Xoá" onPress={() => { void confirmRemove(); }} />

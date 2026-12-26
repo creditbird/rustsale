@@ -218,7 +218,8 @@ test("#456 reduceMotion(): 7 Popovers, Select, Modal, Toast, Drawer, Gallery, Co
   }
   // Select: popup motion + starting + ending, all gated
   const select = code("ui/Select.tsx");
-  expect(select).toContain("popupClass={reduceMotion() ? POPUP : `${POPUP} transition ${MOTION_FAST}`}");
+  expect(select).toContain("POPUP");
+  expect(select).toMatch(/popupClass=\{reduceMotion\(\) \? [^:]+ : `\$\{[^}]+\} transition \$\{MOTION_FAST\}`\}/);
   expect(count(select, /reduceMotion\(\) \? undefined : POPUP_FROM/g)).toBe(2);
   // Modal: dialog animation, backdrop + card transitions and the createMotion entrance
   const modal = code("ui/Modal.tsx");

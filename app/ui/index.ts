@@ -6,6 +6,8 @@ export { Textarea } from "./Textarea";
 export type { TextareaProps } from "./Textarea";
 export { Select } from "./Select";
 export type { SelectItem, SelectProps } from "./Select";
+export { CategorySelect } from "./CategorySelect";
+export type { CategoryOption, CategorySelectProps } from "./CategorySelect";
 export { Tooltip } from "./Tooltip";
 export type { TooltipPlacement, TooltipProps } from "./Tooltip";
 export { Tabs } from "./Tabs";
