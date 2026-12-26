@@ -223,6 +223,41 @@ describe("RS #655 email step", () => {
     expect(asked(dir).slice(3)).toEqual(["retry-a", "broken-b"]);
   }, 25_000);
 
+  // RS #702: each write of the row is one commit, so a trigger sees every state a second connection could read.
+  for (const [name, places, units, status] of [
+    ["clean", ["found-a"], null, "completed"],
+    ["email-errors", ["retry-a", "found-b"], null, "partial"],
+    ["some-units-failed", ["found-a"], { failed: 1, processed: 1 }, "partial"],
+    ["all-units-failed", ["retry-a"], { failed: 1, processed: 0 }, "failed"],
+  ] as const) {
+    test(`the final status is written once: ${name}`, async () => {
+      const dir = freshDir(`once-${name}`, places.map((p) => site(p)));
+      const w = new Worker(dir);
+      const made = await w.call("googleMaps.createJob", { mode: "keyword", keyword: "cafe", location: "Q1", headless: true });
+      const id = made.ok.id;
+      query(dir, "CREATE TABLE seen (status TEXT, version INT, event_sequence INT, stamped INT, was_version INT, was_sequence INT)");
+      query(
+        dir,
+        `CREATE TRIGGER seen_final AFTER UPDATE ON google_maps_scrape_jobs WHEN NEW.status NOT IN ('queued','running')
+         BEGIN INSERT INTO seen VALUES (NEW.status, NEW.version, NEW.event_sequence, NEW.updated_at = NEW.completed_at, OLD.version, OLD.event_sequence); END`,
+      );
+      // Unit failures come from the Maps stage; set the counters the final statement reads.
+      if (units) {
+        query(
+          dir,
+          `CREATE TRIGGER units AFTER UPDATE OF stage ON google_maps_scrape_jobs WHEN NEW.stage='email_enrichment'
+           BEGIN UPDATE google_maps_scrape_jobs SET failed_units=${units.failed}, processed_units=${units.processed} WHERE id=NEW.id; END`,
+        );
+      }
+      expect((await w.call("googleMaps.resumeJob", { jobId: id })).err).toBeUndefined();
+      expect(await settled(dir, id)).toBe(true);
+      await w.close();
+      const seen = query(dir, "SELECT * FROM seen");
+      expect(seen.map((r) => r.status)).toEqual([status]);
+      expect(seen[0]).toMatchObject({ version: seen[0].was_version + 1, event_sequence: seen[0].was_sequence + 1, stamped: 1 });
+    }, 25_000);
+  }
+
   test("retry email also takes places skipped before the step existed", async () => {
     const dir = freshDir("old-rows", [site("late-old")]);
     const w = new Worker(dir);
