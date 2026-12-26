@@ -204,7 +204,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("colon-zero", { autoRespondPreKey: false });
     try {
-      const target = "971554288910@s.whatsapp.net";
+      const target = "971500000910@s.whatsapp.net";
       const secretText = "RS559_SECRET_BODY_COLON_ZERO";
       const mid = enqueue(rig, target, secretText);
       await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "prekey fetch");
@@ -216,7 +216,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
           {
             tag: "list",
             attrs: {},
-            content: [buildUserBundleNode("971554288910:0@s.whatsapp.net")],
+            content: [buildUserBundleNode("971500000910:0@s.whatsapp.net")],
           },
         ],
       });
@@ -228,7 +228,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       expect(log).toContain("ev=ob_pk");
       expect(log).toContain("ok=1");
       expect(log).toContain("miss=0");
-      expect(log).not.toContain("971554288910");
+      expect(log).not.toContain("971500000910");
       expect(log).not.toContain(secretText);
     } finally {
       await rig.stop();
@@ -239,7 +239,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("nested-keys", { autoRespondPreKey: false });
     try {
-      const target = "971554288911@s.whatsapp.net";
+      const target = "971500000911@s.whatsapp.net";
       const mid = enqueue(rig, target, "Nested keys & 0x05 prefix test");
       await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 1, 10000, 50, "prekey fetch");
       const pkReq = rig.edge.preKeyFetchRequests[0]!;
@@ -251,7 +251,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
             tag: "list",
             attrs: {},
             content: [
-              buildUserBundleNode("971554288911.0:0@s.whatsapp.net", {
+              buildUserBundleNode("971500000911.0:0@s.whatsapp.net", {
                 nestedKeys: true,
                 djbPrefix: true,
                 omitOpk: true,
@@ -272,7 +272,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("lid-fallback", { autoRespondUsync: false, autoRespondPreKey: false });
     try {
-      const target = "971554288912@s.whatsapp.net";
+      const target = "971500000912@s.whatsapp.net";
       const targetLid = "1000000559012@lid";
       const mid = enqueue(rig, target, "LID fallback message");
       await pollUntil(() => rig.edge.usyncRequests.length >= 1, 10000, 50, "usync req");
@@ -341,7 +341,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       const log = readLog(rig);
       expect(log).toContain("lid=1");
       expect(log).toContain("lid_try=1");
-      expect(log).not.toContain("971554288912");
+      expect(log).not.toContain("971500000912");
       expect(log).not.toContain("1000000559012");
     } finally {
       await rig.stop();
@@ -352,7 +352,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("solo-retry", { autoRespondPreKey: false });
     try {
-      const target = "971554288913@s.whatsapp.net";
+      const target = "971500000913@s.whatsapp.net";
       rig.edge.usyncDevices.set(target, [0]);
       rig.edge.usyncDevices.set(`${SELF_PN}@s.whatsapp.net`, [0]);
       const mid = enqueue(rig, target, "Solo retry on batch 406");
@@ -378,7 +378,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       const log = readLog(rig);
       expect(log).toContain("iq_err=406");
       expect(log).toContain("solo=1");
-      expect(log).not.toContain("971554288913");
+      expect(log).not.toContain("971500000913");
     } finally {
       await rig.stop();
     }
@@ -388,7 +388,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("diag-pke", { autoRespondPreKey: false });
     try {
-      const target404 = "971554288914@s.whatsapp.net";
+      const target404 = "971500000914@s.whatsapp.net";
       rig.edge.usyncDevices.set(`${SELF_PN}@s.whatsapp.net`, []);
       rig.edge.usyncDevices.set(target404, []);
       const mid1 = enqueue(rig, target404, "RS559_SECRET_404");
@@ -403,11 +403,11 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       await pollUntil(() => jobState(rig, mid1).status === "failed", 15000, 50, "job1 failed 404");
       expect(jobState(rig, mid1).last_error ?? "").toContain("not_on_whatsapp");
       const supp1 = rig.db
-        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971554288914'")
+        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971500000914'")
         .get() as { reason: string } | null;
       expect(supp1?.reason).toBe("invalid_number");
 
-      const target406 = "971554288915@s.whatsapp.net";
+      const target406 = "971500000915@s.whatsapp.net";
       rig.edge.usyncDevices.set(target406, [0]);
       const mid2 = enqueue(rig, target406, "RS559_SECRET_406");
       await pollUntil(() => rig.edge.preKeyFetchRequests.length >= 2, 10000, 50, "pk req 406");
@@ -428,7 +428,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       expect(err2).toContain("no usable prekey bundle");
       expect(err2).not.toContain("not_on_whatsapp");
       const supp2 = rig.db
-        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971554288915'")
+        .query("SELECT reason FROM contact_suppression_list WHERE channel='whatsapp' AND phone_or_email='971500000915'")
         .get() as { reason: string } | null;
       expect(supp2).toBeNull();
 
@@ -437,8 +437,8 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
       expect(log).toContain("pk_404=1");
       expect(log).toContain("uerr=406");
       expect(log).toContain("why_code=1");
-      expect(log).not.toContain("971554288914");
-      expect(log).not.toContain("971554288915");
+      expect(log).not.toContain("971500000914");
+      expect(log).not.toContain("971500000915");
       expect(log).not.toContain("RS559_SECRET_404");
       expect(log).not.toContain("RS559_SECRET_406");
     } finally {
@@ -450,7 +450,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("b1-cache-usync-lid", { autoRespondUsync: false, autoRespondPreKey: false });
     try {
-      const targetPn = "971554288916@s.whatsapp.net";
+      const targetPn = "971500000916@s.whatsapp.net";
       const targetLid = "1000000559016@lid";
       const targetLidDev2 = "1000000559016:2@lid";
       const mid1 = enqueue(rig, targetPn, "B1 cached usync-lid msg #1");
@@ -528,7 +528,7 @@ describe("RS #559 Bug 1: WhatsApp cold-JID prekey matching, bundle shapes, solo/
     if (skip()) return;
     const rig = await makeRig("b1-via-lid-msg2", { autoRespondUsync: false, autoRespondPreKey: false });
     try {
-      const targetPn = "971554288917@s.whatsapp.net";
+      const targetPn = "971500000917@s.whatsapp.net";
       const targetLid = "1000000559017@lid";
       const respondUsync = (iqId: string) =>
         rig.conn.sendNode({

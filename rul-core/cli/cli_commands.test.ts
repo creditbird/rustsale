@@ -372,10 +372,10 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
       args: { id: 12, about: "Follow up Q1", owner: "Elsu" },
     });
     // RS #555: chat start works with --channel + --phone (+ optional --text) without forcing --name or --channel-account-id
-    expect(runRpc("chat", "start", "--channel", "whatsapp", "--phone", "+971554288900", "--text", "Hi")).toEqual({
+    expect(runRpc("chat", "start", "--channel", "whatsapp", "--phone", "+971500000900", "--text", "Hi")).toEqual({
       target: "engine",
       op: "conversationNetwork.startDirect",
-      args: { phoneOrExternalId: "+971554288900", initialMessage: "Hi", channel: "whatsapp" },
+      args: { phoneOrExternalId: "+971500000900", initialMessage: "Hi", channel: "whatsapp" },
     });
     expect(runRpc("leads", "delete", "--id", "12")).toEqual({
       target: "worker",

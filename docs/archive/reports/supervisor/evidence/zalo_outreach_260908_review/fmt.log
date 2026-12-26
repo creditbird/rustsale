@@ -2557,7 +2557,7 @@ Diff in /home/arch/Project/test/RustSale_v2/src-tauri/src/conversation/whatsapp/
      let repo = ConversationRepository::new(db_path);
 Diff in /home/arch/Project/test/RustSale_v2/src-tauri/src/conversation/whatsapp/supervisor_test.rs:762:
           (id, channel_account_id, external_thread_id, kind, title, created_at, updated_at)
-          VALUES (10, 1, '84949743369', 'direct', 'Thao', ?1, ?1)",
+          VALUES (10, 1, '84900000369', 'direct', 'Contact A', ?1, ?1)",
          rusqlite::params![now],
 [31m-    ).unwrap();
 (B[m[32m+    )
@@ -2576,7 +2576,7 @@ Diff in /home/arch/Project/test/RustSale_v2/src-tauri/src/conversation/whatsapp/
 (B[m[32m+    );
 (B[m     let sent = mock_client.get_sent_reactions();
      assert_eq!(sent.len(), 1);
-     assert_eq!(sent[0].chat_jid, "84949743369@s.whatsapp.net");
+     assert_eq!(sent[0].chat_jid, "84900000369@s.whatsapp.net");
 Diff in /home/arch/Project/test/RustSale_v2/src-tauri/src/conversation/whatsapp/supervisor_test.rs:820:
          .await
          .unwrap();
@@ -2588,7 +2588,7 @@ Diff in /home/arch/Project/test/RustSale_v2/src-tauri/src/conversation/whatsapp/
 (B[m[32m+    );
 (B[m     let sent = mock_client.get_sent_reactions();
      assert_eq!(sent.len(), 2);
-     assert_eq!(sent[1].chat_jid, "84949743369@s.whatsapp.net");
+     assert_eq!(sent[1].chat_jid, "84900000369@s.whatsapp.net");
 Diff in /home/arch/Project/test/RustSale_v2/src-tauri/src/conversation/whatsapp/supervisor_test.rs:842:
          .await
          .unwrap();

@@ -1428,7 +1428,7 @@ func md_job_reset() {
   return 0;
 }
 
-// RS #555: Defense-in-depth in-memory JID normalizer for legacy/raw external_thread_id values (e.g. "+971554288900" or "0909411668").
+// RS #555: Defense-in-depth in-memory JID normalizer for legacy/raw external_thread_id values (e.g. "+971500000900" or "0900000668").
 // Leaves @lid, @g.us, @broadcast, @newsletter untouched; normalizes raw phones or @s.whatsapp.net/@c.us to <digits>@s.whatsapp.net in OB_NTH.
 // Returns normalized span, or 0 if invalid.
 func ob_norm_thread(th) {

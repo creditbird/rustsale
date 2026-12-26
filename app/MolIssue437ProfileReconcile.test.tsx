@@ -2,7 +2,7 @@
  * RS #437 (Track 3): a profile enrich of the OPEN conversation reaches its header at once, on every channel.
  *
  * The inbox row used to turn into "Cloud của tôi" while the chat header of the conversation that was already open stayed on
- * "Unknown (4432994366848299114)" + "U4": `reconcileAfterInboxPage` compared channel counts only. Now `inboxProfileChanged`
+ * "Unknown (1000000000000000114)" + "U4": `reconcileAfterInboxPage` compared channel counts only. Now `inboxProfileChanged`
  * (title, avatar, pin, mute, kind, lead, members, account names) refreshes `current()`, and only `inboxChannelsChanged`
  * may recompute the active channels and the send target, so the composer draft survives. Channel-agnostic on purpose:
  * Zalo, WhatsApp (1:1 and self-chat), Messenger, Email and a future Telegram take the same path.
@@ -20,7 +20,7 @@ interface Case {
 }
 
 const CASES: readonly Case[] = [
-  { channel: "zalo", unknown: "Unknown (4432994366848299114)", real: "Cloud của tôi" },
+  { channel: "zalo", unknown: "Unknown (1000000000000000114)", real: "Cloud của tôi" },
   { channel: "whatsapp", unknown: "Unknown (+84901234567)", real: "Trần Thị Lan" },
   { channel: "messenger", unknown: "Unknown (7312345678901234)", real: "Facebook Lê Minh" },
   { channel: "email", unknown: "Unknown (khach@example.com)", real: "Nguyễn Văn Khách" },
