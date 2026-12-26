@@ -1,14 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  checkCommits,
   isIgnoredTextFile,
   isMediaFile,
   isSampleEmailDomain,
   isSampleLongId,
   isSampleUaePhone,
   isSampleVnPhone,
+  parseDiffHeaderPath,
   parseManifest,
+  resolveCommitList,
   scanAddedLine,
   scanUnifiedDiff,
+  unescapeGitPath,
 } from "./check-sample-data";
 
 const META = { commit: "deadbeef01", file: "app/sample.test.ts", line: 10 };
@@ -198,5 +205,88 @@ describe("sample-data guard: diff filtering, generated files, and manifest", () 
     expect(isMediaFile("docs/demo.MP4")).toBe(true);
     expect(isMediaFile("docs/report.pdf")).toBe(true);
     expect(isMediaFile("docs/README.md")).toBe(false);
+  });
+
+  test("parses UTF-8 and C-quoted diff headers (B1 regression)", () => {
+    expect(unescapeGitPath('"b/docs/ghi-ch\\303\\272.md"')).toBe("b/docs/ghi-chú.md");
+    expect(unescapeGitPath('"b/docs/a\\"b.txt"')).toBe('b/docs/a"b.txt');
+    expect(parseDiffHeaderPath('+++ "b/docs/ghi-ch\\303\\272.md"')).toBe("docs/ghi-chú.md");
+    expect(parseDiffHeaderPath('+++ "b/docs/a\\"b.txt"')).toBe('docs/a"b.txt');
+    expect(parseDiffHeaderPath("+++ b/docs/ghi-chú.md")).toBe("docs/ghi-chú.md");
+    expect(parseDiffHeaderPath("+++ /dev/null")).toBeNull();
+
+    const diff = [
+      'diff --git "a/docs/ghi-ch\\303\\272.md" "b/docs/ghi-ch\\303\\272.md"',
+      '+++ "b/docs/ghi-ch\\303\\272.md"',
+      "@@ -0,0 +1,2 @@",
+      `+phone: ${REAL_VN_LOCAL}`,
+      `+email: ${REAL_EMAIL}`,
+      'diff --git "a/docs/a\\"b.txt" "b/docs/a\\"b.txt"',
+      '+++ "b/docs/a\\"b.txt"',
+      "@@ -0,0 +1,1 @@",
+      `+phone: ${REAL_VN_INTL}`,
+      'diff --git "a/rul-core/a\\"b.rul" "b/rul-core/a\\"b.rul"',
+      '+++ "b/rul-core/a\\"b.rul"',
+      "@@ -0,0 +1,1 @@",
+      `+ignored: ${REAL_VN_LOCAL}`,
+    ].join("\n");
+
+    const hits = scanUnifiedDiff(diff, "abc1234567");
+    expect(hits).toHaveLength(3);
+    expect(hits.map((h) => [h.file, h.kind])).toEqual([
+      ["docs/ghi-chú.md", "vn-phone"],
+      ["docs/ghi-chú.md", "email"],
+      ['docs/a"b.txt', "vn-phone"],
+    ]);
+  });
+
+  test("blocks non-ASCII and quote-containing media/text files with core.quotePath=true and supports --head without --base (B1 & B3 regression)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rs705-unit-"));
+    try {
+      const git = (args: string[]) => {
+        const res = Bun.spawnSync(["git", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+        if (res.exitCode !== 0) {
+          throw new Error(`git ${args.join(" ")} failed: ${new TextDecoder().decode(res.stderr)}`);
+        }
+        return new TextDecoder().decode(res.stdout).trim();
+      };
+
+      git(["init", "-q"]);
+      git(["config", "user.email", "demo@example.com"]);
+      git(["config", "user.name", "Demo User"]);
+      git(["config", "core.quotePath", "true"]);
+
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(join(dir, "docs", "ảnh-thật.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+      writeFileSync(join(dir, "docs", "ghi-chú.md"), `VN: ${REAL_VN_LOCAL}\nEmail: ${REAL_EMAIL}\n`);
+      writeFileSync(join(dir, "docs", 'a"b.png'), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+      writeFileSync(join(dir, "docs", 'a"b.txt'), `Phone: ${REAL_VN_INTL}\n`);
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "add violating non-ascii and quoted files"]);
+
+      const headSha = git(["rev-parse", "HEAD"]);
+      const resolvedHeadOnly = resolveCommitList(["--head", headSha], dir);
+      expect(resolvedHeadOnly.commits).toEqual([headSha]);
+
+      const resolvedZeroBase = resolveCommitList(
+        ["--base", "0000000000000000000000000000000000000000", "--head", headSha],
+        dir,
+      );
+      expect(resolvedZeroBase.commits).toEqual([headSha]);
+
+      const violations = checkCommits(resolvedHeadOnly.commits, resolvedHeadOnly.manifestRef, dir);
+      const summary = violations.map((v) => `${v.file}:${v.kind}`).sort();
+      expect(summary).toEqual(
+        [
+          "docs/ảnh-thật.png:media-manifest",
+          "docs/ghi-chú.md:vn-phone",
+          "docs/ghi-chú.md:email",
+          'docs/a"b.png:media-manifest',
+          'docs/a"b.txt:vn-phone',
+        ].sort(),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

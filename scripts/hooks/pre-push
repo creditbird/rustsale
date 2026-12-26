@@ -19,7 +19,7 @@ else
   exit 1
 fi
 
-hook_dir="$(cd "$(dirname "$0")" && pwd)"
+hook_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 tmp_checker=""
 trap 'if [ -n "$tmp_checker" ]; then rm -f "$tmp_checker"; fi' EXIT
@@ -50,6 +50,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 
   commits=""
+  # Keep --no-merges intentionally: master uses squash-merge, and skipping merge commits
+  # avoids re-scanning already-merged branch history on feature branches.
   if [ "$remote_sha" = "$zero_sha" ]; then
     # New branch on remote: check commits not already reachable from any ref on this remote.
     commits="$(git rev-list --reverse --no-merges "$local_sha" --not --remotes="$remote_name" 2>/dev/null || true)"

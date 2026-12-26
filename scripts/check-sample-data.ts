@@ -257,6 +257,79 @@ export function scanAddedLine(
   return violations;
 }
 
+export function unescapeGitPath(raw: string): string {
+  if (!(raw.startsWith('"') && raw.endsWith('"'))) {
+    return raw;
+  }
+  const inner = raw.slice(1, -1);
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch !== "\\" || i + 1 >= inner.length) {
+      for (const b of encoder.encode(ch)) bytes.push(b);
+      continue;
+    }
+    const next = inner[i + 1];
+    if (next >= "0" && next <= "7" && i + 3 < inner.length) {
+      const oct = inner.slice(i + 1, i + 4);
+      if (/^[0-7]{3}$/.test(oct)) {
+        bytes.push(Number.parseInt(oct, 8));
+        i += 3;
+        continue;
+      }
+    }
+    i += 1;
+    switch (next) {
+      case "\\":
+        bytes.push(0x5c);
+        break;
+      case '"':
+        bytes.push(0x22);
+        break;
+      case "t":
+        bytes.push(0x09);
+        break;
+      case "n":
+        bytes.push(0x0a);
+        break;
+      case "r":
+        bytes.push(0x0d);
+        break;
+      case "b":
+        bytes.push(0x08);
+        break;
+      case "f":
+        bytes.push(0x0c);
+        break;
+      case "a":
+        bytes.push(0x07);
+        break;
+      case "v":
+        bytes.push(0x0b);
+        break;
+      default:
+        for (const b of encoder.encode(next)) bytes.push(b);
+        break;
+    }
+  }
+
+  return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+}
+
+export function parseDiffHeaderPath(rawLine: string): string | null {
+  if (!rawLine.startsWith("+++ ")) return null;
+  const target = rawLine.slice(4);
+  if (target === "/dev/null") return null;
+  if (target.startsWith("b/")) return target.slice(2);
+  if (target.startsWith('"') && target.endsWith('"')) {
+    const unescaped = unescapeGitPath(target);
+    return unescaped.startsWith("b/") ? unescaped.slice(2) : unescaped;
+  }
+  return null;
+}
+
 export function scanUnifiedDiff(diffText: string, commit: string): Violation[] {
   const violations: Violation[] = [];
   let currentFile = "";
@@ -270,14 +343,15 @@ export function scanUnifiedDiff(diffText: string, commit: string): Violation[] {
       ignoreFile = false;
       continue;
     }
-    if (rawLine.startsWith("+++ b/")) {
-      currentFile = rawLine.slice(6);
-      ignoreFile = isIgnoredTextFile(currentFile);
-      continue;
-    }
-    if (rawLine.startsWith("+++ /dev/null")) {
-      currentFile = "";
-      ignoreFile = true;
+    if (rawLine.startsWith("+++ ")) {
+      const parsed = parseDiffHeaderPath(rawLine);
+      if (parsed === null) {
+        currentFile = "";
+        ignoreFile = true;
+      } else {
+        currentFile = parsed;
+        ignoreFile = isIgnoredTextFile(currentFile);
+      }
       continue;
     }
     if (rawLine.startsWith("@@ ")) {
@@ -353,15 +427,45 @@ export function checkCommits(
     const parent = getCommitParent(commit, cwd);
 
     // 1. Check added/modified/copied/type-changed media files in this commit.
+    // Use core.quotePath=false + -z so non-ASCII and quote-containing paths are never mangled.
     const filesRes = runGit(
-      ["diff", "--no-renames", "--name-only", "--diff-filter=ACMT", parent, commit],
+      [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        "--diff-filter=ACMT",
+        parent,
+        commit,
+      ],
       cwd,
     );
-    if (filesRes.ok) {
-      for (const filePath of filesRes.stdout.split(/\r?\n/).filter(Boolean)) {
+    if (!filesRes.ok) {
+      violations.push({
+        commit: shortSha,
+        file: "<git-diff>",
+        kind: "media-manifest",
+        match: "git-diff-failed",
+        message: `Failed to list changed files for commit ${shortSha}: ${filesRes.stderr.trim()}`,
+        fix: "Verify the commit exists in the local repository and re-run the check.",
+      });
+    } else {
+      for (const filePath of filesRes.stdout.split("\0").filter(Boolean)) {
         if (!isMediaFile(filePath)) continue;
         const blob = runGitBytes(["show", `${commit}:${filePath}`], cwd);
-        if (!blob) continue;
+        if (!blob) {
+          violations.push({
+            commit: shortSha,
+            file: filePath,
+            kind: "media-manifest",
+            match: "<unreadable-blob>",
+            message: `Unable to read media blob "${filePath}" at commit ${shortSha} (fail-closed)`,
+            fix: `Ensure "${filePath}" is a readable blob in commit ${shortSha} and registered in ${MANIFEST_PATH}.`,
+          });
+          continue;
+        }
         const actualSha = createHash("sha256").update(blob).digest("hex");
         const entry = manifest.get(filePath);
         if (!entry) {
@@ -387,11 +491,22 @@ export function checkCommits(
     }
 
     // 2. Check added text lines in this commit.
+    // Disable quotePath for UTF-8 filenames; scanUnifiedDiff also unescapes C-quoted headers
+    // for paths containing `"`, `\t`, or `\\`.
     const diffRes = runGit(
-      ["diff", "--no-renames", "--unified=0", "--no-color", parent, commit],
+      ["-c", "core.quotePath=false", "diff", "--no-renames", "--unified=0", "--no-color", parent, commit],
       cwd,
     );
-    if (diffRes.ok && diffRes.stdout) {
+    if (!diffRes.ok) {
+      violations.push({
+        commit: shortSha,
+        file: "<git-diff>",
+        kind: "media-manifest",
+        match: "git-diff-failed",
+        message: `Failed to compute unified diff for commit ${shortSha}: ${diffRes.stderr.trim()}`,
+        fix: "Verify the commit exists in the local repository and re-run the check.",
+      });
+    } else if (diffRes.stdout) {
       violations.push(...scanUnifiedDiff(diffRes.stdout, shortSha));
     }
   }
@@ -399,9 +514,13 @@ export function checkCommits(
   return violations;
 }
 
-function resolveCommitList(args: string[]): { commits: string[]; manifestRef: string } {
+export function resolveCommitList(
+  args: string[],
+  cwd?: string,
+): { commits: string[]; manifestRef: string } {
   let base = "";
   let head = "HEAD";
+  let headProvided = false;
   let commitsCsv = "";
   let manifestRef = "";
   const positional: string[] = [];
@@ -412,6 +531,7 @@ function resolveCommitList(args: string[]): { commits: string[]; manifestRef: st
       base = args[++i];
     } else if (a === "--head" && args[i + 1]) {
       head = args[++i];
+      headProvided = true;
     } else if (a === "--commits" && args[i + 1]) {
       commitsCsv = args[++i];
     } else if (a === "--manifest-ref" && args[i + 1]) {
@@ -422,6 +542,7 @@ function resolveCommitList(args: string[]): { commits: string[]; manifestRef: st
           "Usage:",
           "  bun scripts/check-sample-data.ts [<base>..<head>]",
           "  bun scripts/check-sample-data.ts --base <rev> --head <rev>",
+          "  bun scripts/check-sample-data.ts --head <rev>",
           "  bun scripts/check-sample-data.ts --commits <sha1,sha2,...> [--manifest-ref <rev>]",
         ].join("\n"),
       );
@@ -442,6 +563,18 @@ function resolveCommitList(args: string[]): { commits: string[]; manifestRef: st
     };
   }
 
+  const resolveSingleCommit = (rev: string): { commits: string[]; manifestRef: string } => {
+    const revRes = runGit(["rev-parse", "--verify", `${rev}^{commit}`], cwd);
+    if (!revRes.ok) {
+      console.error(
+        `check-sample-data: failed to resolve commit "${rev}": ${revRes.stderr.trim()}`,
+      );
+      process.exit(2);
+    }
+    const sha = revRes.stdout.trim();
+    return { commits: [sha], manifestRef: manifestRef || sha };
+  };
+
   let range = "";
   if (positional.length > 0) {
     range = positional[0];
@@ -449,21 +582,25 @@ function resolveCommitList(args: string[]): { commits: string[]; manifestRef: st
       const parts = range.split("..");
       head = parts[parts.length - 1] || "HEAD";
     } else {
-      head = range;
-      range = `${range}^..${range}`;
+      return resolveSingleCommit(range);
     }
   } else if (base) {
     if (/^0+$/.test(base)) {
-      // Initial push / no prior remote ref: scan head commit(s)
-      range = head;
-    } else {
-      range = `${base}..${head}`;
+      // Initial push / no prior remote ref: scan the head commit itself (avoids
+      // re-scanning unrelated historical commits on newly created branches).
+      return resolveSingleCommit(head);
     }
+    range = `${base}..${head}`;
+  } else if (headProvided) {
+    // Explicit --head without --base: scan that commit directly instead of falling back to origin/master..HEAD.
+    return resolveSingleCommit(head);
   } else {
     range = "origin/master..HEAD";
   }
 
-  const revRes = runGit(["rev-list", "--reverse", "--no-merges", range]);
+  // Keep --no-merges intentionally: master uses squash-merge, and skipping merge commits
+  // avoids re-scanning already-merged branch history on feature branches.
+  const revRes = runGit(["rev-list", "--reverse", "--no-merges", range], cwd);
   if (!revRes.ok) {
     console.error(`check-sample-data: failed to resolve commit range "${range}": ${revRes.stderr.trim()}`);
     process.exit(2);
