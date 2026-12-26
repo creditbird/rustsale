@@ -44,13 +44,13 @@ test("RS #442 (mentions): row.mentions, row.content.mentions (object or JSON str
 
   // Zalo wire shape `{uid,pos,len,type}` inside `content` (object, then the JSON string the ingest stores).
   const wire = [
-    { uid: "4432994366848299114", pos: 3, len: 6, type: 0 },
+    { uid: "1000000000000000114", pos: 3, len: 6, type: 0 },
     { uid: "-1", pos: 12, len: 4, type: 1 },
   ];
   for (const content of [{ mentions: wire }, JSON.stringify({ mentions: wire })]) {
     const got = extractMessageMentions({ content });
     expect(got.length).toBe(2);
-    expect(got[0]?.externalId).toBe("4432994366848299114");
+    expect(got[0]?.externalId).toBe("1000000000000000114");
     expect(got[0]?.isAll).toBe(false);
     expect(got[1]?.isAll).toBe(true);
     expect(got[1]?.externalId).toBeNull();
@@ -186,7 +186,7 @@ test("RS #442 (member card): weak names and Zalo UIDs without an avatar are enri
   expect(isWeakMemberName("Unknown (123)", "123")).toBe(true);
   expect(isWeakMemberName("123", "123")).toBe(true);
   expect(isWeakMemberName("Trần Thị Bình", "123")).toBe(false);
-  const base = { channel: "zalo", externalId: "4432994366848299114", displayName: "Trần Thị Bình", avatarUrl: null, conversationId: 1 };
+  const base = { channel: "zalo", externalId: "1000000000000000114", displayName: "Trần Thị Bình", avatarUrl: null, conversationId: 1 };
   expect(needsZaloEnrichment(base as never)).toBe(true);
   expect(needsZaloEnrichment({ ...base, avatarUrl: "https://s120-ava-talk.zadn.vn/a.png" } as never)).toBe(false);
   expect(needsZaloEnrichment({ ...base, avatarUrl: "https://s120-ava-talk.zadn.vn/a.png", displayName: "Unknown" } as never)).toBe(true);

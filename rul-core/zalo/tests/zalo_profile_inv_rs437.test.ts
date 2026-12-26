@@ -3,8 +3,8 @@
  * rồi `rsale-rul-worker` (Rul thật) đọc `conversations.inboxTop`.
  *
  * Bao phủ:
- *  (1) cmd 501 outbound self-echo (uidFrom "0", dName = tên CHÍNH CHỦ) tới `4432994366848299114`:
- *      title KHÔNG bị ghi tên chính chủ; inboxTop ban đầu hiện `Unknown (4432994366848299114)`;
+ *  (1) cmd 501 outbound self-echo (uidFrom "0", dName = tên CHÍNH CHỦ) tới `1000000000000000114`:
+ *      title KHÔNG bị ghi tên chính chủ; inboxTop ban đầu hiện `Unknown (1000000000000000114)`;
  *      get_user_info trả "Cloud của tôi" + avatar https -> DB cập nhật -> stdout phát `conversation-invalidated`
  *      (channel zalo, reason profile, conversationId = hội thoại đó) -> inboxTop trả đúng tên + avatarUrl.
  *  (2) identity ĐÃ có avatar nhưng thiếu display_name: vẫn được chọn, điền tên, giữ avatar, phát sự kiện.
@@ -29,10 +29,10 @@ const ZERO_IV = Buffer.alloc(16, 0);
 const SECRET_KEY_RAW = Buffer.from("0123456789abcdef0123456789abcdef", "utf8");
 const SECRET_KEY_B64 = SECRET_KEY_RAW.toString("base64");
 const SELF = "90001";
-const CLOUD_UID = "4432994366848299114";
+const CLOUD_UID = "1000000000000000114";
 const OWNER_NAME = "Hello World";
 const CLOUD_NAME = "Cloud của tôi";
-const CLOUD_AVATAR = "https://s120-ava-talk.zadn.vn/cloud-4432994366848299114.jpg";
+const CLOUD_AVATAR = "https://s120-ava-talk.zadn.vn/cloud-1000000000000000114.jpg";
 
 const md5Hex = (s: string) => createHash("md5").update(s, "utf8").digest("hex");
 function deriveZcidKey(zcid: string, zcidExt: string): Buffer {
