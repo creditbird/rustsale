@@ -156,7 +156,7 @@ test("Contacts rejects invalid value client-side and closes panel when status le
 });
 
 test("a long name does not push the close IconButton out of the detail panel", async () => {
-  const name = `Phòng Khám Vật Lý Trị Liệu Tân Phú Therapy ${Date.now()} Chi Nhánh Số Một`;
+  const name = `Phòng Khám Đa Khoa Demo Thử Nghiệm ${Date.now()} Chi Nhánh Số Một`;
   await startTestCore(dir);
   const id = (await Leads.add({ name, status: "Converted" })) as number;
   const app = await openContacts();

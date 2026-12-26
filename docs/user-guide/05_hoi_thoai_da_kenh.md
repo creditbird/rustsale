@@ -4,20 +4,14 @@
 
 ---
 
-## 📸 Giao Diện Hội Thoại Đa Kênh
-
-![Hội Thoại Đa Kênh RSale](./images/05_hoi_thoai_da_kenh.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Hội Thoại" (Sidebar)
+### 1. Menu Điều Hướng "Hội Thoại" (Sidebar)
 * Nhấp vào mục **Hội thoại** trên sidebar để mở trung tâm nhắn tin hợp nhất.
 
 ---
 
-### ❷ Bộ Lọc & Tìm Kiếm Cuộc Trò Chuyện
+### 2. Bộ Lọc & Tìm Kiếm Cuộc Trò Chuyện
 * **🔍 Ô tìm kiếm (`Search conversations...`):** Tìm theo tên khách hàng, số điện thoại hoặc từ khóa nội dung tin nhắn.
 * **Tabs phân loại:**
   * **All:** Toàn bộ cuộc hội thoại.
@@ -30,21 +24,21 @@
 
 ---
 
-### ❸ Danh Sách Cuộc Trò Chuyện & Ghim (PINNED)
+### 3. Danh Sách Cuộc Trò Chuyện & Ghim (PINNED)
 * **Mục PINNED:** Ghim cố định các nhóm VIP hoặc khách hàng trọng điểm lên hàng đầu.
 * **Thông báo tin mới:** Huy hiệu số màu xanh đếm số tin chưa đọc (Ví dụ: `9`).
 * Hiển thị kèm avatar, tên người gửi và đoạn trích tin nhắn gần nhất.
 
 ---
 
-### ❹ Cửa Sổ Nội Dung Chat & Lịch Sử Trao Đổi
+### 4. Cửa Sổ Nội Dung Chat & Lịch Sử Trao Đổi
 * **Header:** Hiển thị tên khách hàng/nhóm, số thành viên, nút tìm kiếm tin nhắn và nút lưu trữ/xóa.
 * **Luồng tin nhắn:** Hỗ trợ hình ảnh (thumbnail cục bộ `<= 320px`, mở Lightbox xem nét tức thì), thẻ liên kết (link card), thả cảm xúc, ghim, thu hồi, chuyển tiếp, nhắc tên `@mention` kèm thẻ thông tin thành viên, và tin nhắn trích dẫn (quote reply).
 * **Âm báo tin nhắn:** Tích hợp sẵn âm chuông thông báo cho cả 4 kênh (có thể bật/tắt tiếng hoặc chế độ Không làm phiền trong Cài đặt).
 
 ---
 
-### ❺ Khung Soạn Thảo & Gửi Tin Đa Kênh
+### 5. Khung Soạn Thảo & Gửi Tin Đa Kênh
 * **Khóa kênh gửi (`Sending channel locked`):** Báo rõ kênh và tài khoản đang gửi (Ví dụ: `zalo #1 (Hello World)`).
 * **Ô soạn thảo tin nhắn:** Gõ văn bản tự do, hỗ trợ Emoji sinh động.
 * **Công cụ bổ trợ:**

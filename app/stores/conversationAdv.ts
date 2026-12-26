@@ -585,7 +585,7 @@ function groupReplyTargetsByAccount(targets: readonly InboxReplyTarget[]): Reply
  * RS #570 + #580: Resolves header view-filter options for a merged Lead conversation.
  * - Groups all `replyTargets` sharing `(normalizedChannel, channelAccountId)` into ONE option
  *   (summing `messageCount`/`unreadCount` and preserving `conversationIds: number[]`), so multiple
- *   `email_thread`s on one Email account NEVER create duplicate `Email · Tymon Gmail` pills.
+ *   `email_thread`s on one Email account NEVER create duplicate `Email · Demo Mail` pills.
  * - Progressive Disclosure: when each channel has at most 1 distinct account, keys stay normalized channel
  *   names (`zalo`, `whatsapp`, `messenger`, `email`).
  * - When a channel has >= 2 distinct accounts on the same Lead (e.g. 2 Zalo or 2 Email accounts), expands

@@ -4,27 +4,21 @@
 
 ---
 
-## 📸 Giao Diện Quản Lý Khách Hàng Tiềm Năng
-
-![Quản Lý Khách Hàng Tiềm Năng RSale](./images/03_khach_hang_tiem_nang.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Khách Hàng Tiềm Năng"
+### 1. Menu Điều Hướng "Khách Hàng Tiềm Năng"
 * Nhấp vào mục thứ 3 trên sidebar để mở danh sách toàn bộ khách hàng tiềm năng trong hệ thống.
 
 ---
 
-### ❷ Thêm Mới Khách Hàng Thủ Công
+### 2. Thêm Mới Khách Hàng Thủ Công
 * **Nút `+ Thêm Lead` (Góc trên bên phải):**
   * Nhấp vào để mở form thêm khách hàng mới khi có khách liên hệ trực tiếp ngoài luồng cào tự động.
   * Nhập: Họ tên, Tên doanh nghiệp/cửa hàng, Số điện thoại, Email, Địa chỉ và ghi chú nhu cầu.
 
 ---
 
-### ❸ Thanh Tìm Kiếm Đa Năng
+### 3. Thanh Tìm Kiếm Đa Năng
 * **Ô tìm kiếm (`Search input`):** Tìm kiếm tức thì theo:
   * Tên khách hàng / Chủ cơ sở.
   * Tên công ty / Cửa hàng.
@@ -33,7 +27,7 @@
 
 ---
 
-### ❹ Bộ Lọc Dữ Liệu Nâng Cao
+### 4. Bộ Lọc Dữ Liệu Nâng Cao
 Giúp chia tách tệp dữ liệu lớn (3900+ khách) thành các nhóm mục tiêu nhỏ:
 * **Tất cả Trạng thái:** Lọc khách hàng Mới (New), Đang liên hệ (Contacted), Quan tâm (Interested), v.v.
 * **Tất cả Phụ trách:** Lọc theo nhân viên kinh doanh được chỉ định phụ trách.
@@ -42,7 +36,7 @@ Giúp chia tách tệp dữ liệu lớn (3900+ khách) thành các nhóm mục 
 
 ---
 
-### ❺ Bảng Dữ Liệu Leads & Thao Tác Nhanh
+### 5. Bảng Dữ Liệu Leads & Thao Tác Nhanh
 * **Các trường thông tin hiển thị:**
   * Checkbox chọn hàng loạt (để xóa, chuyển giai đoạn hoặc gắn tag).
   * Huy hiệu Avatar chữ viết tắt kèm màu sắc nhận diện.
@@ -54,7 +48,7 @@ Giúp chia tách tệp dữ liệu lớn (3900+ khách) thành các nhóm mục 
 
 ---
 
-### ❻ Quản Lý Phân Trang Dữ Liệu
+### 6. Quản Lý Phân Trang Dữ Liệu
 * Hiển thị tổng số data hiện có (Ví dụ: `Hiển thị 1 đến 10 trong tổng số 3904`).
 * Cho phép chọn số dòng trên 1 trang: `10 / page`, `25 / page`, `50 / page`, `100 / page`.
 * Nút chuyển trang trước / sau và số trang hiện tại (`1 / 391`).
