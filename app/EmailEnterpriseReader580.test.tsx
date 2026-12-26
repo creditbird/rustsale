@@ -76,18 +76,18 @@ test("RS #580 unit: extended EmailMessageMeta, Email.syncNow backfill forwarding
   const meta = parseEmailMessageMeta({
     content: {
       subject: "Báo giá Enterprise 2027",
-      from: "Minh Anh <minhanh@acme.vn>",
+      from: "Minh Anh <minhanh@example.com>",
       fromName: "Nguyễn Minh Anh",
-      to: "sales@creditbird.vn, ops@creditbird.vn",
-      cc: "cfo@acme.vn, sales@creditbird.vn",
-      replyTo: "reply@acme.vn",
+      to: "sales@example.org, ops@example.org",
+      cc: "cfo@example.com, sales@example.org",
+      replyTo: "reply@example.com",
       dateHeader: "Wed, 23 Dec 2026 07:30:00 +0700",
       htmlSpoolPath: `email-html-spool/${SHA_A}.html`,
       hasHtml: true,
       isRichHtml: true,
       hasRemoteImages: true,
       cidMap: { "<Logo@Acme>": `attachments-spool/${SHA_B}.png` },
-      listUnsubscribe: "https://acme.vn/unsubscribe?id=42",
+      listUnsubscribe: "https://example.com/unsubscribe?id=42",
       authSummary: "spf=pass; dkim=pass; dmarc=pass",
       htmlVersion: 2,
     },
@@ -100,7 +100,7 @@ test("RS #580 unit: extended EmailMessageMeta, Email.syncNow backfill forwarding
   expect(meta?.isRichHtml).toBe(true);
   expect(meta?.hasRemoteImages).toBe(true);
   expect(meta?.cidMap).toEqual({ "logo@acme": `attachments-spool/${SHA_B}.png` });
-  expect(meta?.listUnsubscribe).toBe("https://acme.vn/unsubscribe?id=42");
+  expect(meta?.listUnsubscribe).toBe("https://example.com/unsubscribe?id=42");
   expect(meta?.authSummary).toBe("spf=pass; dkim=pass; dmarc=pass");
   expect(meta?.htmlVersion).toBe(2);
 
@@ -140,9 +140,9 @@ test("RS #580 unit: extended EmailMessageMeta, Email.syncNow backfill forwarding
   expect(visible.map((a) => a.id)).toEqual([2]);
 
   // Reply All CC excludes sender & own email accounts
-  expect(buildReplyAllCc(meta, ["sales@creditbird.vn"])).toBe("ops@creditbird.vn, cfo@acme.vn");
+  expect(buildReplyAllCc(meta, ["sales@example.org"])).toBe("ops@example.org, cfo@example.com");
   expect(formatForwardSubject("Fwd: FW: Báo giá Q1")).toBe("Fwd: Báo giá Q1");
-  expect(parseEmailSender(meta, "Fallback")).toEqual({ name: "Nguyễn Minh Anh", email: "minhanh@acme.vn" });
+  expect(parseEmailSender(meta, "Fallback")).toEqual({ name: "Nguyễn Minh Anh", email: "minhanh@example.com" });
 
   // Email.syncNow forwards accountId, backfillHtml, backfillLimit
   const daemonCalls: Array<{ target: string; op: string; args?: Record<string, unknown> }> = [];
@@ -176,15 +176,15 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
   expect(cleanLegacyEmailText("96 triệu đồng trọn gói")).toBe("96 triệu đồng trọn gói");
 
   // Quoted text splitting: English, Vietnamese, Outlook separator, > block
-  const enSplit = splitQuotedPlainText("Cảm ơn anh nhé!\n\nOn Wed, Dec 23, 2026 at 10:00 AM Minh <m@acme.vn> wrote:\n> Báo giá cũ");
+  const enSplit = splitQuotedPlainText("Cảm ơn anh nhé!\n\nOn Wed, Dec 23, 2026 at 10:00 AM Minh <m@example.com> wrote:\n> Báo giá cũ");
   expect(enSplit.main).toBe("Cảm ơn anh nhé!");
   expect(enSplit.quoted).toContain("On Wed, Dec 23");
 
-  const viSplit = splitQuotedPlainText("Đã nhận đủ hồ sơ.\n\nVào 10:15 Th 4, 23 thg 12 2026 An <an@co.vn> đã viết:\n> Gửi anh hồ sơ");
+  const viSplit = splitQuotedPlainText("Đã nhận đủ hồ sơ.\n\nVào 10:15 Th 4, 23 thg 12 2026 An <an@example.org> đã viết:\n> Gửi anh hồ sơ");
   expect(viSplit.main).toBe("Đã nhận đủ hồ sơ.");
   expect(viSplit.quoted).toContain("đã viết:");
 
-  const origSplit = splitQuotedPlainText("OK chốt lịch.\n-----Original Message-----\nFrom: a@b.vn\nHi");
+  const origSplit = splitQuotedPlainText("OK chốt lịch.\n-----Original Message-----\nFrom: a@example.org\nHi");
   expect(origSplit.main).toBe("OK chốt lịch.");
   expect(origSplit.quoted).toContain("Original Message");
 
@@ -208,7 +208,7 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
     `<base href="https://evil.test"><meta http-equiv="Content-Security-Policy" content="default-src *">` +
     `<script>alert(1)</script><iframe src="https://evil.test"></iframe>` +
     `<a href="javascript:alert(2)" onclick="steal()">Bad</a>` +
-    `<p onload="evil()">Nội dung sạch</p><img src="https://cdn.acme.vn/banner.png">`;
+    `<p onload="evil()">Nội dung sạch</p><img src="https://cdn.example.com/banner.png">`;
   const safeHtml = sanitizeEmailHtml(xssHtml);
   expect(safeHtml).not.toContain("<script");
   expect(safeHtml).not.toContain("<iframe");
@@ -228,7 +228,7 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
 
   // Spool loader + CID inline image resolution using in-memory fake fs
   const htmlBytes = new TextEncoder().encode(
-    `<html><body><img src="cid:logo@acme"><p>Hello CID</p><img src="https://cdn.acme.vn/pic.jpg"></body></html>`,
+    `<html><body><img src="cid:logo@acme"><p>Hello CID</p><img src="https://cdn.example.com/pic.jpg"></body></html>`,
   );
   const loaded = await loadEmailHtmlSpool(
     `email-html-spool/${SHA_A}.html`,
@@ -253,21 +253,21 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
   expect(loaded?.hasRemoteImages).toBe(true);
 
   // WebView onError (ERR_ACCESS_DENIED) link extraction & strict scheme validation
-  expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "https://creditbird.vn/pricing" })).toBe(
-    "https://creditbird.vn/pricing",
+  expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "https://example.org/pricing" })).toBe(
+    "https://example.org/pricing",
   );
   expect(
     extractWebViewDeniedUrl({
       code: "ERR_ACCESS_DENIED",
-      message: "Navigation to https://acme.vn/docs?a=1 refused by capabilities",
+      message: "Navigation to https://example.com/docs?a=1 refused by capabilities",
     }),
-  ).toBe("https://acme.vn/docs?a=1");
+  ).toBe("https://example.com/docs?a=1");
   expect(
     extractWebViewDeniedUrl({
       code: "ERR_ACCESS_DENIED",
-      message: "Blocked navigation mailto:sales@creditbird.vn?subject=Hello",
+      message: "Blocked navigation mailto:sales@example.org?subject=Hello",
     }),
-  ).toBe("mailto:sales@creditbird.vn?subject=Hello");
+  ).toBe("mailto:sales@example.org?subject=Hello");
   expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "javascript:alert(1)" })).toBeNull();
   expect(extractWebViewDeniedUrl({ code: "ERR_ACCESS_DENIED", url: "file:///etc/passwd" })).toBeNull();
   expect(sanitizeEmailLinkUrl("data:text/html,<script>1</script>")).toBeNull();
@@ -282,29 +282,29 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
       return { code: 0, signal: null, stdout: "", stderr: "" };
     },
   };
-  expect((await openEmailExternalUrl("https://creditbird.vn/demo", fakeDeps)).opened).toBe(true);
-  expect((await openEmailExternalUrl("mailto:ceo@acme.vn?subject=Hi", fakeDeps)).opened).toBe(true);
+  expect((await openEmailExternalUrl("https://example.org/demo", fakeDeps)).opened).toBe(true);
+  expect((await openEmailExternalUrl("mailto:ceo@example.com?subject=Hi", fakeDeps)).opened).toBe(true);
   expect((await openEmailExternalUrl("javascript:alert(1)", fakeDeps)).opened).toBe(false);
   expect(runCalls).toEqual([
-    { program: "xdg-open", args: ["https://creditbird.vn/demo"] },
-    { program: "xdg-open", args: ["mailto:ceo@acme.vn?subject=Hi"] },
+    { program: "xdg-open", args: ["https://example.org/demo"] },
+    { program: "xdg-open", args: ["mailto:ceo@example.com?subject=Hi"] },
   ]);
 
   // Persistent sender whitelist (`rsale.email.allowedImageSenders`)
   resetAllowedImageSendersForTests();
   await Storage.removeItem(ALLOWED_IMAGE_SENDERS_STORAGE_KEY);
-  expect(isSenderImagesAllowed("newsletter@stripe.com")).toBe(false);
-  await allowImageSender("Stripe <newsletter@stripe.com>");
-  expect(isSenderImagesAllowed("newsletter@stripe.com")).toBe(true);
+  expect(isSenderImagesAllowed("newsletter@example.org")).toBe(false);
+  await allowImageSender("Stripe <newsletter@example.org>");
+  expect(isSenderImagesAllowed("newsletter@example.org")).toBe(true);
   resetAllowedImageSendersForTests();
   await loadAllowedImageSenders();
-  expect(isSenderImagesAllowed("newsletter@stripe.com")).toBe(true);
+  expect(isSenderImagesAllowed("newsletter@example.org")).toBe(true);
   await Storage.removeItem(ALLOWED_IMAGE_SENDERS_STORAGE_KEY);
 
   // Forward draft builder
   const fwdText = buildForwardDraftText(
     { textContent: "96  Xin chào", occurredAt: "2026-12-23T06:00:00Z", senderDisplayName: "An" },
-    { subject: "Hợp đồng", from: "an@acme.vn", to: "sales@creditbird.vn", cc: null, replyTo: null, messageId: null, inReplyTo: null, references: null },
+    { subject: "Hợp đồng", from: "an@example.com", to: "sales@example.org", cc: null, replyTo: null, messageId: null, inReplyTo: null, references: null },
   );
   expect(fwdText).toContain("Thư được chuyển tiếp");
   expect(fwdText).toContain("Xin chào");
@@ -317,7 +317,7 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
 test("RS #580 unit: deduplicate same-(channel, channelAccountId) replyTargets in filter bar & composer", () => {
   const accMap = new Map([
     [501, { id: 501, channel: "email", label: "Demo Mail", displayName: "demo.user@example.com", colorTag: "blue" }],
-    [502, { id: 502, channel: "email", label: "Sales Gmail", displayName: "sales@creditbird.vn", colorTag: "emerald" }],
+    [502, { id: 502, channel: "email", label: "Sales Gmail", displayName: "sales@example.org", colorTag: "emerald" }],
   ]);
 
   // Case 1: 1 contact with 4 email_threads ALL belonging to the SAME account (501: Demo Mail)
@@ -427,7 +427,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
 
   // Provide in-memory spool files for `email-html-spool` & `attachments-spool` (both are strictly read-only in nsh.json)
   const sampleRichHtml = new TextEncoder().encode(
-    `<html><body><h2>Báo giá Gói Enterprise 2027</h2><img src="cid:brand-logo" alt="Logo"/><p>Xin chào anh Tri, xem chi tiết tại <a href="https://creditbird.vn/enterprise">CreditBird Enterprise</a>.</p><img src="https://cdn.creditbird.vn/hero.jpg"/></body></html>`,
+    `<html><body><h2>Báo giá Gói Enterprise 2027</h2><img src="cid:brand-logo" alt="Logo"/><p>Xin chào anh Tri, xem chi tiết tại <a href="https://example.org/enterprise">Example Enterprise</a>.</p><img src="https://cdn.example.org/hero.jpg"/></body></html>`,
   );
   useEmailSpoolFsForTests({
     async lstat(p) {
@@ -489,7 +489,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
       textContent: `96 "> Ch&agrave;o team, cho b&ecirc;n m&igrave;nh h&#x1ECF;i gi&aacute;.\n\nOn Tue, Dec 22, 2026 at 9:00 AM Sales <demo.user@example.com> wrote:\n> Lịch sử trích dẫn cũ ở đây`,
       content: {
         subject: "Hỏi báo giá gói Enterprise",
-        from: "Nguyễn Minh Anh <minhanh@acme.vn>",
+        from: "Nguyễn Minh Anh <minhanh@example.com>",
         fromName: "Nguyễn Minh Anh",
         to: "demo.user@example.com",
         dateHeader: "Tue, 22 Dec 2026 09:30:00 +0700",
@@ -512,7 +512,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
       content: {
         subject: "Re: Hỏi báo giá gói Enterprise",
         from: "Demo Mail <demo.user@example.com>",
-        to: "minhanh@acme.vn",
+        to: "minhanh@example.com",
         dateHeader: "Tue, 22 Dec 2026 10:15:00 +0700",
       },
       occurredAt: "2026-12-22T03:15:00Z",
@@ -531,18 +531,18 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
       textContent: "Cảm ơn em, anh xem bản HTML chi tiết và file PDF đính kèm nhé.",
       content: {
         subject: "Re: Hỏi báo giá gói Enterprise",
-        from: "Nguyễn Minh Anh <minhanh@acme.vn>",
+        from: "Nguyễn Minh Anh <minhanh@example.com>",
         fromName: "Nguyễn Minh Anh",
-        to: "demo.user@example.com, legal@acme.vn",
-        cc: "cfo@acme.vn",
-        replyTo: "minhanh@acme.vn",
+        to: "demo.user@example.com, legal@example.com",
+        cc: "cfo@example.com",
+        replyTo: "minhanh@example.com",
         dateHeader: "Wed, 23 Dec 2026 14:30:00 +0700",
         htmlSpoolPath: `email-html-spool/${SHA_A}.html`,
         hasHtml: true,
         isRichHtml: true,
         hasRemoteImages: true,
         cidMap: { "brand-logo": `attachments-spool/${SHA_B}.png` },
-        listUnsubscribe: "https://acme.vn/unsubscribe?u=1",
+        listUnsubscribe: "https://example.com/unsubscribe?u=1",
         authSummary: "spf=pass; dkim=pass; dmarc=pass",
         htmlVersion: 2,
       },
@@ -592,8 +592,8 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
         {
           id: 502,
           channel: "email",
-          providerAccountKey: "email:support@creditbird.vn",
-          displayName: "support@creditbird.vn",
+          providerAccountKey: "email:support@example.org",
+          displayName: "support@example.org",
           label: "Support Gmail",
           colorTag: "emerald",
           isDefault: false,
@@ -626,7 +626,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
               channel: "email",
               direction: "inbound",
               textContent: "Tin từ Demo Mail",
-              content: { subject: "Demo 1", from: "nam@partner.vn", to: "demo.user@example.com" },
+              content: { subject: "Demo 1", from: "nam@partner.test", to: "demo.user@example.com" },
               occurredAt: "2026-12-23T07:00:00Z",
               status: "received",
             },
@@ -637,7 +637,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
               channel: "email",
               direction: "inbound",
               textContent: "Tin từ Support Gmail",
-              content: { subject: "Demo 2", from: "nam@partner.vn", to: "support@creditbird.vn" },
+              content: { subject: "Demo 2", from: "nam@partner.test", to: "support@example.org" },
               occurredAt: "2026-12-23T06:00:00Z",
               status: "received",
             },
@@ -703,11 +703,11 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
   await app.press("id:email-modal-close");
   await app.waitFor("id:email-reader-modal", { state: "gone" });
 
-  // Footer quick button `[Trả lời tất cả]` populates Subject (`Re:`) + CC (`legal@acme.vn, cfo@acme.vn`, excluding own `demo.user@example.com`)
+  // Footer quick button `[Trả lời tất cả]` populates Subject (`Re:`) + CC (`legal@example.com, cfo@example.com`, excluding own `demo.user@example.com`)
   await app.press("id:email-footer-reply-all-9503");
   await app.waitFor("id:composer-email-cc-row", { timeout: 4000 });
   expect(app.value("id:composer-email-subject")).toBe("Re: Hỏi báo giá gói Enterprise");
-  expect(app.value("id:composer-email-cc")).toBe("legal@acme.vn, cfo@acme.vn");
+  expect(app.value("id:composer-email-cc")).toBe("legal@example.com, cfo@example.com");
 
   // Footer quick button `[Chuyển tiếp]` opens dedicated ForwardEmailDialog with `Fwd:` + forwarded draft (does NOT overwrite ComposerBox!)
   await app.press("id:email-footer-forward-9503");
@@ -716,7 +716,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
   expect(app.value("id:forward-email-body")).toContain("Thư được chuyển tiếp");
   // ComposerBox stays untouched on the previous Reply All values
   expect(app.value("id:composer-email-subject")).toBe("Re: Hỏi báo giá gói Enterprise");
-  expect(app.value("id:composer-email-cc")).toBe("legal@acme.vn, cfo@acme.vn");
+  expect(app.value("id:composer-email-cc")).toBe("legal@example.com, cfo@example.com");
   expect(app.value("id:composer")).toBe("");
   await app.press("id:forward-email-cancel");
   await app.waitFor("id:forward-email-dialog", { state: "gone" });

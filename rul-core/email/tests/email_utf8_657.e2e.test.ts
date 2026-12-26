@@ -106,7 +106,7 @@ async function startPlainImap(hub: MockMailHub) {
       if (authedUser) hub.idleListeners.get(authedUser)?.delete(onExists);
     });
 
-    send("* OK [CAPABILITY IMAP4rev1 IDLE] mock-imap657.test.local Ready");
+    send("* OK [CAPABILITY IMAP4rev1 IDLE] mock-imap657.example.test Ready");
 
     sock.on("data", (chunk: Buffer) => {
       buf += chunk.toString("latin1");
@@ -349,10 +349,10 @@ const cat = (...p: (string | Buffer)[]) => Buffer.concat(p.map((x) => (typeof x 
 
 function mail(id: string, headers: (string | Buffer)[], body: Buffer, subject: string | Buffer = id): Buffer {
   return cat(
-    "From: Peer <peer-", id, "@test.local>\r\n",
-    "To: inbox@test.local\r\n",
+    "From: Peer <peer-", id, "@example.test>\r\n",
+    "To: inbox@example.test\r\n",
     "Subject: ", subject, "\r\n",
-    "Message-ID: <", id, "@test.local>\r\n",
+    "Message-ID: <", id, "@example.test>\r\n",
     "Date: Wed, 23 Dec 2026 10:00:00 +0000\r\n",
     ...headers.flatMap((h) => [h, "\r\n"]),
     "\r\n",
@@ -397,15 +397,15 @@ async function ingest(mails: Buffer[]) {
   mkdirSync(join(dd, "attachments-spool"), { recursive: true });
   createBaseDb(dd).close();
   const hub = new MockMailHub();
-  hub.addAccount("inbox@test.local", "pw");
-  for (const m of mails) hub.deliver("inbox@test.local", m);
+  hub.addAccount("inbox@example.test", "pw");
+  for (const m of mails) hub.deliver("inbox@example.test", m);
   const imapSrv = await startPlainImap(hub);
   const w = new WorkerClient(emailBin, dd, sd);
   try {
     const saved = await w.call("email.save", {
-      name: "Inbox", fromEmail: "inbox@test.local", fromName: "Inbox",
-      smtpHost: "127.0.0.1", smtpPort: 9, smtpSecurity: "NONE", smtpUsername: "inbox@test.local", password: "pw",
-      imapEnabled: true, imapHost: "127.0.0.1", imapPort: imapSrv.port, imapSecurity: "NONE", imapUsername: "inbox@test.local",
+      name: "Inbox", fromEmail: "inbox@example.test", fromName: "Inbox",
+      smtpHost: "127.0.0.1", smtpPort: 9, smtpSecurity: "NONE", smtpUsername: "inbox@example.test", password: "pw",
+      imapEnabled: true, imapHost: "127.0.0.1", imapPort: imapSrv.port, imapSecurity: "NONE", imapUsername: "inbox@example.test",
     });
     expect(saved.err).toBeUndefined();
     await w.call("email.syncNow", {}, 30000);
@@ -450,7 +450,7 @@ describe("RS #657: stored email text is valid UTF-8", () => {
       mail("subjraw", [], utf8("x"), latin1("Réunion demain")),
       // One UTF-8 character split across two encoded words must be rejoined.
       mail("subjsplit", [], utf8("x"), "=?UTF-8?Q?gi=C3?= =?UTF-8?Q?=A1?="),
-      latin1('From: "Ren\xe9" <peer-fromraw@test.local>\r\nTo: inbox@test.local\r\nSubject: f\r\nMessage-ID: <fromraw@test.local>\r\n\r\nx'),
+      latin1('From: "Ren\xe9" <peer-fromraw@example.test>\r\nTo: inbox@example.test\r\nSubject: f\r\nMessage-ID: <fromraw@example.test>\r\n\r\nx'),
     ]);
     expect(bad).toEqual([]);
     expect(byId("latin1").text).toBe("Café déjà vu");
@@ -545,7 +545,7 @@ describe("RS #657: stored email text is valid UTF-8", () => {
       } else if (kind === "thread") {
         const kept = keep === size ? ch : "";
         const tail = "tail".slice(0, Math.max(0, keep - size));
-        expect([id, byId(id).thread]).toEqual([id, `peer-${id}@test.local|` + "b".repeat(THREAD_CAP - keep) + kept + tail]);
+        expect([id, byId(id).thread]).toEqual([id, `peer-${id}@example.test|` + "b".repeat(THREAD_CAP - keep) + kept + tail]);
       } else if (kind === "latin") {
         expect([id, utf8(byId(id).text).length <= BODY_CAP]).toEqual([id, true]);
         expect(byId(id).text.startsWith("a".repeat(BODY_CAP - 2 - keep))).toBe(true);
