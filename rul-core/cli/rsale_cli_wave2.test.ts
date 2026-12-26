@@ -133,11 +133,130 @@ describe("rsale-cli: --limit default 20 (overridable), --fields, --compact", () 
     expect(r.out.trim()).toBe('{"ok":true,"result":{"items":[{"id":1,"name":"A"}]}}');
   });
   test("--fields keeps only the listed keys of each record", async () => {
-    canned = { ok: true, result: { items: [{ id: 1, name: "A", phone: "1", extra: { a: 1 } }, { id: 2, name: "B", phone: "2" }] } };
+    canned = { ok: true, result: { items: [{ id: 1, name: "A", phone: "1", extra: { a: 1 } }, { id: 2, name: "B", phone: "2" }], total: 2, nextCursor: "p2" } };
     const r = await cli(["leads", "list", "--fields", "id,name"]);
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.out).result.items).toEqual([{ id: 1, name: "A" }, { id: 2, name: "B" }]);
+    expect(JSON.parse(r.out).result).toEqual({ items: [{ id: 1, name: "A" }, { id: 2, name: "B" }], total: 2, nextCursor: "p2" });
   });
+  const rs693Cases: [string, string[], unknown, unknown, unknown][] = [
+    [
+      "empty list with nextCursor",
+      ["leads", "list", "--fields", "id,name"],
+      { items: [], total: 0, nextCursor: null },
+      { items: [], total: 0, nextCursor: null },
+      { total: 0 },
+    ],
+    [
+      "empty list with next_cursor",
+      ["leads", "list", "--fields", "id,name"],
+      { items: [], total: 0, next_cursor: null },
+      { items: [], total: 0, next_cursor: null },
+      { total: 0 },
+    ],
+    [
+      "empty list with non-null nextCursor",
+      ["leads", "list", "--fields", "id,name"],
+      { items: [], total: 0, nextCursor: "cur-2" },
+      { items: [], total: 0, nextCursor: "cur-2" },
+      { total: 0, nextCursor: "cur-2" },
+    ],
+    [
+      "empty list requesting total explicitly",
+      ["leads", "list", "--fields", "total"],
+      { items: [], total: 0 },
+      { total: 0 },
+      { total: 0 },
+    ],
+    [
+      "direct empty array result",
+      ["inbox", "list", "--fields", "id,name"],
+      [],
+      [],
+      [],
+    ],
+    [
+      "single object with trailing empty array",
+      ["leads", "get", "--id", "7", "--fields", "id,name"],
+      { id: 7, name: "A", phone: "p", tags: [] },
+      { id: 7, name: "A" },
+      { id: 7, name: "A" },
+    ],
+    [
+      "single object with leading empty array",
+      ["leads", "get", "--id", "7", "--fields", "id,name"],
+      { tags: [], id: 7, name: "A", phone: "p" },
+      { id: 7, name: "A" },
+      { id: 7, name: "A" },
+    ],
+    [
+      "markRead-shaped object with empty array",
+      ["leads", "list", "--fields", "changed"],
+      { changed: 0, conversationIds: [] },
+      { changed: 0 },
+      { changed: 0 },
+    ],
+    [
+      "single object without arrays",
+      ["leads", "get", "--id", "7", "--fields", "id,name"],
+      { id: 7, name: "Alice", phone: "0900", company: "Acme", about: "" },
+      { id: 7, name: "Alice" },
+      { id: 7, name: "Alice" },
+    ],
+    [
+      "single object with tags:[] and typo field",
+      ["leads", "get", "--id", "7", "--fields", "nmae"],
+      { id: 7, name: "A", phone: "p", tags: [] },
+      {},
+      {},
+    ],
+    [
+      "single object with tags:[] and absent field",
+      ["leads", "get", "--id", "7", "--fields", "email"],
+      { id: 7, name: "A", phone: "p", tags: [] },
+      {},
+      {},
+    ],
+    [
+      "nested lead object with sibling tags:[] and unmatched top-level fields",
+      ["leads", "get", "--id", "7", "--fields", "id,name"],
+      { lead: { id: 7, name: "A" }, tags: [] },
+      {},
+      {},
+    ],
+    [
+      "single object with warnings:[] and unmatched field",
+      ["leads", "get", "--id", "7", "--fields", "nmae"],
+      { id: 7, name: "A", warnings: [] },
+      {},
+      {},
+    ],
+    [
+      "markRead-shaped object with conversationIds:[] and unmatched field",
+      ["leads", "list", "--fields", "nmae"],
+      { changed: 0, conversationIds: [] },
+      {},
+      {},
+    ],
+    [
+      "empty events list preserves latest_seq",
+      ["leads", "list", "--fields", "id"],
+      { events: [], latest_seq: 5 },
+      { events: [], latest_seq: 5 },
+      { latest_seq: 5 },
+    ],
+  ];
+  for (const [label, args, result, expected, expectedCompact] of rs693Cases) {
+    test(`RS #693: --fields (${label}, with and without --compact)`, async () => {
+      canned = { ok: true, result };
+      const r = await cli(args);
+      expect(r.code).toBe(0);
+      expect(JSON.parse(r.out)).toEqual({ ok: true, result: expected });
+
+      const rc = await cli([...args, "--compact"]);
+      expect(rc.code).toBe(0);
+      expect(JSON.parse(rc.out)).toEqual({ ok: true, result: expectedCompact });
+    });
+  }
   test("an error envelope passes through untouched (exit 1)", async () => {
     canned = { ok: false, error: { code: "X", message: "boom" } };
     const r = await cli(["leads", "list", "--compact", "--fields", "id"]);
