@@ -13,8 +13,8 @@ const RUL = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul");
 const TMP = `/tmp/rsv4-p3-ishar-test-${process.pid}`;
 const BIN = join(TMP, "rsale-cli");
 
-function sh(cmd: string[], opts: { stdin?: string | Uint8Array; env?: Record<string, string> } = {}) {
-  const p = Bun.spawnSync(cmd, { stdin: typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...opts.env } });
+function sh(cmd: string[], opts: { stdin?: string | Uint8Array; env?: Record<string, string>; cwd?: string } = {}) {
+  const p = Bun.spawnSync(cmd, { cwd: opts.cwd, stdin: typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...opts.env } });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString(), raw: p.stdout };
 }
 const STDLIB = process.env.RUL_STDLIB_DIR ?? [join(homedir(), "Project/rul/stdlib"), join(ROOT, "../rul/stdlib"), join(ROOT, "../../rul/stdlib")].find((d) => existsSync(join(d, "sqlite_stmt.rul"))) ?? "";
@@ -25,7 +25,7 @@ function build(out: string, mods: string[], opt = false) {
   const b = sh([RUL, "build", rl, "-o", out]);
   if (b.code !== 0) throw new Error(`build failed: ${b.err || b.out}`);
 }
-function run(args: string[], env: Record<string, string> = {}, stdin?: string) { return sh([BIN, ...args], { env, stdin }); }
+function run(args: string[], env: Record<string, string> = {}, stdin?: string, cwd?: string) { return sh([BIN, ...args], { env, stdin, cwd }); }
 async function runAsync(args: string[], env: Record<string, string> = {}, stdin?: string) {
   const p = Bun.spawn([BIN, ...args], {
     stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
@@ -422,6 +422,220 @@ describe("rustsale-cli serve", () => {
     expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", "ARG:/tmp/x y", "ARG:--secret-store", "ARG:env", "ARG:--port", "ARG:0", "ENV:file"]);
     expect(run(["serve", "--data-dir", "it's"], { RUSTSALE_DAEMON_BIN: fake }).code).toBe(2);
     expect(run(["serve"], { RUSTSALE_DAEMON_BIN: join(TMP, "missing") }).code).not.toBe(0);
+  });
+
+  test("RS #689 / #694: empty HOME defaults to ~/.local/share/rsale and creates missing parents 0700", () => {
+    const fake = join(TMP, "fake-daemon-689.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-empty-home");
+    mkdirSync(home, { recursive: true, mode: 0o755 });
+    chmodSync(home, 0o755);
+    const r = run(["serve", "--port", "0"], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(r.code).toBe(0);
+    const expected = join(home, ".local/share/rsale");
+    expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${expected}`, "ARG:--port", "ARG:0"]);
+    expect(statSync(join(home, ".local")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(home, ".local/share")).mode & 0o777).toBe(0o700);
+    // Existing parent directory permissions must not be modified
+    expect(statSync(home).mode & 0o777).toBe(0o755);
+  });
+
+  test("RS #689 / #694: RSALE_DATA_DIR and legacy RUSTSALE_DATA_DIR override default and create parents", () => {
+    const fake = join(TMP, "fake-daemon-env.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-env-home");
+    mkdirSync(join(home, ".local/share/rsale"), { recursive: true });
+    const envDir = join(TMP, "serve-from-env/nested/rsale");
+    const r = run(["serve"], { HOME: home, RSALE_DAEMON_BIN: fake, RSALE_DATA_DIR: envDir, RUSTSALE_DATA_DIR: join(TMP, "ignored-legacy") });
+    expect(r.code).toBe(0);
+    expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${envDir}`]);
+    expect(statSync(join(TMP, "serve-from-env/nested")).mode & 0o777).toBe(0o700);
+
+    const legacyEnvDir = join(TMP, "serve-from-legacy-env/sub/data");
+    const r2 = run(["serve"], { HOME: home, RSALE_DAEMON_BIN: fake, RUSTSALE_DATA_DIR: legacyEnvDir });
+    expect(r2.code).toBe(0);
+    expect(r2.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${legacyEnvDir}`]);
+    expect(statSync(join(TMP, "serve-from-legacy-env/sub")).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #689 / #694: reuses existing legacy rustsale-v4 dir when rsale does not exist", () => {
+    const fake = join(TMP, "fake-daemon-legacy.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-legacy-home");
+    const share = join(home, ".local/share");
+    const legacy = join(share, "rustsale-v4");
+    mkdirSync(legacy, { recursive: true, mode: 0o755 });
+    chmodSync(share, 0o755);
+    const r = run(["serve"], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(r.code).toBe(0);
+    expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${legacy}`]);
+    expect(statSync(share).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(share, "rsale"))).toBe(false);
+
+    // XDG_DATA_HOME fallback when none of the 4 dirs exist, and preference for existing $HOME/.local/share/rsale over missing $XDG_DATA_HOME/rsale
+    const xdgEmpty = join(TMP, "serve-xdg-empty/base");
+    const homeEmpty = join(TMP, "serve-xdg-home-empty");
+    mkdirSync(homeEmpty, { recursive: true });
+    const rx = run(["serve"], { HOME: homeEmpty, XDG_DATA_HOME: xdgEmpty, RSALE_DAEMON_BIN: fake });
+    expect(rx.code).toBe(0);
+    expect(rx.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(xdgEmpty, "rsale")}`]);
+    expect(statSync(xdgEmpty).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #689 / #694: explicit --data-dir creates missing parents and is forwarded once", () => {
+    const fake = join(TMP, "fake-daemon-flag.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-flag-home");
+    mkdirSync(home, { recursive: true });
+    const custom = join(home, "a/b/my-data");
+    const r = run(["serve", "--data-dir", custom, "--port", "9999"], { HOME: home, RSALE_DAEMON_BIN: fake, RSALE_DATA_DIR: join(home, "ignored") });
+    expect(r.code).toBe(0);
+    const lines = r.out.trim().split("\n");
+    expect(lines.filter((l) => l === "ARG:--data-dir").length).toBe(1);
+    expect(lines).toEqual(["ARG:--data-dir", `ARG:${custom}`, "ARG:--port", "ARG:9999"]);
+    expect(statSync(join(home, "a")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(home, "a/b")).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #689 / #694: uncreatable parent dir exits non-zero and names the directory", () => {
+    const fake = join(TMP, "fake-daemon-fail.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "SHOULD_NOT_RUN"\nexit 0\n'); chmodSync(fake, 0o755);
+    // Parent path blocked by a regular file
+    const blocker = join(TMP, "serve-not-a-dir");
+    writeFileSync(blocker, "file");
+    const r1 = run(["serve", "--data-dir", join(blocker, "sub/rsale")], { RSALE_DAEMON_BIN: fake });
+    expect(r1.code).not.toBe(0);
+    expect(r1.out).not.toContain("SHOULD_NOT_RUN");
+    expect(r1.out + r1.err).toContain(blocker);
+    expect(j(r1.out).error.code).toBe("DATA_DIR_ERROR");
+
+    // Parent directory inside read-only directory (skip when running as root)
+    if (process.getuid && process.getuid() !== 0) {
+      const ro = join(TMP, "serve-ro-home");
+      mkdirSync(ro, { recursive: true, mode: 0o500 });
+      chmodSync(ro, 0o500);
+      try {
+        const r2 = run(["serve"], { HOME: ro, RSALE_DAEMON_BIN: fake });
+        expect(r2.code).not.toBe(0);
+        expect(r2.out).not.toContain("SHOULD_NOT_RUN");
+        expect(r2.out + r2.err).toContain(join(ro, ".local"));
+        expect(j(r2.out).error.code).toBe("DATA_DIR_ERROR");
+      } finally {
+        chmodSync(ro, 0o700);
+      }
+    }
+  });
+
+  test("RS #694: serve --help states --data-dir is optional and documents its default", () => {
+    const h = run(["serve", "--help"]);
+    expect(h.code).toBe(0);
+    expect(h.out).toMatch(/optional/i);
+    expect(h.out).toContain("RSALE_DATA_DIR");
+    expect(h.out).toContain(".local/share");
+  });
+
+  test("RS #689 / #694 (F1): explicit --data-dir without a usable value exits 2 and never falls back", () => {
+    const fake = join(TMP, "fake-daemon-f1.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const cases: string[][] = [
+      ["serve", "--data-dir", ""],
+      ["serve", "--data-dir="],
+      ["serve", "--data-dir"],
+      ["serve", "--data-dir", "-tmp/x"],
+      ["serve", "--data-dir", "--port", "9999"],
+    ];
+    cases.forEach((argv, idx) => {
+      const home = join(TMP, `f1-home-${idx}`);
+      const cwd = join(TMP, `f1-cwd-${idx}`);
+      mkdirSync(home, { recursive: true });
+      mkdirSync(cwd, { recursive: true });
+      const r = run(argv, { HOME: home, RSALE_DAEMON_BIN: fake }, undefined, cwd);
+      expect(r.code).toBe(2);
+      expect(r.out).not.toContain("STUB");
+      expect(j(r.out).error.code).toBe("USAGE_ERROR");
+      expect(j(r.out).error.message).toContain("invalid --data-dir");
+      expect(readdirSync(home)).toEqual([]);
+      expect(readdirSync(cwd)).toEqual([]);
+    });
+  });
+
+  test("RS #689 / #694 (F2): invalid --data-dir or env exits 2 before mkdir; relative XDG_DATA_HOME is ignored", () => {
+    const fake = join(TMP, "fake-daemon-f2.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "f2-home");
+    const cwd = join(TMP, "f2-cwd");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+
+    const invalidCases: Array<{ argv: string[]; env: Record<string, string> }> = [
+      { argv: ["serve", "--data-dir", "a/b/c"], env: {} },
+      { argv: ["serve", "--data-dir", `${home}/a/../b/c`], env: {} },
+      { argv: ["serve", "--data-dir", `${home}/com.rustsale.crm`], env: {} },
+      { argv: ["serve", "--data-dir", "/"], env: {} },
+      { argv: ["serve"], env: { RSALE_DATA_DIR: "rel/env/dir" } },
+      { argv: ["serve"], env: { RSALE_DATA_DIR: `${home}/x/../y` } },
+      { argv: ["serve"], env: { RUSTSALE_DATA_DIR: `${home}/com.rustsale.crm/sub` } },
+    ];
+    for (const c of invalidCases) {
+      const r = run(c.argv, { HOME: home, RSALE_DAEMON_BIN: fake, ...c.env }, undefined, cwd);
+      expect(r.code).toBe(2);
+      expect(r.out).not.toContain("STUB");
+      expect(j(r.out).error.code).toBe("USAGE_ERROR");
+      expect(j(r.out).error.message).toBe("invalid --data-dir (must be absolute, no '..', and not legacy com.rustsale.crm)");
+      expect(readdirSync(home)).toEqual([]);
+      expect(readdirSync(cwd)).toEqual([]);
+    }
+
+    // com.rustsale.crm.v4 is allowed (matches daemon_main::validate_data_dir)
+    const v4Dir = join(TMP, "f2-v4/com.rustsale.crm.v4");
+    const rv4 = run(["serve", "--data-dir", v4Dir], { HOME: home, RSALE_DAEMON_BIN: fake }, undefined, cwd);
+    expect(rv4.code).toBe(0);
+    expect(rv4.out.trim()).toBe(`STUB --data-dir ${v4Dir}`);
+
+    // Relative XDG_DATA_HOME is ignored -> uses $HOME/.local/share/rsale and does not create ./rel
+    const xdgHome = join(TMP, "f2-rel-xdg-home");
+    const xdgCwd = join(TMP, "f2-rel-xdg-cwd");
+    mkdirSync(xdgHome, { recursive: true });
+    mkdirSync(xdgCwd, { recursive: true });
+    const rx = run(["serve"], { HOME: xdgHome, XDG_DATA_HOME: "rel", RSALE_DAEMON_BIN: fake }, undefined, xdgCwd);
+    expect(rx.code).toBe(0);
+    expect(rx.out.trim()).toBe(`STUB --data-dir ${join(xdgHome, ".local/share/rsale")}`);
+    expect(readdirSync(xdgCwd)).toEqual([]);
+  });
+
+  test("RS #689 / #694 (F3): serve command exceeding 2000-byte buffer exits 2 with clear message", () => {
+    const fake = join(TMP, "fake-daemon-f3.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "f3-cmd-home");
+    mkdirSync(home, { recursive: true });
+
+    // Valid --data-dir (~1050 bytes) + --secrets-dir (~1100 bytes) exceeds 2000-byte /bin/sh command buffer
+    const qSeg = "q".repeat(200);
+    const qPath = `${home}/q/${Array.from({ length: 5 }, () => qSeg).join("/")}`;
+    const longSecrets = `/${"y".repeat(1100)}`;
+    const rCmd = run(["serve", "--data-dir", qPath, "--secrets-dir", longSecrets], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(rCmd.code).toBe(2);
+    expect(rCmd.out).not.toContain("STUB");
+    expect(j(rCmd.out).error.code).toBe("USAGE_ERROR");
+    expect(j(rCmd.out).error.message).toMatch(/too long/i);
+    expect(readdirSync(home)).toEqual([]);
+  });
+
+  test("RS #689 / #694 (F3): --data-dir path >1500 bytes reports too long instead of quote error", () => {
+    const fake = join(TMP, "fake-daemon-f3-long.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "STUB $@"\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "f3-long-home");
+    mkdirSync(home, { recursive: true });
+
+    const seg200 = "x".repeat(200);
+    const longPath = `${home}/${Array.from({ length: 9 }, () => seg200).join("/")}`;
+    const rLong = run(["serve", "--data-dir", longPath], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(rLong.code).toBe(2);
+    expect(rLong.out).not.toContain("STUB");
+    expect(j(rLong.out).error.code).toBe("USAGE_ERROR");
+    expect(j(rLong.out).error.message).toMatch(/too long/i);
+    expect(j(rLong.out).error.message).not.toMatch(/quote/i);
+    expect(readdirSync(home)).toEqual([]);
   });
 });
 

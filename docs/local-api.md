@@ -71,7 +71,7 @@ Direct ops outside the allowlist — including raw `db.open` / `db.close` — ar
 - `settings.language`, `settings.currency`, `settings.notifications`, `settings.tray` (`read`)
 - `settings.setLanguage`, `settings.updateCurrency`, `settings.updateNotifications`, `settings.setCloseToTray`, `settings.setDoNotDisturb` (`crm_write`)
 
-## `POST /mcp` (Streamable HTTP, 10 Tools)
+## `POST /mcp` (Streamable HTTP, 16 Tools)
 
 Implements MCP `2025-06-18` (`initialize`, `ping`, `tools/list`, `tools/call`; notifications return `202`; non-POST returns `405`). Any request with a non-local `Origin` (host not strictly `localhost`, `127.0.0.1`, or `[::1]`) is rejected with `403 Forbidden`. Server identity: `{"name":"rsale-mcp","version":"0.1.0"}`.
 
@@ -87,6 +87,14 @@ Implements MCP `2025-06-18` (`initialize`, `ping`, `tools/list`, `tools/call`; n
 | `lead_upsert` | `crm_write` | `daemon.leadUpsert` |
 | `deal_upsert` | `crm_write` | `daemon.dealUpsert` |
 | `ai_proposals` | `read` / `crm_write` / `send` | `worker` / `ai.proposals`, `ai.editProposal`, `ai.reviewProposal` |
+| `accounts_list` | `readonly` | `daemon` / `accounts.list` |
+| `inbox_list` | `readonly` | `daemon` / inbox query (all chats, including those not linked to a lead) |
+| `chat_start` | `send` | `engine` / `conversationNetwork.startDirect` |
+| `templates_list` | `readonly` | `templates.list` |
+| `campaigns_list` | `readonly` | `campaigns.unifiedCampaigns` |
+| `dashboard_summary` | `readonly` | `dashboard.summary` |
+
+`readonly` = works with a token from `rsale-cli agent setup --preset readonly`.
 
 For standalone stdio or dedicated HTTP MCP transport, run [`rsale-mcp`](v4/rul-mcp.md).
 
