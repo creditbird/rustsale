@@ -70,6 +70,36 @@ const JID_DOMAINS = new Set([
   "lid",
 ]);
 
+const FILE_EXT_TLDS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "svg",
+  "ico",
+  "avif",
+  "bmp",
+  "tif",
+  "tiff",
+  "mp4",
+  "webm",
+  "mov",
+  "pdf",
+  "css",
+  "js",
+  "ts",
+  "tsx",
+  "jsx",
+  "json",
+  "html",
+  "xml",
+  "txt",
+  "md",
+  "wasm",
+  "map",
+]);
+
 export interface Violation {
   commit: string;
   file: string;
@@ -198,6 +228,8 @@ export function scanAddedLine(
     const email = m[1];
     const domain = m[2].toLowerCase();
     if (JID_DOMAINS.has(domain)) continue;
+    const tld = domain.slice(domain.lastIndexOf(".") + 1);
+    if (FILE_EXT_TLDS.has(tld)) continue;
     if (!isSampleEmailDomain(domain)) {
       violations.push({
         ...meta,

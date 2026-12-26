@@ -27,6 +27,8 @@ const REAL_UAE_00971 = ["00971", "55", "428", "8900"].join("");
 const REAL_UAE_JID = ["971", "50", "888", "7777", "@s.whatsapp.net"].join("");
 const REAL_EMAIL = ["alice", "@", "acme", "-corp", ".com"].join("");
 const REAL_GMAIL = ["user.name", "@", "gm", "ail.com"].join("");
+const REAL_VN_COMPANY_EMAIL = ["user", "@", "company", ".vn"].join("");
+const REAL_CREDITBIRD_EMAIL = ["ops", "@", "creditbird", ".vn"].join("");
 const REAL_ZALO_ID = ["806942787", "5904104849"].join("");
 const REAL_WA_GROUP = ["120363", "198765432109", "@g.us"].join("");
 
@@ -86,7 +88,12 @@ describe("sample-data guard: phone numbers", () => {
 
 describe("sample-data guard: email addresses", () => {
   test("blocks non-sample email addresses", () => {
-    for (const val of [REAL_EMAIL, REAL_GMAIL]) {
+    for (const val of [
+      REAL_EMAIL,
+      REAL_GMAIL,
+      REAL_VN_COMPANY_EMAIL,
+      REAL_CREDITBIRD_EMAIL,
+    ]) {
       const hits = scanAddedLine(`const email = "${val}";`, META);
       expect(hits).toHaveLength(1);
       expect(hits[0].kind).toBe("email");
@@ -94,7 +101,7 @@ describe("sample-data guard: email addresses", () => {
     }
   });
 
-  test("allows sample email domains and ignores WhatsApp JIDs / semver", () => {
+  test("allows sample email domains and ignores WhatsApp JIDs / semver / asset filenames", () => {
     for (const dom of [
       "example.com",
       "example.org",
@@ -112,6 +119,10 @@ describe("sample-data guard: email addresses", () => {
     // Scoped package / semver / GitHub action refs
     expect(scanAddedLine(`uses: actions/checkout@v4`, META)).toHaveLength(0);
     expect(scanAddedLine(`pkg@1.2.3`, META)).toHaveLength(0);
+    // Retina / versioned asset filenames should not trigger email rule
+    expect(scanAddedLine(`const img = "logo@2x.png";`, META)).toHaveLength(0);
+    expect(scanAddedLine(`const icon = "icon@3x.webp";`, META)).toHaveLength(0);
+    expect(scanAddedLine(`const sprite = "sprite@2x.svg";`, META)).toHaveLength(0);
   });
 });
 
