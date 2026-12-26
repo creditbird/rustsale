@@ -1082,6 +1082,19 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(t2.status).toBe(200);
     expect(JSON.parse(t2.json.result.content[0].text).nextCursor).toBe("cur-101");
 
+    // RS #600: tools/list declares `before` as an object (nextCursor) and the object reaches the daemon unchanged
+    const tl = await postMcp({ jsonrpc: "2.0", id: 120, method: "tools/list" });
+    const rt = tl.json.result.tools.find((x: any) => x.name === "read_timeline");
+    expect(rt.inputSchema.properties.before.type).toBe("object");
+    const t2c = await postMcp({
+      jsonrpc: "2.0",
+      id: 121,
+      method: "tools/call",
+      params: { name: "read_timeline", arguments: { id: 42, before: { occurredAt: "2026-12-26T10:00:00Z", messageId: 77 } } },
+    });
+    expect(t2c.status).toBe(200);
+    expect(rpcCallsSeen[rpcCallsSeen.length - 1].args.before).toEqual({ occurredAt: "2026-12-26T10:00:00Z", messageId: 77 });
+
     // 3. read_attachment (image block + large >640KiB image block)
     const t3 = await postMcp({
       jsonrpc: "2.0",
