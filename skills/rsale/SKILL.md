@@ -7,7 +7,7 @@ Use `rsale-cli` (daemon on `:8787`). On desktop Linux never call `rsale` / `/usr
 
 ## Start
 `rsale-cli status` (PII; don't log).
-- Daemon down: ask the user to open RSale (headless: `rsale-cli serve --data-dir "$HOME/.local/share/rsale"`; `--data-dir` is required).
+- Daemon down: ask the user to open RSale (headless: `rsale-cli serve`).
 - `NO_TOKEN`: with the user's OK run `rsale-cli agent setup --preset readonly`. It saves `cli.token` (0600); never print it.
 
 ## CLI

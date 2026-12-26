@@ -423,6 +423,116 @@ describe("rustsale-cli serve", () => {
     expect(run(["serve", "--data-dir", "it's"], { RUSTSALE_DAEMON_BIN: fake }).code).toBe(2);
     expect(run(["serve"], { RUSTSALE_DAEMON_BIN: join(TMP, "missing") }).code).not.toBe(0);
   });
+
+  test("RS #689 / #694: empty HOME defaults to ~/.local/share/rsale and creates missing parents 0700", () => {
+    const fake = join(TMP, "fake-daemon-689.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-empty-home");
+    mkdirSync(home, { recursive: true, mode: 0o755 });
+    chmodSync(home, 0o755);
+    const r = run(["serve", "--port", "0"], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(r.code).toBe(0);
+    const expected = join(home, ".local/share/rsale");
+    expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${expected}`, "ARG:--port", "ARG:0"]);
+    expect(statSync(join(home, ".local")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(home, ".local/share")).mode & 0o777).toBe(0o700);
+    // Existing parent directory permissions must not be modified
+    expect(statSync(home).mode & 0o777).toBe(0o755);
+  });
+
+  test("RS #689 / #694: RSALE_DATA_DIR and legacy RUSTSALE_DATA_DIR override default and create parents", () => {
+    const fake = join(TMP, "fake-daemon-env.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-env-home");
+    mkdirSync(join(home, ".local/share/rsale"), { recursive: true });
+    const envDir = join(TMP, "serve-from-env/nested/rsale");
+    const r = run(["serve"], { HOME: home, RSALE_DAEMON_BIN: fake, RSALE_DATA_DIR: envDir, RUSTSALE_DATA_DIR: join(TMP, "ignored-legacy") });
+    expect(r.code).toBe(0);
+    expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${envDir}`]);
+    expect(statSync(join(TMP, "serve-from-env/nested")).mode & 0o777).toBe(0o700);
+
+    const legacyEnvDir = join(TMP, "serve-from-legacy-env/sub/data");
+    const r2 = run(["serve"], { HOME: home, RSALE_DAEMON_BIN: fake, RUSTSALE_DATA_DIR: legacyEnvDir });
+    expect(r2.code).toBe(0);
+    expect(r2.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${legacyEnvDir}`]);
+    expect(statSync(join(TMP, "serve-from-legacy-env/sub")).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #689 / #694: reuses existing legacy rustsale-v4 dir when rsale does not exist", () => {
+    const fake = join(TMP, "fake-daemon-legacy.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-legacy-home");
+    const share = join(home, ".local/share");
+    const legacy = join(share, "rustsale-v4");
+    mkdirSync(legacy, { recursive: true, mode: 0o755 });
+    chmodSync(share, 0o755);
+    const r = run(["serve"], { HOME: home, RSALE_DAEMON_BIN: fake });
+    expect(r.code).toBe(0);
+    expect(r.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${legacy}`]);
+    expect(statSync(share).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(share, "rsale"))).toBe(false);
+
+    // XDG_DATA_HOME fallback when none of the 4 dirs exist, and preference for existing $HOME/.local/share/rsale over missing $XDG_DATA_HOME/rsale
+    const xdgEmpty = join(TMP, "serve-xdg-empty/base");
+    const homeEmpty = join(TMP, "serve-xdg-home-empty");
+    mkdirSync(homeEmpty, { recursive: true });
+    const rx = run(["serve"], { HOME: homeEmpty, XDG_DATA_HOME: xdgEmpty, RSALE_DAEMON_BIN: fake });
+    expect(rx.code).toBe(0);
+    expect(rx.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(xdgEmpty, "rsale")}`]);
+    expect(statSync(xdgEmpty).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #689 / #694: explicit --data-dir creates missing parents and is forwarded once", () => {
+    const fake = join(TMP, "fake-daemon-flag.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+    const home = join(TMP, "serve-flag-home");
+    mkdirSync(home, { recursive: true });
+    const custom = join(home, "a/b/my-data");
+    const r = run(["serve", "--data-dir", custom, "--port", "9999"], { HOME: home, RSALE_DAEMON_BIN: fake, RSALE_DATA_DIR: join(home, "ignored") });
+    expect(r.code).toBe(0);
+    const lines = r.out.trim().split("\n");
+    expect(lines.filter((l) => l === "ARG:--data-dir").length).toBe(1);
+    expect(lines).toEqual(["ARG:--data-dir", `ARG:${custom}`, "ARG:--port", "ARG:9999"]);
+    expect(statSync(join(home, "a")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(home, "a/b")).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #689 / #694: uncreatable parent dir exits non-zero and names the directory", () => {
+    const fake = join(TMP, "fake-daemon-fail.sh");
+    writeFileSync(fake, '#!/bin/sh\necho "SHOULD_NOT_RUN"\nexit 0\n'); chmodSync(fake, 0o755);
+    // Parent path blocked by a regular file
+    const blocker = join(TMP, "serve-not-a-dir");
+    writeFileSync(blocker, "file");
+    const r1 = run(["serve", "--data-dir", join(blocker, "sub/rsale")], { RSALE_DAEMON_BIN: fake });
+    expect(r1.code).not.toBe(0);
+    expect(r1.out).not.toContain("SHOULD_NOT_RUN");
+    expect(r1.out + r1.err).toContain(blocker);
+    expect(j(r1.out).error.code).toBe("DATA_DIR_ERROR");
+
+    // Parent directory inside read-only directory (skip when running as root)
+    if (process.getuid && process.getuid() !== 0) {
+      const ro = join(TMP, "serve-ro-home");
+      mkdirSync(ro, { recursive: true, mode: 0o500 });
+      chmodSync(ro, 0o500);
+      try {
+        const r2 = run(["serve"], { HOME: ro, RSALE_DAEMON_BIN: fake });
+        expect(r2.code).not.toBe(0);
+        expect(r2.out).not.toContain("SHOULD_NOT_RUN");
+        expect(r2.out + r2.err).toContain(join(ro, ".local"));
+        expect(j(r2.out).error.code).toBe("DATA_DIR_ERROR");
+      } finally {
+        chmodSync(ro, 0o700);
+      }
+    }
+  });
+
+  test("RS #694: serve --help states --data-dir is optional and documents its default", () => {
+    const h = run(["serve", "--help"]);
+    expect(h.code).toBe(0);
+    expect(h.out).toMatch(/optional/i);
+    expect(h.out).toContain("RSALE_DATA_DIR");
+    expect(h.out).toContain(".local/share");
+  });
 });
 
 describe("pure-.rul repo + no empty-shell flags", () => {
