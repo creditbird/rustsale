@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-67
+- Maps scraper & UI (#682/#683, #684/#685, #702/#709): reload unloaded Maps place pages once before retryable fault, restore "Retry email" button on Maps scraper screen, and write final job status once; CLI, MCP & agent guide (#688/#699, #689/#694/#700, #690/#691/#697, #692/#698, #693/#701): fix contacts timeline empty page, default --data-dir and create missing parent dirs in serve, keep total and paging keys for --fields on empty lists, list MCP tool names/scopes in bundled guide, and isolate CLI install test; docs & test fixtures (#695/#696, #705/#707): remove outdated v0.1.17 screenshots and use sample data in tests; includes everything in 0.1.0-66 (0 Rust, no schema change)
+
 * Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-66
 - RS #600 (PR #686): the agent flow no longer breaks. `rsale-cli chat timeline` / `contacts timeline --before` and the `rsale-mcp` / daemon `/mcp` `read_timeline` tool take the `nextCursor` object, so page 2 works instead of failing with -100; the bundled agent guide now shows the required `--data-dir` flag for `rsale-cli serve` and tells `rsale-mcp` users where the daemon and token are; includes everything in 0.1.0-65 (0 Rust, no schema change)
 
