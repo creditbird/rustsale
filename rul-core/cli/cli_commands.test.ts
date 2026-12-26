@@ -251,6 +251,24 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
       op: "daemon.readTimeline",
       args: { id: 42, limit: 30, before: "cur-9" },
     });
+    // RS #600: a nextCursor object from the previous page goes out as an object; braces inside, or a lone brace, stay a string
+    const cur = '{"occurredAt":"2026-12-26T10:00:00Z","messageId":77}';
+    expect(runRpc("chat", "timeline", "--id", "42", "--before", cur)).toEqual({
+      target: "daemon",
+      op: "daemon.readTimeline",
+      args: { id: 42, limit: 20, before: { occurredAt: "2026-12-26T10:00:00Z", messageId: 77 } },
+    });
+    expect(runRpc("contacts", "timeline", "--lead-id", "8", "--before", cur)).toEqual({
+      target: "worker",
+      op: "conversationActions.contactTimeline",
+      args: { leadId: 8, limit: 20, before: { occurredAt: "2026-12-26T10:00:00Z", messageId: 77 } },
+    });
+    for (const bad of ['{"a":{"b":1}}', '{"a":1}},"op":"x', '{x', '{"a":"\\n"}'])
+      expect(runRpc("chat", "timeline", "--id", "42", "--before", bad)).toEqual({
+        target: "daemon",
+        op: "daemon.readTimeline",
+        args: { id: 42, limit: 20, before: bad },
+      });
     expect(runRpc("chat", "read", "--id", "42")).toEqual({
       target: "daemon",
       op: "daemon.markRead",
