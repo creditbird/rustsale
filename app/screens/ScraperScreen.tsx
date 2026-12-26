@@ -34,9 +34,6 @@ interface Job {
   /** Null until the job first runs: a queued job that never ran has no start. */
   started_at?: string | null;
 }
-// RS #655: the Rul engine has no email step yet, so the retry would collect nothing. Turned on with that step.
-const EMAIL_STEP_READY: boolean = false;
-
 interface Place { id: string; name: string; address: string | null; phone: string | null; email?: string | null; import_status: string }
 
 /** The results filter chips: "imported" keeps the places saved as leads, "phone" the ones with a phone number. */
@@ -302,7 +299,16 @@ export function ScraperScreen() {
       else await GoogleMapsMore.retryEmailEnrichment(job.id);
       notify(what === "units" ? "Đang thử lại các ô lỗi" : "Đang tìm lại email", "success");
     } catch (e) {
-      report(e, { refresh: () => { void refresh(); }, retry: () => { void retry(job, what); } });
+      const msg = e instanceof Error
+        ? e.message
+        : typeof (e as { message?: unknown } | null)?.message === "string"
+          ? (e as { message: string }).message
+          : String(e);
+      if (what === "email" && msg.toLowerCase().includes("has no failed email enrichment")) {
+        notify("Không có email nào cần tìm lại.", "info");
+      } else {
+        report(e, { refresh: () => { void refresh(); }, retry: () => { void retry(job, what); } });
+      }
     } finally {
       retrying.set(null);
     }
@@ -551,7 +557,7 @@ export function ScraperScreen() {
                   <If when={canRetryUnits(j().status, j().failed_units)}>
                     <Button testID={`retry-units-${j().id}`} size="sm" label={`Thử lại ${j().failed_units} ô lỗi`} disabled={retrying() !== null} onPress={() => { void retry(j(), "units"); }} />
                   </If>
-                  <If when={EMAIL_STEP_READY && canRetryEmail(j().status)}>
+                  <If when={canRetryEmail(j().status)}>
                     <Button testID={`retry-email-${j().id}`} size="sm" label="Thử lại tìm email" disabled={retrying() !== null} onPress={() => { void retry(j(), "email"); }} />
                   </If>
                   <If when={canCancel(j().status)}>
