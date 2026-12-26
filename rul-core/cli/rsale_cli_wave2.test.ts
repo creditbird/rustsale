@@ -133,10 +133,48 @@ describe("rsale-cli: --limit default 20 (overridable), --fields, --compact", () 
     expect(r.out.trim()).toBe('{"ok":true,"result":{"items":[{"id":1,"name":"A"}]}}');
   });
   test("--fields keeps only the listed keys of each record", async () => {
-    canned = { ok: true, result: { items: [{ id: 1, name: "A", phone: "1", extra: { a: 1 } }, { id: 2, name: "B", phone: "2" }] } };
+    canned = { ok: true, result: { items: [{ id: 1, name: "A", phone: "1", extra: { a: 1 } }, { id: 2, name: "B", phone: "2" }], total: 2, nextCursor: "p2" } };
     const r = await cli(["leads", "list", "--fields", "id,name"]);
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.out).result.items).toEqual([{ id: 1, name: "A" }, { id: 2, name: "B" }]);
+    expect(JSON.parse(r.out).result).toEqual({ items: [{ id: 1, name: "A" }, { id: 2, name: "B" }], total: 2, nextCursor: "p2" });
+  });
+  test("RS #693: --fields on an empty list preserves total and paging keys (with and without --compact)", async () => {
+    canned = { ok: true, result: { items: [], total: 0, nextCursor: null } };
+    const r1 = await cli(["leads", "list", "--fields", "id,name"]);
+    expect(r1.code).toBe(0);
+    expect(JSON.parse(r1.out)).toEqual({ ok: true, result: { items: [], total: 0, nextCursor: null } });
+
+    const r1c = await cli(["leads", "list", "--compact", "--fields", "id,name"]);
+    expect(r1c.code).toBe(0);
+    expect(JSON.parse(r1c.out)).toEqual({ ok: true, result: { total: 0 } });
+
+    // Non-null pagination cursor is preserved both with and without --compact
+    canned = { ok: true, result: { items: [], total: 0, nextCursor: "cur-2" } };
+    const r2 = await cli(["leads", "list", "--fields", "id,name"]);
+    expect(r2.code).toBe(0);
+    expect(JSON.parse(r2.out)).toEqual({ ok: true, result: { items: [], total: 0, nextCursor: "cur-2" } });
+
+    const r2c = await cli(["leads", "list", "--compact", "--fields", "id,name"]);
+    expect(r2c.code).toBe(0);
+    expect(JSON.parse(r2c.out)).toEqual({ ok: true, result: { total: 0, nextCursor: "cur-2" } });
+
+    // Direct empty array result stays []
+    canned = { ok: true, result: [] };
+    const r3 = await cli(["inbox", "list", "--fields", "id,title"]);
+    expect(r3.code).toBe(0);
+    expect(JSON.parse(r3.out)).toEqual({ ok: true, result: [] });
+    const r3c = await cli(["inbox", "list", "--compact", "--fields", "id,title"]);
+    expect(r3c.code).toBe(0);
+    expect(JSON.parse(r3c.out)).toEqual({ ok: true, result: [] });
+
+    // Single-object responses (like leads get) still filter the result object itself
+    canned = { ok: true, result: { id: 7, name: "Alice", phone: "0900", company: "Acme", about: "" } };
+    const r4 = await cli(["leads", "get", "--id", "7", "--fields", "id,name"]);
+    expect(r4.code).toBe(0);
+    expect(JSON.parse(r4.out)).toEqual({ ok: true, result: { id: 7, name: "Alice" } });
+    const r4c = await cli(["leads", "get", "--id", "7", "--compact", "--fields", "id,name"]);
+    expect(r4c.code).toBe(0);
+    expect(JSON.parse(r4c.out)).toEqual({ ok: true, result: { id: 7, name: "Alice" } });
   });
   test("an error envelope passes through untouched (exit 1)", async () => {
     canned = { ok: false, error: { code: "X", message: "boom" } };

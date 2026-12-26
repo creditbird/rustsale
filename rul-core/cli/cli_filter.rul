@@ -3,7 +3,7 @@
 # and writes the filtered, minified JSON back into cli_http.resp, then updates resp_len.
 #   --compact : drop whitespace and drop null / "" / [] / {} members of objects (the `ok`/`result` keys are never dropped).
 #   --fields  : for record objects keep only the listed top-level keys. Records = the objects that are elements of the outermost
-#               arrays in the response (pass 1); when the response has none, the object that is the value of the root `ok` or `result` key (pass 2).
+#               arrays in the response (pass 1); when the response has neither records nor an empty outermost array, the object that is the value of the root `ok` or `result` key (pass 2).
 # Failure-safe: any malformed/oversized input restores the original response bytes untouched (exit code unchanged).
 # Export: func clf::apply() -> 0.  Own regions: clf.src (u8 1 MiB), clf.stk (i64: 64 frames x 16 words + globals at 1008).
 # Frame words: 0 type(1 obj,2 arr) 1 count 2 rec(0 plain,1 record,2 inside record) 3 keep 4 mark 5 count-before 6 container-start 7 expect-key 8 key-is-ok.
@@ -719,6 +719,25 @@ Block
           $f8_t152 = CmpEq %len 2
           If $f8_t152
             %empty = 1
+          End
+          # RS #693: an empty array at record depth (sp <= 3, not inside a record) is still a list response;
+          # do not fall back to pass 2 filtering of the result envelope (preserves total and pagination keys).
+          $f8_ea1 = CmpEq %mode 0
+          $f8_ea2 = CmpGt %flen 0
+          $f8_ea3 = CmpEq %empty 1
+          $f8_ea4 = CmpGt %sp 3
+          $f8_ea5 = MaskNot $f8_ea4
+          $f8_ea6 = Add %fb 2
+          $f8_ea7 = RegionLoad i64x1 1 $f8_ea6
+          $f8_ea8 = CmpEq $f8_ea7 0
+          $f8_ea9 = MaskAnd $f8_ea1 $f8_ea2
+          $f8_ea10 = MaskAnd $f8_t144 $f8_ea3
+          $f8_ea11 = MaskAnd $f8_ea5 $f8_ea8
+          $f8_ea12 = MaskAnd $f8_ea9 $f8_ea10
+          $f8_ea13 = MaskAnd $f8_ea12 $f8_ea11
+          If $f8_ea13
+            $f8_ea14 = Add %nrec 1
+            %nrec = $f8_ea14
           End
           $f8_t153 = Sub %sp 1
           %sp = $f8_t153
