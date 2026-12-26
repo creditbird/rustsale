@@ -202,6 +202,48 @@ describe("rsale-cli: --limit default 20 (overridable), --fields, --compact", () 
       { id: 7, name: "Alice" },
       { id: 7, name: "Alice" },
     ],
+    [
+      "single object with tags:[] and typo field",
+      ["leads", "get", "--id", "7", "--fields", "nmae"],
+      { id: 7, name: "A", phone: "p", tags: [] },
+      {},
+      {},
+    ],
+    [
+      "single object with tags:[] and absent field",
+      ["leads", "get", "--id", "7", "--fields", "email"],
+      { id: 7, name: "A", phone: "p", tags: [] },
+      {},
+      {},
+    ],
+    [
+      "nested lead object with sibling tags:[] and unmatched top-level fields",
+      ["leads", "get", "--id", "7", "--fields", "id,name"],
+      { lead: { id: 7, name: "A" }, tags: [] },
+      {},
+      {},
+    ],
+    [
+      "single object with warnings:[] and unmatched field",
+      ["leads", "get", "--id", "7", "--fields", "nmae"],
+      { id: 7, name: "A", warnings: [] },
+      {},
+      {},
+    ],
+    [
+      "markRead-shaped object with conversationIds:[] and unmatched field",
+      ["leads", "list", "--fields", "nmae"],
+      { changed: 0, conversationIds: [] },
+      {},
+      {},
+    ],
+    [
+      "empty events list preserves latest_seq",
+      ["leads", "list", "--fields", "id"],
+      { events: [], latest_seq: 5 },
+      { events: [], latest_seq: 5 },
+      { latest_seq: 5 },
+    ],
   ];
   for (const [label, args, result, expected, expectedCompact] of rs693Cases) {
     test(`RS #693: --fields (${label}, with and without --compact)`, async () => {

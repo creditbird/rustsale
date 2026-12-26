@@ -4,10 +4,10 @@
 #   --compact : drop whitespace and drop null / "" / [] / {} members of objects (the `ok`/`result` keys are never dropped).
 #   --fields  : for record objects keep only the listed top-level keys. Records = the objects that are elements of the outermost
 #               arrays in the response (pass 1); when pass 1 finds no records, filter the object value of the root `ok` or `result`
-#               key (pass 2), falling back to pass 1 output only if pass 2 kept no keys and pass 1 saw an empty outermost array.
+#               key (pass 2), falling back to pass 1 output only if pass 2 kept no keys and pass 1 saw an empty list array (`result`/`ok` directly `[]`, or `items`/`events` `[]` inside the root `result`/`ok` object).
 # Failure-safe: any malformed/oversized input restores the original response bytes untouched (exit code unchanged).
 # Export: func clf::apply() -> 0.  Own regions: clf.src (u8 1 MiB), clf.stk (i64: 64 frames x 16 words + globals at 1008).
-# Frame words: 0 type(1 obj,2 arr) 1 count 2 rec(0 plain,1 record,2 inside record) 3 keep 4 mark 5 count-before 6 container-start 7 expect-key 8 key-is-ok.
+# Frame words: 0 type(1 obj,2 arr) 1 count 2 rec(0 plain,1 record,2 inside record) 3 keep 4 mark 5 count-before 6 container-start 7 expect-key 8 key-is-ok 9 key-is-list.
 
 cap DIVERGE
 const CLF_SRC_MAX = 1048576
@@ -386,6 +386,7 @@ local %empty = 25
 local %t = 26
 local %earr = 27
 local %nkept = 28
+local %islist = 29
 %r = 0
 %w = 0
 %sp = 0
@@ -411,6 +412,9 @@ local %nkept = 28
 %t = 0
 %earr = 0
 %nkept = 0
+%islist = 0
+_ = RegionStore i64x1 1 1010 0
+_ = RegionStore i64x1 1 1012 0
 %fb = -16
 Block
   Loop proof=0
@@ -568,6 +572,72 @@ Block
               %isok = 1
             End
           End
+          %islist = 0
+          $f8_il1 = CmpEq %slen 7
+          If $f8_il1
+            $f8_il2 = Add %r 1
+            $f8_il3 = RegionLoad u8x1 0 $f8_il2
+            $f8_il4 = Cast i64x1 $f8_il3
+            $f8_il5 = CmpEq $f8_il4 105
+            $f8_il6 = Add %r 2
+            $f8_il7 = RegionLoad u8x1 0 $f8_il6
+            $f8_il8 = Cast i64x1 $f8_il7
+            $f8_il9 = CmpEq $f8_il8 116
+            $f8_il10 = Add %r 3
+            $f8_il11 = RegionLoad u8x1 0 $f8_il10
+            $f8_il12 = Cast i64x1 $f8_il11
+            $f8_il13 = CmpEq $f8_il12 101
+            $f8_il14 = Add %r 4
+            $f8_il15 = RegionLoad u8x1 0 $f8_il14
+            $f8_il16 = Cast i64x1 $f8_il15
+            $f8_il17 = CmpEq $f8_il16 109
+            $f8_il18 = Add %r 5
+            $f8_il19 = RegionLoad u8x1 0 $f8_il18
+            $f8_il20 = Cast i64x1 $f8_il19
+            $f8_il21 = CmpEq $f8_il20 115
+            $f8_il22 = MaskAnd $f8_il5 $f8_il9
+            $f8_il23 = MaskAnd $f8_il13 $f8_il17
+            $f8_il24 = MaskAnd $f8_il22 $f8_il23
+            $f8_il25 = MaskAnd $f8_il24 $f8_il21
+            If $f8_il25
+              %islist = 1
+            End
+          End
+          $f8_il26 = CmpEq %slen 8
+          If $f8_il26
+            $f8_il27 = Add %r 1
+            $f8_il28 = RegionLoad u8x1 0 $f8_il27
+            $f8_il29 = Cast i64x1 $f8_il28
+            $f8_il30 = CmpEq $f8_il29 101
+            $f8_il31 = Add %r 2
+            $f8_il32 = RegionLoad u8x1 0 $f8_il31
+            $f8_il33 = Cast i64x1 $f8_il32
+            $f8_il34 = CmpEq $f8_il33 118
+            $f8_il35 = Add %r 3
+            $f8_il36 = RegionLoad u8x1 0 $f8_il35
+            $f8_il37 = Cast i64x1 $f8_il36
+            $f8_il38 = CmpEq $f8_il37 101
+            $f8_il39 = Add %r 4
+            $f8_il40 = RegionLoad u8x1 0 $f8_il39
+            $f8_il41 = Cast i64x1 $f8_il40
+            $f8_il42 = CmpEq $f8_il41 110
+            $f8_il43 = Add %r 5
+            $f8_il44 = RegionLoad u8x1 0 $f8_il43
+            $f8_il45 = Cast i64x1 $f8_il44
+            $f8_il46 = CmpEq $f8_il45 116
+            $f8_il47 = Add %r 6
+            $f8_il48 = RegionLoad u8x1 0 $f8_il47
+            $f8_il49 = Cast i64x1 $f8_il48
+            $f8_il50 = CmpEq $f8_il49 115
+            $f8_il51 = MaskAnd $f8_il30 $f8_il34
+            $f8_il52 = MaskAnd $f8_il38 $f8_il42
+            $f8_il53 = MaskAnd $f8_il46 $f8_il50
+            $f8_il54 = MaskAnd $f8_il51 $f8_il52
+            $f8_il55 = MaskAnd $f8_il54 $f8_il53
+            If $f8_il55
+              %islist = 1
+            End
+          End
           $f8_t76 = Add %fb 1
           $f8_t77 = RegionLoad i64x1 1 $f8_t76
           %cnt = $f8_t77
@@ -595,6 +665,8 @@ Block
           _ = RegionStore i64x1 1 $f8_t88 %keep
           $f8_t89 = Add %fb 8
           _ = RegionStore i64x1 1 $f8_t89 %isok
+          $f8_il56 = Add %fb 9
+          _ = RegionStore i64x1 1 $f8_il56 %islist
           $f8_t90 = Add %fb 7
           _ = RegionStore i64x1 1 $f8_t90 0
         Else
@@ -693,6 +765,8 @@ Block
         _ = RegionStore i64x1 1 $f8_t136 %w
         $f8_t137 = Add %fb 8
         _ = RegionStore i64x1 1 $f8_t137 0
+        $f8_il57 = Add %fb 9
+        _ = RegionStore i64x1 1 $f8_il57 0
         $f8_t138 = Cast u8x1 %c
         _ = RegionStore u8x1 3 %w $f8_t138
         $f8_t139 = Add %w 1
@@ -732,23 +806,47 @@ Block
           If $f8_t152
             %empty = 1
           End
-          # RS #693: track whether pass 1 saw an empty array at record depth (sp <= 3, not inside a record).
+          # RS #693: only count an empty array in pass 1 when it is directly `result`/`ok` (sp == 2)
+          # or `items`/`events` directly inside the root `result`/`ok` object (sp == 3), not inside a record.
           $f8_ea1 = CmpEq %mode 0
           $f8_ea2 = CmpGt %flen 0
           $f8_ea3 = CmpEq %empty 1
-          $f8_ea4 = CmpGt %sp 3
-          $f8_ea5 = MaskNot $f8_ea4
           $f8_ea6 = Add %fb 2
           $f8_ea7 = RegionLoad i64x1 1 $f8_ea6
           $f8_ea8 = CmpEq $f8_ea7 0
           $f8_ea9 = MaskAnd $f8_ea1 $f8_ea2
           $f8_ea10 = MaskAnd $f8_t144 $f8_ea3
-          $f8_ea11 = MaskAnd $f8_ea5 $f8_ea8
           $f8_ea12 = MaskAnd $f8_ea9 $f8_ea10
-          $f8_ea13 = MaskAnd $f8_ea12 $f8_ea11
+          $f8_ea13 = MaskAnd $f8_ea12 $f8_ea8
           If $f8_ea13
-            $f8_ea14 = Add %earr 1
-            %earr = $f8_ea14
+            $f8_ea15 = CmpEq %sp 2
+            If $f8_ea15
+              $f8_ea16 = RegionLoad i64x1 1 0
+              $f8_ea17 = CmpEq $f8_ea16 1
+              $f8_ea18 = RegionLoad i64x1 1 8
+              $f8_ea19 = CmpEq $f8_ea18 1
+              $f8_ea20 = MaskAnd $f8_ea17 $f8_ea19
+              If $f8_ea20
+                %earr = 1
+              End
+            End
+            $f8_ea21 = CmpEq %sp 3
+            If $f8_ea21
+              $f8_ea22 = RegionLoad i64x1 1 0
+              $f8_ea23 = CmpEq $f8_ea22 1
+              $f8_ea24 = RegionLoad i64x1 1 8
+              $f8_ea25 = CmpEq $f8_ea24 1
+              $f8_ea26 = RegionLoad i64x1 1 16
+              $f8_ea27 = CmpEq $f8_ea26 1
+              $f8_ea28 = RegionLoad i64x1 1 25
+              $f8_ea29 = CmpEq $f8_ea28 1
+              $f8_ea30 = MaskAnd $f8_ea23 $f8_ea25
+              $f8_ea31 = MaskAnd $f8_ea27 $f8_ea29
+              $f8_ea32 = MaskAnd $f8_ea30 $f8_ea31
+              If $f8_ea32
+                %earr = 1
+              End
+            End
           End
           $f8_t153 = Sub %sp 1
           %sp = $f8_t153
@@ -994,6 +1092,8 @@ If $f9_t38
     End
   End
 End
+_ = RegionStore i64x1 1 1010 0
+_ = RegionStore i64x1 1 1012 0
 $f9_t44 = CmpLt %w 0
 If $f9_t44
   %i = 0
