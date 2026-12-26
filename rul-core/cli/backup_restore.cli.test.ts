@@ -73,21 +73,36 @@ describe("rustsale-cli backup / restore", () => {
     expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(12);
   });
 
-  test("default db: RSALE_DATA_DIR, then RUSTSALE_DATA_DIR (legacy), then XDG_DATA_HOME/rsale, then HOME/.local/share/rsale; default --output under exports/", () => {
+  test("default db: --data-dir, RSALE_DATA_DIR, RUSTSALE_DATA_DIR, existing dirs ($HOME before $XDG_DATA_HOME), else $HOME/.local/share/rsale; default --output under exports/", () => {
     const d = dataDir(true);
     const a = run(["backup", "--json"], { RUSTSALE_DATA_DIR: d }); expect(a.code).toBe(0);
     const p = JSON.parse(a.out.trim()).outputPath as string;
     expect(p.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true); expect(p.endsWith(".rsbak")).toBe(true);
     const a2 = run(["backup", "--json"], { RSALE_DATA_DIR: d, RUSTSALE_DATA_DIR: join(tmp, "nonexistent-legacy") }); expect(a2.code).toBe(0);
     expect(JSON.parse(a2.out.trim()).outputPath.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true);
+    // Explicit --data-dir overrides RSALE_DATA_DIR; empty --data-dir exits 2
+    const a3 = run(["backup", "--data-dir", d, "--json"], { RSALE_DATA_DIR: join(tmp, "nonexistent-env") }); expect(a3.code).toBe(0);
+    expect(JSON.parse(a3.out.trim()).outputPath.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true);
+    expect(run(["backup", "--data-dir", "", "--json"]).code).toBe(2);
+    // Existing $XDG_DATA_HOME/rsale is still found when $HOME/.local/share/* does not exist
     const x = join(tmp, `xdg${++n}`); mkdirSync(join(x, "rsale"), { recursive: true });
     const sdb = createSchema(join(x, "rsale", "rustsale.db")); seedFull(sdb); sdb.close();
     const b = run(["backup", "--json"], { XDG_DATA_HOME: x }); expect(b.code).toBe(0);
     expect(JSON.parse(b.out.trim()).outputPath.startsWith(join(x, "rsale", "exports"))).toBe(true);
+    // When both $HOME/.local/share/rsale and $XDG_DATA_HOME/rsale exist, $HOME/.local/share/rsale wins
     const h = join(tmp, `h${++n}`); mkdirSync(join(h, ".local/share/rsale"), { recursive: true });
     const hdb = createSchema(join(h, ".local/share/rsale/rustsale.db")); seedFull(hdb); hdb.close();
-    const c = run(["backup", "--json"], { HOME: h }); expect(c.code).toBe(0);
+    const c = run(["backup", "--json"], { HOME: h, XDG_DATA_HOME: x }); expect(c.code).toBe(0);
     expect(JSON.parse(c.out.trim()).outputPath.startsWith(join(h, ".local/share/rsale/exports"))).toBe(true);
+    // Legacy $HOME/.local/share/rustsale-v4 wins over $XDG_DATA_HOME/rsale when $HOME/.local/share/rsale is absent
+    const h4 = join(tmp, `h${++n}`); mkdirSync(join(h4, ".local/share/rustsale-v4"), { recursive: true });
+    const h4db = createSchema(join(h4, ".local/share/rustsale-v4/rustsale.db")); seedFull(h4db); h4db.close();
+    const c4 = run(["backup", "--json"], { HOME: h4, XDG_DATA_HOME: x }); expect(c4.code).toBe(0);
+    expect(JSON.parse(c4.out.trim()).outputPath.startsWith(join(h4, ".local/share/rustsale-v4/exports"))).toBe(true);
+    // Neither exists: fails opening $HOME/.local/share/rsale/rustsale.db and never creates $XDG_DATA_HOME/rsale
+    const h0 = join(tmp, `h${++n}`); const x0 = join(tmp, `xdg${++n}`); mkdirSync(h0, { recursive: true });
+    const c0 = run(["backup", "--json"], { HOME: h0, XDG_DATA_HOME: x0 }); expect(c0.code).toBe(1);
+    expect(existsSync(join(x0, "rsale"))).toBe(false);
   });
 
   test("exit codes: 2 = usage error, 1 = runtime error (missing / junk / same-file / traversal), nothing destroyed", () => {

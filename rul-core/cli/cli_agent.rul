@@ -230,11 +230,12 @@ data seg 0 {
   K_REGISTER = "register"; F_REGISTER = "--register-mcp";
   K_CLIENT = "client"; F_CLIENT = "--client";
   K_TOKFILE = "tokfile"; F_TOKFILE = "--token-file";
+  F_DDIR = "--data-dir";
   F_JSON = "--json"; F_SKILLS = "--install-skills"; F_SHOW = "--show-token";
   K_SKILLS = "skills"; K_SHOW = "show"; K_HEALTH = "health"; K_REG = "reg"; K_SKILL = "skill"; K_OLD = "old"; K_NEW = "new";
 
   Q_SUB = "select case v when 'status' then 1 when 'setup' then 2 when 'print-config' then 3 when 'skill' then 4 when 'rpc' then 5 else 0 end from v where k='sub'";
-  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, coalesce(nullif((select v from v where k='xdata'),''), h.v||'/.local/share') data from v h where h.k='home'; create table d(path text); insert into d select data||'/rsale' from x union all select home||'/.local/share/rsale' from x union all select data||'/rustsale-v4' from x union all select home||'/.local/share/rustsale-v4' from x; create view tn as select char(10)||replace(replace(replace(replace(replace(replace(v,' ',''),char(9),''),char(13),''),'\"',''),'''',''),char(65279),'') n, v raw from v where k='old'; create view ts as select n, raw, case when instr(n,char(10)||'[mcp_servers]')>0 then substr(a, 1, case when instr(a,char(10)||'[')>0 then instr(a,char(10)||'[') else length(a) end) else '' end s from (select n, raw, substr(n, instr(n,char(10)||'[mcp_servers]')+1) a from tn); create view tv as select case when (instr(raw,'\"\"\"')>0 or instr(raw,'''''''')>0) and instr(raw,'rsale')>0 then 'refused-unsupported-toml' when instr(n,char(10)||'[mcp_servers.rsale]')>0 or instr(n,char(10)||'[mcp_servers.rsale.')>0 or instr(n,char(10)||'mcp_servers.rsale')>0 or instr(s,char(10)||'rsale=')>0 or instr(s,char(10)||'rsale.')>0 or (instr(n,char(10)||'mcp_servers={')>0 and instr(n,'rsale={')>0) then 'unchanged' when instr(n,char(10)||'mcp_servers={')>0 or instr(n,char(10)||'rsale=')>0 or instr(n,char(10)||'rsale.')>0 or instr(n,char(10)||'[[mcp_servers')>0 then 'refused-unsupported-toml' else 'write' end st from ts";
+  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, (select v from v where k='xdata' and substr(v,1,1)='/') xdata from v h where h.k='home'; create table d(path text); insert into d select home||'/.local/share/rsale' from x union all select home||'/.local/share/rustsale-v4' from x union all select xdata||'/rsale' from x where xdata is not null union all select xdata||'/rustsale-v4' from x where xdata is not null; create view tn as select char(10)||replace(replace(replace(replace(replace(replace(v,' ',''),char(9),''),char(13),''),'\"',''),'''',''),char(65279),'') n, v raw from v where k='old'; create view ts as select n, raw, case when instr(n,char(10)||'[mcp_servers]')>0 then substr(a, 1, case when instr(a,char(10)||'[')>0 then instr(a,char(10)||'[') else length(a) end) else '' end s from (select n, raw, substr(n, instr(n,char(10)||'[mcp_servers]')+1) a from tn); create view tv as select case when (instr(raw,'\"\"\"')>0 or instr(raw,'''''''')>0) and instr(raw,'rsale')>0 then 'refused-unsupported-toml' when instr(n,char(10)||'[mcp_servers.rsale]')>0 or instr(n,char(10)||'[mcp_servers.rsale.')>0 or instr(n,char(10)||'mcp_servers.rsale')>0 or instr(s,char(10)||'rsale=')>0 or instr(s,char(10)||'rsale.')>0 or (instr(n,char(10)||'mcp_servers={')>0 and instr(n,'rsale={')>0) then 'unchanged' when instr(n,char(10)||'mcp_servers={')>0 or instr(n,char(10)||'rsale=')>0 or instr(n,char(10)||'rsale.')>0 or instr(n,char(10)||'[[mcp_servers')>0 then 'refused-unsupported-toml' else 'write' end st from ts";
   Q_HASX = "select count(*) from x";
   Q_DPATH = "select path from d where rowid=(select v from v where k='i')";
   Q_DPICK = "insert or replace into v select 'dd', coalesce((select v from v where k='ddin'), (select v from v where k='p'), (select path from d where rowid=1))";
@@ -1722,6 +1723,13 @@ $s4 = CmpEq %sub 4
 If $s4
 $ps = Call 59()
 Return $ps
+End
+$dfk = Call 29(F_DDIR.off, F_DDIR.len)
+$dfv = Call 1(F_DDIR.len)
+$df0 = CmpEq $dfv 0
+If $df0
+$dea = Call 33(E_ARGS.off, E_ARGS.len, 2, 2)
+Return $dea
 End
 $e2 = Call 30(K_HOME.off, K_HOME.len, E_HOME.off, E_HOME.len)
 $e3 = Call 30(K_XCFG.off, K_XCFG.len, E_XCFG.off, E_XCFG.len)
