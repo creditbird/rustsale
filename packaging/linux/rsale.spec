@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sat Dec 26 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-65
+- RS #680 (PR #681): the Google Maps scraper now waits for the place URL when a search opens a single place directly, so that place is no longer lost or reported as an error; includes everything in 0.1.0-64 (0 Rust, no schema change)
+
 * Fri Dec 25 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-64
 - RS #655 (PR #658, #659, #660, #672, #674): the Maps job now runs the email step itself (no schema change; it fills email columns that already exist), the sidecar connects only to the DNS address that passed the SSRF check, and the DNS lookup counts against the request and site limits; #652 (PR #656), #663 (PR #665), #669 (PR #671, #675): the Maps queue follows jobs across the app and the daemon worker, starts the next job after a short daemon job, retries a failed start, and keeps a manual pause; #657 (PR #661, #673) and #676 (PR #678): inbound email text, subjects and encoded words are stored as valid UTF-8 (latin-1, windows-125x, ISO-8859-15; existing rows are not rewritten); #650 (PR #654) and #667 (PR #670): daemon, Zalo and Telegram text caps never cut a UTF-8 character; #677 (PR #679): the scraper skips places listed under a Google Maps partial-match notice; #651 (PR #653), #662 (PR #664): test-only fixes (0 Rust)
 
