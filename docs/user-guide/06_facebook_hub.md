@@ -12,7 +12,7 @@
 ---
 
 ### 2. Quản Lý Fanpage & Trạng Thái Token
-* **Thông tin Page liên kết:** Hiển thị Logo, Tên Fanpage (Ví dụ: `Extact`) và Page ID (`113225077195602`).
+* **Thông tin Page liên kết:** Hiển thị Logo, Tên Fanpage (Ví dụ: `Trang demo`) và Page ID (`100000000000000`).
 * **Huy hiệu bảo mật (`Token Hoạt động - Keyring Vault`):** Xác thực mã Access Token của Facebook đang hoạt động ổn định và được mã hóa lưu trữ an toàn trong nhân hệ điều hành.
 * **Dropdown `Chọn Page`:** Cho phép chuyển đổi linh hoạt giữa nhiều Fanpage khác nhau mà bạn đang quản lý.
 

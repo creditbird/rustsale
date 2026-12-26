@@ -12,7 +12,7 @@
 ---
 
 ### 2. Danh Sách Máy Chủ Gửi Email (Available Email Accounts)
-* Hiển thị địa chỉ email gửi thư (Ví dụ: `info@lemyfinest.com`), giao thức mã hóa `STARTTLS`, cổng máy chủ `smtp.resend.com:587`.
+* Hiển thị địa chỉ email gửi thư (Ví dụ: `demo.user@example.com`), giao thức mã hóa `STARTTLS`, cổng máy chủ `smtp.resend.com:587`.
 * **Nút `Manage accounts in Settings`:** Cấu hình thông số SMTP, SPF, DKIM để thư không bao giờ bị đánh dấu là Spam.
 
 ---

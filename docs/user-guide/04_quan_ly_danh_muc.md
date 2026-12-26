@@ -25,7 +25,7 @@
   * 📁 `All`
   * 📁 `spa`
   * 📁 `follow-up-level-1`
-  * 📁 `Lead Nhóm: Vibe Coding - Huy...`
+  * 📁 `Lead Nhóm: Đối tác mẫu`
   * 📁 `Nguồn tinh dầu`
   * 📁 `AI account`
 * Mỗi danh mục là một tệp khách hàng độc lập phục vụ cho các chiến dịch gửi tin mục tiêu riêng biệt.

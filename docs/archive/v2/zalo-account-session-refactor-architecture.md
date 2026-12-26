@@ -145,8 +145,8 @@ Audit date: **2026-08-09**. The source production database was opened with `sqli
 
 ### Post-migration assertions
 
-- Canonical account: `id=1`, UID/key `1503088233761505331`, status `connected`.
-- Active session IMEI maps to UID `1503088233761505331` and `channel_account_id=1` with auth status `valid`.
+- Canonical account: `id=1`, UID/key `1000000000000000001`, status `connected`.
+- Active session IMEI maps to UID `1000000000000000001` and `channel_account_id=1` with auth status `valid`.
 - Provider message IDs `8131771818726`, `8131771897628`, and `8131773139962` retain final status `read`.
 - `PRAGMA foreign_key_check` returns `0` violations.
 - `idx_channel_accounts_zalo_self_ext_id`, `idx_zalo_sessions_zalo_uid`, and `idx_zalo_sessions_account_id` exist.

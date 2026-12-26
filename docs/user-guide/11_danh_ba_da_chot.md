@@ -25,7 +25,7 @@
 
 ### 4. Bảng Hồ Sơ Khách Hàng Đã Chuyển Đổi (Converted)
 * **Họ và tên & Avatar:** Tên người đại diện doanh nghiệp hoặc cá nhân.
-* **Công ty:** Tên doanh nghiệp (Ví dụ: `TRUNK 正能量整復所`, `Phòng Khám Vật Lý Trị Liệu Tân Phú Therapy`...).
+* **Công ty:** Tên doanh nghiệp (Ví dụ: `Công Ty Mẫu A`, `Phòng Khám Demo`...).
 * **Điện thoại & Email:** Kênh liên lạc chính thức.
 * **Trạng thái Zalo:**
   * Huy hiệu xanh `✓ Có Zalo`: Sẵn sàng cho các thông báo CSKH tự động qua Zalo.

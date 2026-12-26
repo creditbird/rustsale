@@ -375,7 +375,7 @@ const SAMPLE: Record<string, string> = {
   name: "Nguyễn Văn A",
   company: "Công ty Á Châu",
   phone: "0987654321",
-  email: "nguyenvana@gmail.com",
+  email: "demo.user@example.com",
   value: "15,000,000 VND",
 };
 
