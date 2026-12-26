@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 const CLI_DIR = resolve(import.meta.dir);
 const RUL_BIN = process.env.RUL_BIN ?? join(process.env.HOME ?? "/home/arch", ".cargo/bin/rul");
+const ALL_CHANNELS = ["zalo", "whatsapp", "messenger", "email", "telegram"];
 const MOCK_HTTP_RLS = join(CLI_DIR, "cli_mock_http.rul");
 const HELP_RLS = join(CLI_DIR, "cli_help.rul");
 const FILTER_RLS = join(CLI_DIR, "cli_filter.rul");
@@ -261,7 +262,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("contacts", "timeline", "--lead-id", "8", "--before", cur)).toEqual({
       target: "worker",
       op: "conversationActions.contactTimeline",
-      args: { leadId: 8, limit: 20, before: { occurredAt: "2026-12-26T10:00:00Z", messageId: 77 } },
+      args: { leadId: 8, limit: 20, before: { occurredAt: "2026-12-26T10:00:00Z", messageId: 77 }, channels: ALL_CHANNELS },
     });
     for (const bad of ['{"a":{"b":1}}', '{"a":1}},"op":"x', '{x', '{"a":"\\n"}'])
       expect(runRpc("chat", "timeline", "--id", "42", "--before", bad)).toEqual({
@@ -425,7 +426,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("contacts", "timeline", "--lead-id", "8", "--limit", "20", "--before", "cur-2")).toEqual({
       target: "worker",
       op: "conversationActions.contactTimeline",
-      args: { leadId: 8, limit: 20, before: "cur-2" },
+      args: { leadId: 8, limit: 20, before: "cur-2", channels: ALL_CHANNELS },
     });
     expect(runRpc("contacts", "link", "--identity-id", "7", "--lead-id", "9")).toEqual({
       target: "worker",
