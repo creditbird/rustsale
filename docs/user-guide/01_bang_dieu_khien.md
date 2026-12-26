@@ -4,21 +4,15 @@
 
 ---
 
-## 📸 Giao Diện Bảng Điều Khiển Tổng Quan
-
-![Bảng Điều Khiển Hệ Thống RSale](./images/01_bang_dieu_khien.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Bảng Điều Khiển" (Sidebar)
+### 1. Menu Điều Hướng "Bảng Điều Khiển" (Sidebar)
 * **Vị trí:** Mục đầu tiên trên thanh menu bên trái.
 * **Tác vụ:** Nhấp vào để quay về màn hình phân tích hiệu suất bán hàng bất cứ khi nào.
 
 ---
 
-### ❷ Bộ Lọc Chu Kỳ Thời Gian & Làm Mới Dữ Liệu
+### 2. Bộ Lọc Chu Kỳ Thời Gian & Làm Mới Dữ Liệu
 * **Bộ lọc chu kỳ (`Time Filter`):**
   * **This Month:** Xem thống kê doanh thu và cơ hội của tháng hiện tại.
   * **Q3 2026 (Theo Quý):** Thống kê theo quý kinh doanh để đối chiếu kế hoạch năm.
@@ -27,14 +21,14 @@
 
 ---
 
-### ❸ Thẻ Chỉ Số Tổng Quan (Core KPIs)
+### 3. Thẻ Chỉ Số Tổng Quan (Core KPIs)
 * **Tổng Doanh Thu Thực Tế:** Tổng giá trị bằng VNĐ của toàn bộ các giao dịch đã hoàn tất thanh toán.
 * **Giao Dịch Thành Công:** Số lượng khách hàng đã ký hợp đồng hoặc chuyển sang giai đoạn Won.
 * **Lead Đang Xử Lý:** Tổng số lượng data khách hàng tiềm năng đang có trong hệ thống chờ đội ngũ kinh doanh tiếp cận.
 
 ---
 
-### ❹ Tiến Độ Mục Tiêu Doanh Thu (Revenue Target vs. Actual)
+### 4. Tiến Độ Mục Tiêu Doanh Thu (Revenue Target vs. Actual)
 * **Mục tiêu quý (`Target`):** Vạch chỉ tiêu đặt ra (Ví dụ: `120.000.000 đ`).
 * **Tỷ lệ hoàn thành (`Completion Rate`):** Biểu đồ tròn phần trăm hoàn thành chỉ tiêu.
 * **Mục tiêu bứt phá (`Stretch Target`):** Mốc thưởng nâng cao cho đội ngũ (Ví dụ: `150.000.000 đ`).
@@ -42,7 +36,7 @@
 
 ---
 
-### ❺ Phân Bổ Cơ Hội Theo Phễu Bán Hàng (Pipeline Stages)
+### 5. Phân Bổ Cơ Hội Theo Phễu Bán Hàng (Pipeline Stages)
 Hiển thị số lượng giao dịch và tổng giá trị tiền đang nằm tại từng nấc của quy trình bán hàng:
 * **Tìm kiếm Tiềm năng (20% xác suất thành công)**
 * **Demo / Giới thiệu sản phẩm (40%)**

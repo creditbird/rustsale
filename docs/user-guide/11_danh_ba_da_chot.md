@@ -4,32 +4,26 @@
 
 ---
 
-## 📸 Giao Diện Danh Bạ Khách Hàng Đã Chốt
-
-![Danh Bạ Khách Hàng Đã Chốt RSale](./images/11_danh_ba_da_chot.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Danh Bạ Đã Chốt"
+### 1. Menu Điều Hướng "Danh Bạ Đã Chốt"
 * Nhấp vào mục thứ 11 trên sidebar để xem toàn bộ danh bạ khách hàng chuyển đổi chính thức.
 
 ---
 
-### ❷ Thêm Khách Hàng Chốt Đơn Thủ Công
+### 2. Thêm Khách Hàng Chốt Đơn Thủ Công
 * **Nút `+ Thêm Liên Hệ`:** Dành cho các khách hàng thanh toán trực tiếp tại văn phòng hoặc qua đối tác giới thiệu để đưa ngay vào danh sách khách hàng chính thức.
 
 ---
 
-### ❸ Bộ Lọc Chăm Sóc Khách Hàng Cũ
+### 3. Bộ Lọc Chăm Sóc Khách Hàng Cũ
 * **Tất cả Phụ trách:** Lọc theo nhân viên chăm sóc tài khoản (Account Manager/CSKH).
 * **Tất cả Giá trị:** Phân hạng khách hàng theo giá trị đã chi tiêu (VIP, Trung bình, Nhỏ).
 * **Tất cả Zalo:** Kiểm tra tài khoản Zalo của khách để gửi tin nhắn chúc mừng sinh nhật, thông báo ưu đãi hoặc lịch bảo trì.
 
 ---
 
-### ❹ Bảng Hồ Sơ Khách Hàng Đã Chuyển Đổi (Converted)
+### 4. Bảng Hồ Sơ Khách Hàng Đã Chuyển Đổi (Converted)
 * **Họ và tên & Avatar:** Tên người đại diện doanh nghiệp hoặc cá nhân.
 * **Công ty:** Tên doanh nghiệp (Ví dụ: `TRUNK 正能量整復所`, `Phòng Khám Vật Lý Trị Liệu Tân Phú Therapy`...).
 * **Điện thoại & Email:** Kênh liên lạc chính thức.
@@ -41,7 +35,7 @@
 
 ---
 
-### ❺ Phân Trang & Xuất Dữ Liệu
+### 5. Phân Trang & Xuất Dữ Liệu
 * Xem số lượng bản ghi hiển thị (Ví dụ: `Hiển thị 1 đến 3 trong tổng số 3`).
 * Quản lý phân trang gọn gàng, tải dữ liệu siêu nhanh.
 

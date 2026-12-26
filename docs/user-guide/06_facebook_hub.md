@@ -4,34 +4,28 @@
 
 ---
 
-## 📸 Giao Diện Facebook Hub
-
-![Facebook Hub RSale](./images/06_facebook_hub.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Facebook Hub"
+### 1. Menu Điều Hướng "Facebook Hub"
 * Nhấp vào mục thứ 6 trên sidebar để truy cập trung tâm tiếp thị Facebook.
 
 ---
 
-### ❷ Quản Lý Fanpage & Trạng Thái Token
+### 2. Quản Lý Fanpage & Trạng Thái Token
 * **Thông tin Page liên kết:** Hiển thị Logo, Tên Fanpage (Ví dụ: `Extact`) và Page ID (`113225077195602`).
 * **Huy hiệu bảo mật (`Token Hoạt động - Keyring Vault`):** Xác thực mã Access Token của Facebook đang hoạt động ổn định và được mã hóa lưu trữ an toàn trong nhân hệ điều hành.
 * **Dropdown `Chọn Page`:** Cho phép chuyển đổi linh hoạt giữa nhiều Fanpage khác nhau mà bạn đang quản lý.
 
 ---
 
-### ❸ Các Tab Chức Năng Chính
+### 3. Các Tab Chức Năng Chính
 * **📅 Soạn & Lên lịch Bài đăng:** Tạo nội dung, đính kèm media và hẹn giờ phát bài tự động.
 * **🤖 Tự động hóa Bình luận:** Thiết lập kịch bản tự động phản hồi comment của khách hàng và tự động gửi tin nhắn Messenger riêng tư cho khách comment hỏi giá.
 * **🛡️ Tuân thủ & Đa thiết bị:** Cấu hình thời gian giãn cách giữa các bài đăng và bình luận để tuân thủ thuật toán chống spam của Meta.
 
 ---
 
-### ❹ Trình Tạo Bài Đăng Facebook & Lên Lịch
+### 4. Trình Tạo Bài Đăng Facebook & Lên Lịch
 * **Chọn loại bài đăng:**
   * **Trạng thái:** Bài viết thuần văn bản.
   * **Liên kết:** Bài viết chia sẻ link bài báo hoặc website bán hàng.
@@ -42,7 +36,7 @@
 
 ---
 
-### ❺ Xem Trước Bài Đăng Trên Bảng Tin (Feed Preview)
+### 5. Xem Trước Bài Đăng Trên Bảng Tin (Feed Preview)
 * **Mô phỏng thời gian thực:** Xem trước giao diện bài viết hiển thị trên Bảng tin Facebook của khách hàng ngay trong lúc gõ phím.
 * **Chuyển đổi giao diện:** Nút chuyển đổi giữa chế độ hiển thị trên **Máy tính (Desktop 🖥️)** và **Điện thoại (Mobile 📱)** để đảm bảo hình ảnh không bị cắt méo.
 
