@@ -1,5 +1,5 @@
 /**
- * RS #580: Enterprise Email Reader (Gmail/Outlook/Proton) + Duplicate `Email · Tymon Gmail` Pill Fix
+ * RS #580: Enterprise Email Reader (Gmail/Outlook/Proton) + Duplicate `Email · Demo Mail` Pill Fix
  * Pure TSX (NSH v0.10.1), 0 Rust, 0 per-row signals, 0 raw hex in TSX.
  *
  * Run: cd app && nsh test --trace EmailEnterpriseReader580.test.tsx
@@ -311,21 +311,21 @@ test("RS #580 unit: fallback cleaner, quoted text splitter (plain + HTML), HTML 
 });
 
 // =============================================================================
-// 2. Pure Unit Tests: Duplicate `Email · Tymon Gmail` Pill Fix
+// 2. Pure Unit Tests: Duplicate `Email · Demo Mail` Pill Fix
 // =============================================================================
 
 test("RS #580 unit: deduplicate same-(channel, channelAccountId) replyTargets in filter bar & composer", () => {
   const accMap = new Map([
-    [501, { id: 501, channel: "email", label: "Tymon Gmail", displayName: "tymon@gmail.com", colorTag: "blue" }],
+    [501, { id: 501, channel: "email", label: "Demo Mail", displayName: "demo.user@example.com", colorTag: "blue" }],
     [502, { id: 502, channel: "email", label: "Sales Gmail", displayName: "sales@creditbird.vn", colorTag: "emerald" }],
   ]);
 
-  // Case 1: 1 contact with 4 email_threads ALL belonging to the SAME account (501: Tymon Gmail)
+  // Case 1: 1 contact with 4 email_threads ALL belonging to the SAME account (501: Demo Mail)
   const sameAccountTargets: InboxReplyTarget[] = [
-    { conversationId: 1001, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T01:00:00Z", messageCount: 3, unreadCount: 1 },
-    { conversationId: 1002, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T03:00:00Z", messageCount: 5, unreadCount: 0 },
-    { conversationId: 1003, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T02:00:00Z", messageCount: 2, unreadCount: 2 },
-    { conversationId: 1004, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T00:30:00Z", messageCount: 1, unreadCount: 0 },
+    { conversationId: 1001, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T01:00:00Z", messageCount: 3, unreadCount: 1 },
+    { conversationId: 1002, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T03:00:00Z", messageCount: 5, unreadCount: 0 },
+    { conversationId: 1003, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T02:00:00Z", messageCount: 2, unreadCount: 2 },
+    { conversationId: 1004, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T00:30:00Z", messageCount: 1, unreadCount: 0 },
   ];
   const singleAccEmailLead: InboxItem = {
     key: "lead:5801",
@@ -358,8 +358,8 @@ test("RS #580 unit: deduplicate same-(channel, channelAccountId) replyTargets in
 
   // Case 2: 2 DISTINCT Email accounts (501 with 2 threads + 502 with 2 threads) -> EXACTLY 2 distinct pills!
   const twoAccountTargets: InboxReplyTarget[] = [
-    { conversationId: 2001, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T04:00:00Z", messageCount: 4, unreadCount: 1 },
-    { conversationId: 2002, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T02:00:00Z", messageCount: 3, unreadCount: 0 },
+    { conversationId: 2001, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T04:00:00Z", messageCount: 4, unreadCount: 1 },
+    { conversationId: 2002, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T02:00:00Z", messageCount: 3, unreadCount: 0 },
     { conversationId: 2003, channelAccountId: 502, channel: "email", accountDisplayName: "Sales Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T03:00:00Z", messageCount: 6, unreadCount: 2 },
     { conversationId: 2004, channelAccountId: 502, channel: "email", accountDisplayName: "Sales Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T01:00:00Z", messageCount: 2, unreadCount: 0 },
   ];
@@ -379,7 +379,7 @@ test("RS #580 unit: deduplicate same-(channel, channelAccountId) replyTargets in
   const twoOpts = resolveTargetFilterOptions(twoAccLead, accMap);
   expect(twoOpts).toHaveLength(2);
   expect(twoOpts.map((o) => [o.label, o.messageCount, o.unreadCount, o.conversationIds])).toEqual([
-    ["Email · Tymon Gmail", 7, 1, [2001, 2002]],
+    ["Email · Demo Mail", 7, 1, [2001, 2002]],
     ["Email · Sales Gmail", 8, 2, [2003, 2004]],
   ]);
 
@@ -456,9 +456,9 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
     unreadCount: 1,
     channels: [{ channel: "email", messageCount: 3, unreadCount: 1, channelAccountId: 501 }],
     replyTargets: [
-      { conversationId: 881, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T05:00:00Z", messageCount: 1 },
-      { conversationId: 882, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T06:00:00Z", messageCount: 1 },
-      { conversationId: 883, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T07:30:00Z", messageCount: 1 },
+      { conversationId: 881, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T05:00:00Z", messageCount: 1 },
+      { conversationId: 882, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T06:00:00Z", messageCount: 1 },
+      { conversationId: 883, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T07:30:00Z", messageCount: 1 },
     ],
   };
 
@@ -472,8 +472,8 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
     unreadCount: 0,
     channels: [{ channel: "email", messageCount: 4, unreadCount: 0 }],
     replyTargets: [
-      { conversationId: 891, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T07:00:00Z", messageCount: 2 },
-      { conversationId: 892, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T06:30:00Z", messageCount: 1 },
+      { conversationId: 891, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T07:00:00Z", messageCount: 2 },
+      { conversationId: 892, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T06:30:00Z", messageCount: 1 },
       { conversationId: 893, channelAccountId: 502, channel: "email", accountDisplayName: "Support Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T06:00:00Z", messageCount: 1 },
     ],
   };
@@ -486,12 +486,12 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
       channel: "email",
       direction: "inbound",
       contentType: "text",
-      textContent: `96 "> Ch&agrave;o team, cho b&ecirc;n m&igrave;nh h&#x1ECF;i gi&aacute;.\n\nOn Tue, Dec 22, 2026 at 9:00 AM Sales <tymon@gmail.com> wrote:\n> Lịch sử trích dẫn cũ ở đây`,
+      textContent: `96 "> Ch&agrave;o team, cho b&ecirc;n m&igrave;nh h&#x1ECF;i gi&aacute;.\n\nOn Tue, Dec 22, 2026 at 9:00 AM Sales <demo.user@example.com> wrote:\n> Lịch sử trích dẫn cũ ở đây`,
       content: {
         subject: "Hỏi báo giá gói Enterprise",
         from: "Nguyễn Minh Anh <minhanh@acme.vn>",
         fromName: "Nguyễn Minh Anh",
-        to: "tymon@gmail.com",
+        to: "demo.user@example.com",
         dateHeader: "Tue, 22 Dec 2026 09:30:00 +0700",
         htmlVersion: 0,
       },
@@ -511,13 +511,13 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
       textContent: "Em gửi anh khung giá sơ bộ ạ.\n\nVào 10:00 Th 3, 22 thg 12 2026 Minh Anh đã viết:\n> Cho bên mình hỏi giá",
       content: {
         subject: "Re: Hỏi báo giá gói Enterprise",
-        from: "Tymon Gmail <tymon@gmail.com>",
+        from: "Demo Mail <demo.user@example.com>",
         to: "minhanh@acme.vn",
         dateHeader: "Tue, 22 Dec 2026 10:15:00 +0700",
       },
       occurredAt: "2026-12-22T03:15:00Z",
       status: "sent",
-      senderDisplayName: "Tymon Gmail",
+      senderDisplayName: "Demo Mail",
       attachments: [],
       reactions: [],
     },
@@ -533,7 +533,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
         subject: "Re: Hỏi báo giá gói Enterprise",
         from: "Nguyễn Minh Anh <minhanh@acme.vn>",
         fromName: "Nguyễn Minh Anh",
-        to: "tymon@gmail.com, legal@acme.vn",
+        to: "demo.user@example.com, legal@acme.vn",
         cc: "cfo@acme.vn",
         replyTo: "minhanh@acme.vn",
         dateHeader: "Wed, 23 Dec 2026 14:30:00 +0700",
@@ -579,9 +579,9 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
         {
           id: 501,
           channel: "email",
-          providerAccountKey: "email:tymon@gmail.com",
-          displayName: "tymon@gmail.com",
-          label: "Tymon Gmail",
+          providerAccountKey: "email:demo.user@example.com",
+          displayName: "demo.user@example.com",
+          label: "Demo Mail",
           colorTag: "blue",
           isDefault: true,
           enabled: true,
@@ -625,8 +625,8 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
               channelAccountId: 501,
               channel: "email",
               direction: "inbound",
-              textContent: "Tin từ Tymon Gmail",
-              content: { subject: "Demo 1", from: "nam@partner.vn", to: "tymon@gmail.com" },
+              textContent: "Tin từ Demo Mail",
+              content: { subject: "Demo 1", from: "nam@partner.vn", to: "demo.user@example.com" },
               occurredAt: "2026-12-23T07:00:00Z",
               status: "received",
             },
@@ -703,7 +703,7 @@ test("RS #580 UI: Enterprise Email Reader card, accordion, quote toggle, details
   await app.press("id:email-modal-close");
   await app.waitFor("id:email-reader-modal", { state: "gone" });
 
-  // Footer quick button `[Trả lời tất cả]` populates Subject (`Re:`) + CC (`legal@acme.vn, cfo@acme.vn`, excluding own `tymon@gmail.com`)
+  // Footer quick button `[Trả lời tất cả]` populates Subject (`Re:`) + CC (`legal@acme.vn, cfo@acme.vn`, excluding own `demo.user@example.com`)
   await app.press("id:email-footer-reply-all-9503");
   await app.waitFor("id:composer-email-cc-row", { timeout: 4000 });
   expect(app.value("id:composer-email-subject")).toBe("Re: Hỏi báo giá gói Enterprise");

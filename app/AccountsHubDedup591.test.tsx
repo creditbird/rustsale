@@ -1,7 +1,7 @@
 /**
  * RS #591: Bidirectional deduplication in AccountsHub (Zalo + Email including legacy channelAccountId=0 fallback)
  * and hiding synthetic technical keys (`zalo_2`, `whatsapp_3`, `telegram_5`, `email_6`, `wa_3`, `tg_5`)
- * while preserving real provider keys (`tg_1635211651`, Zalo UID, WhatsApp phone).
+ * while preserving real provider keys (`tg_1000000001`, Zalo UID, WhatsApp phone).
  *
  * Pure NSH TSX, 0 Rust.
  */
@@ -105,13 +105,13 @@ test("RS #591 unit: isSyntheticAccountKey distinguishes synthetic fallback keys 
   expect(isSyntheticAccountKey("wa_3")).toBe(true);
 
   // Real Telegram UID (10 digits) with id=5 MUST NOT be treated as synthetic
-  expect(isSyntheticAccountKey("tg_1635211651", 5)).toBe(false);
-  expect(isSyntheticAccountKey("tg_1635211651")).toBe(false);
+  expect(isSyntheticAccountKey("tg_1000000001", 5)).toBe(false);
+  expect(isSyntheticAccountKey("tg_1000000001")).toBe(false);
 
   // Other real keys MUST NOT be treated as synthetic
   expect(isSyntheticAccountKey("wa_84901", 21)).toBe(false);
-  expect(isSyntheticAccountKey("1503088233761505331", 2)).toBe(false);
-  expect(isSyntheticAccountKey("email:tymon3568@gmail.com", 6)).toBe(false);
+  expect(isSyntheticAccountKey("1000000000000000001", 2)).toBe(false);
+  expect(isSyntheticAccountKey("email:demo.user@example.com", 6)).toBe(false);
   expect(isSyntheticAccountKey("zalo_sales_01", 11)).toBe(false);
   expect(isSyntheticAccountKey("")).toBe(false);
   expect(isSyntheticAccountKey(null)).toBe(false);
@@ -125,22 +125,22 @@ test("RS #591 unit: isSyntheticAccountKey distinguishes synthetic fallback keys 
   const realTg = normalizeManagedAccount({
     id: 5,
     channel: "telegram",
-    providerAccountKey: "tg_1635211651",
+    providerAccountKey: "tg_1000000001",
     connectionStatus: "connected",
   });
-  expect(realTg?.displayName).toBe("tg_1635211651");
-  expect(accountNickname(realTg!)).toBe("tg_1635211651");
+  expect(realTg?.displayName).toBe("tg_1000000001");
+  expect(accountNickname(realTg!)).toBe("tg_1000000001");
 });
 
 test("RS #591 unit: emailManagedOf & resolveEmailAccountBindings handle legacy channelAccountId=0 without over-dedup", () => {
   const legacyItem = legacySmtpToEmailAccount({
     id: 1,
-    name: "Tymon Gmail",
+    name: "Demo Mail",
     host: "smtp.gmail.com",
     port: 587,
-    username: "tymon3568@gmail.com",
-    from_email: "tymon3568@gmail.com",
-    from_name: "Tymon",
+    username: "demo.user@example.com",
+    from_email: "demo.user@example.com",
+    from_name: "Demo User",
     security: "STARTTLS",
   })!;
   expect(legacyItem.channelAccountId).toBe(0);
@@ -149,28 +149,28 @@ test("RS #591 unit: emailManagedOf & resolveEmailAccountBindings handle legacy c
   const managedByAddr = makeManaged({
     id: 6,
     channel: "email",
-    providerAccountKey: "email:TYMON3568@GMAIL.COM",
+    providerAccountKey: "email:DEMO.USER@EXAMPLE.COM",
     displayName: "Khác tên",
     isDefault: true,
   });
   const matchedByAddr = emailManagedOf(legacyItem, [managedByAddr]);
   expect(matchedByAddr.id).toBe(6);
   expect(matchedByAddr.isDefault).toBe(true);
-  expect(matchedByAddr.providerAccountKey).toBe("email:TYMON3568@GMAIL.COM");
+  expect(matchedByAddr.providerAccountKey).toBe("email:DEMO.USER@EXAMPLE.COM");
 
   // (b) Matches legacy row by name / fromName when managed fell back to synthetic `email_6`
   const managedFallback = makeManaged({
     id: 6,
     channel: "email",
     providerAccountKey: "email_6",
-    displayName: "  tymon gmail ",
+    displayName: "  demo mail ",
     colorTag: "emerald",
   });
   const matchedFallback = emailManagedOf(legacyItem, [managedFallback]);
   expect(matchedFallback.id).toBe(6);
   expect(matchedFallback.colorTag).toBe("emerald");
   // Synthetic `email_6` is upgraded to real `email:<fromEmail>`
-  expect(matchedFallback.providerAccountKey).toBe("email:tymon3568@gmail.com");
+  expect(matchedFallback.providerAccountKey).toBe("email:demo.user@example.com");
 
   const bindingFallback = resolveEmailAccountBindings([legacyItem], [managedFallback]);
   expect(bindingFallback.matchedManagedIds.has(6)).toBe(true);
@@ -181,7 +181,7 @@ test("RS #591 unit: emailManagedOf & resolveEmailAccountBindings handle legacy c
     id: 7,
     channel: "email",
     providerAccountKey: "email:other@creditbird.vn",
-    displayName: "Tymon Gmail",
+    displayName: "Demo Mail",
   });
   const bindingMulti = resolveEmailAccountBindings([legacyItem], [managedFallback, distinctManaged]);
   expect(bindingMulti.matchedManagedIds.has(6)).toBe(true);
@@ -190,7 +190,7 @@ test("RS #591 unit: emailManagedOf & resolveEmailAccountBindings handle legacy c
 });
 
 test("RS #591 unit: resolveZaloAccountBindings deduplicates synthetic zalo_2 while keeping distinct Zalo accounts", () => {
-  const z1 = { accountKey: "1503088233761505331", displayName: "Hello World" };
+  const z1 = { accountKey: "1000000000000000001", displayName: "Hello World" };
   const z2 = { accountKey: "1999888777666555444", displayName: "Sales Team" };
   const m1Fallback = makeManaged({ id: 2, channel: "zalo", providerAccountKey: "zalo_2", displayName: "Hello World" });
   const m2Real = makeManaged({ id: 9, channel: "zalo", providerAccountKey: "1999888777666555444", displayName: "Sales Team" });
@@ -211,16 +211,16 @@ test("RS #591 unit: resolveZaloAccountBindings deduplicates synthetic zalo_2 whi
 // 2. UI Test: Live Daemon Mode (4 Real Accounts, Real Keys Preserved)
 // =============================================================================
 
-test("RS #591 UI: live daemon mode shows Tất cả (4) with 0 duplicates and preserves tg_1635211651 & phone", async () => {
+test("RS #591 UI: live daemon mode shows Tất cả (4) with 0 duplicates and preserves tg_1000000001 & phone", async () => {
   resetAccountsStoreForTests();
   await Demo.prepare(dir);
   await startTestCore(dir);
 
   const liveManaged: ManagedAccount[] = [
-    makeManaged({ id: 2, channel: "zalo", providerAccountKey: "1503088233761505331", displayName: "Hello World", isDefault: true }),
+    makeManaged({ id: 2, channel: "zalo", providerAccountKey: "1000000000000000001", displayName: "Hello World", isDefault: true }),
     makeManaged({ id: 3, channel: "whatsapp", providerAccountKey: "84901234567", displayName: "WA Shop", isDefault: true }),
-    makeManaged({ id: 5, channel: "telegram", providerAccountKey: "tg_1635211651", displayName: "Tri TG", isDefault: true }),
-    makeManaged({ id: 6, channel: "email", providerAccountKey: "email:tymon3568@gmail.com", displayName: "Tymon Gmail", isDefault: true }),
+    makeManaged({ id: 5, channel: "telegram", providerAccountKey: "tg_1000000001", displayName: "Demo TG", isDefault: true }),
+    makeManaged({ id: 6, channel: "email", providerAccountKey: "email:demo.user@example.com", displayName: "Demo Mail", isDefault: true }),
   ];
 
   const app = await openTestApp({
@@ -236,7 +236,7 @@ test("RS #591 UI: live daemon mode shows Tất cả (4) with 0 duplicates and pr
         accounts: liveManaged.map((a) => ({ ...a, channelAccountId: a.id, state: "running", pid: 1000 + a.id, restartCount: 0, backoffUntilMs: 0, lastSentAt: null })),
       }),
       "Zalo.accounts": () => [
-        { accountKey: "1503088233761505331", displayName: "Hello World", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
+        { accountKey: "1000000000000000001", displayName: "Hello World", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
       ],
       "ConversationNetwork.whatsappAccounts": () => [
         { id: 3, provider_account_key: "84901234567", display_name: "WA Shop", phone_number: "+84901234567" },
@@ -250,7 +250,7 @@ test("RS #591 UI: live daemon mode shows Tất cả (4) with 0 duplicates and pr
           connectionStatus: "connected",
         })),
       "Email.list": () => [
-        makeEmailRow({ id: 6, channelAccountId: 6, legacySmtpServerId: 1, name: "Tymon Gmail", fromEmail: "tymon3568@gmail.com", fromName: "Tymon", imapEnabled: true, imapHost: "imap.gmail.com" }),
+        makeEmailRow({ id: 6, channelAccountId: 6, legacySmtpServerId: 1, name: "Demo Mail", fromEmail: "demo.user@example.com", fromName: "Demo User", imapEnabled: true, imapHost: "imap.gmail.com" }),
       ],
       "Facebook.accounts": () => [],
     },
@@ -262,7 +262,7 @@ test("RS #591 UI: live daemon mode shows Tất cả (4) with 0 duplicates and pr
   await app.waitFor("id:settings-accounts-hub");
   await app.waitUntil(() => has(app, "Tất cả (4)"));
 
-  expect(app.shows("id:settings-zalo-1503088233761505331")).toBe(true);
+  expect(app.shows("id:settings-zalo-1000000000000000001")).toBe(true);
   expect(app.shows("id:settings-wa-3")).toBe(true);
   expect(app.shows("id:settings-tg-account-5")).toBe(true);
   expect(app.shows("id:settings-smtp-1")).toBe(true);
@@ -274,10 +274,10 @@ test("RS #591 UI: live daemon mode shows Tất cả (4) with 0 duplicates and pr
   expect(app.shows("id:settings-account-6")).toBe(false);
 
   // Real Telegram UID & WhatsApp phone preserved
-  expect(has(app, "tg_1635211651")).toBe(true);
+  expect(has(app, "tg_1000000001")).toBe(true);
   expect(has(app, "+84901234567")).toBe(true);
-  expect(has(app, "1503088233761505331")).toBe(true);
-  expect(has(app, "tymon3568@gmail.com")).toBe(true);
+  expect(has(app, "1000000000000000001")).toBe(true);
+  expect(has(app, "demo.user@example.com")).toBe(true);
 });
 
 // =============================================================================
@@ -301,7 +301,7 @@ test("RS #591 UI: fallback mode (Accounts.list & Email.list fail) shows Tất c�
         throw Object.assign(new Error("daemon unavailable"), { code: "unavailable" });
       },
       "Zalo.accounts": () => [
-        { accountKey: "1503088233761505331", displayName: "Hello World", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
+        { accountKey: "1000000000000000001", displayName: "Hello World", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
       ],
       "ConversationNetwork.whatsappAccounts": () => [
         { id: 3, provider_account_key: "84901234567", display_name: "WA Shop", phone_number: "+84901234567" },
@@ -311,19 +311,19 @@ test("RS #591 UI: fallback mode (Accounts.list & Email.list fail) shows Tất c�
       "Conversations.directChatAccounts": () => [
         { id: 2, channel: "zalo", displayName: "Hello World", connectionStatus: "connected" },
         { id: 3, channel: "whatsapp", displayName: "WA Shop", connectionStatus: "connected" },
-        { id: 5, channel: "telegram", displayName: "Tri TG", connectionStatus: "connected" },
-        { id: 6, channel: "email", displayName: "Tymon Gmail", connectionStatus: "connected" },
+        { id: 5, channel: "telegram", displayName: "Demo TG", connectionStatus: "connected" },
+        { id: 6, channel: "email", displayName: "Demo Mail", connectionStatus: "connected" },
       ],
       // Legacy SMTP fallback row -> `channelAccountId = 0`, `imapEnabled = false`
       "Templates.smtpAccounts": () => [
         {
           id: 1,
-          name: "Tymon Gmail",
+          name: "Demo Mail",
           host: "smtp.gmail.com",
           port: 587,
-          username: "tymon3568@gmail.com",
-          from_email: "tymon3568@gmail.com",
-          from_name: "Tymon",
+          username: "demo.user@example.com",
+          from_email: "demo.user@example.com",
+          from_name: "Demo User",
           security: "STARTTLS",
         },
       ],
@@ -338,7 +338,7 @@ test("RS #591 UI: fallback mode (Accounts.list & Email.list fail) shows Tất c�
   await app.waitUntil(() => has(app, "Tất cả (4)"));
 
   expect(has(app, "Tất cả (6)")).toBe(false);
-  expect(app.shows("id:settings-zalo-1503088233761505331")).toBe(true);
+  expect(app.shows("id:settings-zalo-1000000000000000001")).toBe(true);
   expect(app.shows("id:settings-wa-3")).toBe(true);
   expect(app.shows("id:settings-tg-account-5")).toBe(true);
   expect(app.shows("id:settings-smtp-1")).toBe(true);
@@ -354,13 +354,13 @@ test("RS #591 UI: fallback mode (Accounts.list & Email.list fail) shows Tất c�
     expect(has(app, forbidden)).toBe(false);
   }
   expect(has(app, "Hello World")).toBe(true);
-  expect(has(app, "Tymon Gmail")).toBe(true);
-  expect(has(app, "Tri TG")).toBe(true);
+  expect(has(app, "Demo Mail")).toBe(true);
+  expect(has(app, "Demo TG")).toBe(true);
   expect(has(app, "+84901234567")).toBe(true);
 
   // Verify individual Zalo & Email tabs also show 0 duplicates and 0 synthetic keys
   await app.press("id:settings-tab-zalo");
-  await app.waitFor("id:settings-zalo-1503088233761505331");
+  await app.waitFor("id:settings-zalo-1000000000000000001");
   expect(app.shows("id:settings-account-2")).toBe(false);
   expect(has(app, "zalo_2")).toBe(false);
 
@@ -391,7 +391,7 @@ test("RS #591 UI: 2 Zalo + 2 Email accounts in fallback mode render all 4 cards 
         throw Object.assign(new Error("daemon unavailable"), { code: "unavailable" });
       },
       "Zalo.accounts": () => [
-        { accountKey: "1503088233761505331", displayName: "Zalo Sales 01", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
+        { accountKey: "1000000000000000001", displayName: "Zalo Sales 01", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
         { accountKey: "1900111222333444555", displayName: "Zalo CSKH 02", avatar: null, authStatus: "valid", authCheckedAt: null, authError: null, runtimeStatus: "connected", lastConnectedAt: null, lastError: null },
       ],
       "ConversationNetwork.whatsappAccounts": () => [],
@@ -415,7 +415,7 @@ test("RS #591 UI: 2 Zalo + 2 Email accounts in fallback mode render all 4 cards 
   await app.waitFor("id:settings-accounts-hub");
   await app.waitUntil(() => has(app, "Tất cả (4)"));
 
-  expect(app.shows("id:settings-zalo-1503088233761505331")).toBe(true);
+  expect(app.shows("id:settings-zalo-1000000000000000001")).toBe(true);
   expect(app.shows("id:settings-zalo-1900111222333444555")).toBe(true);
   expect(app.shows("id:settings-smtp-11")).toBe(true);
   expect(app.shows("id:settings-smtp-12")).toBe(true);

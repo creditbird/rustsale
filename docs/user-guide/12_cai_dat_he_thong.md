@@ -4,26 +4,20 @@
 
 ---
 
-## 📸 Giao Diện Cài Đặt Hệ Thống
-
-![Cài Đặt Hệ Thống RSale](./images/12_cai_dat_he_thong.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Cài Đặt Hệ Thống"
+### 1. Menu Điều Hướng "Cài Đặt Hệ Thống"
 * Nhấp vào mục cuối cùng trên thanh sidebar bên trái để mở bảng cấu hình hệ thống.
 
 ---
 
-### ❷ Khu Vực Quản Lý Kênh & Tài Khoản Kết Nối
+### 2. Khu Vực Quản Lý Kênh & Tài Khoản Kết Nối
 * Khẩu hiệu vận hành: *"Kết nối tài khoản một lần và tái sử dụng an toàn trên Hội thoại và Tiếp cận"*.
 * Đảm bảo tính bảo mật tuyệt đối nhờ cơ chế lưu trữ mã hóa Keyring Vault cục bộ trên máy tính của bạn.
 
 ---
 
-### ❸ Các Tab Kênh Kết Nối
+### 3. Các Tab Kênh Kết Nối
 Chuyển đổi giữa các kênh liên kết:
 * **💬 Zalo:** Quản lý các tài khoản Zalo cá nhân được kết nối vào hệ thống.
 * **✉️ Email:** Quản lý tài khoản gửi thư SMTP (Gmail, Outlook, Resend, Amazon SES).
@@ -32,7 +26,7 @@ Chuyển đổi giữa các kênh liên kết:
 
 ---
 
-### ❹ Thao Tác Thêm Tài Khoản Mới
+### 4. Thao Tác Thêm Tài Khoản Mới
 * **Nút `+ Add Zalo account` (Kèm biểu tượng mã QR):**
   * Nhấp vào nút này để mở cửa sổ quét mã QR.
   * Mở ứng dụng Zalo trên điện thoại của bạn -> Chọn tính năng quét mã QR -> Quét mã trên màn hình máy tính -> Xác nhận đăng nhập.
@@ -41,7 +35,7 @@ Chuyển đổi giữa các kênh liên kết:
 
 ---
 
-### ❺ Thẻ Trạng Thái Tài Khoản & Realtime Listener
+### 5. Thẻ Trạng Thái Tài Khoản & Realtime Listener
 * **Thông tin tài khoản:** Avatar, Tên đại diện (Ví dụ: `Hello World`) và Mã IMEI định danh phiên kết nối.
 * **Huy hiệu sức khỏe kết nối:**
   * `Authentication Valid`: Phiên đăng nhập hợp lệ, không bị hết hạn.

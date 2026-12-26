@@ -4,26 +4,20 @@
 
 ---
 
-## 📸 Giao Diện Quản Lý Tiếp Cận Zalo
-
-![Tiếp Cận Zalo RSale](./images/07_tiep_can_zalo.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Tiếp Cận Zalo"
+### 1. Menu Điều Hướng "Tiếp Cận Zalo"
 * Nhấp vào mục thứ 7 trên sidebar để mở trung tâm thiết lập chiến dịch gửi tin nhắn Zalo.
 
 ---
 
-### ❷ Danh Sách Tài Khoản Zalo Kết Nối (Available Accounts)
+### 2. Danh Sách Tài Khoản Zalo Kết Nối (Available Accounts)
 * Hiển thị avatar, tên Zalo đang kết nối (Ví dụ: `Hello World`), trạng thái `Valid`, `Connected` và chuỗi IMEI phần cứng của phiên đăng nhập.
 * **Nút `Manage accounts in Settings`:** Nhảy nhanh đến trang cài đặt để quét mã QR đăng nhập thêm tài khoản Zalo mới.
 
 ---
 
-### ❸ Quản Lý Mẫu Kịch Bản Tin Nhắn (Outreach Templates)
+### 3. Quản Lý Mẫu Kịch Bản Tin Nhắn (Outreach Templates)
 * **Nút `+ New Template`:** Tạo mẫu kịch bản tin nhắn tiếp cận mới.
 * **Danh sách mẫu đã tạo:**
   * Hỗ trợ gửi tin nhắn kèm hình ảnh banner (`sent 1`, `SPA - sent 1`...).
@@ -32,7 +26,7 @@
 
 ---
 
-### ❹ Trình Thiết Lập Chiến Dịch Gửi Tin (Campaign Execution)
+### 4. Trình Thiết Lập Chiến Dịch Gửi Tin (Campaign Execution)
 Quy trình 3 bước gửi tin chuẩn mực:
 * **Step 1: Chọn tài khoản Zalo gửi:** Tích chọn tài khoản Zalo sẽ thực hiện gửi tin.
 * **Target Category (Chọn tệp khách hàng):** Chọn danh mục khách hàng mục tiêu đã cào từ Google Maps (Ví dụ: `spa`, `cổ vai`).

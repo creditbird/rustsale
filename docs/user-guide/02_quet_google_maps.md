@@ -4,26 +4,20 @@
 
 ---
 
-## 📸 Giao Diện Quét Dữ Liệu Google Maps
-
-![Quét Google Maps Tự Động RSale](./images/02_quet_google_maps.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Quét Google Maps" (Sidebar)
+### 1. Menu Điều Hướng "Quét Google Maps" (Sidebar)
 * Nhấp vào mục thứ 2 trên thanh menu để mở trung tâm thu thập dữ liệu doanh nghiệp.
 
 ---
 
-### ❷ Trình Cào Chống Chặn IP (CloakBrowser Runtime)
+### 2. Trình Cào Chống Chặn IP (CloakBrowser Runtime)
 * **Trạng thái (`Ready`):** Báo hiệu môi trường cào giả lập thiết bị thật đã sẵn sàng (Ví dụ: `CloakBrowser 146.0 ready on linux-x64`).
 * **Nút `Verify CloakBrowser`:** Kiểm tra tính toàn vẹn của nhân trình duyệt ẩn danh để bảo vệ địa chỉ IP của bạn không bị Google giới hạn.
 
 ---
 
-### ❸ Cấu Hình Tìm Kiếm & Từ Khóa Ngành Nghề
+### 3. Cấu Hình Tìm Kiếm & Từ Khóa Ngành Nghề
 * **Chế độ tìm kiếm:**
   * **Keyword Search:** Tìm kiếm nhanh theo cụm từ khóa (Quán cà phê, Nha khoa, Khách sạn, Spa...).
   * **Grid Crawl:** Cào sâu theo mạng lưới tọa độ ô bàn cờ bao phủ toàn bộ bán kính khu vực.
@@ -31,7 +25,7 @@
 
 ---
 
-### ❹ Danh Mục Hành Chính: Chọn Tỉnh / Thành / Quận
+### 4. Danh Mục Hành Chính: Chọn Tỉnh / Thành / Quận
 * **Hệ thống dữ liệu hành chính (`Global Administrative Catalog`):**
   * Tích hợp sẵn 63 Tỉnh/Thành phố và toàn bộ Quận/Huyện, Phường/Xã tại Việt Nam.
   * Hỗ trợ tìm kiếm nhanh theo ô: `Search states, cities, districts, wards...`.
@@ -41,13 +35,13 @@
 
 ---
 
-### ❺ Thiết Lập Vận Hành & Khởi Động Chiến Dịch
+### 5. Thiết Lập Vận Hành & Khởi Động Chiến Dịch
 * **Chế độ chạy ngầm (`Headless Mode`):** Ẩn hoàn toàn cửa sổ trình duyệt để tiết kiệm RAM và CPU tối đa.
 * **Nút `Start Scrape Campaign` (Màu xanh ngọc):** Bấm để bắt đầu tự động quét và thu thập danh bạ.
 
 ---
 
-### ❻ Bảng Nhật Ký Cào & Tiến Độ (Execution Logs)
+### 6. Bảng Nhật Ký Cào & Tiến Độ (Execution Logs)
 * **Thống kê theo thời gian thực:**
   * **Discovered (Đã tìm thấy):** Tổng số địa điểm được Google Maps trả về.
   * **Qualified (Hợp lệ):** Địa điểm có đầy đủ số điện thoại và thông tin liên lạc.
