@@ -4,20 +4,14 @@
 
 ---
 
-## 📸 Giao Diện Bảng Kanban Quy Trình Bán Hàng
-
-![Quy Trình Bán Hàng RSale](./images/10_quy_trinh_ban_hang.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Quy Trình Bán Hàng"
+### 1. Menu Điều Hướng "Quy Trình Bán Hàng"
 * Nhấp vào mục thứ 10 trên sidebar để mở bảng quản trị cơ hội bán hàng Kanban.
 
 ---
 
-### ❷ Thẻ Chỉ Số Tài Chính Của Phễu (Deal Metrics)
+### 2. Thẻ Chỉ Số Tài Chính Của Phễu (Deal Metrics)
 * **Tổng Giá Trị Phễu Bán Hàng:** Tổng lượng tiền của toàn bộ các cơ hội đang có trong quy trình.
 * **Tổng Quan Cơ Hội:** Tổng số lượng deal đang được nhân viên đàm phán (Ví dụ: `0 giao dịch`).
 * **Tổng Doanh Thu Đã Chốt:** Tổng số tiền đã thu thành công từ các hợp đồng hoàn tất.
@@ -25,13 +19,13 @@
 
 ---
 
-### ❸ Tìm Kiếm Giao Dịch & Tạo Deal Mới
+### 3. Tìm Kiếm Giao Dịch & Tạo Deal Mới
 * **Ô tìm kiếm:** Tìm nhanh theo tiêu đề giao dịch, tên người liên hệ hoặc tên công ty.
 * **Nút `+ Thêm Giao dịch Mới` (Màu xanh ngọc):** Tạo một cơ hội bán hàng mới, gán giá trị hợp đồng và chỉ định nhân viên phụ trách.
 
 ---
 
-### ❹ 5 Cột Phễu Bán Hàng Trực Quan
+### 4. 5 Cột Phễu Bán Hàng Trực Quan
 Kéo thả thẻ giao dịch qua từng cột theo tiến độ thực tế:
 1. **🔵 TÌM KIẾM TIỀM NĂNG (Xác suất 20%):** Khách hàng mới được chuyển từ mục Leads sang, vừa bắt đầu liên hệ tiếp cận.
 2. **🟣 DEMO / GIỚI THIỆU (Xác suất 40%):** Khách hàng đã đồng ý nghe tư vấn, xem bản giới thiệu hoặc trải nghiệm sản phẩm thử.

@@ -253,7 +253,7 @@ const SYNTHETIC_SHORT_CHANNEL_KEY_RE = /^(?:wa|tg)_(\d+)$/iu;
  * RS #591: Identifies internal synthetic fallback keys generated when `providerAccountKey` is missing
  * (e.g. `zalo_2`, `whatsapp_3`, `telegram_5`, `email_6`, `wa_3`, `tg_5`).
  *
- * Real Telegram keys use `tg_<uid>` with a large numeric UID (e.g. `tg_1635211651` on `id = 5`).
+ * Real Telegram keys use `tg_<uid>` with a large numeric UID (e.g. `tg_1000000001` on `id = 5`).
  * When `accountId` is supplied, short-prefix `tg_<n>` / `wa_<n>` is only synthetic if `<n> === accountId`;
  * without `accountId`, long suffixes (>= 6 digits) are treated as real provider UIDs/phones.
  */

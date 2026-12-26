@@ -418,28 +418,28 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
             return Response.json({ error_code: 216, error_message: "User not found", data: "" });
           }
           // RS #555: simulate Zalo error codes (216/219 search disabled/not found, 212 invalid, 114 rate limit, HTTP 500, empty data)
-          if (phone === "84978798216") {
+          if (phone === "84900000216") {
             return Response.json({ error_code: 216, error_message: "User not found or search disabled", data: "" });
           }
-          if (phone === "84978798219") {
+          if (phone === "84900000219") {
             return Response.json({ error_code: 219, error_message: "Search by phone blocked", data: "" });
           }
-          if (phone === "84978798212") {
+          if (phone === "84900000212") {
             return Response.json({ error_code: 212, error_message: "Invalid phone number", data: "" });
           }
-          if (phone === "84978798114") {
+          if (phone === "84900000114") {
             return Response.json({ error_code: 114, error_message: "Rate limited", data: "" });
           }
-          if (phone === "84978798122") {
+          if (phone === "84900000122") {
             return Response.json({ error_code: 122, error_message: "Blocked stranger lookup", data: "" });
           }
-          if (phone === "84978798221") {
+          if (phone === "84900000221") {
             return Response.json({ error_code: 221, error_message: "Rate limited 221", data: "" });
           }
-          if (phone === "84978798500") {
+          if (phone === "84900000500") {
             return new Response("upstream error", { status: 500 });
           }
-          if (phone === "84978798000") {
+          if (phone === "84900000000") {
             return encodeZaloResp(null);
           }
           // Return UTF-16 surrogate pair escape \uD83D\uDE80 (🚀) in display_name to verify GA-M1!
@@ -1792,7 +1792,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     // 3. Zalo error_code 216 & 219 -> -312 not_found: zalo_user_not_found_or_search_disabled
     const e216 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "0978798216",
+      phoneOrExternalId: "0900000216",
     });
     expect(e216.reply.err?.code).toBe(-312);
     expect(e216.reply.err?.message).toContain("zalo_user_not_found_or_search_disabled");
@@ -1800,7 +1800,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
 
     const e219 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "+84978798219",
+      phoneOrExternalId: "+84900000219",
     });
     expect(e219.reply.err?.code).toBe(-312);
     expect(e219.reply.err?.message).toContain("zalo_user_not_found_or_search_disabled");
@@ -1809,7 +1809,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     // 4. Zalo error_code 212 -> -311 invalid_request
     const e212 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "84978798212",
+      phoneOrExternalId: "84900000212",
     });
     expect(e212.reply.err?.code).toBe(-311);
     expect(e212.reply.err?.message).toContain("212");
@@ -1817,7 +1817,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     // 5. Empty/null data -> -312 (never silently falls through with phone as UID!)
     const eNull = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "0978798000",
+      phoneOrExternalId: "0900000000",
     });
     expect(eNull.reply.err?.code).toBe(-312);
     expect(eNull.reply.err?.message).toContain("zalo_user_not_found_or_search_disabled");
@@ -1825,21 +1825,21 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     // 6. Zalo error_code 114 (rate limit) & HTTP 500 -> -314 with explicit diagnostic codes
     const e114 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "0978798114",
+      phoneOrExternalId: "0900000114",
     });
     expect(e114.reply.err?.code).toBe(-314);
     expect(e114.reply.err?.message).toContain("114");
 
     const e500 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "0978798500",
+      phoneOrExternalId: "0900000500",
     });
     expect(e500.reply.err?.code).toBe(-314);
     expect(e500.reply.err?.message).toContain("500");
 
-    // 7. RS #555 QA B1: non-phone alphanumeric strings ("097879849a", "uid_alice") must NOT infinite-loop
+    // 7. RS #555 QA B1: non-phone alphanumeric strings ("090000049a", "uid_alice") must NOT infinite-loop
     //    and control characters (< 32, e.g. \r\n) must be rejected immediately with -311
-    for (const nonPhone of ["097879849a", "uid_alice"]) {
+    for (const nonPhone of ["090000049a", "uid_alice"]) {
       calls.length = 0;
       const res = await worker.rpc("conversationNetwork.startDirect", {
         channelAccountId: 1,
@@ -1851,7 +1851,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       expect(calls).toHaveLength(0);
     }
 
-    for (const ctrlBad of ["0978798497\r\n", "uid_alice\n", "0909\t123456"]) {
+    for (const ctrlBad of ["0900000497\r\n", "uid_alice\n", "0909\t123456"]) {
       calls.length = 0;
       const res = await worker.rpc("conversationNetwork.startDirect", {
         channelAccountId: 1,
@@ -1864,7 +1864,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
 
   test("19. RS #559 Bug 2: op_find_user zca-js payload parity (phone/avatar_size/language/imei/reqSrc + 840->84) & error_code 122/221 mapping", async () => {
     // 1. Verify exact zca-js findUser JSON payload & GET query contract across 0xxx, +84xxx, 84xxx, 0084xxx, and stray +84 0xxx (840->84)
-    for (const rawPhone of ["0978798497", "+84978798497", "84978798497", "0084978798497", "+84 0978798497", "840978798497"]) {
+    for (const rawPhone of ["0900000497", "+84900000497", "84900000497", "0084900000497", "+84 0900000497", "840900000497"]) {
       calls.length = 0;
       const { reply } = await worker.rpc("conversationNetwork.startDirect", {
         channelAccountId: 1,
@@ -1872,14 +1872,14 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
         displayName: "RS559 Zalo Parity",
       });
       expect(reply.err).toBeUndefined();
-      expect(reply.ok.externalThreadId).toBe("uid_0978798497");
+      expect(reply.ok.externalThreadId).toBe("uid_0900000497");
       expect(calls).toHaveLength(1);
       expect(calls[0]!.method).toBe("GET");
       expect(calls[0]!.path).toBe("/api/friend/profile/get");
       expect(calls[0]!.query["zpw_ver"]).toBe("695");
       expect(calls[0]!.query["zpw_type"]).toBe("30");
       expect(calls[0]!.params).toEqual({
-        phone: "84978798497",
+        phone: "84900000497",
         avatar_size: 240,
         language: "vi",
         imei: "IMEI-001",
@@ -1891,19 +1891,19 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     calls.length = 0;
     const e122 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "0978798122",
+      phoneOrExternalId: "0900000122",
     });
     expect(e122.reply.err?.code).toBe(-312);
     expect(e122.reply.err?.message).toContain("zalo_stranger_search_blocked");
     expect(e122.reply.err?.message).toContain("122");
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.params.phone).toBe("84978798122");
+    expect(calls[0]!.params.phone).toBe("84900000122");
 
     // 3. Zalo error_code=221 (rate limited) -> -314 with explicit rate-limit diagnostic
     calls.length = 0;
     const e221 = await worker.rpc("conversationNetwork.startDirect", {
       channelAccountId: 1,
-      phoneOrExternalId: "0978798221",
+      phoneOrExternalId: "0900000221",
     });
     expect(e221.reply.err?.code).toBe(-314);
     expect(e221.reply.err?.message).toContain("rate limited");

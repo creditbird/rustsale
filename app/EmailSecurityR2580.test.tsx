@@ -232,7 +232,7 @@ test("RS #580 R2 B1 UI: email-channel message WITHOUT metadata keeps MessageBubb
     unreadCount: 0,
     channels: [{ channel: "email", messageCount: 3, unreadCount: 0, channelAccountId: 501 }],
     replyTargets: [
-      { conversationId: 901, channelAccountId: 501, channel: "email", accountDisplayName: "Tymon Gmail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T07:30:00Z", messageCount: 3 },
+      { conversationId: 901, channelAccountId: 501, channel: "email", accountDisplayName: "Demo Mail", conversationKind: "email_thread", lastInboundAt: "2026-12-23T07:30:00Z", messageCount: 3 },
     ],
   };
   const msgs: TimelineMessage[] = [
@@ -244,13 +244,13 @@ test("RS #580 R2 B1 UI: email-channel message WITHOUT metadata keeps MessageBubb
     {
       id: 9702, conversationId: 901, channelAccountId: 501, channel: "email", direction: "outbound",
       contentType: "text", textContent: "Thư thật cũ", occurredAt: "2026-12-23T06:00:00Z", status: "failed",
-      content: { subject: "Báo giá", from: "tymon@gmail.com", fromName: "Tymon", to: "a@acme.vn", htmlVersion: 2 },
+      content: { subject: "Báo giá", from: "demo.user@example.com", fromName: "Demo User", to: "a@acme.vn", htmlVersion: 2 },
       attachments: [], reactions: [],
     },
     {
       id: 9703, conversationId: 901, channelAccountId: 501, channel: "email", direction: "inbound",
       contentType: "text", textContent: "Thư thật mới", occurredAt: "2026-12-23T07:30:00Z", status: "received",
-      content: { subject: "Re: Báo giá", from: "a@acme.vn", fromName: "A", to: "tymon@gmail.com", htmlVersion: 2 },
+      content: { subject: "Re: Báo giá", from: "a@acme.vn", fromName: "A", to: "demo.user@example.com", htmlVersion: 2 },
       attachments: [], reactions: [],
     },
   ];
@@ -261,7 +261,7 @@ test("RS #580 R2 B1 UI: email-channel message WITHOUT metadata keeps MessageBubb
     height: 820,
     overrides: {
       "Accounts.list": () => [
-        { id: 501, channel: "email", providerAccountKey: "email:tymon@gmail.com", displayName: "tymon@gmail.com", label: "Tymon Gmail", colorTag: "blue", isDefault: true, enabled: true, connectionStatus: "connected", workerRunning: true, status: "running" },
+        { id: 501, channel: "email", providerAccountKey: "email:demo.user@example.com", displayName: "demo.user@example.com", label: "Demo Mail", colorTag: "blue", isDefault: true, enabled: true, connectionStatus: "connected", workerRunning: true, status: "running" },
       ],
       "Conversations.inboxPage": () => ({ items: [lead], total: 1, nextCursor: null, hasMore: false }),
       "Conversations.inboxCounts": () => ({ unread: 0, waiting: 0, byChannel: { email: 1 }, present: ["email"] }),

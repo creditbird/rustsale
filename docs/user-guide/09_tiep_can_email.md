@@ -4,26 +4,20 @@
 
 ---
 
-## 📸 Giao Diện Tiếp Cận Email
-
-![Tiếp Cận Email RSale](./images/09_tiep_can_email.png)
-
----
-
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
-### ❶ Menu Điều Hướng "Tiếp Cận Email"
+### 1. Menu Điều Hướng "Tiếp Cận Email"
 * Nhấp vào mục thứ 9 trên thanh điều hướng bên trái để vào trung tâm tiếp thị Email.
 
 ---
 
-### ❷ Danh Sách Máy Chủ Gửi Email (Available Email Accounts)
-* Hiển thị địa chỉ email gửi thư (Ví dụ: `info@lemyfinest.com`), giao thức mã hóa `STARTTLS`, cổng máy chủ `smtp.resend.com:587`.
+### 2. Danh Sách Máy Chủ Gửi Email (Available Email Accounts)
+* Hiển thị địa chỉ email gửi thư (Ví dụ: `demo.user@example.com`), giao thức mã hóa `STARTTLS`, cổng máy chủ `smtp.resend.com:587`.
 * **Nút `Manage accounts in Settings`:** Cấu hình thông số SMTP, SPF, DKIM để thư không bao giờ bị đánh dấu là Spam.
 
 ---
 
-### ❸ Thư Viện Mẫu Email (Email Templates)
+### 3. Thư Viện Mẫu Email (Email Templates)
 * **Nút `+ New Template`:** Soạn thảo email chào hàng mới với giao diện HTML hoặc văn bản phong phú.
 * Hỗ trợ chèn tiêu đề thư hấp dẫn (Subject: `Xin chào {{company}}`).
 * Hỗ trợ các thẻ cá nhân hóa dữ liệu:
@@ -33,7 +27,7 @@
 
 ---
 
-### ❹ Trình Thiết Lập Phát Chiến Dịch Email (Campaign Execution)
+### 4. Trình Thiết Lập Phát Chiến Dịch Email (Campaign Execution)
 * **Step 1: Chọn SMTP Server:** Chọn hộp thư đại diện công ty để gửi đi.
 * **Target Category:** Chọn tệp khách hàng có sẵn địa chỉ email trong danh bạ.
 * **Campaign Segmentation Filter:**
