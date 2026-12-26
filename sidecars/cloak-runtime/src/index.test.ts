@@ -251,7 +251,7 @@ describe('empty_or_single_result (RS #551)', () => {
   const SEARCH_URL = `${FIXTURE_BASE}/search/van+tai`;
   const SINGLE_PLACE_HTML = `${SEARCH_BOX}
     <div><h1>Cafe Sam</h1>
-      <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
+      <button data-item-id="phone:tel:0900000567" aria-label="Phone: 0900 000 567">0900 000 567</button>
       <button data-item-id="address" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button>
       <p>One review says: try again later, they sell out</p>
     </div>
@@ -398,7 +398,7 @@ describe('empty_or_single_result (RS #551)', () => {
     expect(result.places).toHaveLength(1);
     expect(result.places?.[0]).toMatchObject({
       name: 'Cafe Sam',
-      phone: '0901234567',
+      phone: '0900000567',
       place_id: '0xcafe_sam',
       canonical_url: `${FIXTURE_BASE}/place/Cafe+Sam/data=!4m7!3m6!1s0xcafe_sam!8m2!3d10.7769!4d106.7009`,
     });
@@ -538,7 +538,7 @@ describe('empty_or_single_result (RS #551)', () => {
     test('P1b: place unit, h1 outside [role=main] and data rows renamed -> selector_changed (no half-empty place)', async () => {
       const html = `${SEARCH_BOX}<div role="main"><p>loading</p></div>
         <div><h1>Cafe Sam</h1>
-          <button data-row="phone" aria-label="Phone: 0901 234 567">0901 234 567</button>
+          <button data-row="phone" aria-label="Phone: 0900 000 567">0900 000 567</button>
           <button data-row="addr" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button>
         </div>`;
       expectSelectorChanged(await runUnit(html, placePayload, PLACE_URL));
@@ -650,7 +650,7 @@ describe('empty_or_single_result (RS #551)', () => {
 
       const driftHtml = `${SEARCH_BOX}<div role="main"><p>loading</p></div>
         <div><h1>Cafe Sam</h1>
-          <button data-row="phone" aria-label="Phone: 0901 234 567">0901 234 567</button>
+          <button data-row="phone" aria-label="Phone: 0900 000 567">0900 000 567</button>
         </div>`;
       const drift = await runUnitLoads(
         [{ html: driftHtml, url: PLACE_URL }],
@@ -742,7 +742,7 @@ describe('empty_or_single_result (RS #551)', () => {
 
     test('RS #682: selector_changed fault includes a compact diagnostic summary without leaking page content', async () => {
       const driftHtml = `${SEARCH_BOX}<div role="main"><p>SECRET-DRIFT-COPY</p></div>
-        <div><h1>Cafe Sam</h1><button data-row="phone">0901 234 567</button></div>`;
+        <div><h1>Cafe Sam</h1><button data-row="phone">0900 000 567</button></div>`;
       const { caught, navigations } = await runUnitLoads(
         [{ html: driftHtml, url: PLACE_URL }],
         placePayload,
@@ -759,19 +759,19 @@ describe('empty_or_single_result (RS #551)', () => {
       expect(fault.message).toContain('headings=1');
       expect(fault.message).toMatch(/polls=\d+ waitedMs=\d+/);
       expect(Buffer.byteLength(fault.message)).toBeLessThan(500);
-      for (const leak of ['SECRET-DRIFT-COPY', 'Cafe', '0901', 'http', '127.0.0.1']) {
+      for (const leak of ['SECRET-DRIFT-COPY', 'Cafe', '0900', 'http', '127.0.0.1']) {
         expect(fault.message).not.toContain(leak);
       }
     });
 
     test('place unit with a real place card (data rows) still extracts the place', async () => {
       const html = `${SEARCH_BOX}<div><h1>Cafe Sam</h1>
-        <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
+        <button data-item-id="phone:tel:0900000567" aria-label="Phone: 0900 000 567">0900 000 567</button>
         <button data-item-id="address" aria-label="Address: 1 Le Loi, Q1">1 Le Loi, Q1</button></div>`;
       const place = (await withFixturePage(html, PLACE_URL, (page) =>
         scrapeUnitOnPage(page, placePayload as never, async (url) => ({ url: PLACE_URL || url, title: 'Google Maps' })),
       )) as unknown as { name: string; phone: string };
-      expect(place).toMatchObject({ name: 'Cafe Sam', phone: '0901234567' });
+      expect(place).toMatchObject({ name: 'Cafe Sam', phone: '0900000567' });
     });
   });
 
@@ -1831,33 +1831,33 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
   });
 
   test('enrichEmailFromWebsite extracts mailto/visible emails, follows same-site contact link, and enforces body/redirect caps', async () => {
-    expect(normalizeEmail('Sales@VanTai.VN')).toBe('sales@vantai.vn');
+    expect(normalizeEmail('Sales@Site.Test')).toBe('sales@site.test');
     expect(normalizeEmail('logo@2x.png')).toBeNull();
-    expect(normalizeEmail('noreply@vantai.vn')).toBeNull();
+    expect(normalizeEmail('noreply@site.test')).toBeNull();
     expect(normalizeEmail('test@example.com')).toBeNull();
     expect(
       extractPrimaryEmail(
-        '<html><script>const x="hidden@vantai.vn";</script><body><a href="mailto:info%40vantai.vn?subject=hi">Mail</a></body></html>',
+        '<html><script>const x="hidden@site.test";</script><body><a href="mailto:info%40site.test?subject=hi">Mail</a></body></html>',
       ),
-    ).toBe('info@vantai.vn');
+    ).toBe('info@site.test');
 
     const pages: Record<string, Response> = {
-      'https://vantai.vn/robots.txt': new Response('User-agent: *\nAllow: /\n', {
+      'https://site.test/robots.txt': new Response('User-agent: *\nAllow: /\n', {
         status: 200,
         headers: { 'content-type': 'text/plain' },
       }),
-      'https://vantai.vn/': new Response(
+      'https://site.test/': new Response(
         '<html><body><h1>Van Tai</h1><a href="/lien-he">Lien he</a></body></html>',
         { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
       ),
-      'https://vantai.vn/lien-he': new Response(
-        '<html><body>Contact us at contact@vantai.vn or logo@2x.png</body></html>',
+      'https://site.test/lien-he': new Response(
+        '<html><body>Contact us at contact@site.test or logo@2x.png</body></html>',
         { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
       ),
     };
 
     const res = await enrichEmailFromWebsite(
-      { url: 'https://vantai.vn/' },
+      { url: 'https://site.test/' },
       {
         dnsLookup: async () => ['93.184.216.34'],
         // The fetch target carries the checked address; the site name travels in the Host header.
@@ -1868,14 +1868,14 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
     );
     expect(res).toEqual({
       status: 'found',
-      email: 'contact@vantai.vn',
-      finalUrl: 'https://vantai.vn/lien-he',
+      email: 'contact@site.test',
+      finalUrl: 'https://site.test/lien-he',
     });
 
     // Cross-domain redirect must be blocked
     await expect(
       enrichEmailFromWebsite(
-        { url: 'https://vantai.vn/' },
+        { url: 'https://site.test/' },
         {
           dnsLookup: async () => ['93.184.216.34'],
           fetchFn: async (input) => {
@@ -1892,7 +1892,7 @@ describe('RS #424: scrape_unit & enrich_email handlers', () => {
     // Oversized body must be blocked
     await expect(
       enrichEmailFromWebsite(
-        { url: 'https://vantai.vn/', maxBodyBytes: 1024 },
+        { url: 'https://site.test/', maxBodyBytes: 1024 },
         {
           dnsLookup: async () => ['93.184.216.34'],
           fetchFn: async (input) => {
@@ -2124,7 +2124,7 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
   test('B1: no diagnostics reach stderr by default, on failure or success', async () => {
     await withDiagEnv(undefined, async () => {
       const failed = await captureStderr(() =>
-        rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`)),
+        rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0900000567</p>`)),
       );
       expect((failed.value as RuntimeFault).kind).toBe('feed_not_found');
       expect(failed.lines.filter((line) => line.includes('[gmaps-diag]'))).toEqual([]);
@@ -2138,7 +2138,7 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
   test('B1: opt-in RSALE_GMAPS_DIAG=1 prints bounded diagnostic lines without page content', async () => {
     await withDiagEnv('1', async () => {
       const { value, lines } = await captureStderr(() =>
-        rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`)),
+        rejection(run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0900000567</p>`)),
       );
       expect((value as RuntimeFault).kind).toBe('feed_not_found');
       const diag = lines.filter((line) => line.includes('[gmaps-diag]'));
@@ -2155,7 +2155,7 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
         headings: 1,
       });
       const all = lines.join('\n');
-      for (const secret of ['SECRET-PAGE-COPY', '0901234567', 'nha+hat', 'Nhà hát']) {
+      for (const secret of ['SECRET-PAGE-COPY', '0900000567', 'nha+hat', 'Nhà hát']) {
         expect(all).not.toContain(secret);
       }
     });
@@ -2163,7 +2163,7 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
 
   test('B1: the feed_not_found message carries a compact diagnostic summary for last_error', async () => {
     const caught = (await rejection(
-      run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0901234567</p>`),
+      run(`${HEADING_SHELL}<p>SECRET-PAGE-COPY 0900000567</p>`),
     )) as RuntimeFault;
     expect(caught.kind).toBe('feed_not_found');
     expect(caught.message).toContain('(diag ');
@@ -2179,7 +2179,7 @@ describe('silent 0 results are not reported as completed (RS #587)', () => {
     }
     expect(caught.message).toMatch(/polls=\d+ waitedMs=\d+/);
     expect(Buffer.byteLength(caught.message)).toBeLessThan(500);
-    for (const secret of ['SECRET-PAGE-COPY', '0901234567', 'nha+hat', 'Nhà hát', 'http', '127.0.0.1']) {
+    for (const secret of ['SECRET-PAGE-COPY', '0900000567', 'nha+hat', 'Nhà hát', 'http', '127.0.0.1']) {
       expect(caught.message).not.toContain(secret);
     }
   });

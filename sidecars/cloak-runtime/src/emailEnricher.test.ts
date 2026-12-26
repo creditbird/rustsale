@@ -22,13 +22,13 @@ function recorder(reply: (url: URL, host: string) => Response) {
 describe('enrich_email pins the checked address', () => {
   test('connects to the checked address and keeps the name in Host and SNI', async () => {
     const { calls, fetchFn } = recorder((url) =>
-      url.pathname === '/robots.txt' ? new Response('', { status: 404 }) : page('<a href="mailto:info@vantai.vn">m</a>'),
+      url.pathname === '/robots.txt' ? new Response('', { status: 404 }) : page('<a href="mailto:info@site.test">m</a>'),
     );
-    const result = await enrichEmailFromWebsite({ url: 'https://vantai.vn/' }, { dnsLookup: async () => [PUBLIC_IP], fetchFn });
-    expect(result).toEqual({ status: 'found', email: 'info@vantai.vn', finalUrl: 'https://vantai.vn/' });
+    const result = await enrichEmailFromWebsite({ url: 'https://site.test/' }, { dnsLookup: async () => [PUBLIC_IP], fetchFn });
+    expect(result).toEqual({ status: 'found', email: 'info@site.test', finalUrl: 'https://site.test/' });
     expect(calls.map((c) => [c.url.hostname, c.host, c.serverName, c.keepalive])).toEqual([
-      [PUBLIC_IP, 'vantai.vn', 'vantai.vn', false],
-      [PUBLIC_IP, 'vantai.vn', 'vantai.vn', false],
+      [PUBLIC_IP, 'site.test', 'site.test', false],
+      [PUBLIC_IP, 'site.test', 'site.test', false],
     ]);
   });
 
@@ -45,23 +45,23 @@ describe('enrich_email pins the checked address', () => {
 
   test('each redirect hop is checked and pinned again', async () => {
     const lookups: string[] = [];
-    const dns: Record<string, string> = { 'vantai.vn': PUBLIC_IP, 'www.vantai.vn': '93.184.216.35', 'in.vantai.vn': '192.168.1.5' };
+    const dns: Record<string, string> = { 'site.test': PUBLIC_IP, 'www.site.test': '93.184.216.35', 'in.site.test': '192.168.1.5' };
     const { calls, fetchFn } = recorder((url, host) => {
       if (url.pathname === '/robots.txt') return new Response('', { status: 404 });
-      const location = host === 'vantai.vn' ? 'https://www.vantai.vn/' : 'https://in.vantai.vn/';
+      const location = host === 'site.test' ? 'https://www.site.test/' : 'https://in.site.test/';
       return new Response(null, { status: 302, headers: { location } });
     });
     await expect(
       enrichEmailFromWebsite(
-        { url: 'https://vantai.vn/' },
+        { url: 'https://site.test/' },
         { dnsLookup: async (name) => (lookups.push(name), [dns[name]!]), fetchFn },
       ),
     ).rejects.toMatchObject({ kind: 'invalid_input' });
-    expect(lookups).toEqual(['vantai.vn', 'vantai.vn', 'www.vantai.vn', 'in.vantai.vn']);
+    expect(lookups).toEqual(['site.test', 'site.test', 'www.site.test', 'in.site.test']);
     expect(calls.map((c) => [c.url.hostname, c.host])).toEqual([
-      [PUBLIC_IP, 'vantai.vn'],
-      [PUBLIC_IP, 'vantai.vn'],
-      ['93.184.216.35', 'www.vantai.vn'],
+      [PUBLIC_IP, 'site.test'],
+      [PUBLIC_IP, 'site.test'],
+      ['93.184.216.35', 'www.site.test'],
     ]);
   });
 
@@ -74,7 +74,7 @@ describe('enrich_email pins the checked address', () => {
       return url.pathname === '/robots.txt' ? new Response('', { status: 404 }) : page('nothing here');
     };
     const result = await enrichEmailFromWebsite(
-      { url: 'http://vantai.vn/' },
+      { url: 'http://site.test/' },
       { dnsLookup: async () => ['2606:2800:220:1:248:1893:25c8:1946', PUBLIC_IP], fetchFn },
     );
     expect(result.status).toBe('not_found');

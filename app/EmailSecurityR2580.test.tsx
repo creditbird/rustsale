@@ -244,13 +244,13 @@ test("RS #580 R2 B1 UI: email-channel message WITHOUT metadata keeps MessageBubb
     {
       id: 9702, conversationId: 901, channelAccountId: 501, channel: "email", direction: "outbound",
       contentType: "text", textContent: "Thư thật cũ", occurredAt: "2026-12-23T06:00:00Z", status: "failed",
-      content: { subject: "Báo giá", from: "demo.user@example.com", fromName: "Demo User", to: "a@acme.vn", htmlVersion: 2 },
+      content: { subject: "Báo giá", from: "demo.user@example.com", fromName: "Demo User", to: "a@example.com", htmlVersion: 2 },
       attachments: [], reactions: [],
     },
     {
       id: 9703, conversationId: 901, channelAccountId: 501, channel: "email", direction: "inbound",
       contentType: "text", textContent: "Thư thật mới", occurredAt: "2026-12-23T07:30:00Z", status: "received",
-      content: { subject: "Re: Báo giá", from: "a@acme.vn", fromName: "A", to: "demo.user@example.com", htmlVersion: 2 },
+      content: { subject: "Re: Báo giá", from: "a@example.com", fromName: "A", to: "demo.user@example.com", htmlVersion: 2 },
       attachments: [], reactions: [],
     },
   ];

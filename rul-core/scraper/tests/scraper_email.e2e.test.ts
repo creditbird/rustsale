@@ -191,7 +191,7 @@ describe("RS #655 email step", () => {
     const dir = freshDir("happy", [
       site("found-a"),
       site("none-b"),
-      site("found-phone", { phone: "0901000001" }),
+      site("found-phone", { phone: "0900000001" }),
       { name: "no-site", phone: "", email: "", website: "", place_id: "id-no-site" },
     ]);
     const w = new Worker(dir);
