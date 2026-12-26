@@ -839,6 +839,20 @@ async function extractSinglePlaceOrNull(page: Page): Promise<ScrapedPlace | null
   }
 }
 
+// RS #680: Maps renders the card on the search URL a few seconds before it rewrites the
+// URL to /maps/place/…, and until then the page holds no place URL at all. Keep reading
+// for as long as the readiness probe is allowed to wait.
+async function waitForSinglePlace(page: Page, timings: ScrapeTimings): Promise<ScrapedPlace | null> {
+  const attempts = timings.readyAttempts + timings.slowRenderExtraAttempts;
+  for (let attempt = 1; ; attempt += 1) {
+    const place = await extractSinglePlaceOrNull(page);
+    if (place || attempt >= attempts) {
+      return place;
+    }
+    await sleep(timings.readyDelayMs);
+  }
+}
+
 export async function scrapeUnitOnPage(
   page: Page,
   payload: ScrapeUnitPayload,
@@ -952,7 +966,7 @@ export async function scrapeUnitOnPage(
     // RS #551: no feed, one place rendered inline. Not a DOM change.
     // RS #631: without a readable card there is no evidence of 0 results. The message
     // stays fixed: it lands in the job's last_error_message.
-    const place = health.hasPlaceDetail ? await extractSinglePlaceOrNull(page) : null;
+    const place = health.hasPlaceDetail ? await waitForSinglePlace(page, timings) : null;
     if (!place) {
       throw new RuntimeFault(
         'invalid_response',

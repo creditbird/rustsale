@@ -2194,3 +2194,72 @@ describe('real empty search page (RS #640)', () => {
     expect(value?.place_urls).toHaveLength(1);
   });
 });
+
+// RS #680: Maps renders the card on /maps/search/ and rewrites the URL to
+// /maps/place/… a few seconds later. Fixture captured from Google Maps.
+describe('single place card before the URL rewrite (RS #680)', () => {
+  const FIXTURE_BASE = 'http://127.0.0.1:19999/maps';
+  const SEARCH_URL = `${FIXTURE_BASE}/search/nha+hat`;
+  const PLACE_PATH =
+    '/maps/place/Hanoi+Opera+House/data=!4m6!3m5!1s0x3135abebf87e0011:0x647af200da508d2b!8m2!3d21.0242501!4d105.8576249';
+  const PLACE_URL = `http://127.0.0.1:19999${PLACE_PATH}`;
+  const html = readFileSync(
+    new URL('./test-fixtures/maps-single-place-before-rewrite-en.html', import.meta.url),
+    'utf8',
+  );
+
+  // The URL changes on the given page read: the probe takes the first two.
+  const scrape = async (rewriteAtRead: number, extra: Record<string, unknown> = {}) =>
+    withFixturePage(html, SEARCH_URL, (page) => {
+      const real = page as unknown as { evaluate: (fn: () => unknown) => Promise<unknown> };
+      let reads = 0;
+      const rewriting = {
+        evaluate: (fn: () => unknown) => {
+          reads += 1;
+          if (reads === rewriteAtRead) window.history.replaceState(null, '', PLACE_PATH);
+          return real.evaluate(fn);
+        },
+      };
+      return scrapeUnitOnPage(
+        rewriting as never,
+        {
+          profileDir: '/tmp/p',
+          unitType: 'keyword_search',
+          keyword: 'nha hat',
+          baseUrl: FIXTURE_BASE,
+          ...extra,
+        } as never,
+        async (url) => ({ url, title: 'Google Maps' }),
+        inspectGoogleMapsPage,
+      );
+    });
+
+  test('a keyword unit waits for the place URL and saves the place', async () => {
+    expect(await scrape(5)).toMatchObject({
+      places: [
+        {
+          name: 'Hanoi Opera House',
+          canonical_url: PLACE_URL,
+          place_id: '0x3135abebf87e0011:0x647af200da508d2b',
+          phone: '0900000000',
+          latitude: 21.0242501,
+          longitude: 105.8576249,
+        },
+      ],
+      raw_listing_count: 1,
+      reached_end: true,
+    });
+  });
+
+  test('a grid unit waits for the place URL and lists it', async () => {
+    const grid = { unitType: 'grid_cell', unitPayload: { center_lat: 21.02, center_lng: 105.85 } };
+    expect(await scrape(5, grid)).toMatchObject({ place_urls: [PLACE_URL], raw_listing_count: 1 });
+  });
+
+  test('a URL that never changes is still an error, not 0 results', async () => {
+    await expect(scrape(Number.POSITIVE_INFINITY)).rejects.toMatchObject({
+      kind: 'invalid_response',
+      retryable: true,
+    });
+  });
+});
