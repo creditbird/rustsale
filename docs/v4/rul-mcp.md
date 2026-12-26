@@ -75,7 +75,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 | # | Tool | Scope | `POST /v1/rpc` Mapping | Input Constraints & Behavior |
 |---|---|---|---|---|
 | 1 | `inbox_unread` | `inbox` | `daemon` / `daemon.inboxUnread` | `{limit?: 1..200, account_id?: int >= 1, channel?: "zalo"\|"whatsapp"\|"telegram"\|"email"\|"messenger"}` — filters by `channel`/`account_id` **before** applying `limit`; every returned item includes `account_id` and `account_label` (`COALESCE(NULLIF(label,''), NULLIF(display_name,''), provider_account_key)`). Invalid `account_id`/`channel`/`limit` returns `INVALID_ARGUMENT` (`isError: true`). |
-| 2 | `read_timeline` | `timeline` | `daemon` / `daemon.readTimeline` | `{id: int, limit?: 1..200, before?: string}` |
+| 2 | `read_timeline` | `timeline` | `daemon` / `daemon.readTimeline` | `{id: int, limit?: 1..200, before?: {occurredAt: string, messageId: int}}` — pass the previous page's `nextCursor` object unchanged to fetch older messages (CLI `--before` accepts the same JSON object). |
 | 3 | `read_attachment` | `timeline` | `daemon` / `daemon.readAttachment` | `{attachment_id: int}` — returns standard MCP image block `{"content":[{"type":"image","data":"<base64>","mimeType":"<mime>"}],"isError":false}` (up to 16 MiB base64). |
 | 4 | `mark_read` | `read` | `daemon` / `daemon.markRead` | `{id: int}` |
 | 5 | `send_message` | `send` | `daemon` / `daemon.sendMessage` | `{id: int, text: string (1..4000), replyTo?: int}` |
@@ -129,6 +129,72 @@ Each item in the returned JSON payload includes `account_id` and `account_label`
   ],
   "total": 1
 }
+```
+
+### Paginating `read_timeline` with `nextCursor`
+
+Fetch the first page (returned oldest-first):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "read_timeline",
+    "arguments": {
+      "id": 42,
+      "limit": 20
+    }
+  }
+}
+```
+
+When older messages exist, the JSON payload includes a `nextCursor` object (`null` on the last page):
+
+```json
+{
+  "items": [
+    {
+      "id": 77,
+      "occurredAt": "2026-12-26T10:00:00Z",
+      "textContent": "Hello"
+    }
+  ],
+  "nextCursor": {
+    "occurredAt": "2026-12-26T10:00:00Z",
+    "messageId": 77
+  },
+  "snapshotSequence": 120
+}
+```
+
+Pass `nextCursor` directly as `before` to fetch the next (older) page:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "read_timeline",
+    "arguments": {
+      "id": 42,
+      "limit": 20,
+      "before": {
+        "occurredAt": "2026-12-26T10:00:00Z",
+        "messageId": 77
+      }
+    }
+  }
+}
+```
+
+With `rsale-cli`, pass the same `nextCursor` JSON object to `--before`:
+
+```bash
+rsale-cli chat timeline --id 42 --limit 20 \
+  --before '{"occurredAt":"2026-12-26T10:00:00Z","messageId":77}'
 ```
 
 - **Linked region budget (Rul `v1.3.1`, hard cap `<= 64`):** `rsale-mcp` uses **`23/64` regions** (`0` Rust, `0` GUI libs); embedded `rsale-daemon` uses **`42/64` regions** (including `daemon_storage.rul`).
