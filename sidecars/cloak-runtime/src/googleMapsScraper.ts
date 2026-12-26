@@ -351,10 +351,16 @@ export function formatDiagSummary(fields: Record<string, string | number | boole
 
 type HealthProbe = Awaited<ReturnType<typeof inspectGoogleMapsPage>>;
 
+export interface WaitForPageHealthOptions {
+  /** When true, return an exhausted `place_not_loaded` probe so the caller can reload once. */
+  allowPlaceNotLoaded?: boolean;
+}
+
 export async function waitForPageHealth(
   page: Page,
   timings: ScrapeTimings,
   inspectFn: typeof inspectGoogleMapsPage = inspectGoogleMapsPage,
+  options: WaitForPageHealthOptions = {},
 ): Promise<HealthProbe> {
   const blankLimit = Math.max(1, timings.readyAttempts);
   const placeUnavailableLimit = Math.max(1, timings.placeUnavailableAttempts);
@@ -366,6 +372,18 @@ export async function waitForPageHealth(
   let polls = 0;
   let lastState: GoogleMapsPageState | null = null;
   let diagLines = 0;
+
+  const probeDiagSummary = (health: HealthProbe): string =>
+    formatDiagSummary({
+      state: health.state,
+      reason: health.reason,
+      urlKind: health.diag?.urlKind,
+      feeds: health.diag?.feeds,
+      placeLinks: health.diag?.placeLinks,
+      headings: health.diag?.headings,
+      polls,
+      waitedMs: Date.now() - startedAt,
+    });
 
   const trace = (outcome: string, health: HealthProbe | null, final: boolean): void => {
     if (!final && diagLines >= DIAG_MAX_LINES_PER_WAIT - 1) return;
@@ -433,7 +451,8 @@ export async function waitForPageHealth(
     } else if (
       health.state === 'blank_page' ||
       health.state === 'selector_changed' ||
-      health.state === 'feed_not_found'
+      health.state === 'feed_not_found' ||
+      health.state === 'place_not_loaded'
     ) {
       placeUnavailableSeen = 0;
       emptyOrSingleSeen = 0;
@@ -447,28 +466,29 @@ export async function waitForPageHealth(
             true,
           );
         }
+        if (health.state === 'place_not_loaded') {
+          if (options.allowPlaceNotLoaded) {
+            return health;
+          }
+          // RS #682: the /maps/place/ panel never rendered even after reloading.
+          throw new RuntimeFault(
+            'transient_network',
+            `Google Maps place page did not load ${probeDiagSummary(health)}`,
+            true,
+          );
+        }
         if (health.state === 'feed_not_found') {
           // RS #587: not a verified 0-result page. Retryable: the page may simply not
           // have rendered its results.
-          const summary = formatDiagSummary({
-            state: health.state,
-            reason: health.reason,
-            urlKind: health.diag?.urlKind,
-            feeds: health.diag?.feeds,
-            placeLinks: health.diag?.placeLinks,
-            headings: health.diag?.headings,
-            polls,
-            waitedMs: Date.now() - startedAt,
-          });
           throw new RuntimeFault(
             'feed_not_found',
-            `Google Maps search page rendered no result feed and no recognisable empty-result message ${summary}`,
+            `Google Maps search page rendered no result feed and no recognisable empty-result message ${probeDiagSummary(health)}`,
             true,
           );
         }
         throw new RuntimeFault(
           'selector_changed',
-          'Google Maps page did not expose a known result or place selector',
+          `Google Maps page did not expose a known result or place selector ${probeDiagSummary(health)}`,
           false,
         );
       }
@@ -481,6 +501,35 @@ export async function waitForPageHealth(
 
   trace('exhausted', null, true);
   throw new RuntimeFault('selector_changed', 'Google Maps readiness probe exhausted', false);
+}
+
+// RS #682: Maps occasionally reaches /maps/place/… without rendering the place panel
+// within the readiness window. Reload the place URL once through `navigateFn` before
+// raising a retryable transient_network fault, so an unloaded page is not misclassified
+// as selector_changed.
+async function waitForPageHealthWithPlaceReload(
+  page: Page,
+  timings: ScrapeTimings,
+  navigateFn: (url: string, timeoutMs: number) => Promise<{ url: string; title: string }>,
+  inspectFn: typeof inspectGoogleMapsPage,
+  fallbackUrl: string,
+  afterReloadDelayMs: number,
+): Promise<HealthProbe> {
+  const first = await waitForPageHealth(page, timings, inspectFn, {
+    allowPlaceNotLoaded: true,
+  });
+  if (first.state !== 'place_not_loaded') {
+    return first;
+  }
+  const reloadTarget = placeNavigationUrl(first.url || fallbackUrl);
+  logGmapsDiag({
+    phase: 'place_reload',
+    outcome: 'reloading',
+    urlKind: first.diag?.urlKind ?? 'place',
+  });
+  await navigateFn(reloadTarget, timings.navigationTimeoutMs);
+  await sleep(afterReloadDelayMs);
+  return waitForPageHealth(page, timings, inspectFn);
 }
 
 function faultForBlockedState(
@@ -882,7 +931,14 @@ export async function scrapeUnitOnPage(
       : timings;
     await navigateFn(placeNavigationUrl(rawPlaceUrl), placeTimings.navigationTimeoutMs);
     await sleep(placeTimings.detailDelayMs);
-    const health = await waitForPageHealth(page, placeTimings, inspectFn);
+    const health = await waitForPageHealthWithPlaceReload(
+      page,
+      placeTimings,
+      navigateFn,
+      inspectFn,
+      rawPlaceUrl,
+      placeTimings.detailDelayMs,
+    );
     if (
       health.state === 'captcha' ||
       health.state === 'consent_required' ||
@@ -935,7 +991,14 @@ export async function scrapeUnitOnPage(
   }
 
   await navigateFn(searchUrl, timings.navigationTimeoutMs);
-  const health = await waitForPageHealth(page, timings, inspectFn);
+  const health = await waitForPageHealthWithPlaceReload(
+    page,
+    timings,
+    navigateFn,
+    inspectFn,
+    searchUrl,
+    0,
+  );
 
   if (
     health.state === 'captcha' ||
