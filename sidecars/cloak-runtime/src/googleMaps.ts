@@ -15,6 +15,10 @@ export type GoogleMapsPageState =
   // place card and no empty-result copy. We cannot tell a 0-result query from a page
   // that did not render, so it must never be reported as a completed 0-result unit.
   | 'feed_not_found'
+  // RS #682: a /maps/place/ page whose place panel never rendered (no [role="main"],
+  // no h1, no place data rows, no place links). Retryable after one reload, unlike
+  // a rendered page whose layout changed (selector_changed).
+  | 'place_not_loaded'
   | 'selector_changed';
 
 export interface GoogleMapsPageSnapshot {
@@ -31,6 +35,11 @@ export interface GoogleMapsPageSnapshot {
   hasSearchBox?: boolean;
   hasPlaceLinks?: boolean;
   hasPlaceDetail?: boolean;
+  // RS #682 structural signals separating an unloaded /maps/place/ shell from a rendered
+  // page with an unknown layout.
+  hasMain?: boolean;
+  hasHeading?: boolean;
+  hasPlaceDataRows?: boolean;
   hasConsentDialog?: boolean;
   hasCaptchaChallenge?: boolean;
 }
@@ -163,10 +172,21 @@ export function classifyGoogleMapsPage(snapshot: GoogleMapsPageSnapshot): Google
   // does, the job reports it instead of silently returning 0. If the feed container merely
   // changed, place links would still be present, so that case keeps reporting
   // selector_changed.
-  // A /maps/place/ URL always renders the search box, so this rule never applies
-  // there: a place page that lost its content is DOM drift (selector_changed).
+  // A /maps/place/ URL always renders the search box, so the search rule never applies
+  // there. Separate an unloaded place shell (no [role="main"], no h1, no place data rows,
+  // no place links) from a rendered page with an unknown layout (RS #682).
   if (!isPlaceUrl && snapshot.hasSearchBox && !snapshot.hasPlaceLinks) {
     return { state: 'feed_not_found', reason: 'search_shell_without_feed_or_empty_copy' };
+  }
+  if (
+    isPlaceUrl &&
+    !snapshot.hasMain &&
+    !snapshot.hasHeading &&
+    !snapshot.hasPlaceDataRows &&
+    !snapshot.hasPlaceDetail &&
+    !snapshot.hasPlaceLinks
+  ) {
+    return { state: 'place_not_loaded', reason: 'place_panel_not_rendered' };
   }
   return {
     state: 'selector_changed',
@@ -273,6 +293,11 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
       (heading) => (heading.textContent ?? '').trim().length > 0,
     );
     const mainPanels = Array.from(document.querySelectorAll('[role="main"]'));
+    const hasPlaceDataRows = Boolean(
+      document.querySelector(
+        '[data-item-id="address"], [data-item-id^="phone:"], [data-item-id="authority"]',
+      ),
+    );
     const panelTexts = (mainPanels.length > 0 ? mainPanels : document.body ? [document.body] : [])
       .filter(
         (panel) =>
@@ -303,18 +328,15 @@ export async function inspectGoogleMapsPage(page: Page): Promise<{
       // ordinary map buttons, so the heading only counts when it carries text.
       hasPlaceHeading: hasNonEmptyHeading && hasMapChrome,
       hasEmptyPlaceHeading: mainHeadings.length > 0 && !hasNonEmptyHeading && hasMapChrome,
+      hasMain: mainPanels.length > 0,
+      hasHeading: document.querySelector('h1') !== null,
+      hasPlaceDataRows,
       hasSearchBox: Boolean(
         document.querySelector('input#searchboxinput, input[name="q"], [role="search"] input'),
       ),
       hasPlaceLinks: Boolean(document.querySelector('a[href*="/maps/place/"]')),
       // A single place card: a non-empty heading next to place data rows.
-      hasPlaceDetail:
-        hasAnyNonEmptyHeading &&
-        Boolean(
-          document.querySelector(
-            '[data-item-id="address"], [data-item-id^="phone:"], [data-item-id="authority"]',
-          ),
-        ),
+      hasPlaceDetail: hasAnyNonEmptyHeading && hasPlaceDataRows,
       hasConsentDialog: Boolean(
         document.querySelector(
           'form[action*="consent"], [role="dialog"] [aria-label*="consent" i], [role="dialog"] [aria-label*="Đồng ý" i], [role="dialog"] [aria-label*="Chấp nhận" i]',

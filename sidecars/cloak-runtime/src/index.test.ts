@@ -435,24 +435,104 @@ describe('empty_or_single_result (RS #551)', () => {
       expect((caught as RuntimeFault).kind).toBe('selector_changed');
       expect((caught as RuntimeFault).retryable).toBe(false);
     };
+    const expectPlaceNotLoaded = (caught: unknown) => {
+      expect(caught).toBeInstanceOf(RuntimeFault);
+      const fault = caught as RuntimeFault;
+      expect(fault.kind).toBe('transient_network');
+      expect(fault.retryable).toBe(true);
+      expect(fault.message).toMatch(/^Google Maps place page did not load\b/);
+      expect(fault.message).toContain('(diag ');
+      expect(fault.message).toContain('state=place_not_loaded');
+      expect(fault.message).toContain('urlKind=place');
+      expect(Buffer.byteLength(fault.message)).toBeLessThan(500);
+      for (const leak of ['Van tai', 'Cafe', 'Hanoi', 'http', '127.0.0.1']) {
+        expect(fault.message).not.toContain(leak);
+      }
+    };
+    type PageLoad = { html: string; url?: string; title?: string };
+    const runUnitLoads = async (
+      loads: PageLoad[],
+      pagePayload: Record<string, unknown>,
+      initialUrl: string,
+    ) => {
+      const navigations: string[] = [];
+      let result: unknown;
+      let caught: unknown;
+      await withFixturePage(loads[0].html, loads[0].url ?? initialUrl, async (page) => {
+        const applyLoad = (load: PageLoad) => {
+          document.body.innerHTML = load.html;
+          Object.defineProperty(document.body, 'innerText', {
+            configurable: true,
+            value: document.body.textContent ?? '',
+          });
+          if (load.title !== undefined) document.title = load.title;
+          if (load.url) {
+            const parsed = new URL(load.url);
+            window.history.replaceState(null, '', `${parsed.pathname}${parsed.search}${parsed.hash}`);
+          }
+        };
+        try {
+          result = await scrapeUnitOnPage(page, pagePayload as never, async (url) => {
+            const idx = Math.min(navigations.length, loads.length - 1);
+            navigations.push(url);
+            const load = loads[idx];
+            applyLoad(load);
+            return { url: load.url ?? initialUrl ?? url, title: load.title ?? 'Google Maps' };
+          });
+        } catch (err) {
+          caught = err;
+        }
+      });
+      return { result, caught, navigations };
+    };
 
-    test('classifier: /maps/place/ with only a search box stays selector_changed', async () => {
+    const HANOI_PLACE_URL = `${FIXTURE_BASE}/place/Hanoi+Opera+House/data=!4m6!3m5!1s0x3135abebf87e0011:0x647af200da508d2b!8m2!3d21.0242501!4d105.8576249`;
+    const HANOI_PLACE_HTML = readFileSync(
+      new URL('./test-fixtures/maps-single-place-before-rewrite-en.html', import.meta.url),
+      'utf8',
+    );
+    const UNLOADED_PLACE_HTML = `${SEARCH_BOX}<div><p>Van tai</p></div>`;
+    const hanoiPlacePayload = {
+      profileDir: '/tmp/p',
+      unitType: 'place',
+      baseUrl: FIXTURE_BASE,
+      unitPayload: { place_url: HANOI_PLACE_URL },
+    } as const;
+
+    test('classifier: /maps/place/ with only a search box is place_not_loaded; rendered unknown layouts stay selector_changed', async () => {
       expect(
         classifyGoogleMapsPageState({
           url: PLACE_URL,
           hasSearchBox: true,
           bodyText: 'Van tai',
         }),
-      ).toBe('selector_changed');
-      expect((await inspectFixture(`${SEARCH_BOX}<div><p>Van tai</p></div>`, PLACE_URL)).state).toBe(
-        'selector_changed',
+      ).toBe('place_not_loaded');
+      expect((await inspectFixture(UNLOADED_PLACE_HTML, PLACE_URL)).state).toBe(
+        'place_not_loaded',
       );
+      // Rendered pages with [role=main], h1, data rows, or place links remain selector_changed.
+      expect(
+        (await inspectFixture(`${SEARCH_BOX}<div role="main"><p>Unrecognised</p></div>`, PLACE_URL)).state,
+      ).toBe('selector_changed');
+      expect(
+        (await inspectFixture(`${SEARCH_BOX}<div><h1>Cafe Sam</h1><p>Renamed</p></div>`, PLACE_URL)).state,
+      ).toBe('selector_changed');
+      expect(
+        (await inspectFixture(`${SEARCH_BOX}<div><button data-item-id="address">1 Le Loi</button></div>`, PLACE_URL)).state,
+      ).toBe('selector_changed');
+      expect(
+        (await inspectFixture(`${SEARCH_BOX}<div><a href="${PLACE_URL}">Cafe Sam</a></div>`, PLACE_URL)).state,
+      ).toBe('selector_changed');
     });
 
-    test('P1: place unit, page reduced to the search box -> selector_changed (not place_unavailable)', async () => {
-      expectSelectorChanged(
-        await runUnit(`${SEARCH_BOX}<div><p>Van tai</p></div>`, placePayload, PLACE_URL),
+    test('P1: place unit, page reduced to the search box reloads once then fails retryable', async () => {
+      const { caught, navigations } = await runUnitLoads(
+        [{ html: UNLOADED_PLACE_HTML }, { html: UNLOADED_PLACE_HTML }],
+        placePayload,
+        PLACE_URL,
       );
+      expect(navigations).toHaveLength(2);
+      expectPlaceNotLoaded(caught);
     });
 
     test('P1b: place unit, h1 outside [role=main] and data rows renamed -> selector_changed (no half-empty place)', async () => {
@@ -464,10 +544,184 @@ describe('empty_or_single_result (RS #551)', () => {
       expectSelectorChanged(await runUnit(html, placePayload, PLACE_URL));
     });
 
-    test('P9: keyword unit redirected to a drifted /maps/place/ page -> selector_changed', async () => {
-      expectSelectorChanged(
-        await runUnit(`${SEARCH_BOX}<div><p>Van tai</p></div>`, payload, PLACE_URL),
+    test('P9: keyword unit redirected to an unloaded /maps/place/ page reloads once then fails retryable', async () => {
+      const { caught, navigations } = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: PLACE_URL },
+          { html: UNLOADED_PLACE_HTML, url: PLACE_URL },
+        ],
+        payload,
+        PLACE_URL,
       );
+      expect(navigations).toHaveLength(2);
+      expect(navigations[1]).toContain('/maps/place/');
+      expectPlaceNotLoaded(caught);
+    });
+
+    test('RS #682 (a): place unit not rendered on first load succeeds on second load', async () => {
+      const { result, caught, navigations } = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          { html: HANOI_PLACE_HTML, url: HANOI_PLACE_URL },
+        ],
+        hanoiPlacePayload,
+        HANOI_PLACE_URL,
+      );
+      expect(caught).toBeUndefined();
+      expect(navigations).toHaveLength(2);
+      expect(navigations[1]).toContain('/maps/place/');
+      expect(result).toMatchObject({
+        name: 'Hanoi Opera House',
+        phone: '0900000000',
+        place_id: '0x3135abebf87e0011:0x647af200da508d2b',
+        canonical_url: HANOI_PLACE_URL,
+      });
+    });
+
+    test('RS #682 (a): keyword and grid units redirected to unloaded /maps/place/ succeed on second load', async () => {
+      const kw = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          { html: HANOI_PLACE_HTML, url: HANOI_PLACE_URL },
+        ],
+        payload,
+        HANOI_PLACE_URL,
+      );
+      expect(kw.caught).toBeUndefined();
+      expect(kw.navigations).toHaveLength(2);
+      expect(kw.navigations[1]).toContain('/maps/place/');
+      expect(kw.result).toMatchObject({
+        places: [
+          {
+            name: 'Hanoi Opera House',
+            phone: '0900000000',
+            place_id: '0x3135abebf87e0011:0x647af200da508d2b',
+            canonical_url: HANOI_PLACE_URL,
+          },
+        ],
+        raw_listing_count: 1,
+        reached_end: true,
+      });
+
+      const gridPayload = {
+        ...payload,
+        unitType: 'grid_cell',
+        unitPayload: { center_lat: 21.02, center_lng: 105.85 },
+      };
+      const grid = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          { html: HANOI_PLACE_HTML, url: HANOI_PLACE_URL },
+        ],
+        gridPayload,
+        HANOI_PLACE_URL,
+      );
+      expect(grid.caught).toBeUndefined();
+      expect(grid.navigations).toHaveLength(2);
+      expect(grid.navigations[1]).toContain('/maps/place/');
+      expect(grid.result).toMatchObject({
+        place_urls: [HANOI_PLACE_URL],
+        raw_listing_count: 1,
+        reached_end: true,
+      });
+    });
+
+    test('RS #682: place page rendered on first load does not reload (and unknown layout does not reload)', async () => {
+      const directPlace = await runUnitLoads(
+        [{ html: HANOI_PLACE_HTML, url: HANOI_PLACE_URL }],
+        hanoiPlacePayload,
+        HANOI_PLACE_URL,
+      );
+      expect(directPlace.caught).toBeUndefined();
+      expect(directPlace.navigations).toHaveLength(1);
+      expect(directPlace.result).toMatchObject({ name: 'Hanoi Opera House' });
+
+      const directKw = await runUnitLoads(
+        [{ html: HANOI_PLACE_HTML, url: HANOI_PLACE_URL }],
+        payload,
+        HANOI_PLACE_URL,
+      );
+      expect(directKw.caught).toBeUndefined();
+      expect(directKw.navigations).toHaveLength(1);
+      expect(directKw.result).toMatchObject({
+        places: [{ name: 'Hanoi Opera House' }],
+        raw_listing_count: 1,
+      });
+
+      const driftHtml = `${SEARCH_BOX}<div role="main"><p>loading</p></div>
+        <div><h1>Cafe Sam</h1>
+          <button data-row="phone" aria-label="Phone: 0901 234 567">0901 234 567</button>
+        </div>`;
+      const drift = await runUnitLoads(
+        [{ html: driftHtml, url: PLACE_URL }],
+        placePayload,
+        PLACE_URL,
+      );
+      expect(drift.navigations).toHaveLength(1);
+      expectSelectorChanged(drift.caught);
+    });
+
+    test('RS #682: second load hitting captcha, consent, or rate limit surfaces the block without reloading again', async () => {
+      const SORRY_URL = 'http://127.0.0.1:19999/sorry/index';
+      const CAPTCHA_HTML =
+        '<form id="captcha-form"><p>Our systems have detected unusual traffic</p></form>';
+
+      const placeCaptcha = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          { html: CAPTCHA_HTML, url: SORRY_URL },
+        ],
+        hanoiPlacePayload,
+        HANOI_PLACE_URL,
+      );
+      expect(placeCaptcha.navigations).toHaveLength(2);
+      expect(placeCaptcha.caught).toBeInstanceOf(RuntimeFault);
+      expect(placeCaptcha.caught).toMatchObject({
+        kind: 'captcha',
+        retryable: false,
+        blockedUrl: SORRY_URL,
+      });
+
+      const kwCaptcha = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          { html: CAPTCHA_HTML, url: SORRY_URL },
+        ],
+        payload,
+        HANOI_PLACE_URL,
+      );
+      expect(kwCaptcha.navigations).toHaveLength(2);
+      expect(kwCaptcha.caught).toBeInstanceOf(RuntimeFault);
+      expect(kwCaptcha.caught).toMatchObject({
+        kind: 'captcha',
+        retryable: false,
+        blockedUrl: SORRY_URL,
+      });
+
+      const consent = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          {
+            html: '<div role="dialog"><button aria-label="consent">Accept all</button></div>',
+            url: HANOI_PLACE_URL,
+          },
+        ],
+        hanoiPlacePayload,
+        HANOI_PLACE_URL,
+      );
+      expect(consent.navigations).toHaveLength(2);
+      expect(consent.caught).toMatchObject({ kind: 'consent_required', retryable: false });
+
+      const rateLimited = await runUnitLoads(
+        [
+          { html: UNLOADED_PLACE_HTML, url: HANOI_PLACE_URL },
+          { html: '<p>Too many requests. Try again later.</p>', url: HANOI_PLACE_URL },
+        ],
+        payload,
+        HANOI_PLACE_URL,
+      );
+      expect(rateLimited.navigations).toHaveLength(2);
+      expect(rateLimited.caught).toMatchObject({ kind: 'rate_limited', retryable: true });
     });
 
     test('place unit with a real place card (data rows) still extracts the place', async () => {
