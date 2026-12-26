@@ -342,7 +342,7 @@ describe("agent setup --register-mcp never destroys a config", () => {
 
 describe("agent setup --install-skills", () => {
   test("writes into the skill dirs of detected apps only, updates the rsale-cli mirror", () => {
-    const w = world();
+    const w = world({ RSALE_SKILL_FILE: "/nonexistent" });
     mkdirSync(join(w.home, ".claude/skills"), { recursive: true });
     mkdirSync(join(w.home, ".codex"), { recursive: true });
     w.put(".agents/skills/rsale-cli/SKILL.md", "old");
