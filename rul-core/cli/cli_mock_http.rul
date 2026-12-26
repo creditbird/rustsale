@@ -48,6 +48,7 @@ export func cli_http::has_flag 11
 export func cli_http::set_resp_len 12
 export func cli_http::usage 13
 export func cli_http::resp_is_ok 14
+export func cli_http::jfind 15
 
 proof 1 rule=loop_bound target=0 lo=0 hi=65536 witness=0
 proof 2 rule=loop_bound target=0 lo=0 hi=512 witness=0
@@ -115,6 +116,8 @@ proof 76 rule=func_region_effect func=12 slot=6 pre=owned post=owned
 proof 77 rule=func_region_effect func=13 slots=3,0 pre=owned post=owned
 proof 78 rule=func_sig target=14 lo=0 hi=0 witness=i64
 proof 79 rule=func_region_effect func=14 slots=6,2 pre=owned post=owned
+proof 80 rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof 81 rule=func_region_effect func=15 slots=6,0,2 pre=owned post=owned
 
 # seg 0: "0123456789abcdef" (0..16), "\\u00" (16..20), "{\"ok\":true,\"sent\":" (20..38), "}" (38..39), "--api-url--token-file--data-dir" (39..70)
 data seg 0 "0123456789abcdef\\u00{\"ok\":true,\"sent\":}--api-url--token-file--data-dir"
@@ -781,3 +784,8 @@ $f13_end = End i64x1 a=$f13_two b=1
 $f14 = Func i64x1 a=14 b=0
 $f14_one = ConstI64 i64x1 const_i64=1
 $f14_end = End i64x1 a=$f14_one b=1
+
+# func 15: cli_http::jfind(keylen) -> -1: the mock answers have no fields
+$f15 = Func i64x1 a=15 b=0
+$f15_none = ConstI64 i64x1 const_i64=-1
+$f15_end = End i64x1 a=$f15_none b=1
