@@ -104,6 +104,23 @@ describe("backup.create", () => {
     const e = join(tmp, `empty${++n}`); mkdirSync(e, { mode: 0o700 });
     expect((await once(e, "backup.create", {})).err).toBeDefined();
   });
+
+  test("RS #721: backup.create refuses overwriting source db, sidecars (-wal/-shm), or any existing file", async () => {
+    const d = dataDir(true);
+    const dbp = join(d, "rustsale.db");
+    const dbBefore = readFileSync(dbp);
+    for (const p of [dbp, `${dbp}-wal`, `${dbp}-shm`]) {
+      const r = await once(d, "backup.create", { outputPath: p });
+      expect(r.err?.code).toBe(-114);
+    }
+    expect(readFileSync(dbp).equals(dbBefore)).toBe(true);
+    const existing = join(d, "keep.rsbak");
+    writeFileSync(existing, "sentinel-bytes");
+    const rx = await once(d, "backup.create", { outputPath: existing });
+    expect(rx.err?.code).toBe(-115);
+    expect(readFileSync(existing).toString()).toBe("sentinel-bytes");
+    expect(readdirSync(d).filter((f) => f.startsWith(".rsbak-") || f.endsWith(".tmp"))).toEqual([]);
+  });
 });
 
 describe("backup.inspect / backup.restore", () => {

@@ -104,7 +104,7 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 | `dashboard` | `summary [--since <iso\|30\|90\|year>]` — revenue, won deals, open leads, pipeline, stage distribution. |
 | `settings` | `get-language`, `get-currency`, `get-notifications`, `get-tray`, `set-language --language <vi\|en>`, `set-currency --currency <c> --rate <r>`, `set-notifications [--enabled b] [--sound b] [--privacy b] [--mute-groups b]`, `set-tray\|set-dnd --enabled <true\|false>`. |
 | `license` | `status` — cached license status and hardware id. |
-| `backup` | `[--output <file>] [--db <path>] [--json]` — creates a single `.rsbak` ZIP (`manifest.json` + `database.sqlite`, mode `0600`); strips live sessions, cookies, tokens, and passwords; read-only against the live DB. |
+| `backup` | `[--output <file>] [--db <path>] [--force] [--json]` — creates a single `.rsbak` ZIP (`manifest.json` + `database.sqlite`, mode `0600`); refuses overwriting existing files unless `--force` is passed and never overwrites `--db` or its `-wal`/`-shm` sidecars; strips live sessions, cookies, tokens, and passwords; read-only against the live DB. |
 | `restore` | `--input <file> [--db <path>] [--dry-run] [--json]` — idempotent merge from `.rsbak` or `.db`; writes `<db>.pre-restore-<ts>.bak` (`0600`) first and preserves live sessions. |
 
 ### `agent` — AI client setup
