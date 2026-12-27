@@ -299,6 +299,7 @@ interface Retry {
   recipient?: string;
   participant?: string;
   senderPn?: string;
+  participantPn?: string;
   /** keys of the asking device: registration id, and the bundle when `withKeys` */
   keys: SignalPeerKeys;
   withKeys?: boolean;
@@ -310,6 +311,7 @@ function sendRetry(rig: Rig, r: Retry) {
   if (r.recipient) attrs.recipient = r.recipient;
   if (r.participant) attrs.participant = r.participant;
   if (r.senderPn) attrs.sender_pn = r.senderPn;
+  if (r.participantPn) attrs.participant_pn = r.participantPn;
   const content: WaNode[] = [
     { tag: "retry", attrs: { v: "1", count: String(r.count ?? 1), id: r.id, t: "1700000000" } },
     { tag: "registration", attrs: {}, content: u32be(k.registrationId) },
@@ -887,6 +889,162 @@ describe("RS #724 B: <receipt type='retry'> sends the message again to the devic
         expect(textOf(dsmOf(open(rig, OWN_LID_JID, encOf(n)[0], sessions)).body)).toBe(`old ${n.attrs.id}`);
       }
       expect(new Set(rig.edge.outboundMessages.map((o) => o.node.attrs.id)).size).toBe(40);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+});
+
+describe("RS #724 QA security & performance regressions (B1-B6)", () => {
+  test("B1: sender_pn and participant_pn are ignored on non-@lid JIDs (no cross-chat or group bypass)", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b1", withLid([12]));
+    try {
+      const m = await sendText(rig, C_PN_JID, "sample direct secret");
+      // 1:1 PN requester spoofs sender_pn pointing to C_PN_JID with <keys>
+      sendRetry(rig, { id: m.id, from: D_PN_JID, senderPn: C_PN_JID, count: 2, keys: generateSignalPeerKeys(D_PN_JID), withKeys: true });
+      await nothingResent(rig, 1, C_PN_JID);
+
+      rig.edge.groupParticipants.set(GROUP, [C_PN_JID]);
+      const gm = await sendText(rig, GROUP, "sample group secret", "group");
+      const stranger = "971500000799@s.whatsapp.net";
+      // Group PN stranger spoofs participant_pn pointing to real member C_PN_JID with <keys>
+      sendRetry(rig, { id: gm.id, from: GROUP, participant: stranger, participantPn: C_PN_JID, count: 2, keys: generateSignalPeerKeys(stranger), withKeys: true });
+      await nothingResent(rig, 3, C_PN_JID);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("B2: removed group member (left_at IS NOT NULL, no SKDM marker) cannot request post-removal messages", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b2", withLid([12]));
+    try {
+      const now = new Date().toISOString();
+      const exMember = "971500000798@s.whatsapp.net";
+      const exPhone = "971500000798";
+      const convId = convOf(rig, GROUP, "group");
+      const idRow = Number(
+        rig.db
+          .query(
+            "INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, created_at, updated_at) VALUES ('whatsapp', ?, 'phone', ?, ?, 'Sample Ex', 'unlinked', ?, ?)",
+          )
+          .run(rig.accountId, exPhone, exPhone, now, now).lastInsertRowid,
+      );
+      rig.db
+        .query("INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at, left_at) VALUES (?, ?, 'member', ?, ?)")
+        .run(convId, idRow, now, now);
+      rig.edge.groupParticipants.set(GROUP, [C_PN_JID]);
+      const gm = await sendText(rig, GROUP, "post removal sample", "group");
+      sendRetry(rig, { id: gm.id, from: GROUP, participant: exMember, count: 2, keys: generateSignalPeerKeys(exMember), withKeys: true });
+      await nothingResent(rig, 1, C_PN_JID);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("B3: own PN retry with <keys> cannot bypass identity pin stored under @lid when session is deleted", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b3", withLid([0, 12]));
+    try {
+      await phoneSession(rig);
+      const m = await sendText(rig, C_PN_JID, "identity pin sample");
+      // Delete the Signal session for OWN_LID_JID while keeping wa_identities pinned under OWN_LID_JID
+      const sessFile = fs.readdirSync(path.join(rig.dataDir, "whatsapp-sessions")).find((f) => f.startsWith("session_") && f.endsWith(".db"))!;
+      const sdb = openSqlite(path.join(rig.dataDir, "whatsapp-sessions", sessFile));
+      sdb.query("DELETE FROM wa_sessions WHERE address = ?").run(OWN_LID_JID);
+      sdb.close();
+      const mine = rig.edge.getOrCreatePeerKeys(OWN_LID_JID);
+      const foreign = generateSignalPeerKeys("foreign", mine.registrationId);
+      sendRetry(rig, { id: m.id, from: OWN_PN_JID, recipient: C_PN_JID, count: 2, keys: foreign, withKeys: true });
+      await nothingResent(rig, 1, D_PN_JID);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("B4: own PN retries falling back to @lid session share the strict <= 5 resend cap", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b4", withLid([0, 12]));
+    try {
+      const sessions: Sessions = new Map([[OWN_LID_JID, await phoneSession(rig)]]);
+      const m = await sendText(rig, C_PN_JID, "shared cap sample");
+      const keys = rig.edge.getOrCreatePeerKeys(OWN_LID_JID);
+      for (let i = 1; i <= 5; i++) {
+        sendRetry(rig, { id: m.id, from: OWN_PN_JID, recipient: C_PN_JID, count: 1, keys });
+        const r = await nextOut(rig, 1 + i);
+        expectResend(r, { id: m.id, to: OWN_PN_JID, recipient: C_PN_JID, count: 1 });
+        expect(textOf(dsmOf(open(rig, OWN_LID_JID, encOf(r)[0], sessions)).body)).toBe("shared cap sample");
+      }
+      // 3 more via PN + 2 via LID must all be dropped (cap already reached)
+      for (let i = 0; i < 3; i++) sendRetry(rig, { id: m.id, from: OWN_PN_JID, recipient: C_PN_JID, count: 1, keys });
+      for (let i = 0; i < 2; i++) sendRetry(rig, { id: m.id, from: OWN_LID_JID, recipient: C_PN_JID, count: 1, keys });
+      await nothingResent(rig, 6, D_PN_JID);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("B5: MD_OCD cooldown is respected on usync-@lid 2nd+ sends and silent own prekey IQ never blocks or fails the contact", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b5", (jids) =>
+      jids.map((jid) => (jid === C_PN_JID ? { jid: C_LID_JID, pnJid: C_PN_JID, devices: [0] } : { jid, devices: [0, 12] })),
+    );
+    try {
+      rig.edge.preKeyReply = (jids) => (jids.includes(OWN_LID_JID) ? 406 : undefined);
+      const m1 = await sendText(rig, C_PN_JID, "b5 first");
+      expect(m1.node.attrs.to).toBe(C_LID_JID);
+      const ownCount1 = rig.edge.preKeyFetchRequests.filter((r) => r.jids.includes(OWN_LID_JID)).length;
+      expect(ownCount1).toBe(1);
+      // 2nd send: contact already has session, MD_OCD cooldown active -> 0 extra own IQ
+      const m2 = await sendText(rig, C_PN_JID, "b5 second under cooldown");
+      expect(m2.node.attrs.to).toBe(C_LID_JID);
+      expect(rig.edge.preKeyFetchRequests.filter((r) => r.jids.includes(OWN_LID_JID)).length).toBe(1);
+    } finally {
+      await rig.stop();
+    }
+
+    // Separate rig: contact has session (m1 had own=406 cleared by reconnect -> MD_OCD reset), m2 hits silent own IQ -> completes in <10s
+    const rig2 = await makeRig("qa-b5-silent", (jids) =>
+      jids.map((jid) => (jid === C_PN_JID ? { jid: C_LID_JID, pnJid: C_PN_JID, devices: [0] } : { jid, devices: [0, 12] })),
+    );
+    try {
+      let mode: "ok" | "ignore" = "ignore";
+      rig2.edge.preKeyReply = (jids) => (jids.includes(OWN_LID_JID) ? (mode === "ignore" ? "ignore" : undefined) : undefined);
+      const t0 = Date.now();
+      const m1 = await sendText(rig2, C_PN_JID, "b5 silent first");
+      expect(Date.now() - t0).toBeLessThan(12000);
+      expect(m1.node.attrs.to).toBe(C_LID_JID);
+      expect(job(rig2, m1.mid).status).toBe("completed");
+      // 2nd message right after silent timeout: MD_OCD is now active, completes fast without waiting 5s or 20s
+      const t1 = Date.now();
+      const m2 = await sendText(rig2, C_PN_JID, "b5 fast after silent");
+      expect(Date.now() - t1).toBeLessThan(4000);
+      expect(m2.node.attrs.to).toBe(C_LID_JID);
+      expect(job(rig2, m2.mid).status).toBe("completed");
+    } finally {
+      await rig2.stop();
+    }
+  }, T);
+
+  test("B6: own retry rejects mismatched @c.us, mismatched @lid, mismatched cached mto, and malformed recipient", async () => {
+    if (skip()) return;
+    const rig = await makeRig("qa-b6", withLid([0, 12]));
+    try {
+      await phoneSession(rig);
+      pnRefused(rig);
+      const mPn = await sendText(rig, C_PN_JID, "b6 pn-to-lid sample");
+      const mLid = await sendText(rig, C_LID_JID, "b6 direct-lid sample");
+      const keys = rig.edge.getOrCreatePeerKeys(OWN_LID_JID);
+      // Mismatched @c.us against C_PN_JID
+      sendRetry(rig, { id: mPn.id, from: OWN_LID_JID, recipient: "971500000725@c.us", count: 1, keys });
+      // Mismatched @lid against cached mto C_LID_JID
+      sendRetry(rig, { id: mPn.id, from: OWN_LID_JID, recipient: D_LID_JID, count: 1, keys });
+      // Garbage recipient string
+      sendRetry(rig, { id: mPn.id, from: OWN_LID_JID, recipient: "garbage-not-a-jid", count: 1, keys });
+      // Mismatched @lid against direct @lid thread C_LID_JID
+      sendRetry(rig, { id: mLid.id, from: OWN_LID_JID, recipient: D_LID_JID, count: 1, keys });
+      await nothingResent(rig, 2, D_PN_JID);
     } finally {
       await rig.stop();
     }

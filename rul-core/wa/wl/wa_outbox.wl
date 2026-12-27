@@ -2114,6 +2114,18 @@ func md_missing() {
   return m;
 }
 
+// contact devices without a session, bundle or failure mark (solo=1 count)
+func md_missing_r() {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let m = 0;
+  while (i < n) {
+    if (md_pk_want(ld64le(MD_DEV + i * 64 + 8), 1) != 0) { m += 1; }
+    i += 1;
+  }
+  return m;
+}
+
 // ONE batch prekey request for every device without a session. 0 waiting / -1 finished
 func md_send_pk(now) {
   ob_newid(O_PK_ID.off, O_PK_ID.len);
@@ -2389,8 +2401,14 @@ func md_plan(now, th) {
       return md_send_us(now, th, grp);
     }
   }
-  if (grp == 0) { md_own_ns(md_to_lid(th)); }
+  let to_lid = 0;
+  if (grp == 0) { to_lid = md_to_lid(th); md_own_ns(to_lid); }
   if (md_sessions() < 0) { return 0 - 1; }
+  // RS #724 (B5): never run an own-only prekey IQ under MD_PK_SOLO=0 (20s fatal timeout, ignores MD_OCD),
+  // and never batch own devices into a @lid contact request or while own-prekey cooldown MD_OCD is active.
+  if (grp == 0 && ld64le(MD_PK_SOLO) == 0 && (to_lid != 0 || now < ld64le(MD_OCD) || md_missing_r() == 0)) {
+    st64le(MD_PK_SOLO, 1);
+  }
   if (md_missing() > 0 && ld64le(MD_BF) == 0) { return md_send_pk(now); }
   if (grp == 0) {
     let o = md_own_fetch(now);

@@ -120,6 +120,10 @@ func rr_parse_bundle(u, dst) {
 
 // ======================= lifecycle / enqueue =======================
 func rr_reset(hard) {
+  let dpl = ld64le(RR_DPL);
+  if (dpl > 0 && dpl <= 2048) { zero(RR_DP_B, dpl); }
+  st64le(RR_DPL, 0);
+  if (ld64le(OB_ST) == 0) { rr_wipe_work(); }
   zero(RR_ACTIVE, RR_QSZ);
   zero(RR_BNDL, 256);
   zero(RR_MK_B, 128);
@@ -179,20 +183,26 @@ func rr_on_receipt(n, idv, fr, part) {
     st64le(sl + 48, sp_len(part));
     cpy(sl + 256, sp_off(part), sp_len(part));
   }
+  let isg_r = jid_is(sp_off(fr), frl, X_GJ.off, X_GJ.len);
   let rcp = tp_attr(n, X_RECIP.off, X_RECIP.len);
   if (rcp >= 0 && sp_len(rcp) > 0 && sp_len(rcp) < 96) {
     st64le(sl + 56, sp_len(rcp));
     cpy(sl + 352, sp_off(rcp), sp_len(rcp));
   }
-  let spn = tp_attr(n, X_SPN.off, X_SPN.len);
-  if (pn_attr_ok(spn) && sp_len(spn) < 96) {
-    st64le(sl + 64, sp_len(spn));
-    cpy(sl + 448, sp_off(spn), sp_len(spn));
+  // B1: sender_pn / participant_pn are ONLY meaningful when the corresponding JID is @lid
+  if (isg_r == 0 && rr_is_lid(sp_off(fr), frl) != 0) {
+    let spn = tp_attr(n, X_SPN.off, X_SPN.len);
+    if (pn_attr_ok(spn) && sp_len(spn) < 96) {
+      st64le(sl + 64, sp_len(spn));
+      cpy(sl + 448, sp_off(spn), sp_len(spn));
+    }
   }
-  let ppn = tp_attr(n, X_PPN.off, X_PPN.len);
-  if (pn_attr_ok(ppn) && sp_len(ppn) < 96) {
-    st64le(sl + 72, sp_len(ppn));
-    cpy(sl + 544, sp_off(ppn), sp_len(ppn));
+  if (isg_r != 0 && part >= 0 && sp_len(part) > 0 && rr_is_lid(sp_off(part), sp_len(part)) != 0) {
+    let ppn = tp_attr(n, X_PPN.off, X_PPN.len);
+    if (pn_attr_ok(ppn) && sp_len(ppn) < 96) {
+      st64le(sl + 72, sp_len(ppn));
+      cpy(sl + 544, sp_off(ppn), sp_len(ppn));
+    }
   }
   st64le(RR_QT, (ld64le(RR_QT) + 1) & 63);
   st64le(RR_QN, ld64le(RR_QN) + 1);
@@ -215,6 +225,13 @@ func rr_wipe_work() {
   let dpl = ld64le(RR_DPL);
   if (dpl > 0 && dpl <= 2048) { zero(RR_DP_B, dpl); }
   st64le(RR_DPL, 0);
+  let capl = ld64le(OB_CAPL);
+  if (capl > 0 && capl <= 0x4000) { zero(OB_CAP_B, capl); }
+  st64le(OB_CAPL, 0);
+  zero(OB_FN_B, 256);
+  st64le(OB_FNL, 0);
+  zero(OB_MIME_B, 200);
+  st64le(OB_MIML, 0);
   zero(RR_MK_B, 128);
   zero(RR_SH_B, 128);
   zero(RR_ES_B, 128);
@@ -320,7 +337,7 @@ func rr_gmark_exists(th, bwl) {
     if (sl > 0) { zero(M_SESS, sl); return 1; }
   }
   let ppnl = ld64le(RR_ACTIVE + 72);
-  if (ppnl > 0) {
+  if (rr_is_lid(RR_SESS_ADDR, al) != 0 && ppnl > 0) {
     let pl = md_jid_bare(RR_ACTIVE + 544, ppnl, RR_CAN2);
     if (pl > 0 && pl <= 58) {
       cpy(RR_KEYB + 2, RR_CAN2, pl);
@@ -366,14 +383,26 @@ func rr_load_and_auth() {
     if (own != 0) {
       let rl = ld64le(a + 56);
       if (rl > 0) {
-        if (jid_is(a + 352, rl, X_GJ.off, X_GJ.len) || jid_is(a + 352, rl, X_BC.off, X_BC.len) || jid_is(a + 352, rl, X_NL.off, X_NL.len)) { return 0 - 36; }
-        // If both recipient and conv_thread are phone-number JIDs, they must match the same chat
-        if (jid_is(a + 352, rl, X_SWAJ.off, X_SWAJ.len) && jid_is(RR_CAN2, bl2, X_SWAJ.off, X_SWAJ.len)) {
-          let rbl = md_jid_bare(a + 352, rl, L_TMP1);
+        // B6: normalize recipient via md_jid_bare (@c.us -> @s.whatsapp.net), require numeric user on @s.whatsapp.net or @lid,
+        // and require exact bare match whenever same namespace as conv_thread (both PN and @lid) or cached @lid mto.
+        let rbl = md_jid_bare(a + 352, rl, L_TMP1);
+        if (rbl <= 0 || rbl >= 96) { return 0 - 36; }
+        let r_swa = jid_is(L_TMP1, rbl, X_SWAJ.off, X_SWAJ.len);
+        let r_lid = jid_is(L_TMP1, rbl, X_LIDS.off, X_LIDS.len);
+        if ((r_swa == 0 && r_lid == 0) || jid_user_num(L_TMP1, rbl) <= 0) { return 0 - 36; }
+        let c_swa = jid_is(RR_CAN2, bl2, X_SWAJ.off, X_SWAJ.len);
+        let c_lid = jid_is(RR_CAN2, bl2, X_LIDS.off, X_LIDS.len);
+        if ((r_swa != 0 && c_swa != 0) || (r_lid != 0 && c_lid != 0)) {
           if (rbl != bl2 || ceq(L_TMP1, RR_CAN2, bl2) == 0) { return 0 - 36; }
         }
-        cpy(RR_DSM, a + 352, rl);
-        st64le(RR_DSML, rl);
+        if (r_lid != 0 && c_swa != 0) {
+          let ml0 = rr_lookup_mto(a + 80, ld64le(a + 32), RR_DSM);
+          if (ml0 > 0 && jid_is(RR_DSM, ml0, X_LIDS.off, X_LIDS.len) != 0) {
+            if (rbl != ml0 || ceq(L_TMP1, RR_DSM, ml0) == 0) { return 0 - 36; }
+          }
+        }
+        cpy(RR_DSM, L_TMP1, rbl);
+        st64le(RR_DSML, rbl);
       } else {
         let ml = rr_lookup_mto(a + 80, ld64le(a + 32), RR_DSM);
         if (ml > 0) { st64le(RR_DSML, ml); }
@@ -381,10 +410,10 @@ func rr_load_and_auth() {
       }
       return 1;
     }
-    // Direct contact authorization: bare(from)==conv_thread OR sender_pn==conv_thread OR recent mto==bare(from) OR whatsapp_lid_pn_mappings
+    // Direct contact authorization: bare(from)==conv_thread OR (@lid sender_pn==conv_thread) OR recent mto==bare(from) OR whatsapp_lid_pn_mappings
     let auth = 0;
     if (bwl == bl2 && ceq(RR_CAN, RR_CAN2, bwl) != 0) { auth = 1; }
-    if (auth == 0 && ld64le(a + 64) > 0) {
+    if (auth == 0 && rr_is_lid(RR_CAN, bwl) != 0 && ld64le(a + 64) > 0) {
       let spnl = md_jid_bare(a + 448, ld64le(a + 64), L_TMP1);
       if (spnl == bl2 && ceq(L_TMP1, RR_CAN2, bl2) != 0) { auth = 1; }
     }
@@ -495,7 +524,7 @@ func rr_encrypt_and_send(sl, isg, own) {
     }
   }
   if (has_rcp != 0) {
-    p = tp_a_cm(p, sp_mk(X_RECIP.off, X_RECIP.len), sp_mk(a + 352, recipl));
+    p = tp_a_cm(p, sp_mk(X_RECIP.off, X_RECIP.len), sp_mk(RR_DSM, ld64le(RR_DSML)));
   }
   p = tp_body_cnt(p, nch);
   // <enc v="2" type="msg|pkmsg" count="<cnt>" [mediatype="..."]>
@@ -543,6 +572,31 @@ func rr_own_lid_addr(al) {
   return q - RR_CAN2;
 }
 
+// Builds <SUP_USER>[:dev]@s.whatsapp.net from RR_SESS_ADDR[0..al) into RR_CAN2. Length / 0.
+func rr_own_pn_addr(al) {
+  if (ld64le(SUP_USER) <= 0) { return 0; }
+  let d = md_jid_dev(RR_SESS_ADDR, al);
+  let q = ap_i(RR_CAN2, ld64le(SUP_USER));
+  if (d > 0) { mem[q] = 58; q = ap_i(q + 1, d); }
+  q = ap_cd(q, X_SWAJ.off, X_SWAJ.len);
+  return q - RR_CAN2;
+}
+
+// B3: checks pinned identity of an own device under BOTH its current address and its alternate (LID <-> PN) address.
+// Returns 1 if consistent (or no pinned identity yet), 0 if mismatched.
+func rr_own_id_ok(addr_sp, al, key_off) {
+  let idl = wa_store::store_identity_get(addr_sp, RR_IDB, 32);
+  if (idl == 32 && ceq(key_off, RR_IDB, 32) == 0) { return 0; }
+  let altl = 0;
+  if (rr_is_lid(RR_SESS_ADDR, al) != 0) { altl = rr_own_pn_addr(al); }
+  else { altl = rr_own_lid_addr(al); }
+  if (altl > 0) {
+    let idl2 = wa_store::store_identity_get(sp_mk(RR_CAN2, altl), RR_IDB, 32);
+    if (idl2 == 32 && ceq(key_off, RR_IDB, 32) == 0) { return 0; }
+  }
+  return 1;
+}
+
 // Processes RR_ACTIVE: either answers immediately (with existing session or <keys>) or starts a prekey IQ (RR_ST = 1).
 // When from_pk != 0, builds the new session from RR_BNDL (answered by rt-pk IQ).
 func rr_run_active(now, from_pk) {
@@ -569,13 +623,15 @@ func rr_run_active(now, from_pk) {
       let ll0 = rr_own_lid_addr(al);
       if (ll0 > 0) { cpy(RR_SESS_ADDR, RR_CAN2, ll0); st64le(RR_SESS_AL, ll0); al = ll0; addr_sp = sp_mk(RR_SESS_ADDR, al); }
     }
-    // Verify own identity consistency before replacing/creating session from fetched prekey bundle
-    if (own != 0) {
-      let idl = wa_store::store_identity_get(addr_sp, RR_IDB, 32);
-      if (idl == 32 && ceq(RR_BNDL + 16, RR_IDB, 32) == 0) {
-        wa_store::store_close();
-        return rr_abort(51);
-      }
+    // B4: enforce resend cap on the resolved Signal session address
+    if (rr_cap_ok(a + 80, ld64le(a + 32), RR_SESS_ADDR, al) == 0) {
+      wa_store::store_close();
+      return rr_abort(32);
+    }
+    // B3: verify own identity consistency across both LID and PN before creating session from fetched prekey bundle
+    if (own != 0 && rr_own_id_ok(addr_sp, al, RR_BNDL + 16) == 0) {
+      wa_store::store_close();
+      return rr_abort(51);
     }
     cpy(OB_BNDL, RR_BNDL, 256);
     let slp = ob_session_new(addr_sp);
@@ -585,20 +641,24 @@ func rr_run_active(now, from_pk) {
   }
   let sl = wa_store::store_session_get(addr_sp, M_SESS, M_SESS_CAP);
   if (sl < 0 && sl != 0 - 42) { wa_store::store_close(); return rr_abort(53); }
-  // RS #724: if an own device asked under PN while its Signal session lives under our LID, resolve to <SUP_LID>[:dev]@lid
+  // RS #724 (B3/B4): if an own device asked under PN and has no PN session, always canonicalize to <SUP_LID>[:dev]@lid
   if (own != 0 && sl == 0 - 42 && rr_is_lid(RR_SESS_ADDR, al) == 0) {
     let ll = rr_own_lid_addr(al);
     if (ll > 0) {
       let sll = wa_store::store_session_get(sp_mk(RR_CAN2, ll), M_SESS, M_SESS_CAP);
       if (sll < 0 && sll != 0 - 42) { wa_store::store_close(); return rr_abort(53); }
-      if (sll > 0 || (sll == 0 - 42 && has_keys == 0)) {
-        cpy(RR_SESS_ADDR, RR_CAN2, ll);
-        st64le(RR_SESS_AL, ll);
-        al = ll;
-        addr_sp = sp_mk(RR_SESS_ADDR, al);
-        sl = sll;
-      }
+      cpy(RR_SESS_ADDR, RR_CAN2, ll);
+      st64le(RR_SESS_AL, ll);
+      al = ll;
+      addr_sp = sp_mk(RR_SESS_ADDR, al);
+      sl = sll;
     }
+  }
+  // B4: enforce resend cap on the final resolved Signal session address (shares one <=5 cap across PN & @lid)
+  if (rr_cap_ok(a + 80, ld64le(a + 32), RR_SESS_ADDR, al) == 0) {
+    if (sl > 0) { zero(M_SESS, sl); }
+    wa_store::store_close();
+    return rr_abort(32);
   }
   // Own device protection: refuse foreign identity key or changed registration id without touching the stored session
   if (own != 0) {
@@ -613,12 +673,11 @@ func rr_run_active(now, from_pk) {
           return rr_abort(55);
         }
       }
-    } else if (has_keys != 0) {
-      let idl2 = wa_store::store_identity_get(addr_sp, RR_IDB, 32);
-      if (idl2 == 32 && ceq(a + 640 + 16, RR_IDB, 32) == 0) {
-        wa_store::store_close();
-        return rr_abort(56);
-      }
+    }
+    if (has_keys != 0 && rr_own_id_ok(addr_sp, al, a + 640 + 16) == 0) {
+      if (sl > 0) { zero(M_SESS, sl); }
+      wa_store::store_close();
+      return rr_abort(56);
     }
   }
   // Subcase 1: receipt carried <keys> -> initialize a fresh X3DH session from those keys (no prekey IQ)
@@ -642,6 +701,8 @@ func rr_run_active(now, from_pk) {
   }
   // Subcase 3: no session and no <keys> -> fetch prekeys only for primary device (:0), ignore unknown own companion (>0)
   wa_store::store_close();
+  // N1: wipe plaintext/media buffers before waiting up to 10s for rt-pk IQ (reloaded fresh on answer)
+  rr_wipe_work();
   let dev = md_jid_dev(RR_SESS_ADDR, al);
   if (dev > 0) { return rr_abort(58); }
   return rr_send_pk(now);
