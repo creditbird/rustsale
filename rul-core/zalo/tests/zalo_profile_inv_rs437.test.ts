@@ -323,7 +323,7 @@ let zaloBin = "";
 let rulBin = "";
 beforeAll(() => {
   rootDir = mkdtempSync(join(tmpdir(), "rs437-zalo-"));
-  const pz = process.env.RS437_ZALO_WORKER_BIN;
+  const pz = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS437_ZALO_WORKER_BIN;
   if (pz) {
     zaloBin = pz;
   } else {
@@ -331,7 +331,7 @@ beforeAll(() => {
     if (built.exitCode !== 0) throw new Error(`zalo build failed: ${built.stderr.toString()}`);
     zaloBin = join(rootDir, "zbin", "rsale-zalo-worker");
   }
-  const pr = process.env.RS437_RUL_WORKER_BIN;
+  const pr = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN || process.env.RS437_RUL_WORKER_BIN;
   if (pr) {
     rulBin = pr;
   } else {

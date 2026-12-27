@@ -143,7 +143,7 @@ let rootDir = "";
 let binPath = "";
 beforeAll(() => {
   rootDir = mkdtempSync(join(tmpdir(), "rs474-"));
-  const prebuilt = process.env.RS474_ZALO_WORKER_BIN;
+  const prebuilt = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS474_ZALO_WORKER_BIN;
   if (prebuilt) {
     binPath = prebuilt;
     expect(existsSync(binPath)).toBe(true);

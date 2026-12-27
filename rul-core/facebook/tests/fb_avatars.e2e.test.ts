@@ -116,6 +116,11 @@ async function runPoller(
 describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fbav-e2e-"));
+    const prePoller = process.env.RSALE_FB_POLLER_BIN || process.env.RUSTSALE_FB_POLLER_BIN;
+    if (prePoller && existsSync(prePoller)) {
+      pollerBin = prePoller;
+      return;
+    }
     const res = Bun.spawnSync(["bash", BUILD_SCRIPT, join(tmpRoot, "bin")], {
       cwd: REPO_ROOT,
       env: cleanEnv(),

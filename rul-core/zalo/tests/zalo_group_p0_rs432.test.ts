@@ -405,14 +405,14 @@ const cleanup: string[] = [];
 
 beforeAll(() => {
   buildDir = mkdtempSync(join(tmpdir(), "rs432-build-"));
-  const preZalo = process.env.RS432_ZALO_WORKER_BIN;
+  const preZalo = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS432_ZALO_WORKER_BIN;
   if (preZalo && existsSync(preZalo)) zaloBin = preZalo;
   else {
     const b = Bun.spawnSync({ cmd: ["bash", ZALO_BUILD_SCRIPT, join(buildDir, "zalo")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     if (b.exitCode !== 0) throw new Error(`zalo build failed: ${b.stdout.toString()}\n${b.stderr.toString()}`);
     zaloBin = join(buildDir, "zalo", "rsale-zalo-worker");
   }
-  const preRul = process.env.RS432_RUL_WORKER_BIN;
+  const preRul = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN || process.env.RS432_RUL_WORKER_BIN;
   if (preRul && existsSync(preRul)) rulBin = preRul;
   else {
     const b = Bun.spawnSync({ cmd: ["bash", RUL_BUILD_SCRIPT, join(buildDir, "worker")], cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });

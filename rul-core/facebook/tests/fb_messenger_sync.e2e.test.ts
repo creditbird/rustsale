@@ -148,6 +148,11 @@ async function runPoller(
 describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fbms-e2e-"));
+    const prePoller = process.env.RSALE_FB_POLLER_BIN || process.env.RUSTSALE_FB_POLLER_BIN;
+    if (prePoller && existsSync(prePoller)) {
+      pollerBin = prePoller;
+      return;
+    }
     const res = Bun.spawnSync(["bash", BUILD_SCRIPT], {
       cwd: REPO_ROOT,
       env: cleanEnv({ OUT_DIR: join(tmpRoot, "bin") }),

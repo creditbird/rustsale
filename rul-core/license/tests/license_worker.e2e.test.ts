@@ -175,7 +175,7 @@ beforeAll(() => {
   const build = Bun.spawnSync(["bash", BUILD_SCRIPT, BIN_OUT_DIR], {
     env: {
       ...process.env,
-      RUL_BIN: process.env.RUL_BIN ?? `${process.env.HOME}/.cargo/bin/rul`,
+      RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || `${process.env.HOME}/.cargo/bin/rul`,
       RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
     },
   });
@@ -1443,7 +1443,7 @@ while True:
     const baseBuildEnv = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: process.env.HOME ?? "/tmp",
-      RUL_BIN: process.env.RUL_BIN ?? `${process.env.HOME}/.cargo/bin/rul`,
+      RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || `${process.env.HOME}/.cargo/bin/rul`,
       RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
     };
 

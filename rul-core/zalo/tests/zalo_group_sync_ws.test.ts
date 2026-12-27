@@ -133,7 +133,7 @@ let binPath = "";
 beforeAll(() => {
   rootDir = mkdtempSync(join(tmpdir(), "rs422-gsync-"));
   // Optional: test an already-built worker (e.g. a shadow build) instead of building from this checkout.
-  const prebuilt = process.env.RS422_ZALO_WORKER_BIN;
+  const prebuilt = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS422_ZALO_WORKER_BIN;
   if (prebuilt) {
     binPath = prebuilt;
     expect(existsSync(binPath)).toBe(true);

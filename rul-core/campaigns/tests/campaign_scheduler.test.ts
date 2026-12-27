@@ -208,6 +208,11 @@ function runSched(args: string[]): { code: number; stdout: string; stderr: strin
 
 beforeAll(() => {
   assertSandbox(SANDBOX);
+  const prebuilt = process.env.RSALE_CAMPAIGN_SCHEDULER_BIN || process.env.RUSTSALE_CAMPAIGN_SCHEDULER_BIN;
+  if (prebuilt && existsSync(prebuilt)) {
+    SCHED_BIN = prebuilt;
+    return;
+  }
   mkdirSync(BIN_OUT, { recursive: true });
   const build = Bun.spawnSync(["bash", join(REPO_ROOT, "scripts/v4/build-rul-campaign-scheduler.sh"), BIN_OUT], {
     stdout: "pipe",

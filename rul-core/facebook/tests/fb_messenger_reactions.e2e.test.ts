@@ -162,30 +162,40 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rsale-fb-poller -> rsale-ru
   beforeAll(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-fb-react-e2e-"));
 
-    const pollerOutDir = join(tmpRoot, "bin-poller");
-    const pollerBuild = Bun.spawnSync(["bash", BUILD_POLLER_SCRIPT, pollerOutDir], {
-      cwd: REPO_ROOT,
-      env: cleanEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (pollerBuild.exitCode !== 0) {
-      throw new Error(`build-rul-fb-poller.sh failed:\n${pollerBuild.stderr.toString()}`);
+    const prePoller = process.env.RSALE_FB_POLLER_BIN || process.env.RUSTSALE_FB_POLLER_BIN;
+    if (prePoller && existsSync(prePoller)) {
+      pollerBin = prePoller;
+    } else {
+      const pollerOutDir = join(tmpRoot, "bin-poller");
+      const pollerBuild = Bun.spawnSync(["bash", BUILD_POLLER_SCRIPT, pollerOutDir], {
+        cwd: REPO_ROOT,
+        env: cleanEnv(),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (pollerBuild.exitCode !== 0) {
+        throw new Error(`build-rul-fb-poller.sh failed:\n${pollerBuild.stderr.toString()}`);
+      }
+      pollerBin = pollerBuild.stdout.toString().trim().split("\n").pop()!.trim();
     }
-    pollerBin = pollerBuild.stdout.toString().trim().split("\n").pop()!.trim();
     expect(existsSync(pollerBin)).toBe(true);
 
-    const workerOutDir = join(tmpRoot, "bin-worker");
-    const workerBuild = Bun.spawnSync(["bash", BUILD_WORKER_SCRIPT, workerOutDir], {
-      cwd: REPO_ROOT,
-      env: cleanEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (workerBuild.exitCode !== 0) {
-      throw new Error(`build-rul-worker.sh failed:\n${workerBuild.stderr.toString()}`);
+    const preWorker = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN;
+    if (preWorker && existsSync(preWorker)) {
+      workerBin = preWorker;
+    } else {
+      const workerOutDir = join(tmpRoot, "bin-worker");
+      const workerBuild = Bun.spawnSync(["bash", BUILD_WORKER_SCRIPT, workerOutDir], {
+        cwd: REPO_ROOT,
+        env: cleanEnv(),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (workerBuild.exitCode !== 0) {
+        throw new Error(`build-rul-worker.sh failed:\n${workerBuild.stderr.toString()}`);
+      }
+      workerBin = workerBuild.stdout.toString().trim().split("\n").pop()!.trim();
     }
-    workerBin = workerBuild.stdout.toString().trim().split("\n").pop()!.trim();
     expect(existsSync(workerBin)).toBe(true);
   });
 

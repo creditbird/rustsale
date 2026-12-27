@@ -509,18 +509,23 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
 
   beforeAll(async () => {
     workDir = mkdtempSync(join(tmpdir(), "rsv4-thumb454-e2e-"));
-    const buildOut = join(workDir, "bin");
-    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
-      env: {
-        ...process.env,
-        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
-        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
-      },
-    });
-    if (proc.exitCode !== 0) {
-      throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
+    const prebuilt = process.env.RSALE_MEDIA_WORKER_BIN || process.env.RUSTSALE_MEDIA_WORKER_BIN;
+    if (prebuilt && existsSync(prebuilt)) {
+      binPath = prebuilt;
+    } else {
+      const buildOut = join(workDir, "bin");
+      const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+        env: {
+          ...process.env,
+          RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || "/home/arch/.cargo/bin/rul",
+          RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+        },
+      });
+      if (proc.exitCode !== 0) {
+        throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
+      }
+      binPath = join(buildOut, "rsale-media-worker");
     }
-    binPath = join(buildOut, "rsale-media-worker");
 
     fixturesDir = join(workDir, "fixtures");
     mkdirSync(fixturesDir, { recursive: true });
@@ -684,16 +689,25 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     if (workDir) rmSync(workDir, { recursive: true, force: true });
   });
 
-  test("cross-distro ABI check: ldd has 0 not found, 0 GTK4/WebKit/X11, 0 libjpeg.so.8/62, links libgdk_pixbuf-2.0.so.0", () => {
+  test("cross-distro ABI check: ldd has 0 not found, 0 GTK4/WebKit/X11, 0 direct DT_NEEDED libjpeg.so.8/62, links libgdk_pixbuf-2.0.so.0", () => {
     const ldd = Bun.spawnSync(["ldd", binPath]);
     expect(ldd.exitCode).toBe(0);
     const out = ldd.stdout.toString();
     expect(out).not.toMatch(/not found/i);
     expect(out).not.toMatch(/libgtk-4|libwebkit|libX11/i);
-    expect(out).not.toMatch(/libjpeg\.so\.(8|62)/);
     expect(out).toContain("libgdk_pixbuf-2.0.so.0");
     expect(out).toContain("libgobject-2.0.so.0");
     expect(out).toContain("libglib-2.0.so.0");
+    // Check direct DT_NEEDED (not transitive deps of libgdk_pixbuf on Ubuntu 24.04) for libjpeg ABI neutrality.
+    const readelf = Bun.spawnSync(["readelf", "-d", binPath]);
+    expect(readelf.exitCode).toBe(0);
+    const needed = readelf.stdout
+      .toString()
+      .split("\n")
+      .filter((line) => line.includes("(NEEDED)"))
+      .join("\n");
+    expect(needed).not.toMatch(/libjpeg\.so\.(8|62)/);
+    expect(needed).toContain("libgdk_pixbuf-2.0.so.0");
   });
 
   test("Gate 1 (Cold-start & post-idle-reap on real binary): 0700/0600 modes, cache hit + utimensat touch, sweep_spools keeps thumbs/ and fresh <300s paste", async () => {

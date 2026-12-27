@@ -213,19 +213,24 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
   let seenLoginCookieHeader = "";
 
   beforeAll(async () => {
-    buildDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-bin-"));
-    const built = Bun.spawnSync({
-      cmd: ["bash", BUILD_SCRIPT, buildDir],
-      cwd: REPO_ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (built.exitCode !== 0) {
-      throw new Error(
-        `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
-      );
+    const preZalo = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN;
+    if (preZalo && existsSync(preZalo)) {
+      binPath = preZalo;
+    } else {
+      buildDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-bin-"));
+      const built = Bun.spawnSync({
+        cmd: ["bash", BUILD_SCRIPT, buildDir],
+        cwd: REPO_ROOT,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (built.exitCode !== 0) {
+        throw new Error(
+          `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
+        );
+      }
+      binPath = join(buildDir, "rsale-zalo-worker");
     }
-    binPath = join(buildDir, "rsale-zalo-worker");
     expect(existsSync(binPath)).toBe(true);
 
     dataDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-data-"));

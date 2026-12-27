@@ -31,7 +31,7 @@ on:
       package:
         description: 'flaky-loop: rul-core worker test suite to loop'
         type: choice
-        options: [wa, zalo, daemon, media, license, util, scraper, campaigns, facebook, cli]
+        options: [wa, zalo, daemon, media, license, util, scraper, campaigns, facebook, cli, mcp, tg, email, kelvot-sync, worker, worker-client-tests, worker-conformance]
         default: wa
       test_filter:
         description: 'flaky-loop: bun test name filter (letters, digits, _ and :: only)'
@@ -51,7 +51,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.test_filter }}-${{ inputs.platform }}
+  group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.package }}-${{ inputs.test_filter }}-${{ inputs.platform }}
   # RS-V4 #200 + #266 + #381: push to master/v4/main and newer dispatches for the same task+ref cancel superseded runs.
   # flaky-loop is a merge gate and keeps running to the end, so it is never cancelled by a later dispatch.
   cancel-in-progress: ${{ github.event_name == 'push' || inputs.task != 'flaky-loop' }}
@@ -140,13 +140,36 @@ jobs:
         with:
           bun-version: 1.3.11
       - uses: ./.ci/.github/actions/rul-core
-      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+      - name: Export RUL_BIN
+        run: echo "RUL_BIN=$(command -v rul)" >> "$GITHUB_ENV"
+      - name: System deps & install nsh (sha256 pinned, for nsh/test suites)
+        if: inputs.package == 'worker-client-tests' || inputs.package == 'worker-conformance'
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
+          tmp="$(mktemp -d)"
+          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+          echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+          test -x "$tmp/nsh/bin/nsh"
+          rm -rf "$HOME/.nsh"
+          mkdir -p "$HOME/.local/bin"
+          mv "$tmp/nsh" "$HOME/.nsh"
+          ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+          rm -rf "$tmp"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader + python3-pil)
         if: inputs.package == 'media' || inputs.package == 'wa'
         run: |
           set -euo pipefail
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
+          pkgs="libgdk-pixbuf-2.0-0 webp-pixbuf-loader"
+          if [ "${LOOP_PACKAGE}" = "media" ]; then pkgs="$pkgs python3-pil"; fi
+          sudo apt-get install -y --no-install-recommends $pkgs
       - name: Build pure-Rul binaries for WA suite (when package=wa)
         if: inputs.package == 'wa'
         run: |
@@ -164,12 +187,44 @@ jobs:
       - name: Loop
         run: |
           set -uo pipefail
-          test_dir="rul-core/${LOOP_PACKAGE}/tests"
-          [ -d "$test_dir" ] || test_dir="rul-core/${LOOP_PACKAGE}"
+          case "${LOOP_PACKAGE}" in
+            worker-client-tests)
+              test_dir="rul-core/worker/client-tests"
+              runner="nsh-client-tests"
+              ;;
+            worker-conformance)
+              test_dir="rul-core/worker/conformance"
+              runner="nsh-conformance"
+              ;;
+            *)
+              test_dir="rul-core/${LOOP_PACKAGE}/tests"
+              [ -d "$test_dir" ] || test_dir="rul-core/${LOOP_PACKAGE}"
+              runner="bun"
+              ;;
+          esac
           pass=0; fail=0
           for i in $(seq 1 "$LOOP_COUNT"); do
-            if bun test "$test_dir" --test-name-pattern "$LOOP_FILTER" > "$RUNNER_TEMP/round.log" 2>&1; then
-              echo "round $i: passed ($test_dir filter '$LOOP_FILTER')"
+            rc=0
+            case "$runner" in
+              nsh-client-tests)
+                NO_COLOR=1 rul-core/worker/client-tests/test.sh > "$RUNNER_TEMP/round.log" 2>&1 || rc=$?
+                ;;
+              nsh-conformance)
+                NO_COLOR=1 rul-core/worker/conformance/test.sh --lifecycle > "$RUNNER_TEMP/round.log" 2>&1 || rc=$?
+                ;;
+              bun)
+                NO_COLOR=1 bun test "$test_dir" --test-name-pattern "$LOOP_FILTER" > "$RUNNER_TEMP/round.log" 2>&1 || rc=$?
+                ;;
+            esac
+            if [ "$rc" -eq 0 ]; then
+              if grep -Eq 'Skipping live|\bSKIP\b|\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/round.log"; then
+                fail=$((fail+1))
+                echo "::error::round $i had silent skips"
+                cp "$RUNNER_TEMP/round.log" "$RUNNER_TEMP/fail-$i.log"
+                tail -n 60 "$RUNNER_TEMP/round.log"
+                break
+              fi
+              echo "round $i: passed ($test_dir runner=$runner filter '$LOOP_FILTER')"
               pass=$((pass+1))
             else
               fail=$((fail+1))
