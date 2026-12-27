@@ -191,26 +191,26 @@ export func bk::cli_out 136
 export func bk::cli_usage 137
 
 ffi 0 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
-ffi 1 lib="libc.so.6" sym="open64" params=i64,i64,i64 ret=i64 worker_safe=true
-ffi 2 lib="libc.so.6" sym="__read" params=i64,i64,i64 ret=i64 worker_safe=true
-ffi 3 lib="libc.so.6" sym="__write" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="pread" params=i64,i64,i64,i64 ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="pwrite" params=i64,i64,i64,i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="lseek" params=i64,i64,i64 ret=i64 worker_safe=true
-ffi 7 lib="libc.so.6" sym="fstat64" params=i64,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="rmdir" params=ptr_nul ret=i64 worker_safe=true
 ffi 8 lib="libc.so.6" sym="fchmod" params=i64,i64 ret=i64 worker_safe=true
 ffi 9 lib="libc.so.6" sym="ftruncate" params=i64,i64 ret=i64 worker_safe=true
 ffi 10 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 11 lib="libc.so.6" sym="mkdtemp" params=i64 ret=i64 worker_safe=true
 ffi 12 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 13 lib="libc.so.6" sym="time" params=i64 ret=i64 worker_safe=true
-ffi 14 lib="libc.so.6" sym="secure_getenv" params=i64 ret=i64 worker_safe=true
-ffi 15 lib="libc.so.6" sym="getrandom" params=i64,i64,i64 ret=i64 worker_safe=true
-ffi 16 lib="libc.so.6" sym="access" params=i64,i64 ret=i64 worker_safe=true
-ffi 17 lib="libc.so.6" sym="renameat" params=i64,i64,i64,i64 ret=i64 worker_safe=true
-ffi 18 lib="libc.so.6" sym="unlinkat" params=i64,i64,i64 ret=i64 worker_safe=true
-ffi 19 lib="libc.so.6" sym="mkdirat" params=i64,i64,i64 ret=i64 worker_safe=true
-ffi 20 lib="libc.so.6" sym="__realpath_chk" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="getentropy" params=i64,i64 ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
+ffi 17 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64
+ffi 18 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
+ffi 19 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 20 lib="libc.so.6" sym="realpath" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
 ffi 21 lib="libz.so.1" sym="zlibVersion" params=none ret=i64 worker_safe=true
 ffi 22 lib="libz.so.1" sym="deflateInit_" params=i64,i64,i64,i64 ret=i64 worker_safe=true
 ffi 23 lib="libz.so.1" sym="deflate" params=i64,i64 ret=i64 worker_safe=true
@@ -329,12 +329,12 @@ proof auto rule=func_sig target=9 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=12 lo=0 hi=0 witness=i64
-proof auto rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=14 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=17 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=19 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=20 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=21 lo=1 hi=i64 witness=i64
@@ -474,7 +474,7 @@ func_region_effect func=14 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=15 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=16 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=17 slots=0,1,2,3,4,5,6 pre=owned post=owned
-func_region_effect func=18 slots=0,1,2,3,4,5,6 pre=owned post=owned
+func_region_effect func=18 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=19 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=20 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=21 slots=0,1,2,3,4,5,6 pre=owned post=owned
@@ -509,8 +509,8 @@ func_region_effect func=49 slots=4 pre=owned post=owned
 func_region_effect func=50 slots=6,7 pre=owned post=owned
 func_region_effect func=51 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=52 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=53 slots=0,1,2,3,4,5,6 pre=owned post=owned
-func_region_effect func=54 slots=0,1,2,3,4,5,6 pre=owned post=owned
+func_region_effect func=53 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
+func_region_effect func=54 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=55 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=56 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=57 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
@@ -596,17 +596,19 @@ func_region_effect func=136 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=137 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=138 slots=4,5,7 pre=owned post=owned
 
-# func 13: c_open
+# func 13: c_open (poff in bk.io, flags = O_RDONLY(0) or O_WRONLY(1) only — never O_CREAT)
 $fn_13 = Func 13
-local %a = 0
-local %b = 1
-local %c = 2
-local %r = 3
+local %poff = 0
+local %flags = 1
+local %r = 2
 %r = 0
-$f13_t1 = Add %a 0
-$f13_t2 = Add %b 0
-$f13_t3 = Add %c 0
-$f13_t4 = FfiCall i64x1 a=1 b=$f13_t1 c=$f13_t2 d=$f13_t3
+$f13_l = Call 43(%poff)
+$f13_n1 = Add $f13_l 1
+$f13_z = ConstI64 0
+RegionLease u8x1 4
+$f13_p = FfiBuf i64x1 a=4 b=ptr_nul c=%poff d=$f13_n1
+$f13_t4 = FfiCall i64x1 a=1 b=$f13_p c=%flags d=$f13_z
+RegionEndLease u8x1 4
 %r = $f13_t4
 $f13_t5 = CmpLt %r 2147483648
 $f13_t6 = MaskNot $f13_t5
@@ -672,15 +674,18 @@ End
 Return %r
 End 0
 
-# func 17: c_access
+# func 17: c_access (poff in bk.io, mode)
 $fn_17 = Func 17
-local %a = 0
+local %poff = 0
 local %b = 1
 local %r = 2
 %r = 0
-$f17_t1 = Add %a 0
-$f17_t2 = Add %b 0
-$f17_t3 = FfiCall i64x1 a=16 b=$f17_t1 c=$f17_t2 d=none
+$f17_l = Call 43(%poff)
+$f17_n1 = Add $f17_l 1
+RegionLease u8x1 4
+$f17_p = FfiBuf i64x1 a=4 b=ptr_nul c=%poff d=$f17_n1
+$f17_t3 = FfiCall i64x1 a=16 b=$f17_p c=%b d=none
+RegionEndLease u8x1 4
 %r = $f17_t3
 $f17_t4 = CmpLt %r 2147483648
 $f17_t5 = MaskNot $f17_t4
@@ -691,23 +696,28 @@ End
 Return %r
 End 0
 
-# func 18: c_fstat
+# func 18: open_new_wr (atomic 0600 create via SysOpenAt, then reopen O_WRONLY inside 0700 mkdtemp)
 $fn_18 = Func 18
-local %a = 0
-local %b = 1
-local %r = 2
-%r = 0
-$f18_t1 = Add %a 0
-$f18_t2 = Add %b 0
-$f18_t3 = FfiCall i64x1 a=7 b=$f18_t1 c=$f18_t2 d=none
-%r = $f18_t3
-$f18_t4 = CmpLt %r 2147483648
-$f18_t5 = MaskNot $f18_t4
-If $f18_t5
-  $f18_t6 = Sub %r 4294967296
-  %r = $f18_t6
+local %poff = 0
+local %rc = 1
+local %fd = 2
+%rc = 0
+%fd = 0
+$f18_t1 = Call 52(%poff)
+%rc = $f18_t1
+$f18_t2 = CmpLt %rc 0
+If $f18_t2
+  $f18_t3 = Sub 0 1
+  Return $f18_t3
 End
-Return %r
+$f18_t7 = Call 13(%poff, 1)
+%fd = $f18_t7
+$f18_t8 = CmpLt %fd 0
+$f18_t9 = MaskNot $f18_t8
+If $f18_t9
+  $f18_t10 = Call 14(%fd, 384)
+End
+Return %fd
 End 0
 
 # func 19: z_deflate_init
@@ -887,18 +897,21 @@ End
 Return %r
 End 0
 
-# func 28: c_rename
+# func 28: c_rename (offsets in bk.io)
 $fn_28 = Func 28
 local %a = 0
 local %b = 1
 local %r = 2
 %r = 0
-$f28_t1 = Sub 0 100
-$f28_t2 = Add %a 0
-$f28_t3 = Sub 0 100
-$f28_t4 = Add %b 0
-CallArg i64x1 proof=1 a=$f28_t4 b=none c=none
-$f28_t5 = FfiCall i64x1 a=17 b=$f28_t1 c=$f28_t2 d=$f28_t3
+$f28_la = Call 43(%a)
+$f28_na = Add $f28_la 1
+$f28_lb = Call 43(%b)
+$f28_nb = Add $f28_lb 1
+RegionLease u8x1 4
+$f28_pa = FfiBuf i64x1 a=4 b=ptr_nul c=%a d=$f28_na
+$f28_pb = FfiBuf i64x1 a=4 b=ptr_nul c=%b d=$f28_nb
+$f28_t5 = FfiCall i64x1 a=17 b=$f28_pa c=$f28_pb d=none
+RegionEndLease u8x1 4
 %r = $f28_t5
 $f28_t6 = CmpLt %r 2147483648
 $f28_t7 = MaskNot $f28_t6
@@ -909,15 +922,17 @@ End
 Return %r
 End 0
 
-# func 29: c_unlink
+# func 29: c_unlink (offset in bk.io)
 $fn_29 = Func 29
 local %a = 0
 local %r = 1
 %r = 0
-$f29_t1 = Sub 0 100
-$f29_t2 = Add %a 0
-$f29_t3 = Add 0 0
-$f29_t4 = FfiCall i64x1 a=18 b=$f29_t1 c=$f29_t2 d=$f29_t3
+$f29_l = Call 43(%a)
+$f29_n1 = Add $f29_l 1
+RegionLease u8x1 4
+$f29_p = FfiBuf i64x1 a=4 b=ptr_nul c=%a d=$f29_n1
+$f29_t4 = FfiCall i64x1 a=18 b=$f29_p c=none d=none
+RegionEndLease u8x1 4
 %r = $f29_t4
 $f29_t5 = CmpLt %r 2147483648
 $f29_t6 = MaskNot $f29_t5
@@ -928,15 +943,17 @@ End
 Return %r
 End 0
 
-# func 30: c_rmdir
+# func 30: c_rmdir (offset in bk.io)
 $fn_30 = Func 30
 local %a = 0
 local %r = 1
 %r = 0
-$f30_t1 = Sub 0 100
-$f30_t2 = Add %a 0
-$f30_t3 = Add 512 0
-$f30_t4 = FfiCall i64x1 a=18 b=$f30_t1 c=$f30_t2 d=$f30_t3
+$f30_l = Call 43(%a)
+$f30_n1 = Add $f30_l 1
+RegionLease u8x1 4
+$f30_p = FfiBuf i64x1 a=4 b=ptr_nul c=%a d=$f30_n1
+$f30_t4 = FfiCall i64x1 a=7 b=$f30_p c=none d=none
+RegionEndLease u8x1 4
 %r = $f30_t4
 $f30_t5 = CmpLt %r 2147483648
 $f30_t6 = MaskNot $f30_t5
@@ -947,16 +964,18 @@ End
 Return %r
 End 0
 
-# func 31: c_mkdir
+# func 31: c_mkdir (offset in bk.io, mode)
 $fn_31 = Func 31
 local %a = 0
 local %b = 1
 local %r = 2
 %r = 0
-$f31_t1 = Sub 0 100
-$f31_t2 = Add %a 0
-$f31_t3 = Add %b 0
-$f31_t4 = FfiCall i64x1 a=19 b=$f31_t1 c=$f31_t2 d=$f31_t3
+$f31_l = Call 43(%a)
+$f31_n1 = Add $f31_l 1
+RegionLease u8x1 4
+$f31_p = FfiBuf i64x1 a=4 b=ptr_nul c=%a d=$f31_n1
+$f31_t4 = FfiCall i64x1 a=19 b=$f31_p c=%b d=none
+RegionEndLease u8x1 4
 %r = $f31_t4
 $f31_t5 = CmpLt %r 2147483648
 $f31_t6 = MaskNot $f31_t5
@@ -967,15 +986,51 @@ End
 Return %r
 End 0
 
-# func 32: c_realpath
+# func 32: c_realpath (in_off, out_off in bk.io; resolves into bk.buf[132736..+4096] then copies to bk.io[out_off..])
 $fn_32 = Func 32
 local %a = 0
 local %b = 1
-$f32_t1 = Add %a 0
-$f32_t2 = Add %b 0
-$f32_t3 = Add 4096 0
-$f32_t4 = FfiCall i64x1 a=20 b=$f32_t1 c=$f32_t2 d=$f32_t3
-Return $f32_t4
+local %r = 2
+local %i = 3
+%r = 0
+%i = 0
+$f32_l = Call 43(%a)
+$f32_n1 = Add $f32_l 1
+$f32_moff = ConstI64 132736
+$f32_mlen = ConstI64 4096
+RegionLease u8x1 4
+$f32_pin = FfiBuf i64x1 a=4 b=ptr_nul c=%a d=$f32_n1
+$f32_pout = FfiBuf i64x1 a=5 b=ptr_mut c=$f32_moff d=$f32_mlen
+$f32_t4 = FfiCall i64x1 a=20 b=$f32_pin c=$f32_pout d=none
+RegionEndLease u8x1 4
+%r = $f32_t4
+$f32_ok = CmpEq %r 0
+$f32_nz = MaskNot $f32_ok
+If $f32_nz
+  %i = 0
+  Block
+    Loop proof=0
+      $f32_lt = CmpLt %i 4095
+      $f32_dn = MaskNot $f32_lt
+      BrIf $f32_dn 1
+      $f32_src = Add 132736 %i
+      $f32_ch = RegionLoad u8x1 5 $f32_src
+      $f32_ci = Cast i64x1 $f32_ch
+      $f32_dst = Add %b %i
+      _ = RegionStore u8x1 4 $f32_dst $f32_ch
+      $f32_nul = CmpEq $f32_ci 0
+      If $f32_nul
+        Br 2
+      End
+      %i = Add %i 1
+      Br 0
+    End
+  End
+  $f32_end = Add %b %i
+  $f32_z = Cast u8x1 0
+  _ = RegionStore u8x1 4 $f32_end $f32_z
+End
+Return %r
 End 0
 
 # func 33: bk::init
@@ -1630,60 +1685,115 @@ End 0
 # func 51: open_ro
 $fn_51 = Func 51
 local %poff = 0
-$f51_t1 = Add 14 0
-$f51_t2 = RegionLoad i64x1 7 $f51_t1
-$f51_t3 = Add $f51_t2 %poff
-$f51_t4 = Call 13($f51_t3, 524288, 0)
+$f51_t4 = Call 13(%poff, 0)
 Return $f51_t4
 End 0
 
-# func 52: open_new
+# func 52: open_new (atomic 0600 file reservation via SysOpenAt + SysClose; returns 0 on success, -1 on failure)
 $fn_52 = Func 52
 local %poff = 0
-local %fd = 1
-%fd = 0
-$f52_t1 = Add 14 0
-$f52_t2 = RegionLoad i64x1 7 $f52_t1
-$f52_t3 = Add $f52_t2 %poff
-$f52_t4 = Call 13($f52_t3, 524481, 384)
-%fd = $f52_t4
-$f52_t5 = CmpLt %fd 0
-$f52_t6 = MaskNot $f52_t5
-If $f52_t6
-  $f52_t7 = Call 14(%fd, 384)
+local %len = 1
+local %vfd = 2
+local %crc = 3
+%len = 0
+%vfd = 0
+%crc = 0
+$f52_t1 = Call 43(%poff)
+%len = $f52_t1
+$f52_t2 = CmpGt %len 0
+$f52_t3 = MaskNot $f52_t2
+If $f52_t3
+  $f52_m1 = Sub 0 1
+  Return $f52_m1
 End
-Return %fd
+$f52_cwd = ConstI64 -100
+$f52_flg = ConstI64 524481
+$f52_mod = ConstI64 384
+CallArg a=%poff b=%len c=$f52_flg d=$f52_mod
+$f52_t4 = SysOpenAt $f52_cwd 4
+%vfd = $f52_t4
+$f52_t5 = CmpLt %vfd 0
+If $f52_t5
+  $f52_m2 = Sub 0 1
+  Return $f52_m2
+End
+$f52_t6 = SysClose %vfd
+%crc = $f52_t6
+$f52_t7 = CmpEq %crc 0
+$f52_t8 = MaskNot $f52_t7
+If $f52_t8
+  $f52_m3 = Sub 0 1
+  Return $f52_m3
+End
+Return 0
 End 0
 
-# func 53: write_all
+# func 53: write_all (dispatches FfiBuf ptr_ro on bk.buf slot 5 or bk.out slot 6)
 $fn_53 = Func 53
 local %fd = 0
 local %p = 1
 local %n = 2
 local %w = 3
 local %r = 4
+local %off = 5
 %w = 0
 %r = 0
-%w = 0
+%off = 0
+$f53_b5 = RegionLoad i64x1 7 13
+$f53_d5 = Sub %p $f53_b5
+$f53_ge = CmpLt $f53_d5 0
+$f53_ok1 = MaskNot $f53_ge
+$f53_e5 = Add $f53_d5 %n
+$f53_ok2 = CmpGt $f53_e5 262144
+$f53_ok3 = MaskNot $f53_ok2
+$f53_in5 = MaskAnd $f53_ok1 $f53_ok3
+If $f53_in5
+  %off = $f53_d5
+  Block
+    Loop proof=0
+      $f53_t1 = CmpLt %w %n
+      $f53_t2 = MaskNot $f53_t1
+      BrIf $f53_t2 1
+      $f53_wo = Add %off %w
+      $f53_rem = Sub %n %w
+      RegionLease u8x1 5
+      $f53_buf = FfiBuf i64x1 a=5 b=ptr_ro c=$f53_wo d=$f53_rem
+      $f53_t6 = FfiCall i64x1 a=3 b=%fd c=$f53_buf d=$f53_rem
+      RegionEndLease u8x1 5
+      %r = $f53_t6
+      $f53_t7 = CmpGt %r 0
+      $f53_t8 = MaskNot $f53_t7
+      If $f53_t8
+        $f53_t10 = Sub 0 1
+        Return $f53_t10
+      End
+      %w = Add %w %r
+      Br 0
+    End
+  End
+  Return 0
+End
+$f53_b6 = RegionLoad i64x1 7 15
+%off = Sub %p $f53_b6
 Block
   Loop proof=0
-    $f53_t1 = CmpLt %w %n
-    $f53_t2 = MaskNot $f53_t1
-    BrIf $f53_t2 1
-    $f53_t3 = Add %fd 0
-    $f53_t4 = Add %p %w
-    $f53_t5 = Sub %n %w
-    $f53_t6 = FfiCall i64x1 a=3 b=$f53_t3 c=$f53_t4 d=$f53_t5
-    %r = $f53_t6
-    $f53_t7 = CmpGt %r 0
-    $f53_t8 = MaskNot $f53_t7
-    If $f53_t8
-      $f53_t9 = Add 1 0
-      $f53_t10 = Sub 0 $f53_t9
-      Return $f53_t10
+    $f53_u1 = CmpLt %w %n
+    $f53_u2 = MaskNot $f53_u1
+    BrIf $f53_u2 1
+    $f53_uo = Add %off %w
+    $f53_urem = Sub %n %w
+    RegionLease u8x1 6
+    $f53_ubuf = FfiBuf i64x1 a=6 b=ptr_ro c=$f53_uo d=$f53_urem
+    $f53_u6 = FfiCall i64x1 a=3 b=%fd c=$f53_ubuf d=$f53_urem
+    RegionEndLease u8x1 6
+    %r = $f53_u6
+    $f53_u7 = CmpGt %r 0
+    $f53_u8 = MaskNot $f53_u7
+    If $f53_u8
+      $f53_u10 = Sub 0 1
+      Return $f53_u10
     End
-    $f53_t11 = Add %w %r
-    %w = $f53_t11
+    %w = Add %w %r
     Br 0
   End
 End
@@ -1697,31 +1807,31 @@ local %p = 1
 local %n = 2
 local %t = 3
 local %r = 4
+local %off = 5
 %t = 0
 %r = 0
-%t = 0
+$f54_b5 = RegionLoad i64x1 7 13
+%off = Sub %p $f54_b5
 Block
   Loop proof=0
     $f54_t1 = CmpLt %t %n
     $f54_t2 = MaskNot $f54_t1
     BrIf $f54_t2 1
-    $f54_t3 = Add %fd 0
-    $f54_t4 = Add %p %t
-    $f54_t5 = Sub %n %t
-    $f54_t6 = FfiCall i64x1 a=2 b=$f54_t3 c=$f54_t4 d=$f54_t5
+    $f54_ro = Add %off %t
+    $f54_rem = Sub %n %t
+    $f54_buf = FfiBuf i64x1 a=5 b=ptr_mut c=$f54_ro d=$f54_rem
+    $f54_t6 = FfiCall i64x1 a=2 b=%fd c=$f54_buf d=$f54_rem
     %r = $f54_t6
     $f54_t7 = CmpLt %r 0
     If $f54_t7
-      $f54_t8 = Add 1 0
-      $f54_t9 = Sub 0 $f54_t8
+      $f54_t9 = Sub 0 1
       Return $f54_t9
     End
     $f54_t10 = CmpEq %r 0
     If $f54_t10
       Br 2
     End
-    $f54_t11 = Add %t %r
-    %t = $f54_t11
+    %t = Add %t %r
     Br 0
   End
 End
@@ -1769,26 +1879,41 @@ End
 Return %t
 End 0
 
-# func 56: fsize
+# func 56: fsize (portable SEEK_CUR / SEEK_END / SEEK_SET via lseek)
 $fn_56 = Func 56
 local %fd = 0
-local %r = 1
-%r = 0
-$f56_t1 = Add 13 0
-$f56_t2 = RegionLoad i64x1 7 $f56_t1
-$f56_t3 = Add $f56_t2 132480
-$f56_t4 = Call 18(%fd, $f56_t3)
-%r = $f56_t4
-$f56_t5 = CmpEq %r 0
-$f56_t6 = MaskNot $f56_t5
-If $f56_t6
-  $f56_t7 = Add 1 0
-  $f56_t8 = Sub 0 $f56_t7
-  Return $f56_t8
+local %cur = 1
+local %end = 2
+local %res = 3
+%cur = 0
+%end = 0
+%res = 0
+$f56_z = ConstI64 0
+$f56_c = ConstI64 1
+$f56_e = ConstI64 2
+$f56_t1 = FfiCall i64x1 a=6 b=%fd c=$f56_z d=$f56_c
+%cur = $f56_t1
+$f56_t2 = CmpLt %cur 0
+If $f56_t2
+  $f56_m1 = Sub 0 1
+  Return $f56_m1
 End
-$f56_t9 = Add 132480 48
-$f56_t10 = Call 35($f56_t9, 8)
-Return $f56_t10
+$f56_t3 = FfiCall i64x1 a=6 b=%fd c=$f56_z d=$f56_e
+%end = $f56_t3
+$f56_t4 = CmpLt %end 0
+If $f56_t4
+  _ = FfiCall i64x1 a=6 b=%fd c=%cur d=$f56_z
+  $f56_m2 = Sub 0 1
+  Return $f56_m2
+End
+$f56_t5 = FfiCall i64x1 a=6 b=%fd c=%cur d=$f56_z
+%res = $f56_t5
+$f56_t6 = CmpLt %res 0
+If $f56_t6
+  $f56_m3 = Sub 0 1
+  Return $f56_m3
+End
+Return %end
 End 0
 
 # func 57: file_size_path
@@ -1815,10 +1940,7 @@ End 0
 # func 58: exists_path
 $fn_58 = Func 58
 local %poff = 0
-$f58_t1 = Add 14 0
-$f58_t2 = RegionLoad i64x1 7 $f58_t1
-$f58_t3 = Add $f58_t2 %poff
-$f58_t4 = Call 17($f58_t3, 0)
+$f58_t4 = Call 17(%poff, 0)
 $f58_t5 = CmpEq $f58_t4 0
 $f58_t6 = Cast i64x1 $f58_t5
 Return $f58_t6
@@ -1827,10 +1949,7 @@ End 0
 # func 59: rm_path
 $fn_59 = Func 59
 local %poff = 0
-$f59_t1 = Add 14 0
-$f59_t2 = RegionLoad i64x1 7 $f59_t1
-$f59_t3 = Add $f59_t2 %poff
-$f59_t4 = Call 29($f59_t3)
+$f59_t4 = Call 29(%poff)
 Return $f59_t4
 End 0
 
@@ -2138,11 +2257,10 @@ Block
     $f70_t12 = MaskNot $f70_t11
     BrIf $f70_t12 1
     $f70_t13 = Add %fd 0
-    $f70_t14 = Add 13 0
-    $f70_t15 = RegionLoad i64x1 7 $f70_t14
-    $f70_t16 = Add $f70_t15 0
-    $f70_t17 = Add 65536 0
-    $f70_t18 = FfiCall i64x1 a=2 b=$f70_t13 c=$f70_t16 d=$f70_t17
+    $f70_z0 = ConstI64 0
+    $f70_t17 = ConstI64 65536
+    $f70_buf = FfiBuf i64x1 a=5 b=ptr_mut c=$f70_z0 d=$f70_t17
+    $f70_t18 = FfiCall i64x1 a=2 b=$f70_t13 c=$f70_buf d=$f70_t17
     %n = $f70_t18
     $f70_t19 = CmpLt %n 0
     If $f70_t19
@@ -2207,11 +2325,10 @@ Block
     $f71_t12 = MaskNot $f71_t11
     BrIf $f71_t12 1
     $f71_t13 = Add %infd 0
-    $f71_t14 = Add 13 0
-    $f71_t15 = RegionLoad i64x1 7 $f71_t14
-    $f71_t16 = Add $f71_t15 0
-    $f71_t17 = Add 65536 0
-    $f71_t18 = FfiCall i64x1 a=2 b=$f71_t13 c=$f71_t16 d=$f71_t17
+    $f71_z0 = ConstI64 0
+    $f71_t17 = ConstI64 65536
+    $f71_buf = FfiBuf i64x1 a=5 b=ptr_mut c=$f71_z0 d=$f71_t17
+    $f71_t18 = FfiCall i64x1 a=2 b=$f71_t13 c=$f71_buf d=$f71_t17
     %n = $f71_t18
     $f71_t19 = CmpLt %n 0
     If $f71_t19
@@ -3985,10 +4102,7 @@ $f93_t27 = Cast i64x1 $f93_t26
 $f93_t28 = CmpEq $f93_t27 0
 $f93_t29 = MaskNot $f93_t28
 If $f93_t29
-  $f93_t30 = Add 14 0
-  $f93_t31 = RegionLoad i64x1 7 $f93_t30
-  $f93_t32 = Add $f93_t31 12288
-  $f93_t33 = Call 30($f93_t32)
+  $f93_t33 = Call 30(12288)
   $f93_t34 = Add 12288 0
   $f93_t35 = Add 0 0
   $f93_t36 = Cast u8x1 $f93_t35
@@ -4484,10 +4598,7 @@ $f102_t14 = CmpEq $f102_t13 0
 If $f102_t14
   $f102_t15 = Call 48(8192, 4096)
   $f102_t16 = Call 45(4096, K_SLASH_EXPORTS.off, K_SLASH_EXPORTS.len)
-  $f102_t17 = Add 14 0
-  $f102_t18 = RegionLoad i64x1 7 $f102_t17
-  $f102_t19 = Add $f102_t18 4096
-  $f102_t20 = Call 31($f102_t19, 448)
+  $f102_t20 = Call 31(4096, 448)
   $f102_t21 = Call 45(4096, K_NAMEPFX.off, K_NAMEPFX.len)
   $f102_t22 = Call 43(4096)
   %p = $f102_t22
@@ -4530,7 +4641,6 @@ If $f102_t34
   $f102_t39 = Sub 0 $f102_t38
   Return $f102_t39
 End
-$f102_t40 = Call 16(%fd)
 $f102_t41 = Call 81(8192, 65)
 %rc = $f102_t41
 $f102_t42 = CmpEq %rc 0
@@ -4659,7 +4769,7 @@ End
 $f102_t120 = Add 18 0
 $f102_t121 = Add %manlen 0
 _ = RegionStore i64x1 7 $f102_t120 $f102_t121
-$f102_t122 = Call 52(24576)
+$f102_t122 = Call 18(24576)
 %zfd = $f102_t122
 $f102_t123 = CmpLt %zfd 0
 If $f102_t123
@@ -4696,13 +4806,7 @@ $f102_t142 = MaskNot $f102_t141
 If $f102_t142
   Return %rc
 End
-$f102_t143 = Add 14 0
-$f102_t144 = RegionLoad i64x1 7 $f102_t143
-$f102_t145 = Add $f102_t144 24576
-$f102_t146 = Add 14 0
-$f102_t147 = RegionLoad i64x1 7 $f102_t146
-$f102_t148 = Add $f102_t147 4096
-$f102_t149 = Call 28($f102_t145, $f102_t148)
+$f102_t149 = Call 28(24576, 4096)
 $f102_t150 = CmpEq $f102_t149 0
 $f102_t151 = MaskNot $f102_t150
 If $f102_t151
@@ -5276,7 +5380,6 @@ If $f112_t13
   $f112_t18 = Sub 0 $f112_t17
   Return $f112_t18
 End
-$f112_t19 = Call 16(%fd)
 $f112_t20 = Call 101(20480)
 %rc = $f112_t20
 $f112_t21 = CmpEq %rc 0
@@ -5366,13 +5469,7 @@ If $f113_t23
   $f113_t26 = Sub 0 $f113_t25
   Return $f113_t26
 End
-$f113_t27 = Add 14 0
-$f113_t28 = RegionLoad i64x1 7 $f113_t27
-$f113_t29 = Add $f113_t28 0
-$f113_t30 = Add 14 0
-$f113_t31 = RegionLoad i64x1 7 $f113_t30
-$f113_t32 = Add $f113_t31 32768
-$f113_t33 = Call 32($f113_t29, $f113_t32)
+$f113_t33 = Call 32(0, 32768)
 $f113_t34 = CmpEq $f113_t33 0
 If $f113_t34
   $f113_t35 = Call 16(%fd)
@@ -5380,13 +5477,7 @@ If $f113_t34
   $f113_t37 = Sub 0 $f113_t36
   Return $f113_t37
 End
-$f113_t38 = Add 14 0
-$f113_t39 = RegionLoad i64x1 7 $f113_t38
-$f113_t40 = Add $f113_t39 8192
-$f113_t41 = Add 14 0
-$f113_t42 = RegionLoad i64x1 7 $f113_t41
-$f113_t43 = Add $f113_t42 36864
-$f113_t44 = Call 32($f113_t40, $f113_t43)
+$f113_t44 = Call 32(8192, 36864)
 $f113_t45 = CmpEq $f113_t44 0
 If $f113_t45
   $f113_t46 = Call 16(%fd)
@@ -5431,7 +5522,7 @@ If $f113_t54
     Return %rc
   End
   $f113_t67 = Call 95(16384, K_SL_DBX.off, K_SL_DBX.len)
-  $f113_t68 = Call 52(16384)
+  $f113_t68 = Call 18(16384)
   %ofd = $f113_t68
   $f113_t69 = CmpLt %ofd 0
   If $f113_t69
@@ -6035,10 +6126,7 @@ If $f125_t19
   Return $f125_t21
 End
 $f125_t22 = Call 119(53248)
-$f125_t23 = Add 14 0
-$f125_t24 = RegionLoad i64x1 7 $f125_t23
-$f125_t25 = Add $f125_t24 53248
-$f125_t26 = Call 31($f125_t25, 448)
+$f125_t26 = Call 31(53248, 448)
 $f125_t27 = Call 58(53248)
 $f125_t28 = CmpEq $f125_t27 0
 If $f125_t28
@@ -6050,10 +6138,9 @@ $f125_t31 = Add 13 0
 $f125_t32 = RegionLoad i64x1 7 $f125_t31
 $f125_t33 = Add $f125_t32 132736
 $f125_t34 = Add 16 0
-$f125_t35 = Add 0 0
-$f125_t36 = FfiCall i64x1 a=15 b=$f125_t33 c=$f125_t34 d=$f125_t35
+$f125_t36 = FfiCall i64x1 a=15 b=$f125_t33 c=$f125_t34 d=none
 %n = $f125_t36
-$f125_t37 = CmpEq %n 16
+$f125_t37 = CmpEq %n 0
 $f125_t38 = MaskNot $f125_t37
 If $f125_t38
   $f125_t39 = Add 112 0
@@ -6109,7 +6196,6 @@ If $f125_t67
   $f125_t72 = Sub 0 $f125_t71
   Return $f125_t72
 End
-$f125_t73 = Call 16(%fd)
 $f125_t74 = Call 123(Q_STG.off, Q_STG.len)
 %rc = $f125_t74
 $f125_t75 = CmpEq %rc 0
@@ -6334,10 +6420,20 @@ If $f128_t24
   $f128_t26 = Sub 0 $f128_t25
   Return $f128_t26
 End
-$f128_t27 = Add 14 0
-$f128_t28 = RegionLoad i64x1 7 $f128_t27
-$f128_t29 = Add $f128_t28 57344
-$f128_t30 = Call 13($f128_t29, 525313, 0)
+$f128_plen = Call 43(57344)
+$f128_pok = CmpGt $f128_plen 0
+$f128_pbad = MaskNot $f128_pok
+If $f128_pbad
+  $f128_p1 = Add 112 0
+  $f128_p2 = Sub 0 $f128_p1
+  Return $f128_p2
+End
+$f128_poff = ConstI64 57344
+$f128_pflg = ConstI64 525313
+$f128_pmod = ConstI64 0
+$f128_pcwd = ConstI64 -100
+CallArg a=$f128_poff b=$f128_plen c=$f128_pflg d=$f128_pmod
+$f128_t30 = SysOpenAt $f128_pcwd 4
 %fd = $f128_t30
 $f128_t31 = CmpLt %fd 0
 If $f128_t31
@@ -6345,11 +6441,20 @@ If $f128_t31
   $f128_t33 = Sub 0 $f128_t32
   Return $f128_t33
 End
-$f128_t34 = Call 56(%fd)
+$f128_soff = ConstI64 56
+$f128_strc = SysStat %fd none 7 $f128_soff
+$f128_sbad = CmpLt $f128_strc 0
+If $f128_sbad
+  _ = SysClose %fd
+  $f128_s1 = Add 112 0
+  $f128_s2 = Sub 0 $f128_s1
+  Return $f128_s2
+End
+$f128_t34 = RegionLoad i64x1 7 $f128_soff
 %cur = $f128_t34
 $f128_t35 = CmpLt %cur 0
 If $f128_t35
-  $f128_t36 = Call 16(%fd)
+  _ = SysClose %fd
   $f128_t37 = Add 112 0
   $f128_t38 = Sub 0 $f128_t37
   Return $f128_t38
@@ -6357,7 +6462,7 @@ End
 $f128_t39 = Add %cur %dec
 $f128_t40 = CmpGt $f128_t39 536870912
 If $f128_t40
-  $f128_t41 = Call 16(%fd)
+  _ = SysClose %fd
   $f128_t42 = Call 59(57344)
   $f128_t43 = Add 111 0
   $f128_t44 = Sub 0 $f128_t43
@@ -6365,21 +6470,32 @@ If $f128_t40
 End
 $f128_t45 = CmpGt %dec 0
 If $f128_t45
-  $f128_t46 = Add 15 0
-  $f128_t47 = RegionLoad i64x1 7 $f128_t46
-  $f128_t48 = Add $f128_t47 196608
-  $f128_t49 = Call 53(%fd, $f128_t48, %dec)
-  $f128_t50 = CmpEq $f128_t49 0
-  $f128_t51 = MaskNot $f128_t50
-  If $f128_t51
-    $f128_t52 = Call 16(%fd)
-    $f128_t53 = Call 59(57344)
-    $f128_t54 = Add 112 0
-    $f128_t55 = Sub 0 $f128_t54
-    Return $f128_t55
+  %cur = 0
+  Block
+    Loop proof=0
+      $f128_wlt = CmpLt %cur %dec
+      $f128_wdn = MaskNot $f128_wlt
+      BrIf $f128_wdn 1
+      $f128_woff = Add 196608 %cur
+      $f128_wrem = Sub %dec %cur
+      $f128_wn = SysWrite %fd 6 $f128_woff $f128_wrem
+      %rc = $f128_wn
+      $f128_wok = CmpGt %rc 0
+      $f128_wbad = MaskNot $f128_wok
+      If $f128_wbad
+        _ = SysClose %fd
+        $f128_t53 = Call 59(57344)
+        $f128_t54 = Add 112 0
+        $f128_t55 = Sub 0 $f128_t54
+        Return $f128_t55
+      End
+      $f128_wnext = Add %cur %rc
+      %cur = $f128_wnext
+      Br 0
+    End
   End
 End
-$f128_t56 = Call 16(%fd)
+$f128_t56 = SysClose %fd
 $f128_t57 = CmpEq $f128_t56 0
 $f128_t58 = MaskNot $f128_t57
 If $f128_t58
@@ -6725,10 +6841,12 @@ local %n = 5
 %p = 0
 %n = 0
 $f134_t1 = Call 38(%koff, %klen, 53248)
-$f134_t2 = Add 14 0
-$f134_t3 = RegionLoad i64x1 7 $f134_t2
-$f134_t4 = Add $f134_t3 53248
-$f134_t5 = FfiCall i64x1 a=14 b=$f134_t4 c=none d=none
+$f134_off = ConstI64 53248
+$f134_n1 = Add %klen 1
+RegionLease u8x1 4
+$f134_pk = FfiBuf i64x1 a=4 b=ptr_nul c=$f134_off d=$f134_n1
+$f134_t5 = FfiCall i64x1 a=14 b=$f134_pk c=none d=none
+RegionEndLease u8x1 4
 %p = $f134_t5
 $f134_t6 = CmpEq %p 0
 If $f134_t6
@@ -6833,12 +6951,13 @@ If $f136_t3
   $f136_t5 = Add 10 0
   $f136_t6 = Cast u8x1 $f136_t5
   _ = RegionStore u8x1 6 $f136_t4 $f136_t6
-  $f136_t7 = Add 1 0
-  $f136_t8 = Add 15 0
-  $f136_t9 = RegionLoad i64x1 7 $f136_t8
-  $f136_t10 = Add $f136_t9 65536
+  $f136_t7 = ConstI64 1
+  $f136_o1 = ConstI64 65536
   $f136_t11 = Add %rl 1
-  $f136_t12 = FfiCall i64x1 a=3 b=$f136_t7 c=$f136_t10 d=$f136_t11
+  RegionLease u8x1 6
+  $f136_b1 = FfiBuf i64x1 a=6 b=ptr_ro c=$f136_o1 d=$f136_t11
+  $f136_t12 = FfiCall i64x1 a=3 b=$f136_t7 c=$f136_b1 d=$f136_t11
+  RegionEndLease u8x1 6
   Return 0
 End
 $f136_t13 = CmpEq %mode 2
@@ -6874,13 +6993,14 @@ If $f136_t13
   $f136_t29 = Add 10 0
   $f136_t30 = Cast u8x1 $f136_t29
   _ = RegionStore u8x1 6 $f136_t28 $f136_t30
-  $f136_t31 = Add 2 0
-  $f136_t32 = Add 15 0
-  $f136_t33 = RegionLoad i64x1 7 $f136_t32
-  $f136_t34 = Add $f136_t33 1245184
+  $f136_t31 = ConstI64 2
+  $f136_o2 = ConstI64 1245184
   $f136_t35 = Add %n %i
   $f136_t36 = Add $f136_t35 1
-  $f136_t37 = FfiCall i64x1 a=3 b=$f136_t31 c=$f136_t34 d=$f136_t36
+  RegionLease u8x1 6
+  $f136_b2 = FfiBuf i64x1 a=6 b=ptr_ro c=$f136_o2 d=$f136_t36
+  $f136_t37 = FfiCall i64x1 a=3 b=$f136_t31 c=$f136_b2 d=$f136_t36
+  RegionEndLease u8x1 6
   Return 0
 End
 $f136_t38 = CmpGt %rl 30000
@@ -7034,12 +7154,13 @@ If $f136_t107
     %o = $f136_t117
   End
 End
-$f136_t118 = Add 1 0
-$f136_t119 = Add 15 0
-$f136_t120 = RegionLoad i64x1 7 $f136_t119
-$f136_t121 = Add $f136_t120 1245184
+$f136_t118 = ConstI64 1
+$f136_o3 = ConstI64 1245184
 $f136_t122 = Add %o 0
-$f136_t123 = FfiCall i64x1 a=3 b=$f136_t118 c=$f136_t121 d=$f136_t122
+RegionLease u8x1 6
+$f136_b3 = FfiBuf i64x1 a=6 b=ptr_ro c=$f136_o3 d=$f136_t122
+$f136_t123 = FfiCall i64x1 a=3 b=$f136_t118 c=$f136_b3 d=$f136_t122
+RegionEndLease u8x1 6
 Return 0
 End 0
 
@@ -7063,12 +7184,13 @@ If $f137_t2
   %len = K_U2.len
 End
 $f137_t3 = Call 39(%off, %len, 1245184)
-$f137_t4 = Add 2 0
-$f137_t5 = Add 15 0
-$f137_t6 = RegionLoad i64x1 7 $f137_t5
-$f137_t7 = Add $f137_t6 1245184
+$f137_t4 = ConstI64 2
+$f137_o = ConstI64 1245184
 $f137_t8 = Add %len 0
-$f137_t9 = FfiCall i64x1 a=3 b=$f137_t4 c=$f137_t7 d=$f137_t8
+RegionLease u8x1 6
+$f137_b = FfiBuf i64x1 a=6 b=ptr_ro c=$f137_o d=$f137_t8
+$f137_t9 = FfiCall i64x1 a=3 b=$f137_t4 c=$f137_b d=$f137_t8
+RegionEndLease u8x1 6
 Return 0
 End 0
 
@@ -7092,10 +7214,9 @@ $f138_t4 = Add 13 0
 $f138_t5 = RegionLoad i64x1 7 $f138_t4
 $f138_t6 = Add $f138_t5 132736
 $f138_t7 = Add %nb 0
-$f138_t8 = Add 0 0
-$f138_t9 = FfiCall i64x1 a=15 b=$f138_t6 c=$f138_t7 d=$f138_t8
+$f138_t9 = FfiCall i64x1 a=15 b=$f138_t6 c=$f138_t7 d=none
 %n = $f138_t9
-$f138_t10 = CmpEq %n %nb
+$f138_t10 = CmpEq %n 0
 $f138_t11 = MaskNot $f138_t10
 If $f138_t11
   $f138_t12 = Add 1 0
@@ -7137,5 +7258,5 @@ $f138_t34 = Add %dst $f138_t33
 $f138_t35 = Add 0 0
 $f138_t36 = Cast u8x1 $f138_t35
 _ = RegionStore u8x1 4 $f138_t34 $f138_t36
-Return %n
+Return %nb
 End 0

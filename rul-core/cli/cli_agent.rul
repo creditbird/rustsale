@@ -57,7 +57,7 @@ ffi 1 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64
 ffi 3 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
-ffi 5 lib="libc.so.6" sym="euidaccess" params=ptr_nul,i64 ret=i64
+ffi 5 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
 
 # proofs
 proof auto rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain

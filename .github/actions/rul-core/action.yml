@@ -5,11 +5,14 @@ description: >
 
 inputs:
   rul-version:
-    description: Rul release tag for standalone Rul binaries and stdlib (must match rul-linux-x86_64-sha256)
+    description: Rul release tag for standalone Rul binaries and stdlib (must match rul-*-sha256)
     default: 'v1.3.1'
   rul-linux-x86_64-sha256:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
     default: '15f6ce3f3f2b6e740bdae180ece605c683b9cfba8529eb161977ab5aaedd39bf'
+  rul-macos-aarch64-sha256:
+    description: sha256 of rul-macos-aarch64.tar.gz for rul-version (published beside the release asset)
+    default: 'a6ae36826a3b7ed330a222f4fc166bc3e9e8a618b97378ec27dd23451e534cc6'
 
 runs:
   using: composite
@@ -18,12 +21,24 @@ runs:
       shell: bash
       env:
         RUL_VERSION: ${{ inputs.rul-version }}
-        RUL_SHA256: ${{ inputs.rul-linux-x86_64-sha256 }}
+        RUL_LINUX_SHA256: ${{ inputs.rul-linux-x86_64-sha256 }}
+        RUL_MACOS_SHA256: ${{ inputs.rul-macos-aarch64-sha256 }}
       run: |
         set -euo pipefail
         tmp="$(mktemp -d)"
-        curl -fsSL "https://github.com/rul-lang/rul/releases/download/${RUL_VERSION}/rul-linux-x86_64.tar.gz" -o "$tmp/rul.tar.gz"
-        echo "${RUL_SHA256}  $tmp/rul.tar.gz" | sha256sum -c -
+        if [ "${RUNNER_OS:-Linux}" = "macOS" ]; then
+          asset="rul-macos-aarch64.tar.gz"
+          sha="$RUL_MACOS_SHA256"
+        else
+          asset="rul-linux-x86_64.tar.gz"
+          sha="$RUL_LINUX_SHA256"
+        fi
+        curl -fsSL "https://github.com/rul-lang/rul/releases/download/${RUL_VERSION}/${asset}" -o "$tmp/rul.tar.gz"
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "${sha}  $tmp/rul.tar.gz" | sha256sum -c -
+        else
+          echo "${sha}  $tmp/rul.tar.gz" | shasum -a 256 -c -
+        fi
         mkdir -p "$HOME/.local/bin"
         tar -xzf "$tmp/rul.tar.gz" -C "$HOME/.local/bin" rul
         rm -rf "$tmp"
