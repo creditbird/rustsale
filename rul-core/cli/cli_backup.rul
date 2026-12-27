@@ -2,7 +2,7 @@
 # `rustsale-cli restore --input <file> [--db <path>] [--dry-run] [--json]`.
 # Thin pure-Rul front end for the streaming importer/exporter rul-core/util/backup_restore.rul (module `bk`): parses the flags
 # with cli_http::flag/has_flag, copies the paths into bk.io (input at 0, output at 4096, db at 8192), falls back to
-# bk::cli_db ($RSALE_DATA_DIR | $RUSTSALE_DATA_DIR | $XDG_DATA_HOME/rsale | $HOME/.local/share/rsale + /rustsale.db),
+# cli_http::resolve_data_dir() + /rustsale.db (unified 4-step rule),
 # runs bk::backup_create / bk::restore and prints the result JSON (--json) or a human summary on stdout.
 # Errors go to stderr as a fixed message (never message content, phone numbers or secrets).
 # Exit codes: 0 ok, 1 runtime/database error, 2 usage error.
@@ -50,6 +50,8 @@ import region bk.state 7
 import region cli_http.s8 8
 import region cli_http.s64 9
 import region cli_http.__g 10
+import region cli_http.env 11
+import region cli_http.out 12
 
 import func sqlitx::init 0
 import func bk::init 1
@@ -61,6 +63,7 @@ import func bk::cli_out 6
 import func bk::cli_usage 7
 import func cli_http::flag 8
 import func cli_http::has_flag 9
+import func cli_http::resolve_data_dir 16
 
 export func clibk::run 15
 
@@ -70,6 +73,7 @@ data seg 0 {
   K_F_DB = "--db"
   K_F_DRY = "--dry-run"
   K_F_JSON = "--json"
+  K_P_DB = "/rustsale.db"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=SQLITX_HANDLES witness=i64:plain
@@ -83,6 +87,8 @@ proof auto rule=region_decl target=7 lo=0 hi=BK_ST_MAX witness=i64:plain
 proof auto rule=region_decl target=8 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
 proof auto rule=region_decl target=9 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
 proof auto rule=region_decl target=10 lo=0 hi=16 witness=i64:plain
+proof auto rule=region_decl target=11 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=12 lo=0 hi=65536 witness=u8:plain
 
 proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=1 lo=0 hi=0 witness=i64
@@ -100,6 +106,7 @@ proof auto rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=16 lo=0 hi=0 witness=i64
 
 func_region_effect func=0 slots=0..=3 pre=owned post=owned
 func_region_effect func=1 slots=0..=7 pre=owned post=owned
@@ -116,7 +123,8 @@ func_region_effect func=11 slots=4,8 pre=owned post=owned
 func_region_effect func=12 slots=8..=10 pre=owned post=owned
 func_region_effect func=13 slots=8..=10 pre=owned post=owned
 func_region_effect func=14 slots=4,8..=10 pre=owned post=owned
-func_region_effect func=15 slots=0..=10 pre=owned post=owned
+func_region_effect func=15 slots=0..=12 pre=owned post=owned
+func_region_effect func=16 slots=8..=12 pre=owned post=owned
 
 # func 10: put_key
 $fn_10 = Func 10
@@ -238,8 +246,6 @@ $f15_t3 = Call 13(K_F_JSON.off, K_F_JSON.len)
 %json = $f15_t3
 $f15_t4 = Call 13(K_F_DRY.off, K_F_DRY.len)
 %dry = $f15_t4
-$f15_t5 = Call bk::cli_db()
-%p = $f15_t5
 $f15_t6 = Call 14(K_F_DB.off, K_F_DB.len, IO_DB)
 %r = $f15_t6
 $f15_t7 = CmpEq %r -3
@@ -249,11 +255,41 @@ If $f15_t7
 End
 $f15_t9 = CmpLt %r 0
 If $f15_t9
-  $f15_t10 = CmpLt %p 1
-  If $f15_t10
+  $f15_t5 = Call cli_http::resolve_data_dir()
+  %p = $f15_t5
+  $f15_e2 = CmpEq %p -2
+  If $f15_e2
+    $f15_u3 = Call bk::cli_usage(3)
+    Return 2
+  End
+  $f15_lo = CmpLt %p 1
+  $f15_hi = CmpGt %p 3880
+  $f15_bad = MaskOr $f15_lo $f15_hi
+  If $f15_bad
     $f15_t11 = Call bk::cli_usage(2)
     Return 2
   End
+  $f15_cp = Call 11(IO_DB, %p)
+  %r = 0
+  Block
+    Loop proof=0
+      $f15_sl = CmpLt %r K_P_DB.len
+      $f15_sd = MaskNot $f15_sl
+      BrIf $f15_sd 1
+      $f15_so = Add K_P_DB.off %r
+      $f15_sb = ConstDataLoad u8x1 0 $f15_so
+      $f15_do1 = Add IO_DB %p
+      $f15_do2 = Add $f15_do1 %r
+      _ = RegionStore u8x1 4 $f15_do2 $f15_sb
+      $f15_rn = Add %r 1
+      %r = $f15_rn
+      Br 0
+    End
+  End
+  $f15_ze1 = Add IO_DB %p
+  $f15_ze2 = Add $f15_ze1 K_P_DB.len
+  $f15_zb0 = Cast u8x1 0
+  _ = RegionStore u8x1 4 $f15_ze2 $f15_zb0
 End
 $f15_t12 = CmpEq %g 16
 If $f15_t12

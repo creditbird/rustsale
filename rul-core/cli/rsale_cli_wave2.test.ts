@@ -21,13 +21,13 @@ let hits = 0;
 let spy: ((body: any) => void) | null = null; // sees every request body while the staged file still exists
 let hold = 0; // ms to keep each request open (forces parallel imports to overlap)
 
-async function sh(cmd: string[], env: Record<string, string> = {}) {
-  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...env } });
+async function sh(cmd: string[], env: Record<string, string> = {}, cwd?: string) {
+  const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...env } });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return { code: await p.exited, out, err };
 }
-const cli = (args: string[], env: Record<string, string> = {}) =>
-  sh([join(OUT, "rsale-cli"), ...args], { RSALE_API_URL: `http://127.0.0.1:${srv.port}`, RSALE_LOCAL_API_TOKEN: "tok", ...env });
+const cli = (args: string[], env: Record<string, string> = {}, cwd?: string) =>
+  sh([join(OUT, "rsale-cli"), ...args], { RSALE_API_URL: `http://127.0.0.1:${srv.port}`, RSALE_LOCAL_API_TOKEN: "tok", ...env }, cwd);
 // RS #457 B1: every import stages under a unique name <pid hex>-<monotonic ns hex>
 const spoolRe = (data: string, ext: string) => new RegExp(`^${data.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/import-spool/cli-import-[0-9a-f]{8}-[0-9a-f]{16}\\.${ext}$`);
 const sent = async (args: string[]) => {
@@ -308,6 +308,60 @@ describe("rsale-cli: leads export (CSV) and leads import", () => {
     expect(r.code).toBe(0);
     expect(last.args.file_path).toMatch(spoolRe(data, "csv"));
     expect(existsSync(join(other, "import-spool"))).toBe(false);
+  });
+  test("RS #703: leads import follows unified XDG_DATA_HOME dataDir rule", async () => {
+    const f = join(TMP, "in-703.csv");
+    writeFileSync(f, "name\nAnn\n");
+    canned = null;
+
+    // 1. Clean HOME + XDG_DATA_HOME (neither exists) -> stages under $HOME/.local/share/rsale (not XDG_DATA_HOME)
+    const h1 = mkdtempSync(join(TMP, "li-h1-"));
+    const x1 = join(TMP, `li-x1-${Date.now()}`);
+    const r1 = await cli(["leads", "import", "--file", f], { HOME: h1, XDG_DATA_HOME: x1 });
+    expect(r1.code).toBe(0);
+    expect(last.args.file_path).toMatch(spoolRe(join(h1, ".local/share/rsale"), "csv"));
+    expect(existsSync(join(x1, "rsale"))).toBe(false);
+
+    // 2. Clean HOME + existing $XDG_DATA_HOME/rsale -> stages under $XDG_DATA_HOME/rsale
+    const h2 = mkdtempSync(join(TMP, "li-h2-"));
+    const x2 = mkdtempSync(join(TMP, "li-x2-"));
+    mkdirSync(join(x2, "rsale"), { recursive: true });
+    const r2 = await cli(["leads", "import", "--file", f], { HOME: h2, XDG_DATA_HOME: x2 });
+    expect(r2.code).toBe(0);
+    expect(last.args.file_path).toMatch(spoolRe(join(x2, "rsale"), "csv"));
+
+    // 3. Both $HOME/.local/share/rsale and $XDG_DATA_HOME/rsale exist -> prefers $HOME/.local/share/rsale
+    const h3 = mkdtempSync(join(TMP, "li-h3-"));
+    mkdirSync(join(h3, ".local/share/rsale"), { recursive: true });
+    const r3 = await cli(["leads", "import", "--file", f], { HOME: h3, XDG_DATA_HOME: x2 });
+    expect(r3.code).toBe(0);
+    expect(last.args.file_path).toMatch(spoolRe(join(h3, ".local/share/rsale"), "csv"));
+  });
+  test("RS #703 B1: leads import rejects invalid --data-dir and RSALE_DATA_DIR with exit 2 before mkdir/stage", async () => {
+    const f = join(TMP, "in-703-b1.csv");
+    writeFileSync(f, "name\nAnn\n");
+    const cwd = mkdtempSync(join(TMP, "li-b1-cwd-"));
+    const probe = mkdtempSync(join(TMP, "li-b1-probe-"));
+    const home = mkdtempSync(join(TMP, "li-b1-home-"));
+    last = null;
+
+    const badCases: Array<{ extraArgs: string[]; env: Record<string, string> }> = [
+      { extraArgs: ["--data-dir", "rel/dir"], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/sub/../bad`], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/com.rustsale.crm`], env: {} },
+      { extraArgs: ["--data-dir", "-1"], env: {} },
+      { extraArgs: ["--data-dir", ""], env: {} },
+      { extraArgs: [], env: { RSALE_DATA_DIR: "rel/dir" } },
+      { extraArgs: [], env: { RUSTSALE_DATA_DIR: "rel/dir" } },
+    ];
+    for (const c of badCases) {
+      const r = await cli(["leads", "import", "--file", f, ...c.extraArgs], { HOME: home, ...c.env }, cwd);
+      expect(r.code).toBe(2);
+      expect(readdirSync(cwd)).toEqual([]);
+      expect(readdirSync(probe)).toEqual([]);
+      expect(readdirSync(home)).toEqual([]);
+    }
+    expect(last).toBeNull();
   });
   test("import restages and retries once when the first call fails (util worker boot sweep), exit 1 if it fails twice", async () => {
     const data = mkdtempSync(join(TMP, "data-"));

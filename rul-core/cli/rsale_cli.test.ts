@@ -187,10 +187,97 @@ describe("rustsale-cli: token create|list|revoke", () => {
     expect(run(["token", "create", "--name", "bad name", "--scopes", "read", "--data-dir", d]).code).toBe(2);
     expect(run(["token", "create", "--name", "ok", "--scopes", "root", "--data-dir", d]).code).toBe(2);
     expect(run(["token", "create", "--name", "ok", "--data-dir", d]).code).toBe(2);
-    expect(run(["token", "create", "--name", "ok", "--scopes", "read"]).code).toBe(2); // no location at all
+    expect(run(["token", "create", "--name", "ok", "--scopes", "read"], { HOME: "" }).code).toBe(2); // no location at all
+    expect(run(["token", "create", "--name", "ok", "--scopes", "read", "--data-dir", ""]).code).toBe(2);
     expect(run(["token", "wat", "--data-dir", d]).code).toBe(2);
     writeFileSync(join(d, "local-api-clients.json"), "{not an array}");
     expect(j(run(["token", "list", "--data-dir", d]).out).error.code).toBe("BAD_REGISTRY");
+  });
+  test("RS #703: token follows unified 4-step dataDir rule with XDG_DATA_HOME", () => {
+    // Clean HOME + XDG_DATA_HOME (neither exists) -> list creates nothing; create uses $HOME/.local/share/rsale
+    const h1 = dir(); const x1 = dir();
+    mkdirSync(h1, { recursive: true });
+    const l1 = run(["token", "list"], { HOME: h1, XDG_DATA_HOME: x1 });
+    expect(l1.code).toBe(0);
+    expect(j(l1.out).clients).toEqual([]);
+    expect(existsSync(join(h1, ".local/share/rsale"))).toBe(false);
+    expect(existsSync(x1)).toBe(false);
+    const c1 = run(["token", "create", "--name", "t1", "--scopes", "read"], { HOME: h1, XDG_DATA_HOME: x1 });
+    expect(c1.code).toBe(0);
+    expect(existsSync(join(h1, ".local/share/rsale/local-api-clients.json"))).toBe(true);
+    expect(existsSync(join(x1, "rsale"))).toBe(false);
+
+    // Clean HOME + existing $XDG_DATA_HOME/rsale -> uses $XDG_DATA_HOME/rsale
+    const h2 = dir(); const x2 = dir();
+    mkdirSync(h2, { recursive: true });
+    mkdirSync(join(x2, "rsale"), { recursive: true });
+    const c2 = run(["token", "create", "--name", "t2", "--scopes", "read"], { HOME: h2, XDG_DATA_HOME: x2 });
+    expect(c2.code).toBe(0);
+    expect(existsSync(join(x2, "rsale/local-api-clients.json"))).toBe(true);
+    expect(existsSync(join(h2, ".local/share/rsale"))).toBe(false);
+
+    // Both $HOME/.local/share/rsale and $XDG_DATA_HOME/rsale exist -> prefers $HOME/.local/share/rsale
+    const h3 = dir(); const x3 = dir();
+    mkdirSync(join(h3, ".local/share/rsale"), { recursive: true });
+    mkdirSync(join(x3, "rsale"), { recursive: true });
+    const c3 = run(["token", "create", "--name", "t3", "--scopes", "read"], { HOME: h3, XDG_DATA_HOME: x3 });
+    expect(c3.code).toBe(0);
+    expect(existsSync(join(h3, ".local/share/rsale/local-api-clients.json"))).toBe(true);
+    expect(existsSync(join(x3, "rsale/local-api-clients.json"))).toBe(false);
+
+    // Existing $HOME/.local/share/rustsale-v4 (no rsale) -> reuses rustsale-v4 even if $XDG_DATA_HOME/rsale exists
+    const h4 = dir(); const x4 = dir();
+    mkdirSync(join(h4, ".local/share/rustsale-v4"), { recursive: true });
+    mkdirSync(join(x4, "rsale"), { recursive: true });
+    const c4 = run(["token", "create", "--name", "t4", "--scopes", "read"], { HOME: h4, XDG_DATA_HOME: x4 });
+    expect(c4.code).toBe(0);
+    expect(existsSync(join(h4, ".local/share/rustsale-v4/local-api-clients.json"))).toBe(true);
+    expect(existsSync(join(x4, "rsale/local-api-clients.json"))).toBe(false);
+  });
+
+  test("RS #703 B1/N2: token rejects invalid --data-dir and RSALE_DATA_DIR with exit 2 before mkdir; ignores relative HOME", () => {
+    const cwd = dir();
+    const probe = dir();
+    const home = dir();
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(probe, { recursive: true });
+    mkdirSync(home, { recursive: true });
+
+    const badCases: Array<{ extraArgs: string[]; env: Record<string, string> }> = [
+      { extraArgs: ["--data-dir", "rel/dir"], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/sub/../bad`], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/com.rustsale.crm`], env: {} },
+      { extraArgs: ["--data-dir", "-1"], env: {} },
+      { extraArgs: ["--data-dir", ""], env: {} },
+      { extraArgs: [], env: { RSALE_DATA_DIR: "rel/dir" } },
+      { extraArgs: [], env: { RUSTSALE_DATA_DIR: "rel/dir" } },
+      { extraArgs: [], env: { RSALE_DATA_DIR: `${probe}/com.rustsale.crm` } },
+    ];
+    for (const c of badCases) {
+      const rCreate = run(["token", "create", "--name", "t", "--scopes", "read", ...c.extraArgs], { HOME: home, ...c.env }, undefined, cwd);
+      expect(rCreate.code).toBe(2);
+      const rList = run(["token", "list", ...c.extraArgs], { HOME: home, ...c.env }, undefined, cwd);
+      expect(rList.code).toBe(2);
+      expect(readdirSync(cwd)).toEqual([]);
+      expect(readdirSync(probe)).toEqual([]);
+      expect(readdirSync(home)).toEqual([]);
+    }
+
+    // com.rustsale.crm.v4 is allowed
+    const v4 = join(probe, "com.rustsale.crm.v4");
+    const rv4 = run(["token", "create", "--name", "t-v4", "--scopes", "read", "--data-dir", v4], { HOME: home }, undefined, cwd);
+    expect(rv4.code).toBe(0);
+    expect(existsSync(join(v4, "local-api-clients.json"))).toBe(true);
+
+    // N2: relative HOME is ignored (uses absolute XDG_DATA_HOME/rsale, or exits 2 if XDG_DATA_HOME is unset)
+    const xAbs = dir();
+    mkdirSync(xAbs, { recursive: true });
+    const rRelHomeXdg = run(["token", "create", "--name", "t-relh", "--scopes", "read"], { HOME: "rel/home", XDG_DATA_HOME: xAbs }, undefined, cwd);
+    expect(rRelHomeXdg.code).toBe(0);
+    expect(existsSync(join(xAbs, "rsale/local-api-clients.json"))).toBe(true);
+    expect(readdirSync(cwd)).toEqual([]);
+    const rRelHomeOnly = run(["token", "list"], { HOME: "rel/home" }, undefined, cwd);
+    expect(rRelHomeOnly.code).toBe(2);
   });
 });
 
@@ -472,14 +559,68 @@ describe("rustsale-cli serve", () => {
     expect(statSync(share).mode & 0o777).toBe(0o755);
     expect(existsSync(join(share, "rsale"))).toBe(false);
 
-    // XDG_DATA_HOME fallback when none of the 4 dirs exist, and preference for existing $HOME/.local/share/rsale over missing $XDG_DATA_HOME/rsale
+    // RS #703: empty HOME + XDG_DATA_HOME with no existing dirs -> picks $HOME/.local/share/rsale (matches desktop app)
     const xdgEmpty = join(TMP, "serve-xdg-empty/base");
     const homeEmpty = join(TMP, "serve-xdg-home-empty");
     mkdirSync(homeEmpty, { recursive: true });
     const rx = run(["serve"], { HOME: homeEmpty, XDG_DATA_HOME: xdgEmpty, RSALE_DAEMON_BIN: fake });
     expect(rx.code).toBe(0);
-    expect(rx.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(xdgEmpty, "rsale")}`]);
-    expect(statSync(xdgEmpty).mode & 0o777).toBe(0o700);
+    expect(rx.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(homeEmpty, ".local/share/rsale")}`]);
+    expect(existsSync(xdgEmpty)).toBe(false);
+    expect(statSync(join(homeEmpty, ".local/share")).mode & 0o777).toBe(0o700);
+  });
+
+  test("RS #703: serve XDG_DATA_HOME precedence with and without existing dirs", () => {
+    const fake = join(TMP, "fake-daemon-703.sh");
+    writeFileSync(fake, '#!/bin/sh\nfor a in "$@"; do echo "ARG:$a"; done\nexit 0\n'); chmodSync(fake, 0o755);
+
+    // 1. Clean HOME + existing $XDG_DATA_HOME/rsale -> finds and reuses $XDG_DATA_HOME/rsale
+    const h1 = join(TMP, "serve-703-h1");
+    const x1 = join(TMP, "serve-703-x1");
+    mkdirSync(h1, { recursive: true });
+    mkdirSync(join(x1, "rsale"), { recursive: true });
+    const r1 = run(["serve"], { HOME: h1, XDG_DATA_HOME: x1, RSALE_DAEMON_BIN: fake });
+    expect(r1.code).toBe(0);
+    expect(r1.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(x1, "rsale")}`]);
+    expect(existsSync(join(h1, ".local"))).toBe(false);
+
+    // 2. Both $HOME/.local/share/rsale and $XDG_DATA_HOME/rsale exist -> prefers $HOME/.local/share/rsale
+    const h2 = join(TMP, "serve-703-h2");
+    const x2 = join(TMP, "serve-703-x2");
+    mkdirSync(join(h2, ".local/share/rsale"), { recursive: true });
+    mkdirSync(join(x2, "rsale"), { recursive: true });
+    const r2 = run(["serve"], { HOME: h2, XDG_DATA_HOME: x2, RSALE_DAEMON_BIN: fake });
+    expect(r2.code).toBe(0);
+    expect(r2.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(h2, ".local/share/rsale")}`]);
+
+    // 3. $HOME/.local/share/rustsale-v4 and $XDG_DATA_HOME/rsale both exist (no $HOME/.local/share/rsale) -> prefers $HOME/.local/share/rustsale-v4
+    const h3 = join(TMP, "serve-703-h3");
+    const x3 = join(TMP, "serve-703-x3");
+    mkdirSync(join(h3, ".local/share/rustsale-v4"), { recursive: true });
+    mkdirSync(join(x3, "rsale"), { recursive: true });
+    const r3 = run(["serve"], { HOME: h3, XDG_DATA_HOME: x3, RSALE_DAEMON_BIN: fake });
+    expect(r3.code).toBe(0);
+    expect(r3.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(h3, ".local/share/rustsale-v4")}`]);
+
+    // 4. Clean HOME + existing $XDG_DATA_HOME/rustsale-v4 -> finds $XDG_DATA_HOME/rustsale-v4
+    const h4 = join(TMP, "serve-703-h4");
+    const x4 = join(TMP, "serve-703-x4");
+    mkdirSync(h4, { recursive: true });
+    mkdirSync(join(x4, "rustsale-v4"), { recursive: true });
+    const r4 = run(["serve"], { HOME: h4, XDG_DATA_HOME: x4, RSALE_DAEMON_BIN: fake });
+    expect(r4.code).toBe(0);
+    expect(r4.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(x4, "rustsale-v4")}`]);
+
+    // 5. Unset/empty HOME + absolute XDG_DATA_HOME -> falls back to $XDG_DATA_HOME/rsale
+    const x5 = join(TMP, "serve-703-x5/base");
+    const r5 = run(["serve"], { HOME: "", XDG_DATA_HOME: x5, RSALE_DAEMON_BIN: fake });
+    expect(r5.code).toBe(0);
+    expect(r5.out.trim().split("\n")).toEqual(["ARG:--data-dir", `ARG:${join(x5, "rsale")}`]);
+
+    // 6. Both HOME and XDG_DATA_HOME empty -> NO_DATA_DIR (exit 1)
+    const r6 = run(["serve"], { HOME: "", XDG_DATA_HOME: "", RSALE_DAEMON_BIN: fake });
+    expect(r6.code).toBe(1);
+    expect(j(r6.out).error.code).toBe("NO_DATA_DIR");
   });
 
   test("RS #689 / #694: explicit --data-dir creates missing parents and is forwarded once", () => {
@@ -531,7 +672,8 @@ describe("rustsale-cli serve", () => {
     expect(h.code).toBe(0);
     expect(h.out).toMatch(/optional/i);
     expect(h.out).toContain("RSALE_DATA_DIR");
-    expect(h.out).toContain(".local/share");
+    expect(h.out).toContain("$HOME/.local/share/rsale");
+    expect(h.out).not.toContain("XDG_DATA_HOME");
   });
 
   test("RS #689 / #694 (F1): explicit --data-dir without a usable value exits 2 and never falls back", () => {
@@ -600,6 +742,18 @@ describe("rustsale-cli serve", () => {
     const rx = run(["serve"], { HOME: xdgHome, XDG_DATA_HOME: "rel", RSALE_DAEMON_BIN: fake }, undefined, xdgCwd);
     expect(rx.code).toBe(0);
     expect(rx.out.trim()).toBe(`STUB --data-dir ${join(xdgHome, ".local/share/rsale")}`);
+    expect(readdirSync(xdgCwd)).toEqual([]);
+
+    // N2: Relative HOME is ignored -> falls back to absolute XDG_DATA_HOME/rsale (or NO_DATA_DIR exit 1 if unset)
+    const relHomeXdg = join(TMP, "f2-rel-home-xdg");
+    mkdirSync(relHomeXdg, { recursive: true });
+    const rhx = run(["serve"], { HOME: "rel/home", XDG_DATA_HOME: relHomeXdg, RSALE_DAEMON_BIN: fake }, undefined, xdgCwd);
+    expect(rhx.code).toBe(0);
+    expect(rhx.out.trim()).toBe(`STUB --data-dir ${join(relHomeXdg, "rsale")}`);
+    expect(readdirSync(xdgCwd)).toEqual([]);
+    const rhNone = run(["serve"], { HOME: "rel/home", RSALE_DAEMON_BIN: fake }, undefined, xdgCwd);
+    expect(rhNone.code).toBe(1);
+    expect(j(rhNone.out).error.code).toBe("NO_DATA_DIR");
     expect(readdirSync(xdgCwd)).toEqual([]);
   });
 

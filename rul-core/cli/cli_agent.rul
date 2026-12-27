@@ -143,6 +143,7 @@ proof auto rule=func_sig target=64 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=65 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=66 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=67 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=68 lo=0 hi=0 witness=i64
 func_region_effect func=0 slots=14,13,2 pre=owned post=owned
 func_region_effect func=1 slots=14,2,12 pre=owned post=owned
 func_region_effect func=2 slots=14,2,12 pre=owned post=owned
@@ -210,6 +211,7 @@ func_region_effect func=63 slots=0..=14 pre=owned post=owned
 func_region_effect func=64 slots=0..=14 pre=owned post=owned
 func_region_effect func=65 slots=0..=14 pre=owned post=owned
 func_region_effect func=66 slots=0..=14 pre=owned post=owned
+func_region_effect func=67 slots=0,1 pre=owned post=owned
 
 data seg 0 {
   K_MEMORY = ":memory:";
@@ -234,7 +236,7 @@ data seg 0 {
   K_SKILLS = "skills"; K_SHOW = "show"; K_HEALTH = "health"; K_REG = "reg"; K_SKILL = "skill"; K_OLD = "old"; K_NEW = "new";
 
   Q_SUB = "select case v when 'status' then 1 when 'setup' then 2 when 'print-config' then 3 when 'skill' then 4 when 'rpc' then 5 else 0 end from v where k='sub'";
-  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, coalesce(nullif((select v from v where k='xdata'),''), h.v||'/.local/share') data from v h where h.k='home'; create table d(path text); insert into d select data||'/rsale' from x union all select home||'/.local/share/rsale' from x union all select data||'/rustsale-v4' from x union all select home||'/.local/share/rustsale-v4' from x; create view tn as select char(10)||replace(replace(replace(replace(replace(replace(v,' ',''),char(9),''),char(13),''),'\"',''),'''',''),char(65279),'') n, v raw from v where k='old'; create view ts as select n, raw, case when instr(n,char(10)||'[mcp_servers]')>0 then substr(a, 1, case when instr(a,char(10)||'[')>0 then instr(a,char(10)||'[') else length(a) end) else '' end s from (select n, raw, substr(n, instr(n,char(10)||'[mcp_servers]')+1) a from tn); create view tv as select case when (instr(raw,'\"\"\"')>0 or instr(raw,'''''''')>0) and instr(raw,'rsale')>0 then 'refused-unsupported-toml' when instr(n,char(10)||'[mcp_servers.rsale]')>0 or instr(n,char(10)||'[mcp_servers.rsale.')>0 or instr(n,char(10)||'mcp_servers.rsale')>0 or instr(s,char(10)||'rsale=')>0 or instr(s,char(10)||'rsale.')>0 or (instr(n,char(10)||'mcp_servers={')>0 and instr(n,'rsale={')>0) then 'unchanged' when instr(n,char(10)||'mcp_servers={')>0 or instr(n,char(10)||'rsale=')>0 or instr(n,char(10)||'rsale.')>0 or instr(n,char(10)||'[[mcp_servers')>0 then 'refused-unsupported-toml' else 'write' end st from ts";
+  Q_VIEW = "create view x as select h.v home, coalesce(nullif((select v from v where k='xcfg'),''), h.v||'/.config') cfg, (select v from v where k='xdata' and substr(v,1,1)='/') xdata from v h where h.k='home'; create table d(path text); insert into d select home||'/.local/share/rsale' from x union all select home||'/.local/share/rustsale-v4' from x union all select xdata||'/rsale' from x where xdata is not null union all select xdata||'/rustsale-v4' from x where xdata is not null; create view tn as select char(10)||replace(replace(replace(replace(replace(replace(v,' ',''),char(9),''),char(13),''),'\"',''),'''',''),char(65279),'') n, v raw from v where k='old'; create view ts as select n, raw, case when instr(n,char(10)||'[mcp_servers]')>0 then substr(a, 1, case when instr(a,char(10)||'[')>0 then instr(a,char(10)||'[') else length(a) end) else '' end s from (select n, raw, substr(n, instr(n,char(10)||'[mcp_servers]')+1) a from tn); create view tv as select case when (instr(raw,'\"\"\"')>0 or instr(raw,'''''''')>0) and instr(raw,'rsale')>0 then 'refused-unsupported-toml' when instr(n,char(10)||'[mcp_servers.rsale]')>0 or instr(n,char(10)||'[mcp_servers.rsale.')>0 or instr(n,char(10)||'mcp_servers.rsale')>0 or instr(s,char(10)||'rsale=')>0 or instr(s,char(10)||'rsale.')>0 or (instr(n,char(10)||'mcp_servers={')>0 and instr(n,'rsale={')>0) then 'unchanged' when instr(n,char(10)||'mcp_servers={')>0 or instr(n,char(10)||'rsale=')>0 or instr(n,char(10)||'rsale.')>0 or instr(n,char(10)||'[[mcp_servers')>0 then 'refused-unsupported-toml' else 'write' end st from ts";
   Q_HASX = "select count(*) from x";
   Q_DPATH = "select path from d where rowid=(select v from v where k='i')";
   Q_DPICK = "insert or replace into v select 'dd', coalesce((select v from v where k='ddin'), (select v from v where k='p'), (select path from d where rowid=1))";
@@ -981,7 +983,7 @@ BrIf $done 1
 $si = Call 43(%i)
 $n = Call 24(Q_DPATH.off, Q_DPATH.len)
 $p = Call 34($n)
-$e = Call 35()
+$e = Call 67()
 $found = CmpEq $e 1
 If $found
 $m = Call 25(K_P.off, K_P.len, $n)
@@ -1723,6 +1725,13 @@ If $s4
 $ps = Call 59()
 Return $ps
 End
+$ddv = Call 3()
+$ddm2 = Sub 0 2
+$ddbad = CmpEq $ddv $ddm2
+If $ddbad
+$dea = Call 33(E_ARGS.off, E_ARGS.len, 2, 2)
+Return $dea
+End
 $e2 = Call 30(K_HOME.off, K_HOME.len, E_HOME.off, E_HOME.len)
 $e3 = Call 30(K_XCFG.off, K_XCFG.len, E_XCFG.off, E_XCFG.len)
 $e4 = Call 30(K_XDATA.off, K_XDATA.len, E_XDATA.off, E_XDATA.len)
@@ -1984,7 +1993,46 @@ $o5 = Call 64($c5)
 Return 0
 End 0
 
-# __libmain
-$f67 = Func 67
+# RS #703 N1: dir_exists: 1 when P0[0..len] is an existing directory (openat("<path>/.", O_RDONLY) != ENOENT/ENOTDIR)
+Func 67
+$len = RegionLoad 1 0
+$lo = CmpLt $len 1
+$hi = CmpGt $len 4000
+$bad = MaskOr $lo $hi
+If $bad
+Return 0
+End
+$sl = Cast u8x1 47
+RegionStore u8x1 0 $len $sl
+$p1 = Add $len 1
+$dt = Cast u8x1 46
+RegionStore u8x1 0 $p1 $dt
+$p2 = Add $len 2
+$z = Cast u8x1 0
+RegionStore u8x1 0 $p2 $z
+$dirfd = ConstI64 -100
+$ca1a = ConstI64 0
+$ca1b = Add $len 2
+$ca1c = ConstI64 0
+$ca1d = ConstI64 0
+CallArg a=$ca1a b=$ca1b c=$ca1c d=$ca1d
+$fd = SysOpenAt $dirfd 0
+RegionStore u8x1 0 $len $z
+$neg = CmpLt $fd 0
+If $neg
+$enoent = CmpEq $fd -2
+$enotdir = CmpEq $fd -20
+$gone = MaskOr $enoent $enotdir
+If $gone
+Return 0
+End
+Return 1
+End
+SysClose $fd
+Return 1
 End 0
-output $f67
+
+# __libmain
+$f68 = Func 68
+End 0
+output $f68

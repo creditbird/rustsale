@@ -531,3 +531,185 @@ describe("agent setup: read-only files, missing skills dirs, token limit", () =>
     expect(mode(entry.backup)).toBe(0o600);
   });
 });
+
+describe("RS #703: unified XDG_DATA_HOME dataDir resolution", () => {
+  test("empty HOME + XDG_DATA_HOME (no existing dirs): agent status & setup pick $HOME/.local/share/rsale", () => {
+    const xdg = join(TMP, `xdg-empty-${n++}`);
+    const w = world({ XDG_DATA_HOME: xdg });
+    const st = JSON.parse(w.run("agent", "status", "--json").out);
+    expect(st.dataDir).toBe(w.data);
+    const su = w.run("agent", "setup");
+    expect(su.code).toBe(0);
+    expect(JSON.parse(su.out).dataDir).toBe(w.data);
+    expect(existsSync(join(w.data, "cli.token"))).toBe(true);
+    expect(existsSync(join(xdg, "rsale"))).toBe(false);
+  });
+
+  test("empty HOME + existing $XDG_DATA_HOME/rsale: agent status & setup reuse $XDG_DATA_HOME/rsale", () => {
+    const xdg = join(TMP, `xdg-exist-${n++}`);
+    const xdir = join(xdg, "rsale");
+    mkdirSync(xdir, { recursive: true });
+    const w = world({ XDG_DATA_HOME: xdg });
+    const st = JSON.parse(w.run("agent", "status", "--json").out);
+    expect(st.dataDir).toBe(xdir);
+    const su = w.run("agent", "setup");
+    expect(su.code).toBe(0);
+    expect(JSON.parse(su.out).dataDir).toBe(xdir);
+    expect(existsSync(join(xdir, "cli.token"))).toBe(true);
+    expect(existsSync(w.data)).toBe(false);
+  });
+
+  test("both $HOME/.local/share/rsale and $XDG_DATA_HOME/rsale exist: prefers $HOME/.local/share/rsale", () => {
+    const xdg = join(TMP, `xdg-both-${n++}`);
+    mkdirSync(join(xdg, "rsale"), { recursive: true });
+    const w = world({ XDG_DATA_HOME: xdg });
+    mkdirSync(w.data, { recursive: true });
+    const st = JSON.parse(w.run("agent", "status", "--json").out);
+    expect(st.dataDir).toBe(w.data);
+    const su = w.run("agent", "setup");
+    expect(su.code).toBe(0);
+    expect(JSON.parse(su.out).dataDir).toBe(w.data);
+    expect(existsSync(join(w.data, "cli.token"))).toBe(true);
+    expect(existsSync(join(xdg, "rsale/cli.token"))).toBe(false);
+  });
+
+  test("existing $HOME/.local/share/rustsale-v4 wins over existing $XDG_DATA_HOME/rsale", () => {
+    const xdg = join(TMP, `xdg-v4-${n++}`);
+    mkdirSync(join(xdg, "rsale"), { recursive: true });
+    const w = world({ XDG_DATA_HOME: xdg });
+    const v4 = join(w.home, ".local/share/rustsale-v4");
+    mkdirSync(v4, { recursive: true });
+    expect(JSON.parse(w.run("agent", "status", "--json").out).dataDir).toBe(v4);
+    expect(w.run("agent", "setup").code).toBe(0);
+    expect(existsSync(join(v4, "cli.token"))).toBe(true);
+    expect(existsSync(join(xdg, "rsale/cli.token"))).toBe(false);
+  });
+
+  test("relative XDG_DATA_HOME is ignored and empty --data-dir exits 2", () => {
+    const w = world({ XDG_DATA_HOME: "rel-xdg" });
+    expect(JSON.parse(w.run("agent", "status", "--json").out).dataDir).toBe(w.data);
+    expect(w.run("agent", "status", "--data-dir", "").code).toBe(2);
+    expect(w.run("agent", "setup", "--data-dir", "").code).toBe(2);
+    expect(existsSync(w.data)).toBe(false);
+  });
+
+  test("RS #703 B1: agent status & setup reject invalid --data-dir and RSALE_DATA_DIR with exit 2 and create nothing", () => {
+    const cwd = join(TMP, `b1-cwd-${n++}`);
+    const probe = join(TMP, `b1-probe-${n++}`);
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(probe, { recursive: true });
+    const w = world();
+
+    const runIn = (env: Record<string, string>, ...args: string[]) => {
+      const p = Bun.spawnSync([BIN, "--api-url", "http://127.0.0.1:1", ...args], {
+        cwd,
+        env: { PATH: "/usr/bin:/bin", HOME: w.home, ...env },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+    };
+
+    const badCases: Array<{ extraArgs: string[]; env: Record<string, string> }> = [
+      { extraArgs: ["--data-dir", "rel/dir"], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/sub/../bad`], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/com.rustsale.crm`], env: {} },
+      { extraArgs: ["--data-dir", "-1"], env: {} },
+      { extraArgs: ["--data-dir", ""], env: {} },
+      { extraArgs: [], env: { RSALE_DATA_DIR: "rel/dir" } },
+      { extraArgs: [], env: { RUSTSALE_DATA_DIR: "rel/dir" } },
+    ];
+    for (const c of badCases) {
+      expect(runIn(c.env, "agent", "status", "--json", ...c.extraArgs).code).toBe(2);
+      expect(runIn(c.env, "agent", "setup", ...c.extraArgs).code).toBe(2);
+      expect(readdirSync(cwd)).toEqual([]);
+      expect(readdirSync(probe)).toEqual([]);
+      expect(existsSync(w.data)).toBe(false);
+    }
+  });
+
+  test("RS #703 N1: agent skips regular file at $HOME/.local/share/rsale and selects existing $XDG_DATA_HOME/rsale dir", () => {
+    const xdg = join(TMP, `xdg-n1-${n++}`);
+    const xdir = join(xdg, "rsale");
+    mkdirSync(xdir, { recursive: true });
+    const w = world({ XDG_DATA_HOME: xdg });
+    mkdirSync(join(w.home, ".local/share"), { recursive: true });
+    writeFileSync(w.data, "not a directory\n");
+
+    const st = w.run("agent", "status", "--json");
+    expect(st.code).toBe(0);
+    expect(JSON.parse(st.out).dataDir).toBe(xdir);
+
+    const su = w.run("agent", "setup");
+    expect(su.code).toBe(0);
+    expect(JSON.parse(su.out).dataDir).toBe(xdir);
+    expect(existsSync(join(xdir, "cli.token"))).toBe(true);
+    expect(readFileSync(w.data, "utf8")).toBe("not a directory\n");
+  });
+
+  test("cli_http default cli.token lookup follows the same 4-step rule with XDG_DATA_HOME", async () => {
+    const auth: (string | null)[] = [];
+    const server = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      fetch(r) {
+        auth.push(r.headers.get("authorization"));
+        return Response.json({ ok: true, result: {} });
+      },
+    });
+    const call = async (env: Record<string, string>) => {
+      const p = Bun.spawn([BIN, "--api-url", `http://127.0.0.1:${server.port}`, "inbox", "list"], {
+        env: { PATH: "/usr/bin:/bin", ...env }, stdout: "pipe", stderr: "pipe",
+      });
+      return { code: await p.exited, out: await new Response(p.stdout).text() };
+    };
+    try {
+      // 1. Both exist -> picks $HOME/.local/share/rsale/cli.token
+      const w1 = world();
+      const x1 = join(TMP, `http-x1-${n++}`);
+      mkdirSync(join(x1, "rsale"), { recursive: true });
+      writeFileSync(join(x1, "rsale/cli.token"), "rs_xdg_token\n", { mode: 0o600 });
+      mkdirSync(w1.data, { recursive: true });
+      writeFileSync(join(w1.data, "cli.token"), "rs_home_token\n", { mode: 0o600 });
+      expect((await call({ HOME: w1.home, XDG_DATA_HOME: x1 })).code).toBe(0);
+      expect(auth.at(-1)).toBe("Bearer rs_home_token");
+
+      // 2. Only $XDG_DATA_HOME/rsale exists -> picks $XDG_DATA_HOME/rsale/cli.token
+      const w2 = world();
+      expect((await call({ HOME: w2.home, XDG_DATA_HOME: x1 })).code).toBe(0);
+      expect(auth.at(-1)).toBe("Bearer rs_xdg_token");
+
+      // 3. $HOME/.local/share/rustsale-v4 exists (no rsale) -> picks rustsale-v4/cli.token
+      const w3 = world();
+      mkdirSync(join(w3.home, ".local/share/rustsale-v4"), { recursive: true });
+      writeFileSync(join(w3.home, ".local/share/rustsale-v4/cli.token"), "rs_v4_token\n", { mode: 0o600 });
+      expect((await call({ HOME: w3.home, XDG_DATA_HOME: x1 })).code).toBe(0);
+      expect(auth.at(-1)).toBe("Bearer rs_v4_token");
+
+      // 4. RS #703 B1: invalid --data-dir or RSALE_DATA_DIR must NOT read invalid paths or fall back to $HOME/.local/share/rsale/cli.token
+      const prevHits = auth.length;
+      const badCwd = join(TMP, `http-bad-cwd-${n++}`);
+      mkdirSync(join(badCwd, "rel/dir"), { recursive: true });
+      writeFileSync(join(badCwd, "rel/dir/cli.token"), "rs_rel_token\n", { mode: 0o600 });
+      mkdirSync(join(badCwd, "com.rustsale.crm"), { recursive: true });
+      writeFileSync(join(badCwd, "com.rustsale.crm/cli.token"), "rs_leg_token\n", { mode: 0o600 });
+      const badFlag = Bun.spawn([BIN, "--api-url", `http://127.0.0.1:${server.port}`, "--data-dir", "rel/dir", "inbox", "list"], {
+        cwd: badCwd, env: { PATH: "/usr/bin:/bin", HOME: w1.home, XDG_DATA_HOME: x1 }, stdout: "pipe", stderr: "pipe",
+      });
+      const badFlagOut = await new Response(badFlag.stdout).text();
+      expect(await badFlag.exited).toBe(1);
+      expect(JSON.parse(badFlagOut).error.code).toBe("NO_TOKEN");
+      const badLeg = Bun.spawn([BIN, "--api-url", `http://127.0.0.1:${server.port}`, "--data-dir", join(badCwd, "com.rustsale.crm"), "inbox", "list"], {
+        cwd: badCwd, env: { PATH: "/usr/bin:/bin", HOME: w1.home, XDG_DATA_HOME: x1 }, stdout: "pipe", stderr: "pipe",
+      });
+      const badLegOut = await new Response(badLeg.stdout).text();
+      expect(await badLeg.exited).toBe(1);
+      expect(JSON.parse(badLegOut).error.code).toBe("NO_TOKEN");
+      const badEnv = await call({ HOME: w1.home, XDG_DATA_HOME: x1, RSALE_DATA_DIR: "rel/dir" });
+      expect(badEnv.code).toBe(1);
+      expect(JSON.parse(badEnv.out).error.code).toBe("NO_TOKEN");
+      expect(auth.length).toBe(prevHits);
+    } finally {
+      server.stop(true);
+    }
+  });
+});

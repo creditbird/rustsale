@@ -332,7 +332,7 @@ func_region_effect func=6 slots=4..=6 pre=owned post=owned
 func_region_effect func=7 slots=4..=6 pre=owned post=owned
 func_region_effect func=8 slots=4,7,5 pre=owned post=owned
 func_region_effect func=9 slots=4..=6 pre=owned post=owned
-func_region_effect func=10 slots=4..=6,24 pre=owned post=owned
+func_region_effect func=10 slots=4..=8,24 pre=owned post=owned
 func_region_effect func=11 slot=9 pre=owned post=owned
 func_region_effect func=12 slots=9,5 pre=owned post=owned
 func_region_effect func=13 slot=5 pre=owned post=owned
@@ -4789,6 +4789,13 @@ $rs_hbad = MaskOr $rs_hbad1 $rs_hbad2
 If $rs_hbad
 %4 = 0
 Else
+$rs_h0b = RegionLoad u8x1 5 HTTP_S8_VAL
+$rs_h0 = Cast $rs_h0b
+$rs_habs = CmpEq $rs_h0 47
+$rs_hrel = MaskNot $rs_habs
+If $rs_hrel
+%4 = 0
+Else
 %2 = 0
 Block
 Loop
@@ -4804,6 +4811,7 @@ Br 0
 End
 End
 End
+End
 $rs_nox = CmpEq %3 0
 $rs_noh = CmpEq %4 0
 $rs_nob = MaskAnd $rs_nox $rs_noh
@@ -4811,53 +4819,53 @@ If $rs_nob
 $rs_neg = Sub 0 1
 Return $rs_neg
 End
-# Candidate 1: $XDG_DATA_HOME/rsale
-$rs_hx1 = CmpGt %3 0
-If $rs_hx1
-%5 = Call 154(4096, %3, 0, 0)
+# Candidate 1: $HOME/.local/share/rsale
+$rs_hh1 = CmpGt %4 0
+If $rs_hh1
+%5 = Call 154(6144, %4, 1, 0)
 $rs_c1 = Call 149(0, %5)
 $rs_ok1 = CmpEq $rs_c1 1
 If $rs_ok1
 Return %5
 End
 End
-# Candidate 2: $HOME/.local/share/rsale
+# Candidate 2: $HOME/.local/share/rustsale-v4
 $rs_hh2 = CmpGt %4 0
 If $rs_hh2
-%5 = Call 154(6144, %4, 1, 0)
+%5 = Call 154(6144, %4, 1, 1)
 $rs_c2 = Call 149(0, %5)
 $rs_ok2 = CmpEq $rs_c2 1
 If $rs_ok2
 Return %5
 End
 End
-# Candidate 3: $XDG_DATA_HOME/rustsale-v4
+# Candidate 3: $XDG_DATA_HOME/rsale
 $rs_hx3 = CmpGt %3 0
 If $rs_hx3
-%5 = Call 154(4096, %3, 0, 1)
+%5 = Call 154(4096, %3, 0, 0)
 $rs_c3 = Call 149(0, %5)
 $rs_ok3 = CmpEq $rs_c3 1
 If $rs_ok3
 Return %5
 End
 End
-# Candidate 4: $HOME/.local/share/rustsale-v4
-$rs_hh4 = CmpGt %4 0
-If $rs_hh4
-%5 = Call 154(6144, %4, 1, 1)
+# Candidate 4: $XDG_DATA_HOME/rustsale-v4
+$rs_hx4 = CmpGt %3 0
+If $rs_hx4
+%5 = Call 154(4096, %3, 0, 1)
 $rs_c4 = Call 149(0, %5)
 $rs_ok4 = CmpEq $rs_c4 1
 If $rs_ok4
 Return %5
 End
 End
-# 3. Fallback when none exist: $XDG_DATA_HOME/rsale if XDG_DATA_HOME set, else $HOME/.local/share/rsale
-$rs_fx = CmpGt %3 0
-If $rs_fx
-%5 = Call 154(4096, %3, 0, 0)
+# 3. Fallback when none exist: $HOME/.local/share/rsale if HOME set, else $XDG_DATA_HOME/rsale
+$rs_fh = CmpGt %4 0
+If $rs_fh
+%5 = Call 154(6144, %4, 1, 0)
 Return %5
 End
-%5 = Call 154(6144, %4, 1, 0)
+%5 = Call 154(4096, %3, 0, 0)
 Return %5
 End 0
 # mkparents_serve(len) -> 0 on success, or failing prefix length (> 0) in cli_main.s8[0..fail_len]
