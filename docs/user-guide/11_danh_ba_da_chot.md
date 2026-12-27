@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Danh Bạ Khách Hàng Đã Chốt
+
+![Danh Bạ Khách Hàng Đã Chốt RSale](./images/11_danh_ba_da_chot.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Danh Bạ Đã Chốt"

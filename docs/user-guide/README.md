@@ -32,3 +32,6 @@ Bạn có thể sao chép toàn bộ thư mục này hoặc từng bài viết d
 2. Mở file Markdown tương ứng (ví dụ: `01_bang_dieu_khien.md`).
 3. Nhấn `Ctrl + A` (chọn tất cả) -> `Ctrl + C` (sao chép).
 4. Nhấn `Ctrl + V` vào trang Notion. Toàn bộ Heading, Bảng, Callout, Tip và Danh sách sẽ tự động giữ nguyên cấu trúc.
+5. Kéo thả file ảnh tương ứng trong thư mục `docs/user-guide/images/` vào khối hình ảnh trong Notion.
+
+> **Screenshots policy:** Guide screenshots are generated exclusively with `app/shots/run.sh` using synthetic sample data and must never be captured from a live RSale instance.

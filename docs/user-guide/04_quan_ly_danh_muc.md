@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Quản Lý Danh Mục
+
+![Quản Lý Danh Mục RSale](./images/04_quan_ly_danh_muc.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Quản Lý Danh Mục"

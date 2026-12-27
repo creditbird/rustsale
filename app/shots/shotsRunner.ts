@@ -37,9 +37,20 @@ export function registerShots(enabled: boolean, onlyRaw = "") {
         }
         await app.wait(1500);
         const only = (name: string) => wanted.length === 0 || wanted.includes(name);
+        // Optional per-screen selection so master-detail screens show populated sample details instead of empty panes.
+        const PRE_SHOT_SELECT: Record<string, string> = {
+          scraper: "id:job-demo-job-1",
+          categories: "id:cat-open-1",
+          conversation: "id:inbox-lead:1",
+        };
         for (const id of NAV_IDS.filter(only)) {
           await app.press(`id:nav-${id}`);
           await app.wait(700);
+          const pick = PRE_SHOT_SELECT[id];
+          if (pick && app.shows(pick)) {
+            await app.press(pick);
+            await app.wait(600);
+          }
           await app.screenshot(`${OUT}/${id}-${scheme}-${w}x${h}.png`);
         }
         if (wanted.length > 0) return;

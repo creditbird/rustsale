@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Quét Dữ Liệu Google Maps
+
+![Quét Google Maps Tự Động RSale](./images/02_quet_google_maps.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Quét Google Maps" (Sidebar)

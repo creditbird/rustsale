@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Bảng Kanban Quy Trình Bán Hàng
+
+![Quy Trình Bán Hàng RSale](./images/10_quy_trinh_ban_hang.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Quy Trình Bán Hàng"

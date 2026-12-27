@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Tiếp Cận WhatsApp
+
+![Tiếp Cận WhatsApp RSale](./images/08_tiep_can_whatsapp.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Tiếp Cận WhatsApp"

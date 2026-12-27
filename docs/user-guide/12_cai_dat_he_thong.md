@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Cài Đặt Hệ Thống
+
+![Cài Đặt Hệ Thống RSale](./images/12_cai_dat_he_thong.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Cài Đặt Hệ Thống"
