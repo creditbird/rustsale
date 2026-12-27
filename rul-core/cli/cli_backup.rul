@@ -1,4 +1,4 @@
-# RS-V4 #422 (Mui 2): `rustsale-cli backup --output <file> [--db <path>] [--json]` and
+# RS-V4 #422 (Mui 2): `rustsale-cli backup [--output <file>] [--db <path>] [--force] [--json]` and
 # `rustsale-cli restore --input <file> [--db <path>] [--dry-run] [--json]`.
 # Thin pure-Rul front end for the streaming importer/exporter rul-core/util/backup_restore.rul (module `bk`): parses the flags
 # with cli_http::flag/has_flag, copies the paths into bk.io (input at 0, output at 4096, db at 8192), falls back to
@@ -72,6 +72,7 @@ data seg 0 {
   K_F_INPUT = "--input"
   K_F_DB = "--db"
   K_F_DRY = "--dry-run"
+  K_F_FORCE = "--force"
   K_F_JSON = "--json"
   K_P_DB = "/rustsale.db"
 }
@@ -236,10 +237,12 @@ local %json = 1
 local %dry = 2
 local %r = 3
 local %p = 4
+local %force = 5
 %json = 0
 %dry = 0
 %r = 0
 %p = 0
+%force = 0
 $f15_t1 = Call sqlitx::init()
 $f15_t2 = Call bk::init()
 $f15_t3 = Call 13(K_F_JSON.off, K_F_JSON.len)
@@ -321,6 +324,9 @@ Else
     $f15_zb = Cast u8x1 0
     _ = RegionStore u8x1 4 IO_OUT $f15_zb
   End
+  $f15_ff = Call 13(K_F_FORCE.off, K_F_FORCE.len)
+  %force = $f15_ff
+  $f15_sf = Call bk::set_opt(3, %force)
   $f15_t24 = Call bk::backup_create()
   %r = $f15_t24
 End

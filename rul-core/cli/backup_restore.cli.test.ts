@@ -3,7 +3,7 @@
 //   Run: bun test rul-core/cli/backup_restore.cli.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPO_ROOT, SECRETS, createSchema, readZip, seedFull } from "../util/tests/backup_restore.fixture";
@@ -206,6 +206,113 @@ describe("rustsale-cli backup / restore", () => {
     exits(rr, 1); expect(rr.err).toContain("cannot create the pre-restore backup");
     expect(readdirSync(dst).filter((f) => f.includes("pre-restore"))).toEqual([]);
     expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  test("RS #721: backup refuses --output matching --db or -wal/-shm (direct, relative, symlink, even with --force)", () => {
+    const d = dataDir(true);
+    const dbp = join(d, "rustsale.db");
+    const dbBefore = readFileSync(dbp);
+
+    // Symlink to the DB file and symlink to its parent directory
+    const dbLink = join(tmp, `dblink-${++n}.db`);
+    symlinkSync(dbp, dbLink);
+    const dirLink = join(tmp, `dirlink-${++n}`);
+    symlinkSync(d, dirLink);
+
+    // Direct, relative, symlink-to-file, symlink-dir, and non-existent -wal/-shm sidecars
+    const sameCases: Array<{ label: string; args: string[]; cwd?: string }> = [
+      { label: "direct", args: ["--db", dbp, "--output", dbp] },
+      { label: "direct + --force", args: ["--db", dbp, "--output", dbp, "--force"] },
+      { label: "relative ./", args: ["--db", dbp, "--output", "./rustsale.db"], cwd: d },
+      { label: "relative bare + --force", args: ["--db", dbp, "--output", "rustsale.db", "--force"], cwd: d },
+      { label: "symlink to db", args: ["--db", dbp, "--output", dbLink] },
+      { label: "symlink to db + --force", args: ["--db", dbp, "--output", dbLink, "--force"] },
+      { label: "symlink dir + --force", args: ["--db", dbp, "--output", join(dirLink, "rustsale.db"), "--force"] },
+      { label: "-wal (missing)", args: ["--db", dbp, "--output", `${dbp}-wal`] },
+      { label: "-wal (missing) + --force", args: ["--db", dbp, "--output", `${dbp}-wal`, "--force"] },
+      { label: "-shm (missing)", args: ["--db", dbp, "--output", `${dbp}-shm`] },
+      { label: "-shm (missing) + --force", args: ["--db", dbp, "--output", `${dbp}-shm`, "--force"] },
+      { label: "-wal via symlink dir + --force", args: ["--db", dbp, "--output", join(dirLink, "rustsale.db-wal"), "--force"] },
+      { label: "-shm via relative + --force", args: ["--db", dbp, "--output", "rustsale.db-shm", "--force"], cwd: d },
+    ];
+    for (const c of sameCases) {
+      const r = run(["backup", ...c.args], {}, c.cwd);
+      exits(r, 1);
+      expect(r.err.toLowerCase(), c.label).toContain("source database");
+      expect(readFileSync(dbp).equals(dbBefore), c.label).toBe(true);
+      expect(count(dbp, "SELECT count(*) c FROM messages"), c.label).toBe(12);
+      expect(readdirSync(d).filter((f) => f.startsWith(".rsbak-")), c.label).toEqual([]);
+    }
+    expect(existsSync(`${dbp}-wal`)).toBe(false);
+    expect(existsSync(`${dbp}-shm`)).toBe(false);
+
+    // Also test when -wal and -shm actually exist on disk (WAL mode with active reader)
+    const walDb = new Database(dbp);
+    walDb.exec("PRAGMA journal_mode=WAL");
+    walDb.exec("INSERT INTO categories(name) VALUES ('wal-check-cat')");
+    const walPath = `${dbp}-wal`;
+    const shmPath = `${dbp}-shm`;
+    const walLink = join(tmp, `wallink-${++n}`);
+    symlinkSync(walPath, walLink);
+    try {
+      expect(existsSync(walPath)).toBe(true);
+      const walBefore = readFileSync(walPath);
+      for (const out of [walPath, shmPath, walLink]) {
+        const r = run(["backup", "--db", dbp, "--output", out, "--force"]);
+        exits(r, 1);
+        expect(r.err.toLowerCase()).toContain("source database");
+      }
+      expect(readFileSync(walPath).equals(walBefore)).toBe(true);
+    } finally {
+      walDb.close();
+    }
+    expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(12);
+  });
+
+  test("RS #721: backup refuses to overwrite an existing file without --force; overwrites cleanly with --force (0600)", () => {
+    const d = dataDir(true);
+    const dbp = join(d, "rustsale.db");
+    const dbBefore = readFileSync(dbp);
+
+    // Existing regular file (mode 0644) must NOT be touched without --force
+    const target = join(tmp, `existing-${++n}.rsbak`);
+    const sentinel = Buffer.from("KEEP-MY-EXISTING-FILE-BYTES-1234567890\n");
+    writeFileSync(target, sentinel);
+    chmodSync(target, 0o644);
+
+    const rNoForce = run(["backup", "--db", dbp, "--output", target]);
+    exits(rNoForce, 1);
+    expect(rNoForce.err).toContain("already exists");
+    expect(rNoForce.err).toContain("--force");
+    expect(readFileSync(target).equals(sentinel)).toBe(true);
+    expect(readdirSync(tmp).filter((f) => f.startsWith(".rsbak-"))).toEqual([]);
+
+    // Dangling symlink must also be refused without --force
+    const dangling = join(tmp, `dangling-${++n}.rsbak`);
+    symlinkSync(join(tmp, "does-not-exist-anywhere"), dangling);
+    const rDangling = run(["backup", "--db", dbp, "--output", dangling]);
+    exits(rDangling, 1);
+    expect(rDangling.err).toContain("already exists");
+    expect(lstatSync(dangling).isSymbolicLink()).toBe(true);
+    expect(readdirSync(tmp).filter((f) => f.startsWith(".rsbak-"))).toEqual([]);
+
+    // With --force, existing non-DB file is atomically replaced with a valid 0600 .rsbak
+    const rForce = run(["backup", "--db", dbp, "--output", target, "--force", "--json"]);
+    exits(rForce, 0);
+    const j = JSON.parse(rForce.out.trim());
+    expect(j.outputPath).toBe(target);
+    expect(j.sanitized).toBe(true);
+    expect(j.summary.totalMessages).toBe(12);
+    expect(statSync(target).mode & 0o777).toBe(0o600);
+    const z = readZip(readFileSync(target));
+    expect(z.map((e) => e.name).sort()).toEqual(["database.sqlite", "manifest.json"]);
+    expect(readFileSync(dbp).equals(dbBefore)).toBe(true);
+    expect(readdirSync(tmp).filter((f) => f.startsWith(".rsbak-") || f.endsWith(".tmp"))).toEqual([]);
+
+    // Help mentions --force
+    const bh = run(["backup", "--help"]);
+    exits(bh, 0);
+    expect(bh.out).toContain("--force");
   });
 
 });
