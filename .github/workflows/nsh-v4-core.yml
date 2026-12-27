@@ -750,7 +750,7 @@ jobs:
   # RS #704: build and run rsale-cli natively on Apple Silicon macOS (0 glibc symbols, real dyld + runtime smoke).
   cli-macos-smoke:
     name: rsale-cli macOS arm64 ABI & runtime smoke
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -808,7 +808,7 @@ jobs:
           fi
 
           {
-            echo "### rsale-cli macOS arm64 smoke (\`macos-14\`)"
+            echo "### rsale-cli macOS arm64 smoke (\`macos-15\`)"
             echo "- \`--help\`: OK"
             echo "- \`agent status --json\`: OK"
             echo "- \`serve\` (\`execv\`): OK"
@@ -862,7 +862,7 @@ jobs:
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [core, daemon-e2e, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
+    needs: [core, daemon-e2e, secret-guard, worker-rls, util-cli-sqlite, cli-macos-smoke, zero-new-rust, compact-rul-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
