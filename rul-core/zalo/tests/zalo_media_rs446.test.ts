@@ -353,7 +353,7 @@ describe("RS #446 Track 1A: Zalo media ingest, DB self-heal & multi-format file 
 
   beforeAll(() => {
     rootDir = mkdtempSync(join(tmpdir(), "rs446-zalo-"));
-    const override = process.env.RS446_ZALO_WORKER_BIN;
+    const override = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS446_ZALO_WORKER_BIN;
     if (override && existsSync(override)) {
       zaloBin = override;
     } else {

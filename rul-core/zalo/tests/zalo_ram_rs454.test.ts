@@ -360,7 +360,7 @@ describe("RS #454 T3 zalo-worker steady-state memory", () => {
   let zaloBin = "";
   beforeAll(() => {
     rootDir = mkdtempSync(join(tmpdir(), "rs454-zalo-"));
-    const override = process.env.RS454_ZALO_WORKER_BIN;
+    const override = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS454_ZALO_WORKER_BIN;
     if (override && existsSync(override)) {
       zaloBin = override;
     } else {

@@ -377,20 +377,25 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
   let binPath = "";
 
   beforeAll(() => {
-    buildDir = mkdtempSync(join(tmpdir(), "rs403-zalo-bin-"));
     workDir = mkdtempSync(join(tmpdir(), "rs403-zalo-work-"));
-    const built = Bun.spawnSync({
-      cmd: ["bash", BUILD_SCRIPT, buildDir],
-      cwd: REPO_ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (built.exitCode !== 0) {
-      throw new Error(
-        `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
-      );
+    const preZalo = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN;
+    if (preZalo && existsSync(preZalo)) {
+      binPath = preZalo;
+    } else {
+      buildDir = mkdtempSync(join(tmpdir(), "rs403-zalo-bin-"));
+      const built = Bun.spawnSync({
+        cmd: ["bash", BUILD_SCRIPT, buildDir],
+        cwd: REPO_ROOT,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (built.exitCode !== 0) {
+        throw new Error(
+          `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
+        );
+      }
+      binPath = join(buildDir, "rsale-zalo-worker");
     }
-    binPath = join(buildDir, "rsale-zalo-worker");
     expect(existsSync(binPath)).toBe(true);
   });
 

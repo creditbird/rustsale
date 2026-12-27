@@ -325,7 +325,7 @@ let rootDir = "";
 let zaloBin = "";
 beforeAll(() => {
   rootDir = mkdtempSync(join(tmpdir(), "rs442-zalo-"));
-  const pz = process.env.RS442_ZALO_WORKER_BIN;
+  const pz = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS442_ZALO_WORKER_BIN;
   if (pz) {
     zaloBin = pz;
   } else {

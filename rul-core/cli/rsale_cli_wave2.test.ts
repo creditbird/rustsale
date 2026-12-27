@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 
 const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "../..");
-const RUL = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul");
+const RUL = process.env.RUL_BIN || Bun.which("rul") || join(homedir(), ".cargo/bin/rul");
 const STDLIB = process.env.RUL_STDLIB_DIR ?? [join(homedir(), "Project/rul/stdlib"), join(ROOT, "../rul/stdlib")].find((d) => existsSync(join(d, "sqlite_stmt.rul"))) ?? "";
 const TMP = mkdtempSync(join(tmpdir(), "rs457-cli-"));
 const OUT = join(TMP, "out");

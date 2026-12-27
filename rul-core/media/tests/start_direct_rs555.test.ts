@@ -106,8 +106,9 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "rs555-media-sd-"));
   const dataDir = join(tmpDir, "data");
   const outDir = join(tmpDir, "bin");
-  if (process.env.RUSTSALE_MEDIA_WORKER_BIN && existsSync(process.env.RUSTSALE_MEDIA_WORKER_BIN)) {
-    binPath = process.env.RUSTSALE_MEDIA_WORKER_BIN;
+  const prebuiltMedia = process.env.RSALE_MEDIA_WORKER_BIN || process.env.RUSTSALE_MEDIA_WORKER_BIN;
+  if (prebuiltMedia && existsSync(prebuiltMedia)) {
+    binPath = prebuiltMedia;
   } else {
     const b = Bun.spawnSync(["bash", BUILD_SCRIPT, outDir], { stdout: "pipe", stderr: "pipe" });
     if (b.exitCode !== 0) throw new Error(`build-rul-media-worker failed: ${b.stderr.toString()}`);

@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Quản Lý Tiếp Cận Zalo
+
+![Tiếp Cận Zalo RSale](./images/07_tiep_can_zalo.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Tiếp Cận Zalo"

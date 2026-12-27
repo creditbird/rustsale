@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Quản Lý Khách Hàng Tiềm Năng
+
+![Quản Lý Khách Hàng Tiềm Năng RSale](./images/03_khach_hang_tiem_nang.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Khách Hàng Tiềm Năng"

@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Bảng Điều Khiển Tổng Quan
+
+![Bảng Điều Khiển Hệ Thống RSale](./images/01_bang_dieu_khien.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Bảng Điều Khiển" (Sidebar)

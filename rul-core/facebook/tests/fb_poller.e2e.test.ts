@@ -168,6 +168,11 @@ let pollerBin = "";
 
 beforeAll(() => {
   tmpRoot = mkdtempSync(join(tmpdir(), "rs-356-e2e-"));
+  const prePoller = process.env.RSALE_FB_POLLER_BIN || process.env.RUSTSALE_FB_POLLER_BIN;
+  if (prePoller && existsSync(prePoller)) {
+    pollerBin = prePoller;
+    return;
+  }
   const buildOut = join(tmpRoot, "bin");
   const res = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
     cwd: REPO_ROOT,

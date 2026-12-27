@@ -381,41 +381,52 @@ function startRs415Zalo(uid: string): Rs415Zalo {
 
 beforeAll(async () => {
   workTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsv4-zalo-e2e-"));
-  const binDir = path.join(workTmpDir, "bin");
-  fs.mkdirSync(binDir, { recursive: true, mode: 0o700 });
 
-  const bld = Bun.spawn(["bash", BUILD_SCRIPT, binDir], {
-    cwd: REPO_ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const bldOut = await new Response(bld.stdout).text();
-  const bldErr = await new Response(bld.stderr).text();
-  const code = await bld.exited;
-  if (code !== 0) {
-    throw new Error(`build-rul-zalo-worker.sh failed (exit ${code}): ${bldErr}`);
-  }
-  workerBin = bldOut.trim().split("\n").pop()!.trim();
-  if (!fs.existsSync(workerBin)) {
-    throw new Error(`Expected worker binary not found at ${workerBin}`);
+  const preZalo = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN;
+  if (preZalo && fs.existsSync(preZalo)) {
+    workerBin = preZalo;
+  } else {
+    const binDir = path.join(workTmpDir, "bin");
+    fs.mkdirSync(binDir, { recursive: true, mode: 0o700 });
+
+    const bld = Bun.spawn(["bash", BUILD_SCRIPT, binDir], {
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const bldOut = await new Response(bld.stdout).text();
+    const bldErr = await new Response(bld.stderr).text();
+    const code = await bld.exited;
+    if (code !== 0) {
+      throw new Error(`build-rul-zalo-worker.sh failed (exit ${code}): ${bldErr}`);
+    }
+    workerBin = bldOut.trim().split("\n").pop()!.trim();
+    if (!fs.existsSync(workerBin)) {
+      throw new Error(`Expected worker binary not found at ${workerBin}`);
+    }
   }
 
-  const rulBinDir = path.join(workTmpDir, "bin-rul");
-  fs.mkdirSync(rulBinDir, { recursive: true, mode: 0o700 });
-  const rulBld = Bun.spawn(["bash", RUL_WORKER_BUILD_SCRIPT, rulBinDir], {
-    cwd: REPO_ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const rulOut = await new Response(rulBld.stdout).text();
-  const rulErr = await new Response(rulBld.stderr).text();
-  const rulCode = await rulBld.exited;
-  if (rulCode !== 0) {
-    throw new Error(`build-rul-worker.sh failed (exit ${rulCode}): ${rulErr}`);
-  }
-  rulWorkerBin = rulOut.trim().split("\n").pop()!.trim();
-  if (!fs.existsSync(rulWorkerBin)) {
-    throw new Error(`Expected rul worker binary not found at ${rulWorkerBin}`);
+  const preRul = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN;
+  if (preRul && fs.existsSync(preRul)) {
+    rulWorkerBin = preRul;
+  } else {
+    const rulBinDir = path.join(workTmpDir, "bin-rul");
+    fs.mkdirSync(rulBinDir, { recursive: true, mode: 0o700 });
+    const rulBld = Bun.spawn(["bash", RUL_WORKER_BUILD_SCRIPT, rulBinDir], {
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const rulOut = await new Response(rulBld.stdout).text();
+    const rulErr = await new Response(rulBld.stderr).text();
+    const rulCode = await rulBld.exited;
+    if (rulCode !== 0) {
+      throw new Error(`build-rul-worker.sh failed (exit ${rulCode}): ${rulErr}`);
+    }
+    rulWorkerBin = rulOut.trim().split("\n").pop()!.trim();
+    if (!fs.existsSync(rulWorkerBin)) {
+      throw new Error(`Expected rul worker binary not found at ${rulWorkerBin}`);
+    }
   }
 });
 

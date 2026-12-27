@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-68
+- UI/UX, CLI & CI hygiene (#710/#713, #703/#714, #705/#708): redesign category selection and management UI/UX (searchable CategorySelect, cleaner Leads/CampaignCenter/OutreachLeads/Categories/LeadDetail/LeadImportDialog), unify XDG_DATA_HOME dataDir resolution across rsale-cli, desktop app, and launcher, and enforce sample-data-only guard for the public repository; includes everything in 0.1.0-67 (0 Rust, no schema change)
+
 * Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-67
 - Maps scraper & UI (#682/#683, #684/#685, #702/#709): reload unloaded Maps place pages once before retryable fault, restore "Retry email" button on Maps scraper screen, and write final job status once; CLI, MCP & agent guide (#688/#699, #689/#694/#700, #690/#691/#697, #692/#698, #693/#701): fix contacts timeline empty page, default --data-dir and create missing parent dirs in serve, keep total and paging keys for --fields on empty lists, list MCP tool names/scopes in bundled guide, and isolate CLI install test; docs & test fixtures (#695/#696, #705/#707): remove outdated v0.1.17 screenshots and use sample data in tests; includes everything in 0.1.0-66 (0 Rust, no schema change)
 
