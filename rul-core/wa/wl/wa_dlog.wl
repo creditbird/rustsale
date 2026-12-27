@@ -149,6 +149,10 @@ data DL_K_PROC str " proc=";
 data DL_E_OBUS str "ob_usync";
 data DL_E_OBPK str "ob_pk";
 data DL_E_OBPKE str "ob_pke";
+data DL_E_OBTX str "ob_tx";
+data DL_E_OBRRX str "ob_retry_rx";
+data DL_E_OBRTX str "ob_retry_tx";
+data DL_K_KEYS str " keys=";
 data DL_K_IQE str " iq_err=";
 data DL_K_DEVS str " devs=";
 data DL_K_RDEVS str " rdevs=";
@@ -618,6 +622,35 @@ func dl_ob_pke(th, np) {
   p = dl_n(p, DL_K_WHYC.off, DL_K_WHYC.len, ld64le(MD_PK_WHY));
   p = dl_n(p, DL_K_MISS.off, DL_K_MISS.len, ld64le(MD_PK_MISS));
   p = dl_n(p, DL_K_LID.off, DL_K_LID.len, ld64le(MD_RLIDL) > 0 ? 1 : 0);
+  return dl_emit(p);
+}
+// RS #724: PII-safe line per 1:1 message handed to the server: copies for the contact's devices (np), copies for our own devices (own), LID addressed (lid)
+func dl_ob_tx(th, lid) {
+  let p = dl_beg(DL_E_OBTX.off, DL_E_OBTX.len);
+  p = dl_jid(p, sp_off(th), sp_len(th));
+  p = dl_n(p, DL_K_DEVS.off, DL_K_DEVS.len, ld64le(MD_N));
+  p = dl_n(p, DL_K_NP.off, DL_K_NP.len, ld64le(MD_SENT));
+  p = dl_n(p, DL_K_OWN.off, DL_K_OWN.len, ld64le(MD_WR) - ld64le(MD_SENT));
+  p = dl_n(p, DL_K_LID.off, DL_K_LID.len, lid);
+  return dl_emit(p);
+}
+// RS #724: PII-safe incoming retry receipt received (masked sender + retry count + has_keys + reject code 0=accepted)
+func dl_ob_retry_rx(fr, cnt, keys, why) {
+  let p = dl_beg(DL_E_OBRRX.off, DL_E_OBRRX.len);
+  if (fr != 0 && sp_len(fr) > 0) { p = dl_jid(p, sp_off(fr), sp_len(fr)); }
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, cnt);
+  p = dl_n(p, DL_K_KEYS.off, DL_K_KEYS.len, keys);
+  p = dl_n(p, DL_K_WHYC.off, DL_K_WHYC.len, why);
+  return dl_emit(p);
+}
+// RS #724: PII-safe retry resend outcome (masked sender + retry count + pkmsg flag + ok/why_code)
+func dl_ob_retry_tx(fr, cnt, pk, why) {
+  let p = dl_beg(DL_E_OBRTX.off, DL_E_OBRTX.len);
+  if (fr != 0 && sp_len(fr) > 0) { p = dl_jid(p, sp_off(fr), sp_len(fr)); }
+  p = dl_n(p, DL_K_N.off, DL_K_N.len, cnt);
+  p = dl_n(p, DL_K_TYPE.off, DL_K_TYPE.len, pk);
+  p = dl_n(p, DL_K_OK.off, DL_K_OK.len, why == 0 ? 1 : 0);
+  if (why != 0) { p = dl_n(p, DL_K_WHYC.off, DL_K_WHYC.len, why); }
   return dl_emit(p);
 }
 // periodic counters line (monotonic now in ms): first call only arms the timer
