@@ -164,4 +164,48 @@ describe("rustsale-cli backup / restore", () => {
     const help = run(["--help"]).out + run(["backup", "--help"]).out + run(["restore", "--help"]).out;
     expect(help).toContain("backup"); expect(help).toContain("restore"); expect(help.toLowerCase()).not.toContain("v" + "3");
   });
+
+  // Every data page after the first is overwritten: the db still opens, but VACUUM INTO fails part-way.
+  function corrupt(p: string) {
+    const b = readFileSync(p); b.fill(0xff, 4096); writeFileSync(p, b);
+  }
+
+  test("taken .pre-restore names (and a stray .part) are left intact; the new 0600 backup gets a suffix", () => {
+    const src = dataDir(true); const bak = join(tmp, `o${++n}.rsbak`);
+    exits(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]), 0);
+    const dst = dataDir(false); const taken: string[] = [];
+    const t0 = Math.floor(Date.now() / 1000);
+    // every unsuffixed name the current second could pick is taken, plus a stray .part next to the first suffix
+    for (let t = t0 - 2; t <= t0 + 30; t++) {
+      for (const f of [`rustsale.db.pre-restore-${t}.bak`, `rustsale.db.pre-restore-${t}-1.bak.part`]) {
+        writeFileSync(join(dst, f), "taken"); taken.push(f);
+      }
+    }
+    exits(run(["restore", "--input", bak, "--db", join(dst, "rustsale.db")]), 0);
+    for (const f of taken) expect(readFileSync(join(dst, f)).toString()).toBe("taken");
+    const made = readdirSync(dst).filter((f) => f.includes(".pre-restore-") && !taken.includes(f));
+    expect(made.length).toBe(1);
+    expect(made[0]).toMatch(/\.pre-restore-\d+-2\.bak$/);
+    expect(statSync(join(dst, made[0]!)).mode & 0o777).toBe(0o600);
+    expect(count(join(dst, made[0]!), "SELECT count(*) c FROM messages")).toBe(0);
+  });
+
+  test("a failed snapshot or pre-restore backup leaves no partial file, empty file or temp dir behind", () => {
+    const scratch = join(tmp, `scratch${++n}`); mkdirSync(scratch);
+    const bad = dataDir(true); corrupt(join(bad, "rustsale.db"));
+    const out = join(tmp, `o${++n}.rsbak`);
+    const r = run(["backup", "--db", join(bad, "rustsale.db"), "--output", out], { TMPDIR: scratch });
+    exits(r, 1); expect(r.err).toContain("cannot snapshot the database");
+    expect(existsSync(out)).toBe(false);
+    expect(readdirSync(scratch)).toEqual([]);
+
+    const src = dataDir(true); const bak = join(tmp, `o${++n}.rsbak`);
+    exits(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]), 0);
+    const dst = dataDir(true); corrupt(join(dst, "rustsale.db"));
+    const rr = run(["restore", "--input", bak, "--db", join(dst, "rustsale.db")], { TMPDIR: scratch });
+    exits(rr, 1); expect(rr.err).toContain("cannot create the pre-restore backup");
+    expect(readdirSync(dst).filter((f) => f.includes("pre-restore"))).toEqual([]);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
 });

@@ -223,6 +223,7 @@ ffi 29 lib="libcrypto.so.3" sym="SHA256_Init" params=i64 ret=i64 worker_safe=tru
 ffi 30 lib="libcrypto.so.3" sym="SHA256_Update" params=i64,i64,i64 ret=i64 worker_safe=true
 ffi 31 lib="libcrypto.so.3" sym="SHA256_Final" params=i64,i64 ret=i64 worker_safe=true
 ffi 32 lib="libsqlite3.so.0" sym="sqlite3_open_v2" params=ptr_nul,ptr_mut,i64,ptr_ro ret=i64 worker_safe=true
+ffi 33 lib="libc.so.6" sym="umask" params=i64 ret=i64 worker_safe=true
 
 data seg 0 {
   K_HEXD = "0123456789abcdef"
@@ -281,6 +282,7 @@ data seg 0 {
   K_RSBAK = ".rsbak"
   K_PREFIX = ".pre-restore-"
   K_BAKEXT = ".bak"
+  K_PARTSFX = ".part"
   K_WALSFX = "-wal"
   K_E_URIA = "?mode=ro&immutable=1"
   K_E_URIB = "?mode=ro"
@@ -4523,8 +4525,14 @@ $fn_101 = Func 101
 local %dstoff = 0
 local %n = 1
 local %rc = 2
+local %old = 3
 %n = 0
 %rc = 0
+%old = 0
+# VACUUM INTO creates the target itself (some SQLite builds, e.g. Apple's, refuse a pre-created empty file); umask 077 makes it 0600 from the start
+$f101_m1 = Add 63 0
+$f101_m2 = FfiCall i64x1 a=33 b=$f101_m1 c=none d=none
+%old = $f101_m2
 $f101_t1 = Call 42(Q_SNAP.off, Q_SNAP.len)
 %n = $f101_t1
 $f101_t2 = Call 3(%n, 1)
@@ -4534,6 +4542,8 @@ $f101_t4 = MaskNot $f101_t3
 If $f101_t4
   $f101_t5 = Add 1 0
   $f101_t6 = Sub 0 $f101_t5
+  $f101_r1a = Add %old 0
+  $f101_r1b = FfiCall i64x1 a=33 b=$f101_r1a c=none d=none
   Return $f101_t6
 End
 $f101_t7 = Call 83(1, 1, %dstoff)
@@ -4544,6 +4554,8 @@ If $f101_t9
   $f101_t10 = Call 8(1)
   $f101_t11 = Add 1 0
   $f101_t12 = Sub 0 $f101_t11
+  $f101_r2a = Add %old 0
+  $f101_r2b = FfiCall i64x1 a=33 b=$f101_r2a c=none d=none
   Return $f101_t12
 End
 $f101_t13 = Call 6(1)
@@ -4554,8 +4566,12 @@ $f101_t16 = MaskNot $f101_t15
 If $f101_t16
   $f101_t17 = Add 1 0
   $f101_t18 = Sub 0 $f101_t17
+  $f101_r3a = Add %old 0
+  $f101_r3b = FfiCall i64x1 a=33 b=$f101_r3a c=none d=none
   Return $f101_t18
 End
+$f101_r4a = Add %old 0
+$f101_r4b = FfiCall i64x1 a=33 b=$f101_r4a c=none d=none
 Return 0
 End 0
 
@@ -4629,18 +4645,6 @@ $f102_t30 = Call 95(24576, K_SL_ZIP.off, K_SL_ZIP.len)
 $f102_t31 = Add 54 0
 $f102_t32 = Add 1 0
 _ = RegionStore i64x1 7 $f102_t31 $f102_t32
-$f102_t33 = Call 52(16384)
-%fd = $f102_t33
-$f102_t34 = CmpLt %fd 0
-If $f102_t34
-  $f102_t35 = Add 16384 0
-  $f102_t36 = Add 0 0
-  $f102_t37 = Cast u8x1 $f102_t36
-  _ = RegionStore u8x1 4 $f102_t35 $f102_t37
-  $f102_t38 = Add 112 0
-  $f102_t39 = Sub 0 $f102_t38
-  Return $f102_t39
-End
 $f102_t41 = Call 81(8192, 65)
 %rc = $f102_t41
 $f102_t42 = CmpEq %rc 0
@@ -5363,7 +5367,18 @@ Block
     $f112_t10 = CmpLt %fd 0
     $f112_t11 = MaskNot $f112_t10
     If $f112_t11
-      Br 2
+      $f112_u1 = Call 44(20480, 61440)
+      $f112_u2 = Call 45(61440, K_PARTSFX.off, K_PARTSFX.len)
+      $f112_u3 = Call 58(61440)
+      $f112_u4 = CmpEq $f112_u3 0
+      If $f112_u4
+        Br 3
+      End
+      # someone else's .part is in the way: release our reservation and take the next name
+      $f112_u5 = Call 59(20480)
+      $f112_u6 = Add 1 0
+      $f112_u7 = Sub 0 $f112_u6
+      %fd = $f112_u7
     End
     $f112_t12 = Add %k 1
     %k = $f112_t12
@@ -5380,12 +5395,33 @@ If $f112_t13
   $f112_t18 = Sub 0 $f112_t17
   Return $f112_t18
 End
-$f112_t20 = Call 101(20480)
+$f112_t20 = Call 101(61440)
 %rc = $f112_t20
 $f112_t21 = CmpEq %rc 0
-$f112_t22 = MaskNot $f112_t21
-If $f112_t22
-  $f112_t23 = Call 59(20480)
+If $f112_t21
+  $f112_t22 = Add 1 0
+  $f112_t23 = Sub 0 $f112_t22
+  %rc = $f112_t23
+  $f112_t29 = Call 51(61440)
+  %fd = $f112_t29
+  $f112_t30 = CmpLt %fd 0
+  $f112_t31 = MaskNot $f112_t30
+  If $f112_t31
+    $f112_t32 = Call 14(%fd, 384)
+    %rc = $f112_t32
+    $f112_t33 = Call 16(%fd)
+  End
+  $f112_t34 = CmpEq %rc 0
+  If $f112_t34
+    $f112_t35 = Call 28(61440, 20480)
+    %rc = $f112_t35
+  End
+End
+$f112_t36 = CmpEq %rc 0
+$f112_t37 = MaskNot $f112_t36
+If $f112_t37
+  $f112_t38 = Call 59(61440)
+  $f112_t39 = Call 59(20480)
   $f112_t24 = Add 20480 0
   $f112_t25 = Add 0 0
   $f112_t26 = Cast u8x1 $f112_t25
@@ -5393,14 +5429,6 @@ If $f112_t22
   $f112_t27 = Add 105 0
   $f112_t28 = Sub 0 $f112_t27
   Return $f112_t28
-End
-$f112_t29 = Call 51(20480)
-%fd = $f112_t29
-$f112_t30 = CmpLt %fd 0
-$f112_t31 = MaskNot $f112_t30
-If $f112_t31
-  $f112_t32 = Call 14(%fd, 384)
-  $f112_t33 = Call 16(%fd)
 End
 Return 0
 End 0
