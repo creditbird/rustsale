@@ -467,3 +467,4 @@ include "wa_campdb.wl";
 include "wa_avdb.wl";
 include "wa_astdb.wl";
 include "wa_meddb.wl";
+include "wa_retdb.wl";

@@ -1950,6 +1950,8 @@ export class MockWaEdgeServer {
   failPreKeyFetch = false;
   /** RS #469: jids left out of prekey fetch answers (device absent from the <list>) */
   readonly skipBundleFor = new Set<string>();
+  /** RS #724: decides per prekey fetch: an IQ error code, "ignore" (no answer) or undefined (the normal answer). */
+  preKeyReply: ((jids: string[]) => number | "ignore" | undefined) | null = null;
   readonly groupRequests: Array<{ iqId: string; groupJid: string }> = [];
   /** RS #479 A1: every `<iq xmlns="w:sync:app:state" type="set"><sync><collection name version return_snapshot/>` the worker sent (in order). */
   readonly appStateRequests: Array<{ iqId: string; collection: string; version: number; returnSnapshot: string; atMs: number }> = [];
@@ -2616,6 +2618,12 @@ export class MockWaEdgeServer {
                 : [];
               const jids = users.map((u) => u.attrs.jid!);
               instanceRef.preKeyFetchRequests.push({ iqId: n.attrs.id ?? "pk-get", jids });
+              const rule = instanceRef.preKeyReply?.(jids);
+              if (rule === "ignore") return;
+              if (typeof rule === "number") {
+                activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "pk-get", type: "error", from: "s.whatsapp.net" }, content: [{ tag: "error", attrs: { code: String(rule), text: "bad-request" } }] });
+                return;
+              }
               if (instanceRef.failPreKeyFetch) {
                 activeConn.sendNode({ tag: "iq", attrs: { id: n.attrs.id ?? "pk-get", type: "error", from: "s.whatsapp.net" }, content: [{ tag: "error", attrs: { code: "406", text: "not-acceptable" } }] });
                 return;

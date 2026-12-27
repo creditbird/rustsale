@@ -84,6 +84,7 @@ import wa_store::store_device_save(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_device_load(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_identity_put(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_identity_get(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_get(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_put(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_proto::pbw_init(4) @mem,io,aux;
@@ -158,6 +159,7 @@ import wa_db_bridge::db_pick_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_logged_out(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_media_get(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_media_set(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_rr_load(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_disconnect_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::unlink_family(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -335,6 +337,7 @@ include "wa_astate.wl";
 include "wa_astate_ks.wl";
 include "wa_astate_sync.wl";
 include "wa_media_dl.wl";
+include "wa_retry.wl";
 
 // ---- login state (L_LG) ----
 // WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to

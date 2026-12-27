@@ -1025,6 +1025,12 @@ func node_receipt(n) {
   if (idv < 0 || fr < 0) { return 0; }
   let part = tp_attr(n, X_PART.off, X_PART.len);
   let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
+  // RS #724: incoming <receipt type="retry">: ack right away and queue the resend without touching delivery status
+  if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), X_RETRY.off, X_RETRY.len)) {
+    send_ack(idv, fr, ty, part);
+    rr_on_receipt(n, idv, fr, part);
+    return 0;
+  }
   rec_reset();
   rec_header(n, fr, part);
   st64le(RC_KIND, 4);

@@ -1425,6 +1425,7 @@ func md_job_reset() {
   st64le(MD_US_ERR, 0); st64le(MD_PK_IQE, 0);
   st64le(MD_PK_REQ, 0); st64le(MD_PK_RX, 0); st64le(MD_PK_OK, 0); st64le(MD_PK_FAIL, 0);
   st64le(MD_PK_MISS, 0); st64le(MD_PK_UERR, 0); st64le(MD_PK_WHY, 0); st64le(MD_PK_HASO, 0);
+  st64le(MD_OTRY, 0);
   return 0;
 }
 
@@ -1930,15 +1931,184 @@ func md_send_us(now, th, grp) {
   return 0;
 }
 
-// entries that have neither a session, a bundle nor a failure mark (when MD_PK_SOLO != 0, own devices are excluded)
+// ======================= RS #724: our own devices and the account's two addresses =======================
+// Our phone writes to us from <our LID>@lid, so its Signal session is stored under that address, while a phone-number chat lists our devices as
+// <our number>@s.whatsapp.net. WhatsApp takes ONE namespace per stanza (mixed <participants> are refused as a whole), so the address on the wire
+// follows the chat and the session address is looked up separately, LID first. Flags of an own entry (bit 0): 2 session, 4 bundle, 8 given up,
+// 16 gets a <to> in this stanza, 32 its session lives under the account's OTHER address.
+
+// our device entry e under the other address (phone number <-> LID) into MD_ALTJ. Length / 0 when that address is unknown
+func md_own_alt(e) {
+  let u = ld64le(SUP_LID);
+  let sv = X_LIDS.off;
+  let sn = X_LIDS.len;
+  if (jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len)) { u = ld64le(SUP_USER); sv = X_SWAJ.off; sn = X_SWAJ.len; }
+  if (u <= 0) { return 0; }
+  let p = ap_i(MD_ALTJ, u);
+  let d = md_jid_dev(e + 16, ld64le(e));
+  if (d > 0) { mem[p] = 58; p = ap_i(p + 1, d); }
+  p = ap_cd(p, sv, sn);
+  return p - MD_ALTJ;
+}
+
+// address of the Signal session of entry e (valid until the next md_own_alt)
+func md_sess_jid(e) {
+  if ((ld64le(e + 8) & 32) != 0) { return sp_mk(MD_ALTJ, md_own_alt(e)); }
+  return sp_mk(e + 16, ld64le(e));
+}
+
+// 1 a Signal session is stored for the address / 0 none / -1 store error. The session store is open.
+func md_has_sess(js) {
+  let sl = wa_store::store_session_get(js, M_SESS, M_SESS_CAP);
+  if (sl > 0) { zero(M_SESS, sl); return 1; }
+  if (sl == 0 - 42) { return 0; }
+  return 0 - 1;
+}
+
+// finds the session of our own device entry e: under our LID first, then under the phone number; without one a new session belongs to the LID.
+// Sets the flags 2 and 32. 0 / -1 store error
+func md_own_sess(e) {
+  let f = ld64le(e + 8) & 29;
+  let al = md_own_alt(e);
+  let x = 0;
+  if (al > 0 && !jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len)) { x = 32; }
+  st64le(e + 8, f | x);
+  let r = md_has_sess(md_sess_jid(e));
+  if (r == 0 && al > 0) {
+    st64le(e + 8, f | (32 - x));
+    r = md_has_sess(md_sess_jid(e));
+    if (r > 0) { x = 32 - x; }
+  }
+  if (r > 0) { f = f | 2; }
+  st64le(e + 8, f | x);
+  if (r < 0) { return 0 - 1; }
+  return 0;
+}
+
+// 1 when the stanza goes to a LID (the choice md_to makes; before a device of the contact is usable: the likely one)
+func md_to_lid(th) {
+  let only = md_rdev_usable();
+  let n = ld64le(MD_N);
+  let i = 0;
+  let any = 0;
+  let pn = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 9) == 0 && (only == 0 || (f & 6) != 0)) {
+      any = 1;
+      if (!jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len)) { pn = 1; }
+    }
+    i += 1;
+  }
+  if (any != 0 && pn == 0) { return 1; }
+  if (ld64le(MD_LID_TRY) != 0 && ld64le(MD_RLIDL) > 0) { return 1; }
+  return md_lm(th, 0);
+}
+
+// addresses our own devices in the namespace of the stanza (lid = md_to_lid). A device without an address there, or listed twice, is taken off the list.
+func md_own_ns(lid) {
+  let i = 0;
+  while (i < ld64le(MD_N)) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    let keep = 1;
+    if ((f & 1) != 0 && jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len) != lid) {
+      let al = md_own_alt(e);
+      keep = 0;
+      if (al > 0 && al <= 47 && md_find_dev(MD_ALTJ, al) < 0) {
+        zero(e + 16, 48);
+        cpy(e + 16, MD_ALTJ, al);
+        st64le(e, al);
+        st64le(e + 8, 1 | (f & 4));
+        keep = 1;
+      }
+    }
+    if (keep != 0) { i += 1; }
+    else {
+      let last = ld64le(MD_N) - 1;
+      if (i < last) {
+        cpy(e, MD_DEV + last * 64, 64);
+        cpy(MD_BND + i * 256, MD_BND + last * 256, 256);
+      }
+      st64le(MD_N, last);
+    }
+  }
+  return 0;
+}
+
+// our own device entry known under the jid mem[so..so+sn) by its other address, or -1
+func md_find_own(so, sn) {
+  let cl = md_jid_canon(so, sn, MD_JCAN);
+  if (cl <= 0) { return 0 - 1; }
+  let cnt = ld64le(MD_N);
+  let k = 0;
+  while (k < cnt) {
+    let e = MD_DEV + k * 64;
+    if ((ld64le(e + 8) & 1) != 0 && md_own_alt(e) == cl && ceq(MD_ALTJ, MD_JCAN, cl) != 0) { return k; }
+    k += 1;
+  }
+  return 0 - 1;
+}
+
+// Our own devices without a session or a bundle: ONE request of their own, under our LID, once the contact can be served. Its outcome never decides
+// about the contact's message (see md_own_done). 1 waiting / 0 nothing to ask / -1 finished (failed)
+func md_own_fetch(now) {
+  if (ld64le(MD_OTRY) != 0 || ld64le(SUP_LID) <= 0 || now < ld64le(MD_OCD) || md_rdev_usable() == 0) { return 0; }
+  let n = ld64le(MD_N);
+  let i = 0;
+  let m = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 1) != 0 && (f & 6) == 0) {
+      f = 1;
+      if (!jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len)) { f = 33; }
+      st64le(e + 8, f);
+      m += 1;
+    }
+    i += 1;
+  }
+  if (m == 0) { return 0; }
+  st64le(MD_OTRY, 1);
+  st64le(MD_PK_SOLO, 2);
+  if (md_send_pk(now) < 0) { return 0 - 1; }
+  st64le(OB_DL, now + MD_OWN_MS);
+  return 1;
+}
+
+// the request of md_own_fetch is over (answered, refused or timed out): a device still without a bundle goes without a copy of this message
+func md_own_done() {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let left = 0;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 1) != 0 && (f & 6) == 0) { st64le(e + 8, f | 8); left += 1; }
+    i += 1;
+  }
+  if (left > 0) { st64le(MD_OCD, now_ms() + MD_OCD_MS); }
+  st64le(MD_PK_SOLO, 1);
+  return 0;
+}
+
+// 1 when an entry with the flags f belongs into the prekey request: no session, no bundle, not given up. solo 0 all / 1 the contact's devices / 2 our own
+func md_pk_want(f, solo) {
+  if ((f & 14) != 0) { return 0; }
+  if (solo == 1 && (f & 1) != 0) { return 0; }
+  if (solo == 2 && (f & 1) == 0) { return 0; }
+  return 1;
+}
+
+// entries the next prekey request has to ask for (see md_pk_want)
 func md_missing() {
   let n = ld64le(MD_N);
   let solo = ld64le(MD_PK_SOLO);
   let i = 0;
   let m = 0;
   while (i < n) {
-    let f = ld64le(MD_DEV + i * 64 + 8);
-    if ((f & 14) == 0 && (solo == 0 || (f & 1) == 0)) { m += 1; }
+    if (md_pk_want(ld64le(MD_DEV + i * 64 + 8), solo) != 0) { m += 1; }
     i += 1;
   }
   return m;
@@ -1971,10 +2141,12 @@ func md_send_pk(now) {
   while (i < n) {
     let e = MD_DEV + i * 64;
     let f = ld64le(e + 8);
-    if ((f & 14) == 0 && (solo == 0 || (f & 1) == 0)) {
+    if (md_pk_want(f, solo) != 0) {
       if ((f & 1) != 0) { st64le(MD_PK_HASO, 1); }
+      let js = sp_mk(e + 16, ld64le(e));
+      if (solo == 2) { js = md_sess_jid(e); }
       p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
-      p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), sp_mk(e + 16, ld64le(e)));
+      p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), js);
     }
     i += 1;
   }
@@ -2115,6 +2287,8 @@ func md_parse_bundles(n) {
         if (pv < 0) { pv = tp_attr(q, U_PHONENUM.off, U_PHONENUM.len); }
         if (pv >= 0) { k = md_find_dev(sp_off(pv), sp_len(pv)); }
       }
+      // RS #724: our own device answered under the account's other address
+      if (grp == 0 && k < 0 && jv >= 0) { k = md_find_own(sp_off(jv), sp_len(jv)); }
       // RS #559: for 1:1 PN chats only, server may return <user jid="<lid>[:dev]@lid"> matching learned MD_RLID
       if (grp == 0 && k < 0 && jv >= 0 && ld64le(MD_RLIDL) > 0 && jid_is(sp_off(jv), sp_len(jv), X_LIDS.off, X_LIDS.len) != 0) {
         let rlu = jid_user_num(MD_RLID, ld64le(MD_RLIDL));
@@ -2177,9 +2351,13 @@ func md_sessions() {
     let e = MD_DEV + i * 64;
     let f = ld64le(e + 8);
     if ((f & 10) == 0) {
-      let sl = wa_store::store_session_get(sp_mk(e + 16, ld64le(e)), M_SESS, M_SESS_CAP);
-      if (sl > 0) { st64le(e + 8, f | 2); zero(M_SESS, sl); }
-      else if (sl != 0 - 42) { wa_store::store_close(); return ob_fail(0, OE_SESSR.off, OE_SESSR.len); }
+      let r = 0;
+      if ((f & 1) != 0) { r = md_own_sess(e); }
+      else {
+        r = md_has_sess(md_sess_jid(e));
+        if (r > 0) { st64le(e + 8, f | 2); }
+      }
+      if (r < 0) { wa_store::store_close(); return ob_fail(0, OE_SESSR.off, OE_SESSR.len); }
     }
     i += 1;
   }
@@ -2202,13 +2380,22 @@ func md_plan(now, th) {
       if (grp != 0) { return ob_fail(0, OE_USF.off, OE_USF.len); }
       st64le(MD_N, 0);
       md_dev_add(sp_off(th), sp_len(th), 0);
+      // RS #724: no device list, but our phone still gets its copy when it has a session (no extra request for it)
+      md_dev_add(MD_OWN, ld64le(MD_OWNL), 0);
+      st64le(MD_PK_SOLO, 1);
+      st64le(MD_OTRY, 1);
       md_list_done(th, grp);
     } else {
       return md_send_us(now, th, grp);
     }
   }
+  if (grp == 0) { md_own_ns(md_to_lid(th)); }
   if (md_sessions() < 0) { return 0 - 1; }
   if (md_missing() > 0 && ld64le(MD_BF) == 0) { return md_send_pk(now); }
+  if (grp == 0) {
+    let o = md_own_fetch(now);
+    if (o != 0) { return o < 0 ? 0 - 1 : 0; }
+  }
   return 1;
 }
 
@@ -2257,6 +2444,19 @@ func sd_enc(p, typ, cl, wm) {
   return p;
 }
 
+// Encrypts mem[src..src+sn) with the session M_SESS[0..sl) of the address js into OB_ENC and stores the advanced session (M_SESS is wiped).
+// (message type << 32) | length / -2 session write / -4 encryption failed
+func sd_seal(js, sl, src, sn) {
+  let er = wa_signal::sig_encrypt(sp_mk(M_SESS, sl), sp_mk(src, sn), sp_mk(M_SESS2, M_SESS_CAP), sp_mk(OB_ENC, OB_BUF_CAP));
+  if (er < 0) { zero(M_SESS, sl); return 0 - 4; }
+  let nl = wa_signal::sig_last_sess_len();
+  let pr = wa_store::store_session_put(js, sp_mk(M_SESS2, nl), now_s());
+  zero(M_SESS, sl);
+  zero(M_SESS2, nl);
+  if (pr < 0) { zero(OB_ENC, er & 0xFFFFFFFF); return 0 - 2; }
+  return er;
+}
+
 // Encrypts mem[src..src+sn) for the device entry ei (existing session or X3DH from its bundle, saved back) and appends
 // <to jid><enc/></to> (dir = 1: only the <enc/>, the legacy single-device layout). New p / -1 session read / -2 session write /
 // -3 bundle unusable / -4 encryption failed
@@ -2266,7 +2466,7 @@ func sd_to(p, ei, src, pk) {
   let dir = (pk >> 33) & 1;
   if (p - L_WB + sn + 512 > 0xF800) { return 0 - 5; }
   let e = MD_DEV + ei * 64;
-  let jsp = sp_mk(e + 16, ld64le(e));
+  let jsp = md_sess_jid(e);
   let sl = wa_store::store_session_get(jsp, M_SESS, M_SESS_CAP);
   if (sl == 0 - 42) {
     if ((ld64le(e + 8) & 4) == 0) { return 0 - 3; }
@@ -2276,23 +2476,16 @@ func sd_to(p, ei, src, pk) {
     if (sl == 0 - 2) { return 0 - 2; }
     if (sl <= 0) { return 0 - 3; }
   } else if (sl <= 0) { return 0 - 1; }
-  let er = wa_signal::sig_encrypt(sp_mk(M_SESS, sl), sp_mk(src, sn), sp_mk(M_SESS2, M_SESS_CAP), sp_mk(OB_ENC, OB_BUF_CAP));
-  if (er < 0) { zero(M_SESS, sl); return 0 - 4; }
-  let mt = er >> 32;
-  let cl = er & 0xFFFFFFFF;
-  let nl = wa_signal::sig_last_sess_len();
-  let pr = wa_store::store_session_put(jsp, sp_mk(M_SESS2, nl), now_s());
-  zero(M_SESS, sl);
-  zero(M_SESS2, nl);
-  if (pr < 0) { zero(OB_ENC, cl); return 0 - 2; }
+  let er = sd_seal(jsp, sl, src, sn);
+  if (er < 0) { return er; }
   let typ = 0;
-  if (mt == 3) { typ = 1; st64le(MD_ANYPK, 1); }
+  if ((er >> 32) == 3) { typ = 1; st64le(MD_ANYPK, 1); }
   if (dir == 0) {
     p = tp_node(p, T_TO.off, T_TO.len, (1 << 8) | 3);
-    p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), jsp);
+    p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), sp_mk(e + 16, ld64le(e)));
     p = tp_body_cnt(p, 1);
   }
-  return sd_enc(p, typ, cl, wm);
+  return sd_enc(p, typ, er & 0xFFFFFFFF, wm);
 }
 
 // the sender-key distribution marker of device entry e under the group: 1 = it has NOT got our current SKDM yet
@@ -2320,7 +2513,7 @@ func sd_need(th, grp) {
   let ow = 0;
   while (i < n) {
     let e = MD_DEV + i * 64;
-    let f = ld64le(e + 8) & 15;
+    let f = ld64le(e + 8) & 47;
     if ((f & 8) == 0 && (f & 6) != 0) {
       let need = 1;
       if (grp != 0) { need = sd_unmarked(th, e); }
@@ -2410,34 +2603,39 @@ func sd_alt_dsm(th, pbl) {
   return al;
 }
 
-// pass 2: one <to> per flagged device (MD_WR written). New p / negative sd_to code
+// pass 2: one <to> per flagged device (MD_WR written, MD_SENT of them for the contact). New p / negative sd_to code
+// RS #724: the contact's devices come first; a copy for our own device that fails bundle/crypto is left out and never stops the message (stanza overflow -5 still aborts cleanly)
 func sd_parts(p, dir, pl, al) {
   let grp = md_is_group(ld64le(OB_THREAD));
   st64le(MD_WR, 0);
   st64le(MD_SENT, 0);
   let n = ld64le(MD_N);
-  let i = 0;
-  while (i < n) {
-    let e = MD_DEV + i * 64;
-    let f = ld64le(e + 8);
-    if ((f & 16) != 0) {
-      let src = OB_PAD;
-      let sn = pl;
-      let wm = 1;
-      if (grp != 0) { src = OB_PB; sn = al; wm = 0; }
-      else if ((f & 1) != 0) { src = OB_PB; sn = al; }
-      let q = sd_to(p, i, src, sn | (wm << 32) | (dir << 33));
-      if (q >= 0) {
-        p = q;
-        st64le(MD_WR, ld64le(MD_WR) + 1);
-        if ((f & 1) == 0) { st64le(MD_SENT, ld64le(MD_SENT) + 1); }
-      } else if (q == 0 - 3 && dir == 0) {
-        // no usable bundle: this device did NOT get the SKDM, so it must not be marked as having it
-        st64le(e + 8, f - 16);
-      } else { return q; }
-      if (p - L_WB > 0xF000) { return 0 - 5; }
+  let own = 0;
+  while (own < 2) {
+    let i = 0;
+    while (i < n) {
+      let e = MD_DEV + i * 64;
+      let f = ld64le(e + 8);
+      if ((f & 16) != 0 && (f & 1) == own) {
+        let src = OB_PAD;
+        let sn = pl;
+        let wm = 1;
+        if (grp != 0) { src = OB_PB; sn = al; wm = 0; }
+        else if (own != 0) { src = OB_PB; sn = al; }
+        let q = sd_to(p, i, src, sn | (wm << 32) | (dir << 33));
+        if (q >= 0) {
+          p = q;
+          st64le(MD_WR, ld64le(MD_WR) + 1);
+          if (own == 0) { st64le(MD_SENT, ld64le(MD_SENT) + 1); }
+        } else if (dir == 0 && (q == 0 - 3 || (own != 0 && q != 0 - 5))) {
+          // no usable bundle: this device did NOT get the SKDM, so it must not be marked as having it
+          st64le(e + 8, f - 16);
+        } else { return q; }
+        if (p - L_WB > 0xF000) { return 0 - 5; }
+      }
+      i += 1;
     }
-    i += 1;
+    own += 1;
   }
   return p;
 }
@@ -2463,6 +2661,32 @@ func sd_mark(th) {
   return 0;
 }
 
+// RS #559: outer <message to> of a 1:1 stanza: the bare @lid when every copy for the contact goes to @lid device(s) of a phone-number chat (including
+// the cached MD_CEXP msg #2+), else the chat. Needs the flags of sd_need. RS #724: also the destinationJid of the copies for our own devices.
+func md_to(th) {
+  let n = ld64le(MD_N);
+  let i = 0;
+  let first_r = 0;
+  let all_lid = 1;
+  while (i < n) {
+    let e = MD_DEV + i * 64;
+    let f = ld64le(e + 8);
+    if ((f & 16) != 0 && (f & 1) == 0) {
+      if (first_r == 0) { first_r = e; }
+      if (!jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len)) { all_lid = 0; }
+    }
+    i += 1;
+  }
+  if (first_r != 0 && all_lid != 0) {
+    let bl = md_jid_bare(first_r + 16, ld64le(first_r), MD_JCAN);
+    if (bl > 0) { return sp_mk(MD_JCAN, bl); }
+    if (ld64le(MD_RLIDL) > 0) { return sp_mk(MD_RLID, ld64le(MD_RLIDL)); }
+    return th;
+  }
+  if (ld64le(MD_LID_TRY) != 0 && ld64le(MD_RLIDL) > 0) { return sp_mk(MD_RLID, ld64le(MD_RLIDL)); }
+  return th;
+}
+
 // Builds, encrypts and sends the message. 0 sent (waiting for ack or for an IQ) / -1 finished (failed)
 func ob_send(now) {
   let kind = ld64le(OB_MKIND);
@@ -2483,12 +2707,14 @@ func ob_send(now) {
     if (gk_ensure(th) < 0) { return sd_abort(0, OE_SESSW.off, OE_SESSW.len); }
   }
   let np = sd_need(th, grp);
+  let mto = th;
+  if (grp == 0) { mto = md_to(th); }
   let want = 0;
   if (grp != 0 && np > 0) { want = 1; }
   if (grp == 0 && ld64le(MD_OWNUC) > 0) { want = 1; }
   let al = 0;
   if (want != 0) {
-    if (grp != 0) { al = sd_alt_skdm(th); } else { al = sd_alt_dsm(th, pbl); }
+    if (grp != 0) { al = sd_alt_skdm(th); } else { al = sd_alt_dsm(mto, pbl); }
     if (al <= 0) { return sd_abort(0, OE_PAD.off, OE_PAD.len); }
   }
   if (pbl > al) { zero(OB_PB + al, pbl - al); }
@@ -2501,32 +2727,6 @@ func ob_send(now) {
     return sd_abort(1, OE_PKE.off, OE_PKE.len);
   }
   st64le(MD_ANYPK, 0);
-  // RS #559: when encrypting to @lid device(s) for a 1:1 PN chat (including cached MD_CEXP msg #2+), align outer <message to> with bare @lid
-  let mto = th;
-  if (grp == 0) {
-    let n = ld64le(MD_N);
-    let i = 0;
-    let any_r = 0;
-    let all_lid = 1;
-    let first_r = 0;
-    while (i < n) {
-      let e = MD_DEV + i * 64;
-      let f = ld64le(e + 8);
-      if ((f & 16) != 0 && (f & 1) == 0) {
-        if (any_r == 0) { first_r = e; }
-        any_r = 1;
-        if (jid_is(e + 16, ld64le(e), X_LIDS.off, X_LIDS.len) == 0) { all_lid = 0; }
-      }
-      i += 1;
-    }
-    if (any_r != 0 && all_lid != 0) {
-      let bl = md_jid_bare(first_r + 16, ld64le(first_r), MD_JCAN);
-      if (bl > 0) { mto = sp_mk(MD_JCAN, bl); }
-      else if (ld64le(MD_RLIDL) > 0) { mto = sp_mk(MD_RLID, ld64le(MD_RLIDL)); }
-    } else if (ld64le(MD_LID_TRY) != 0 && ld64le(MD_RLIDL) > 0) {
-      mto = sp_mk(MD_RLID, ld64le(MD_RLIDL));
-    }
-  }
   let dir = 0;
   if (grp == 0 && np == 1 && ld64le(MD_OWNUC) == 0) {
     let n = ld64le(MD_N);
@@ -2597,6 +2797,10 @@ func ob_send(now) {
   zero(OB_PAD, pl);
   zero(OB_PB, pbl > al ? pbl : al);
   if (sr < 0) { return ob_fail(0, OE_SEND.off, OE_SEND.len); }
+  if (grp == 0) {
+    dl_ob_tx(th, jid_is(sp_off(mto), sp_len(mto), X_LIDS.off, X_LIDS.len));
+    if (kind != 9) { rr_record_mto(OB_PMID, 24, sp_off(mto), sp_len(mto)); }
+  }
   st64le(OB_ST, 3);
   st64le(OB_DL, now + 30000);
   return 0;
@@ -2631,6 +2835,7 @@ func ob_on_iq(n) {
   if (gs_on_iq(n) != 0) { return 0; }
   if (ax_on_iq(n) != 0) { return 0; }
   if (av_on_iq(n) != 0) { return 0; }
+  if (rr_on_iq(n) != 0) { return 0; }
   let st = ld64le(OB_ST);
   if (st != 1 && st != 2 && st != 5 && st != 6) { return 0; }
   let iv = tp_attr(n, T_ID.off, T_ID.len);
@@ -2652,7 +2857,9 @@ func ob_on_iq(n) {
     } else if (st == 2) {
       st64le(MD_PK_IQE, iqe);
       dl_ob_pk(th, iqe);
-      if (grp == 0 && ld64le(MD_PK_SOLO) == 0 && ld64le(MD_PK_HASO) != 0) {
+      if (ld64le(MD_PK_SOLO) == 2) {
+        md_own_done();
+      } else if (grp == 0 && ld64le(MD_PK_SOLO) == 0 && ld64le(MD_PK_HASO) != 0) {
         st64le(MD_PK_SOLO, 1);
         st64le(MD_BF, 0);
       } else if (grp == 0 && iqe == 404 && ld64le(MD_PK_HASO) == 0) {
@@ -2669,7 +2876,8 @@ func ob_on_iq(n) {
   } else if (st == 2) {
     md_parse_bundles(n);
     dl_ob_pk(th, 0);
-    if (grp == 0 && md_rdev_usable() == 0 && ld64le(MD_LID_TRY) == 0 && ld64le(MD_RLIDL) > 0 && ld64le(MD_NO_WA) == 0 && ld64le(MD_PK_404) == 0) {
+    if (ld64le(MD_PK_SOLO) == 2) { md_own_done(); }
+    else if (grp == 0 && md_rdev_usable() == 0 && ld64le(MD_LID_TRY) == 0 && ld64le(MD_RLIDL) > 0 && ld64le(MD_NO_WA) == 0 && ld64le(MD_PK_404) == 0) {
       md_switch_to_lid(th);
     }
   } else if (st == 5) {
@@ -2719,8 +2927,10 @@ func ob_conn_lost(hard) {
   gs_reset();
   ax_reset();
   av_reset();
+  rr_reset(hard);
   st64le(OB_MCEXP, 0);
   st64le(MD_CEXP, 0);
+  st64le(MD_OCD, 0);
   let st = ld64le(OB_ST);
   if (st == 0) { return 0; }
   if (st == 3) { ob_fail(3, OE_LOSTA.off, OE_LOSTA.len); }
@@ -2790,6 +3000,7 @@ func ob_tick(now) {
   av_guard(now);
   let st = ld64le(OB_ST);
   if (st == 0) {
+    if (rr_step(now) != 0) { return 0; }
     if (now < ld64le(OB_NC)) { return 0; }
     st64le(OB_NC, now + ob_jitter_ms());
     let acc = ld64le(SUP_ACC);
@@ -2813,6 +3024,7 @@ func ob_tick(now) {
   if (now > ld64le(OB_DL)) {
     if (st == 3) { ob_fail(3, OE_TMOA.off, OE_TMOA.len); }
     else if (st == 5) { st64le(MD_FALL, 1); st64le(OB_ST, 4); }
+    else if (st == 2 && ld64le(MD_PK_SOLO) == 2) { dl_ob_pk(ld64le(OB_THREAD), 0 - 1); md_own_done(); st64le(OB_ST, 4); }   // RS #724: no answer
     else { ob_fail(0, OE_TMO.off, OE_TMO.len); }
   }
   return 0;
