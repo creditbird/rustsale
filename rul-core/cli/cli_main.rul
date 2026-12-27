@@ -135,12 +135,13 @@ import region clf.stk 33
 import region clli.buf 34
 import region cli_agent.p 35
 import region cli_agent.g 36
-ffi 0 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_nul,ptr_nul,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="execv" params=ptr_nul,ptr_ro ret=i64
 ffi 1 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="usleep" params=i64 ret=i64
 ffi 3 lib="libc.so.6" sym="isatty" params=i64 ret=i64
 ffi 4 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
-ffi 5 lib="libc.so.6" sym="euidaccess" params=ptr_nul,i64 ret=i64
+ffi 5 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64
+ffi 6 lib="libc.so.6" sym="memchr" params=ptr_ro,i64,i64 ret=i64
 proof 1 rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=MAIN_S8_TOTAL witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=1600 witness=u8:plain
@@ -1177,22 +1178,56 @@ RegionStore u8x1 0 $87 $88
 $89 = LocalGet 11
 $90 = Sub %12 %11
 $91 = Add $90 1
-$92 = LocalGet 13
-$93 = Sub %14 %13
-$94 = Add $93 1
-$95 = LocalGet 15
-$96 = Sub %16 %15
-$97 = Add $96 1
-$98 = ConstI64 0
-$99 = Add %10 1
-$100 = ConstI64 0
+$ex_one = ConstI64 1
+$ex_sl = ConstI64 47
+RegionLease u8x1 0
+$ex_p2k_buf = FfiBuf 0 ptr_ro %11 $ex_one
+$ex_p2k = FfiCall 6 $ex_p2k_buf $ex_sl $ex_one
+RegionEndLease u8x1 0
+$ex_bad = CmpEq $ex_p2k 0
+If $ex_bad
+$ex_e9 = Call 47(9)
+Return $ex_e9
+End
+$ex_base = Sub $ex_p2k %11
+$ex_a0 = Add $ex_base %13
+$ex_a1 = Add $ex_base %15
+$ex_a2 = Add $ex_base 0
+%4 = 0
+Block
+Loop
+$ex_lt = CmpLt %4 8
+$ex_dn = MaskNot $ex_lt
+BrIf $ex_dn 1
+$ex_sh = Mul %4 8
+$ex_v0 = ShrU $ex_a0 $ex_sh
+$ex_b0 = BitAnd $ex_v0 255
+$ex_u0 = Cast u8x1 $ex_b0
+$ex_o0 = Add 7680 %4
+RegionStore u8x1 0 $ex_o0 $ex_u0
+$ex_v1 = ShrU $ex_a1 $ex_sh
+$ex_b1 = BitAnd $ex_v1 255
+$ex_u1 = Cast u8x1 $ex_b1
+$ex_o1 = Add 7688 %4
+RegionStore u8x1 0 $ex_o1 $ex_u1
+$ex_v2 = ShrU $ex_a2 $ex_sh
+$ex_b2 = BitAnd $ex_v2 255
+$ex_u2 = Cast u8x1 $ex_b2
+$ex_o2 = Add 7696 %4
+RegionStore u8x1 0 $ex_o2 $ex_u2
+$ex_u3 = Cast u8x1 0
+$ex_o3 = Add 7704 %4
+RegionStore u8x1 0 $ex_o3 $ex_u3
+%4 = Add %4 1
+Br 0
+End
+End
+$ex_av_off = ConstI64 7680
+$ex_av_len = ConstI64 32
 RegionLease u8x1 0
 $101 = FfiBuf 0 ptr_nul $89 $91
-$102 = FfiBuf 0 ptr_nul $92 $94
-$103 = FfiBuf 0 ptr_nul $95 $97
-$104 = FfiBuf 0 ptr_nul $98 $99
-CallArg proof=1 a=$104 b=$100 c=none
-FfiCall 0 $101 $102 $103
+$ex_av = FfiBuf 0 ptr_ro $ex_av_off $ex_av_len
+FfiCall 0 $101 $ex_av
 RegionEndLease u8x1 0
 $105 = Call 47(9)
 Return $105

@@ -17,6 +17,10 @@ function run(args: string[], env: Record<string, string> = {}, cwd?: string) {
   const p = Bun.spawnSync([bin, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: join(tmp, "home"), ...env } });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
+// On an unexpected exit code, show what the CLI printed (CI is the only place the macOS binary runs).
+function exits(r: ReturnType<typeof run>, code: number) {
+  expect(r.code, `rsale-cli exit ${r.code}, expected ${code}\nstderr: ${r.err}\nstdout: ${r.out}`).toBe(code);
+}
 function dataDir(seed: boolean, secrets = true): string {
   const d = join(tmp, `d${++n}`); mkdirSync(d, { recursive: true });
   const db = createSchema(join(d, "rustsale.db")); // blank (schema only) when !seed: restore needs an existing target db
@@ -41,7 +45,7 @@ describe("rustsale-cli backup / restore", () => {
     const d = dataDir(true); const out = join(tmp, `o${++n}.rsbak`);
     const before = readFileSync(join(d, "rustsale.db"));
     const r = run(["backup", "--db", join(d, "rustsale.db"), "--output", out, "--json"]);
-    expect(r.code).toBe(0);
+    exits(r, 0);
     const j = JSON.parse(r.out.trim());
     expect(j.outputPath).toBe(out); expect(j.sanitized).toBe(true); expect(j.summary.totalMessages).toBe(12);
     expect(statSync(out).mode & 0o777).toBe(0o600);
@@ -55,60 +59,60 @@ describe("rustsale-cli backup / restore", () => {
 
   test("restore --dry-run changes nothing; restore into blank db round-trips and is idempotent (--json + human text)", () => {
     const src = dataDir(true); const bak = join(tmp, `o${++n}.rsbak`);
-    expect(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]).code).toBe(0);
+    exits(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]), 0);
     const dst = dataDir(false); const dbp = join(dst, "rustsale.db");
     const d = run(["restore", "--input", bak, "--db", dbp, "--dry-run", "--json"]);
-    expect(d.code).toBe(0); expect(JSON.parse(d.out.trim()).importedMessages).toBe(12); // dry-run reports what WOULD be imported
+    exits(d, 0); expect(JSON.parse(d.out.trim()).importedMessages).toBe(12); // dry-run reports what WOULD be imported
     expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(0); // ...but writes nothing
     expect(readdirSync(dst).filter((f) => f.includes("pre-restore"))).toEqual([]);
-    const r = run(["restore", "--input", bak, "--db", dbp, "--json"]); expect(r.code).toBe(0);
+    const r = run(["restore", "--input", bak, "--db", dbp, "--json"]); exits(r, 0);
     expect(JSON.parse(r.out.trim()).importedMessages).toBe(12);
     expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(12);
     const pre = readdirSync(dst).filter((f) => f.includes(".pre-restore-"));
     for (const f of pre) expect(statSync(join(dst, f)).mode & 0o777).toBe(0o600);
-    const r2 = run(["restore", "--input", bak, "--db", dbp, "--json"]); expect(r2.code).toBe(0);
+    const r2 = run(["restore", "--input", bak, "--db", dbp, "--json"]); exits(r2, 0);
     expect(JSON.parse(r2.out.trim()).importedMessages).toBe(0);
     const h = run(["restore", "--input", bak, "--db", dbp]);
-    expect(h.code).toBe(0); expect(h.out).toContain("importedMessages: 0");
+    exits(h, 0); expect(h.out).toContain("importedMessages: 0");
     expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(12);
   });
 
   test("default db: --data-dir, RSALE_DATA_DIR, RUSTSALE_DATA_DIR, existing dirs ($HOME before $XDG_DATA_HOME), else $HOME/.local/share/rsale; default --output under exports/", () => {
     const d = dataDir(true);
-    const a = run(["backup", "--json"], { RUSTSALE_DATA_DIR: d }); expect(a.code).toBe(0);
+    const a = run(["backup", "--json"], { RUSTSALE_DATA_DIR: d }); exits(a, 0);
     const p = JSON.parse(a.out.trim()).outputPath as string;
     expect(p.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true); expect(p.endsWith(".rsbak")).toBe(true);
-    const a2 = run(["backup", "--json"], { RSALE_DATA_DIR: d, RUSTSALE_DATA_DIR: join(tmp, "nonexistent-legacy") }); expect(a2.code).toBe(0);
+    const a2 = run(["backup", "--json"], { RSALE_DATA_DIR: d, RUSTSALE_DATA_DIR: join(tmp, "nonexistent-legacy") }); exits(a2, 0);
     expect(JSON.parse(a2.out.trim()).outputPath.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true);
     // Explicit --data-dir overrides RSALE_DATA_DIR; empty --data-dir exits 2
-    const a3 = run(["backup", "--data-dir", d, "--json"], { RSALE_DATA_DIR: join(tmp, "nonexistent-env") }); expect(a3.code).toBe(0);
+    const a3 = run(["backup", "--data-dir", d, "--json"], { RSALE_DATA_DIR: join(tmp, "nonexistent-env") }); exits(a3, 0);
     expect(JSON.parse(a3.out.trim()).outputPath.startsWith(join(d, "exports") + "/rsale-backup-")).toBe(true);
-    expect(run(["backup", "--data-dir", "", "--json"]).code).toBe(2);
+    exits(run(["backup", "--data-dir", "", "--json"]), 2);
     // Existing $XDG_DATA_HOME/rsale is still found when $HOME/.local/share/* does not exist
     const x = join(tmp, `xdg${++n}`); mkdirSync(join(x, "rsale"), { recursive: true });
     const sdb = createSchema(join(x, "rsale", "rustsale.db")); seedFull(sdb); sdb.close();
-    const b = run(["backup", "--json"], { XDG_DATA_HOME: x }); expect(b.code).toBe(0);
+    const b = run(["backup", "--json"], { XDG_DATA_HOME: x }); exits(b, 0);
     expect(JSON.parse(b.out.trim()).outputPath.startsWith(join(x, "rsale", "exports"))).toBe(true);
     // When both $HOME/.local/share/rsale and $XDG_DATA_HOME/rsale exist, $HOME/.local/share/rsale wins
     const h = join(tmp, `h${++n}`); mkdirSync(join(h, ".local/share/rsale"), { recursive: true });
     const hdb = createSchema(join(h, ".local/share/rsale/rustsale.db")); seedFull(hdb); hdb.close();
-    const c = run(["backup", "--json"], { HOME: h, XDG_DATA_HOME: x }); expect(c.code).toBe(0);
+    const c = run(["backup", "--json"], { HOME: h, XDG_DATA_HOME: x }); exits(c, 0);
     expect(JSON.parse(c.out.trim()).outputPath.startsWith(join(h, ".local/share/rsale/exports"))).toBe(true);
     // Legacy $HOME/.local/share/rustsale-v4 wins over $XDG_DATA_HOME/rsale when $HOME/.local/share/rsale is absent
     const h4 = join(tmp, `h${++n}`); mkdirSync(join(h4, ".local/share/rustsale-v4"), { recursive: true });
     const h4db = createSchema(join(h4, ".local/share/rustsale-v4/rustsale.db")); seedFull(h4db); h4db.close();
-    const c4 = run(["backup", "--json"], { HOME: h4, XDG_DATA_HOME: x }); expect(c4.code).toBe(0);
+    const c4 = run(["backup", "--json"], { HOME: h4, XDG_DATA_HOME: x }); exits(c4, 0);
     expect(JSON.parse(c4.out.trim()).outputPath.startsWith(join(h4, ".local/share/rustsale-v4/exports"))).toBe(true);
     // Neither exists: fails opening $HOME/.local/share/rsale/rustsale.db and never creates $XDG_DATA_HOME/rsale
     const h0 = join(tmp, `h${++n}`); const x0 = join(tmp, `xdg${++n}`); mkdirSync(h0, { recursive: true });
-    const c0 = run(["backup", "--json"], { HOME: h0, XDG_DATA_HOME: x0 }); expect(c0.code).toBe(1);
+    const c0 = run(["backup", "--json"], { HOME: h0, XDG_DATA_HOME: x0 }); exits(c0, 1);
     expect(existsSync(join(x0, "rsale"))).toBe(false);
   });
 
   test("RS #703 B1: backup and restore reject invalid --data-dir and RSALE_DATA_DIR with exit 2 and create nothing", () => {
     const src = dataDir(true);
     const bak = join(tmp, `b1-${++n}.rsbak`);
-    expect(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]).code).toBe(0);
+    exits(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]), 0);
     const cwd = join(tmp, `b1-cwd-${++n}`);
     const probe = join(tmp, `b1-probe-${++n}`);
     const home = join(tmp, `b1-home-${++n}`);
@@ -127,9 +131,9 @@ describe("rustsale-cli backup / restore", () => {
     ];
     for (const c of badCases) {
       const rb = run(["backup", "--json", ...c.extraArgs], { HOME: home, ...c.env }, cwd);
-      expect(rb.code).toBe(2);
+      exits(rb, 2);
       const rr = run(["restore", "--input", bak, "--json", ...c.extraArgs], { HOME: home, ...c.env }, cwd);
-      expect(rr.code).toBe(2);
+      exits(rr, 2);
       expect(readdirSync(cwd)).toEqual([]);
       expect(readdirSync(probe)).toEqual([]);
       expect(readdirSync(home)).toEqual([]);
@@ -138,13 +142,13 @@ describe("rustsale-cli backup / restore", () => {
 
   test("exit codes: 2 = usage error, 1 = runtime error (missing / junk / same-file / traversal), nothing destroyed", () => {
     const d = dataDir(true); const dbp = join(d, "rustsale.db");
-    const u = run(["restore", "--db", dbp]); expect(u.code).toBe(2); expect(u.err + u.out).toContain("--input");
-    const m = run(["restore", "--input", join(tmp, "nope.rsbak"), "--db", dbp]); expect(m.code).toBe(1);
+    const u = run(["restore", "--db", dbp]); exits(u, 2); expect(u.err + u.out).toContain("--input");
+    const m = run(["restore", "--input", join(tmp, "nope.rsbak"), "--db", dbp]); exits(m, 1);
     const junk = join(tmp, "junk.rsbak"); writeFileSync(junk, "this is not a backup at all");
-    const jr = run(["restore", "--input", junk, "--db", dbp]); expect(jr.code).toBe(1);
-    const same = run(["restore", "--input", dbp, "--db", dbp]); expect(same.code).toBe(1);
+    const jr = run(["restore", "--input", junk, "--db", dbp]); exits(jr, 1);
+    const same = run(["restore", "--input", dbp, "--db", dbp]); exits(same, 1);
     expect(count(dbp, "SELECT count(*) c FROM messages")).toBe(12);
-    expect(run(["backup", "--db", dbp, "--output", "/nonexistent-dir-rs422/x.rsbak"]).code).toBe(1);
+    exits(run(["backup", "--db", dbp, "--output", "/nonexistent-dir-rs422/x.rsbak"]), 1);
   });
 
   test("raw .db input (read-only source dir) restores without creating -wal/-shm; help mentions both commands; no legacy-migrate wording", () => {
@@ -154,10 +158,54 @@ describe("rustsale-cli backup / restore", () => {
     try {
       const dst = dataDir(false);
       const r = run(["restore", "--input", join(ro, "old.db"), "--db", join(dst, "rustsale.db"), "--json"]);
-      expect(r.code).toBe(0); expect(JSON.parse(r.out.trim()).importedMessages).toBe(12);
+      exits(r, 0); expect(JSON.parse(r.out.trim()).importedMessages).toBe(12);
       expect(readdirSync(ro)).toEqual(["old.db"]);
     } finally { Bun.spawnSync(["chmod", "0700", ro]); }
     const help = run(["--help"]).out + run(["backup", "--help"]).out + run(["restore", "--help"]).out;
     expect(help).toContain("backup"); expect(help).toContain("restore"); expect(help.toLowerCase()).not.toContain("v" + "3");
   });
+
+  // Every data page after the first is overwritten: the db still opens, but VACUUM INTO fails part-way.
+  function corrupt(p: string) {
+    const b = readFileSync(p); b.fill(0xff, 4096); writeFileSync(p, b);
+  }
+
+  test("taken .pre-restore names (and a stray .part) are left intact; the new 0600 backup gets a suffix", () => {
+    const src = dataDir(true); const bak = join(tmp, `o${++n}.rsbak`);
+    exits(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]), 0);
+    const dst = dataDir(false); const taken: string[] = [];
+    const t0 = Math.floor(Date.now() / 1000);
+    // every unsuffixed name the current second could pick is taken, plus a stray .part next to the first suffix
+    for (let t = t0 - 2; t <= t0 + 30; t++) {
+      for (const f of [`rustsale.db.pre-restore-${t}.bak`, `rustsale.db.pre-restore-${t}-1.bak.part`]) {
+        writeFileSync(join(dst, f), "taken"); taken.push(f);
+      }
+    }
+    exits(run(["restore", "--input", bak, "--db", join(dst, "rustsale.db")]), 0);
+    for (const f of taken) expect(readFileSync(join(dst, f)).toString()).toBe("taken");
+    const made = readdirSync(dst).filter((f) => f.includes(".pre-restore-") && !taken.includes(f));
+    expect(made.length).toBe(1);
+    expect(made[0]).toMatch(/\.pre-restore-\d+-2\.bak$/);
+    expect(statSync(join(dst, made[0]!)).mode & 0o777).toBe(0o600);
+    expect(count(join(dst, made[0]!), "SELECT count(*) c FROM messages")).toBe(0);
+  });
+
+  test("a failed snapshot or pre-restore backup leaves no partial file, empty file or temp dir behind", () => {
+    const scratch = join(tmp, `scratch${++n}`); mkdirSync(scratch);
+    const bad = dataDir(true); corrupt(join(bad, "rustsale.db"));
+    const out = join(tmp, `o${++n}.rsbak`);
+    const r = run(["backup", "--db", join(bad, "rustsale.db"), "--output", out], { TMPDIR: scratch });
+    exits(r, 1); expect(r.err).toContain("cannot snapshot the database");
+    expect(existsSync(out)).toBe(false);
+    expect(readdirSync(scratch)).toEqual([]);
+
+    const src = dataDir(true); const bak = join(tmp, `o${++n}.rsbak`);
+    exits(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]), 0);
+    const dst = dataDir(true); corrupt(join(dst, "rustsale.db"));
+    const rr = run(["restore", "--input", bak, "--db", join(dst, "rustsale.db")], { TMPDIR: scratch });
+    exits(rr, 1); expect(rr.err).toContain("cannot create the pre-restore backup");
+    expect(readdirSync(dst).filter((f) => f.includes("pre-restore"))).toEqual([]);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
 });

@@ -752,6 +752,82 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # RS #704: build and run rsale-cli natively on Apple Silicon macOS (0 glibc symbols, real dyld + runtime smoke).
+  cli-macos-smoke:
+    name: rsale-cli macOS arm64 ABI & runtime smoke
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Ensure OpenSSL 3 runtime (libcrypto.3.dylib)
+        run: |
+          set -euo pipefail
+          if [ ! -f /opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib ]; then
+            brew install openssl@3
+          fi
+          ls -la /opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib
+      - name: Build aarch64-macos rsale-cli and verify 0 glibc-only / bad-ABI imports
+        run: |
+          set -euo pipefail
+          cli_bin="$(RUL_TARGET=aarch64-macos scripts/v4/build-rul-cli.sh "$RUNNER_TEMP/cli" | tail -n 1)"
+          test -x "$cli_bin"
+          otool -L "$cli_bin"
+          nm -u "$cli_bin" | tee "$RUNNER_TEMP/cli-macos-imports.txt"
+          if grep -Eq '_(open64|fstat64|__realpath_chk|getrandom|__read|__write|secure_getenv|euidaccess|renameat|unlinkat|mkdirat|execl)$' "$RUNNER_TEMP/cli-macos-imports.txt"; then
+            echo "::error::rsale-cli imports forbidden Linux/glibc or variadic ABI symbols on macOS" >&2
+            exit 1
+          fi
+          echo "CLI_MACOS_BIN=$cli_bin" >> "$GITHUB_ENV"
+      - name: Run rsale-cli runtime smoke & backup/restore tests on Apple Silicon
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/home" "$tmp/data"
+
+          help_out="$("$CLI_MACOS_BIN" --help)"
+          echo "$help_out" | head -n 3
+          case "$help_out" in *"Usage: rsale-cli"*) ;; *) echo "::error::unexpected --help output" >&2; exit 1 ;; esac
+
+          status_rc=0
+          status_json="$(HOME="$tmp/home" RSALE_DATA_DIR="$tmp/data" "$CLI_MACOS_BIN" --api-url http://127.0.0.1:1 agent status --json 2>&1)" || status_rc=$?
+          echo "agent status (rc=$status_rc): $status_json"
+          if [ "$status_rc" -ne 0 ]; then
+            echo "::error::agent status --json exited $status_rc" >&2
+            exit "$status_rc"
+          fi
+          printf '%s' "$status_json" | EXPECT_DATA_DIR="$tmp/data" python3 -c 'import json, os, sys; d = json.load(sys.stdin); assert d.get("ok") is True and d.get("dataDir") == os.environ["EXPECT_DATA_DIR"] and d.get("daemon") == {"reachable": False}, d'
+
+          printf '#!/bin/sh\necho "FAKE_DAEMON_ARGS: $*"\n' > "$tmp/fake-daemon"
+          chmod +x "$tmp/fake-daemon"
+          serve_out="$(HOME="$tmp/home" RSALE_DAEMON_BIN="$tmp/fake-daemon" "$CLI_MACOS_BIN" serve --data-dir "$tmp/data" --port 19999)"
+          echo "serve execv: $serve_out"
+          case "$serve_out" in *"--data-dir $tmp/data --port 19999"*) ;; *) echo "::error::unexpected serve execv output: $serve_out" >&2; exit 1 ;; esac
+
+          CLI_BIN="$CLI_MACOS_BIN" NO_COLOR=1 bun test rul-core/cli/backup_restore.cli.test.ts 2>&1 | tee "$RUNNER_TEMP/cli-macos-backup.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/cli-macos-backup.log"; then
+            echo "::error::One or more macOS CLI backup/restore tests were skipped" >&2
+            exit 1
+          fi
+
+          {
+            echo "### rsale-cli macOS arm64 smoke (\`macos-15\`)"
+            echo "- \`--help\`: OK"
+            echo "- \`agent status --json\`: OK"
+            echo "- \`serve\` (\`execv\`): OK"
+            echo "- \`rul-core/cli/backup_restore.cli.test.ts\`: PASS"
+            echo '```'
+            tail -n 15 "$RUNNER_TEMP/cli-macos-backup.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # RS #706: Auxiliary worker E2E suites (CLI parallel import, campaign scheduler, license worker, MCP server).
   aux-workers-e2e:
     name: aux-workers-e2e (leads import, campaign scheduler, license, mcp)
@@ -1010,7 +1086,7 @@ jobs:
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [core, daemon-e2e, aux-workers-e2e, media-e2e, facebook-e2e, zalo-e2e, rul-core-test-coverage, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
+    needs: [core, daemon-e2e, aux-workers-e2e, media-e2e, facebook-e2e, zalo-e2e, rul-core-test-coverage, secret-guard, worker-rls, util-cli-sqlite, cli-macos-smoke, zero-new-rust, compact-rul-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

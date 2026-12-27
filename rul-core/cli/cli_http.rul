@@ -1,5 +1,5 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
-cap 0x158
+cap 0x558
 # RS #449: region cli_http.s8 is one u8 region holding 8 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
 const HTTP_S8_KEY = 0
 const HTTP_S8_VAL = 64
@@ -50,6 +50,9 @@ export func cli_http::jfind 41
 export func cli_http::jfind_from 42
 export func cli_http::jstr 43
 export func cli_http::jskip 44
+ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 proof 1 rule=region_decl target=0 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=1048576 witness=u8:plain
@@ -507,50 +510,11 @@ RegionStore 4 $11 %3
 Br 0
 End
 End
-%4 = Call 48(0)
-$12 = LocalGet 4
-$13 = Cast u8x1 0
-RegionStore u8x1 3 $12 $13
-$14 = ConstI64 0
-$15 = LocalGet 4
-$16 = ConstI64 0
-$17 = ConstI64 0
-$18 = ConstI64 -100
-CallArg a=$14 b=$15 c=$16 d=$17
-%5 = SysOpenAt $18 3
+# RS #704: env_get_raw uses POSIX getenv(3) instead of Linux-only /proc/self/environ
 $19 = ConstI64 0
 RegionStore 6 2 $19
-$20 = CmpLt %5 0
-$21 = MaskNot $20
-If $21
-Block
-Loop
-$22 = RegionLoad 6 2
-$23 = CmpLt $22 65000
-$24 = MaskNot $23
-BrIf $24 1
-$25 = LocalGet 5
-$26 = RegionLoad 6 2
-$27 = ConstI64 65000
-$28 = RegionLoad 6 2
-$29 = Sub $27 $28
-%6 = SysRead $25 5 $26 $29
-$30 = CmpGt %6 0
-$31 = MaskNot $30
-If $31
-Br 2
-End
-$32 = RegionLoad 6 2
-$33 = Add $32 %6
-RegionStore 6 2 $33
-Br 0
-End
-End
-SysClose %5
-End
-$34 = RegionLoad 6 2
 $35 = Cast u8x1 0
-RegionStore u8x1 5 $34 $35
+RegionStore u8x1 5 0 $35
 $36 = Sub 0 1
 RegionStore 6 6 $36
 %2 = 0
@@ -3704,115 +3668,47 @@ End 0
 # __libmain
 $f81 = Func 81
 End 0
-# env_get_raw (exact key lookup; wrapper Func 12 adds RSALE_* priority)
+# env_get_raw (exact key lookup via POSIX getenv; wrapper Func 12 adds RSALE_* priority)
 Func 82
 $0 = ConstI64 0
 %1 = $0
 %2 = $0
-%3 = $0
-%4 = $0
-%5 = $0
-%1 = 0
-Block
-Loop
-$1 = LocalGet 1
-$2 = RegionLoad 6 2
-$3 = CmpLt $1 $2
-$4 = MaskNot $3
-BrIf $4 1
-%2 = 0
-Block
-Loop
-$5 = CmpLt %2 %0
-$6 = Add %1 %2
-$7 = RegionLoad u8x1 5 $6
-$8 = Cast $7
-$9 = RegionLoad u8x1 0 %2
-$10 = Cast $9
-$11 = CmpEq $8 $10
-$12 = MaskAnd $5 $11
-$13 = MaskNot $12
-BrIf $13 1
-%2 = Add %2 1
-Br 0
+$lo = CmpLt %0 1
+$hi = CmpGt %0 63
+$bad = MaskOr $lo $hi
+If $bad
+$m1a = Sub 0 1
+Return $m1a
 End
+$z0 = Cast u8x1 0
+RegionStore u8x1 0 %0 $z0
+$koff = ConstI64 0
+$klen1 = Add %0 1
+RegionLease u8x1 0
+$kp = FfiBuf 0 ptr_nul $koff $klen1
+$p = FfiCall 0 $kp
+RegionEndLease u8x1 0
+%1 = $p
+$isnull = CmpEq %1 0
+If $isnull
+$m1b = Sub 0 1
+Return $m1b
 End
-$14 = CmpEq %2 %0
-$15 = Add %1 %0
-$16 = RegionLoad u8x1 5 $15
-$17 = Cast $16
-$18 = CmpEq $17 61
-$19 = MaskAnd $14 $18
-If $19
-$20 = Add %1 %0
-%3 = Add $20 1
-%4 = %3
-Block
-Loop
-$21 = LocalGet 4
-$22 = RegionLoad 6 2
-$23 = CmpLt $21 $22
-$24 = RegionLoad u8x1 5 %4
-$25 = Cast $24
-$26 = CmpEq $25 0
-$27 = MaskNot $26
-$28 = MaskAnd $23 $27
-$29 = MaskNot $28
-BrIf $29 1
-%4 = Add %4 1
-Br 0
+$sl = FfiCall 1 %1
+%2 = $sl
+$too = CmpGt %2 4095
+If $too
+%2 = 4095
 End
+$pos = CmpGt %2 0
+If $pos
+$voff = Add 0 HTTP_S8_VAL
+$vp = FfiBuf 0 ptr_mut $voff %2
+$mc = FfiCall 2 $vp %1 %2
 End
-%5 = Sub %4 %3
-$30 = CmpGt %5 4095
-If $30
-%5 = 4095
-End
-%2 = 0
-Block
-Loop
-$31 = CmpLt %2 %5
-$32 = MaskNot $31
-BrIf $32 1
-$33 = LocalGet 2
-$34 = Add %3 %2
-$35 = RegionLoad u8x1 5 $34
-$36 = Cast $35
-$37 = Cast u8x1 $36
-$m17 = Add $33 HTTP_S8_VAL
-RegionStore u8x1 0 $m17 $37
-%2 = Add %2 1
-Br 0
-End
-End
-$38 = LocalGet 5
-$39 = Cast u8x1 0
-$m18 = Add $38 HTTP_S8_VAL
-RegionStore u8x1 0 $m18 $39
-Return %5
-End
-Block
-Loop
-$40 = LocalGet 1
-$41 = RegionLoad 6 2
-$42 = CmpLt $40 $41
-$43 = RegionLoad u8x1 5 %1
-$44 = Cast $43
-$45 = CmpEq $44 0
-$46 = MaskNot $45
-$47 = MaskAnd $42 $46
-$48 = MaskNot $47
-BrIf $48 1
-%1 = Add %1 1
-Br 0
-End
-End
-%1 = Add %1 1
-Br 0
-End
-End
-$49 = Sub 0 1
-Return $49
+$vend = Add %2 HTTP_S8_VAL
+RegionStore u8x1 0 $vend $z0
+Return %2
 End 0
 # shift_down(klen): RUSTSALE_<rest> -> RSALE_<rest> in s8[0..], returns klen-3
 Func 83
