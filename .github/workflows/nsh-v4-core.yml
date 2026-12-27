@@ -791,9 +791,14 @@ jobs:
           echo "$help_out" | head -n 3
           case "$help_out" in *"Usage: rsale-cli"*) ;; *) echo "::error::unexpected --help output" >&2; exit 1 ;; esac
 
-          status_json="$(HOME="$tmp/home" RSALE_DATA_DIR="$tmp/data" "$CLI_MACOS_BIN" --api-url http://127.0.0.1:1 agent status --json)"
-          echo "agent status: $status_json"
-          printf '%s' "$status_json" | python3 -c 'import json, sys; d = json.load(sys.stdin); assert isinstance(d, dict), d'
+          status_rc=0
+          status_json="$(HOME="$tmp/home" RSALE_DATA_DIR="$tmp/data" "$CLI_MACOS_BIN" --api-url http://127.0.0.1:1 agent status --json 2>&1)" || status_rc=$?
+          echo "agent status (rc=$status_rc): $status_json"
+          if [ "$status_rc" -ne 0 ]; then
+            echo "::error::agent status --json exited $status_rc" >&2
+            exit "$status_rc"
+          fi
+          printf '%s' "$status_json" | EXPECT_DATA_DIR="$tmp/data" python3 -c 'import json, os, sys; d = json.load(sys.stdin); assert d.get("ok") is True and d.get("dataDir") == os.environ["EXPECT_DATA_DIR"] and d.get("daemon") == {"reachable": False}, d'
 
           printf '#!/bin/sh\necho "FAKE_DAEMON_ARGS: $*"\n' > "$tmp/fake-daemon"
           chmod +x "$tmp/fake-daemon"

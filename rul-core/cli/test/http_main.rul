@@ -1,5 +1,5 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
-cap 0x158
+cap 0x558
 # RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
 const HTTP_S8_KEY = 0
 const HTTP_S8_VAL = 64
