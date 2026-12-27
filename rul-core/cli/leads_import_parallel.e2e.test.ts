@@ -59,16 +59,18 @@ beforeAll(async () => {
   const preCli = existingBin(process.env.RSALE_CLI_BIN, process.env.RUSTSALE_CLI_BIN);
   const preWorker = existingBin(process.env.RSALE_WORKER_BIN, process.env.RUSTSALE_WORKER_BIN, process.env.CI ? undefined : "/opt/rsale/rsale-rul-worker");
   const preEngine = existingBin(process.env.RSALE_WA_WORKER_BIN, process.env.RUSTSALE_WA_WORKER_BIN, process.env.CI ? undefined : "/opt/rsale/rsale-wa-worker");
-  const [daemonBin, cli, workerBin, engineBin] = await Promise.all([
+  const preUtil = existingBin(process.env.RSALE_UTIL_WORKER_BIN, process.env.RUSTSALE_UTIL_WORKER_BIN, process.env.CI ? undefined : "/opt/rsale/rsale-util-worker");
+  const [daemonBin, cli, workerBin, engineBin, utilBin] = await Promise.all([
     preDaemon ? Promise.resolve(preDaemon) : build("build-rul-daemon.sh", "bin-daemon"),
     preCli ? Promise.resolve(preCli) : build("build-rul-cli.sh", "bin-cli"),
     preWorker ? Promise.resolve(preWorker) : build("build-rul-worker.sh", "bin-worker"),
     preEngine ? Promise.resolve(preEngine) : build("build-rul-wa-worker.sh", "bin-wa-worker"),
+    preUtil ? Promise.resolve(preUtil) : build("build-rul-util-worker.sh", "bin-util-worker"),
   ]);
   cliBin = cli;
   const stderrPath = join(TMP, "daemon.stderr.log");
   daemon = Bun.spawn(
-    [daemonBin, "--data-dir", DATA, "--secret-store", "env", "--port", "0", "--worker-bin", workerBin, "--engine-bin", engineBin],
+    [daemonBin, "--data-dir", DATA, "--secret-store", "env", "--port", "0", "--worker-bin", workerBin, "--engine-bin", engineBin, "--util-worker-bin", utilBin],
     { stdin: "ignore", stdout: "ignore", stderr: Bun.file(stderrPath), env: cleanEnv({ RSALE_LOCAL_API_TOKEN: TOKEN }) },
   );
   const deadline = Date.now() + 15_000;

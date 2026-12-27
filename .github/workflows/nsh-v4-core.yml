@@ -771,11 +771,12 @@ jobs:
           set -euo pipefail
           worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
           wa_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
+          util_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-worker.sh "$RUNNER_TEMP/util-worker" | tail -n 1)"
           daemon_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-daemon.sh "$RUNNER_TEMP/daemon" | tail -n 1)"
           cli_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-cli.sh "$RUNNER_TEMP/cli" | tail -n 1)"
           csched_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-campaign-scheduler.sh "$RUNNER_TEMP/campaign-scheduler" | tail -n 1)"
           mcp_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-mcp.sh "$RUNNER_TEMP/mcp" | tail -n 1)"
-          for b in "$worker_bin" "$wa_bin" "$daemon_bin" "$cli_bin" "$csched_bin" "$mcp_bin"; do
+          for b in "$worker_bin" "$wa_bin" "$util_bin" "$daemon_bin" "$cli_bin" "$csched_bin" "$mcp_bin"; do
             test -x "$b"
           done
           {
@@ -783,6 +784,8 @@ jobs:
             echo "RUSTSALE_WORKER_BIN=$worker_bin"
             echo "RSALE_WA_WORKER_BIN=$wa_bin"
             echo "RUSTSALE_WA_WORKER_BIN=$wa_bin"
+            echo "RSALE_UTIL_WORKER_BIN=$util_bin"
+            echo "RUSTSALE_UTIL_WORKER_BIN=$util_bin"
             echo "RSALE_DAEMON_BIN=$daemon_bin"
             echo "RUSTSALE_DAEMON_BIN=$daemon_bin"
             echo "RSALE_CLI_BIN=$cli_bin"
