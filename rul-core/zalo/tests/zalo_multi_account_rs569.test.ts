@@ -13,6 +13,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -85,7 +86,7 @@ function makeWsEncryptedPayload(encryptType: number, keyBytes: Buffer, obj: unkn
 function initDb(dataDir: string): string {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const dbPath = path.join(dataDir, "rustsale.db");
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = OFF;");
   for (const stmt of fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8").split("-- @@").map((s) => s.trim()).filter(Boolean)) {
@@ -100,7 +101,7 @@ function initDb(dataDir: string): string {
 }
 
 function seedZaloAccount(dbPath: string, opts: { id: number; uid: string; imei: string; name: string; enabled?: number }) {
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   db.exec("PRAGMA busy_timeout = 5000;");
   db.query(
     "INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES (?1, 'zalo', ?2, ?3, ?4, 'connected', '{}', '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z', ?2)",
@@ -467,7 +468,7 @@ describe("RS #569 Zalo multi-account worker", () => {
       expect(fs.existsSync(path.join(dataDir, "zalo-worker.lock"))).toBe(false);
 
       // Seed history on acc #2 then re-auth with same uid 333000333 -> preserves exact id & messages!
-      const db = new Database(dbPath);
+      const db = openDb(dbPath);
       db.exec("PRAGMA busy_timeout = 5000;");
       const cRes = db.query(
         "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) VALUES (?, 'peer-keep', 'direct', 'Keep History', 'active', '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z')",
@@ -486,7 +487,7 @@ describe("RS #569 Zalo multi-account worker", () => {
       expect(reEv.data.attemptId).toBe("reauth-z2");
       expect(await Promise.race([wReauth.proc.exited, new Promise<number>((r) => setTimeout(() => r(-99), 5000))])).toBe(0);
 
-      const dbCheck = new Database(dbPath, { readonly: true });
+      const dbCheck = openReadOnly(dbPath);
       const msgRow = dbCheck.query("SELECT text_content FROM messages WHERE conversation_id = ?").get(cRes.lastInsertRowid) as any;
       dbCheck.close();
       expect(msgRow?.text_content).toBe("History preserved!");

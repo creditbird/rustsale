@@ -17,6 +17,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -196,7 +197,7 @@ async function startRig(opts: { handler: Handler; env?: Record<string, string>; 
   const dataDir = mkdtempSync(join(tmpdir(), "rs474-data-"));
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const dbPath = join(dataDir, "rustsale.db");
-  const seed = new Database(dbPath);
+  const seed = openDb(dbPath);
   applySchema(seed);
   seed.exec(
     "CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));",
@@ -280,7 +281,7 @@ const empty = (ids?: { lastActionId?: string }) => ({ msgs: [], ...(ids ?? {}) }
 describe("RS #474 Zalo 1:1 catch-up: msgId cursor, forward paging, diagnostic log", () => {
   const others = (cmd: number) => (cmd === 511 ? { groupMsgs: [] } : cmd === 610 ? { reacts: [] } : cmd === 611 ? { reactGroups: [] } : null);
   const cpOf = (dbPath: string, stream: string) => {
-    const rdb = new Database(dbPath, { readonly: true });
+    const rdb = openReadOnly(dbPath);
     try {
       return (rdb.query("SELECT last_action_id AS id FROM zalo_sync_checkpoints WHERE channel_account_id=1 AND stream=?1").get(stream) as any)?.id ?? null;
     } finally {
@@ -305,7 +306,7 @@ describe("RS #474 Zalo 1:1 catch-up: msgId cursor, forward paging, diagnostic lo
       await sleep(600);
       // from the oldest (null: no msgId cursor yet), then each page from the msgId of its last element, ended by the empty page
       expect(rig.ids510()).toEqual([null, S[1], S[3], S[4]]);
-      const rdb = new Database(rig.dbPath, { readonly: true });
+      const rdb = openReadOnly(rig.dbPath);
       const row = (id: string) =>
         rdb.query(`SELECT m.direction, c.external_thread_id AS thread FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1`).get(id) as any;
       expect(row(S[0])).toMatchObject({ direction: "inbound", thread: "88001" });

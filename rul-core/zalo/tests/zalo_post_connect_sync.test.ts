@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -287,7 +288,7 @@ async function makeEnv(failGroupList = false): Promise<Env> {
     },
   });
 
-  const seed = new Database(dbPath);
+  const seed = openDb(dbPath);
   applySchema(seed);
   seed.exec("DROP TABLE IF EXISTS zalo_sessions;");
   seed.exec(`CREATE TABLE zalo_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL UNIQUE, user_agent TEXT NOT NULL,
@@ -360,7 +361,7 @@ describe("Zalo post-connect backfill (groups -> group history -> friends)", () =
     await env?.stop();
   });
 
-  const ro = () => new Database(env.dbPath, { readonly: true });
+  const ro = () => openReadOnly(env.dbPath);
 
   test("1. endpoints audit: method/path/params of the 5 backfill calls", () => {
     const first = (p: string) => env.calls.find((c) => c.path === p);

@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -199,7 +200,7 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
     });
     const baseUrl = `http://127.0.0.1:${server.port}`;
 
-    db = new Database(dbPath);
+    db = openDb(dbPath);
     applySchema(db);
     db.exec("DROP TABLE IF EXISTS zalo_sessions;");
     db.exec(`CREATE TABLE zalo_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL UNIQUE, user_agent TEXT NOT NULL,
@@ -229,7 +230,7 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
              VALUES (1, 'zalo', NULL, 'zalo_uid', 'uid_m1', 'Legacy M1', '${now}', '${now}')`);
     db.close();
     chmodSync(dbPath, 0o600);
-    db = new Database(dbPath);
+    db = openDb(dbPath);
 
     worker = new Worker(binPath, ["--stdio", "--data-dir", dataDir, "--zalo-base-url", baseUrl]);
     const { reply } = await worker.rpc("ping");
@@ -442,7 +443,7 @@ describe("WS ingest audit (501/521/self_listen/510/511)", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "rs422-gsync-b-"));
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = join(dataDir, "rustsale.db");
-    const seed = new Database(dbPath);
+    const seed = openDb(dbPath);
     applySchema(seed);
     seed.exec(
       "CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));",
@@ -549,7 +550,7 @@ describe("WS ingest audit (501/521/self_listen/510/511)", () => {
       const deltaIds = () => w.lines.filter((e) => e.event === "conversation-message-delta").map((e) => e.data?.message?.providerMessageId);
       await waitUntil(() => wanted.every((id) => deltaIds().includes(id)), 15000);
 
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openReadOnly(dbPath);
       const row = (id: string) =>
         rdb
           .query(

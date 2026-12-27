@@ -23,6 +23,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -290,7 +291,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
     const dbPath = join(dataDir, "rustsale.db");
 
     // Seed temp DB: connected Zalo account + session + PRE-EXISTING sync checkpoints + 0 groups!
-    const db = new Database(dbPath);
+    const db = openDb(dbPath);
     applySchema(db);
     const nowIso = "2026-12-17T10:00:00.000Z";
     db.exec(`
@@ -528,7 +529,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
       await sleep(200);
 
       // ---- Verify P0 #1: Backfilled groups + group history + ISO timestamps ----
-      const rdb = new Database(dbPath);
+      const rdb = openDb(dbPath);
       const grpRows = rdb
         .query("SELECT id, external_thread_id, title, avatar_url FROM channel_conversations WHERE kind='group' ORDER BY external_thread_id")
         .all() as any[];
@@ -1009,7 +1010,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
     chmodSync(dataDir, 0o700);
     const dbPath = join(dataDir, "rustsale.db");
 
-    const db = new Database(dbPath);
+    const db = openDb(dbPath);
     applySchema(db);
     const nowIso = "2026-12-17T10:00:00.000Z";
     db.exec(`
@@ -1098,7 +1099,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
       expect((await worker.rpc("ping")).reply.ok).toBe("pong");
       await waitUntil(() => sawEmptyGroups && worker.stderr.includes("zw diag 4 0"), 10000, "zw diag 4 0 on 0 groups");
 
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openReadOnly(dbPath);
       const msgs = rdb.query("SELECT id, direction, provider_message_id, provider_timestamp, sent_at, status FROM messages ORDER BY id").all() as any[];
       // Only orphan text duplicate 201 is deleted; 202..210 (9 rows) are ALL preserved!
       expect(msgs.map((m) => m.id)).toEqual([202, 203, 204, 205, 206, 207, 208, 209, 210]);
@@ -1145,7 +1146,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
 
       // One-time app_metadata gate check: reopening DB skips re-scanning messages
       await worker.close();
-      const wdb = new Database(dbPath);
+      const wdb = openDb(dbPath);
       wdb.exec(
         "INSERT INTO messages (id, conversation_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status) " +
           "VALUES (211, 20, 'outbound', 'legacy_pm211', 'text', 'Sentinel', '{}', '1797523399000', '2026-12-17T16:03:00.000Z', NULL, 'received');",
@@ -1156,7 +1157,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
         RS_ZALO_BACKFILL_GAP_MS: "50",
       });
       expect((await worker2.rpc("ping")).reply.ok).toBe("pong");
-      const rdb2 = new Database(dbPath, { readonly: true });
+      const rdb2 = openReadOnly(dbPath);
       const sentinel = rdb2.query("SELECT provider_timestamp, sent_at, status FROM messages WHERE id=211").get() as any;
       expect(sentinel).toEqual({ provider_timestamp: "1797523399000", sent_at: null, status: "received" });
       rdb2.close();

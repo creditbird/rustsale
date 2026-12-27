@@ -15,6 +15,7 @@
  * Temp dirs/DBs only: never touches the owner's real databases.
  */
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -452,7 +453,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
   chmodSync(dataDir, 0o700);
   const dbPath = join(dataDir, "rustsale.db");
   const nowIso = "2026-12-17T10:00:00.000Z";
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   applySchema(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));
@@ -511,7 +512,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
     RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${http.port}`,
     RS_ZALO_BACKFILL_GAP_MS: "60",
   });
-  const ro = () => new Database(dbPath, { readonly: true });
+  const ro = () => openReadOnly(dbPath);
   return {
     dataDir,
     dbPath,

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -243,7 +244,7 @@ function seedRs415Db(
   dbPath: string,
   o: { uid: string; imei: string; connection: string; auth: string; cookie?: string; enabled?: number },
 ): void {
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   db.exec("PRAGMA foreign_keys=OFF;");
   for (const stmt of fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8").split("-- @@").map((x) => x.trim()).filter(Boolean)) {
     db.exec(stmt);
@@ -263,7 +264,7 @@ function seedRs415Db(
 }
 
 function queryRs415(dbPath: string): { acc: any; sess: any } {
-  const db = new Database(dbPath, { readonly: true });
+  const db = openReadOnly(dbPath);
   try {
     const acc = db.query("SELECT id, enabled, connection_status, last_error FROM channel_accounts ORDER BY id LIMIT 1").get() as any;
     const sess = db.query("SELECT imei, auth_status, auth_error, cookies_json, channel_account_id FROM zalo_sessions LIMIT 1").get() as any;
@@ -670,7 +671,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(w.rawStderr()).not.toContain(cookieVal);
 
       // SQLite persistence
-      const db = new Database(path.join(dataDir, "rustsale.db"), { readonly: true });
+      const db = openReadOnly(path.join(dataDir, "rustsale.db"));
       const acc = db.query("SELECT id, provider_account_key, display_name, connection_status, self_external_id FROM channel_accounts").get() as any;
       expect(acc.connection_status).toBe("connected");
       expect(acc.self_external_id).toBe("90001");
@@ -759,7 +760,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     const dataDir = path.join(workTmpDir, "case4-data");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = path.join(dataDir, "rustsale.db");
-    const seedDb = new Database(dbPath);
+    const seedDb = openDb(dbPath);
     seedDb.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
       CREATE TABLE zalo_sessions (imei TEXT PRIMARY KEY, user_agent TEXT NOT NULL, cookies_json TEXT NOT NULL, language TEXT NOT NULL, display_name TEXT, avatar TEXT, auth_status TEXT NOT NULL DEFAULT 'unknown', auth_checked_at TEXT, auth_error TEXT, zalo_uid TEXT, channel_account_id INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL);
@@ -810,7 +811,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(r2.ok.error_message).toBe("Phiên Zalo đã hết hạn. Bấm Kết nối lại để quét mã QR.");
       expect(JSON.stringify(r2)).not.toContain("Session expired or invalid");
 
-      const checkDb1 = new Database(dbPath, { readonly: true });
+      const checkDb1 = openReadOnly(dbPath);
       const expSess = checkDb1.query("SELECT auth_status, auth_error FROM zalo_sessions WHERE imei='imei-verify-01'").get() as any;
       expect(expSess.auth_status).toBe("expired");
       expect(expSess.auth_error).toBe("Phiên Zalo đã hết hạn. Bấm Kết nối lại để quét mã QR.");
@@ -820,7 +821,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       w.send({ id: 22, op: "zalo.deleteSession", args: { imei: "imei-verify-01" } });
       expect(await w.waitFor((m) => m.id === 22)).toEqual({ id: 22, ok: null });
 
-      const checkDb2 = new Database(dbPath, { readonly: true });
+      const checkDb2 = openReadOnly(dbPath);
       expect(checkDb2.query("SELECT COUNT(*) as c FROM zalo_sessions").get()).toEqual({ c: 0 });
       // RS #415 Bug D: removing a session must keep the channel account (and so its conversation history).
       expect(checkDb2.query("SELECT COUNT(*) as c FROM channel_accounts").get()).toEqual({ c: 1 });
@@ -840,7 +841,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     const dataDir = path.join(workTmpDir, "case5-data");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = path.join(dataDir, "rustsale.db");
-    const seedDb = new Database(dbPath);
+    const seedDb = openDb(dbPath);
     seedDb.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
       CREATE TABLE zalo_sessions (imei TEXT PRIMARY KEY, user_agent TEXT NOT NULL, cookies_json TEXT NOT NULL, language TEXT NOT NULL, display_name TEXT, avatar TEXT, auth_status TEXT NOT NULL DEFAULT 'unknown', auth_checked_at TEXT, auth_error TEXT, zalo_uid TEXT, channel_account_id INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL);
@@ -975,7 +976,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(events.filter((e) => e.event === "conversation-invalidated" && e.data?.reason === "reaction").length).toBeGreaterThanOrEqual(1);
       expect(wsPathSequence.slice(0, 3)).toEqual(["/ws1", "/ws2", "/ws1"]);
 
-      const db = new Database(dbPath, { readonly: true });
+      const db = openReadOnly(dbPath);
       const m1 = db.query("SELECT text_content, status, removed_at FROM messages WHERE provider_message_id='m_101'").get() as any;
       expect(m1.text_content).toBe("Xin chao shop");
       expect(m1.status).toBe("removed");
@@ -1027,7 +1028,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     const dataDir = path.join(workTmpDir, "case7-catchup");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = path.join(dataDir, "rustsale.db");
-    const seedDb = new Database(dbPath);
+    const seedDb = openDb(dbPath);
     seedDb.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
       CREATE TABLE zalo_sessions (imei TEXT PRIMARY KEY, user_agent TEXT NOT NULL, cookies_json TEXT NOT NULL, language TEXT NOT NULL, display_name TEXT, avatar TEXT, auth_status TEXT NOT NULL DEFAULT 'unknown', auth_checked_at TEXT, auth_error TEXT, zalo_uid TEXT, channel_account_id INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL);
@@ -1293,7 +1294,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(reactInvalidations.length).toBeGreaterThanOrEqual(2);
 
       // 5. Verify SQLite idempotency (0 duplicates) & monotonic checkpoints
-      const db = new Database(dbPath, { readonly: true });
+      const db = openReadOnly(dbPath);
       const msg1004Rows = db.query("SELECT COUNT(*) as c FROM messages WHERE provider_message_id='1004'").get() as any;
       expect(msg1004Rows.c).toBe(1);
       const totalMsgs = db.query("SELECT COUNT(*) as c FROM messages").get() as any;
@@ -1453,7 +1454,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       );
       expect(delta2.data.message.textContent).toBe("Plain fallback msg");
 
-      const db = new Database(path.join(dataDir, "rustsale.db"), { readonly: true });
+      const db = openReadOnly(path.join(dataDir, "rustsale.db"));
       const cp = db.query("SELECT last_action_id FROM zalo_sync_checkpoints WHERE stream='user_msgid'").get() as any;
       expect(cp.last_action_id).toBe("5002");
       db.close();
@@ -1468,7 +1469,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     const dataDir = path.join(workTmpDir, "case10-sender-avatar");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = path.join(dataDir, "rustsale.db");
-    const seedDb = new Database(dbPath);
+    const seedDb = openDb(dbPath);
     seedDb.exec("PRAGMA foreign_keys=OFF;");
     for (const stmt of fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8").split("-- @@").map((x) => x.trim()).filter(Boolean)) {
       seedDb.exec(stmt);
@@ -1609,7 +1610,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       await rw.close();
     }
 
-    const dbA = new Database(path.join(emptyDir, "rustsale.db"), { readonly: true });
+    const dbA = openReadOnly(path.join(emptyDir, "rustsale.db"));
     try {
       const actualTables = new Set(
         (dbA.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map(
@@ -1638,7 +1639,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     const partialDir = path.join(workTmpDir, "b1_old_partial_dir");
     fs.mkdirSync(partialDir, { recursive: true, mode: 0o700 });
     const partialDbPath = path.join(partialDir, "rustsale.db");
-    const seedOld = new Database(partialDbPath);
+    const seedOld = openDb(partialDbPath);
     seedOld.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
       CREATE TABLE channel_identities (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, channel TEXT NOT NULL, channel_account_id INTEGER, identity_namespace TEXT NOT NULL, external_id TEXT NOT NULL, normalized_address TEXT, display_name TEXT, avatar_url TEXT, link_source TEXT NOT NULL DEFAULT 'unlinked', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -1658,7 +1659,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       await rwPartial.close();
     }
 
-    const dbB = new Database(partialDbPath, { readonly: true });
+    const dbB = openReadOnly(partialDbPath);
     try {
       const hasLeads = dbB.query("SELECT count(*) as c FROM sqlite_master WHERE type='table' AND name='leads'").get() as any;
       expect(hasLeads.c).toBe(1);
@@ -1863,7 +1864,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     {
       const { dataDir, dbPath } = rs415Dir("case14e-verify-clear-error");
       seedRs415Db(dbPath, { uid: "91024", imei: "imei-rs424-24", connection: "disconnected", auth: "expired" });
-      const seed = new Database(dbPath);
+      const seed = openDb(dbPath);
       seed.query("UPDATE channel_accounts SET connection_status='error', last_error='Không kết nối được Zalo do lỗi mạng. Hệ thống sẽ tự thử lại.' WHERE id=1").run();
       seed.close();
       const z = startRs415Zalo("91024");
@@ -1956,7 +1957,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("16. RS #415 D: zalo.deleteSession keeps the channel account + 100% of conversation history; re-scan reuses the same account id", async () => {
     const { dataDir, dbPath } = rs415Dir("case16-history");
     seedRs415Db(dbPath, { uid: "91019", imei: "imei-rs415-19", connection: "disconnected", auth: "valid" });
-    const seed = new Database(dbPath);
+    const seed = openDb(dbPath);
     seed.exec("PRAGMA foreign_keys=ON;");
     seed.exec(`
       INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, created_at, updated_at) VALUES (1, 'thr-1', 'direct', 'Khach A', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z');
@@ -1974,7 +1975,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(await w.waitFor((m) => m.id === 160)).toEqual({ id: 160, ok: null });
 
       // Verify with FK enforcement ON: nothing cascaded away.
-      const chk = new Database(dbPath);
+      const chk = openDb(dbPath);
       chk.exec("PRAGMA foreign_keys=ON;");
       expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 0 });
       expect(chk.query("SELECT COUNT(*) AS c FROM channel_accounts").get()).toEqual({ c: 1 });
@@ -2001,7 +2002,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("17. RS #415 D2: re-scan QR for a removed account re-enables the same channel_accounts row (same id), 0 messages lost", async () => {
     const { dataDir, dbPath } = rs415Dir("case17-rescan");
     seedRs415Db(dbPath, { uid: "91020", imei: "imei-rs415-20", connection: "disconnected", auth: "valid" });
-    const seed = new Database(dbPath);
+    const seed = openDb(dbPath);
     seed.exec("PRAGMA foreign_keys=ON;");
     seed.exec(`INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, created_at, updated_at) VALUES (1, 'thr-9', 'direct', 'Khach Z', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z');`);
     for (let i = 0; i < 5; i++) {
@@ -2020,7 +2021,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       await w.waitFor((m) => m.event === "zalo-qr-success", 15000);
       expect(await w.waitFor((m) => m.id === 171)).toEqual({ id: 171, ok: null });
 
-      const chk = new Database(dbPath);
+      const chk = openDb(dbPath);
       chk.exec("PRAGMA foreign_keys=ON;");
       expect(chk.query("SELECT COUNT(*) AS c FROM channel_accounts").get()).toEqual({ c: 1 });
       const acc = chk.query("SELECT id, enabled, connection_status FROM channel_accounts").get() as any;
@@ -2039,7 +2040,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("18. RS #415 D3: deleteSession of another account never cuts the running account's WS", async () => {
     const { dataDir, dbPath } = rs415Dir("case18-multi");
     seedRs415Db(dbPath, { uid: "91031", imei: "imei-rs415-31", connection: "connected", auth: "valid" });
-    const seed = new Database(dbPath);
+    const seed = openDb(dbPath);
     seed.exec(`
       INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES ('zalo', '91032', 'Other', 1, 'disconnected', '{}', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z', '91032');
       INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-rs415-32', 'zca-rl-test/1.0', '[{"name":"zpw_sek","value":"other_tok","domain":"chat.zalo.me","path":"/"}]', 'vi', 'Other', 'valid', '91032', 2);
@@ -2056,7 +2057,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       await sleep(700);
       expect(z.wsCloses()).toBe(0);
       expect(z.wsOpens()).toBe(1);
-      const chk = new Database(dbPath, { readonly: true });
+      const chk = openReadOnly(dbPath);
       expect(chk.query("SELECT connection_status, enabled FROM channel_accounts WHERE id=1").get()).toEqual({ connection_status: "connected", enabled: 1 });
       expect(chk.query("SELECT connection_status, enabled FROM channel_accounts WHERE id=2").get()).toEqual({ connection_status: "disconnected", enabled: 0 });
       expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 1 });
@@ -2160,7 +2161,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
         await sleep(900);
         expect(z.logins()).toBe(logins0);
         expect(z.wsOpens()).toBe(opens0);
-        const chk = new Database(dbPath, { readonly: true });
+        const chk = openReadOnly(dbPath);
         expect(chk.query("SELECT enabled, connection_status FROM channel_accounts WHERE id=1").get()).toEqual({ enabled: 0, connection_status: "disconnected" });
         expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 0 });
         chk.close();
