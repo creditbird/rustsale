@@ -149,6 +149,7 @@ proof 306 rule=func_sig target=88 lo=2 hi=i64,i64 witness=i64
 proof 307 rule=func_sig target=89 lo=1 hi=i64 witness=i64
 proof 308 rule=func_sig target=90 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 309 rule=func_sig target=91 lo=0 hi=0 witness=i64
+proof 310 rule=func_sig target=92 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slot=6 pre=owned post=owned
 func_region_effect func=1 slot=none pre=owned post=owned
 func_region_effect func=2 slots=0,4 pre=owned post=owned
@@ -242,6 +243,7 @@ func_region_effect func=88 slot=0 pre=owned post=owned
 func_region_effect func=89 slot=3 pre=owned post=owned
 func_region_effect func=90 slot=3 pre=owned post=owned
 func_region_effect func=91 slots=6,0,4,5,3 pre=owned post=owned
+func_region_effect func=92 slot=0 pre=owned post=owned
 data seg 0 "--api-url"
 data seg 1 "--token-file"
 data seg 2 "--data-dir"
@@ -282,6 +284,7 @@ data seg 36 "HOME"
 data seg 37 "/.local/share"
 data seg 38 "/rsale/cli.token"
 data seg 39 "/rustsale-v4/cli.token"
+data seg 40 "com.rustsale.crm"
 # __ginit
 Func 0
 RegionNew 6 16
@@ -854,26 +857,42 @@ Return 1
 End
 Return 0
 End 0
-# data_dir
+# data_dir: explicit --data-dir or RSALE_DATA_DIR/RUSTSALE_DATA_DIR -> len in HTTP_S8_VAL, -1 if unset, -2 if empty/invalid
 Func 15
 $0 = ConstI64 0
 %0 = $0
 %1 = $0
 %0 = Call 49(0)
 %1 = Call 11(%0)
-$1 = CmpGt %1 0
-$2 = MaskNot $1
-If $2
-%0 = Call 50(0)
-%1 = Call 12(%0)
+$1 = CmpEq %1 0
+If $1
+$m2a = Sub 0 2
+Return $m2a
 End
-$3 = CmpGt %1 0
-$4 = MaskNot $3
-If $4
-$5 = Sub 0 1
-Return $5
+$2 = CmpGt %1 0
+If $2
+$v1 = Call 92(%1)
+$b1 = CmpEq $v1 0
+If $b1
+$m2b = Sub 0 2
+Return $m2b
 End
 Return %1
+End
+%0 = Call 50(0)
+%1 = Call 12(%0)
+$3 = CmpGt %1 0
+If $3
+$v2 = Call 92(%1)
+$b2 = CmpEq $v2 0
+If $b2
+$m2c = Sub 0 2
+Return $m2c
+End
+Return %1
+End
+$5 = Sub 0 1
+Return $5
 End 0
 # load_url
 Func 16
@@ -4088,7 +4107,7 @@ $bd_z = Cast u8x1 0
 RegionStore u8x1 3 %5 $bd_z
 Return %5
 End 0
-# RS #703: resolve_data_dir() -> len in HTTP_S8_VAL, -1 if unresolved, -2 if explicit --data-dir is empty
+# RS #703: resolve_data_dir() -> len in HTTP_S8_VAL, -1 if unresolved, -2 if explicit/resolved dir is empty or invalid
 Func 91
 $rd_z0 = ConstI64 0
 %0 = $rd_z0
@@ -4097,7 +4116,7 @@ $rd_z0 = ConstI64 0
 %3 = $rd_z0
 %4 = $rd_z0
 %5 = $rd_z0
-# 1. Explicit --data-dir flag
+# 1. Explicit --data-dir flag (empty or invalid -> -2)
 %0 = Call 49(0)
 %1 = Call 11(%0)
 $rd_f0 = CmpEq %1 0
@@ -4107,16 +4126,28 @@ Return $rd_m2
 End
 $rd_hf = CmpGt %1 0
 If $rd_hf
+$rd_vf = Call 92(%1)
+$rd_vfb = CmpEq $rd_vf 0
+If $rd_vfb
+$rd_m2f = Sub 0 2
+Return $rd_m2f
+End
 Return %1
 End
-# 2. RSALE_DATA_DIR, then RUSTSALE_DATA_DIR
+# 2. RSALE_DATA_DIR, then RUSTSALE_DATA_DIR (invalid -> -2)
 %0 = Call 50(0)
 %1 = Call 12(%0)
 $rd_he = CmpGt %1 0
 If $rd_he
+$rd_ve1 = Call 92(%1)
+$rd_veb = CmpEq $rd_ve1 0
+If $rd_veb
+$rd_m2e = Sub 0 2
+Return $rd_m2e
+End
 Return %1
 End
-# 3. Load HOME into out[4096..] (%2) and absolute XDG_DATA_HOME into out[6144..] (%3)
+# 3. Load absolute HOME into out[4096..] (%2) and absolute XDG_DATA_HOME into out[6144..] (%3)
 %0 = 0
 Block
 Loop
@@ -4136,6 +4167,13 @@ $rd_hb = MaskOr $rd_hb1 $rd_hb2
 If $rd_hb
 %2 = 0
 Else
+$rd_h0b = RegionLoad u8x1 0 HTTP_S8_VAL
+$rd_h0 = Cast $rd_h0b
+$rd_habs = CmpEq $rd_h0 47
+$rd_hrel = MaskNot $rd_habs
+If $rd_hrel
+%2 = 0
+Else
 %0 = 0
 Block
 Loop
@@ -4148,6 +4186,7 @@ $rd_hdo = Add %0 4096
 RegionStore u8x1 3 $rd_hdo $rd_hvb
 %0 = Add %0 1
 Br 0
+End
 End
 End
 End
@@ -4273,6 +4312,137 @@ End
 $rd_vz = Cast u8x1 0
 $rd_ve = Add %4 HTTP_S8_VAL
 RegionStore u8x1 0 $rd_ve $rd_vz
+$rd_vr = Call 92(%4)
+$rd_vrb = CmpEq $rd_vr 0
+If $rd_vrb
+$rd_m2r = Sub 0 2
+Return $rd_m2r
+End
 Return %4
+End 0
+# RS #703 B1: validate_data_dir_val(len) -> 1 if HTTP_S8_VAL[0..len] is valid (matches daemon_main::validate_data_dir and cli_main::validate_serve_data_dir), else 0
+Func 92
+$vd0 = LocalGet 0
+$vd_lt2 = CmpLt $vd0 2
+$vd_gt = CmpGt $vd0 3900
+$vd_badlen = MaskOr $vd_lt2 $vd_gt
+If $vd_badlen
+Return 0
+End
+$vd_b0 = RegionLoad u8x1 0 HTTP_S8_VAL
+$vd_c0 = Cast $vd_b0
+$vd_sl = CmpEq $vd_c0 47
+$vd_nsl = MaskNot $vd_sl
+If $vd_nsl
+Return 0
+End
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+Block
+Loop
+$vd_i = LocalGet 1
+$vd_ilt = CmpLt $vd_i $vd0
+$vd_idn = MaskNot $vd_ilt
+BrIf $vd_idn 1
+$vd_io = Add $vd_i HTTP_S8_VAL
+$vd_rb = RegionLoad u8x1 0 $vd_io
+$vd_c = Cast $vd_rb
+$vd_nul = CmpEq $vd_c 0
+If $vd_nul
+Return 0
+End
+$vd_dot = CmpEq $vd_c 46
+$vd_ip1 = Add $vd_i 1
+$vd_has1 = CmpLt $vd_ip1 $vd0
+$vd_chk2 = MaskAnd $vd_dot $vd_has1
+If $vd_chk2
+$vd_io2 = Add $vd_ip1 HTTP_S8_VAL
+$vd_rb2 = RegionLoad u8x1 0 $vd_io2
+$vd_c2 = Cast $vd_rb2
+$vd_dot2 = CmpEq $vd_c2 46
+If $vd_dot2
+Return 0
+End
+End
+$vd_i16 = Add $vd_i 16
+$vd_gt16 = CmpGt $vd_i16 $vd0
+$vd_fit16 = MaskNot $vd_gt16
+If $vd_fit16
+%2 = 1
+%3 = 0
+Block
+Loop
+$vd_j = LocalGet 3
+$vd_jlt = CmpLt $vd_j 16
+$vd_jdn = MaskNot $vd_jlt
+BrIf $vd_jdn 1
+$vd_pidx = Add $vd_i $vd_j
+$vd_poff = Add $vd_pidx HTTP_S8_VAL
+$vd_pb = RegionLoad u8x1 0 $vd_poff
+$vd_pc = Cast $vd_pb
+$vd_tb = ConstDataLoad u8x1 40 $vd_j
+$vd_tc = Cast $vd_tb
+$vd_eq = CmpEq $vd_pc $vd_tc
+$vd_neq = MaskNot $vd_eq
+If $vd_neq
+%2 = 0
+Br 2
+End
+%3 = Add $vd_j 1
+Br 0
+End
+End
+$vd_matched = CmpEq %2 1
+If $vd_matched
+%4 = 0
+$vd_i19 = Add $vd_i 19
+$vd_gt19 = CmpGt $vd_i19 $vd0
+$vd_fit19 = MaskNot $vd_gt19
+If $vd_fit19
+$vd_a16 = Add $vd_i 16
+$vd_o16 = Add $vd_a16 HTTP_S8_VAL
+$vd_b16 = RegionLoad u8x1 0 $vd_o16
+$vd_c16 = Cast $vd_b16
+$vd_a17 = Add $vd_i 17
+$vd_o17 = Add $vd_a17 HTTP_S8_VAL
+$vd_b17 = RegionLoad u8x1 0 $vd_o17
+$vd_c17 = Cast $vd_b17
+$vd_a18 = Add $vd_i 18
+$vd_o18 = Add $vd_a18 HTTP_S8_VAL
+$vd_b18 = RegionLoad u8x1 0 $vd_o18
+$vd_c18 = Cast $vd_b18
+$vd_isdot = CmpEq $vd_c16 46
+$vd_isv = CmpEq $vd_c17 118
+$vd_is4 = CmpEq $vd_c18 52
+$vd_v4a = MaskAnd $vd_isv $vd_is4
+$vd_v4 = MaskAnd $vd_isdot $vd_v4a
+If $vd_v4
+$vd_atend = CmpEq $vd_i19 $vd0
+If $vd_atend
+%4 = 1
+Else
+$vd_o19 = Add $vd_i19 HTTP_S8_VAL
+$vd_b19 = RegionLoad u8x1 0 $vd_o19
+$vd_c19 = Cast $vd_b19
+$vd_is19sl = CmpEq $vd_c19 47
+If $vd_is19sl
+%4 = 1
+End
+End
+End
+End
+$vd_leg = CmpEq %4 0
+If $vd_leg
+Return 0
+End
+End
+End
+%1 = Add $vd_i 1
+Br 0
+End
+End
+Return 1
 End 0
 output $f81

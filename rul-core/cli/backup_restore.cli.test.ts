@@ -13,8 +13,8 @@ let bin = process.env.CLI_BIN ?? "";
 let n = 0;
 const count = (p: string, q: string) => { const d = new Database(p, { readonly: true }); try { return (d.query(q).get() as any).c as number; } finally { d.close(); } };
 
-function run(args: string[], env: Record<string, string> = {}) {
-  const p = Bun.spawnSync([bin, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: join(tmp, "home"), ...env } });
+function run(args: string[], env: Record<string, string> = {}, cwd?: string) {
+  const p = Bun.spawnSync([bin, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: join(tmp, "home"), ...env } });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
 function dataDir(seed: boolean, secrets = true): string {
@@ -103,6 +103,37 @@ describe("rustsale-cli backup / restore", () => {
     const h0 = join(tmp, `h${++n}`); const x0 = join(tmp, `xdg${++n}`); mkdirSync(h0, { recursive: true });
     const c0 = run(["backup", "--json"], { HOME: h0, XDG_DATA_HOME: x0 }); expect(c0.code).toBe(1);
     expect(existsSync(join(x0, "rsale"))).toBe(false);
+  });
+
+  test("RS #703 B1: backup and restore reject invalid --data-dir and RSALE_DATA_DIR with exit 2 and create nothing", () => {
+    const src = dataDir(true);
+    const bak = join(tmp, `b1-${++n}.rsbak`);
+    expect(run(["backup", "--db", join(src, "rustsale.db"), "--output", bak]).code).toBe(0);
+    const cwd = join(tmp, `b1-cwd-${++n}`);
+    const probe = join(tmp, `b1-probe-${++n}`);
+    const home = join(tmp, `b1-home-${++n}`);
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(probe, { recursive: true });
+    mkdirSync(home, { recursive: true });
+
+    const badCases: Array<{ extraArgs: string[]; env: Record<string, string> }> = [
+      { extraArgs: ["--data-dir", "rel/dir"], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/sub/../bad`], env: {} },
+      { extraArgs: ["--data-dir", `${probe}/com.rustsale.crm`], env: {} },
+      { extraArgs: ["--data-dir", "-1"], env: {} },
+      { extraArgs: ["--data-dir", ""], env: {} },
+      { extraArgs: [], env: { RSALE_DATA_DIR: "rel/dir" } },
+      { extraArgs: [], env: { RUSTSALE_DATA_DIR: "rel/dir" } },
+    ];
+    for (const c of badCases) {
+      const rb = run(["backup", "--json", ...c.extraArgs], { HOME: home, ...c.env }, cwd);
+      expect(rb.code).toBe(2);
+      const rr = run(["restore", "--input", bak, "--json", ...c.extraArgs], { HOME: home, ...c.env }, cwd);
+      expect(rr.code).toBe(2);
+      expect(readdirSync(cwd)).toEqual([]);
+      expect(readdirSync(probe)).toEqual([]);
+      expect(readdirSync(home)).toEqual([]);
+    }
   });
 
   test("exit codes: 2 = usage error, 1 = runtime error (missing / junk / same-file / traversal), nothing destroyed", () => {

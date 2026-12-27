@@ -4789,6 +4789,13 @@ $rs_hbad = MaskOr $rs_hbad1 $rs_hbad2
 If $rs_hbad
 %4 = 0
 Else
+$rs_h0b = RegionLoad u8x1 5 HTTP_S8_VAL
+$rs_h0 = Cast $rs_h0b
+$rs_habs = CmpEq $rs_h0 47
+$rs_hrel = MaskNot $rs_habs
+If $rs_hrel
+%4 = 0
+Else
 %2 = 0
 Block
 Loop
@@ -4801,6 +4808,7 @@ $rs_hd = Add %2 6144
 RegionStore u8x1 1 $rs_hd $rs_hb
 %2 = Add %2 1
 Br 0
+End
 End
 End
 End

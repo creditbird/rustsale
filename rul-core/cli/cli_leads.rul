@@ -34,18 +34,16 @@ ffi 3 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 import func cli_http::sub_arg 16
 import func cli_http::flag 17
 import func cli_http::has_flag 18
-import func cli_http::env_get 19
+import func cli_http::resolve_data_dir 19
 import func cli_http::rpc 20
 import func cli_http::emit 21
 import func cli_http::usage 22
 import func cli_http::resp_is_ok 23
-import func cli_http::resolve_data_dir 26
 export func clli::try_run 15
 export func clli::init 0
 
 data seg 0 {
   K_FILE = "--file"
-  K_DDIR = "--data-dir"
   K_NOHDR = "--no-header"
   K_CONF = "--conflict"
   K_STATUS = "--status"
@@ -64,12 +62,6 @@ data seg 0 {
   K_K_ADDRESS = ",\"address_col\":"
   K_K_ABOUT = ",\"about_col\":"
   K_ZERO = "0"
-  K_E_RSD = "RSALE_DATA_DIR"
-  K_E_RUD = "RUSTSALE_DATA_DIR"
-  K_E_XDG = "XDG_DATA_HOME"
-  K_E_HOME = "HOME"
-  K_S_XDG = "/rsale"
-  K_S_HOME = "/.local/share/rsale"
   K_ISP = "/import-spool"
   K_DPFX = "/cli-import-"
   K_DASH = "-"
@@ -111,7 +103,7 @@ proof auto rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=6 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=7 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=9 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=9 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=10 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=12 lo=1 hi=i64 witness=i64
@@ -121,14 +113,12 @@ proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=17 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=18 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=19 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=20 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=21 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=22 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=23 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=25 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=26 lo=0 hi=0 witness=i64
 
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=1 pre=owned post=owned
@@ -139,7 +129,7 @@ func_region_effect func=5 slots=1,2 pre=owned post=owned
 func_region_effect func=6 slot=1 pre=owned post=owned
 func_region_effect func=7 slot=1 pre=owned post=owned
 func_region_effect func=8 slots=0,2 pre=owned post=owned
-func_region_effect func=9 slots=0,1,6,7 pre=owned post=owned
+func_region_effect func=9 slots=0,3 pre=owned post=owned
 func_region_effect func=10 slots=0,1,4,5,6,7 pre=owned post=owned
 func_region_effect func=11 slot=0 pre=owned post=owned
 func_region_effect func=12 slot=0 pre=owned post=owned
@@ -149,14 +139,12 @@ func_region_effect func=15 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=16 slots=7,1,5 pre=owned post=owned
 func_region_effect func=17 slots=7,1,5 pre=owned post=owned
 func_region_effect func=18 slots=7,1,5 pre=owned post=owned
-func_region_effect func=19 slots=7,6,1 pre=owned post=owned
+func_region_effect func=19 slots=1,4,5,6,7 pre=owned post=owned
 func_region_effect func=20 slots=1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=21 slots=7,4,3 pre=owned post=owned
 func_region_effect func=22 slots=4,1 pre=owned post=owned
 func_region_effect func=23 slots=7,3 pre=owned post=owned
 func_region_effect func=24 slot=0 pre=owned post=owned
-func_region_effect func=25 slots=0,3 pre=owned post=owned
-func_region_effect func=26 slots=1,4,5,6,7 pre=owned post=owned
 
 # func 0: init own region (idempotent)
 $fn_0 = Func clli::init
@@ -393,39 +381,25 @@ $f8_t9 = Add %w %n
 Return $f8_t9
 End 0
 
-# func 9: tryenv: env var (key in data) -> buf[DDIR..] plus optional suffix; length or -1
+# func 9: islink(sn): 1 when the staged source path buf[0..sn) is a symbolic link (readlink succeeds), else 0
 $fn_9 = Func 9
-local %off = 0
-local %n = 1
-local %soff = 2
-local %sn = 3
-local %l = 4
-local %p = 5
-%l = 0
-%p = 0
-$f9_t1 = Call 1(%off, %n)
-$f9_t2 = Call cli_http::env_get(%n)
-%l = $f9_t2
-$f9_t3 = CmpLt %l 1
-$f9_t4 = CmpGt %l 3000
-$f9_t5 = MaskOr $f9_t3 $f9_t4
-If $f9_t5
-  Return -1
+local %sn = 0
+local %r = 1
+%r = 0
+$f9_1 = Cast u8x1 0
+_ = RegionStore u8x1 0 %sn $f9_1
+RegionLease u8x1 0
+$f9_2 = Add %sn 1
+$f9_3 = FfiBuf 0 ptr_nul 0 $f9_2
+$f9_4 = FfiBuf 3 ptr_mut 0 64
+$f9_5 = FfiCall 3 $f9_3 $f9_4 64
+%r = $f9_5
+RegionEndLease u8x1 0
+$f9_6 = CmpLt %r 0
+If $f9_6
+  Return 0
 End
-$f9_t6 = Call 6(%l)
-$f9_t7 = CmpEq $f9_t6 0
-If $f9_t7
-  Return -1
-End
-$f9_t8 = Call 3(4096, %l)
-%p = $f9_t8
-$f9_t9 = CmpGt %sn 0
-If $f9_t9
-  $f9_t10 = Call 2(%p, %soff, %sn)
-  %p = $f9_t10
-End
-$f9_t11 = Sub %p 4096
-Return $f9_t11
+Return 1
 End 0
 
 # func 10: datadir() -> length of the data dir written at buf[DDIR..] or -1
@@ -801,7 +775,7 @@ If $f15_t103
 End
 $f15_t105 = Call 3(0, %n)
 %sn = $f15_t105
-$f15_L1 = Call 25(%sn)
+$f15_L1 = Call 9(%sn)
 $f15_L2 = CmpEq $f15_L1 1
 If $f15_L2
   $f15_L3 = Call 14(M_LINK.off, M_LINK.len)
@@ -1086,25 +1060,4 @@ Block
 End
 $f24_14 = Add %p %n
 Return $f24_14
-End 0
-
-# func 25: islink(sn): 1 when the staged source path buf[0..sn) is a symbolic link (readlink succeeds), else 0
-$fn_25 = Func 25
-local %sn = 0
-local %r = 1
-%r = 0
-$f25_1 = Cast u8x1 0
-_ = RegionStore u8x1 0 %sn $f25_1
-RegionLease u8x1 0
-$f25_2 = Add %sn 1
-$f25_3 = FfiBuf 0 ptr_nul 0 $f25_2
-$f25_4 = FfiBuf 3 ptr_mut 0 64
-$f25_5 = FfiCall 3 $f25_3 $f25_4 64
-%r = $f25_5
-RegionEndLease u8x1 0
-$f25_6 = CmpLt %r 0
-If $f25_6
-  Return 0
-End
-Return 1
 End 0
