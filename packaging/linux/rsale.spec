@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-70
+- WhatsApp 1:1 @lid own-device DeviceSentMessage fan-out and incoming <receipt type="retry"> responder (#724/#725); 100% pure Rul, 0 Rust, no schema change; includes everything in 0.1.0-69
+
 * Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-69
 - CLI reliability & cross-platform fixes (#704/#717, #721/#722): fix macOS arm64 ABI and replace glibc-only imports (getenv/fopen) in rsale-cli, and prevent rsale-cli backup --output from silently overwriting existing files or corrupting the source --db; also includes CI rul-core test coverage gate (#716), sample-data user-guide screenshots (#718), and zalo-e2e flake fixes (#720); includes everything in 0.1.0-68 (0 Rust, no schema change)
 
