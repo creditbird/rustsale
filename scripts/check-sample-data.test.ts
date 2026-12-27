@@ -289,4 +289,117 @@ describe("sample-data guard: diff filtering, generated files, and manifest", () 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("handles trailing tab on space/quote/backslash/tab paths and non-BMP emoji (B4 & N1 regression)", () => {
+    expect(parseDiffHeaderPath('+++ "b/docs/my \\"real\\" note.txt"\t')).toBe(
+      'docs/my "real" note.txt',
+    );
+    expect(parseDiffHeaderPath('+++ "b/docs/my \\\\real note.txt"\t')).toBe(
+      "docs/my \\real note.txt",
+    );
+    expect(parseDiffHeaderPath('+++ "b/docs/my \\t note.txt"\t')).toBe(
+      "docs/my \t note.txt",
+    );
+    expect(parseDiffHeaderPath("+++ b/rul-core/space gen.rul\t")).toBe(
+      "rul-core/space gen.rul",
+    );
+    expect(unescapeGitPath('"b/docs/🔥\\"a.txt"')).toBe('b/docs/🔥"a.txt');
+    expect(parseDiffHeaderPath('+++ "b/docs/🔥\\"a.txt"\t')).toBe('docs/🔥"a.txt');
+
+    const dir = mkdtempSync(join(tmpdir(), "rs705-b4-"));
+    try {
+      const git = (args: string[]) => {
+        const res = Bun.spawnSync(["git", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+        if (res.exitCode !== 0) {
+          throw new Error(`git ${args.join(" ")} failed: ${new TextDecoder().decode(res.stderr)}`);
+        }
+        return new TextDecoder().decode(res.stdout).trim();
+      };
+
+      git(["init", "-q"]);
+      git(["config", "user.email", "demo@example.com"]);
+      git(["config", "user.name", "Demo User"]);
+      git(["config", "core.quotePath", "true"]);
+
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      mkdirSync(join(dir, "rul-core"), { recursive: true });
+      writeFileSync(join(dir, "docs", 'my "real" note.txt'), `Phone: ${REAL_VN_LOCAL}\n`);
+      writeFileSync(join(dir, "docs", "my \\real note.txt"), `Email: ${REAL_EMAIL}\n`);
+      writeFileSync(join(dir, "docs", "my \t note.txt"), `Phone: ${REAL_VN_INTL}\n`);
+      writeFileSync(join(dir, "docs", '🔥"a.txt'), `Phone: ${REAL_UAE}\n`);
+      writeFileSync(join(dir, "rul-core", "space gen.rul"), `ignored: ${REAL_VN_LOCAL}\n`);
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "add space/quote/backslash/tab/emoji files"]);
+
+      const headSha = git(["rev-parse", "HEAD"]);
+      const violations = checkCommits([headSha], headSha, dir);
+      const summary = violations.map((v) => `${v.file}:${v.kind}`).sort();
+      expect(summary).toEqual(
+        [
+          'docs/my "real" note.txt:vn-phone',
+          "docs/my \\real note.txt:email",
+          "docs/my \t note.txt:vn-phone",
+          'docs/🔥"a.txt:uae-phone',
+        ].sort(),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("scans added lines starting with ++ or ++  inside hunks without breaking parser (B5 regression)", () => {
+    const diff = [
+      "diff --git a/docs/notes.md b/docs/notes.md",
+      "+++ b/docs/notes.md",
+      "@@ -0,0 +1,4 @@",
+      "+++ diff note",
+      `+phone: ${REAL_VN_LOCAL}`,
+      "+++ b/fake.rul",
+      `+email: ${REAL_EMAIL}`,
+      "diff --git a/docs/inline.md b/docs/inline.md",
+      "+++ b/docs/inline.md",
+      "@@ -0,0 +1 @@",
+      `+++${REAL_VN_LOCAL}`,
+    ].join("\n");
+
+    const hits = scanUnifiedDiff(diff, "abc1234567");
+    expect(hits.map((h) => [h.file, h.line, h.kind])).toEqual([
+      ["docs/notes.md", 2, "vn-phone"],
+      ["docs/notes.md", 4, "email"],
+      ["docs/inline.md", 1, "vn-phone"],
+    ]);
+
+    const dir = mkdtempSync(join(tmpdir(), "rs705-b5-"));
+    try {
+      const git = (args: string[]) => {
+        const res = Bun.spawnSync(["git", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+        if (res.exitCode !== 0) {
+          throw new Error(`git ${args.join(" ")} failed: ${new TextDecoder().decode(res.stderr)}`);
+        }
+        return new TextDecoder().decode(res.stdout).trim();
+      };
+
+      git(["init", "-q"]);
+      git(["config", "user.email", "demo@example.com"]);
+      git(["config", "user.name", "Demo User"]);
+
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(
+        join(dir, "docs", "bypass.md"),
+        `++ diff note\n++ b/fake.rul\n${REAL_VN_LOCAL}\n${REAL_EMAIL}\n++${REAL_VN_LOCAL}\n`,
+      );
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "add ++ prefixed lines"]);
+
+      const headSha = git(["rev-parse", "HEAD"]);
+      const violations = checkCommits([headSha], headSha, dir);
+      expect(violations.map((v) => [v.file, v.line, v.kind])).toEqual([
+        ["docs/bypass.md", 3, "vn-phone"],
+        ["docs/bypass.md", 4, "email"],
+        ["docs/bypass.md", 5, "vn-phone"],
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

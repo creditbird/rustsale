@@ -265,10 +265,12 @@ export function unescapeGitPath(raw: string): string {
   const bytes: number[] = [];
   const encoder = new TextEncoder();
 
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch !== "\\" || i + 1 >= inner.length) {
-      for (const b of encoder.encode(ch)) bytes.push(b);
+  for (let i = 0; i < inner.length; ) {
+    const cp = inner.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    if (cp !== 0x5c || i + 1 >= inner.length) {
+      for (const b of encoder.encode(inner.slice(i, i + step))) bytes.push(b);
+      i += step;
       continue;
     }
     const next = inner[i + 1];
@@ -276,12 +278,15 @@ export function unescapeGitPath(raw: string): string {
       const oct = inner.slice(i + 1, i + 4);
       if (/^[0-7]{3}$/.test(oct)) {
         bytes.push(Number.parseInt(oct, 8));
-        i += 3;
+        i += 4;
         continue;
       }
     }
-    i += 1;
-    switch (next) {
+    const nextCp = inner.codePointAt(i + 1)!;
+    const nextStep = nextCp > 0xffff ? 2 : 1;
+    const escapedChar = inner.slice(i + 1, i + 1 + nextStep);
+    i += 1 + nextStep;
+    switch (escapedChar) {
       case "\\":
         bytes.push(0x5c);
         break;
@@ -310,7 +315,7 @@ export function unescapeGitPath(raw: string): string {
         bytes.push(0x0b);
         break;
       default:
-        for (const b of encoder.encode(next)) bytes.push(b);
+        for (const b of encoder.encode(escapedChar)) bytes.push(b);
         break;
     }
   }
@@ -320,7 +325,7 @@ export function unescapeGitPath(raw: string): string {
 
 export function parseDiffHeaderPath(rawLine: string): string | null {
   if (!rawLine.startsWith("+++ ")) return null;
-  const target = rawLine.slice(4);
+  const target = rawLine.slice(4).replace(/\t$/, "");
   if (target === "/dev/null") return null;
   if (target.startsWith("b/")) return target.slice(2);
   if (target.startsWith('"') && target.endsWith('"')) {
@@ -335,12 +340,47 @@ export function scanUnifiedDiff(diffText: string, commit: string): Violation[] {
   let currentFile = "";
   let currentLine = 0;
   let ignoreFile = false;
+  let oldRemaining = 0;
+  let newRemaining = 0;
 
   for (const rawLine of diffText.split(/\r?\n/)) {
+    if (oldRemaining > 0 || newRemaining > 0) {
+      if (rawLine.startsWith("\\")) {
+        // e.g. "\ No newline at end of file"
+        continue;
+      }
+      if (rawLine.startsWith("+")) {
+        if (currentFile && !ignoreFile) {
+          const addedText = rawLine.slice(1);
+          violations.push(
+            ...scanAddedLine(addedText, { commit, file: currentFile, line: currentLine }),
+          );
+        }
+        currentLine += 1;
+        newRemaining = Math.max(0, newRemaining - 1);
+        continue;
+      }
+      if (rawLine.startsWith("-")) {
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        continue;
+      }
+      if (rawLine.startsWith(" ")) {
+        currentLine += 1;
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        newRemaining = Math.max(0, newRemaining - 1);
+        continue;
+      }
+      // Unexpected non-hunk line: reset counters and fall through to header parsing.
+      oldRemaining = 0;
+      newRemaining = 0;
+    }
+
     if (rawLine.startsWith("diff --git ")) {
       currentFile = "";
       currentLine = 0;
       ignoreFile = false;
+      oldRemaining = 0;
+      newRemaining = 0;
       continue;
     }
     if (rawLine.startsWith("+++ ")) {
@@ -355,22 +395,18 @@ export function scanUnifiedDiff(diffText: string, commit: string): Violation[] {
       continue;
     }
     if (rawLine.startsWith("@@ ")) {
-      const m = rawLine.match(/\+(\d+)(?:,\d+)?/);
-      currentLine = m ? Number.parseInt(m[1], 10) : 0;
+      const m = rawLine.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (m) {
+        oldRemaining = m[2] !== undefined ? Number.parseInt(m[2], 10) : 1;
+        newRemaining = m[4] !== undefined ? Number.parseInt(m[4], 10) : 1;
+        currentLine = Number.parseInt(m[3], 10);
+      } else {
+        oldRemaining = 0;
+        newRemaining = 0;
+        currentLine = 0;
+      }
       continue;
     }
-    if (!currentFile || ignoreFile) continue;
-
-    if (rawLine.startsWith("+") && !rawLine.startsWith("+++")) {
-      const addedText = rawLine.slice(1);
-      violations.push(
-        ...scanAddedLine(addedText, { commit, file: currentFile, line: currentLine }),
-      );
-      currentLine += 1;
-    } else if (rawLine.startsWith(" ")) {
-      currentLine += 1;
-    }
-    // Deleted lines ("-") are intentionally skipped and do not advance new-file line number.
   }
 
   return violations;
