@@ -22,6 +22,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -351,7 +352,7 @@ async function waitUntil(cond: () => boolean, timeoutMs = 6000, stepMs = 40): Pr
 }
 
 function seedBaseDb(dbPath: string, extraSql: string): void {
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   applyLegacySchema(db);
   const now = "2026-12-16T00:00:00Z";
   db.exec(`
@@ -458,7 +459,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
       expect((await worker.rpc("ping")).ok).toBe("pong");
       await waitUntil(() => mock.profileCalls.length >= 1, 5000);
       await waitUntil(() => {
-        const db = new Database(dbPath, { readonly: true });
+        const db = openReadOnly(dbPath);
         try {
           const r = db.query("SELECT avatar_url, profile_synced_at FROM channel_identities WHERE external_id='u103'").get() as any;
           return Boolean(r?.avatar_url && r?.profile_synced_at);
@@ -472,7 +473,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
       expect(mock.profileCalls[0].path).toBe("/api/social/friend/getprofiles/v2");
       expect(mock.profileCalls[0].params.friend_pversion_map).toEqual(["u101_0", "u102_0", "u103_0"]);
 
-      const db = new Database(dbPath, { readonly: true });
+      const db = openReadOnly(dbPath);
       try {
         const rows = db
           .query(
@@ -545,7 +546,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
       expect((await worker.rpc("ping")).ok).toBe("pong");
       await waitUntil(() => mock.profileCalls.length >= 1, 5000);
       await waitUntil(() => {
-        const db = new Database(dbPath, { readonly: true });
+        const db = openReadOnly(dbPath);
         try {
           const r = db.query("SELECT avatar_url FROM channel_identities WHERE external_id='800003'").get() as any;
           return r?.avatar_url === "https://s120-ava-talk.zadn.vn/stale-now-ok.jpg";
@@ -607,7 +608,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
       expect(mock1.profileCalls).toHaveLength(1);
       expect(mock1.profileCalls[0].params.friend_pversion_map).toHaveLength(10);
 
-      const db = new Database(dbPath1, { readonly: true });
+      const db = openReadOnly(dbPath1);
       try {
         const synced = db
           .query("SELECT COUNT(*) AS c FROM channel_identities WHERE channel_account_id=1 AND avatar_url IS NOT NULL AND profile_synced_at IS NOT NULL")
@@ -658,7 +659,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
         await waitUntil(() => mock2.profileCalls.length >= 1, 5000);
         if (mode === "emptyJson") {
           await waitUntil(() => {
-            const db = new Database(dbPath2, { readonly: true });
+            const db = openReadOnly(dbPath2);
             try {
               const c = db
                 .query("SELECT COUNT(*) AS c FROM channel_identities WHERE external_id IN ('u_err_1','u_err_2') AND profile_synced_at IS NOT NULL")
@@ -695,7 +696,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
 
         // Verify soft errors keep profile_synced_at NULL (retryable after backoff),
         // whereas empty JSON / unchanged_profiles stamp profile_synced_at (negative cache)
-        const db = new Database(dbPath2, { readonly: true });
+        const db = openReadOnly(dbPath2);
         try {
           const rows = db
             .query("SELECT external_id, avatar_url, profile_synced_at FROM channel_identities WHERE external_id IN ('u_err_1','u_err_2') ORDER BY external_id")
@@ -762,7 +763,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
       expect((await worker.rpc("ping")).ok).toBe("pong");
       await waitUntil(() => mock.profileCalls.length >= 1, 5000);
       await waitUntil(() => {
-        const db = new Database(dbPath, { readonly: true });
+        const db = openReadOnly(dbPath);
         try {
           const c = db
             .query("SELECT COUNT(*) AS c FROM channel_identities WHERE channel_account_id=1 AND profile_synced_at IS NOT NULL")
@@ -773,7 +774,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
         }
       }, 4000);
 
-      const db = new Database(dbPath, { readonly: true });
+      const db = openReadOnly(dbPath);
       try {
         const rows = db
           .query("SELECT external_id, avatar_url, profile_synced_at FROM channel_identities WHERE channel_account_id=1")
@@ -845,7 +846,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
       // Background avatar sync picks up 77901 automatically
       await waitUntil(() => mock.profileCalls.length >= 1, 5000);
       await waitUntil(() => {
-        const db = new Database(dbPath, { readonly: true });
+        const db = openReadOnly(dbPath);
         try {
           const r = db.query("SELECT avatar_url FROM channel_identities WHERE external_id='77901'").get() as any;
           return r?.avatar_url === "https://s120-ava-talk.zadn.vn/77901.jpg";

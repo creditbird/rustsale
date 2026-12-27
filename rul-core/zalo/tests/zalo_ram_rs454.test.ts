@@ -15,6 +15,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -312,7 +313,7 @@ function startMockServer(opts: {
 
 function seedDb(dataDir: string, extraSql = ""): string {
   const dbPath = join(dataDir, "rustsale.db");
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   db.exec("PRAGMA foreign_keys=OFF;");
   for (const stmt of readFileSync(LEGACY_SCHEMA, "utf8").split("-- @@")) {
     const sql = stmt.trim();

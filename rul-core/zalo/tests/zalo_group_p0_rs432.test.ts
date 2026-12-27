@@ -20,8 +20,9 @@
  *
  * Temp dirs/DBs only: never touches the owner's real databases. No message text / cookie is logged.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,10 +102,35 @@ function encPayload(type: number, key: Buffer, obj: unknown): { encrypt: number;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function waitUntil(cond: () => boolean, timeoutMs = 15000, label = "condition"): Promise<void> {
+/**
+ * RS #719: an exception thrown inside a fake-server handler used to vanish into an empty `error() {}`, so the frames after it
+ * were never sent and the test only failed 20 s later with "waitUntil timeout". Handler faults are now recorded here;
+ * `waitUntil` fails the running test at its next poll (<= 30 ms) and `afterEach` fails it even when nothing was waiting.
+ */
+const serverFaults: string[] = [];
+function recordServerFault(where: string, e: unknown): void {
+  serverFaults.push(`${where}: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
+}
+beforeEach(() => {
+  serverFaults.length = 0;
+});
+afterEach(() => {
+  if (serverFaults.length > 0) throw new Error(`fake WS server handler threw (${serverFaults.length}): ${serverFaults.join(" | ")}`);
+});
+/** `diag` is called only on timeout; it must return ids / counts / numeric diag lines, never message text, keys or cookies. */
+async function waitUntil(cond: () => boolean, timeoutMs = 15000, label = "condition", diag?: () => string): Promise<void> {
   const t0 = Date.now();
   while (!cond()) {
-    if (Date.now() - t0 > timeoutMs) throw new Error(`waitUntil timeout (${label})`);
+    if (serverFaults.length > 0) throw new Error(`fake WS server handler threw while waiting for (${label}): ${serverFaults.join(" | ")}`);
+    if (Date.now() - t0 > timeoutMs) {
+      let extra = "";
+      try {
+        extra = diag ? `\n${diag()}` : "";
+      } catch (e) {
+        extra = `\n(diag failed: ${e instanceof Error ? e.message : String(e)})`;
+      }
+      throw new Error(`waitUntil timeout (${label})${extra}`);
+    }
     await sleep(30);
   }
 }
@@ -135,12 +161,30 @@ interface ClientFrame {
 }
 class WsConn {
   closed = false;
+  /** RS #719: `socket.write` may accept fewer bytes than given; the rest is queued and written on `drain`, never dropped. */
+  private queue: Buffer[] = [];
+  shortWrites = 0;
   constructor(
     private sock: { write(d: Buffer | string): number; end(): void },
     readonly key: Buffer,
   ) {}
   raw(b: Buffer) {
-    if (!this.closed) this.sock.write(b);
+    if (this.closed) return;
+    this.queue.push(b);
+    this.flush();
+  }
+  flush() {
+    while (!this.closed && this.queue.length > 0) {
+      const head = this.queue[0]!;
+      const n = this.sock.write(head);
+      if (n >= head.length) {
+        this.queue.shift();
+        continue;
+      }
+      this.shortWrites++;
+      this.queue[0] = head.subarray(Math.max(n, 0));
+      return;
+    }
   }
   /** One complete binary frame (FIN=1). */
   bin(payload: Buffer) {
@@ -193,71 +237,90 @@ class RawWsServer {
           s.data = { buf: Buffer.alloc(0), shaken: false };
         },
         data(s, chunk) {
-          const st = s.data;
-          st.buf = Buffer.concat([st.buf, Buffer.from(chunk)]);
-          if (!st.shaken) {
-            const end = st.buf.indexOf("\r\n\r\n");
-            if (end < 0) return;
-            const head = st.buf.subarray(0, end).toString("latin1");
-            st.buf = st.buf.subarray(end + 4);
-            const m = /sec-websocket-key:\s*(\S+)/i.exec(head);
-            if (!m) {
-              s.end();
-              return;
-            }
-            const acc = createHash("sha1").update(m[1]! + WS_GUID).digest("base64");
-            s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n`);
-            st.shaken = true;
-            const conn = new WsConn(s, self.key);
-            st.conn = conn;
-            self.conns.push(conn);
-            conn.bin(encodeFrame(1, 1, { key: self.key.toString("base64") }));
-            onOpen(conn);
+          try {
+            handleData(s, chunk);
+          } catch (e) {
+            recordServerFault("data handler", e);
+            s.end();
           }
-          // client -> server frames (always masked)
-          for (;;) {
-            const b = st.buf;
-            if (b.length < 2) return;
-            const opcode = b[0]! & 0x0f;
-            const masked = (b[1]! & 0x80) !== 0;
-            let len = b[1]! & 0x7f;
-            let off = 2;
-            if (len === 126) {
-              if (b.length < 4) return;
-              len = b.readUInt16BE(2);
-              off = 4;
-            } else if (len === 127) {
-              if (b.length < 10) return;
-              len = Number(b.readBigUInt64BE(2));
-              off = 10;
-            }
-            const total = off + (masked ? 4 : 0) + len;
-            if (b.length < total) return;
-            const payload = Buffer.from(b.subarray(off + (masked ? 4 : 0), total));
-            if (masked) {
-              const mask = b.subarray(off, off + 4);
-              for (let i = 0; i < payload.length; i++) payload[i] = payload[i]! ^ mask[i % 4]!;
-            }
-            st.buf = b.subarray(total);
-            if (opcode === 9) st.conn?.raw(wsFrame(10, payload));
-            else if (opcode === 10) self.pongs++;
-            else if (opcode === 8) st.conn?.close();
-            else if (opcode === 1 || opcode === 2) {
-              const f = decodeFrame(payload);
-              self.clientFrames.push(f);
-              if (st.conn && !self.respond(st.conn, f)) self.defaultRespond(st.conn, f);
-            }
-          }
+        },
+        drain(s) {
+          s.data?.conn?.flush();
         },
         close(s) {
           if (s.data?.conn) s.data.conn.closed = true;
         },
-        error() {},
+        error(_s, e) {
+          recordServerFault("socket error", e);
+        },
       },
     });
+    const handleData = (s: { data: { buf: Buffer; shaken: boolean; conn?: WsConn }; write(d: Buffer | string): number; end(): void }, chunk: Uint8Array) => {
+      const st = s.data;
+      st.buf = Buffer.concat([st.buf, Buffer.from(chunk)]);
+      if (!st.shaken) {
+        const end = st.buf.indexOf("\r\n\r\n");
+        if (end < 0) return;
+        const head = st.buf.subarray(0, end).toString("latin1");
+        st.buf = st.buf.subarray(end + 4);
+        const m = /sec-websocket-key:\s*(\S+)/i.exec(head);
+        if (!m) {
+          s.end();
+          return;
+        }
+        const acc = createHash("sha1").update(m[1]! + WS_GUID).digest("base64");
+        s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n`);
+        st.shaken = true;
+        const conn = new WsConn(s, self.key);
+        st.conn = conn;
+        self.conns.push(conn);
+        conn.bin(encodeFrame(1, 1, { key: self.key.toString("base64") }));
+        onOpen(conn);
+      }
+      // client -> server frames (always masked)
+      for (;;) {
+        const b = st.buf;
+        if (b.length < 2) return;
+        const opcode = b[0]! & 0x0f;
+        const masked = (b[1]! & 0x80) !== 0;
+        let len = b[1]! & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          if (b.length < 4) return;
+          len = b.readUInt16BE(2);
+          off = 4;
+        } else if (len === 127) {
+          if (b.length < 10) return;
+          len = Number(b.readBigUInt64BE(2));
+          off = 10;
+        }
+        const total = off + (masked ? 4 : 0) + len;
+        if (b.length < total) return;
+        const payload = Buffer.from(b.subarray(off + (masked ? 4 : 0), total));
+        if (masked) {
+          const mask = b.subarray(off, off + 4);
+          for (let i = 0; i < payload.length; i++) payload[i] = payload[i]! ^ mask[i % 4]!;
+        }
+        st.buf = b.subarray(total);
+        if (opcode === 9) st.conn?.raw(wsFrame(10, payload));
+        else if (opcode === 10) self.pongs++;
+        else if (opcode === 8) st.conn?.close();
+        else if (opcode === 1 || opcode === 2) {
+          const f = decodeFrame(payload);
+          self.clientFrames.push(f);
+          if (st.conn && !self.respond(st.conn, f)) self.defaultRespond(st.conn, f);
+        }
+      }
+    };
   }
   get port() {
     return this.server.port;
+  }
+  /** RS #719: counters only (no message content, keys or cookies) for timeout diagnostics. */
+  summary(): string {
+    const open = this.conns.filter((c) => !c.closed).length;
+    const short = this.conns.reduce((n, c) => n + c.shortWrites, 0);
+    return `ws conns=${this.conns.length} open=${open} pongs=${this.pongs} clientFrames=${this.clientFrames.length} shortWrites=${short}`;
   }
   /** Empty catch-up pages so the worker's startup sync terminates. */
   defaultRespond(c: WsConn, f: ClientFrame) {
@@ -329,6 +392,24 @@ class ZaloWorker {
     const slice = this.lines.slice(mark);
     const idx = slice.findIndex((m) => m.id === id);
     return { reply: slice[idx], events: slice.slice(0, idx).filter((m) => m.event) };
+  }
+  /**
+   * RS #719: what a timed-out wait prints about the worker: process state, event counts by name, and the `zw diag` stderr
+   * lines (numeric rc/cmd/sub_cmd only by contract, see test 7). Never message text, keys or cookies.
+   */
+  diagLines(): string {
+    const byName: Record<string, number> = {};
+    for (const l of this.lines) {
+      const k = typeof l?.event === "string" ? l.event : "(reply)";
+      byName[k] = (byName[k] ?? 0) + 1;
+    }
+    const zw = this.stderr
+      .split("\n")
+      .filter((l) => /zw diag /.test(l))
+      .slice(-20)
+      .map((l) => l.replace(/[^\x20-\x7e]/g, "?").slice(0, 200));
+    const alive = this.proc.exitCode === null;
+    return `worker alive=${alive} exitCode=${this.proc.exitCode} stderrBytes=${this.stderr.length} events=${JSON.stringify(byName)}\nzw diag lines (${zw.length}${zw.length === 20 ? ", last 20" : ""}):\n${zw.join("\n")}`;
   }
   deltaIds(): string[] {
     return this.lines.filter((e) => e.event === "conversation-message-delta").map((e) => e.data?.message?.providerMessageId);
@@ -459,7 +540,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
   chmodSync(dataDir, 0o700);
   const dbPath = join(dataDir, "rustsale.db");
   const nowIso = "2026-12-17T10:00:00.000Z";
-  const db = new Database(dbPath);
+  const db = openDb(dbPath);
   applySchema(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));
@@ -518,7 +599,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
     RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${http.port}`,
     RS_ZALO_BACKFILL_GAP_MS: "60",
   });
-  const ro = () => new Database(dbPath, { readonly: true });
+  const ro = () => openReadOnly(dbPath);
   return {
     dataDir,
     dbPath,
@@ -553,6 +634,22 @@ function seedGroup(db: Database, id: number, thread: string, title: string, extr
   );
 }
 // RS #474: the 1-1 / group message cursor (msgId numbering, advanced only by old_messages pages) is stored under *_msgid; the tests keep the short names.
+/** Deterministic pseudo-random hex (sha256 chain): high entropy, so deflate cannot shrink it, and identical on every run. */
+function hexChain(nBytes: number): string {
+  let out = "";
+  let h = createHash("sha256").update("rs719-p0-s1").digest();
+  while (out.length < nBytes * 2) {
+    out += h.toString("hex");
+    h = createHash("sha256").update(h).digest();
+  }
+  return out.slice(0, nBytes * 2);
+}
+/** Smallest frame `encodeFrame(.., encPayload(2, ..))` can be: 4-byte header + JSON wrapper + base64 of (iv+aad+deflate+tag), no % escapes. */
+function minEncodedFrameLen(obj: unknown): number {
+  const deflated = zlib.deflateSync(Buffer.from(JSON.stringify(obj), "utf8"));
+  const b64 = Math.ceil((16 + 16 + deflated.length + 16) / 3) * 4;
+  return 4 + Buffer.byteLength(JSON.stringify({ encrypt: 2, data: "" })) + b64;
+}
 const cpStream = (s: string) => (s === "user_msg" ? "user_msgid" : s === "group_msg" ? "group_msgid" : s);
 function seedMsg(db: Database, id: number, conv: number, pmid: string, cmid: string, text: string, dir = "inbound"): void {
   db.exec(
@@ -578,7 +675,12 @@ const msgStatus = (d: Database, pmid: string) => d.query("SELECT status, removed
 // =============================================================================================
 describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
   test("1. cmd 521 msgs:[]+groupMsgs: plain, AES-GCM(2), fragmented FIN=0+PING+CONT+FIN=1 => DB, checkpoint, title kept, participants, deltas, inboxTop+timeline", async () => {
-    const longText = randomBytes(1800).toString("hex"); // 3600 chars => payload split over several fragments
+    // RS #719: deterministic, incompressible content (sha256 chain). The old `randomBytes` made the deflated frame <= 3000 bytes in
+    // ~0.3% of runs; the assertion lived in the socket callback, where the fake server swallowed it and the test timed out.
+    const longText = hexChain(2400); // 4800 hex chars => the deflated+AES frame is far above 3000 bytes => several fragments
+    const fragPayload = { data: { msgs: [], groupMsgs: [gm("s1_frag", { actionId: "60003", ts: String(T1 + 2000), content: longText })] } };
+    // The frame length only varies by percent-escapes (which only add bytes), so this floor holds for every key/iv/aad.
+    expect(minEncodedFrameLen(fragPayload)).toBeGreaterThan(3200);
     const env = await startEnv({
       tag: "s1",
       seed: (db) => seedGroup(db, 10, "grp_alpha", "Nhom Alpha"),
@@ -586,8 +688,8 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
         c.zca(521, 0, 0, { data: { msgs: [], groupMsgs: [gm("s1_plain", { actionId: "60001" })] } });
         c.zca(521, 0, 2, { data: { msgs: [], groupMsgs: [gm("s1_aes", { actionId: "60002", ts: String(T1 + 1000) })] } });
         // fragmented: 2 bytes (< ZCA header!), then 1500, 1100, rest; PING injected between fragments
-        const frag = encodeFrame(521, 0, encPayload(2, c.key, { data: { msgs: [], groupMsgs: [gm("s1_frag", { actionId: "60003", ts: String(T1 + 2000), content: longText })] } }));
-        expect(frag.length).toBeGreaterThan(3000);
+        const frag = encodeFrame(521, 0, encPayload(2, c.key, fragPayload));
+        if (frag.length <= 3000) throw new Error(`fragmented frame is ${frag.length} bytes, cuts need > 3000`);
         c.fragmented(frag, [2, 1500, 2600], [0, 2]);
         // group the owner has never seen: conversation is created; its title must NOT be the sender's dName
         c.zca(521, 0, 0, { data: { msgs: [], groupMsgs: [gm("s1_beta", { idTo: "grp_beta", actionId: "60004", ts: String(T1 + 3000) })] } });
@@ -595,7 +697,10 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
     });
     try {
       const wanted = ["s1_plain", "s1_aes", "s1_frag", "s1_beta"];
-      await waitUntil(() => wanted.every((id) => env.worker.deltaIds().includes(id)), 20000, "4 group deltas");
+      await waitUntil(() => wanted.every((id) => env.worker.deltaIds().includes(id)), 20000, "4 group deltas", () => {
+        const seen = env.worker.deltaIds();
+        return `missing ids: [${wanted.filter((id) => !seen.includes(id)).join(", ")}] of [${wanted.join(", ")}]\n${env.ws!.summary()}\n${env.worker.diagLines()}`;
+      });
       expect(env.cp("group_msg")).toBeNull(); // RS #474: a live 521 push (actionId numbering) never moves the msgId cursor
       expect(env.ws!.pongs).toBeGreaterThanOrEqual(2); // control frames between fragments were answered
 
@@ -1159,7 +1264,15 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       return false;
     };
     try {
-      await waitUntil(() => env.cp("group_react") === "82010" && env.cp("user_react") === "80005", 25000, "react checkpoints");
+      // RS #719: the checkpoints can be written before the last `conversation-invalidated` lines arrive on stdout, so wait for
+      // the 8 events too (same 25 s budget) and only then assert; the old code counted them once, right after the checkpoints.
+      const reactionInvalidations = () => env.worker.lines.filter((e) => e.event === "conversation-invalidated" && e.data?.reason === "reaction");
+      await waitUntil(
+        () => env.cp("group_react") === "82010" && env.cp("user_react") === "80005" && reactionInvalidations().length >= 8,
+        25000,
+        "react checkpoints + 8 reaction invalidations",
+        () => `group_react=${env.cp("group_react")} user_react=${env.cp("user_react")} reactionInvalidations=${reactionInvalidations().length}/8\n${env.ws!.summary()}\n${env.worker.diagLines()}`,
+      );
       const d = env.ro();
       const rows = d
         .query(`SELECT message_id mid, actor_external_id actor, reaction, removed_at IS NULL active FROM message_reactions ORDER BY message_id, actor_external_id, reaction`)
@@ -1181,7 +1294,7 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       d.close();
 
       // conversation-invalidated reason "reaction" with messageId
-      const inv = env.worker.lines.filter((e) => e.event === "conversation-invalidated" && e.data?.reason === "reaction");
+      const inv = reactionInvalidations();
       expect(inv.length).toBeGreaterThanOrEqual(8);
       expect(inv.some((e) => e.data.conversationId === 10 && e.data.messageId === 401)).toBe(true);
       expect(inv.some((e) => e.data.conversationId === 11 && e.data.messageId === 411)).toBe(true);

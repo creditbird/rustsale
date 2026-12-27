@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { openDb, openReadOnly } from "./zalo_test_db";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -406,7 +407,7 @@ async function makeEnv(over: Partial<Opts> = {}, seedExtra?: (db: Database) => v
       })
     : null;
 
-  const seed = new Database(dbPath);
+  const seed = openDb(dbPath);
   applySchema(seed);
   seed.exec("DROP TABLE IF EXISTS zalo_sessions;");
   seed.exec(`CREATE TABLE zalo_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL UNIQUE, user_agent TEXT NOT NULL,
@@ -451,7 +452,7 @@ const aliveOrThrow = async (w: Worker) => {
   const { reply } = await w.rpc("ping", {}, 5000);
   expect(reply.ok).toBe("pong");
 };
-const ro = (e: Env) => new Database(e.dbPath, { readonly: true });
+const ro = (e: Env) => openReadOnly(e.dbPath);
 
 describe("E2E 1: payload lớn + độ trễ >4s (getlg/getmg >100 KiB, getfriends >512 KiB/trang, getlg trễ 5s)", () => {
   let env: Env;
@@ -539,7 +540,7 @@ describe("E2E 2: ca tự chữa — DB có hội thoại 1:1 + tin nhắn nhưng
       `);
     }, true);
     try {
-      expect((new Database(env.dbPath, { readonly: true }).query("SELECT COUNT(*) c FROM conversation_participants").get() as any).c).toBe(0);
+      expect((openReadOnly(env.dbPath).query("SELECT COUNT(*) c FROM conversation_participants").get() as any).c).toBe(0);
       const w = env.start();
       await aliveOrThrow(w);
       const r = await readerFor(env.dbPath);
