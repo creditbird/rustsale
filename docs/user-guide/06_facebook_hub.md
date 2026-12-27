@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Facebook Hub
+
+![Facebook Hub RSale](./images/06_facebook_hub.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Facebook Hub"

@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Hội Thoại Đa Kênh
+
+![Hội Thoại Đa Kênh RSale](./images/05_hoi_thoai_da_kenh.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Hội Thoại" (Sidebar)

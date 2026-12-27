@@ -4,6 +4,12 @@
 
 ---
 
+## 📸 Giao Diện Tiếp Cận Email
+
+![Tiếp Cận Email RSale](./images/09_tiep_can_email.png)
+
+---
+
 ## 📌 Hướng Dẫn Thao Tác Chi Tiết
 
 ### 1. Menu Điều Hướng "Tiếp Cận Email"
