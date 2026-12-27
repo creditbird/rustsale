@@ -497,6 +497,24 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/guide-shots"
+          # Ensure bundled Inter TTFs win over Noto Color Emoji for ASCII digits 0-9 and '#' on Ubuntu Pango/Fontconfig.
+          cat > "$RUNNER_TEMP/shots-fonts.conf" <<EOF
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+          <fontconfig>
+            <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+            <dir>$(pwd)/app/assets/fonts</dir>
+            <selectfont>
+              <rejectfont>
+                <pattern>
+                  <patelt name="family"><string>Noto Color Emoji</string></patelt>
+                </pattern>
+              </rejectfont>
+            </selectfont>
+          </fontconfig>
+          EOF
+          export FONTCONFIG_FILE="$RUNNER_TEMP/shots-fonts.conf"
+          fc-cache -f || true
           dbus-run-session -- app/shots/run.sh "$RUNNER_TEMP/guide-shots" 2>&1 | tee "$RUNNER_TEMP/guide-shots.log"
           ls -lh "$RUNNER_TEMP/guide-shots"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

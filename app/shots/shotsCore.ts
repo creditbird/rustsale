@@ -541,7 +541,7 @@ function createShotsDemoState() {
       scheduling_mode: "meta",
       scheduled_publish_time: "2026-12-22T09:00:00.000Z",
       remote_post_id: null,
-      status: "scheduled",
+      status: "scheduled_on_meta",
       error_code: null,
       error_message: null,
       created_at: "2026-12-20T08:00:00.000Z",
