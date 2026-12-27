@@ -247,7 +247,7 @@ let rulBin = "";
 
 beforeAll(async () => {
   buildDir = mkdtempSync(join(tmpdir(), "rs426-e2e-build-"));
-  const preZalo = process.env.RS426_ZALO_WORKER_BIN;
+  const preZalo = process.env.RSALE_ZALO_WORKER_BIN || process.env.RUSTSALE_ZALO_WORKER_BIN || process.env.RS426_ZALO_WORKER_BIN;
   if (preZalo && existsSync(preZalo)) {
     zaloBin = preZalo;
   } else {
@@ -255,7 +255,7 @@ beforeAll(async () => {
     if (b1.exitCode !== 0) throw new Error(`zalo build failed: ${b1.stdout.toString()}\n${b1.stderr.toString()}`);
     zaloBin = join(buildDir, "zalo", "rsale-zalo-worker");
   }
-  const preRul = process.env.RS426_RUL_WORKER_BIN;
+  const preRul = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN || process.env.RS426_RUL_WORKER_BIN;
   if (preRul && existsSync(preRul)) {
     rulBin = preRul;
   } else {

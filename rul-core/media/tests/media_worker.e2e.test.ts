@@ -384,18 +384,23 @@ describe("rsale-media-worker pure-Rul E2E", () => {
 
   beforeAll(async () => {
     workDir = mkdtempSync(join(tmpdir(), "rsv4-media-e2e-"));
-    const buildOut = join(workDir, "bin");
-    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
-      env: {
-        ...process.env,
-        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
-        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
-      },
-    });
-    if (proc.exitCode !== 0) {
-      throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
+    const prebuilt = process.env.RSALE_MEDIA_WORKER_BIN || process.env.RUSTSALE_MEDIA_WORKER_BIN;
+    if (prebuilt && existsSync(prebuilt)) {
+      binPath = prebuilt;
+    } else {
+      const buildOut = join(workDir, "bin");
+      const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+        env: {
+          ...process.env,
+          RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || "/home/arch/.cargo/bin/rul",
+          RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+        },
+      });
+      if (proc.exitCode !== 0) {
+        throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
+      }
+      binPath = join(buildOut, "rsale-media-worker");
     }
-    binPath = join(buildOut, "rsale-media-worker");
 
     dataDir = join(workDir, "data");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -1530,15 +1535,22 @@ exec cat "$D/${tool}.payload"
 
   beforeAll(async () => {
     workDir = mkdtempSync(join(tmpdir(), "rsv4-clip-e2e-"));
-    const buildOut = join(workDir, "bin");
-    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
-      env: {
-        ...process.env,
-        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
-        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
-      },
-    });
-    if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+    const prebuilt = process.env.RSALE_MEDIA_WORKER_BIN || process.env.RUSTSALE_MEDIA_WORKER_BIN;
+    let mediaBin = "";
+    if (prebuilt && existsSync(prebuilt)) {
+      mediaBin = prebuilt;
+    } else {
+      const buildOut = join(workDir, "bin");
+      const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+        env: {
+          ...process.env,
+          RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || "/home/arch/.cargo/bin/rul",
+          RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+        },
+      });
+      if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+      mediaBin = join(buildOut, "rsale-media-worker");
+    }
     dataDir = join(workDir, "data");
     mockDir = join(workDir, "mockbin");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -1552,7 +1564,7 @@ exec cat "$D/${tool}.payload"
     db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
     db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
     worker = new MediaWorkerHarness(
-      join(buildOut, "rsale-media-worker"),
+      mediaBin,
       ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
       {
         PATH: `${mockDir}:${process.env.PATH ?? ""}`,
@@ -1717,15 +1729,22 @@ describe("rsale-media-worker startup sweep keeps fresh spool files (#451)", () =
 
   beforeAll(async () => {
     workDir = mkdtempSync(join(tmpdir(), "rsv4-sweep451-e2e-"));
-    const buildOut = join(workDir, "bin");
-    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
-      env: {
-        ...process.env,
-        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
-        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
-      },
-    });
-    if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+    const prebuilt = process.env.RSALE_MEDIA_WORKER_BIN || process.env.RUSTSALE_MEDIA_WORKER_BIN;
+    let sweepBin = "";
+    if (prebuilt && existsSync(prebuilt)) {
+      sweepBin = prebuilt;
+    } else {
+      const buildOut = join(workDir, "bin");
+      const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+        env: {
+          ...process.env,
+          RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || "/home/arch/.cargo/bin/rul",
+          RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+        },
+      });
+      if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+      sweepBin = join(buildOut, "rsale-media-worker");
+    }
     dataDir = join(workDir, "data");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     mkdirSync(spool(), { recursive: true, mode: 0o700 });
@@ -1748,7 +1767,7 @@ describe("rsale-media-worker startup sweep keeps fresh spool files (#451)", () =
     lutimesSync(symPath, t, t);
 
     worker = new MediaWorkerHarness(
-      join(buildOut, "rsale-media-worker"),
+      sweepBin,
       ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
       { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: randomBytes(32).toString("base64") },
     );

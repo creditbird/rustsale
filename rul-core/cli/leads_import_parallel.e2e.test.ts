@@ -11,9 +11,6 @@ import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const WORKER_BIN = process.env.RUSTSALE_WORKER_BIN || "/opt/rsale/rsale-rul-worker";
-const ENGINE_BIN = process.env.RUSTSALE_WA_WORKER_BIN || "/opt/rsale/rsale-wa-worker";
-const HAVE_WORKERS = existsSync(WORKER_BIN) && existsSync(ENGINE_BIN);
 const TOKEN = "tok-parallel-import-e2e-4242";
 
 const TMP = mkdtempSync(join(tmpdir(), "rs457-par-"));
@@ -38,7 +35,7 @@ async function run(cmd: string[], env: Record<string, string>) {
 
 async function build(script: string, outName: string): Promise<string> {
   const out = join(TMP, outName);
-  const rul = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul"); // HOME is redirected for the children, so pass rul & stdlib explicitly
+  const rul = process.env.RUL_BIN || Bun.which("rul") || join(homedir(), ".cargo/bin/rul"); // HOME is redirected for the children, so pass rul & stdlib explicitly
   const stdlib = process.env.RUL_STDLIB_DIR ?? [join(homedir(), "Project/rul/stdlib"), join(ROOT, "../rul/stdlib"), join(ROOT, "../../rul/stdlib"), "/usr/local/share/rul/stdlib"].find((d) => existsSync(join(d, "sqlite_stmt.rul"))) ?? "";
   const extra: Record<string, string> = { RUL_BIN: rul };
   if (stdlib) extra.RUL_STDLIB_DIR = stdlib;
@@ -49,14 +46,29 @@ async function build(script: string, outName: string): Promise<string> {
   return bin;
 }
 
+function existingBin(...candidates: (string | undefined)[]): string | null {
+  for (const c of candidates) {
+    if (c && existsSync(c)) return c;
+  }
+  return null;
+}
+
 beforeAll(async () => {
-  if (!HAVE_WORKERS) return;
   mkdirSync(DATA, { recursive: true, mode: 0o700 });
-  const [daemonBin, cli] = await Promise.all([build("build-rul-daemon.sh", "bin-daemon"), build("build-rul-cli.sh", "bin-cli")]);
+  const preDaemon = existingBin(process.env.RSALE_DAEMON_BIN, process.env.RUSTSALE_DAEMON_BIN);
+  const preCli = existingBin(process.env.RSALE_CLI_BIN, process.env.RUSTSALE_CLI_BIN);
+  const preWorker = existingBin(process.env.RSALE_WORKER_BIN, process.env.RUSTSALE_WORKER_BIN, process.env.CI ? undefined : "/opt/rsale/rsale-rul-worker");
+  const preEngine = existingBin(process.env.RSALE_WA_WORKER_BIN, process.env.RUSTSALE_WA_WORKER_BIN, process.env.CI ? undefined : "/opt/rsale/rsale-wa-worker");
+  const [daemonBin, cli, workerBin, engineBin] = await Promise.all([
+    preDaemon ? Promise.resolve(preDaemon) : build("build-rul-daemon.sh", "bin-daemon"),
+    preCli ? Promise.resolve(preCli) : build("build-rul-cli.sh", "bin-cli"),
+    preWorker ? Promise.resolve(preWorker) : build("build-rul-worker.sh", "bin-worker"),
+    preEngine ? Promise.resolve(preEngine) : build("build-rul-wa-worker.sh", "bin-wa-worker"),
+  ]);
   cliBin = cli;
   const stderrPath = join(TMP, "daemon.stderr.log");
   daemon = Bun.spawn(
-    [daemonBin, "--data-dir", DATA, "--secret-store", "env", "--port", "0", "--worker-bin", WORKER_BIN, "--engine-bin", ENGINE_BIN],
+    [daemonBin, "--data-dir", DATA, "--secret-store", "env", "--port", "0", "--worker-bin", workerBin, "--engine-bin", engineBin],
     { stdin: "ignore", stdout: "ignore", stderr: Bun.file(stderrPath), env: cleanEnv({ RSALE_LOCAL_API_TOKEN: TOKEN }) },
   );
   const deadline = Date.now() + 15_000;
@@ -81,7 +93,7 @@ afterAll(async () => {
 const cli = (args: string[]) =>
   run([cliBin, ...args], cleanEnv({ RSALE_API_URL: apiUrl, RSALE_LOCAL_API_TOKEN: TOKEN, RSALE_DATA_DIR: DATA }));
 
-describe.skipIf(!HAVE_WORKERS)("rsale-cli leads import: parallel runs on a real daemon (RS #457 B1)", () => {
+describe("rsale-cli leads import: parallel runs on a real daemon (RS #457 B1)", () => {
   test("4 parallel imports of 4 different CSVs: 4/4 exit 0, all 12 leads present, 0 lost, 0 stray files in import-spool", async () => {
     const files = [1, 2, 3, 4].map((n) => {
       const f = join(TMP, `par-${n}.csv`);

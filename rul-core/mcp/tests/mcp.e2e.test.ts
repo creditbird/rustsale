@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -229,9 +229,11 @@ beforeAll(async () => {
   const dataDir = join(tmpRoot, "data");
   await Bun.$`mkdir -p ${outDir} ${dataDir}`.quiet();
 
-  // 1. Build real pure-Rul rustsale-mcp and rsale-rul-worker binaries outside repo
-  mcpBin = (await Bun.$`${BUILD_MCP} ${outDir}`.text()).trim();
-  workerBin = (await Bun.$`${BUILD_WORKER} ${outDir}`.text()).trim();
+  // 1. Use prebuilt binaries when provided in CI, otherwise build real pure-Rul binaries outside repo
+  const preMcp = process.env.RSALE_MCP_BIN || process.env.RUSTSALE_MCP_BIN;
+  const preWorker = process.env.RSALE_WORKER_BIN || process.env.RUSTSALE_WORKER_BIN;
+  mcpBin = preMcp && existsSync(preMcp) ? preMcp : (await Bun.$`${BUILD_MCP} ${outDir}`.text()).trim();
+  workerBin = preWorker && existsSync(preWorker) ? preWorker : (await Bun.$`${BUILD_WORKER} ${outDir}`.text()).trim();
   expect(mcpBin).toContain("rsale-mcp");
   expect(workerBin).toContain("rsale-rul-worker");
 

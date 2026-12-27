@@ -692,6 +692,8 @@ jobs:
           "$ks_bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
           echo "UTIL_WORKER_BIN=$util_bin" >> "$GITHUB_ENV"
           echo "CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
+          echo "RSALE_CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
           echo "KELVOT_SYNC_BIN=$ks_bin" >> "$GITHUB_ENV"
           echo "RUL_BIN=$rul_bin" >> "$GITHUB_ENV"
       - name: Run backup_restore, util worker, CLI & kelvot-sync test suites on Ubuntu 24.04 (fail on silent skip)
@@ -711,8 +713,11 @@ jobs:
             rul-core/util/tests/backup_restore.e2e.test.ts
             rul-core/util/tests/util_worker.e2e.test.ts
             rul-core/cli/backup_restore.cli.test.ts
+            rul-core/cli/cli_commands.test.ts
             rul-core/cli/rsale_cli.test.ts
             rul-core/cli/rsale_cli_agent.test.ts
+            rul-core/cli/rsale_cli_wave2.test.ts
+            rul-core/cli/rsale_cli_wave3.test.ts
             rul-core/cli/rsale_cli_wave4.test.ts
             rul-core/kelvot-sync/tests/kelvot_sync.test.ts
           )
@@ -746,6 +751,217 @@ jobs:
             tail -n 20 "$RUNNER_TEMP/util-cli-tests.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # RS #706: Auxiliary worker E2E suites (CLI parallel import, campaign scheduler, license worker, MCP server).
+  aux-workers-e2e:
+    name: aux-workers-e2e (leads import, campaign scheduler, license, mcp)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Build pure-Rul binaries once for aux-workers-e2e
+        run: |
+          set -euo pipefail
+          worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
+          wa_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
+          daemon_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-daemon.sh "$RUNNER_TEMP/daemon" | tail -n 1)"
+          cli_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-cli.sh "$RUNNER_TEMP/cli" | tail -n 1)"
+          csched_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-campaign-scheduler.sh "$RUNNER_TEMP/campaign-scheduler" | tail -n 1)"
+          mcp_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-mcp.sh "$RUNNER_TEMP/mcp" | tail -n 1)"
+          for b in "$worker_bin" "$wa_bin" "$daemon_bin" "$cli_bin" "$csched_bin" "$mcp_bin"; do
+            test -x "$b"
+          done
+          {
+            echo "RSALE_WORKER_BIN=$worker_bin"
+            echo "RUSTSALE_WORKER_BIN=$worker_bin"
+            echo "RSALE_WA_WORKER_BIN=$wa_bin"
+            echo "RUSTSALE_WA_WORKER_BIN=$wa_bin"
+            echo "RSALE_DAEMON_BIN=$daemon_bin"
+            echo "RUSTSALE_DAEMON_BIN=$daemon_bin"
+            echo "RSALE_CLI_BIN=$cli_bin"
+            echo "RUSTSALE_CLI_BIN=$cli_bin"
+            echo "RSALE_CAMPAIGN_SCHEDULER_BIN=$csched_bin"
+            echo "RUSTSALE_CAMPAIGN_SCHEDULER_BIN=$csched_bin"
+            echo "RSALE_MCP_BIN=$mcp_bin"
+            echo "RUSTSALE_MCP_BIN=$mcp_bin"
+          } >> "$GITHUB_ENV"
+      - name: Run auxiliary worker E2E suites (fail on silent skip)
+        run: |
+          set -euo pipefail
+          suites=(
+            rul-core/cli/leads_import_parallel.e2e.test.ts
+            rul-core/campaigns/tests/campaign_scheduler.test.ts
+            rul-core/license/tests/license_worker.e2e.test.ts
+            rul-core/mcp/tests/mcp.e2e.test.ts
+          )
+          NO_COLOR=1 bun test "${suites[@]}" 2>&1 | tee "$RUNNER_TEMP/aux-workers-e2e.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/aux-workers-e2e.log"; then
+            echo "::error::One or more aux-workers-e2e tests were silently skipped in CI" >&2
+            exit 1
+          fi
+          for f in "${suites[@]}"; do
+            grep -Fq "$f" "$RUNNER_TEMP/aux-workers-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
+          done
+          {
+            echo "### aux-workers-e2e"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/aux-workers-e2e.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # RS #706: Media worker E2E suite (gdk-pixbuf + webp + python3-pil fixtures).
+  media-e2e:
+    name: media-e2e (rul-core/media/tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Install media runtime libs & Pillow (for thumbnail fixtures)
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader python3-pil
+      - name: Build rsale-media-worker once
+        run: |
+          set -euo pipefail
+          media_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-worker.sh "$RUNNER_TEMP/media-worker" | tail -n 1)"
+          test -x "$media_bin"
+          echo "RSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
+      - name: Run rul-core/media/tests/ (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test rul-core/media/tests/ 2>&1 | tee "$RUNNER_TEMP/media-e2e.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/media-e2e.log"; then
+            echo "::error::One or more media-e2e tests were silently skipped in CI" >&2
+            exit 1
+          fi
+          for f in rul-core/media/tests/*.test.ts; do
+            grep -Fq "$f" "$RUNNER_TEMP/media-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
+          done
+          {
+            echo "### rul-core/media/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/media-e2e.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # RS #706: Facebook poller + 2-end worker E2E suite.
+  facebook-e2e:
+    name: facebook-e2e (rul-core/facebook/tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Build rsale-fb-poller and rsale-rul-worker once
+        run: |
+          set -euo pipefail
+          fb_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-fb-poller.sh "$RUNNER_TEMP/fb-poller" | tail -n 1)"
+          worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
+          test -x "$fb_bin"
+          test -x "$worker_bin"
+          {
+            echo "RSALE_FB_POLLER_BIN=$fb_bin"
+            echo "RUSTSALE_FB_POLLER_BIN=$fb_bin"
+            echo "RSALE_WORKER_BIN=$worker_bin"
+            echo "RUSTSALE_WORKER_BIN=$worker_bin"
+          } >> "$GITHUB_ENV"
+      - name: Run rul-core/facebook/tests/ (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test rul-core/facebook/tests/ 2>&1 | tee "$RUNNER_TEMP/facebook-e2e.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/facebook-e2e.log"; then
+            echo "::error::One or more facebook-e2e tests were silently skipped in CI" >&2
+            exit 1
+          fi
+          for f in rul-core/facebook/tests/*.test.ts; do
+            grep -Fq "$f" "$RUNNER_TEMP/facebook-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
+          done
+          {
+            echo "### rul-core/facebook/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/facebook-e2e.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # RS #706: Zalo worker + 2-end worker E2E suite.
+  zalo-e2e:
+    name: zalo-e2e (rul-core/zalo/tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Build rsale-zalo-worker and rsale-rul-worker once
+        run: |
+          set -euo pipefail
+          zalo_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
+          worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
+          test -x "$zalo_bin"
+          test -x "$worker_bin"
+          {
+            echo "RSALE_ZALO_WORKER_BIN=$zalo_bin"
+            echo "RUSTSALE_ZALO_WORKER_BIN=$zalo_bin"
+            echo "RSALE_WORKER_BIN=$worker_bin"
+            echo "RUSTSALE_WORKER_BIN=$worker_bin"
+          } >> "$GITHUB_ENV"
+      - name: Run rul-core/zalo/tests/ (fail on silent skip)
+        run: |
+          set -euo pipefail
+          NO_COLOR=1 bun test rul-core/zalo/tests/ 2>&1 | tee "$RUNNER_TEMP/zalo-e2e.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/zalo-e2e.log"; then
+            echo "::error::One or more zalo-e2e tests were silently skipped in CI" >&2
+            exit 1
+          fi
+          for f in rul-core/zalo/tests/*.test.ts; do
+            grep -Fq "$f" "$RUNNER_TEMP/zalo-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
+          done
+          {
+            echo "### rul-core/zalo/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/zalo-e2e.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # RS #706: Every rul-core/**/*.test.ts file must belong to a PR CI job (or allowlist with #issue).
+  rul-core-test-coverage:
+    name: rul-core test coverage gate (#706)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: Verify every rul-core/**/*.test.ts is declared in PR CI
+        run: bash scripts/v4/check-rul-core-test-coverage.sh
 
   # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
   # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,
@@ -791,7 +1007,7 @@ jobs:
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [core, daemon-e2e, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
+    needs: [core, daemon-e2e, aux-workers-e2e, media-e2e, facebook-e2e, zalo-e2e, rul-core-test-coverage, secret-guard, worker-rls, util-cli-sqlite, zero-new-rust, compact-rul-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

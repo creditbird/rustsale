@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const CLI_DIR = resolve(import.meta.dir);
-const RUL_BIN = process.env.RUL_BIN ?? join(process.env.HOME ?? "/home/arch", ".cargo/bin/rul");
+const RUL_BIN = process.env.RUL_BIN || Bun.which("rul") || join(process.env.HOME ?? "/home/arch", ".cargo/bin/rul");
 const ALL_CHANNELS = ["zalo", "whatsapp", "messenger", "email", "telegram"];
 const MOCK_HTTP_RLS = join(CLI_DIR, "cli_mock_http.rul");
 const HELP_RLS = join(CLI_DIR, "cli_help.rul");

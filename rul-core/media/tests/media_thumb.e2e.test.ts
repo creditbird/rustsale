@@ -509,18 +509,23 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
 
   beforeAll(async () => {
     workDir = mkdtempSync(join(tmpdir(), "rsv4-thumb454-e2e-"));
-    const buildOut = join(workDir, "bin");
-    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
-      env: {
-        ...process.env,
-        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
-        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
-      },
-    });
-    if (proc.exitCode !== 0) {
-      throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
+    const prebuilt = process.env.RSALE_MEDIA_WORKER_BIN || process.env.RUSTSALE_MEDIA_WORKER_BIN;
+    if (prebuilt && existsSync(prebuilt)) {
+      binPath = prebuilt;
+    } else {
+      const buildOut = join(workDir, "bin");
+      const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+        env: {
+          ...process.env,
+          RUL_BIN: process.env.RUL_BIN || Bun.which("rul") || "/home/arch/.cargo/bin/rul",
+          RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+        },
+      });
+      if (proc.exitCode !== 0) {
+        throw new Error(`build-rul-media-worker.sh failed:\n${proc.stderr.toString()}`);
+      }
+      binPath = join(buildOut, "rsale-media-worker");
     }
-    binPath = join(buildOut, "rsale-media-worker");
 
     fixturesDir = join(workDir, "fixtures");
     mkdirSync(fixturesDir, { recursive: true });

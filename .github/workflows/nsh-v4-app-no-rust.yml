@@ -272,9 +272,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   conformance:
-    name: worker conformance (rul + nsh only, lifecycle)
+    name: worker conformance & client-tests (rul + nsh only, lifecycle)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -312,11 +312,20 @@ jobs:
         run: |
           set -euo pipefail
           rul-core/worker/conformance/test.sh --lifecycle 2>&1 | tee "$RUNNER_TEMP/worker-conformance.log"
+      - name: Worker pool client-tests (RS #706: rul-core/worker/client-tests/test.sh)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rul-core/worker/client-tests/test.sh 2>&1 | tee "$RUNNER_TEMP/worker-client-tests.log"
       - name: Conformance log to summary
         if: always()
         run: |
-          [ -f "$RUNNER_TEMP/worker-conformance.log" ] || exit 0
-          { echo "### worker conformance (no Rust)"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-conformance.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/worker-conformance.log" ]; then
+            { echo "### worker conformance (no Rust)"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-conformance.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RUNNER_TEMP/worker-client-tests.log" ]; then
+            { echo "### worker client-tests (no Rust)"; echo '```'; tail -n 40 "$RUNNER_TEMP/worker-client-tests.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   buildcfg:
     name: build config (bun tests, capabilities, secret/env/native guards)
