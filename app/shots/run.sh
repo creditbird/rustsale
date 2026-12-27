@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# Screenshot rig (nsh 0.8.1, GPUI): all 14 screens, 3 dialogs and the N2 focus rings, Daylight/Midnight at
-# 1280x800 and 960x600, demo data only.
-#   cd app && heavy-job <bot> "<ticket>" -- timeout 2400 shots/run.sh /path/to/out
-# Narrow it with SCHEMES ("light dark"), SIZES ("1280x800 960x600") and ONLY (comma list of screen ids, e.g. "dashboard,leads":
-# only those screens, no dialogs or focus shots).
+# Screenshot rig (nsh 0.10.1, Linux GTK 4 by default; override with TARGET=gpui): all 14 screens, 3 dialogs
+# and the N2 focus rings, Daylight/Midnight at 1280x800 and 960x600, 100% synthetic sample data only.
+#   SCHEMES=light SIZES=1280x800 ONLY=dashboard,leads app/shots/run.sh /path/to/out
+# Narrow it with SCHEMES ("light dark"), SIZES ("1280x800 960x600"), TARGET ("linux" or "gpui"), and ONLY
+# (comma list of screen ids, e.g. "dashboard,leads": only those screens, no dialogs or focus shots).
 # How it works:
-#   * shotsRunner.ts opens ShotsApp with `open(entry, { width, height, colorScheme })`, which is what sets the GPUI
-#     window's viewport (`setViewport` and resizing the X11 window do not), then takes the shots with `app.screenshot`.
-#   * `nsh test --target gpui` runs the test file outside the GPUI host (no native module or host `process.env`),
-#     so run.sh writes a temporary `shots/_run.test.tsx` that enables the suite with `${ONLY:-}` and removes it on exit.
-#   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080), so the GPUI
-#     window never touches the desktop; without it the run uses the current DISPLAY.
-#   * The demo data folder is seeded under TMPDIR (ShotsApp asks the host for it), and every `nsh test` is wrapped in `timeout`.
+#   * shotsRunner.ts opens ShotsApp with `open(entry, { width, height, colorScheme })`, which sets the
+#     window viewport, then takes the shots with `app.screenshot`.
+#   * ShotsApp wires an in-memory pure-TSX demo core (`shotsCore.ts`) with 100% sample data and never touches
+#     real user data or spawns external workers.
+#   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080),
+#     so the window never touches a desktop; without it the run uses the current DISPLAY.
 set -uo pipefail
 # Resolve output and script paths before changing directory so relative paths work from repo root too.
 out_arg="${1:-/tmp/rustsale-shots}"
@@ -23,9 +22,10 @@ fi
 cd "$(dirname "$self")/.." || exit 1
 sizes="${SIZES:-1280x800 960x600}"
 schemes="${SCHEMES:-light dark}"
+target="${TARGET:-linux}"
 : "${DISPLAY:?run.sh needs a display: install xvfb-run or set DISPLAY}"
 : "${TMPDIR:=/tmp}"
-export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
+export TMPDIR RSALE_DEMO=1 RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
 # license.ts imports the generated build config statically (W0-cfg #169); a dev-profile run writes a null config without Supabase settings.
 bun "$(dirname "$self")/../../scripts/v4/build-config/build-config.ts" || exit 1
 ln -sfn "$out" shots/out # the test file writes to shots/out
@@ -43,8 +43,8 @@ unset WAYLAND_DISPLAY
 fail=0
 for scheme in $schemes; do
   for size in $sizes; do
-    echo "== $scheme $size"
-    timeout 2400 nsh test "$run_test" --target gpui --filter "shots $scheme $size" || fail=1
+    echo "== $scheme $size (target=$target)"
+    timeout 2400 nsh test "$run_test" --target "$target" --filter "shots $scheme $size" || fail=1
   done
 done
 
