@@ -312,11 +312,15 @@ jobs:
         run: |
           set -euo pipefail
           rul-core/worker/conformance/test.sh --lifecycle 2>&1 | tee "$RUNNER_TEMP/worker-conformance.log"
-      - name: Worker pool client-tests (RS #706: rul-core/worker/client-tests/test.sh)
+      - name: Worker pool client-tests (RS #706: rul-core/worker/client-tests/test.sh; fail on silent skip)
         shell: bash
         run: |
           set -euo pipefail
-          rul-core/worker/client-tests/test.sh 2>&1 | tee "$RUNNER_TEMP/worker-client-tests.log"
+          NO_COLOR=1 rul-core/worker/client-tests/test.sh 2>&1 | tee "$RUNNER_TEMP/worker-client-tests.log"
+          if grep -Eq 'Skipping live|\bSKIP\b|\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/worker-client-tests.log"; then
+            echo "::error::One or more worker client-tests cases were silently skipped in CI" >&2
+            exit 1
+          fi
       - name: Conformance log to summary
         if: always()
         run: |

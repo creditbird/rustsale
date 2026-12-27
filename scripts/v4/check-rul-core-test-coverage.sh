@@ -7,13 +7,13 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 
-python3 - <<'PY'
+python3 - "$@" <<'PY'
 import glob
 import os
 import re
 import sys
 
-WORKFLOWS = [
+WORKFLOWS = sys.argv[1:] if len(sys.argv) > 1 else [
     ".github/workflows/nsh-v4-core.yml",
     ".github/workflows/nsh-v4-app-no-rust.yml",
 ]
@@ -27,13 +27,27 @@ if not all_tests:
     print("check-rul-core-test-coverage: ERROR: found 0 rul-core/**/*.test.ts files", file=sys.stderr)
     sys.exit(1)
 
+def strip_non_exec_lines(text: str) -> str:
+    """Drop YAML comments, YAML name: titles, echo summary lines, and unquoted inline comments."""
+    kept = []
+    for raw in text.splitlines():
+        if re.match(r"^[ \t]*#", raw):
+            continue
+        if re.match(r"^[ \t]*-?[ \t]*name[ \t]*:", raw):
+            continue
+        if re.match(r"^[ \t]*echo[ \t]", raw):
+            continue
+        cleaned = re.sub(r"(?<!['\"])[ \t]+#.*$", "", raw)
+        kept.append(cleaned)
+    return "\n".join(kept)
+
 wf_text = ""
 for wf in WORKFLOWS:
     if not os.path.isfile(wf):
         print(f"check-rul-core-test-coverage: ERROR: missing workflow {wf}", file=sys.stderr)
         sys.exit(1)
     with open(wf, "r", encoding="utf-8") as fh:
-        wf_text += "\n" + fh.read()
+        wf_text += "\n" + strip_non_exec_lines(fh.read())
 
 covered = set()
 
