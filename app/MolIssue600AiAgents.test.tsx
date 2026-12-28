@@ -43,6 +43,7 @@ function fakeDaemon(over: TestOverrides = {}) {
       return { ok: true };
     },
     "agent.printConfig": (a: { client: string }) => ({ text: `config for ${a.client}` }),
+    "webhooks.list": () => [],
     ...over,
   };
   const overrides: TestOverrides = {};
