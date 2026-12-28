@@ -53,6 +53,11 @@ ffi c_prctl "libc.so.6" "prctl" (i, i, i, i, i) -> i64;
 ffi c_umask "libc.so.6" "umask" (i) -> i32;
 ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
+ffi c_opendir "libc.so.6" "opendir" (nul) -> i64;
+ffi c_readdir "libc.so.6" "readdir" (i) -> i64;
+ffi c_closedir "libc.so.6" "closedir" (i) -> i32;
+ffi c_unlink "libc.so.6" "unlink" (nul) -> i32;
+ffi c_kill "libc.so.6" "kill" (i, i) -> i32;
 // SysExit clamps to 0..=63 (ISA trap codes are 70..76), so the engine-compatible codes 64/74/75/78 need libc _exit.
 ffi c_exit "libc.so.6" "_exit" (i) -> i64;
 
@@ -77,6 +82,8 @@ data N_LOCK_SFX str ".lock";
 data N_SESS str "/whatsapp-sessions";
 data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
+data N_ENC_PFX str ".wa-enc-";
+data N_ENC_SFX str ".tmp";
 data N_DB str "/rustsale.db";
 data N_LEGACY str "com.rustsale.crm";
 data N_LEGACY_V4 str "com.rustsale.crm.v4";
@@ -289,6 +296,44 @@ func ensure_dir(dd, d, dn) {
   return 0;
 }
 
+// RS #727: remove orphan .wa-enc-*.tmp encrypted upload scratch files in <dataDir>/attachments-spool on startup.
+// Skips files belonging to another live worker PID (multi-account safety).
+func clean_orphan_wa_enc(dd) {
+  let dl = join(L_TMP1, dd, N_SPOOL.off, N_SPOOL.len);
+  let dp = c_opendir(@mem(L_TMP1, dl + 1));
+  if (dp == 0) { return 0; }
+  let my_pid = ld64le(ST_PID);
+  while (1) {
+    let ent = c_readdir(dp);
+    if (ent == 0) { break; }
+    let nlen = c_strlen(ent + 19);
+    if (nlen < N_ENC_PFX.len + N_ENC_SFX.len || nlen > 128) { continue; }
+    c_memcpy(@mem(L_TMP2, nlen), ent + 19, nlen);
+    mem[L_TMP2 + nlen] = 0;
+    if (!pfx(L_TMP2, nlen, N_ENC_PFX.off, N_ENC_PFX.len)) { continue; }
+    if (!pfx(L_TMP2 + nlen - N_ENC_SFX.len, N_ENC_SFX.len, N_ENC_SFX.off, N_ENC_SFX.len)) { continue; }
+    // Parse <pid> between ".wa-enc-" and "-" if present; skip if another live process owns it.
+    let p = N_ENC_PFX.len;
+    let fpid = 0; let dg = 0;
+    while (p < nlen && mem[L_TMP2 + p] >= 48 && mem[L_TMP2 + p] <= 57 && dg < 10) {
+      fpid = fpid * 10 + (mem[L_TMP2 + p] - 48);
+      p += 1; dg += 1;
+    }
+    if (dg > 0 && p < nlen && mem[L_TMP2 + p] == 45 && fpid > 0 && fpid != my_pid) {
+      if (i32s(c_kill(fpid, 0)) == 0) { continue; }
+    }
+    if (dl + 1 + nlen < 4095) {
+      mem[L_TMP1 + dl] = 47;
+      cpy(L_TMP1 + dl + 1, L_TMP2, nlen);
+      mem[L_TMP1 + dl + 1 + nlen] = 0;
+      c_unlink(@mem(L_TMP1, dl + 1 + nlen + 1));
+      mem[L_TMP1 + dl] = 0;
+    }
+  }
+  c_closedir(dp);
+  return 0;
+}
+
 // whitespace-only lines are ignored (no reply), like the engine's NDJSON reader.
 func is_blank(o, n) {
   let i = 0;
@@ -379,6 +424,7 @@ export func main() {
   ensure_dir(dd, N_LOGS.off, N_LOGS.len);
   ensure_dir(dd, N_SESS.off, N_SESS.len);
   ensure_dir(dd, N_SPOOL.off, N_SPOOL.len);
+  clean_orphan_wa_enc(dd);
   let sd = join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
   let dbl = join(L_DB_PATH, dd, N_DB.off, N_DB.len);
   mem[L_DATA_DIR + dd] = 0;

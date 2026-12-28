@@ -531,3 +531,14 @@ const RR_Q       = 0x004BC000;   // 64 x 1024 B incoming retry queue (64 KiB: 0x
 const RR_QCAP    = 64;
 const RR_QSZ     = 1024;
 const RR_PK_MS   = 10000;        // timeout (ms) for a retry prekey fetch IQ
+
+// ---- RS #727: streaming outbound media encryption + upload (64 KiB chunks, 0 extra pages above WB_END) ----
+// Free window 0x004CC000..0x004FFFFF (208 KiB inside worker-owned 0x00400000..0x004FFFFF).
+const OB_SSEQ    = 0x004CC000;   // monotonic sequence counter for .wa-enc-<pid>-<seq>.tmp
+const OB_SPTL    = 0x004CC008;   // byte length of active temp encrypted file path at OB_SPT (0 = none)
+const OB_SPT     = 0x004CD000;   // 4 KiB: <dataDir>/attachments-spool/.wa-enc-<pid>-<seq>.tmp (NUL-terminated)
+const OB_SDIR    = 0x004CE000;   // 4 KiB: <dataDir>/attachments-spool (NUL-terminated)
+const OB_SBUF_I  = 0x004D0000;   // 64 KiB streaming plaintext / upload read chunk buffer (0x004D0000..0x004DFFFF)
+const OB_SCHUNK  = 65536;        // 64 KiB streaming chunk size
+const OB_CAP_MEDIA = 16777216;   // 16 MiB outbound cap for image (1), video (2), audio (3)
+const OB_CAP_DOC   = 104857600;  // 100 MiB outbound cap for document (4)

@@ -130,6 +130,8 @@ data O_Q_AUTH hex "3f617574683d";
 data O_Q_TOK hex "26746f6b656e3d";
 data O_SPOOL str "/attachments-spool";
 data O_REL_SP str "attachments-spool/";
+data O_ENC_PFX str "/attachments-spool/.wa-enc-";
+data O_ENC_TMP str ".tmp";
 data O_LEG_V4 str "/rustsale-v4/attachments-spool/";
 data O_LEG_RS str "/rsale/attachments-spool/";
 data O_LEG_CV4 str "/com.rustsale.crm.v4/attachments-spool/";
@@ -149,6 +151,25 @@ ffi oc_recv "libc.so.6" "recv" (i, mut, i, i) -> i64;
 ffi oc_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi oc_gai "libc.so.6" "getaddrinfo" (nul, nul, ro, mut) -> i32;
 ffi oc_freeai "libc.so.6" "freeaddrinfo" (i) -> void;
+
+// RS #727: OpenSSL 3 streaming EVP/HMAC primitives for 64 KiB outbound media encryption (no 102 MiB RAM buffers)
+ffi ob_evp_sha256 "libcrypto.so.3" "EVP_sha256" () -> i64;
+ffi ob_evp_md_new "libcrypto.so.3" "EVP_MD_CTX_new" () -> i64;
+ffi ob_evp_md_free "libcrypto.so.3" "EVP_MD_CTX_free" (i) -> void;
+ffi ob_evp_dgst_init "libcrypto.so.3" "EVP_DigestInit_ex" (i, i, i) -> i64;
+ffi ob_evp_dgst_upd "libcrypto.so.3" "EVP_DigestUpdate" (i, ro, i) -> i64;
+ffi ob_evp_dgst_fin "libcrypto.so.3" "EVP_DigestFinal_ex" (i, mut, mut) -> i64;
+ffi ob_hmac_new "libcrypto.so.3" "HMAC_CTX_new" () -> i64;
+ffi ob_hmac_free "libcrypto.so.3" "HMAC_CTX_free" (i) -> void;
+ffi ob_hmac_init "libcrypto.so.3" "HMAC_Init_ex" (i, ro, i, i, i) -> i64;
+ffi ob_hmac_upd "libcrypto.so.3" "HMAC_Update" (i, ro, i) -> i64;
+ffi ob_hmac_fin "libcrypto.so.3" "HMAC_Final" (i, mut, mut) -> i64;
+ffi ob_evp_ciph_new "libcrypto.so.3" "EVP_CIPHER_CTX_new" () -> i64;
+ffi ob_evp_ciph_free "libcrypto.so.3" "EVP_CIPHER_CTX_free" (i) -> void;
+ffi ob_evp_aes256cbc "libcrypto.so.3" "EVP_aes_256_cbc" () -> i64;
+ffi ob_evp_enc_init "libcrypto.so.3" "EVP_EncryptInit_ex" (i, i, i, ro, ro) -> i64;
+ffi ob_evp_enc_upd "libcrypto.so.3" "EVP_EncryptUpdate" (i, mut, mut, ro, i) -> i64;
+ffi ob_evp_enc_fin "libcrypto.so.3" "EVP_EncryptFinal_ex" (i, mut, mut) -> i64;
 
 // extra scratch slots (inside the OB_SOCK / OB_BODY pages)
 const OB_RSTART = 0x007B0040;  // start of the JSON object of the upload response
@@ -625,10 +646,50 @@ func ob_spool_check(l) {
   return tl;
 }
 
-// Reads the attachment into MB_PLAIN. Length, or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path / rejected path.
-// Only regular files that resolve inside <dataDir>/attachments-spool are read (O_NOFOLLOW + fstat S_ISREG).
-func ob_readfile() {
-  if (wa_crypto::ensure(MB_END) < 0) { return 0 - 1; }
+// RS #727: per-kind outbound size limit (defense-in-depth): image/video/audio <= 16 MiB, document <= 100 MiB.
+func ob_kind_cap(kind) {
+  if (kind == 4) { return OB_CAP_DOC; }
+  return OB_CAP_MEDIA;
+}
+
+func ob_tmp_unlink() {
+  let ptl = ld64le(OB_SPTL);
+  if (ptl > 0) {
+    oc_unlink(@mem(OB_SPT, ptl + 1));
+    st64le(OB_SPTL, 0);
+  }
+  return 0;
+}
+
+func ob_write_all_io(fd, n) {
+  let done = 0;
+  while (done < n) {
+    let w = dl_write(fd, @io(done, n - done), n - done);
+    if (w <= 0 || w > n - done) { return 0 - 1; }
+    done += w;
+  }
+  return 0;
+}
+
+func ob_write_all_mem(fd, off, n) {
+  let done = 0;
+  while (done < n) {
+    let w = dl_write(fd, @mem(off + done, n - done), n - done);
+    if (w <= 0 || w > n - done) { return 0 - 1; }
+    done += w;
+  }
+  return 0;
+}
+
+func ob_zero_io(n) {
+  let i = 0;
+  while (i < n) { io[i] = 0; i += 1; }
+  return 0;
+}
+
+// Validates and opens the source attachment inside <dataDir>/attachments-spool (O_NOFOLLOW + fstat S_ISREG + per-kind size cap).
+// Returns fd (>= 0), or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path / rejected path.
+func ob_open_src(kind) {
   let l = ob_path();
   if (l == 0 - 2) { return 0 - 4; }
   if (l < 0) { return 0 - 5; }
@@ -638,54 +699,147 @@ func ob_readfile() {
   let fd = ob_i32(oc_open(@mem(OB_RPT, tl + 1), 0xA0800, 0));
   if (fd < 0) { return 0 - 1; }
   zaux(0, 160);
-  if (ob_i32(oc_fstat(fd, @aux(0, 160))) != 0) { oc_close(fd); return 0 - 1; }
+  if (ob_i32(oc_fstat(fd, @aux(0, 160))) != 0) { zaux(0, 160); oc_close(fd); return 0 - 1; }
   aux2mem(OB_STAT, 0, 160);
   zaux(0, 160);
   let mode = ld32le(OB_STAT + 24);
   if ((mode & 0xF000) != 0x8000) { oc_close(fd); return 0 - 5; }
   let sz = ld64le(OB_STAT + 48);
-  if (sz > MB_CAP) { oc_close(fd); return 0 - 2; }
+  let cap = ob_kind_cap(kind);
+  if (sz > cap) { oc_close(fd); return 0 - 2; }
   if (sz <= 0) { oc_close(fd); return 0 - 3; }
-  let tot = 0;
-  while (1) {
-    let want = MB_CAP + 1 - tot;
-    if (want <= 0) { break; }
-    if (want > 0x100000) { want = 0x100000; }
-    let r = oc_read(fd, @mem(MB_PLAIN + tot, want), want);
-    if (r < 0) { oc_close(fd); return 0 - 1; }
-    if (r == 0) { break; }
-    tot += r;
-  }
-  oc_close(fd);
-  if (tot > MB_CAP) { return 0 - 2; }
-  if (tot == 0) { return 0 - 3; }
-  return tot;
+  return fd;
 }
 
-// ======================= media encryption (WhatsApp media v2) =======================
+// ======================= streaming media encryption (WhatsApp media v2, 64 KiB chunks) =======================
+// Streams plaintext from sfd -> AES-256-CBC + SHA256(plain) + HMAC-SHA256(iv||ct)[0..10] + SHA256(enc||mac)
+// into a 0600 temp file <dataDir>/attachments-spool/.wa-enc-<pid>-<seq>.tmp (O_CREAT|O_EXCL|O_NOFOLLOW).
 // OB_KEYS: +0 media key | +32 iv | +48 cipher key | +80 mac key | +112 ref key | +144 sha256(plain) | +176 sha256(enc||mac) | +208 hmac
-func ob_encrypt(kind, plen) {
-  if (wa_crypto::ensure(MB_END) < 0) { return 0 - 1; }
-  if (wa_crypto::rand(OB_KEYS, 32, 0, 0) < 0) { return 0 - 1; }
+// Returns open temp fd (>= 0) on success (OB_SPT/OB_SPTL/OB_MBLEN/OB_MELEN set), or negative: -1 io, -2 too big, -3 empty, -6 crypto/tmp.
+func ob_stream_encrypt(kind, sfd) {
+  if (ensure_io(0x11000) < 0) { return 0 - 6; }
+  let dd = ld64le(ST_DD_LEN);
+  if (dd <= 0 || dd > 3800) { return 0 - 6; }
+  if (wa_crypto::rand(OB_KEYS, 32, 0, 0) < 0) { return 0 - 6; }
   let il = 0;
   if (kind == 1) { il = O_HK_IMG.len; ap_cd(OB_INFO, O_HK_IMG.off, il); }
   else if (kind == 2) { il = O_HK_VID.len; ap_cd(OB_INFO, O_HK_VID.off, il); }
   else if (kind == 3) { il = O_HK_AUD.len; ap_cd(OB_INFO, O_HK_AUD.off, il); }
   else { il = O_HK_DOC.len; ap_cd(OB_INFO, O_HK_DOC.off, il); }
-  if (wa_crypto::hkdf(sp_mk(OB_KEYS, 32), sp_mk(OB_KEYS, 0), sp_mk(OB_INFO, il), sp_mk(OB_KEYS + 32, 112)) < 0) { return 0 - 1; }
-  if (wa_crypto::sha256(MB_PLAIN, plen, OB_KEYS + 144, 0) < 0) { return 0 - 1; }
-  cpy(MB_ENC, OB_KEYS + 32, 16);
-  let tot = wa_crypto::aes_cbc_encrypt(sp_mk(OB_KEYS + 48, OB_KEYS + 32), sp_mk(MB_PLAIN, plen), MB_ENC + 16, 0);
-  zero(MB_PLAIN, plen);
-  if (tot <= 0) { return 0 - 1; }
-  if (wa_crypto::hmac_sha256(sp_mk(OB_KEYS + 80, 32), sp_mk(MB_ENC, 16 + tot), OB_KEYS + 208, 0) < 0) { return 0 - 1; }
-  cpy(MB_ENC + 16 + tot, OB_KEYS + 208, 10);
-  if (wa_crypto::sha256(MB_ENC + 16, tot + 10, OB_KEYS + 176, 0) < 0) { return 0 - 1; }
+  if (wa_crypto::hkdf(sp_mk(OB_KEYS, 32), sp_mk(OB_KEYS, 0), sp_mk(OB_INFO, il), sp_mk(OB_KEYS + 32, 112)) < 0) {
+    zero(OB_KEYS + 32, 112);
+    return 0 - 6;
+  }
+  // Ensure <dataDir>/attachments-spool exists and build <dataDir>/attachments-spool/.wa-enc-<pid>-<seq>.tmp
+  cpy(OB_SDIR, L_DATA_DIR, dd);
+  let dp = ap_cd(OB_SDIR + dd, O_SPOOL.off, O_SPOOL.len);
+  mem[dp] = 0;
+  oc_mkdir(@mem(OB_SDIR, dp - OB_SDIR + 1), 448);
+  let seq = ld64le(OB_SSEQ) + 1;
+  st64le(OB_SSEQ, seq);
+  let pid = ld64le(ST_PID);
+  if (pid <= 0) { pid = 1; }
+  cpy(OB_SPT, L_DATA_DIR, dd);
+  let tp = ap_cd(OB_SPT + dd, O_ENC_PFX.off, O_ENC_PFX.len);
+  tp = ap_i(tp, pid);
+  mem[tp] = 45; tp += 1;
+  tp = ap_i(tp, seq);
+  tp = ap_cd(tp, O_ENC_TMP.off, O_ENC_TMP.len);
+  mem[tp] = 0;
+  let ptl = tp - OB_SPT;
+  st64le(OB_SPTL, 0);
+  // O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW (0xA00C2), mode 0600 (384)
+  let tfd = ob_i32(oc_open(@mem(OB_SPT, ptl + 1), 0xA00C2, 384));
+  if (tfd < 0) {
+    zero(OB_KEYS + 32, 112);
+    return 0 - 6;
+  }
+  st64le(OB_SPTL, ptl);
+
+  let sha_md = ob_evp_sha256();
+  let ciph = ob_evp_aes256cbc();
+  let sha_p = ob_evp_md_new();
+  let sha_e = ob_evp_md_new();
+  let hctx = ob_hmac_new();
+  let cctx = ob_evp_ciph_new();
+  let err = 0;
+  if (sha_md == 0 || ciph == 0 || sha_p == 0 || sha_e == 0 || hctx == 0 || cctx == 0) { err = 0 - 6; }
+  if (err == 0 && ob_i32(ob_evp_dgst_init(sha_p, sha_md, 0)) != 1) { err = 0 - 6; }
+  if (err == 0 && ob_i32(ob_evp_dgst_init(sha_e, sha_md, 0)) != 1) { err = 0 - 6; }
+  if (err == 0 && ob_i32(ob_hmac_init(hctx, @mem(OB_KEYS + 80, 32), 32, sha_md, 0)) != 1) { err = 0 - 6; }
+  if (err == 0 && ob_i32(ob_hmac_upd(hctx, @mem(OB_KEYS + 32, 16), 16)) != 1) { err = 0 - 6; }
+  if (err == 0 && ob_i32(ob_evp_enc_init(cctx, ciph, 0, @mem(OB_KEYS + 48, 32), @mem(OB_KEYS + 32, 16))) != 1) { err = 0 - 6; }
+
+  let cap = ob_kind_cap(kind);
+  let tot_plain = 0;
+  let tot_enc = 0;
+  while (err == 0) {
+    let r = oc_read(sfd, @mem(OB_SBUF_I, OB_SCHUNK), OB_SCHUNK);
+    if (r < 0) { err = 0 - 1; break; }
+    if (r == 0) { break; }
+    tot_plain += r;
+    if (tot_plain > cap) { err = 0 - 2; break; }
+    if (ob_i32(ob_evp_dgst_upd(sha_p, @mem(OB_SBUF_I, r), r)) != 1) { err = 0 - 6; break; }
+    zaux(0, 16);
+    if (ob_i32(ob_evp_enc_upd(cctx, @io(0, 65568), @aux(0, 4), @mem(OB_SBUF_I, r), r)) != 1) { err = 0 - 6; break; }
+    let olen = aux[0] | (aux[1] << 8) | (aux[2] << 16) | (aux[3] << 24);
+    if (olen < 0 || olen > 65568) { err = 0 - 6; break; }
+    if (olen > 0) {
+      if (ob_i32(ob_hmac_upd(hctx, @io(0, olen), olen)) != 1) { err = 0 - 6; break; }
+      if (ob_i32(ob_evp_dgst_upd(sha_e, @io(0, olen), olen)) != 1) { err = 0 - 6; break; }
+      if (ob_write_all_io(tfd, olen) < 0) { err = 0 - 1; break; }
+      tot_enc += olen;
+    }
+  }
+  if (err == 0 && tot_plain == 0) { err = 0 - 3; }
+  if (err == 0) {
+    zaux(0, 16);
+    if (ob_i32(ob_evp_enc_fin(cctx, @io(0, 64), @aux(0, 4))) != 1) { err = 0 - 6; }
+    else {
+      let flen = aux[0] | (aux[1] << 8) | (aux[2] << 16) | (aux[3] << 24);
+      if (flen < 0 || flen > 64) { err = 0 - 6; }
+      else if (flen > 0) {
+        if (ob_i32(ob_hmac_upd(hctx, @io(0, flen), flen)) != 1) { err = 0 - 6; }
+        else if (ob_i32(ob_evp_dgst_upd(sha_e, @io(0, flen), flen)) != 1) { err = 0 - 6; }
+        else if (ob_write_all_io(tfd, flen) < 0) { err = 0 - 1; }
+        else { tot_enc += flen; }
+      }
+    }
+  }
+  if (err == 0) {
+    zaux(0, 16);
+    if (ob_i32(ob_hmac_fin(hctx, @mem(OB_KEYS + 208, 32), @aux(0, 4))) != 1) { err = 0 - 6; }
+    else if (ob_i32(ob_evp_dgst_upd(sha_e, @mem(OB_KEYS + 208, 10), 10)) != 1) { err = 0 - 6; }
+    else if (ob_write_all_mem(tfd, OB_KEYS + 208, 10) < 0) { err = 0 - 1; }
+    else { tot_enc += 10; }
+  }
+  if (err == 0) {
+    zaux(0, 16);
+    if (ob_i32(ob_evp_dgst_fin(sha_p, @mem(OB_KEYS + 144, 32), @aux(0, 4))) != 1) { err = 0 - 6; }
+  }
+  if (err == 0) {
+    zaux(0, 16);
+    if (ob_i32(ob_evp_dgst_fin(sha_e, @mem(OB_KEYS + 176, 32), @aux(0, 4))) != 1) { err = 0 - 6; }
+  }
+
+  // Always release OpenSSL contexts and scrub derived key material + streaming buffers.
+  if (cctx != 0) { ob_evp_ciph_free(cctx); }
+  if (hctx != 0) { ob_hmac_free(hctx); }
+  if (sha_p != 0) { ob_evp_md_free(sha_p); }
+  if (sha_e != 0) { ob_evp_md_free(sha_e); }
+  zaux(0, 16);
   zero(OB_KEYS + 32, 112);
   zero(OB_KEYS + 208, 32);
-  st64le(OB_MBLEN, plen);
-  st64le(OB_MELEN, tot + 10);
-  return 0;
+  zero(OB_SBUF_I, OB_SCHUNK);
+  ob_zero_io(65568);
+  if (err != 0) {
+    oc_close(tfd);
+    ob_tmp_unlink();
+    return err;
+  }
+  st64le(OB_MBLEN, tot_plain);
+  st64le(OB_MELEN, tot_enc);
+  return tfd;
 }
 
 // ======================= CDN upload over HTTP/1.1 (TLS via tls.rul, DNS via getaddrinfo) =======================
@@ -1073,8 +1227,9 @@ func ob_io_recv(fd) {
   return rn;
 }
 
-// POST head (OB_HEAD, hl bytes) + body. 0 when a 2xx response with a JSON object arrived, else -1.
-func ob_http_post(hl, body, bl) {
+// POST head (OB_HEAD, hl bytes) + body streamed in 64 KiB chunks from tfd (bl bytes). 0 on 2xx JSON response, else -1.
+func ob_http_post(hl, tfd, bl) {
+  if (dl_lseek(tfd, 0, 0) != 0) { return 0 - 1; }
   ob_net_reset();
   let fd = ob_net_open(now_ms() + 15000);
   if (fd < 0) { return 0 - 1; }
@@ -1083,7 +1238,20 @@ func ob_http_post(hl, body, bl) {
     if (ob_tls_open(fd, now_ms() + 20000) < 0) { ob_net_close(); return 0 - 1; }
   }
   if (ob_io_send(fd, OB_HEAD, hl) < 0) { ob_net_close(); return 0 - 1; }
-  if (ob_io_send(fd, body, bl) < 0) { ob_net_close(); return 0 - 1; }
+  let rem = bl;
+  while (rem > 0) {
+    let want = rem > OB_SCHUNK ? OB_SCHUNK : rem;
+    let got = 0;
+    while (got < want) {
+      let nr = oc_read(tfd, @mem(OB_SBUF_I + got, want - got), want - got);
+      if (nr <= 0) { break; }
+      got += nr;
+    }
+    if (got != want) { zero(OB_SBUF_I, OB_SCHUNK); ob_net_close(); return 0 - 1; }
+    if (ob_io_send(fd, OB_SBUF_I, got) < 0) { zero(OB_SBUF_I, OB_SCHUNK); ob_net_close(); return 0 - 1; }
+    rem -= got;
+  }
+  zero(OB_SBUF_I, OB_SCHUNK);
   let rn = ob_io_recv(fd);
   ob_net_close();
   if (rn < 0) { return 0 - 1; }
@@ -1103,8 +1271,8 @@ func ob_ap_host(p) {
   return p;
 }
 
-// Uploads MB_ENC+16 (enc||mac). 0 ok (OB_MURL / OB_DPATH set), -1 transient, -2 unsupported CDN endpoint, -3 bad response.
-func ob_upload(kind) {
+// Uploads encrypted temp file tfd (enc||mac, OB_MELEN bytes). 0 ok (OB_MURL / OB_DPATH set), -1 transient, -2 unsupported CDN endpoint, -3 bad response.
+func ob_upload(kind, tfd) {
   if (ob_cdn_target() < 0) { return 0 - 2; }
   // auth comes from the server's media_conn stanza: only URL-safe token bytes may reach the request line
   let ml = ld64le(OB_MCAL);
@@ -1135,7 +1303,7 @@ func ob_upload(kind) {
   p = ap_i(p, ld64le(OB_MELEN));
   p = ap_cd(p, O_ORIGIN.off, O_ORIGIN.len);
   p = ap_cd(p, O_HDR3.off, O_HDR3.len);
-  if (ob_http_post(p - OB_HEAD, MB_ENC + 16, ld64le(OB_MELEN)) < 0) { return 0 - 1; }
+  if (ob_http_post(p - OB_HEAD, tfd, ld64le(OB_MELEN)) < 0) { return 0 - 1; }
   let os = ld64le(OB_RSTART);
   let ol = ld64le(OB_RLEN);
   let d = ob_jget(os, ol, O_J_DP.off, O_J_DP.len);
@@ -1241,16 +1409,25 @@ func ob_parse_mc(n) {
 func ob_media(now) {
   let kind = ld64le(OB_MKIND);
   if (ld64le(OB_MCAL) == 0 || now >= ld64le(OB_MCEXP)) { return ob_send_mc(now); }
-  let plen = ob_readfile();
-  if (plen < 0) {
-    if (plen == 0 - 2) { return ob_fail(1, OE_FBIG.off, OE_FBIG.len); }
-    if (plen == 0 - 3) { return ob_fail(1, OE_FEMPTY.off, OE_FEMPTY.len); }
-    if (plen == 0 - 4) { return ob_fail(1, OE_FURL.off, OE_FURL.len); }
-    if (plen == 0 - 5) { return ob_fail(1, OE_FPATH.off, OE_FPATH.len); }
+  let sfd = ob_open_src(kind);
+  if (sfd < 0) {
+    if (sfd == 0 - 2) { return ob_fail(1, OE_FBIG.off, OE_FBIG.len); }
+    if (sfd == 0 - 3) { return ob_fail(1, OE_FEMPTY.off, OE_FEMPTY.len); }
+    if (sfd == 0 - 4) { return ob_fail(1, OE_FURL.off, OE_FURL.len); }
+    if (sfd == 0 - 5) { return ob_fail(1, OE_FPATH.off, OE_FPATH.len); }
     return ob_fail(1, OE_FOPEN.off, OE_FOPEN.len);
   }
-  if (ob_encrypt(kind, plen) < 0) { return ob_fail(0, OE_MENC.off, OE_MENC.len); }
-  let ur = ob_upload(kind);
+  let tfd = ob_stream_encrypt(kind, sfd);
+  oc_close(sfd);
+  if (tfd < 0) {
+    if (tfd == 0 - 2) { return ob_fail(1, OE_FBIG.off, OE_FBIG.len); }
+    if (tfd == 0 - 3) { return ob_fail(1, OE_FEMPTY.off, OE_FEMPTY.len); }
+    if (tfd == 0 - 1) { return ob_fail(1, OE_FOPEN.off, OE_FOPEN.len); }
+    return ob_fail(0, OE_MENC.off, OE_MENC.len);
+  }
+  let ur = ob_upload(kind, tfd);
+  oc_close(tfd);
+  ob_tmp_unlink();
   if (ur == 0 - 2) { return ob_fail(1, OE_CDN.off, OE_CDN.len); }
   if (ur == 0 - 3) { return ob_fail(0, OE_UPR.off, OE_UPR.len); }
   if (ur < 0) { return ob_fail(0, OE_UP.off, OE_UP.len); }

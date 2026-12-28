@@ -176,9 +176,11 @@ func sup_jitter_ms() {
 
 const SUP_BO_MIN    = 1000;
 const SUP_BO_MAX    = 60000;
-const SUP_CHUNK     = 524288;    // 512 KiB download chunk (matches tg_api::ap_file_chunk max)
-const SUP_UP_CHUNK  = 65536;     // 64 KiB upload chunk (fits L_FBUF = 64 KiB, divides 524288 & 1048576)
-const SUP_UP_MAX_SZ = 104857600; // 100 MiB outbound upload cap (matches J_TG_CAPS)
+const SUP_CHUNK        = 524288;     // 512 KiB download chunk (matches tg_api::ap_file_chunk max)
+const SUP_UP_CHUNK     = 65536;      // 64 KiB upload chunk for <= 10 MiB (saveFilePart, fits L_FBUF)
+const SUP_UP_BIG_CHUNK = 524288;     // 512 KiB upload chunk for > 10 MiB (saveBigFilePart, fits L_UPBUF)
+const SUP_UP_BIG_THR   = 10485760;   // 10 MiB threshold: saveBigFilePart + photo->document fallback
+const SUP_UP_MAX_SZ    = 2097152000; // 2,000 MiB outbound upload cap (4,000 x 512 KiB MTProto standard cap; matches J_TG_CAPS)
 const SUP_MAX_SZ    = 524288000; // 500 MiB inbound download cap (streaming directly to disk keeps RSS < 20 MiB)
 const SUP_ERR_CFG   = -2001;
 const SUP_ERR_SESS  = -2002;
@@ -628,6 +630,10 @@ func sup_trim_mem() {
       c_madvise(@mem(WS_API + 0x00300000, 0x00200000), 0x00200000, 4);
     }
   }
+  if (ml >= UP_MEM_END) {
+    // RS #727: release transient 512 KiB big-file upload buffer back to OS
+    c_madvise(@mem(L_UPBUF, 0x00080000), 0x00080000, 4);
+  }
   return 0;
 }
 
@@ -903,29 +909,39 @@ func sup_send_media_job(did, rto) {
   rand(L_WC + 512, 8, 0, 0);
   let fid = ld64le(L_WC + 512) & 0x7FFFFFFFFFFFFFFF;
   if (fid == 0) { fid = 1; }
-  let parts = (fsize + SUP_UP_CHUNK - 1) / SUP_UP_CHUNK;
-  let big = fsize > 10485760 ? 1 : 0;
+  // RS #727: <= 10 MiB uses 64 KiB saveFilePart (L_FBUF); > 10 MiB uses 512 KiB saveBigFilePart (L_UPBUF, up to 4,000 parts = 2,000 MiB).
+  let big = fsize > SUP_UP_BIG_THR ? 1 : 0;
+  let chunk_sz = big == 1 ? SUP_UP_BIG_CHUNK : SUP_UP_CHUNK;
+  let buf_off = big == 1 ? L_UPBUF : L_FBUF;
+  if (big == 1) {
+    if (ensure_mem(UP_MEM_END) < 0) { c_close(fd); return -1002; }
+  }
+  let parts = (fsize + chunk_sz - 1) / chunk_sz;
+  if (parts > 4000) { c_close(fd); return -1004; }
   let total_big = (parts << 1) | big;
 
-  // Stream file directly from disk to MTProto in 64 KiB chunks (0 bytes through JS)
+  // Stream file directly from disk to MTProto in chunk_sz chunks (0 bytes through JS)
   let part_no = 0;
   let rem = fsize;
   let ur = 0;
   while (rem > 0) {
-    let want = rem > SUP_UP_CHUNK ? SUP_UP_CHUNK : rem;
+    let want = rem > chunk_sz ? chunk_sz : rem;
     let got = 0;
     while (got < want) {
-      let nr = c_read(fd, @mem(L_FBUF + got, want - got), want - got);
+      let nr = c_read(fd, @mem(buf_off + got, want - got), want - got);
       if (nr <= 0) { break; }
       got += nr;
     }
     if (got != want) { ur = -1002; break; }
-    ur = ap_up_part(fid, part_no, total_big, sp_mk(L_FBUF, got));
+    ur = ap_up_part(fid, part_no, total_big, sp_mk(buf_off, got));
     if (ur < 0) { break; }
     part_no += 1;
     rem -= got;
   }
   c_close(fd);
+  if (big == 1) {
+    c_madvise(@mem(L_UPBUF, 0x00080000), 0x00080000, 4);
+  }
   if (ur < 0) { return ur; }
 
   // Descriptor (14 i64 words at L_REC)
@@ -934,7 +950,10 @@ func sup_send_media_job(did, rto) {
   st64le(d + 0, fid);
   st64le(d + 8, part_no);
   st64le(d + 16, big);
-  st64le(d + 24, sup_media_kind(ld64le(OB_ATYPE)));
+  // RS #727: Telegram rejects photos > 10 MiB (PHOTO_INVALID_DIMENSIONS / photo size cap) -> auto-demote to document (kind=2).
+  let mkind = sup_media_kind(ld64le(OB_ATYPE));
+  if (mkind == 1 && fsize > SUP_UP_BIG_THR) { mkind = 2; }
+  st64le(d + 24, mkind);
   // filename: OB_AFNAME or basename(local_path)
   let fn_sp = ld64le(OB_AFNAME);
   let fno = sp_off(fn_sp); let fnl = sp_len(fn_sp);

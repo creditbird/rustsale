@@ -41,6 +41,8 @@ const L_STRM_CONN  = 0x01055000; // 32 KiB: 4 concurrent HTTP client slots x 819
 const L_STRM_CMETA = 0x0105D000; // 4 KiB: 6 LRU chunk cache descriptors x 64 B
 const L_STRM_CDATA = 0x01060000; // 3 MiB: 6 x 512 KiB chunk cache (..0x0135FFFF)
 const STRM_MEM_END = 0x01360000; // total tgm.mem extent once streaming is active
+const L_UPBUF      = 0x01360000; // RS #727: 512 KiB big-file upload chunk buffer (..0x013DFFFF, lazy-grown + madvise-trimmed)
+const UP_MEM_END   = 0x013E0000; // total tgm.mem extent once 512 KiB upload buffer is active
 
 // ---- shared DB / path / supervisor state words ----
 const ST_DBLEN   = 0x00108108;   // length of the path at L_DB_PATH (0 = none)

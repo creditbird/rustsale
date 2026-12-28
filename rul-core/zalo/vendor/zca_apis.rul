@@ -83,6 +83,16 @@ import func zcah::request_encrypted 17
 import func zcah::upload_chunk_multipart 18
 export func zcaapi::init 85
 export func zcaapi::dispatch 86
+import func zcac::md5_stream_init 96
+import func zcac::md5_stream_update 97
+import func zcac::md5_stream_final_hex 98
+import func zcac::md5_stream_free 99
+
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="fstat" params=i64,ptr_mut ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="lseek" params=i64,i64,i64 ret=i64 worker_safe=true
 
 proof 1 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
@@ -205,6 +215,10 @@ proof auto rule=func_sig target=92 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=93 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=94 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=95 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=zcac::md5_stream_init lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=zcac::md5_stream_update lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=zcac::md5_stream_final_hex lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=zcac::md5_stream_free lo=1 hi=i64 witness=i64
 proof 194 rule=func_region_effect func=19 slot=none pre=owned post=owned
 func_region_effect func=json::init slots=0..=3 pre=owned post=owned
 func_region_effect func=json::parse slots=0..=2 pre=owned post=owned
@@ -219,6 +233,10 @@ func_region_effect func=json::arr_get slots=1 pre=owned post=owned
 func_region_effect func=json::read_i64 slots=0,1 pre=owned post=owned
 func_region_effect func=json::unescape_str slots=0,1,3 pre=owned post=owned
 func_region_effect func=zcac::md5_hex slots=4..=7 pre=owned post=owned
+func_region_effect func=zcac::md5_stream_init slots=none pre=owned post=owned
+func_region_effect func=zcac::md5_stream_update slots=4 pre=owned post=owned
+func_region_effect func=zcac::md5_stream_final_hex slots=4..=7 pre=owned post=owned
+func_region_effect func=zcac::md5_stream_free slots=none pre=owned post=owned
 func_region_effect func=zcac::encode_aes_b64 slots=4..=7 pre=owned post=owned
 func_region_effect func=zcac::url_encode slots=4,5 pre=owned post=owned
 func_region_effect func=zcactx::get_field slots=8,9 pre=owned post=owned
@@ -456,6 +474,8 @@ data seg 0 {
   S_141 = "path"
   S_142 = "file_name"
   S_143 = "chunkSize"
+  S_FORCE_FILE = "forceFile"
+  S_AS_DOC = "asDocument"
   S_144 = "jpg"
   S_145 = "jpeg"
   S_146 = "png"
@@ -2494,6 +2514,15 @@ local %skey_l = 18
 local %u_len = 19
 local %cur_off = 20
 local %cur_len = 21
+local %force_file = 22
+local %max_sz = 23
+local %md5_ctx = 24
+local %is_first = 25
+local %chunk_got = 26
+local %pos = 27
+local %marker = 28
+local %seg_len = 29
+local %st_mode = 30
 %is_grp = Call 55()
 $f103_tid_i = Call 51(S_65.off, S_65.len, S_66.off, S_66.len)
 %tid_l = Call 52($f103_tid_i, JSON_OUT_VAL)
@@ -2615,8 +2644,26 @@ Block
   End
 End
 %ftype = 2
+%force_file = 0
+$f103_ffi = Call 51(S_FORCE_FILE.off, S_FORCE_FILE.len, S_AS_DOC.off, S_AS_DOC.len)
+$f103_ff_has = CmpGt $f103_ffi -1
+If $f103_ff_has
+  $f103_ffk = Call json::node_kind($f103_ffi)
+  $f103_ff_t = CmpEq $f103_ffk KIND_TRUE
+  If $f103_ff_t
+    %force_file = 1
+  Else
+    $f103_ffv = Call 53($f103_ffi, 0)
+    $f103_ff_nz = CmpGt $f103_ffv 0
+    If $f103_ff_nz
+      %force_file = 1
+    End
+  End
+End
+$f103_ff_not = CmpEq %force_file 0
 $f103_has_dot = CmpGt %dot_pos -1
-If $f103_has_dot
+$f103_do_ext = MaskAnd $f103_ff_not $f103_has_dot
+If $f103_do_ext
   $f103_eoff = Add $f103_fn_off %dot_pos
   $f103_eoff1 = Add $f103_eoff 1
   $f103_elen = Sub %fname_l %dot_pos
@@ -2672,114 +2719,376 @@ If $f103_has_dot
     %ftype = 1
   End
 End
-$f103_atcwd = ConstI64 -100
-$f103_z_open = ConstI64 0
-$f103_ca_open = CallArg i64x1 a=$f103_path_off b=%path_l c=$f103_z_open d=$f103_z_open
-$f103_fd_raw = SysOpenAt i64x1 a=$f103_atcwd b=13
-%fd = $f103_fd_raw
+# RS #727: reject embedded NUL in path, NUL-terminate in zcaapi.in, open with O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK (0xA0800) + fstat S_ISREG
+$f103_plen_big = CmpGt %path_l 4095
+If $f103_plen_big
+  Return ZCA_ERR_INVALID_ARG
+End
+%i = 0
+Block
+  Loop
+    $f103_pn_lt = CmpLt %i %path_l
+    $f103_pn_dn = MaskNot $f103_pn_lt
+    BrIf $f103_pn_dn 1
+    $f103_pn_p = Add $f103_path_off %i
+    $f103_pn_b = RegionLoad u8x1 13 $f103_pn_p
+    $f103_pn_i = Cast $f103_pn_b
+    $f103_pn_z = CmpEq $f103_pn_i 0
+    If $f103_pn_z
+      Return ZCA_ERR_INVALID_ARG
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f103_path_nul = Add $f103_path_off %path_l
+$f103_nul_b = Cast u8x1 0
+RegionStore u8x1 13 $f103_path_nul $f103_nul_b
+$f103_plen1 = Add %path_l 1
+RegionLease u8x1 13
+$f103_pfb = FfiBuf i64x1 a=13 b=ptr_nul c=$f103_path_off d=$f103_plen1
+$f103_oflags = ConstI64 i64x1 const_i64=0xA0800
+$f103_omode = ConstI64 i64x1 const_i64=0
+$f103_fd_raw = FfiCall i64x1 a=0 b=$f103_pfb c=$f103_oflags d=$f103_omode
+RegionEndLease u8x1 13
+$f103_fd_sh = Shl $f103_fd_raw 32
+%fd = ShrS $f103_fd_sh 32
 $f103_fd_bad = CmpLt %fd 0
 If $f103_fd_bad
   Return ZCA_ERR_IO
 End
-$f103_fd_st = LocalGet 4
-$f103_st_off = ConstI64 32
-$f103_st_rc = SysStat i64x1 a=$f103_fd_st b=none c=15 d=$f103_st_off
-$f103_st_bad = CmpLt $f103_st_rc 0
-If $f103_st_bad
-  _ = SysClose %fd
-  Return ZCA_ERR_IO
-End
-%total_sz = RegionLoad i64x1 15 32
-$f103_too_big = CmpGt %total_sz 16760832
-If $f103_too_big
-  _ = SysClose %fd
-  Return ZCA_ERR_BUFFER_TOO_SMALL
-End
-$f103_need_cin = Add 16384 %total_sz
-$f103_ec = Call 21(4, $f103_need_cin)
+# Only need 80 KiB (16 KiB header/stat + 64 KiB streaming chunk) in Region 4 zcac.in (never full file!)
+$f103_ec = Call 21(4, 81920)
 $f103_ec_bad = CmpLt $f103_ec 0
 If $f103_ec_bad
-  _ = SysClose %fd
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
   Return $f103_ec
 End
+$f103_z0 = ConstI64 i64x1 const_i64=0
+$f103_s160 = ConstI64 i64x1 const_i64=160
+$f103_stfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f103_z0 d=$f103_s160
+$f103_str_raw = FfiCall i64x1 a=1 b=%fd c=$f103_stfb d=none
+$f103_str_sh = Shl $f103_str_raw 32
+$f103_str_rc = ShrS $f103_str_sh 32
+$f103_st_bad = CmpEq $f103_str_rc 0
+$f103_st_err = MaskNot $f103_st_bad
+If $f103_st_err
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+  Return ZCA_ERR_IO
+End
+# Linux x86_64 struct stat: st_mode (u32le at +24), st_size (i64le at +48)
+$f103_m0b = RegionLoad u8x1 4 24
+$f103_m1b = RegionLoad u8x1 4 25
+$f103_m2b = RegionLoad u8x1 4 26
+$f103_m3b = RegionLoad u8x1 4 27
+$f103_m0i = Cast $f103_m0b
+$f103_m1i = Cast $f103_m1b
+$f103_m2i = Cast $f103_m2b
+$f103_m3i = Cast $f103_m3b
+$f103_ms1 = Shl $f103_m1i 8
+$f103_ms2 = Shl $f103_m2i 16
+$f103_ms3 = Shl $f103_m3i 24
+$f103_ma0 = BitOr $f103_m0i $f103_ms1
+$f103_ma1 = BitOr $f103_ms2 $f103_ms3
+%st_mode = BitOr $f103_ma0 $f103_ma1
+$f103_fmt = BitAnd %st_mode 0xF000
+$f103_isreg = CmpEq $f103_fmt 0x8000
+$f103_notreg = MaskNot $f103_isreg
+If $f103_notreg
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+  Return ZCA_ERR_INVALID_ARG
+End
+$f103_s0b = RegionLoad u8x1 4 48
+$f103_s1b = RegionLoad u8x1 4 49
+$f103_s2b = RegionLoad u8x1 4 50
+$f103_s3b = RegionLoad u8x1 4 51
+$f103_s4b = RegionLoad u8x1 4 52
+$f103_s5b = RegionLoad u8x1 4 53
+$f103_s6b = RegionLoad u8x1 4 54
+$f103_s7b = RegionLoad u8x1 4 55
+$f103_s0i = Cast $f103_s0b
+$f103_s1i = Cast $f103_s1b
+$f103_s2i = Cast $f103_s2b
+$f103_s3i = Cast $f103_s3b
+$f103_s4i = Cast $f103_s4b
+$f103_s5i = Cast $f103_s5b
+$f103_s6i = Cast $f103_s6b
+$f103_s7i = Cast $f103_s7b
+$f103_ss1 = Shl $f103_s1i 8
+$f103_ss2 = Shl $f103_s2i 16
+$f103_ss3 = Shl $f103_s3i 24
+$f103_ss4 = Shl $f103_s4i 32
+$f103_ss5 = Shl $f103_s5i 40
+$f103_ss6 = Shl $f103_s6i 48
+$f103_ss7 = Shl $f103_s7i 56
+$f103_sa0 = BitOr $f103_s0i $f103_ss1
+$f103_sa1 = BitOr $f103_ss2 $f103_ss3
+$f103_sa2 = BitOr $f103_ss4 $f103_ss5
+$f103_sa3 = BitOr $f103_ss6 $f103_ss7
+$f103_sb0 = BitOr $f103_sa0 $f103_sa1
+$f103_sb1 = BitOr $f103_sa2 $f103_sa3
+%total_sz = BitOr $f103_sb0 $f103_sb1
+# RS #727: per-channel size caps: photo_original <= 10 MiB (10,485,760), asyncfile <= 100 MiB (104,857,600)
+$f103_is_ph0 = CmpEq %ftype 0
+If $f103_is_ph0
+  %max_sz = 10485760
+Else
+  %max_sz = 104857600
+End
+$f103_neg_sz = CmpLt %total_sz 0
+$f103_too_big = CmpGt %total_sz %max_sz
+$f103_sz_bad = MaskOr $f103_neg_sz $f103_too_big
+If $f103_sz_bad
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+  Return ZCA_ERR_BUFFER_TOO_SMALL
+End
+# Streaming 64 KiB MD5 via OpenSSL 3 EVP_MD_CTX + 64 KiB PNG/JPEG dimension sniff
+%md5_ctx = Call zcac::md5_stream_init()
+$f103_mcz = CmpEq %md5_ctx 0
+If $f103_mcz
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+  Return ZCA_ERR_IO
+End
 %got = 0
+%is_first = 1
 Block
   Loop
-    $f103_rlt = CmpLt %got %total_sz
-    $f103_rdn = MaskNot $f103_rlt
-    BrIf $f103_rdn 1
-    $f103_roff = Add 16384 %got
-    $f103_rrem = Sub %total_sz %got
-    $f103_nr = SysRead i64x1 a=%fd b=4 c=$f103_roff d=$f103_rrem
-    $f103_eof = CmpLt $f103_nr 1
-    If $f103_eof
+    %chunk_got = 0
+    $f103_f1 = CmpEq %is_first 1
+    If $f103_f1
+      # Fill up to 64 KiB on first read so PNG/JPEG headers (incl. EXIF) are complete
+      Block
+        Loop
+          $f103_h_lt = CmpLt %chunk_got 65536
+          $f103_h_dn = MaskNot $f103_h_lt
+          BrIf $f103_h_dn 1
+          $f103_hoff = Add 16384 %chunk_got
+          $f103_hrem = Sub 65536 %chunk_got
+          $f103_hfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f103_hoff d=$f103_hrem
+          $f103_hnr = FfiCall i64x1 a=2 b=%fd c=$f103_hfb d=$f103_hrem
+          $f103_herr = CmpLt $f103_hnr 0
+          If $f103_herr
+            _ = Call zcac::md5_stream_free(%md5_ctx)
+            _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+            Return ZCA_ERR_IO
+          End
+          $f103_heof = CmpEq $f103_hnr 0
+          If $f103_heof
+            Br 2
+          End
+          %chunk_got = Add %chunk_got $f103_hnr
+          Br 0
+        End
+      End
+    Else
+      $f103_c16k = ConstI64 i64x1 const_i64=16384
+      $f103_c64k = ConstI64 i64x1 const_i64=65536
+      $f103_cfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f103_c16k d=$f103_c64k
+      $f103_cnr = FfiCall i64x1 a=2 b=%fd c=$f103_cfb d=$f103_c64k
+      $f103_cerr = CmpLt $f103_cnr 0
+      If $f103_cerr
+        _ = Call zcac::md5_stream_free(%md5_ctx)
+        _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+        Return ZCA_ERR_IO
+      End
+      %chunk_got = $f103_cnr
+    End
+    $f103_ceof = CmpEq %chunk_got 0
+    If $f103_ceof
       Br 2
     End
-    %got = Add %got $f103_nr
+    %got = Add %got %chunk_got
+    $f103_gbig = CmpGt %got %max_sz
+    If $f103_gbig
+      _ = Call zcac::md5_stream_free(%md5_ctx)
+      _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+      Return ZCA_ERR_BUFFER_TOO_SMALL
+    End
+    $f103_mu = Call zcac::md5_stream_update(%md5_ctx, 16384, %chunk_got)
+    $f103_mub = CmpLt $f103_mu 0
+    If $f103_mub
+      _ = Call zcac::md5_stream_free(%md5_ctx)
+      _ = FfiCall i64x1 a=3 b=%fd c=none d=none
+      Return $f103_mu
+    End
+    If $f103_f1
+      %is_first = 0
+      $f103_is_im_sn = CmpEq %ftype 0
+      $f103_w0 = CmpEq %w 0
+      $f103_sn1 = MaskAnd $f103_is_im_sn $f103_w0
+      If $f103_sn1
+        # Sniff PNG (24 B)
+        $f103_ge24 = CmpGt %chunk_got 23
+        If $f103_ge24
+          $f103_p0 = RegionLoad u8x1 4 16384
+          $f103_p1 = RegionLoad u8x1 4 16385
+          $f103_p2 = RegionLoad u8x1 4 16386
+          $f103_p3 = RegionLoad u8x1 4 16387
+          $f103_p0i = Cast $f103_p0
+          $f103_p1i = Cast $f103_p1
+          $f103_p2i = Cast $f103_p2
+          $f103_p3i = Cast $f103_p3
+          $f103_m0 = CmpEq $f103_p0i 0x89
+          $f103_m1 = CmpEq $f103_p1i 0x50
+          $f103_m2 = CmpEq $f103_p2i 0x4E
+          $f103_m3 = CmpEq $f103_p3i 0x47
+          $f103_ma = MaskAnd $f103_m0 $f103_m1
+          $f103_mb = MaskAnd $f103_m2 $f103_m3
+          $f103_is_png = MaskAnd $f103_ma $f103_mb
+          If $f103_is_png
+            $f103_w0b = RegionLoad u8x1 4 16400
+            $f103_w1b = RegionLoad u8x1 4 16401
+            $f103_w2b = RegionLoad u8x1 4 16402
+            $f103_w3b = RegionLoad u8x1 4 16403
+            $f103_w0i = Cast $f103_w0b
+            $f103_w1i = Cast $f103_w1b
+            $f103_w2i = Cast $f103_w2b
+            $f103_w3i = Cast $f103_w3b
+            $f103_ws0 = Shl $f103_w0i 24
+            $f103_ws1 = Shl $f103_w1i 16
+            $f103_ws2 = Shl $f103_w2i 8
+            $f103_wa = BitOr $f103_ws0 $f103_ws1
+            $f103_wb = BitOr $f103_ws2 $f103_w3i
+            %w = BitOr $f103_wa $f103_wb
+            $f103_h0b = RegionLoad u8x1 4 16404
+            $f103_h1b = RegionLoad u8x1 4 16405
+            $f103_h2b = RegionLoad u8x1 4 16406
+            $f103_h3b = RegionLoad u8x1 4 16407
+            $f103_h0i = Cast $f103_h0b
+            $f103_h1i = Cast $f103_h1b
+            $f103_h2i = Cast $f103_h2b
+            $f103_h3i = Cast $f103_h3b
+            $f103_hs0 = Shl $f103_h0i 24
+            $f103_hs1 = Shl $f103_h1i 16
+            $f103_hs2 = Shl $f103_h2i 8
+            $f103_ha = BitOr $f103_hs0 $f103_hs1
+            $f103_hb = BitOr $f103_hs2 $f103_h3i
+            %h = BitOr $f103_ha $f103_hb
+          End
+        End
+        # Sniff JPEG (SOI 0xFF 0xD8 -> SOF0/SOF1/SOF2 within first 64 KiB)
+        $f103_still_w0 = CmpEq %w 0
+        $f103_ge4 = CmpGt %chunk_got 3
+        $f103_try_jpg = MaskAnd $f103_still_w0 $f103_ge4
+        If $f103_try_jpg
+          $f103_j0 = RegionLoad u8x1 4 16384
+          $f103_j1 = RegionLoad u8x1 4 16385
+          $f103_j0i = Cast $f103_j0
+          $f103_j1i = Cast $f103_j1
+          $f103_jm0 = CmpEq $f103_j0i 0xFF
+          $f103_jm1 = CmpEq $f103_j1i 0xD8
+          $f103_is_jpg = MaskAnd $f103_jm0 $f103_jm1
+          If $f103_is_jpg
+            %pos = 2
+            Block
+              Loop
+                $f103_jp4 = Add %pos 4
+                $f103_jlt = CmpGt $f103_jp4 %chunk_got
+                BrIf $f103_jlt 1
+                $f103_jpo = Add 16384 %pos
+                $f103_jpb = RegionLoad u8x1 4 $f103_jpo
+                $f103_jpi = Cast $f103_jpb
+                $f103_isff = CmpEq $f103_jpi 0xFF
+                $f103_notff = MaskNot $f103_isff
+                BrIf $f103_notff 1
+                Block
+                  Loop
+                    $f103_jff_lt = CmpLt %pos %chunk_got
+                    $f103_jff_dn = MaskNot $f103_jff_lt
+                    BrIf $f103_jff_dn 1
+                    $f103_jff_o = Add 16384 %pos
+                    $f103_jff_b = RegionLoad u8x1 4 $f103_jff_o
+                    $f103_jff_i = Cast $f103_jff_b
+                    $f103_jff_eq = CmpEq $f103_jff_i 0xFF
+                    $f103_jff_ne = MaskNot $f103_jff_eq
+                    BrIf $f103_jff_ne 1
+                    %pos = Add %pos 1
+                    Br 0
+                  End
+                End
+                $f103_geend = CmpLt %pos %chunk_got
+                $f103_atend = MaskNot $f103_geend
+                BrIf $f103_atend 1
+                $f103_mo = Add 16384 %pos
+                $f103_mb0 = RegionLoad u8x1 4 $f103_mo
+                %marker = Cast $f103_mb0
+                %pos = Add %pos 1
+                $f103_eoi = CmpEq %marker 0xD9
+                $f103_sos = CmpEq %marker 0xDA
+                $f103_stop = MaskOr $f103_eoi $f103_sos
+                BrIf $f103_stop 1
+                $f103_rst0 = CmpGt %marker 0xCF
+                $f103_rst1 = CmpLt %marker 0xD9
+                $f103_rst = MaskAnd $f103_rst0 $f103_rst1
+                $f103_tem = CmpEq %marker 0x01
+                $f103_sa = MaskOr $f103_rst $f103_tem
+                If $f103_sa
+                  Br 1
+                End
+                $f103_jp2 = Add %pos 2
+                $f103_j2b = CmpGt $f103_jp2 %chunk_got
+                BrIf $f103_j2b 1
+                $f103_lo0 = Add 16384 %pos
+                $f103_lo1 = Add $f103_lo0 1
+                $f103_lb0 = RegionLoad u8x1 4 $f103_lo0
+                $f103_lb1 = RegionLoad u8x1 4 $f103_lo1
+                $f103_li0 = Cast $f103_lb0
+                $f103_li1 = Cast $f103_lb1
+                $f103_lsh = Shl $f103_li0 8
+                %seg_len = BitOr $f103_lsh $f103_li1
+                $f103_slb = CmpLt %seg_len 2
+                BrIf $f103_slb 1
+                $f103_c0 = CmpEq %marker 0xC0
+                $f103_c1 = CmpEq %marker 0xC1
+                $f103_c2 = CmpEq %marker 0xC2
+                $f103_c01 = MaskOr $f103_c0 $f103_c1
+                $f103_is_sof = MaskOr $f103_c01 $f103_c2
+                If $f103_is_sof
+                  $f103_sg7 = CmpGt %seg_len 6
+                  $f103_jp7 = Add %pos 7
+                  $f103_j7ok = CmpGt $f103_jp7 %chunk_got
+                  $f103_j7fit = MaskNot $f103_j7ok
+                  $f103_sof_ok = MaskAnd $f103_sg7 $f103_j7fit
+                  If $f103_sof_ok
+                    $f103_jho0 = Add $f103_lo0 3
+                    $f103_jho1 = Add $f103_lo0 4
+                    $f103_jwo0 = Add $f103_lo0 5
+                    $f103_jwo1 = Add $f103_lo0 6
+                    $f103_jhb0 = RegionLoad u8x1 4 $f103_jho0
+                    $f103_jhb1 = RegionLoad u8x1 4 $f103_jho1
+                    $f103_jwb0 = RegionLoad u8x1 4 $f103_jwo0
+                    $f103_jwb1 = RegionLoad u8x1 4 $f103_jwo1
+                    $f103_jhi0 = Cast $f103_jhb0
+                    $f103_jhi1 = Cast $f103_jhb1
+                    $f103_jwi0 = Cast $f103_jwb0
+                    $f103_jwi1 = Cast $f103_jwb1
+                    $f103_jhsh = Shl $f103_jhi0 8
+                    %h = BitOr $f103_jhsh $f103_jhi1
+                    $f103_jwsh = Shl $f103_jwi0 8
+                    %w = BitOr $f103_jwsh $f103_jwi1
+                  End
+                  Br 2
+                End
+                %pos = Add %pos %seg_len
+                Br 0
+              End
+            End
+          End
+        End
+      End
+    End
     Br 0
   End
 End
-_ = SysClose %fd
 %total_sz = %got
-$f103_md5_rc = Call zcac::md5_hex(16384, %total_sz, 0)
+$f103_md5_rc = Call zcac::md5_stream_final_hex(%md5_ctx, 0)
 $f103_md5_bad = CmpLt $f103_md5_rc 0
 If $f103_md5_bad
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
   Return $f103_md5_rc
 End
 $f103_md5_off = Add SUB_C_BASE 8192
 _ = Call 25(1293, 0, $f103_md5_off, 32)
-$f103_is_im_sn = CmpEq %ftype 0
-$f103_w0 = CmpEq %w 0
-$f103_ge24 = CmpGt %total_sz 23
-$f103_sn1 = MaskAnd $f103_is_im_sn $f103_w0
-$f103_sn2 = MaskAnd $f103_sn1 $f103_ge24
-If $f103_sn2
-  $f103_p0 = RegionLoad u8x1 4 16384
-  $f103_p1 = RegionLoad u8x1 4 16385
-  $f103_p2 = RegionLoad u8x1 4 16386
-  $f103_p3 = RegionLoad u8x1 4 16387
-  $f103_p0i = Cast $f103_p0
-  $f103_p1i = Cast $f103_p1
-  $f103_p2i = Cast $f103_p2
-  $f103_p3i = Cast $f103_p3
-  $f103_m0 = CmpEq $f103_p0i 0x89
-  $f103_m1 = CmpEq $f103_p1i 0x50
-  $f103_m2 = CmpEq $f103_p2i 0x4E
-  $f103_m3 = CmpEq $f103_p3i 0x47
-  $f103_ma = MaskAnd $f103_m0 $f103_m1
-  $f103_mb = MaskAnd $f103_m2 $f103_m3
-  $f103_is_png = MaskAnd $f103_ma $f103_mb
-  If $f103_is_png
-    $f103_w0b = RegionLoad u8x1 4 16400
-    $f103_w1b = RegionLoad u8x1 4 16401
-    $f103_w2b = RegionLoad u8x1 4 16402
-    $f103_w3b = RegionLoad u8x1 4 16403
-    $f103_w0i = Cast $f103_w0b
-    $f103_w1i = Cast $f103_w1b
-    $f103_w2i = Cast $f103_w2b
-    $f103_w3i = Cast $f103_w3b
-    $f103_ws0 = Shl $f103_w0i 24
-    $f103_ws1 = Shl $f103_w1i 16
-    $f103_ws2 = Shl $f103_w2i 8
-    $f103_wa = BitOr $f103_ws0 $f103_ws1
-    $f103_wb = BitOr $f103_ws2 $f103_w3i
-    %w = BitOr $f103_wa $f103_wb
-    $f103_h0b = RegionLoad u8x1 4 16404
-    $f103_h1b = RegionLoad u8x1 4 16405
-    $f103_h2b = RegionLoad u8x1 4 16406
-    $f103_h3b = RegionLoad u8x1 4 16407
-    $f103_h0i = Cast $f103_h0b
-    $f103_h1i = Cast $f103_h1b
-    $f103_h2i = Cast $f103_h2b
-    $f103_h3i = Cast $f103_h3b
-    $f103_hs0 = Shl $f103_h0i 24
-    $f103_hs1 = Shl $f103_h1i 16
-    $f103_hs2 = Shl $f103_h2i 8
-    $f103_ha = BitOr $f103_hs0 $f103_hs1
-    $f103_hb = BitOr $f103_hs2 $f103_h3i
-    %h = BitOr $f103_ha $f103_hb
-  End
-End
 $f103_is_zero_sz = CmpEq %total_sz 0
 If $f103_is_zero_sz
   %total_chunks = 1
@@ -2791,6 +3100,7 @@ End
 %skey_l = Call zcactx::get_field(5, CTX_SCRATCH)
 $f103_sk_bad = CmpLt %skey_l 1
 If $f103_sk_bad
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
   Return ZCA_ERR_AUTH
 End
 %i = 0
@@ -2809,13 +3119,13 @@ End
 %cid = Call 20()
 _ = Call 25(25354, S_149.off, 4096, S_149.len)
 _ = Call 25(3338, $f103_fn_off, 4224, %fname_l)
-$f103_atcwd2 = ConstI64 -100
-$f103_z_open2 = ConstI64 0
-$f103_ca_open2 = CallArg i64x1 a=$f103_path_off b=%path_l c=$f103_z_open2 d=$f103_z_open2
-$f103_fd_raw2 = SysOpenAt i64x1 a=$f103_atcwd2 b=13
-%fd = $f103_fd_raw2
-$f103_fd_bad2 = CmpLt %fd 0
-If $f103_fd_bad2
+# Rewind already-open fd to 0 (no second open -> 0 TOCTOU)
+$f103_sk_z = ConstI64 i64x1 const_i64=0
+$f103_sk_rc = FfiCall i64x1 a=4 b=%fd c=$f103_sk_z d=$f103_sk_z
+$f103_sk_err = CmpEq $f103_sk_rc 0
+$f103_sk_ne = MaskNot $f103_sk_err
+If $f103_sk_ne
+  _ = FfiCall i64x1 a=3 b=%fd c=none d=none
   Return ZCA_ERR_IO
 End
 %rc = 0
@@ -2865,14 +3175,14 @@ _ = Call 87(S_153.off, S_153.len, 0)
     End
     $f103_el_bad = CmpLt $f103_el_2 0
     If $f103_el_bad
-      _ = SysClose %fd
+      _ = FfiCall i64x1 a=3 b=%fd c=none d=none
       Return $f103_el_2
     End
     _ = Call 25(1284, 256, 8192, $f103_el_2)
     $f103_ul = Call zcac::url_encode(8192, $f103_el_2, 8192)
     $f103_ul_bad = CmpLt $f103_ul 0
     If $f103_ul_bad
-      _ = SysClose %fd
+      _ = FfiCall i64x1 a=3 b=%fd c=none d=none
       Return $f103_ul
     End
     $f103_is_im_u = CmpEq %ftype 0
@@ -2913,7 +3223,8 @@ _ = Call 87(S_153.off, S_153.len, 0)
         BrIf $f103_cr_dn 1
         $f103_cr_off = Add PARAMS_BASE %got
         $f103_cr_rem = Sub %cur_len %got
-        $f103_cr_nr = SysRead i64x1 a=%fd b=10 c=$f103_cr_off d=$f103_cr_rem
+        $f103_cr_fb = FfiBuf i64x1 a=10 b=ptr_mut c=$f103_cr_off d=$f103_cr_rem
+        $f103_cr_nr = FfiCall i64x1 a=2 b=%fd c=$f103_cr_fb d=$f103_cr_rem
         $f103_cr_eof = CmpLt $f103_cr_nr 1
         If $f103_cr_eof
           Br 2
@@ -2929,14 +3240,14 @@ _ = Call 87(S_153.off, S_153.len, 0)
     %rc = Call zcah::upload_chunk_multipart($f103_url_sp, $f103_fld_sp, $f103_fnm_sp, $f103_chk_sp)
     $f103_up_bad = CmpLt %rc 0
     If $f103_up_bad
-      _ = SysClose %fd
+      _ = FfiCall i64x1 a=3 b=%fd c=none d=none
       Return %rc
     End
     %cidx = Add %cidx 1
     Br 0
   End
 End
-_ = SysClose %fd
+_ = FfiCall i64x1 a=3 b=%fd c=none d=none
 $f103_has_resp = CmpGt %rc 0
 If $f103_has_resp
   _ = Call 21(0, %rc)
