@@ -107,7 +107,7 @@ jobs:
           trap_bin="$RUNNER_TEMP/installed-trap.sh"
           printf '#!/bin/sh\necho "$0 $*" >> %s/installed-rsale-used.log\nexit 97\n' "$RUNNER_TEMP" > "$trap_bin"
           sudo mkdir -p /opt/rsale /opt/rustsale-v4
-          for n in daemon cli mcp engine rul-worker wa-worker zalo-worker tg-worker email-worker \
+          for n in daemon cli mcp engine rul-worker wa-worker zalo-worker tg-worker email-worker webhook-worker \
                    media-worker license-worker util-worker scraper-worker; do
             sudo install -m 0755 "$trap_bin" "/opt/rsale/rsale-$n"
             sudo install -m 0755 "$trap_bin" "/opt/rustsale-v4/rustsale-$n"
@@ -295,6 +295,36 @@ jobs:
           [ "$rc_nodir" = 78 ]
           echo "RSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build & verify rsale-webhook-worker (0 GUI libs, --version, ping, engine.info, exit codes)
+        run: |
+          set -euo pipefail
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-webhook-worker.sh "$RUNNER_TEMP/webhook-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rsale-webhook-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-webhook-worker links GUI libs" >&2; exit 1; fi
+          ver="$("$bin" --version)"
+          echo "$ver" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$ver" in "rsale-webhook-worker 0.1.0"*) ;; *) echo "unexpected webhook-worker --version: $ver" >&2; exit 1 ;; esac
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"wh-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "webhook-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected webhook-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc WH { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${WH[1]}"
+          IFS= read -r -t 10 info_reply <&"${WH[0]}"
+          echo "webhook-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-webhook-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          wh_in="${WH[1]}"; exec {wh_in}>&-
+          wait "$WH_PID"
+          rc_missing=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 2 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 2 ]
+          echo "RSALE_WEBHOOK_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_WEBHOOK_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Install media & GStreamer runtime libs (gdk-pixbuf, ffmpeg, gstreamer1.0 for Gate 4)
         run: |
           set -euo pipefail
@@ -471,6 +501,22 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Run rul-core/webhooks/tests/webhook_worker.e2e.test.ts (SSRF, debounce, HMAC, anti-loop, retry; fail on silent skip)
+        run: |
+          set -euo pipefail
+          echo "RSALE_WEBHOOK_WORKER_BIN=${RSALE_WEBHOOK_WORKER_BIN}"
+          NO_COLOR=1 bun test rul-core/webhooks/tests/webhook_worker.e2e.test.ts 2>&1 | tee "$RUNNER_TEMP/webhook-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/webhook-tests.log"; then
+            echo "::error::One or more rul-core/webhooks/tests cases were silently skipped in CI" >&2
+            exit 1
+          fi
+          {
+            echo "### rul-core/webhooks/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/webhook-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run RS #572 Wave 4 proxy, rotation, circuit breaker & cross-track E2E (fail on silent skip)
         run: |
           set -euo pipefail
@@ -633,6 +679,36 @@ jobs:
           [ "$rc_nodir" = 78 ]
           echo "RSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_EMAIL_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build & verify rsale-webhook-worker (0 GUI libs, --version, ping, engine.info, exit codes)
+        run: |
+          set -euo pipefail
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-webhook-worker.sh "$RUNNER_TEMP/webhook-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rsale-webhook-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rsale-webhook-worker links GUI libs" >&2; exit 1; fi
+          ver="$("$bin" --version)"
+          echo "$ver" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$ver" in "rsale-webhook-worker 0.1.0"*) ;; *) echo "unexpected webhook-worker --version: $ver" >&2; exit 1 ;; esac
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"wh-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "webhook-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected webhook-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc WH { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${WH[1]}"
+          IFS= read -r -t 10 info_reply <&"${WH[0]}"
+          echo "webhook-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rsale-webhook-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          wh_in="${WH[1]}"; exec {wh_in}>&-
+          wait "$WH_PID"
+          rc_missing=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 2 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 2 ]
+          echo "RSALE_WEBHOOK_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_WEBHOOK_WORKER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Install media & GStreamer runtime libs (gdk-pixbuf, ffmpeg, gstreamer1.0 for Gate 4)
         run: |
           set -euo pipefail

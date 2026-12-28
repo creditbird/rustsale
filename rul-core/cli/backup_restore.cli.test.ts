@@ -315,4 +315,111 @@ describe("rustsale-cli backup / restore", () => {
     expect(bh.out).toContain("--force");
   });
 
+  test("RS #732: agent_webhooks backup sanitizes signing_secret in .rsbak; restore merges idempotently, resets health & sets min_message_id", () => {
+    const WEBHOOK_SECRET = "WHSEC_TEST_ONLY_9f8e7d6c5b4a";
+    const src = dataDir(true);
+    const srcDbPath = join(src, "rustsale.db");
+    const sdb = new Database(srcDbPath);
+    sdb.exec(`
+      CREATE TABLE IF NOT EXISTS agent_webhooks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        client_name TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        url TEXT NOT NULL,
+        signing_secret TEXT,
+        channels_json TEXT NOT NULL DEFAULT '[]',
+        account_ids_json TEXT NOT NULL DEFAULT '[]',
+        include_groups INTEGER NOT NULL DEFAULT 0 CHECK (include_groups IN (0, 1)),
+        conversation_ids_json TEXT NOT NULL DEFAULT '[]',
+        sender_external_ids_json TEXT NOT NULL DEFAULT '[]',
+        project_code TEXT NOT NULL DEFAULT '',
+        debounce_ms INTEGER NOT NULL DEFAULT 8000,
+        max_wait_ms INTEGER NOT NULL DEFAULT 30000,
+        min_message_id INTEGER NOT NULL DEFAULT 0,
+        last_status TEXT,
+        last_http_code INTEGER,
+        last_error_code TEXT,
+        last_delivered_at TEXT,
+        failure_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    sdb.query(`
+      INSERT INTO agent_webhooks (
+        name, client_name, enabled, url, signing_secret,
+        channels_json, account_ids_json, include_groups,
+        conversation_ids_json, sender_external_ids_json, project_code,
+        debounce_ms, max_wait_ms, min_message_id,
+        last_status, last_http_code, last_error_code, last_delivered_at, failure_count,
+        created_at, updated_at
+      ) VALUES (
+        'CRM Sink', 'Demo Client', 1, 'https://hooks.example.invalid/v1/inbound', ?,
+        '["zalo","whatsapp"]', '[1]', 1,
+        '[]', '[]', 'DEMO',
+        4000, 15000, 2,
+        'error', 502, 'HTTP_5XX', '2026-12-01T11:00:00Z', 7,
+        '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z'
+      )
+    `).run(WEBHOOK_SECRET);
+    sdb.close();
+
+    // 1. Cloud-safe .rsbak backup must scrub signing_secret completely (0 bytes in zip or inner sqlite)
+    const bak = join(tmp, `wh-${++n}.rsbak`);
+    exits(run(["backup", "--db", srcDbPath, "--output", bak, "--json"]), 0);
+    const rawZip = readFileSync(bak);
+    const innerDb = readZip(rawZip).find((e) => e.name === "database.sqlite")!.data;
+    expect(rawZip.includes(WEBHOOK_SECRET)).toBe(false);
+    expect(innerDb.includes(WEBHOOK_SECRET)).toBe(false);
+
+    // Source DB retains signing_secret untouched
+    const srcCheck = new Database(srcDbPath, { readonly: true });
+    expect((srcCheck.query("SELECT signing_secret FROM agent_webhooks").get() as any).signing_secret).toBe(WEBHOOK_SECRET);
+    srcCheck.close();
+
+    // 2. Restore from .rsbak into blank target DB (which does not yet have agent_webhooks table)
+    const dst = dataDir(false);
+    const dstDbPath = join(dst, "rustsale.db");
+    exits(run(["restore", "--input", bak, "--db", dstDbPath, "--json"]), 0);
+
+    const ddb = new Database(dstDbPath, { readonly: true });
+    const maxMsgId = (ddb.query("SELECT COALESCE(MAX(id), 0) AS m FROM messages").get() as any).m as number;
+    expect(maxMsgId).toBe(12);
+    const rows = ddb.query("SELECT * FROM agent_webhooks").all() as any[];
+    expect(rows.length).toBe(1);
+    expect(rows[0].name).toBe("CRM Sink");
+    expect(rows[0].client_name).toBe("Demo Client");
+    expect(rows[0].url).toBe("https://hooks.example.invalid/v1/inbound");
+    expect(rows[0].signing_secret).toBeNull();
+    expect(rows[0].channels_json).toBe('["zalo","whatsapp"]');
+    expect(rows[0].include_groups).toBe(1);
+    expect(rows[0].project_code).toBe("DEMO");
+    expect(rows[0].debounce_ms).toBe(4000);
+    expect(rows[0].max_wait_ms).toBe(15000);
+    expect(rows[0].min_message_id).toBe(maxMsgId);
+    expect(rows[0].last_status).toBeNull();
+    expect(rows[0].last_http_code).toBeNull();
+    expect(rows[0].last_error_code).toBeNull();
+    expect(rows[0].last_delivered_at).toBeNull();
+    expect(rows[0].failure_count).toBe(0);
+    ddb.close();
+
+    // 3. Re-running restore is idempotent (still 1 webhook row, matched by (name, url))
+    exits(run(["restore", "--input", bak, "--db", dstDbPath, "--json"]), 0);
+    expect(count(dstDbPath, "SELECT count(*) c FROM agent_webhooks")).toBe(1);
+
+    // 4. Cold raw .db restore preserves signing_secret while still resetting health & setting min_message_id
+    const dstCold = dataDir(false);
+    const dstColdDb = join(dstCold, "rustsale.db");
+    exits(run(["restore", "--input", srcDbPath, "--db", dstColdDb, "--json"]), 0);
+    const cdb = new Database(dstColdDb, { readonly: true });
+    const coldRow = cdb.query("SELECT * FROM agent_webhooks").get() as any;
+    expect(coldRow.signing_secret).toBe(WEBHOOK_SECRET);
+    expect(coldRow.min_message_id).toBe(12);
+    expect(coldRow.last_status).toBeNull();
+    expect(coldRow.failure_count).toBe(0);
+    cdb.close();
+  });
+
 });
