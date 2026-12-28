@@ -116,6 +116,7 @@ const AUX_OPT    = 0x01F0; // 16 B
 const AUX_STR    = 0x0200; // 4096 B
 const AUX_IPBIN  = 0x1200; // 32 B
 const AUX_SIGSET = 0x1220; // 128 B
+const AUX_TPOLL  = 0x12A0; // 16 B (non-blocking webhooks.test pollfd; isolated from AUX_POLL)
 
 // ---------------- wh.st indices (0..8191) ----------------
 const ST_INIT          = 0;

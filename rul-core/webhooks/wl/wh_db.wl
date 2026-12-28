@@ -57,7 +57,6 @@ data Q_UPD_OK    str "UPDATE agent_webhooks SET last_status = 'ok', last_http_co
 data Q_UPD_ERR   str "UPDATE agent_webhooks SET last_status = 'error', last_http_code = ?2, last_error_code = ?3, failure_count = failure_count + 1, updated_at = ?4 WHERE id = ?1;";
 
 data Q_U_NAME    str "UPDATE agent_webhooks SET name = ?2, updated_at = ?3 WHERE id = ?1;";
-data Q_U_CLIENT  str "UPDATE agent_webhooks SET client_name = ?2, updated_at = ?3 WHERE id = ?1;";
 data Q_U_ENABLED str "UPDATE agent_webhooks SET enabled = ?2, updated_at = ?3 WHERE id = ?1;";
 data Q_U_URL     str "UPDATE agent_webhooks SET url = ?2, updated_at = ?3 WHERE id = ?1;";
 data Q_U_SECRET  str "UPDATE agent_webhooks SET signing_secret = ?2, updated_at = ?3 WHERE id = ?1;";
@@ -527,7 +526,6 @@ export func op_update(wid) {
   sql_exec_cd(Q_BEGIN.off, Q_BEGIN.len);
   let err = 0;
   if (err == 0 && st[CRUD_HAS_NAME] != 0)    { err = run_upd_str(Q_U_NAME.off, Q_U_NAME.len, C_NAME, st[CRUD_NAME_LEN]); }
-  if (err == 0 && st[CRUD_HAS_CLIENT] != 0)  { err = run_upd_str(Q_U_CLIENT.off, Q_U_CLIENT.len, C_CLIENT, st[CRUD_CLIENT_LEN]); }
   if (err == 0 && st[CRUD_HAS_ENABLED] != 0) { err = run_upd_i64(Q_U_ENABLED.off, Q_U_ENABLED.len, wid, st[CRUD_ENABLED]); }
   if (err == 0 && st[CRUD_HAS_URL] != 0)     { err = run_upd_str(Q_U_URL.off, Q_U_URL.len, C_URL, st[CRUD_URL_LEN]); }
   if (err == 0 && st[CRUD_CLR_SECRET] != 0) {

@@ -65,6 +65,7 @@ ffi c_fork    "libc.so.6" "fork"    ()          -> i32;
 ffi c_waitpid "libc.so.6" "waitpid" (i, mut, i) -> i32;
 ffi c_kill    "libc.so.6" "kill"    (i, i)      -> i32;
 ffi c_exit    "libc.so.6" "_exit"   (i)         -> void;
+ffi c_poll    "libc.so.6" "poll"    (mut, i, i) -> i32;
 
 const O_CLOEXEC  = 524288;
 const O_NOFOLLOW = 131072;
@@ -134,10 +135,12 @@ data R_TEST_3       str ",\"status\":";
 data R_TEST_4       str ",\"httpCode\":";
 data R_TEST_5       str ",\"errorCode\":";
 data R_TEST_6       str ",\"latencyMs\":";
+data R_TEST_PEND    str ",\"pending\":true";
 data S_TRUE         str "true";
 data S_FALSE        str "false";
 data S_OK_L         str "\"ok\"";
 data S_ERR_L        str "\"error\"";
+data S_PEND_L       str "\"pending\"";
 
 // Error codes & messages
 data EC_BAD_JSON    str "INVALID_JSON";
@@ -204,6 +207,7 @@ data E_4XX          str "HTTP_4XX";
 data E_429          str "HTTP_429";
 data E_5XX          str "HTTP_5XX";
 data E_IO           str "IO_ERROR";
+data E_BUSY         str "BUSY";
 
 include "wh_layout.wl";
 
@@ -478,16 +482,18 @@ func parse_crud_fields(args, is_create) {
     st[CRUD_URL_LEN] = l;
   } else if (is_create != 0) { return -1; }
 
-  // clientName / client_name (take last clientName so daemon-injected authenticated identity cannot be spoofed)
-  x = j_find_last(args, AK_CLIENT.off, AK_CLIENT.len);
-  if (x < 0) { x = j_find_last(args, AK_CLIENT_S.off, AK_CLIENT_S.len); }
-  if (x >= 0) {
-    if (json::node_kind(x) == J_NULL) { st[CRUD_HAS_CLIENT] = 1; st[CRUD_CLIENT_LEN] = 0; }
-    else {
-      let l = j_get_str(x, C_CLIENT, 128);
-      if (l < 0 || l > 120 || has_ctrl(C_CLIENT, l) != 0) { return -1; }
-      st[CRUD_HAS_CLIENT] = 1;
-      st[CRUD_CLIENT_LEN] = l;
+  // clientName / client_name (immutable after create; take last clientName so daemon-injected authenticated identity cannot be spoofed)
+  if (is_create != 0) {
+    x = j_find_last(args, AK_CLIENT.off, AK_CLIENT.len);
+    if (x < 0) { x = j_find_last(args, AK_CLIENT_S.off, AK_CLIENT_S.len); }
+    if (x >= 0) {
+      if (json::node_kind(x) == J_NULL) { st[CRUD_HAS_CLIENT] = 1; st[CRUD_CLIENT_LEN] = 0; }
+      else {
+        let l = j_get_str(x, C_CLIENT, 128);
+        if (l < 0 || l > 120 || has_ctrl(C_CLIENT, l) != 0) { return -1; }
+        st[CRUD_HAS_CLIENT] = 1;
+        st[CRUD_CLIENT_LEN] = l;
+      }
     }
   }
 
@@ -719,28 +725,27 @@ func enqueue_retry(wid, next_att, cslot) {
   return 0;
 }
 
-// Fork non-blocking child to deliver staged payload in DS_DID / DS_BODY.
-// Caller must have copied DID to DS_DID (len ST_DS_DID_LEN) and JSON body to DS_BODY (len ST_DS_BODY_LEN).
-func spawn_delivery_child(wid, attempt) {
+// Fork non-blocking child using already-staged DS_URL / DS_SECRET / DS_DID / DS_BODY.
+// Returns child slot index (>= 0) on success or -1 if busy / fork error. Always wipes DS_SECRET & DS_URL in parent.
+func spawn_staged_child(wid, attempt) {
   let cslot = find_free_child_slot();
-  if (cslot < 0) { return -1; }
-
-  let pl = wh_db::load_delivery_target(wid);
-  if (pl < 0) {
+  if (cslot < 0) {
     m_zero(DS_SECRET, 1536);
     m_zero(DS_URL, 2560);
-    return 0; // webhook deleted; drop quietly
+    return -1;
   }
 
-  // Save DID + body into IO_CHILD_BASE[cslot] for potential retries
+  // Save DID + body into IO_CHILD_BASE[cslot] for potential retries (attempt >= 0)
   let did_len = st[ST_DS_DID_LEN];
   let body_len = st[ST_DS_BODY_LEN];
-  let c_io = IO_CHILD_BASE + cslot * IO_CHILD_STRIDE;
-  let i = 0;
-  while (i < did_len && i < 128) { io[c_io + R_DID + i] = mem[DS_DID + i]; i += 1; }
-  let save_bl = (body_len < R_BODY_CAP) ? body_len : R_BODY_CAP;
-  i = 0;
-  while (i < save_bl) { io[c_io + R_BODY + i] = mem[DS_BODY + i]; i += 1; }
+  let save_bl = (attempt >= 0) ? ((body_len < R_BODY_CAP) ? body_len : R_BODY_CAP) : 0;
+  if (attempt >= 0) {
+    let c_io = IO_CHILD_BASE + cslot * IO_CHILD_STRIDE;
+    let i = 0;
+    while (i < did_len && i < 128) { io[c_io + R_DID + i] = mem[DS_DID + i]; i += 1; }
+    i = 0;
+    while (i < save_bl) { io[c_io + R_BODY + i] = mem[DS_BODY + i]; i += 1; }
+  }
 
   if (c_pipe2(@aux(AUX_PIPE, 8), O_CLOEXEC) != 0) {
     m_zero(DS_SECRET, 1536);
@@ -795,7 +800,21 @@ func spawn_delivery_child(wid, attempt) {
   st[cb + 5] = wh_now_ms();
   st[cb + 6] = save_bl;
   st[cb + 7] = did_len;
-  return 0;
+  return cslot;
+}
+
+// Fork non-blocking child to deliver staged payload in DS_DID / DS_BODY.
+// Caller must have copied DID to DS_DID (len ST_DS_DID_LEN) and JSON body to DS_BODY (len ST_DS_BODY_LEN).
+func spawn_delivery_child(wid, attempt) {
+  if (find_free_child_slot() < 0) { return -1; }
+  let pl = wh_db::load_delivery_target(wid);
+  if (pl < 0) {
+    m_zero(DS_SECRET, 1536);
+    m_zero(DS_URL, 2560);
+    return 0; // webhook deleted; drop quietly
+  }
+  let cslot = spawn_staged_child(wid, attempt);
+  return (cslot >= 0) ? 0 : -1;
 }
 
 func finish_child_slot(s) {
@@ -830,7 +849,7 @@ func finish_child_slot(s) {
   wh_db::update_health(wid, ok, hc, ec);
 
   if (ok == 0) {
-    if (is_retryable_err(ec) != 0 && att < st[ST_RETRY_CNT] && bl > 0 && bl <= R_BODY_CAP) {
+    if (att >= 0 && is_retryable_err(ec) != 0 && att < st[ST_RETRY_CNT] && bl > 0 && bl <= R_BODY_CAP) {
       if (enqueue_retry(wid, att + 1, s) != 0) {
         write_audit_failure(wid, ec);
       }
@@ -1395,6 +1414,50 @@ func handle_wh_delete(args) {
   return 0;
 }
 
+func send_wh_test_done(wid, hc, ec, lat) {
+  // Reply: {"ok":bool,"id":wid,"status":"ok"|"error","httpCode":int|null,"errorCode":"...","latencyMs":int}
+  let is_ok = (ec == ERR_OK) ? 1 : 0;
+  let p = m_ap_cd(M_JSON_RESP, R_TEST_1.off, R_TEST_1.len);
+  p = (is_ok != 0) ? m_ap_cd(p, S_TRUE.off, S_TRUE.len) : m_ap_cd(p, S_FALSE.off, S_FALSE.len);
+  p = m_ap_cd(p, R_TEST_2.off, R_TEST_2.len);
+  p = m_ap_i(p, wid);
+  p = m_ap_cd(p, R_TEST_3.off, R_TEST_3.len);
+  p = (is_ok != 0) ? m_ap_cd(p, S_OK_L.off, S_OK_L.len) : m_ap_cd(p, S_ERR_L.off, S_ERR_L.len);
+  p = m_ap_cd(p, R_TEST_4.off, R_TEST_4.len);
+  if (hc > 0) { p = m_ap_i(p, hc); }
+  else { p = m_ap_cd(p, R_NULL.off, R_NULL.len); }
+  p = m_ap_cd(p, R_TEST_5.off, R_TEST_5.len);
+  mem[p] = 34; p += 1;
+  if (ec == -2) { p = m_ap_cd(p, E_BUSY.off, E_BUSY.len); }
+  else { p += err_enum_to_mem(ec, p); }
+  mem[p] = 34; p += 1;
+  p = m_ap_cd(p, R_TEST_6.off, R_TEST_6.len);
+  p = m_ap_i(p, lat);
+  mem[p] = 125; p += 1;
+  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  return 0;
+}
+
+func send_wh_test_pending(wid, elapsed) {
+  // Reply: {"ok":true,"id":wid,"status":"pending","pending":true,"httpCode":null,"errorCode":null,"latencyMs":elapsed}
+  let p = m_ap_cd(M_JSON_RESP, R_TEST_1.off, R_TEST_1.len);
+  p = m_ap_cd(p, S_TRUE.off, S_TRUE.len);
+  p = m_ap_cd(p, R_TEST_2.off, R_TEST_2.len);
+  p = m_ap_i(p, wid);
+  p = m_ap_cd(p, R_TEST_3.off, R_TEST_3.len);
+  p = m_ap_cd(p, S_PEND_L.off, S_PEND_L.len);
+  p = m_ap_cd(p, R_TEST_PEND.off, R_TEST_PEND.len);
+  p = m_ap_cd(p, R_TEST_4.off, R_TEST_4.len);
+  p = m_ap_cd(p, R_NULL.off, R_NULL.len);
+  p = m_ap_cd(p, R_TEST_5.off, R_TEST_5.len);
+  p = m_ap_cd(p, R_NULL.off, R_NULL.len);
+  p = m_ap_cd(p, R_TEST_6.off, R_TEST_6.len);
+  p = m_ap_i(p, elapsed);
+  mem[p] = 125; p += 1;
+  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  return 0;
+}
+
 func handle_wh_test(args) {
   if (args < 0) { err_bad_args(); return 0; }
   let id_idx = j_find(args, K_ID.off, K_ID.len);
@@ -1408,6 +1471,15 @@ func handle_wh_test(args) {
   let pclen = wh_db::load_delivery_target(wid);
   if (pclen == -404) { err_not_found(); return 0; }
   if (pclen < 0)     { err_db(); return 0; }
+
+  // Static SSRF check immediately (<1ms) before spawning child
+  if (wh_http::parse_and_validate_url(DS_URL, st[ST_DS_URL_LEN]) != 0) {
+    m_zero(DS_SECRET, 1536);
+    m_zero(DS_URL, 2560);
+    wh_db::update_health(wid, 0, 0, ERR_SSRF_BLOCKED);
+    send_wh_test_done(wid, 0, ERR_SSRF_BLOCKED, 0);
+    return 0;
+  }
 
   // Build test payload in DS_BODY
   let p = m_ap_cd(DS_BODY, P_1.off, P_1.len);
@@ -1437,36 +1509,66 @@ func handle_wh_test(args) {
   st[ST_DS_BODY_LEN] = p - DS_BODY;
   st[ST_DS_DID_LEN] = make_delivery_id(wid, DS_DID);
 
-  // Single attempt, 0 retries, timeout = st[ST_TIMEOUT_MS]
-  let ec = wh_http::deliver_staged(st[ST_TIMEOUT_MS]);
-  m_zero(DS_SECRET, 1536);
-  m_zero(DS_URL, 2560);
+  // Fork non-blocking delivery child (attempt == -1 -> 0 retries in finish_child_slot)
+  let t0 = wh_now_ms();
+  let cslot = spawn_staged_child(wid, -1);
+  if (cslot < 0) {
+    send_wh_test_done(wid, 0, -2, 0);
+    return 0;
+  }
 
-  let hc = st[ST_HTTP_CODE];
-  let lat = st[ST_HTTP_LAT_MS];
+  let cb = CHILD_BASE + cslot * CHILD_STRIDE;
+  let pid = st[cb + 1];
+  let rfd = st[cb + 2];
+
+  // Wait up to 25 ms on isolated AUX_TPOLL so fast local targets return synchronously
+  // while slow/blackhole targets return pending immediately without blocking /healthz.
+  let ready = 0;
+  while (1) {
+    let rem = 25 - (wh_now_ms() - t0);
+    if (rem <= 0) { break; }
+    aux_st32le(AUX_TPOLL, rfd);
+    aux_st16le(AUX_TPOLL + 4, 1); // POLLIN
+    aux_st16le(AUX_TPOLL + 6, 0);
+    let pr = c_poll(@aux(AUX_TPOLL, 8), 1, rem);
+    if (pr > 0) {
+      let rev = aux_ld16le(AUX_TPOLL + 6);
+      if ((rev & 0x19) != 0) { ready = 1; break; }
+    } else if (pr == 0) {
+      break;
+    }
+  }
+
+  if (ready == 0) {
+    let elapsed = wh_now_ms() - t0;
+    if (elapsed < 0) { elapsed = 0; }
+    send_wh_test_pending(wid, elapsed);
+    return 0;
+  }
+
+  let got = 0;
+  while (got < 24) {
+    let n = c_read(rfd, @aux(AUX_PIPE + 16 + got, 24 - got), 24 - got);
+    if (n <= 0) { break; }
+    got += n;
+  }
+  c_close(rfd);
+  c_waitpid(pid, @aux(AUX_PIPE + 8, 4), 0);
+  st[cb] = 0;
+  st[cb + 1] = 0;
+  st[cb + 2] = -1;
+
+  let ec = ERR_IO_ERROR;
+  let hc = 0;
+  let lat = wh_now_ms() - t0;
+  if (got == 24) {
+    ec = aux_ld64le(AUX_PIPE + 16);
+    hc = aux_ld64le(AUX_PIPE + 24);
+    lat = aux_ld64le(AUX_PIPE + 32);
+  }
   let is_ok = (ec == ERR_OK) ? 1 : 0;
   wh_db::update_health(wid, is_ok, hc, ec);
-
-  // Reply: {"ok":bool,"id":wid,"status":"ok"|"error","httpCode":int|null,"errorCode":"...","latencyMs":int}
-  p = m_ap_cd(M_JSON_RESP, R_TEST_1.off, R_TEST_1.len);
-  p = (is_ok != 0) ? m_ap_cd(p, S_TRUE.off, S_TRUE.len) : m_ap_cd(p, S_FALSE.off, S_FALSE.len);
-  p = m_ap_cd(p, R_TEST_2.off, R_TEST_2.len);
-  p = m_ap_i(p, wid);
-  p = m_ap_cd(p, R_TEST_3.off, R_TEST_3.len);
-  p = (is_ok != 0) ? m_ap_cd(p, S_OK_L.off, S_OK_L.len) : m_ap_cd(p, S_ERR_L.off, S_ERR_L.len);
-  p = m_ap_cd(p, R_TEST_4.off, R_TEST_4.len);
-  if (hc > 0) { p = m_ap_i(p, hc); }
-  else { p = m_ap_cd(p, R_NULL.off, R_NULL.len); }
-  p = m_ap_cd(p, R_TEST_5.off, R_TEST_5.len);
-  mem[p] = 34; p += 1;
-  let el = err_enum_to_mem(ec, p);
-  p += el;
-  mem[p] = 34; p += 1;
-  p = m_ap_cd(p, R_TEST_6.off, R_TEST_6.len);
-  p = m_ap_i(p, lat);
-  mem[p] = 125; p += 1;
-
-  send_ok_raw(M_JSON_RESP, p - M_JSON_RESP);
+  send_wh_test_done(wid, hc, ec, lat);
   return 0;
 }
 

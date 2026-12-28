@@ -2168,6 +2168,20 @@ _ = RegionNew u8x1 2 65536
 _ = RegionNew i64x1 3 8192
 $f42_7 = Call 0()
 $f42_8 = Call 12()
+$f42_9 = RegionLen 9
+$f42_10 = CmpLt $f42_9 2048
+If $f42_10
+$f42_11 = RegionLen 9
+$f42_12 = Sub 2048 $f42_11
+$f42_13 = RegionGrow 9 $f42_12
+End
+$f42_14 = RegionLen 8
+$f42_15 = CmpLt $f42_14 65536
+If $f42_15
+$f42_16 = RegionLen 8
+$f42_17 = Sub 65536 $f42_16
+$f42_18 = RegionGrow 8 $f42_17
+End
 _ = RegionStore i64x1 3 31 -1
 _ = RegionStore i64x1 3 5 -1
 _ = RegionStore i64x1 3 8 250
@@ -2296,10 +2310,15 @@ local %z10_1_0 = 1
 local %k_2_1 = 2
 local %t_3_2 = 3
 local %t_4_3 = 4
-local %z15_5_4 = 5
+local %t_5_4 = 5
 local %t_6_5 = 6
-local %h0_7_6 = 7
-local %h1_8_7 = 8
+local %t_7_6 = 7
+local %t_8_7 = 8
+local %t_9_8 = 9
+local %t_10_9 = 10
+local %z8_11_10 = 11
+local %h0_10_11 = 10
+local %h1_11_12 = 11
 %z10_1_0 = 1
 %k_2_1 = 0
 Block
@@ -2360,64 +2379,141 @@ $f46_30 = Cast $f46_29
 $f46_31 = Call 44($f46_21, $f46_24, $f46_27, $f46_30)
 Return $f46_31
 End
-%z15_5_4 = 1
-%k_2_1 = 0
+%t_5_4 = 0
+%t_6_5 = 0
+$f46_32 = CmpEq %z10_1_0 1
+If $f46_32
+$f46_33 = Add %off_0 10
+$f46_34 = RegionLoad u8x1 2 $f46_33
+$f46_35 = Cast $f46_34
+$f46_36 = CmpEq $f46_35 0
+If $f46_36
+%t_6_5 = 1
+End
+End
+$f46_37 = CmpEq %t_6_5 1
+If $f46_37
+$f46_38 = Add %off_0 11
+$f46_39 = RegionLoad u8x1 2 $f46_38
+$f46_40 = Cast $f46_39
+$f46_41 = CmpEq $f46_40 0
+If $f46_41
+%t_5_4 = 1
+End
+End
+$f46_42 = CmpEq %t_5_4 1
+If $f46_42
+Return 1
+End
+%t_7_6 = 0
+%t_8_7 = 0
+%t_9_8 = 0
+$f46_43 = RegionLoad u8x1 2 %off_0
+$f46_44 = Cast $f46_43
+$f46_45 = CmpEq $f46_44 0
+If $f46_45
+$f46_46 = Add %off_0 1
+$f46_47 = RegionLoad u8x1 2 $f46_46
+$f46_48 = Cast $f46_47
+$f46_49 = CmpEq $f46_48 100
+If $f46_49
+%t_9_8 = 1
+End
+End
+$f46_50 = CmpEq %t_9_8 1
+If $f46_50
+$f46_51 = Add %off_0 2
+$f46_52 = RegionLoad u8x1 2 $f46_51
+$f46_53 = Cast $f46_52
+$f46_54 = CmpEq $f46_53 255
+If $f46_54
+%t_8_7 = 1
+End
+End
+$f46_55 = CmpEq %t_8_7 1
+If $f46_55
+$f46_56 = Add %off_0 3
+$f46_57 = RegionLoad u8x1 2 $f46_56
+$f46_58 = Cast $f46_57
+$f46_59 = CmpEq $f46_58 155
+If $f46_59
+%t_7_6 = 1
+End
+End
+$f46_60 = CmpEq %t_7_6 1
+If $f46_60
+%t_10_9 = 0
+$f46_61 = Add %off_0 4
+$f46_62 = RegionLoad u8x1 2 $f46_61
+$f46_63 = Cast $f46_62
+$f46_64 = CmpEq $f46_63 0
+If $f46_64
+$f46_65 = Add %off_0 5
+$f46_66 = RegionLoad u8x1 2 $f46_65
+$f46_67 = Cast $f46_66
+$f46_68 = CmpEq $f46_67 1
+If $f46_68
+%t_10_9 = 1
+End
+End
+$f46_69 = CmpEq %t_10_9 1
+If $f46_69
+Return 1
+End
+%z8_11_10 = 1
+%k_2_1 = 4
 Block
 Loop proof=0
-$f46_32 = CmpLt %k_2_1 15
-$f46_33 = MaskNot $f46_32
-BrIf $f46_33 1
+$f46_70 = CmpLt %k_2_1 12
+$f46_71 = MaskNot $f46_70
+BrIf $f46_71 1
 Block
-$f46_34 = Add %off_0 %k_2_1
-$f46_35 = RegionLoad u8x1 2 $f46_34
-$f46_36 = Cast $f46_35
-$f46_38 = CmpEq $f46_36 0
-$f46_37 = MaskNot $f46_38
-If $f46_37
-%z15_5_4 = 0
+$f46_72 = Add %off_0 %k_2_1
+$f46_73 = RegionLoad u8x1 2 $f46_72
+$f46_74 = Cast $f46_73
+$f46_76 = CmpEq $f46_74 0
+$f46_75 = MaskNot $f46_76
+If $f46_75
+%z8_11_10 = 0
 End
 %k_2_1 = Add %k_2_1 1
 End
 Br 0
 End
 End
-%t_6_5 = 0
-$f46_39 = CmpEq %z15_5_4 1
-If $f46_39
-$f46_40 = Add %off_0 15
-$f46_41 = RegionLoad u8x1 2 $f46_40
-$f46_42 = Cast $f46_41
-$f46_44 = CmpGt $f46_42 1
-$f46_43 = MaskNot $f46_44
-If $f46_43
-%t_6_5 = 1
-End
-End
-$f46_45 = CmpEq %t_6_5 1
-If $f46_45
+$f46_77 = CmpEq %z8_11_10 1
+If $f46_77
 Return 1
 End
-$f46_46 = RegionLoad u8x1 2 %off_0
-$f46_47 = Cast $f46_46
-%h0_7_6 = $f46_47
-$f46_48 = Add %off_0 1
-$f46_49 = RegionLoad u8x1 2 $f46_48
-$f46_50 = Cast $f46_49
-%h1_8_7 = $f46_50
-$f46_51 = BitAnd %h0_7_6 254
-$f46_52 = CmpEq $f46_51 252
-If $f46_52
+End
+$f46_78 = RegionLoad u8x1 2 %off_0
+$f46_79 = Cast $f46_78
+%h0_10_11 = $f46_79
+$f46_80 = Add %off_0 1
+$f46_81 = RegionLoad u8x1 2 $f46_80
+$f46_82 = Cast $f46_81
+%h1_11_12 = $f46_82
+$f46_83 = BitAnd %h0_10_11 254
+$f46_84 = CmpEq $f46_83 252
+If $f46_84
 Return 1
 End
-$f46_53 = CmpEq %h0_7_6 254
-$f46_54 = BitAnd %h1_8_7 192
-$f46_55 = CmpEq $f46_54 128
-$f46_56 = MaskAnd $f46_53 $f46_55
-If $f46_56
+$f46_85 = CmpEq %h0_10_11 254
+$f46_86 = BitAnd %h1_11_12 192
+$f46_87 = CmpEq $f46_86 128
+$f46_88 = MaskAnd $f46_85 $f46_87
+If $f46_88
 Return 1
 End
-$f46_57 = CmpEq %h0_7_6 255
-If $f46_57
+$f46_89 = CmpEq %h0_10_11 254
+$f46_90 = BitAnd %h1_11_12 192
+$f46_91 = CmpEq $f46_90 192
+$f46_92 = MaskAnd $f46_89 $f46_91
+If $f46_92
+Return 1
+End
+$f46_93 = CmpEq %h0_10_11 255
+If $f46_93
 Return 1
 End
 Return 0
@@ -4333,70 +4429,84 @@ $f61_10 = CmpGt %body_len_0_0 57344
 $f61_9 = MaskNot $f61_10
 $f61_11 = MaskAnd $f61_8 $f61_9
 If $f61_11
-%i_5_5 = 0
-Block
-Loop proof=0
-$f61_12 = CmpLt %i_5_5 %sec_len_1_1
-$f61_13 = MaskNot $f61_12
-BrIf $f61_13 1
-Block
-$f61_14 = Add 989696 %i_5_5
-$f61_15 = RegionLoad u8x1 0 $f61_14
-$f61_16 = Cast $f61_15
-$f61_17 = Cast u8x1 $f61_16
-_ = RegionStore u8x1 9 %i_5_5 $f61_17
-%i_5_5 = Add %i_5_5 1
+$f61_12 = RegionLen 9
+$f61_13 = CmpLt $f61_12 %sec_len_1_1
+If $f61_13
+$f61_14 = RegionLen 9
+$f61_15 = Sub %sec_len_1_1 $f61_14
+$f61_16 = RegionGrow 9 $f61_15
 End
-Br 0
-End
+$f61_17 = RegionLen 8
+$f61_18 = CmpLt $f61_17 %body_len_0_0
+If $f61_18
+$f61_19 = RegionLen 8
+$f61_20 = Sub %body_len_0_0 $f61_19
+$f61_21 = RegionGrow 8 $f61_20
 End
 %i_5_5 = 0
 Block
 Loop proof=0
-$f61_18 = CmpLt %i_5_5 %body_len_0_0
-$f61_19 = MaskNot $f61_18
-BrIf $f61_19 1
+$f61_22 = CmpLt %i_5_5 %sec_len_1_1
+$f61_23 = MaskNot $f61_22
+BrIf $f61_23 1
 Block
-$f61_20 = Add 991360 %i_5_5
-$f61_21 = RegionLoad u8x1 0 $f61_20
-$f61_22 = Cast $f61_21
-$f61_23 = Cast u8x1 $f61_22
-_ = RegionStore u8x1 8 %i_5_5 $f61_23
-%i_5_5 = Add %i_5_5 1
-End
-Br 0
-End
-End
-$f61_24 = Call 13(0, %sec_len_1_1, 0, %body_len_0_0)
-%hl_6_6 = $f61_24
-%i_5_5 = 0
-Block
-Loop proof=0
-$f61_25 = CmpLt %i_5_5 %sec_len_1_1
-$f61_26 = MaskNot $f61_25
-BrIf $f61_26 1
-Block
-$f61_27 = Cast u8x1 0
+$f61_24 = Add 989696 %i_5_5
+$f61_25 = RegionLoad u8x1 0 $f61_24
+$f61_26 = Cast $f61_25
+$f61_27 = Cast u8x1 $f61_26
 _ = RegionStore u8x1 9 %i_5_5 $f61_27
 %i_5_5 = Add %i_5_5 1
 End
 Br 0
 End
 End
-$f61_28 = CmpEq %hl_6_6 64
-If $f61_28
 %i_5_5 = 0
 Block
 Loop proof=0
-$f61_29 = CmpLt %i_5_5 64
-$f61_30 = MaskNot $f61_29
-BrIf $f61_30 1
+$f61_28 = CmpLt %i_5_5 %body_len_0_0
+$f61_29 = MaskNot $f61_28
+BrIf $f61_29 1
 Block
-$f61_31 = Add 1317920 %i_5_5
-$f61_32 = RegionLoad u8x1 10 %i_5_5
-$f61_33 = Cast $f61_32
-$f61_34 = Cast u8x1 $f61_33
-_ = RegionStore u8x1 0 $f61_31 $f61_34
+$f61_30 = Add 991360 %i_5_5
+$f61_31 = RegionLoad u8x1 0 $f61_30
+$f61_32 = Cast $f61_31
+$f61_33 = Cast u8x1 $f61_32
+_ = RegionStore u8x1 8 %i_5_5 $f61_33
+%i_5_5 = Add %i_5_5 1
+End
+Br 0
+End
+End
+$f61_34 = Call 13(0, %sec_len_1_1, 0, %body_len_0_0)
+%hl_6_6 = $f61_34
+%i_5_5 = 0
+Block
+Loop proof=0
+$f61_35 = CmpLt %i_5_5 %sec_len_1_1
+$f61_36 = MaskNot $f61_35
+BrIf $f61_36 1
+Block
+$f61_37 = Cast u8x1 0
+_ = RegionStore u8x1 9 %i_5_5 $f61_37
+%i_5_5 = Add %i_5_5 1
+End
+Br 0
+End
+End
+$f61_38 = CmpEq %hl_6_6 64
+If $f61_38
+%i_5_5 = 0
+Block
+Loop proof=0
+$f61_39 = CmpLt %i_5_5 64
+$f61_40 = MaskNot $f61_39
+BrIf $f61_40 1
+Block
+$f61_41 = Add 1317920 %i_5_5
+$f61_42 = RegionLoad u8x1 10 %i_5_5
+$f61_43 = Cast $f61_42
+$f61_44 = Cast u8x1 $f61_43
+_ = RegionStore u8x1 0 $f61_41 $f61_44
 %i_5_5 = Add %i_5_5 1
 End
 Br 0
@@ -4409,15 +4519,15 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_35 = CmpLt %k_6_8 S_POST.len
-$f61_36 = MaskNot $f61_35
-BrIf $f61_36 1
+$f61_45 = CmpLt %k_6_8 S_POST.len
+$f61_46 = MaskNot $f61_45
+BrIf $f61_46 1
 Block
-$f61_37 = Add S_POST.off %k_6_8
-$f61_38 = ConstDataLoad u8x1 0 $f61_37
-$f61_39 = Cast $f61_38
-$f61_40 = Cast u8x1 $f61_39
-_ = RegionStore u8x1 1 %p_5_7 $f61_40
+$f61_47 = Add S_POST.off %k_6_8
+$f61_48 = ConstDataLoad u8x1 0 $f61_47
+$f61_49 = Cast $f61_48
+$f61_50 = Cast u8x1 $f61_49
+_ = RegionStore u8x1 1 %p_5_7 $f61_50
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4427,15 +4537,15 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_41 = CmpLt %k_6_8 %plen_3_3
-$f61_42 = MaskNot $f61_41
-BrIf $f61_42 1
+$f61_51 = CmpLt %k_6_8 %plen_3_3
+$f61_52 = MaskNot $f61_51
+BrIf $f61_52 1
 Block
-$f61_43 = Add 1315360 %k_6_8
-$f61_44 = RegionLoad u8x1 0 $f61_43
-$f61_45 = Cast $f61_44
-$f61_46 = Cast u8x1 $f61_45
-_ = RegionStore u8x1 1 %p_5_7 $f61_46
+$f61_53 = Add 1315360 %k_6_8
+$f61_54 = RegionLoad u8x1 0 $f61_53
+$f61_55 = Cast $f61_54
+$f61_56 = Cast u8x1 $f61_55
+_ = RegionStore u8x1 1 %p_5_7 $f61_56
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4445,15 +4555,15 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_47 = CmpLt %k_6_8 S_HTTP11.len
-$f61_48 = MaskNot $f61_47
-BrIf $f61_48 1
+$f61_57 = CmpLt %k_6_8 S_HTTP11.len
+$f61_58 = MaskNot $f61_57
+BrIf $f61_58 1
 Block
-$f61_49 = Add S_HTTP11.off %k_6_8
-$f61_50 = ConstDataLoad u8x1 0 $f61_49
-$f61_51 = Cast $f61_50
-$f61_52 = Cast u8x1 $f61_51
-_ = RegionStore u8x1 1 %p_5_7 $f61_52
+$f61_59 = Add S_HTTP11.off %k_6_8
+$f61_60 = ConstDataLoad u8x1 0 $f61_59
+$f61_61 = Cast $f61_60
+$f61_62 = Cast u8x1 $f61_61
+_ = RegionStore u8x1 1 %p_5_7 $f61_62
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4464,26 +4574,26 @@ End
 Block
 Loop proof=0
 %t_7_9 = 0
-$f61_53 = Add 1318048 %k_6_8
-$f61_54 = RegionLoad u8x1 0 $f61_53
-$f61_55 = Cast $f61_54
-$f61_57 = CmpEq $f61_55 0
-$f61_56 = MaskNot $f61_57
-If $f61_56
-$f61_58 = CmpLt %k_6_8 600
-If $f61_58
+$f61_63 = Add 1318048 %k_6_8
+$f61_64 = RegionLoad u8x1 0 $f61_63
+$f61_65 = Cast $f61_64
+$f61_67 = CmpEq $f61_65 0
+$f61_66 = MaskNot $f61_67
+If $f61_66
+$f61_68 = CmpLt %k_6_8 600
+If $f61_68
 %t_7_9 = 1
 End
 End
-$f61_59 = CmpEq %t_7_9 1
-$f61_60 = MaskNot $f61_59
-BrIf $f61_60 1
+$f61_69 = CmpEq %t_7_9 1
+$f61_70 = MaskNot $f61_69
+BrIf $f61_70 1
 Block
-$f61_61 = Add 1318048 %k_6_8
-$f61_62 = RegionLoad u8x1 0 $f61_61
-$f61_63 = Cast $f61_62
-$f61_64 = Cast u8x1 $f61_63
-_ = RegionStore u8x1 1 %p_5_7 $f61_64
+$f61_71 = Add 1318048 %k_6_8
+$f61_72 = RegionLoad u8x1 0 $f61_71
+$f61_73 = Cast $f61_72
+$f61_74 = Cast u8x1 $f61_73
+_ = RegionStore u8x1 1 %p_5_7 $f61_74
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4493,15 +4603,15 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_65 = CmpLt %k_6_8 S_HDR_STD.len
-$f61_66 = MaskNot $f61_65
-BrIf $f61_66 1
+$f61_75 = CmpLt %k_6_8 S_HDR_STD.len
+$f61_76 = MaskNot $f61_75
+BrIf $f61_76 1
 Block
-$f61_67 = Add S_HDR_STD.off %k_6_8
-$f61_68 = ConstDataLoad u8x1 0 $f61_67
-$f61_69 = Cast $f61_68
-$f61_70 = Cast u8x1 $f61_69
-_ = RegionStore u8x1 1 %p_5_7 $f61_70
+$f61_77 = Add S_HDR_STD.off %k_6_8
+$f61_78 = ConstDataLoad u8x1 0 $f61_77
+$f61_79 = Cast $f61_78
+$f61_80 = Cast u8x1 $f61_79
+_ = RegionStore u8x1 1 %p_5_7 $f61_80
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4511,94 +4621,35 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_71 = CmpLt %k_6_8 %did_len_2_2
-$f61_72 = MaskNot $f61_71
-BrIf $f61_72 1
+$f61_81 = CmpLt %k_6_8 %did_len_2_2
+$f61_82 = MaskNot $f61_81
+BrIf $f61_82 1
 Block
-$f61_73 = Add 991232 %k_6_8
-$f61_74 = RegionLoad u8x1 0 $f61_73
-$f61_75 = Cast $f61_74
-$f61_76 = Cast u8x1 $f61_75
-_ = RegionStore u8x1 1 %p_5_7 $f61_76
+$f61_83 = Add 991232 %k_6_8
+$f61_84 = RegionLoad u8x1 0 $f61_83
+$f61_85 = Cast $f61_84
+$f61_86 = Cast u8x1 $f61_85
+_ = RegionStore u8x1 1 %p_5_7 $f61_86
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
 Br 0
 End
 End
-$f61_77 = CmpEq %has_sig_4_4 1
-If $f61_77
+$f61_87 = CmpEq %has_sig_4_4 1
+If $f61_87
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_78 = CmpLt %k_6_8 S_HDR_SIG.len
-$f61_79 = MaskNot $f61_78
-BrIf $f61_79 1
+$f61_88 = CmpLt %k_6_8 S_HDR_SIG.len
+$f61_89 = MaskNot $f61_88
+BrIf $f61_89 1
 Block
-$f61_80 = Add S_HDR_SIG.off %k_6_8
-$f61_81 = ConstDataLoad u8x1 0 $f61_80
-$f61_82 = Cast $f61_81
-$f61_83 = Cast u8x1 $f61_82
-_ = RegionStore u8x1 1 %p_5_7 $f61_83
-%p_5_7 = Add %p_5_7 1
-%k_6_8 = Add %k_6_8 1
-End
-Br 0
-End
-End
-%k_6_8 = 0
-Block
-Loop proof=0
-$f61_84 = CmpLt %k_6_8 64
-$f61_85 = MaskNot $f61_84
-BrIf $f61_85 1
-Block
-$f61_86 = Add 1317920 %k_6_8
-$f61_87 = RegionLoad u8x1 0 $f61_86
-$f61_88 = Cast $f61_87
-$f61_89 = Cast u8x1 $f61_88
-_ = RegionStore u8x1 1 %p_5_7 $f61_89
-%p_5_7 = Add %p_5_7 1
-%k_6_8 = Add %k_6_8 1
-End
-Br 0
-End
-End
-End
-%k_6_8 = 0
-Block
-Loop proof=0
-$f61_90 = CmpLt %k_6_8 S_HDR_CL.len
-$f61_91 = MaskNot $f61_90
-BrIf $f61_91 1
-Block
-$f61_92 = Add S_HDR_CL.off %k_6_8
-$f61_93 = ConstDataLoad u8x1 0 $f61_92
-$f61_94 = Cast $f61_93
-$f61_95 = Cast u8x1 $f61_94
-_ = RegionStore u8x1 1 %p_5_7 $f61_95
-%p_5_7 = Add %p_5_7 1
-%k_6_8 = Add %k_6_8 1
-End
-Br 0
-End
-End
-$f61_96 = Call 25(69632, %body_len_0_0)
-%cl_end_8_10 = $f61_96
-$f61_97 = Sub %cl_end_8_10 69632
-%cl_len_9_11 = $f61_97
-%k_6_8 = 0
-Block
-Loop proof=0
-$f61_98 = CmpLt %k_6_8 %cl_len_9_11
-$f61_99 = MaskNot $f61_98
-BrIf $f61_99 1
-Block
-$f61_100 = Add 69632 %k_6_8
-$f61_101 = RegionLoad u8x1 0 $f61_100
-$f61_102 = Cast $f61_101
-$f61_103 = Cast u8x1 $f61_102
-_ = RegionStore u8x1 1 %p_5_7 $f61_103
+$f61_90 = Add S_HDR_SIG.off %k_6_8
+$f61_91 = ConstDataLoad u8x1 0 $f61_90
+$f61_92 = Cast $f61_91
+$f61_93 = Cast u8x1 $f61_92
+_ = RegionStore u8x1 1 %p_5_7 $f61_93
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4608,15 +4659,56 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_104 = CmpLt %k_6_8 S_CRLFCRLF.len
-$f61_105 = MaskNot $f61_104
-BrIf $f61_105 1
+$f61_94 = CmpLt %k_6_8 64
+$f61_95 = MaskNot $f61_94
+BrIf $f61_95 1
 Block
-$f61_106 = Add S_CRLFCRLF.off %k_6_8
-$f61_107 = ConstDataLoad u8x1 0 $f61_106
-$f61_108 = Cast $f61_107
-$f61_109 = Cast u8x1 $f61_108
-_ = RegionStore u8x1 1 %p_5_7 $f61_109
+$f61_96 = Add 1317920 %k_6_8
+$f61_97 = RegionLoad u8x1 0 $f61_96
+$f61_98 = Cast $f61_97
+$f61_99 = Cast u8x1 $f61_98
+_ = RegionStore u8x1 1 %p_5_7 $f61_99
+%p_5_7 = Add %p_5_7 1
+%k_6_8 = Add %k_6_8 1
+End
+Br 0
+End
+End
+End
+%k_6_8 = 0
+Block
+Loop proof=0
+$f61_100 = CmpLt %k_6_8 S_HDR_CL.len
+$f61_101 = MaskNot $f61_100
+BrIf $f61_101 1
+Block
+$f61_102 = Add S_HDR_CL.off %k_6_8
+$f61_103 = ConstDataLoad u8x1 0 $f61_102
+$f61_104 = Cast $f61_103
+$f61_105 = Cast u8x1 $f61_104
+_ = RegionStore u8x1 1 %p_5_7 $f61_105
+%p_5_7 = Add %p_5_7 1
+%k_6_8 = Add %k_6_8 1
+End
+Br 0
+End
+End
+$f61_106 = Call 25(69632, %body_len_0_0)
+%cl_end_8_10 = $f61_106
+$f61_107 = Sub %cl_end_8_10 69632
+%cl_len_9_11 = $f61_107
+%k_6_8 = 0
+Block
+Loop proof=0
+$f61_108 = CmpLt %k_6_8 %cl_len_9_11
+$f61_109 = MaskNot $f61_108
+BrIf $f61_109 1
+Block
+$f61_110 = Add 69632 %k_6_8
+$f61_111 = RegionLoad u8x1 0 $f61_110
+$f61_112 = Cast $f61_111
+$f61_113 = Cast u8x1 $f61_112
+_ = RegionStore u8x1 1 %p_5_7 $f61_113
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
@@ -4626,23 +4718,41 @@ End
 %k_6_8 = 0
 Block
 Loop proof=0
-$f61_110 = CmpLt %k_6_8 %body_len_0_0
-$f61_111 = MaskNot $f61_110
-BrIf $f61_111 1
+$f61_114 = CmpLt %k_6_8 S_CRLFCRLF.len
+$f61_115 = MaskNot $f61_114
+BrIf $f61_115 1
 Block
-$f61_112 = Add 991360 %k_6_8
-$f61_113 = RegionLoad u8x1 0 $f61_112
-$f61_114 = Cast $f61_113
-$f61_115 = Cast u8x1 $f61_114
-_ = RegionStore u8x1 1 %p_5_7 $f61_115
+$f61_116 = Add S_CRLFCRLF.off %k_6_8
+$f61_117 = ConstDataLoad u8x1 0 $f61_116
+$f61_118 = Cast $f61_117
+$f61_119 = Cast u8x1 $f61_118
+_ = RegionStore u8x1 1 %p_5_7 $f61_119
 %p_5_7 = Add %p_5_7 1
 %k_6_8 = Add %k_6_8 1
 End
 Br 0
 End
 End
-$f61_116 = Sub %p_5_7 1572864
-Return $f61_116
+%k_6_8 = 0
+Block
+Loop proof=0
+$f61_120 = CmpLt %k_6_8 %body_len_0_0
+$f61_121 = MaskNot $f61_120
+BrIf $f61_121 1
+Block
+$f61_122 = Add 991360 %k_6_8
+$f61_123 = RegionLoad u8x1 0 $f61_122
+$f61_124 = Cast $f61_123
+$f61_125 = Cast u8x1 $f61_124
+_ = RegionStore u8x1 1 %p_5_7 $f61_125
+%p_5_7 = Add %p_5_7 1
+%k_6_8 = Add %k_6_8 1
+End
+Br 0
+End
+End
+$f61_126 = Sub %p_5_7 1572864
+Return $f61_126
 End 0
 
 # func 62: do_plain_exchange

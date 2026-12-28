@@ -993,7 +993,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     });
     expect(notif.status).toBe(202);
 
-    // tools/list -> exact 17 tools (RS #727 added send_file)
+    // tools/list -> exact 18 tools (RS #727 added send_file, RS #732 added webhooks)
     const tl = await postMcp(daemon!.baseUrl, TOK_FULL, {
       jsonrpc: "2.0",
       id: 2,
@@ -1020,6 +1020,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
       "campaigns_list",
       "dashboard_summary",
       "send_file",
+      "webhooks",
     ]);
 
     // read_attachment via MCP -> standard image block!

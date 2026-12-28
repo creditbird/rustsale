@@ -39,69 +39,23 @@ let slowServer: ReturnType<typeof Bun.serve> | null = null;
 const received: { path: string; headers: Record<string, string>; rawBody: string; body: any }[] = [];
 
 function seedSchema(dbPath: string) {
-  const db = new Database(dbPath);
+  const db = new Database(dbPath, { create: true });
+  const schema = readFileSync(join(REPO_ROOT, "rul-core/db/legacy_schema.sql"), "utf8");
+  for (const part of schema.split(/^-- @@.*$/m)) {
+    if (part.trim()) db.exec(part);
+  }
   db.exec(`
     PRAGMA journal_mode=WAL;
-    CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT);
-    CREATE TABLE IF NOT EXISTS channel_accounts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      channel TEXT NOT NULL,
-      provider_account_key TEXT NOT NULL,
-      display_name TEXT,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      connection_status TEXT NOT NULL DEFAULT 'connected',
-      created_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z',
-      updated_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z'
-    );
-    CREATE TABLE IF NOT EXISTS channel_identities (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      channel TEXT NOT NULL,
-      channel_account_id INTEGER,
-      identity_namespace TEXT NOT NULL DEFAULT 'uid',
-      external_id TEXT NOT NULL,
-      display_name TEXT,
-      created_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z',
-      updated_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z'
-    );
-    CREATE TABLE IF NOT EXISTS channel_conversations (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      channel_account_id INTEGER NOT NULL,
-      external_thread_id TEXT NOT NULL,
-      kind TEXT NOT NULL DEFAULT 'direct',
-      title TEXT,
-      status TEXT NOT NULL DEFAULT 'active',
-      created_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z',
-      updated_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z'
-    );
-    CREATE TABLE IF NOT EXISTS messages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      conversation_id INTEGER NOT NULL,
-      sender_identity_id INTEGER,
-      direction TEXT NOT NULL,
-      content_type TEXT NOT NULL DEFAULT 'text',
-      text_content TEXT,
-      provider_timestamp TEXT,
-      ingested_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z',
-      removed_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS message_attachments (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      message_id INTEGER NOT NULL,
-      attachment_type TEXT NOT NULL,
-      remote_url TEXT,
-      local_path TEXT,
-      created_at TEXT NOT NULL DEFAULT '2026-12-28T00:00:00Z'
-    );
-    INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status)
-      VALUES (2, 'zalo', 'sample_zalo_2', 'Sample Zalo', 1, 'connected'),
-             (3, 'whatsapp', 'sample_wa_3', 'Sample WA', 1, 'connected');
-    INSERT INTO channel_identities (id, channel, channel_account_id, external_id, display_name)
-      VALUES (10, 'zalo', 2, 'sample_uid_100', 'Sample Contact');
-    INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title)
-      VALUES (501, 2, 'sample_thread_501', 'direct', 'Sample Contact'),
-             (502, 2, 'sample_group_502', 'group', 'Sample Group');
-    INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at)
-      VALUES (10, 501, 10, 'inbound', 'text', 'Old historical message before webhook', '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z');
+    INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+      VALUES (2, 'zalo', 'sample_zalo_2', 'Sample Zalo', 1, 'connected', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z'),
+             (3, 'whatsapp', 'sample_wa_3', 'Sample WA', 1, 'connected', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z');
+    INSERT INTO channel_identities (id, channel, channel_account_id, identity_namespace, external_id, display_name, link_source, created_at, updated_at)
+      VALUES (10, 'zalo', 2, 'uid', 'sample_uid_100', 'Sample Contact', 'manual', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z');
+    INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, created_at, updated_at)
+      VALUES (501, 2, 'sample_thread_501', 'direct', 'Sample Contact', 'active', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z'),
+             (502, 2, 'sample_group_502', 'group', 'Sample Group', 'active', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z');
+    INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
+      VALUES (10, 501, 10, 'inbound', 'text', 'Old historical message before webhook', '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z', 'received');
   `);
   db.close();
 }
@@ -186,7 +140,7 @@ beforeAll(async () => {
         ...WORKER_ENV,
         RSALE_WEBHOOK_WORKER_BIN: WEBHOOK_BIN,
         RSALE_WEBHOOK_POLL_MS: "80",
-        RSALE_WEBHOOK_TIMEOUT_MS: "1000",
+        RSALE_WEBHOOK_TIMEOUT_MS: "4000",
         RSALE_WEBHOOK_RETRY_DELAYS_MS: "100,200",
       },
       stdout: "pipe",
@@ -296,19 +250,19 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
     received.length = 0;
     const db = new Database(join(dataDir, "rustsale.db"));
     db.exec(`
-      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at)
-        VALUES (100, 501, 10, 'outbound', 'text', 'Agent own reply must never trigger webhook', '2026-12-28T15:00:00Z', '2026-12-28T15:00:00Z');
-      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at)
-        VALUES (101, 502, 10, 'inbound', 'text', 'Group message ignored by default', '2026-12-28T15:00:01Z', '2026-12-28T15:00:01Z');
-      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at)
-        VALUES (102, 501, 10, 'inbound', 'image', NULL, '2026-12-28T15:00:02Z', '2026-12-28T15:00:02Z'),
-               (103, 501, 10, 'inbound', 'image', NULL, '2026-12-28T15:00:03Z', '2026-12-28T15:00:03Z'),
-               (104, 501, 10, 'inbound', 'image', NULL, '2026-12-28T15:00:04Z', '2026-12-28T15:00:04Z'),
-               (105, 501, 10, 'inbound', 'text', 'Please check these 3 sample photos', '2026-12-28T15:00:05Z', '2026-12-28T15:00:05Z');
-      INSERT INTO message_attachments (id, message_id, attachment_type, remote_url, local_path)
-        VALUES (201, 102, 'image', 'https://cdn.example.invalid/secret1.jpg', '/tmp/secret1.jpg'),
-               (202, 103, 'image', 'https://cdn.example.invalid/secret2.jpg', '/tmp/secret2.jpg'),
-               (203, 104, 'image', 'https://cdn.example.invalid/secret3.jpg', '/tmp/secret3.jpg');
+      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
+        VALUES (100, 501, 10, 'outbound', 'text', 'Agent own reply must never trigger webhook', '2026-12-28T15:00:00Z', '2026-12-28T15:00:00Z', 'sent');
+      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
+        VALUES (101, 502, 10, 'inbound', 'text', 'Group message ignored by default', '2026-12-28T15:00:01Z', '2026-12-28T15:00:01Z', 'received');
+      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
+        VALUES (102, 501, 10, 'inbound', 'image', NULL, '2026-12-28T15:00:02Z', '2026-12-28T15:00:02Z', 'received'),
+               (103, 501, 10, 'inbound', 'image', NULL, '2026-12-28T15:00:03Z', '2026-12-28T15:00:03Z', 'received'),
+               (104, 501, 10, 'inbound', 'image', NULL, '2026-12-28T15:00:04Z', '2026-12-28T15:00:04Z', 'received'),
+               (105, 501, 10, 'inbound', 'text', 'Please check these 3 sample photos', '2026-12-28T15:00:05Z', '2026-12-28T15:00:05Z', 'received');
+      INSERT INTO message_attachments (id, message_id, attachment_type, remote_url, local_path, created_at)
+        VALUES (201, 102, 'image', 'https://cdn.example.invalid/secret1.jpg', '/tmp/secret1.jpg', '2026-12-28T15:00:02Z'),
+               (202, 103, 'image', 'https://cdn.example.invalid/secret2.jpg', '/tmp/secret2.jpg', '2026-12-28T15:00:03Z'),
+               (203, 104, 'image', 'https://cdn.example.invalid/secret3.jpg', '/tmp/secret3.jpg', '2026-12-28T15:00:04Z');
     `);
     db.close();
 
@@ -347,8 +301,28 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
     expect(hit.rawBody).not.toContain("/tmp/secret1.jpg");
   });
 
-  test("4. Non-blocking /healthz during slow webhook delivery + webhooks.test + clean audit.jsonl", async () => {
-    // Create a second webhook targeting slowServer (takes 1500ms > 1000ms timeout)
+  test("4. Non-blocking /healthz during slow webhook delivery & slow webhooks.test + B3 clientName immutable + clean audit.jsonl", async () => {
+    // B3: clientName / client_name MUST be immutable on webhooks.update
+    const uCamel = await rpc(TOK_FULL, "webhooks.update", {
+      id: webhookId,
+      clientName: "SPOOFED_CAMEL",
+    });
+    expect(uCamel.status).toBe(200);
+    expect(uCamel.json.result.webhook.clientName).toBe("full-agent");
+
+    const uSnake = await rpc(TOK_FULL, "webhooks.update", {
+      id: webhookId,
+      client_name: "SPOOFED_SNAKE",
+    });
+    expect(uSnake.status).toBe(200);
+    expect(uSnake.json.result.webhook.clientName).toBe("full-agent");
+
+    const dbChk = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    const cRow = dbChk.query("SELECT client_name FROM agent_webhooks WHERE id = ?").get(webhookId) as { client_name: string };
+    dbChk.close();
+    expect(cRow.client_name).toBe("full-agent");
+
+    // Create a second webhook targeting slowServer (1500ms)
     // Also attempt clientName spoofing — daemon's authenticated identity ("full-agent") must win!
     const slowUrl = `http://127.0.0.1:${slowServer!.port}/slow-secret-path-777`;
     const rSlow = await rpc(TOK_FULL, "webhooks.create", {
@@ -364,11 +338,55 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
     expect(rSlow.json.result.webhook.clientName).toBe("full-agent");
     const slowId = rSlow.json.result.webhook.id;
 
+    // B4: webhooks.test against slowServer (1500ms) concurrently with 10 parallel GET /healthz
+    // webhooks.test must return < 150ms with status:"pending", pending:true; ALL /healthz < 50ms!
+    const tSlowTest0 = performance.now();
+    const slowTestPromise = rpc(TOK_FULL, "webhooks.test", { id: slowId }).then((res) => ({
+      res,
+      ms: performance.now() - tSlowTest0,
+    }));
+    const healthPromises = Array.from({ length: 10 }, async () => {
+      const th0 = performance.now();
+      const hz = await fetch(`${daemonUrl}/healthz`);
+      const ms = performance.now() - th0;
+      return { status: hz.status, ms };
+    });
+
+    const [slowTestOut, healthOuts] = await Promise.all([slowTestPromise, Promise.all(healthPromises)]);
+    expect(slowTestOut.res.status).toBe(200);
+    expect(slowTestOut.ms).toBeLessThan(150);
+    expect(slowTestOut.res.json.result.ok).toBe(true);
+    expect(slowTestOut.res.json.result.id).toBe(slowId);
+    expect(slowTestOut.res.json.result.status).toBe("pending");
+    expect(slowTestOut.res.json.result.pending).toBe(true);
+    expect(slowTestOut.res.json.result.httpCode).toBeNull();
+    expect(slowTestOut.res.json.result.errorCode).toBeNull();
+
+    for (const h of healthOuts) {
+      expect([200, 503]).toContain(h.status);
+      expect(h.ms).toBeLessThan(50);
+    }
+
+    // After slowServer responds (~1.5s), webhook-worker updates health to ok / 200 with 0 zombies
+    await waitFor(async () => {
+      const lr = await rpc(TOK_FULL, "webhooks.list");
+      const found = lr.json?.result?.webhooks?.find((w: any) => w.id === slowId);
+      return found && found.lastStatus === "ok" && found.lastHttpCode === 200 ? found : null;
+    }, 4500);
+
+    // Check 0 zombie child processes under daemon / webhook-worker
+    const psZ = Bun.spawnSync(["ps", "-eo", "ppid,stat,comm"], { stdout: "pipe", stderr: "pipe" });
+    const zombies = psZ.stdout
+      .toString()
+      .split("\n")
+      .filter((l) => l.includes(" Z") && l.includes("rsale-webhook"));
+    expect(zombies).toEqual([]);
+
     // Trigger an inbound message so slow delivery runs in background
     const db = new Database(join(dataDir, "rustsale.db"));
     db.exec(`
-      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at)
-        VALUES (120, 501, 10, 'inbound', 'text', 'Trigger slow delivery', '2026-12-28T15:01:00Z', '2026-12-28T15:01:00Z');
+      INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
+        VALUES (120, 501, 10, 'inbound', 'text', 'Trigger slow delivery', '2026-12-28T15:01:00Z', '2026-12-28T15:01:00Z', 'received');
     `);
     db.close();
     await Bun.sleep(150);
@@ -380,7 +398,7 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
     expect([200, 503]).toContain(hz.status);
     expect(dt).toBeLessThan(100);
 
-    // webhooks.test on primary webhook
+    // webhooks.test on primary fast webhook returns full ok/200 synchronously
     const rTest = await rpc(TOK_FULL, "webhooks.test", { id: webhookId });
     expect(rTest.status).toBe(200);
     expect(rTest.json.result.ok).toBe(true);

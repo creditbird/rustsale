@@ -63,7 +63,6 @@ data seg 0 {
   Q_UPD_OK = hex "555044415445206167656e745f776562686f6f6b7320534554206c6173745f737461747573203d20276f6b272c206c6173745f687474705f636f6465203d203f322c206c6173745f6572726f725f636f6465203d20274f4b272c206c6173745f64656c6976657265645f6174203d203f332c206661696c7572655f636f756e74203d20302c20757064617465645f6174203d203f33205748455245206964203d203f313b"
   Q_UPD_ERR = hex "555044415445206167656e745f776562686f6f6b7320534554206c6173745f737461747573203d20276572726f72272c206c6173745f687474705f636f6465203d203f322c206c6173745f6572726f725f636f6465203d203f332c206661696c7572655f636f756e74203d206661696c7572655f636f756e74202b20312c20757064617465645f6174203d203f34205748455245206964203d203f313b"
   Q_U_NAME = hex "555044415445206167656e745f776562686f6f6b7320534554206e616d65203d203f322c20757064617465645f6174203d203f33205748455245206964203d203f313b"
-  Q_U_CLIENT = hex "555044415445206167656e745f776562686f6f6b732053455420636c69656e745f6e616d65203d203f322c20757064617465645f6174203d203f33205748455245206964203d203f313b"
   Q_U_ENABLED = hex "555044415445206167656e745f776562686f6f6b732053455420656e61626c6564203d203f322c20757064617465645f6174203d203f33205748455245206964203d203f313b"
   Q_U_URL = hex "555044415445206167656e745f776562686f6f6b73205345542075726c203d203f322c20757064617465645f6174203d203f33205748455245206964203d203f313b"
   Q_U_SECRET = hex "555044415445206167656e745f776562686f6f6b7320534554207369676e696e675f736563726574203d203f322c20757064617465645f6174203d203f33205748455245206964203d203f313b"
@@ -3170,10 +3169,10 @@ local %t_4_3 = 4
 local %t_5_4 = 5
 local %t_6_5 = 6
 local %t_7_6 = 7
-local %t_8_7 = 8
-local %nl_9_8 = 9
-local %t_9_9 = 9
-local %nl_10_10 = 10
+local %nl_8_7 = 8
+local %t_8_8 = 8
+local %nl_9_9 = 9
+local %t_8_10 = 8
 local %t_9_11 = 9
 local %t_10_12 = 10
 local %t_11_13 = 11
@@ -3181,7 +3180,6 @@ local %t_12_14 = 12
 local %t_13_15 = 13
 local %t_14_16 = 14
 local %t_15_17 = 15
-local %t_16_18 = 16
 _ = RegionStore i64x1 3 128 %wid_0
 $f66_1 = Call 46(2, Q_EXISTS_WH.off, Q_EXISTS_WH.len)
 $f66_3 = CmpEq $f66_1 0
@@ -3226,7 +3224,7 @@ End
 %t_5_4 = 0
 $f66_19 = CmpEq %err_3_2 0
 If $f66_19
-$f66_20 = RegionLoad i64x1 3 131
+$f66_20 = RegionLoad i64x1 3 133
 $f66_22 = CmpEq $f66_20 0
 $f66_21 = MaskNot $f66_22
 If $f66_21
@@ -3235,14 +3233,14 @@ End
 End
 $f66_23 = CmpEq %t_5_4 1
 If $f66_23
-$f66_24 = RegionLoad i64x1 3 132
-$f66_25 = Call 64(Q_U_CLIENT.off, Q_U_CLIENT.len, 119040, $f66_24)
+$f66_24 = RegionLoad i64x1 3 134
+$f66_25 = Call 65(Q_U_ENABLED.off, Q_U_ENABLED.len, %wid_0, $f66_24)
 %err_3_2 = $f66_25
 End
 %t_6_5 = 0
 $f66_26 = CmpEq %err_3_2 0
 If $f66_26
-$f66_27 = RegionLoad i64x1 3 133
+$f66_27 = RegionLoad i64x1 3 135
 $f66_29 = CmpEq $f66_27 0
 $f66_28 = MaskNot $f66_29
 If $f66_28
@@ -3251,14 +3249,14 @@ End
 End
 $f66_30 = CmpEq %t_6_5 1
 If $f66_30
-$f66_31 = RegionLoad i64x1 3 134
-$f66_32 = Call 65(Q_U_ENABLED.off, Q_U_ENABLED.len, %wid_0, $f66_31)
+$f66_31 = RegionLoad i64x1 3 136
+$f66_32 = Call 64(Q_U_URL.off, Q_U_URL.len, 119296, $f66_31)
 %err_3_2 = $f66_32
 End
 %t_7_6 = 0
 $f66_33 = CmpEq %err_3_2 0
 If $f66_33
-$f66_34 = RegionLoad i64x1 3 135
+$f66_34 = RegionLoad i64x1 3 139
 $f66_36 = CmpEq $f66_34 0
 $f66_35 = MaskNot $f66_36
 If $f66_35
@@ -3267,87 +3265,87 @@ End
 End
 $f66_37 = CmpEq %t_7_6 1
 If $f66_37
-$f66_38 = RegionLoad i64x1 3 136
-$f66_39 = Call 64(Q_U_URL.off, Q_U_URL.len, 119296, $f66_38)
-%err_3_2 = $f66_39
-End
-%t_8_7 = 0
-$f66_40 = CmpEq %err_3_2 0
-If $f66_40
-$f66_41 = RegionLoad i64x1 3 139
-$f66_43 = CmpEq $f66_41 0
-$f66_42 = MaskNot $f66_43
+$f66_38 = SysClockGettime 0
+$f66_39 = Div $f66_38 1000000000
+$f66_40 = Call 42(53248, $f66_39)
+%nl_8_7 = $f66_40
+$f66_41 = Call 46(2, Q_U_CLR_SEC.off, Q_U_CLR_SEC.len)
+$f66_42 = CmpEq $f66_41 0
 If $f66_42
-%t_8_7 = 1
+$f66_43 = Call 6(2, 1, %wid_0)
+$f66_44 = Call 47(2, 2, 53248, %nl_8_7)
+$f66_45 = Call 8(2)
+$f66_47 = CmpEq $f66_45 101
+$f66_46 = MaskNot $f66_47
+If $f66_46
+%err_3_2 = -1
 End
+$f66_48 = Call 10(2)
+Else
+%err_3_2 = -1
 End
-$f66_44 = CmpEq %t_8_7 1
-If $f66_44
-$f66_45 = SysClockGettime 0
-$f66_46 = Div $f66_45 1000000000
-$f66_47 = Call 42(53248, $f66_46)
-%nl_9_8 = $f66_47
-$f66_48 = Call 46(2, Q_U_CLR_SEC.off, Q_U_CLR_SEC.len)
-$f66_49 = CmpEq $f66_48 0
+Else
+%t_8_8 = 0
+$f66_49 = CmpEq %err_3_2 0
 If $f66_49
-$f66_50 = Call 6(2, 1, %wid_0)
-$f66_51 = Call 47(2, 2, 53248, %nl_9_8)
-$f66_52 = Call 8(2)
-$f66_54 = CmpEq $f66_52 101
-$f66_53 = MaskNot $f66_54
+$f66_50 = RegionLoad i64x1 3 137
+$f66_52 = CmpEq $f66_50 0
+$f66_51 = MaskNot $f66_52
+If $f66_51
+%t_8_8 = 1
+End
+End
+$f66_53 = CmpEq %t_8_8 1
 If $f66_53
-%err_3_2 = -1
-End
-$f66_55 = Call 10(2)
-Else
-%err_3_2 = -1
-End
-Else
-%t_9_9 = 0
-$f66_56 = CmpEq %err_3_2 0
-If $f66_56
-$f66_57 = RegionLoad i64x1 3 137
-$f66_59 = CmpEq $f66_57 0
-$f66_58 = MaskNot $f66_59
-If $f66_58
-%t_9_9 = 1
-End
-End
-$f66_60 = CmpEq %t_9_9 1
+$f66_54 = RegionLoad i64x1 3 138
+$f66_55 = CmpEq $f66_54 0
+If $f66_55
+$f66_56 = SysClockGettime 0
+$f66_57 = Div $f66_56 1000000000
+$f66_58 = Call 42(53248, $f66_57)
+%nl_9_9 = $f66_58
+$f66_59 = Call 46(2, Q_U_CLR_SEC.off, Q_U_CLR_SEC.len)
+$f66_60 = CmpEq $f66_59 0
 If $f66_60
-$f66_61 = RegionLoad i64x1 3 138
-$f66_62 = CmpEq $f66_61 0
-If $f66_62
-$f66_63 = SysClockGettime 0
-$f66_64 = Div $f66_63 1000000000
-$f66_65 = Call 42(53248, $f66_64)
-%nl_10_10 = $f66_65
-$f66_66 = Call 46(2, Q_U_CLR_SEC.off, Q_U_CLR_SEC.len)
-$f66_67 = CmpEq $f66_66 0
-If $f66_67
-$f66_68 = Call 6(2, 1, %wid_0)
-$f66_69 = Call 47(2, 2, 53248, %nl_10_10)
-$f66_70 = Call 8(2)
-$f66_72 = CmpEq $f66_70 101
+$f66_61 = Call 6(2, 1, %wid_0)
+$f66_62 = Call 47(2, 2, 53248, %nl_9_9)
+$f66_63 = Call 8(2)
+$f66_65 = CmpEq $f66_63 101
+$f66_64 = MaskNot $f66_65
+If $f66_64
+%err_3_2 = -1
+End
+$f66_66 = Call 10(2)
+Else
+%err_3_2 = -1
+End
+Else
+$f66_67 = RegionLoad i64x1 3 138
+$f66_68 = Call 64(Q_U_SECRET.off, Q_U_SECRET.len, 121856, $f66_67)
+%err_3_2 = $f66_68
+End
+End
+End
+%t_8_10 = 0
+$f66_69 = CmpEq %err_3_2 0
+If $f66_69
+$f66_70 = RegionLoad i64x1 3 140
+$f66_72 = CmpEq $f66_70 0
 $f66_71 = MaskNot $f66_72
 If $f66_71
-%err_3_2 = -1
+%t_8_10 = 1
 End
-$f66_73 = Call 10(2)
-Else
-%err_3_2 = -1
 End
-Else
-$f66_74 = RegionLoad i64x1 3 138
-$f66_75 = Call 64(Q_U_SECRET.off, Q_U_SECRET.len, 121856, $f66_74)
+$f66_73 = CmpEq %t_8_10 1
+If $f66_73
+$f66_74 = RegionLoad i64x1 3 141
+$f66_75 = Call 64(Q_U_CHAN.off, Q_U_CHAN.len, 123392, $f66_74)
 %err_3_2 = $f66_75
-End
-End
 End
 %t_9_11 = 0
 $f66_76 = CmpEq %err_3_2 0
 If $f66_76
-$f66_77 = RegionLoad i64x1 3 140
+$f66_77 = RegionLoad i64x1 3 142
 $f66_79 = CmpEq $f66_77 0
 $f66_78 = MaskNot $f66_79
 If $f66_78
@@ -3356,14 +3354,14 @@ End
 End
 $f66_80 = CmpEq %t_9_11 1
 If $f66_80
-$f66_81 = RegionLoad i64x1 3 141
-$f66_82 = Call 64(Q_U_CHAN.off, Q_U_CHAN.len, 123392, $f66_81)
+$f66_81 = RegionLoad i64x1 3 143
+$f66_82 = Call 64(Q_U_ACC.off, Q_U_ACC.len, 123904, $f66_81)
 %err_3_2 = $f66_82
 End
 %t_10_12 = 0
 $f66_83 = CmpEq %err_3_2 0
 If $f66_83
-$f66_84 = RegionLoad i64x1 3 142
+$f66_84 = RegionLoad i64x1 3 144
 $f66_86 = CmpEq $f66_84 0
 $f66_85 = MaskNot $f66_86
 If $f66_85
@@ -3372,14 +3370,14 @@ End
 End
 $f66_87 = CmpEq %t_10_12 1
 If $f66_87
-$f66_88 = RegionLoad i64x1 3 143
-$f66_89 = Call 64(Q_U_ACC.off, Q_U_ACC.len, 123904, $f66_88)
+$f66_88 = RegionLoad i64x1 3 145
+$f66_89 = Call 65(Q_U_INCGRP.off, Q_U_INCGRP.len, %wid_0, $f66_88)
 %err_3_2 = $f66_89
 End
 %t_11_13 = 0
 $f66_90 = CmpEq %err_3_2 0
 If $f66_90
-$f66_91 = RegionLoad i64x1 3 144
+$f66_91 = RegionLoad i64x1 3 146
 $f66_93 = CmpEq $f66_91 0
 $f66_92 = MaskNot $f66_93
 If $f66_92
@@ -3388,14 +3386,14 @@ End
 End
 $f66_94 = CmpEq %t_11_13 1
 If $f66_94
-$f66_95 = RegionLoad i64x1 3 145
-$f66_96 = Call 65(Q_U_INCGRP.off, Q_U_INCGRP.len, %wid_0, $f66_95)
+$f66_95 = RegionLoad i64x1 3 147
+$f66_96 = Call 64(Q_U_CONV.off, Q_U_CONV.len, 124928, $f66_95)
 %err_3_2 = $f66_96
 End
 %t_12_14 = 0
 $f66_97 = CmpEq %err_3_2 0
 If $f66_97
-$f66_98 = RegionLoad i64x1 3 146
+$f66_98 = RegionLoad i64x1 3 148
 $f66_100 = CmpEq $f66_98 0
 $f66_99 = MaskNot $f66_100
 If $f66_99
@@ -3404,14 +3402,14 @@ End
 End
 $f66_101 = CmpEq %t_12_14 1
 If $f66_101
-$f66_102 = RegionLoad i64x1 3 147
-$f66_103 = Call 64(Q_U_CONV.off, Q_U_CONV.len, 124928, $f66_102)
+$f66_102 = RegionLoad i64x1 3 149
+$f66_103 = Call 64(Q_U_SNDR.off, Q_U_SNDR.len, 125952, $f66_102)
 %err_3_2 = $f66_103
 End
 %t_13_15 = 0
 $f66_104 = CmpEq %err_3_2 0
 If $f66_104
-$f66_105 = RegionLoad i64x1 3 148
+$f66_105 = RegionLoad i64x1 3 150
 $f66_107 = CmpEq $f66_105 0
 $f66_106 = MaskNot $f66_107
 If $f66_106
@@ -3420,14 +3418,14 @@ End
 End
 $f66_108 = CmpEq %t_13_15 1
 If $f66_108
-$f66_109 = RegionLoad i64x1 3 149
-$f66_110 = Call 64(Q_U_SNDR.off, Q_U_SNDR.len, 125952, $f66_109)
+$f66_109 = RegionLoad i64x1 3 151
+$f66_110 = Call 64(Q_U_PCODE.off, Q_U_PCODE.len, 128000, $f66_109)
 %err_3_2 = $f66_110
 End
 %t_14_16 = 0
 $f66_111 = CmpEq %err_3_2 0
 If $f66_111
-$f66_112 = RegionLoad i64x1 3 150
+$f66_112 = RegionLoad i64x1 3 152
 $f66_114 = CmpEq $f66_112 0
 $f66_113 = MaskNot $f66_114
 If $f66_113
@@ -3436,14 +3434,14 @@ End
 End
 $f66_115 = CmpEq %t_14_16 1
 If $f66_115
-$f66_116 = RegionLoad i64x1 3 151
-$f66_117 = Call 64(Q_U_PCODE.off, Q_U_PCODE.len, 128000, $f66_116)
+$f66_116 = RegionLoad i64x1 3 153
+$f66_117 = Call 65(Q_U_DEB.off, Q_U_DEB.len, %wid_0, $f66_116)
 %err_3_2 = $f66_117
 End
 %t_15_17 = 0
 $f66_118 = CmpEq %err_3_2 0
 If $f66_118
-$f66_119 = RegionLoad i64x1 3 152
+$f66_119 = RegionLoad i64x1 3 154
 $f66_121 = CmpEq $f66_119 0
 $f66_120 = MaskNot $f66_121
 If $f66_120
@@ -3452,38 +3450,22 @@ End
 End
 $f66_122 = CmpEq %t_15_17 1
 If $f66_122
-$f66_123 = RegionLoad i64x1 3 153
-$f66_124 = Call 65(Q_U_DEB.off, Q_U_DEB.len, %wid_0, $f66_123)
+$f66_123 = RegionLoad i64x1 3 155
+$f66_124 = Call 65(Q_U_MWAIT.off, Q_U_MWAIT.len, %wid_0, $f66_123)
 %err_3_2 = $f66_124
 End
-%t_16_18 = 0
-$f66_125 = CmpEq %err_3_2 0
-If $f66_125
-$f66_126 = RegionLoad i64x1 3 154
-$f66_128 = CmpEq $f66_126 0
+$f66_125 = Call 18(121856, 1536)
+$f66_126 = Call 18(119296, 2560)
+$f66_128 = CmpEq %err_3_2 0
 $f66_127 = MaskNot $f66_128
 If $f66_127
-%t_16_18 = 1
-End
-End
-$f66_129 = CmpEq %t_16_18 1
-If $f66_129
-$f66_130 = RegionLoad i64x1 3 155
-$f66_131 = Call 65(Q_U_MWAIT.off, Q_U_MWAIT.len, %wid_0, $f66_130)
-%err_3_2 = $f66_131
-End
-$f66_132 = Call 18(121856, 1536)
-$f66_133 = Call 18(119296, 2560)
-$f66_135 = CmpEq %err_3_2 0
-$f66_134 = MaskNot $f66_135
-If $f66_134
-$f66_136 = Call 45(Q_ROLLBACK.off, Q_ROLLBACK.len)
+$f66_129 = Call 45(Q_ROLLBACK.off, Q_ROLLBACK.len)
 Return -1
 End
-$f66_137 = Call 45(Q_COMMIT.off, Q_COMMIT.len)
+$f66_130 = Call 45(Q_COMMIT.off, Q_COMMIT.len)
 _ = RegionStore i64x1 3 21 1
-$f66_138 = Call 62(%wid_0)
-Return $f66_138
+$f66_131 = Call 62(%wid_0)
+Return $f66_131
 End 0
 
 # func 67: op_delete

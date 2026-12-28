@@ -370,19 +370,31 @@ describe("rsale-webhook-worker E2E", () => {
       expect(cLongSeg.ok.webhook.urlMasked).toBe("https://hooks.example.com/…");
       expect(JSON.stringify(cLongSeg)).not.toContain("very_long_secret");
 
-      // Partial update + clearSigningSecret
+      // Partial update + clearSigningSecret + B3: clientName/client_name immutable after create
       const wid1 = c1.ok.webhook.id;
       const u1 = await w.call("webhooks.update", {
         id: wid1,
         name: "Primary Hook Renamed",
+        clientName: "SPOOFED_CAMEL",
         enabled: false,
         clearSigningSecret: true,
       });
       expect(u1.ok.webhook.name).toBe("Primary Hook Renamed");
+      expect(u1.ok.webhook.clientName).toBe("Demo Client");
       expect(u1.ok.webhook.enabled).toBe(false);
       expect(u1.ok.webhook.hasSigningSecret).toBe(false);
       expect(u1.ok.webhook.urlMasked).toBe("http://127.0.0.1:9111/v1/…");
       expect(u1.ok.webhook.projectCode).toBe("DEMO1");
+
+      const u1Snake = await w.call("webhooks.update", {
+        id: wid1,
+        client_name: "SPOOFED_SNAKE",
+      });
+      expect(u1Snake.ok.webhook.clientName).toBe("Demo Client");
+      const checkDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const dbClientRow = checkDb.query("SELECT client_name FROM agent_webhooks WHERE id = ?").get(wid1) as { client_name: string };
+      checkDb.close();
+      expect(dbClientRow.client_name).toBe("Demo Client");
 
       // List filtering
       const listDisabled = await w.call("webhooks.list", { enabled: false });
@@ -477,6 +489,9 @@ describe("rsale-webhook-worker E2E", () => {
         "https://[ff02::1]/hook",
         "https://[::ffff:127.0.0.1]/hook",
         "https://[::ffff:169.254.169.254]/hook",
+        "https://[64:ff9b::169.254.169.254]/hook",
+        "https://[::127.0.0.1]/hook",
+        "https://[fec0::1]/hook",
         "https://localhost/hook",
         "https://sub.localhost/hook",
         "https://printer.local/hook",
@@ -757,21 +772,47 @@ describe("rsale-webhook-worker E2E", () => {
       await w.call("webhooks.delete", { id: wh2.ok.webhook.id });
       hits.length = 0;
 
-      // 3. UTF-8 safe truncation <= 4000 bytes (no split multi-byte char)
+      // 3. UTF-8 safe truncation <= 4000 bytes (no split multi-byte char) + B5: signed payload > 4096 B
+      const BIG_SECRET = "whsec_signed_4kb_payload_verify_key";
       const wh3 = await w.call("webhooks.create", {
-        name: "UTF8 Trunc",
+        name: "UTF8 Trunc Signed",
         url: `http://127.0.0.1:${srv.port}/utf8`,
+        signingSecret: BIG_SECRET,
         channels: ["zalo"],
         debounceMs: 0,
       });
-      const longUtf8 = "ế".repeat(1600); // 4800 bytes of 3-byte UTF-8 chars
+      const longUtf8 = "ế".repeat(1600); // 4800 bytes of 3-byte UTF-8 chars -> truncated to ~3999 B, full JSON > 4096 B
       insertMsg(db, { conversationId: ids.cZaloDirect, senderIdentityId: ids.idZaloPeer, text: longUtf8 });
       await waitFor(() => hits.length === 1, 2000);
       const gotText: string = hits[0].json.text;
       expect(Buffer.byteLength(gotText, "utf8")).toBeLessThanOrEqual(4000);
       expect(Buffer.byteLength(gotText, "utf8")).toBeGreaterThanOrEqual(3996);
       expect(gotText).not.toContain("\uFFFD");
+      expect(Buffer.byteLength(hits[0].rawBody, "utf8")).toBeGreaterThan(4096);
+      const expectedBigSig =
+        "sha256=" + createHmac("sha256", BIG_SECRET).update(hits[0].rawBody).digest("hex");
+      expect(hits[0].headers["x-rsale-signature-256"]).toBe(expectedBigSig);
       await w.call("webhooks.delete", { id: wh3.ok.webhook.id });
+      hits.length = 0;
+
+      // 3b. B5: 512-byte signingSecret on webhooks.test -> 200 OK with valid HMAC-SHA256, worker stays alive
+      const LONG_SECRET_512 = "s".repeat(512);
+      const whLongSec = await w.call("webhooks.create", {
+        name: "Long Secret 512B",
+        url: `http://127.0.0.1:${srv.port}/long-sec`,
+        signingSecret: LONG_SECRET_512,
+        channels: ["zalo"],
+      });
+      const tLongRes = await w.call("webhooks.test", { id: whLongSec.ok.webhook.id });
+      expect(tLongRes.ok.ok).toBe(true);
+      expect(tLongRes.ok.status).toBe("ok");
+      expect(tLongRes.ok.httpCode).toBe(200);
+      expect(hits.length).toBe(1);
+      const expectedLongSecSig =
+        "sha256=" + createHmac("sha256", LONG_SECRET_512).update(hits[0].rawBody).digest("hex");
+      expect(hits[0].headers["x-rsale-signature-256"]).toBe(expectedLongSecSig);
+      expect((await w.call("ping")).ok).toBe("pong");
+      await w.call("webhooks.delete", { id: whLongSec.ok.webhook.id });
       hits.length = 0;
 
       // 4. webhooks.delete cancels pending debounced batch

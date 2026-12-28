@@ -93,6 +93,8 @@ export func init() {
   region_new(st, WH_ST_MAX);
   tls::init();
   sha256::init();
+  if (region_len(sha_key) < 2048) { region_grow(sha_key, 2048 - region_len(sha_key)); }
+  if (region_len(sha_msg) < 65536) { region_grow(sha_msg, 65536 - region_len(sha_msg)); }
   st[ST_TLS_CTX] = -1;
   st[ST_LOCK_FD] = -1;
   st[ST_POLL_MS] = 250;
@@ -145,18 +147,24 @@ func is_nonpublic_v6(off) {
   if (z10 == 1 && aux[off + 10] == 255 && aux[off + 11] == 255) {
     return is_nonpublic_v4(aux[off + 12], aux[off + 13], aux[off + 14], aux[off + 15]);
   }
-  // ::/128 and ::1/128
-  let z15 = 1;
-  k = 0;
-  while (k < 15) {
-    if (aux[off + k] != 0) { z15 = 0; }
-    k += 1;
+  // ::/96 (covers ::/128, ::1/128, and deprecated IPv4-compatible IPv6 such as ::127.0.0.1)
+  if (z10 == 1 && aux[off + 10] == 0 && aux[off + 11] == 0) { return 1; }
+  // 64:ff9b::/96 (NAT64 well-known) and 64:ff9b:1::/48 (NAT64 local-use)
+  if (aux[off] == 0 && aux[off + 1] == 100 && aux[off + 2] == 255 && aux[off + 3] == 155) {
+    if (aux[off + 4] == 0 && aux[off + 5] == 1) { return 1; }
+    let z8 = 1;
+    k = 4;
+    while (k < 12) {
+      if (aux[off + k] != 0) { z8 = 0; }
+      k += 1;
+    }
+    if (z8 == 1) { return 1; }
   }
-  if (z15 == 1 && aux[off + 15] <= 1) { return 1; }
   let h0 = aux[off];
   let h1 = aux[off + 1];
   if ((h0 & 254) == 252) { return 1; }              // fc00::/7
   if (h0 == 254 && (h1 & 192) == 128) { return 1; } // fe80::/10
+  if (h0 == 254 && (h1 & 192) == 192) { return 1; } // fec0::/10 (deprecated site-local)
   if (h0 == 255) { return 1; }                      // ff00::/8
   return 0;
 }
@@ -678,6 +686,8 @@ func build_http_request() {
   // Compute HMAC-SHA256 if signing_secret present, then wipe sha_key immediately!
   let has_sig = 0;
   if (sec_len > 0 && sec_len <= 1024 && body_len <= DS_BODY_CAP) {
+    if (region_len(sha_key) < sec_len) { region_grow(sha_key, sec_len - region_len(sha_key)); }
+    if (region_len(sha_msg) < body_len) { region_grow(sha_msg, body_len - region_len(sha_msg)); }
     let i = 0;
     while (i < sec_len) { sha_key[i] = mem[DS_SECRET + i]; i += 1; }
     i = 0;
