@@ -4792,8 +4792,8 @@ $326 = RegionLoad 24 23
 $fdoc = RegionLoad 24 82
 $is_fdoc = CmpEq $fdoc 1
 If $is_fdoc
-%30 = 3339
-%31 = 8
+%30 = 419
+%31 = 4
 End
 $327 = LocalGet 30
 $328 = LocalGet 31

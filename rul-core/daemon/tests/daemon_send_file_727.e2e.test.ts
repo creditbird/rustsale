@@ -236,6 +236,24 @@ function seedDb(dataDir: string): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS conversation_staged_attachments (
+      id TEXT PRIMARY KEY,
+      conversation_id INTEGER NOT NULL,
+      staged_attachment_id TEXT NOT NULL UNIQUE,
+      media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video', 'audio', 'file')),
+      mime_type TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      file_size_bytes INTEGER NOT NULL,
+      local_path TEXT NOT NULL,
+      thumbnail_path TEXT,
+      width INTEGER,
+      height INTEGER,
+      duration_seconds REAL,
+      status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged', 'claimed', 'discarded', 'expired')),
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      claimed_at TEXT
+    );
     INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES
       (1, 'whatsapp', 'wa-727', 'WA Sample', 1, 'connected'),
       (2, 'telegram', 'tg-727', 'TG Sample', 1, 'connected'),

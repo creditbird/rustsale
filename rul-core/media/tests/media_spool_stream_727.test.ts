@@ -265,6 +265,24 @@ describe("RS #727 media_spool streaming + per-channel caps + asDocument", () => 
         access_token_encrypted TEXT NOT NULL,
         token_status TEXT NOT NULL
       );
+      CREATE TABLE conversation_staged_attachments (
+        id TEXT PRIMARY KEY,
+        conversation_id INTEGER NOT NULL,
+        staged_attachment_id TEXT NOT NULL UNIQUE,
+        media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video', 'audio', 'file')),
+        mime_type TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        file_size_bytes INTEGER NOT NULL,
+        local_path TEXT NOT NULL,
+        thumbnail_path TEXT,
+        width INTEGER,
+        height INTEGER,
+        duration_seconds REAL,
+        status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged', 'claimed', 'discarded', 'expired')),
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        claimed_at TEXT
+      );
       INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES
         (1, 'whatsapp', 'wa-sample-1', 'WA Sample', 1, 'connected'),
         (2, 'telegram', 'tg-sample-1', 'TG Sample', 1, 'connected'),
@@ -310,7 +328,7 @@ describe("RS #727 media_spool streaming + per-channel caps + asDocument", () => 
     rmSync(workDir, { recursive: true, force: true });
   });
 
-  test("WhatsApp: >16 MiB video rejected (-304); asDocument:true 20 MiB stages as media_type='document'; >100 MiB rejected", async () => {
+  test("WhatsApp: >16 MiB video rejected (-304); asDocument:true 20 MiB stages as media_type='file' (prod CHECK safe); >100 MiB rejected", async () => {
     const v17 = join(spoolIn, "wa-17m.mp4");
     writeSparseWithHeader(v17, MP4_HDR, 17 * 1024 * 1024);
     const rFail = await worker.call("conversationNetwork.stageAttachmentPaths", {
@@ -331,13 +349,13 @@ describe("RS #727 media_spool streaming + per-channel caps + asDocument", () => 
     });
     expect(rDoc.err).toBeUndefined();
     expect(rDoc.ok).toHaveLength(1);
-    expect(rDoc.ok[0].mediaType).toBe("document");
+    expect(rDoc.ok[0].mediaType).toBe("file");
     expect(rDoc.ok[0].fileSizeBytes).toBe(20 * 1024 * 1024);
     expect(existsSync(v20)).toBe(false);
     const row = db
       .query("SELECT media_type, file_size_bytes, local_path FROM conversation_staged_attachments WHERE staged_attachment_id = ?1")
       .get(rDoc.ok[0].stagedAttachmentId) as any;
-    expect(row.media_type).toBe("document");
+    expect(row.media_type).toBe("file");
     expect(row.file_size_bytes).toBe(20 * 1024 * 1024);
     expect(statSync(row.local_path).mode & 0o777).toBe(0o600);
     rmSync(row.local_path, { force: true });
@@ -424,7 +442,7 @@ describe("RS #727 media_spool streaming + per-channel caps + asDocument", () => 
     expect(afterFiles).toEqual([]);
   });
 
-  test("Messenger: >25 MiB rejected (-304); media_type='document' (even PNG MIME) maps to Messenger attachment.type='file'", async () => {
+  test("Messenger: >25 MiB rejected (-304); asDocument:true (even PNG MIME) stages as 'file' and maps to Messenger attachment.type='file'", async () => {
     const over25 = join(spoolIn, "fb-26m.pdf");
     writeSparseWithHeader(over25, PDF_HDR, 25 * 1024 * 1024 + 1);
     const rOver = await worker.call("conversationNetwork.stageAttachmentPaths", {
@@ -443,7 +461,7 @@ describe("RS #727 media_spool streaming + per-channel caps + asDocument", () => 
       asDocument: true,
     });
     expect(st.err).toBeUndefined();
-    expect(st.ok[0].mediaType).toBe("document");
+    expect(st.ok[0].mediaType).toBe("file");
     lastGraphBody = "";
     const sb = await worker.call("conversationActions.sendBatch", {
       conversationId: 105,
