@@ -7,8 +7,11 @@ default fg=1 pol=simd
 const ZCA_ERR_INVALID_ARG = -1
 const ZCA_ERR_BUFFER_TOO_SMALL = -2
 const ZCA_ERR_JSON = -5
+const ZCA_ERR_HTTP = -8
 const ZCA_ERR_AUTH = -10
+const ZCA_ERR_WS_CLOSED = -14
 const ZCA_ERR_IO = -15
+const ZCA_ERR_TIMEOUT = -16
 const KIND_NULL = 1
 const KIND_FALSE = 2
 const KIND_TRUE = 3
@@ -61,6 +64,12 @@ import region httpc.scratch 23
 import region httpc.meta 24
 import region pxy.buf 25
 import region pxy.st 26
+import region ws.rx 27
+import region ws.tx 28
+import region ws.payload 29
+import region ws.meta 30
+import region zcaws.ev 31
+import region zcaws.state 32
 
 import func json::init 0
 import func json::parse 1
@@ -87,12 +96,16 @@ import func zcac::md5_stream_init 96
 import func zcac::md5_stream_update 97
 import func zcac::md5_stream_final_hex 98
 import func zcac::md5_stream_free 99
+import func zcaws::wait_upload_url 100
 
 ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="fstat" params=i64,ptr_mut ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="lseek" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 
 proof 1 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
@@ -385,6 +398,21 @@ proof 257 rule=func_region_effect func=93 slot=25 pre=owned post=owned
 proof 258 rule=func_region_effect func=93 slot=26 pre=owned post=owned
 proof 259 rule=func_region_effect func=95 slot=25 pre=owned post=owned
 proof 260 rule=func_region_effect func=95 slot=26 pre=owned post=owned
+# RS #729: ws.* + zcaws.* imports for awaiting WS cmd=601 upload_attachment fileUrl (0 new linked regions)
+proof auto rule=region_decl target=27 lo=0 hi=67108880 witness=u8:plain
+proof auto rule=region_decl target=28 lo=0 hi=67108880 witness=u8:plain
+proof auto rule=region_decl target=29 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=30 lo=0 hi=16 witness=i64:plain
+proof auto rule=region_decl target=31 lo=0 hi=16777216 witness=u8:plain
+proof auto rule=region_decl target=32 lo=0 hi=128 witness=i64:plain
+proof auto rule=func_sig target=zcaws::wait_upload_url lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=101 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=102 lo=4 hi=i64,i64,i64,i64 witness=i64
+func_region_effect func=zcaws::wait_upload_url slots=0..=9,16..=18,27..=32 pre=owned post=owned
+func_region_effect func=101 slots=13 pre=owned post=owned
+func_region_effect func=102 slots=13 pre=owned post=owned
+func_region_effect func=63 slots=27..=32 pre=owned post=owned
+func_region_effect func=zcaapi::dispatch slots=27..=32 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -476,6 +504,11 @@ data seg 0 {
   S_143 = "chunkSize"
   S_FORCE_FILE = "forceFile"
   S_AS_DOC = "asDocument"
+  S_MIME_TYPE = "mimeType"
+  S_MIME_TYPE_S = "mime_type"
+  S_ENV_WS_TIMEOUT = "RSALE_ZALO_UPLOAD_WS_TIMEOUT_MS\x00"
+  S_EXT_BIN = "bin"
+  S_MIME_EXT_TBL = "\x09video/mp4\x03mp4\x0fvideo/quicktime\x03mov\x0avideo/webm\x04webm\x10video/x-matroska\x03mkv\x0aaudio/mpeg\x03mp3\x09audio/ogg\x03ogg\x09audio/wav\x03wav\x0baudio/x-wav\x03wav\x09audio/mp4\x03m4a\x0baudio/x-m4a\x03m4a\x0fapplication/pdf\x03pdf\x0fapplication/zip\x03zip\x1capplication/x-zip-compressed\x03zip\x0atext/plain\x03txt\x08text/csv\x03csv\x0aimage/jpeg\x03jpg\x09image/png\x03png\x0aimage/webp\x04webp\x09image/gif\x03gif\x41application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\x04xlsx\x47application/vnd.openxmlformats-officedocument.wordprocessingml.document\x04docx\x49application/vnd.openxmlformats-officedocument.presentationml.presentation\x04pptx\x12application/msword\x03doc\x18application/vnd.ms-excel\x03xls\x1dapplication/vnd.ms-powerpoint\x03ppt\x00"
   S_144 = "jpg"
   S_145 = "jpeg"
   S_146 = "png"
@@ -2009,13 +2042,13 @@ _ = Call 27(S_89.off, S_89.len, 0)
     _ = Call 35(0, S_90.off, S_90.len)
   End
   _ = Call 44(0, 2, SUB_C_BASE, %tid_l)
-  _ = Call 35(0, S_63.off, S_63.len)
-  _ = Call 32(34)
-  _ = Call 45(0, %cid)
-  _ = Call 32(34)
 _ = Call 87(S_95.off, S_95.len, -1)
   $f102_is_im = CmpEq %is_img 1
   If $f102_is_im
+    _ = Call 35(0, S_63.off, S_63.len)
+    _ = Call 32(34)
+    _ = Call 45(0, %cid)
+    _ = Call 32(34)
     $f102_p1_l = Call 52($f102_pi_i, JSON_OUT_VAL)
     _ = Call 35(0, S_71.off, S_71.len)
     $f102_p1_ok = CmpGt $f102_p1_l -1
@@ -2082,26 +2115,43 @@ End
     $f102_r_im2 = Call 28(459010, S_104.off, S_104.len, $f102_pl_im)
     Return $f102_r_im2
   Else
+    # RS #729: asyncfile/msg requires non-empty fileId (not "-1") and non-empty fileUrl, numeric clientId, and lowercase extention
+    $f102_af_cid_miss = CmpLt $f102_cid_i 0
+    If $f102_af_cid_miss
+      $f102_af_cfi = Call 49(%att_idx, S_161.off, S_161.len)
+      %cid = Call 53($f102_af_cfi, %cid)
+    End
+    _ = Call 87(S_63.off, S_63.len, %cid)
     $f102_af3_i = Call 49(%att_idx, S_79.off, S_79.len)
     $f102_af3_l = Call 52($f102_af3_i, JSON_OUT_VAL)
-    _ = Call 35(0, S_79.off, S_79.len)
-    $f102_af3_ok = CmpGt $f102_af3_l -1
-    If $f102_af3_ok
-      _ = Call 44(0, 0, JSON_OUT_VAL, $f102_af3_l)
-    Else
-      _ = Call 32(34)
-      _ = Call 32(34)
+    $f102_af3_bad = CmpLt $f102_af3_l 1
+    If $f102_af3_bad
+      Return ZCA_ERR_INVALID_ARG
     End
+    $f102_af3_l2 = CmpEq $f102_af3_l 2
+    If $f102_af3_l2
+      $f102_af3_m0 = RegionLoad u8x1 3 JSON_OUT_VAL
+      $f102_af3_p1 = Add JSON_OUT_VAL 1
+      $f102_af3_m1 = RegionLoad u8x1 3 $f102_af3_p1
+      $f102_af3_m0i = Cast $f102_af3_m0
+      $f102_af3_m1i = Cast $f102_af3_m1
+      $f102_af3_e0 = CmpEq $f102_af3_m0i 45
+      $f102_af3_e1 = CmpEq $f102_af3_m1i 49
+      $f102_af3_m1eq = MaskAnd $f102_af3_e0 $f102_af3_e1
+      If $f102_af3_m1eq
+        Return ZCA_ERR_INVALID_ARG
+      End
+    End
+    _ = Call 35(0, S_79.off, S_79.len)
+    _ = Call 44(0, 0, JSON_OUT_VAL, $f102_af3_l)
     $f102_af4_i = Call 49(%att_idx, S_81.off, S_81.len)
     $f102_af4_l = Call 52($f102_af4_i, JSON_OUT_VAL)
-    _ = Call 35(0, S_81.off, S_81.len)
-    $f102_af4_ok = CmpGt $f102_af4_l -1
-    If $f102_af4_ok
-      _ = Call 44(0, 0, JSON_OUT_VAL, $f102_af4_l)
-    Else
-      _ = Call 32(34)
-      _ = Call 32(34)
+    $f102_af4_bad = CmpLt $f102_af4_l 1
+    If $f102_af4_bad
+      Return ZCA_ERR_INVALID_ARG
     End
+    _ = Call 35(0, S_81.off, S_81.len)
+    _ = Call 44(0, 0, JSON_OUT_VAL, $f102_af4_l)
     $f102_af5_i = Call 49(%att_idx, S_83.off, S_83.len)
     $f102_af5_l = Call 52($f102_af5_i, JSON_OUT_VAL)
     _ = Call 35(0, S_83.off, S_83.len)
@@ -2114,6 +2164,16 @@ End
     End
     $f102_af6_i = Call 49(%att_idx, S_85.off, S_85.len)
     $f102_af6_l = Call 52($f102_af6_i, JSON_OUT_VAL)
+    $f102_af_fnoff = Add SUB_C_BASE 4352
+    $f102_af6_pos = CmpGt $f102_af6_l 0
+    If $f102_af6_pos
+      $f102_af6_cap = CmpGt $f102_af6_l 1024
+      If $f102_af6_cap
+        _ = Call 25(781, JSON_OUT_VAL, $f102_af_fnoff, 1024)
+      Else
+        _ = Call 25(781, JSON_OUT_VAL, $f102_af_fnoff, $f102_af6_l)
+      End
+    End
     _ = Call 35(0, S_85.off, S_85.len)
     $f102_af6_ok = CmpGt $f102_af6_l -1
     If $f102_af6_ok
@@ -2124,13 +2184,69 @@ End
     End
     $f102_af7_i = Call 49(%att_idx, S_86.off, S_86.len)
     $f102_af7_l = Call 52($f102_af7_i, JSON_OUT_VAL)
+    $f102_af_exoff = Add SUB_C_BASE 8256
+    $f102_af7_lo = CmpGt $f102_af7_l 0
+    $f102_af7_hi = CmpLt $f102_af7_l 17
+    $f102_af7_rng = MaskAnd $f102_af7_lo $f102_af7_hi
+    %n = 0
+    If $f102_af7_rng
+      %n = 1
+      %i = 0
+      Block
+        Loop
+          $f102_exl = CmpLt %i $f102_af7_l
+          $f102_exd = MaskNot $f102_exl
+          BrIf $f102_exd 1
+          $f102_exp = Add JSON_OUT_VAL %i
+          $f102_exb = RegionLoad u8x1 3 $f102_exp
+          $f102_exi = Cast $f102_exb
+          $f102_geA = CmpGt $f102_exi 64
+          $f102_leZ = CmpLt $f102_exi 91
+          $f102_isU = MaskAnd $f102_geA $f102_leZ
+          If $f102_isU
+            $f102_exlo = Add $f102_exi 32
+            $f102_exlob = Cast u8x1 $f102_exlo
+            $f102_exdp = Add $f102_af_exoff %i
+            RegionStore u8x1 13 $f102_exdp $f102_exlob
+          Else
+            $f102_gea = CmpGt $f102_exi 96
+            $f102_lez = CmpLt $f102_exi 123
+            $f102_isl = MaskAnd $f102_gea $f102_lez
+            $f102_ge0 = CmpGt $f102_exi 47
+            $f102_le9 = CmpLt $f102_exi 58
+            $f102_isd = MaskAnd $f102_ge0 $f102_le9
+            $f102_isal = MaskOr $f102_isl $f102_isd
+            $f102_exbad = MaskNot $f102_isal
+            If $f102_exbad
+              %n = 0
+              Br 3
+            End
+            $f102_exdp2 = Add $f102_af_exoff %i
+            RegionStore u8x1 13 $f102_exdp2 $f102_exb
+          End
+          %i = Add %i 1
+          Br 0
+        End
+      End
+    End
     _ = Call 35(0, S_86.off, S_86.len)
-    $f102_af7_ok = CmpGt $f102_af7_l -1
-    If $f102_af7_ok
-      _ = Call 44(0, 0, JSON_OUT_VAL, $f102_af7_l)
+    $f102_exok = CmpEq %n 1
+    If $f102_exok
+      _ = Call 44(0, 2, $f102_af_exoff, $f102_af7_l)
     Else
-      _ = Call 32(34)
-      _ = Call 32(34)
+      $f102_af_fnl = Add $f102_af6_l 0
+      $f102_af_fnneg = CmpLt $f102_af_fnl 0
+      If $f102_af_fnneg
+        %u_len = 0
+      Else
+        %u_len = $f102_af_fnl
+        $f102_af_fnc = CmpGt %u_len 1024
+        If $f102_af_fnc
+          %u_len = 1024
+        End
+      End
+      $f102_dexl = Call 102($f102_af_fnoff, %u_len, 0, 0)
+      _ = Call 44(0, 2, $f102_af_exoff, $f102_dexl)
     End
     $f102_tsi = Call 49(%att_idx, S_84.off, S_84.len)
     $f102_tsv = Call 53($f102_tsi, 0)
@@ -2523,7 +2639,28 @@ local %pos = 27
 local %marker = 28
 local %seg_len = 29
 local %st_mode = 30
+local %ext_l = 31
+local %mime_l = 32
+local %fid_l = 33
+local %furl_l = 34
+local %cfid = 35
 %is_grp = Call 55()
+$f103_cidi = Call 51(S_63.off, S_63.len, S_64.off, S_64.len)
+$f103_cid0 = Call 20()
+%cid = Call 53($f103_cidi, $f103_cid0)
+$f103_mi_off = Add SUB_C_BASE 10752
+$f103_mi_i = Call 51(S_MIME_TYPE.off, S_MIME_TYPE.len, S_MIME_TYPE_S.off, S_MIME_TYPE_S.len)
+%mime_l = Call 52($f103_mi_i, JSON_OUT_VAL)
+$f103_mi_ok = CmpGt %mime_l 0
+If $f103_mi_ok
+  $f103_mi_cap = CmpGt %mime_l 256
+  If $f103_mi_cap
+    %mime_l = 256
+  End
+  _ = Call 25(781, JSON_OUT_VAL, $f103_mi_off, %mime_l)
+Else
+  %mime_l = 0
+End
 $f103_tid_i = Call 51(S_65.off, S_65.len, S_66.off, S_66.len)
 %tid_l = Call 52($f103_tid_i, JSON_OUT_VAL)
 $f103_tb = CmpLt %tid_l 1
@@ -2660,60 +2797,35 @@ If $f103_ff_has
     End
   End
 End
+# RS #729: always derive & sanitize lowercase extention (filename -> MIME -> "bin") even when forceFile=1
+$f103_ext_off = Add SUB_C_BASE 8256
+%ext_l = Call 102($f103_fn_off, %fname_l, $f103_mi_off, %mime_l)
 $f103_ff_not = CmpEq %force_file 0
-$f103_has_dot = CmpGt %dot_pos -1
-$f103_do_ext = MaskAnd $f103_ff_not $f103_has_dot
+$f103_has_ext = CmpGt %ext_l 0
+$f103_do_ext = MaskAnd $f103_ff_not $f103_has_ext
 If $f103_do_ext
-  $f103_eoff = Add $f103_fn_off %dot_pos
-  $f103_eoff1 = Add $f103_eoff 1
-  $f103_elen = Sub %fname_l %dot_pos
-  $f103_elen1 = Sub $f103_elen 1
-  %i = 0
-  Block
-    Loop
-      $f103_elt = CmpLt %i $f103_elen1
-      $f103_edn = MaskNot $f103_elt
-      BrIf $f103_edn 1
-      $f103_ep = Add $f103_eoff1 %i
-      $f103_eb = RegionLoad u8x1 13 $f103_ep
-      $f103_ei = Cast $f103_eb
-      $f103_geA = CmpGt $f103_ei 64
-      $f103_leZ = CmpLt $f103_ei 91
-      $f103_isU = MaskAnd $f103_geA $f103_leZ
-      If $f103_isU
-        $f103_el = Add $f103_ei 32
-        $f103_elb = Cast u8x1 $f103_el
-        $f103_dp = Add JSON_OUT_VAL %i
-        RegionStore u8x1 3 $f103_dp $f103_elb
-      Else
-        $f103_dp2 = Add JSON_OUT_VAL %i
-        RegionStore u8x1 3 $f103_dp2 $f103_eb
-      End
-      %i = Add %i 1
-      Br 0
-    End
-  End
-  $f103_ex1 = Call 30(JOUT_TAG_VAL, $f103_elen1, S_144.off, S_144.len)
+  _ = Call 25(3331, $f103_ext_off, JSON_OUT_VAL, %ext_l)
+  $f103_ex1 = Call 30(JOUT_TAG_VAL, %ext_l, S_144.off, S_144.len)
   $f103_ex1_ok = CmpEq $f103_ex1 1
   If $f103_ex1_ok
     %ftype = 0
   End
-  $f103_ex2 = Call 30(JOUT_TAG_VAL, $f103_elen1, S_145.off, S_145.len)
+  $f103_ex2 = Call 30(JOUT_TAG_VAL, %ext_l, S_145.off, S_145.len)
   $f103_ex2_ok = CmpEq $f103_ex2 1
   If $f103_ex2_ok
     %ftype = 0
   End
-  $f103_ex3 = Call 30(JOUT_TAG_VAL, $f103_elen1, S_146.off, S_146.len)
+  $f103_ex3 = Call 30(JOUT_TAG_VAL, %ext_l, S_146.off, S_146.len)
   $f103_ex3_ok = CmpEq $f103_ex3 1
   If $f103_ex3_ok
     %ftype = 0
   End
-  $f103_ex4 = Call 30(JOUT_TAG_VAL, $f103_elen1, S_147.off, S_147.len)
+  $f103_ex4 = Call 30(JOUT_TAG_VAL, %ext_l, S_147.off, S_147.len)
   $f103_ex4_ok = CmpEq $f103_ex4 1
   If $f103_ex4_ok
     %ftype = 0
   End
-  $f103_ex5 = Call 30(JOUT_TAG_VAL, $f103_elen1, S_148.off, S_148.len)
+  $f103_ex5 = Call 30(JOUT_TAG_VAL, %ext_l, S_148.off, S_148.len)
   $f103_ex5_ok = CmpEq $f103_ex5 1
   If $f103_ex5_ok
     %ftype = 1
@@ -3116,7 +3228,6 @@ Block
     Br 0
   End
 End
-%cid = Call 20()
 _ = Call 25(25354, S_149.off, 4096, S_149.len)
 _ = Call 25(3338, $f103_fn_off, 4224, %fname_l)
 # Rewind already-open fd to 0 (no second open -> 0 TOCTOU)
@@ -3262,6 +3373,110 @@ If $f103_has_resp
 Else
   RegionStore i64x1 15 6 0
 End
+$f103_cf_i = Call 50(S_161.off, S_161.len)
+%cfid = Call 53($f103_cf_i, %cid)
+$f103_fid_off = Add SUB_C_BASE 8320
+$f103_furl_off = Add SUB_C_BASE 8576
+$f103_uf10_i = Call 50(S_79.off, S_79.len)
+%fid_l = Call 52($f103_uf10_i, JSON_OUT_VAL)
+$f103_fid_pos = CmpGt %fid_l 0
+If $f103_fid_pos
+  $f103_fid_cap = CmpGt %fid_l 128
+  If $f103_fid_cap
+    %fid_l = 128
+  End
+  _ = Call 25(781, JSON_OUT_VAL, $f103_fid_off, %fid_l)
+Else
+  %fid_l = 0
+End
+$f103_uf11_i = Call 50(S_81.off, S_81.len)
+%furl_l = Call 52($f103_uf11_i, JSON_OUT_VAL)
+$f103_furl_pos = CmpGt %furl_l 0
+If $f103_furl_pos
+  $f103_furl_cap = CmpGt %furl_l 2048
+  If $f103_furl_cap
+    %furl_l = 2048
+  End
+  _ = Call 25(781, JSON_OUT_VAL, $f103_furl_off, %furl_l)
+Else
+  %furl_l = 0
+End
+# RS #729: asyncfile/upload (video & others) must resolve fileUrl via WS cmd=601 if HTTP response omitted it
+$f103_not_ph = CmpEq %ftype 0
+$f103_is_af = MaskNot $f103_not_ph
+If $f103_is_af
+  $f103_nofid = CmpLt %fid_l 1
+  If $f103_nofid
+    Return ZCA_ERR_HTTP
+  End
+  $f103_f2 = CmpEq %fid_l 2
+  If $f103_f2
+    $f103_fm0 = RegionLoad u8x1 13 $f103_fid_off
+    $f103_fp1 = Add $f103_fid_off 1
+    $f103_fm1 = RegionLoad u8x1 13 $f103_fp1
+    $f103_fm0i = Cast $f103_fm0
+    $f103_fm1i = Cast $f103_fm1
+    $f103_fe0 = CmpEq $f103_fm0i 45
+    $f103_fe1 = CmpEq $f103_fm1i 49
+    $f103_fism1 = MaskAnd $f103_fe0 $f103_fe1
+    If $f103_fism1
+      Return ZCA_ERR_HTTP
+    End
+  End
+  $f103_nourl = CmpLt %furl_l 1
+  If $f103_nourl
+    # RS #729 N1: guard RegionLen 31 >= 2048 before writing fid / reading url in zcaws.ev
+    $f103_evl = RegionLen 31
+    $f103_ev_sm1 = CmpLt $f103_evl %fid_l
+    $f103_ev_sm2 = CmpLt $f103_evl 2048
+    $f103_ev_bad = MaskOr $f103_ev_sm1 $f103_ev_sm2
+    If $f103_ev_bad
+      Return ZCA_ERR_WS_CLOSED
+    End
+    # Copy fileId into zcaws.ev[0..fid_l) (region 31) and wait for WS cmd=601
+    %i = 0
+    Block
+      Loop
+        $f103_wfl = CmpLt %i %fid_l
+        $f103_wfd = MaskNot $f103_wfl
+        BrIf $f103_wfd 1
+        $f103_wfs = Add $f103_fid_off %i
+        $f103_wfb = RegionLoad u8x1 13 $f103_wfs
+        RegionStore u8x1 31 %i $f103_wfb
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    $f103_wtms = Call 101()
+    $f103_wfsp = Call 19(0, %fid_l)
+    %furl_l = Call zcaws::wait_upload_url($f103_wfsp, $f103_wtms, 0)
+    $f103_werr = CmpLt %furl_l 1
+    If $f103_werr
+      $f103_wz = CmpEq %furl_l 0
+      If $f103_wz
+        Return ZCA_ERR_TIMEOUT
+      End
+      Return %furl_l
+    End
+    $f103_wcap = CmpGt %furl_l 2048
+    If $f103_wcap
+      %furl_l = 2048
+    End
+    %i = 0
+    Block
+      Loop
+        $f103_wul = CmpLt %i %furl_l
+        $f103_wud = MaskNot $f103_wul
+        BrIf $f103_wud 1
+        $f103_wub = RegionLoad u8x1 31 %i
+        $f103_wudp = Add $f103_furl_off %i
+        RegionStore u8x1 13 $f103_wudp $f103_wub
+        %i = Add %i 1
+        Br 0
+      End
+    End
+  End
+End
 $f103_ooff = RegionLoad i64x1 15 7
 $f103_need_o = Add $f103_ooff 16384
 _ = Call 21(14, $f103_need_o)
@@ -3286,53 +3501,53 @@ _ = Call 42(34)
 _ = Call 35(2, S_160.off, S_160.len)
 _ = Call 45(2, 1)
 _ = Call 35(2, S_161.off, S_161.len)
-_ = Call 45(2, %cid)
+_ = Call 45(2, %cfid)
 _ = Call 35(2, S_151.off, S_151.len)
 _ = Call 45(2, %total_chunks)
 _ = Call 35(2, S_162.off, S_162.len)
 _ = Call 45(2, %total_chunks)
-$f103_uf6_i = Call 50(S_71.off, S_71.len)
-$f103_uf6_l = Call 52($f103_uf6_i, JSON_OUT_VAL)
-$f103_uf6_ok = CmpGt $f103_uf6_l -1
-If $f103_uf6_ok
-  _ = Call 35(2, S_71.off, S_71.len)
-  _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf6_l)
+If $f103_ft0
+  $f103_uf6_i = Call 50(S_71.off, S_71.len)
+  $f103_uf6_l = Call 52($f103_uf6_i, JSON_OUT_VAL)
+  $f103_uf6_ok = CmpGt $f103_uf6_l -1
+  If $f103_uf6_ok
+    _ = Call 35(2, S_71.off, S_71.len)
+    _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf6_l)
+  End
+  $f103_uf7_i = Call 50(S_73.off, S_73.len)
+  $f103_uf7_l = Call 52($f103_uf7_i, JSON_OUT_VAL)
+  $f103_uf7_ok = CmpGt $f103_uf7_l -1
+  If $f103_uf7_ok
+    _ = Call 35(2, S_73.off, S_73.len)
+    _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf7_l)
+  End
+  $f103_uf8_i = Call 50(S_74.off, S_74.len)
+  $f103_uf8_l = Call 52($f103_uf8_i, JSON_OUT_VAL)
+  $f103_uf8_ok = CmpGt $f103_uf8_l -1
+  If $f103_uf8_ok
+    _ = Call 35(2, S_74.off, S_74.len)
+    _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf8_l)
+  End
+  $f103_uf9_i = Call 50(S_75.off, S_75.len)
+  $f103_uf9_l = Call 52($f103_uf9_i, JSON_OUT_VAL)
+  $f103_uf9_ok = CmpGt $f103_uf9_l -1
+  If $f103_uf9_ok
+    _ = Call 35(2, S_75.off, S_75.len)
+    _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf9_l)
+  End
 End
-$f103_uf7_i = Call 50(S_73.off, S_73.len)
-$f103_uf7_l = Call 52($f103_uf7_i, JSON_OUT_VAL)
-$f103_uf7_ok = CmpGt $f103_uf7_l -1
-If $f103_uf7_ok
-  _ = Call 35(2, S_73.off, S_73.len)
-  _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf7_l)
-End
-$f103_uf8_i = Call 50(S_74.off, S_74.len)
-$f103_uf8_l = Call 52($f103_uf8_i, JSON_OUT_VAL)
-$f103_uf8_ok = CmpGt $f103_uf8_l -1
-If $f103_uf8_ok
-  _ = Call 35(2, S_74.off, S_74.len)
-  _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf8_l)
-End
-$f103_uf9_i = Call 50(S_75.off, S_75.len)
-$f103_uf9_l = Call 52($f103_uf9_i, JSON_OUT_VAL)
-$f103_uf9_ok = CmpGt $f103_uf9_l -1
-If $f103_uf9_ok
-  _ = Call 35(2, S_75.off, S_75.len)
-  _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf9_l)
-End
-$f103_uf10_i = Call 50(S_79.off, S_79.len)
-$f103_uf10_l = Call 52($f103_uf10_i, JSON_OUT_VAL)
-$f103_uf10_ok = CmpGt $f103_uf10_l -1
-If $f103_uf10_ok
+$f103_out_fid = CmpGt %fid_l 0
+If $f103_out_fid
   _ = Call 35(2, S_79.off, S_79.len)
-  _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf10_l)
+  _ = Call 44(2, 2, $f103_fid_off, %fid_l)
 End
-$f103_uf11_i = Call 50(S_81.off, S_81.len)
-$f103_uf11_l = Call 52($f103_uf11_i, JSON_OUT_VAL)
-$f103_uf11_ok = CmpGt $f103_uf11_l -1
-If $f103_uf11_ok
+$f103_out_url = CmpGt %furl_l 0
+If $f103_out_url
   _ = Call 35(2, S_81.off, S_81.len)
-  _ = Call 44(2, 0, JSON_OUT_VAL, $f103_uf11_l)
+  _ = Call 44(2, 2, $f103_furl_off, %furl_l)
 End
+_ = Call 35(2, S_86.off, S_86.len)
+_ = Call 44(2, 2, $f103_ext_off, %ext_l)
 _ = Call 35(2, S_83.off, S_83.len)
 _ = Call 44(2, 2, $f103_md5_off, 32)
 _ = Call 35(2, S_84.off, S_84.len)
@@ -5561,5 +5776,283 @@ _ = Call 87(S_917.off, S_917.len, 120)
 _ = Call 87(S_919.off, S_919.len, %mp)
 $f185_rc = Call 29(131073, S_916.off, S_916.len, 0)
 End $f185_rc
+
+# func 101: get_upload_ws_timeout_ms() -> timeout_ms (RS #729)
+# Reads RSALE_ZALO_UPLOAD_WS_TIMEOUT_MS, clamps to [50, 120000], default 30000 ms.
+$fn_101_tmo = Func 101
+local %i = 0
+local %ptr = 1
+local %vlen = 2
+local %val = 3
+local %base = 4
+%base = Add SUB_C_BASE 10624
+%i = 0
+Block
+  Loop
+    $f101x_lt = CmpLt %i S_ENV_WS_TIMEOUT.len
+    $f101x_dn = MaskNot $f101x_lt
+    BrIf $f101x_dn 1
+    $f101x_s = Add S_ENV_WS_TIMEOUT.off %i
+    $f101x_b = ConstDataLoad u8x1 0 $f101x_s
+    $f101x_d = Add %base %i
+    RegionStore u8x1 13 $f101x_d $f101x_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+RegionLease u8x1 13
+$f101x_fb = FfiBuf i64x1 a=13 b=ptr_nul c=%base d=S_ENV_WS_TIMEOUT.len
+%ptr = FfiCall i64x1 a=5 b=$f101x_fb c=none d=none
+RegionEndLease u8x1 13
+$f101x_no = CmpEq %ptr 0
+If $f101x_no
+  Return 30000
+End
+%vlen = FfiCall i64x1 a=6 b=%ptr c=none d=none
+$f101x_b1 = CmpLt %vlen 1
+$f101x_b2 = CmpGt %vlen 12
+$f101x_bad = MaskOr $f101x_b1 $f101x_b2
+If $f101x_bad
+  Return 30000
+End
+$f101x_dst = Add %base 64
+$f101x_df = FfiBuf i64x1 a=13 b=ptr_mut c=$f101x_dst d=%vlen
+_ = FfiCall i64x1 a=7 b=$f101x_df c=%ptr d=%vlen
+%val = 0
+%i = 0
+Block
+  Loop
+    $f101x_dl = CmpLt %i %vlen
+    $f101x_dd = MaskNot $f101x_dl
+    BrIf $f101x_dd 1
+    $f101x_p = Add $f101x_dst %i
+    $f101x_cb = RegionLoad u8x1 13 $f101x_p
+    $f101x_ci = Cast $f101x_cb
+    $f101x_lo = CmpLt $f101x_ci 48
+    $f101x_hi = CmpGt $f101x_ci 57
+    $f101x_nd = MaskOr $f101x_lo $f101x_hi
+    If $f101x_nd
+      Return 30000
+    End
+    $f101x_d0 = Sub $f101x_ci 48
+    $f101x_v10 = Mul %val 10
+    %val = Add $f101x_v10 $f101x_d0
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f101x_cl1 = CmpLt %val 50
+If $f101x_cl1
+  Return 50
+End
+$f101x_cl2 = CmpGt %val 120000
+If $f101x_cl2
+  Return 120000
+End
+End %val
+
+# func 102: derive_extention(fn_off, fn_len, mime_off, mime_len) -> ext_len (RS #729)
+# Writes sanitized lowercase [a-z0-9] extention (1..16 bytes) to zcaapi.in[SUB_C_BASE + 8256..).
+# Priority: (1) filename suffix after last '.', (2) MIME table, (3) "bin".
+$fn_102_ext = Func 102
+local %foff = 0
+local %flen = 1
+local %moff = 2
+local %mlen = 3
+local %dst = 4
+local %dot = 5
+local %i = 6
+local %clen = 7
+local %ok = 8
+local %tp = 9
+local %ml = 10
+local %el = 11
+local %mtrim = 12
+%dst = Add SUB_C_BASE 8256
+# 1. Try filename suffix after last '.'
+%dot = -1
+%i = 0
+Block
+  Loop
+    $f102e_lt = CmpLt %i %flen
+    $f102e_dn = MaskNot $f102e_lt
+    BrIf $f102e_dn 1
+    $f102e_p = Add %foff %i
+    $f102e_b = RegionLoad u8x1 13 $f102e_p
+    $f102e_ci = Cast $f102e_b
+    $f102e_isd = CmpEq $f102e_ci 46
+    If $f102e_isd
+      %dot = %i
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f102e_hd = CmpGt %dot -1
+If $f102e_hd
+  $f102e_s1 = Add %dot 1
+  %clen = Sub %flen $f102e_s1
+  $f102e_lo = CmpGt %clen 0
+  $f102e_hi = CmpLt %clen 17
+  $f102e_rng = MaskAnd $f102e_lo $f102e_hi
+  If $f102e_rng
+    %ok = 1
+    %i = 0
+    Block
+      Loop
+        $f102e_el = CmpLt %i %clen
+        $f102e_ed = MaskNot $f102e_el
+        BrIf $f102e_ed 1
+        $f102e_sp1 = Add %foff $f102e_s1
+        $f102e_sp2 = Add $f102e_sp1 %i
+        $f102e_eb = RegionLoad u8x1 13 $f102e_sp2
+        $f102e_ei = Cast $f102e_eb
+        $f102e_geA = CmpGt $f102e_ei 64
+        $f102e_leZ = CmpLt $f102e_ei 91
+        $f102e_isU = MaskAnd $f102e_geA $f102e_leZ
+        If $f102e_isU
+          $f102e_lo2 = Add $f102e_ei 32
+          $f102e_lob = Cast u8x1 $f102e_lo2
+          $f102e_dp = Add %dst %i
+          RegionStore u8x1 13 $f102e_dp $f102e_lob
+        Else
+          $f102e_gea = CmpGt $f102e_ei 96
+          $f102e_lez = CmpLt $f102e_ei 123
+          $f102e_isl = MaskAnd $f102e_gea $f102e_lez
+          $f102e_ge0 = CmpGt $f102e_ei 47
+          $f102e_le9 = CmpLt $f102e_ei 58
+          $f102e_isd2 = MaskAnd $f102e_ge0 $f102e_le9
+          $f102e_isal = MaskOr $f102e_isl $f102e_isd2
+          $f102e_badc = MaskNot $f102e_isal
+          If $f102e_badc
+            %ok = 0
+            Br 3
+          End
+          $f102e_dp2 = Add %dst %i
+          RegionStore u8x1 13 $f102e_dp2 $f102e_eb
+        End
+        %i = Add %i 1
+        Br 0
+      End
+    End
+    $f102e_good = CmpEq %ok 1
+    If $f102e_good
+      Return %clen
+    End
+  End
+End
+# 2. Fallback to MIME type table (strip ';...' params, case-insensitive ASCII)
+$f102e_hm = CmpGt %mlen 0
+If $f102e_hm
+  %mtrim = 0
+  Block
+    Loop
+      $f102e_mlt = CmpLt %mtrim %mlen
+      $f102e_mdn = MaskNot $f102e_mlt
+      BrIf $f102e_mdn 1
+      $f102e_mp = Add %moff %mtrim
+      $f102e_mb = RegionLoad u8x1 13 $f102e_mp
+      $f102e_mi = Cast $f102e_mb
+      $f102e_semi = CmpEq $f102e_mi 59
+      $f102e_ws = CmpLt $f102e_mi 33
+      $f102e_stop = MaskOr $f102e_semi $f102e_ws
+      BrIf $f102e_stop 1
+      %mtrim = Add %mtrim 1
+      Br 0
+    End
+  End
+  %tp = S_MIME_EXT_TBL.off
+  Block
+    Loop
+      $f102e_mlb = ConstDataLoad u8x1 0 %tp
+      %ml = Cast $f102e_mlb
+      $f102e_end = CmpEq %ml 0
+      BrIf $f102e_end 1
+      $f102e_ms = Add %tp 1
+      $f102e_ep = Add $f102e_ms %ml
+      $f102e_elb = ConstDataLoad u8x1 0 $f102e_ep
+      %el = Cast $f102e_elb
+      $f102e_es = Add $f102e_ep 1
+      $f102e_eqlen = CmpEq %ml %mtrim
+      If $f102e_eqlen
+        %ok = 1
+        %i = 0
+        Block
+          Loop
+            $f102e_cl = CmpLt %i %ml
+            $f102e_cd = MaskNot $f102e_cl
+            BrIf $f102e_cd 1
+            $f102e_a1 = Add %moff %i
+            $f102e_ab = RegionLoad u8x1 13 $f102e_a1
+            $f102e_ai = Cast $f102e_ab
+            $f102e_mgeA = CmpGt $f102e_ai 64
+            $f102e_mleZ = CmpLt $f102e_ai 91
+            $f102e_misU = MaskAnd $f102e_mgeA $f102e_mleZ
+            If $f102e_misU
+              $f102e_ai2 = Add $f102e_ai 32
+              $f102e_b1 = Add $f102e_ms %i
+              $f102e_bb = ConstDataLoad u8x1 0 $f102e_b1
+              $f102e_bi = Cast $f102e_bb
+              $f102e_meq = CmpEq $f102e_ai2 $f102e_bi
+              $f102e_mne = MaskNot $f102e_meq
+              If $f102e_mne
+                %ok = 0
+                Br 3
+              End
+            Else
+              $f102e_b2 = Add $f102e_ms %i
+              $f102e_bb2 = ConstDataLoad u8x1 0 $f102e_b2
+              $f102e_bi2 = Cast $f102e_bb2
+              $f102e_meq2 = CmpEq $f102e_ai $f102e_bi2
+              $f102e_mne2 = MaskNot $f102e_meq2
+              If $f102e_mne2
+                %ok = 0
+                Br 3
+              End
+            End
+            %i = Add %i 1
+            Br 0
+          End
+        End
+        $f102e_mhit = CmpEq %ok 1
+        If $f102e_mhit
+          %i = 0
+          Block
+            Loop
+              $f102e_wl = CmpLt %i %el
+              $f102e_wd = MaskNot $f102e_wl
+              BrIf $f102e_wd 1
+              $f102e_xs = Add $f102e_es %i
+              $f102e_xb = ConstDataLoad u8x1 0 $f102e_xs
+              $f102e_xd = Add %dst %i
+              RegionStore u8x1 13 $f102e_xd $f102e_xb
+              %i = Add %i 1
+              Br 0
+            End
+          End
+          Return %el
+        End
+      End
+      %tp = Add $f102e_es %el
+      Br 0
+    End
+  End
+End
+# 3. Fallback "bin"
+%i = 0
+Block
+  Loop
+    $f102e_bl = CmpLt %i S_EXT_BIN.len
+    $f102e_bd = MaskNot $f102e_bl
+    BrIf $f102e_bd 1
+    $f102e_bs = Add S_EXT_BIN.off %i
+    $f102e_bb3 = ConstDataLoad u8x1 0 $f102e_bs
+    $f102e_bdp = Add %dst %i
+    RegionStore u8x1 13 $f102e_bdp $f102e_bb3
+    %i = Add %i 1
+    Br 0
+  End
+End
+End S_EXT_BIN.len
 
 output $fn_176
