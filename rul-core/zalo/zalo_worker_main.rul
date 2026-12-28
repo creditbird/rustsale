@@ -342,7 +342,7 @@ func_region_effect func=zdb::update_auth_status slots=19..=22,39 pre=owned post=
 func_region_effect func=zdb::set_conn_status slots=19..=22,39 pre=owned post=owned
 func_region_effect func=zcaapi::init slots=36..=38 pre=owned post=owned
 func_region_effect func=zdom::init slots=41,42 pre=owned post=owned
-func_region_effect func=zdom::dispatch_op slots=2..=14,19..=31,36..=42 pre=owned post=owned
+func_region_effect func=zdom::dispatch_op slots=2..=31,34..=42 pre=owned post=owned
 func_region_effect func=zcaws::request_old_messages_since slots=6..=8,16..=18,34,35 pre=owned post=owned
 func_region_effect func=zcaws::request_old_reactions_since slots=6..=8,16..=18,34,35 pre=owned post=owned
 func_region_effect func=zdb::get_sync_checkpoint slots=19..=22,39,40 pre=owned post=owned
@@ -2410,7 +2410,13 @@ local %lok = 12
 local %isp = 13
 $w64_fd = Call zcaws::get_fd()
 $w64_live = CmpGt $w64_fd -1
-If $w64_live
+$w64_qcnt = RegionLoad i64x1 35 43
+$w64_hasq = CmpGt $w64_qcnt 0
+$w64_pcls = RegionLoad i64x1 35 44
+$w64_hasc = CmpEq $w64_pcls 1
+$w64_q1 = MaskOr $w64_live $w64_hasq
+$w64_do = MaskOr $w64_q1 $w64_hasc
+If $w64_do
   %n = 0
   Block
     Loop
@@ -3762,6 +3768,18 @@ Block
     $m65_w1 = CmpEq $m65_want 1
     If $m65_w1
       %tms = 50
+    End
+    # RS #729: drain any interleaved WS events queued during wait_upload_url (or buffered rx bytes) immediately
+    $m65_qcnt = RegionLoad i64x1 35 43
+    $m65_pcls = RegionLoad i64x1 35 44
+    $m65_rxl = RegionLoad i64x1 35 11
+    $m65_hq = CmpGt $m65_qcnt 0
+    $m65_hc = CmpEq $m65_pcls 1
+    $m65_hr = CmpGt $m65_rxl 0
+    $m65_q1 = MaskOr $m65_hq $m65_hc
+    $m65_q2 = MaskOr $m65_q1 $m65_hr
+    If $m65_q2
+      %tms = 0
     End
     # RS #454 T3: idle point of the poll loop: give payload-grown scratch regions (8-16 MiB uploads/downloads) back to the OS
     _ = Call zdom::trim_scratch()

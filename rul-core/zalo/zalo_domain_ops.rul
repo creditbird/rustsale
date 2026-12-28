@@ -103,6 +103,12 @@ import region zdb.s8 31
 import region zdb.s64 32
 import region pxy.buf 33
 import region pxy.st 34
+import region ws.rx 35
+import region ws.tx 36
+import region ws.payload 37
+import region ws.meta 38
+import region zcaws.ev 39
+import region zcaws.state 40
 
 import func json::init 0
 import func json::parse 1
@@ -540,6 +546,43 @@ proof 189 rule=func_region_effect func=98 slot=33 pre=owned post=owned
 proof 190 rule=func_region_effect func=98 slot=34 pre=owned post=owned
 proof 191 rule=func_region_effect func=99 slot=33 pre=owned post=owned
 proof 192 rule=func_region_effect func=99 slot=34 pre=owned post=owned
+# RS #729: ws.* + zcaws.* regions used by zcaapi::dispatch (upload_attachment WS cmd=601 wait)
+proof auto rule=region_decl target=35 lo=0 hi=67108880 witness=u8:plain
+proof auto rule=region_decl target=36 lo=0 hi=67108880 witness=u8:plain
+proof auto rule=region_decl target=37 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=38 lo=0 hi=16 witness=i64:plain
+proof auto rule=region_decl target=39 lo=0 hi=16777216 witness=u8:plain
+proof auto rule=region_decl target=40 lo=0 hi=128 witness=i64:plain
+func_region_effect func=zcaapi::dispatch slots=35..=40 pre=owned post=owned
+func_region_effect func=86 slots=35..=40 pre=owned post=owned
+func_region_effect func=92 slots=35..=40 pre=owned post=owned
+func_region_effect func=93 slots=35..=40 pre=owned post=owned
+func_region_effect func=94 slots=35..=40 pre=owned post=owned
+func_region_effect func=95 slots=35..=40 pre=owned post=owned
+func_region_effect func=96 slots=35..=40 pre=owned post=owned
+func_region_effect func=97 slots=35..=40 pre=owned post=owned
+func_region_effect func=98 slots=35..=40 pre=owned post=owned
+func_region_effect func=99 slots=35..=40 pre=owned post=owned
+func_region_effect func=100 slots=35..=40 pre=owned post=owned
+func_region_effect func=101 slots=35..=40 pre=owned post=owned
+func_region_effect func=102 slots=35..=40 pre=owned post=owned
+func_region_effect func=103 slots=35..=40 pre=owned post=owned
+func_region_effect func=104 slots=35..=40 pre=owned post=owned
+func_region_effect func=zdom::dispatch_op slots=35..=40 pre=owned post=owned
+func_region_effect func=108 slots=35..=40 pre=owned post=owned
+func_region_effect func=zdom::sync_group_history_conv slots=35..=40 pre=owned post=owned
+func_region_effect func=110 slots=35..=40 pre=owned post=owned
+func_region_effect func=111 slots=35..=40 pre=owned post=owned
+func_region_effect func=117 slots=35..=40 pre=owned post=owned
+func_region_effect func=118 slots=35..=40 pre=owned post=owned
+func_region_effect func=119 slots=35..=40 pre=owned post=owned
+func_region_effect func=120 slots=35..=40 pre=owned post=owned
+func_region_effect func=123 slots=35..=40 pre=owned post=owned
+func_region_effect func=131 slots=35..=40 pre=owned post=owned
+func_region_effect func=141 slots=35..=40 pre=owned post=owned
+func_region_effect func=142 slots=35..=40 pre=owned post=owned
+func_region_effect func=143 slots=35..=40 pre=owned post=owned
+func_region_effect func=148 slots=35..=40 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -930,6 +973,9 @@ data seg 0 {
   S_382 = "not_found: zalo_stranger_search_blocked (zalo error_code="
   S_383 = "document"
   S_384 = "forceFile"
+  S_385 = "mimeType"
+  S_386 = "provider_failure: Zalo upload WS timeout waiting for fileUrl (rc=-16)"
+  S_387 = "provider_failure: Zalo WS disconnected while waiting for fileUrl (rc=-14)"
 }
 
 # func 15: pack_span
@@ -2604,6 +2650,16 @@ If $f86_is_9
   $f86_e9 = Call 151(ERR_PROVIDER_FAILURE, $f86_zerr, $f86_http)
   Return $f86_e9
 End
+$f86_is_16 = CmpEq $f86_rc -16
+If $f86_is_16
+  $f86_e16 = Call 16(ERR_PROVIDER_FAILURE, S_386.off, S_386.len)
+  Return $f86_e16
+End
+$f86_is_14 = CmpEq $f86_rc -14
+If $f86_is_14
+  $f86_e14 = Call 16(ERR_PROVIDER_FAILURE, S_387.off, S_387.len)
+  Return $f86_e14
+End
 $f86_is_15 = CmpEq $f86_rc -15
 If $f86_is_15
   $f86_e15 = Call 16(ERR_PROVIDER_FAILURE, S_378.off, S_378.len)
@@ -3111,15 +3167,20 @@ If $f93_has_st
     RegionStore i64x1 1 10 0
     RegionStore i64x1 1 11 0
   Else
+    %cid = Call 125()
     _ = Call 44()
     _ = Call 49(S_42.off, S_42.len)
     _ = Call 52(COL_A, %tid_len)
     _ = Call 49(S_43.off, S_43.len)
     _ = Call 50(%is_grp)
+    _ = Call 49(S_294.off, S_294.len)
+    _ = Call 50(%cid)
     _ = Call 49(S_62.off, S_62.len)
     _ = Call 52(ATT_PATH_SCR, %fp_l)
     _ = Call 49(S_63.off, S_63.len)
     _ = Call 52(COL_D, %fn_l)
+    _ = Call 49(S_385.off, S_385.len)
+    _ = Call 52(ATT_MIME_SCR, %mime_l)
     $f93_is_doc = Call 29(ATT_MT_SCR, %mt_l, S_383.off, S_383.len)
     $f93_is_fil = Call 29(ATT_MT_SCR, %mt_l, S_370.off, S_370.len)
     $f93_doc_or_fil = BitOr $f93_is_doc $f93_is_fil
@@ -3139,7 +3200,6 @@ If $f93_has_st
     _ = Call 52(COL_A, %tid_len)
     _ = Call 49(S_43.off, S_43.len)
     _ = Call 50(%is_grp)
-    %cid = Call 125()
     _ = Call 49(S_294.off, S_294.len)
     _ = Call 50(%cid)
     _ = Call 49(S_64.off, S_64.len)
