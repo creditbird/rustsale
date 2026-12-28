@@ -6,7 +6,7 @@ cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 // Compiled via `bun rul-core/tg/tools/wlc.ts` -> `rul-core/daemon/daemon_storage.rul`.
 
 region meta  "dch.meta"    0 i64 128     import;
-region paths "dch.paths"   1 u8  45056   import;
+region paths "dch.paths"   1 u8  49152   import;
 region buf   "dstore.buf"  2 u8  4194304 export;
 region aux   "dstore.aux"  3 u8  16384   export;
 region jsrc  "json.src"    4 u8  4194304 import;

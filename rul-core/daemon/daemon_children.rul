@@ -29,6 +29,7 @@ export func dch::has_enabled_zalo 30
 export func dch::emit_conv_invalidated 31
 export func dch::has_enabled_tg 33
 export func dch::has_enabled_wa 34
+export func dch::has_enabled_webhooks 36
 ffi 0 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="fork" params=none ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64 worker_safe=true
@@ -51,11 +52,11 @@ ffi 18 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_sa
 ffi 19 lib="libsqlite3.so.0" sym="sqlite3_busy_timeout" params=i64,i64 ret=i64 worker_safe=true
 ffi 20 lib="libsqlite3.so.0" sym="sqlite3_exec" params=i64,ptr_nul,i64,i64,i64 ret=i64 worker_safe=true
 ffi 21 lib="libc.so.6" sym="sigprocmask" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
-data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\nSELECT 1 FROM channel_accounts WHERE channel = 'whatsapp' AND enabled = ? LIMIT 1telegram.downloadMediaconversationNetwork.downloadWhatsappMediaPRAGMA busy_timeout=5000;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;\0"
+data seg 0 "/dev/null\0{\"id\":,\"op\":\"\",\"args\":{\"h\":{\"id\":1,\"op\":\"db.open\",\"args\":{\"path\":\"rustsale.db\",\"mode\":\"rw\"}}\n{\"id\":2,\"op\":\"db.open\",\"args\":{\"path\":\"administrative-catalog/catalog.db\",\"mode\":\"ro\"}}\npingengine.info{}\"event\":\"id\":\"h\":SELECT channel_account_id FROM channel_conversations WHERE id = ? LIMIT 1zalo.campaigns.startZaloOutreachconversationNetwork.searchStickersconversationNetwork.stickerDetailconversationNetwork.recallMessageconversationNetwork.setReactionconversationNetwork.deepScanGroupMembersconversationNetwork.syncZaloGroupHistoryconversationNetwork.sendZaloFriendRequestconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageoutbox.\"conversationId\":\"conversation_id\":\"targetConversationIds\":\"target_conversation_ids\":\"channelAccountId\":\"channel_account_id\":\"account_id\":\"sourceMessageId\":\"source_message_id\":\"channel\":\"zalo\"SELECT 1 FROM channel_conversations c JOIN channel_accounts a ON a.id = c.channel_account_id WHERE c.id = ? AND a.channel = 'zalo' LIMIT 1SELECT 1 FROM channel_accounts WHERE id = ? AND channel = 'zalo' LIMIT 1SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE m.id = ? AND a.channel = 'zalo' LIMIT 1license.util.importLeads.templates.testSmtpConnectioncampaigns.sendEmailOutreachfacebook.discoverPagesfacebook.saveAccountcatalog.loadCountrygoogleMaps.googleMapsMore.conversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationNetwork.importGroupMembersconversationActions.messageReactionsconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessagemedia.infotelegram.conversationNetwork.startTelegramQrconversationNetwork.startTelegramPhoneconversationNetwork.submitTelegramCodeconversationNetwork.submitTelegramPasswordconversationNetwork.cancelTelegramLoginconversationNetwork.disconnectTelegramAccountconversationNetwork.telegramAccountsSELECT 1 FROM channel_accounts WHERE channel = 'telegram' AND enabled = ? LIMIT 1SELECT 1 FROM message_attachments ma JOIN messages m ON m.id = ma.message_id JOIN channel_conversations c ON c.id = m.conversation_id JOIN channel_accounts a ON a.id = c.channel_account_id WHERE ma.id = ? AND a.channel = 'telegram' LIMIT 1\"attachmentId\":\"attachment_id\":SELECT 1 FROM channel_accounts WHERE channel = 'zalo' AND enabled = ? LIMIT 1{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":,\"reason\":\"local_api\"}}\nSELECT 1 FROM channel_accounts WHERE channel = 'whatsapp' AND enabled = ? LIMIT 1telegram.downloadMediaconversationNetwork.downloadWhatsappMediaPRAGMA busy_timeout=5000;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA mmap_size=134217728;PRAGMA wal_autocheckpoint=1000;PRAGMA foreign_keys=ON;\0--data-dir\0SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_webhooks' AND 1 = ? LIMIT 1SELECT 1 FROM agent_webhooks WHERE enabled = ? LIMIT 1"
 proof 2 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
-proof 3 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=49152 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=524288 witness=u8:plain
-proof 5 rule=region_decl target=3 lo=0 hi=10485760 witness=u8:plain
+proof 5 rule=region_decl target=3 lo=0 hi=11534336 witness=u8:plain
 proof 6 rule=region_decl target=4 lo=0 hi=262144 witness=u8:plain
 proof 7 rule=region_decl target=5 lo=0 hi=512 witness=i64:plain
 proof 8 rule=func_sig target=0 lo=1 hi=i64 witness=i64
@@ -123,6 +124,7 @@ proof 117 rule=func_sig target=32 lo=3 hi=i64,i64,i64 witness=i64
 proof 118 rule=func_sig target=33 lo=0 hi=0 witness=i64
 proof 119 rule=func_sig target=34 lo=0 hi=0 witness=i64
 proof 120 rule=func_sig target=35 lo=1 hi=i64 witness=i64
+proof 121 rule=func_sig target=36 lo=0 hi=0 witness=i64
 func_region_effect func=29 slots=0..=5 pre=owned post=owned
 func_region_effect func=30 slots=0,1 pre=owned post=owned
 func_region_effect func=31 slots=0,3 pre=owned post=owned
@@ -130,6 +132,7 @@ func_region_effect func=32 slot=3 pre=owned post=owned
 func_region_effect func=33 slots=0,1 pre=owned post=owned
 func_region_effect func=34 slots=0,1 pre=owned post=owned
 func_region_effect func=35 slot=2 pre=owned post=owned
+func_region_effect func=36 slots=0,1 pre=owned post=owned
 # func 0: read_i32_le(i64) -> i64
 Func 0
 $0 = LocalGet 0
@@ -198,9 +201,14 @@ $4 = CmpGt $1 2
 If $4
 $5 = Add $1 2
 %2 = Mul $5 1048576
+$rl_is8 = CmpEq $1 8
+If $rl_is8
+%3 = 61
+Else
 $6 = Sub $1 3
 $7 = Mul $6 8
 %3 = Add $7 69
+End
 Else
 %2 = 1048576
 %3 = 30
@@ -546,9 +554,14 @@ If $2
 Else
 $3 = CmpGt $0 2
 If $3
+$sc_is8 = CmpEq $0 8
+If $sc_is8
+%1 = 56
+Else
 $4 = Sub $0 3
 $5 = Mul $4 8
 %1 = Add $5 64
+End
 Else
 %1 = 0
 End
@@ -637,11 +650,14 @@ End 0
 # func 7: dch::init() -> i64
 $f7 = Func 7
 RegionNew 0 128
-RegionNew u8x1 1 45056
+RegionNew u8x1 1 49152
 RegionNew u8x1 2 524288
-RegionNew u8x1 3 10485760
+RegionNew u8x1 3 11534336
 RegionNew u8x1 4 262144
 RegionNew 5 512
+RegionStore 0 57 -1
+RegionStore 0 58 -1
+RegionStore 0 59 10
 RegionStore 0 1 -1
 RegionStore 0 2 -1
 RegionStore 0 5 10
@@ -2996,8 +3012,14 @@ Return 0
 End
 End
 $1 = Sub $0 3
+$es_is8 = CmpEq $0 8
+If $es_is8
+%11 = 56
+Else
 $2 = Mul $1 8
-$3 = Add $2 64
+%11 = Add $2 64
+End
+$3 = LocalGet 11
 $4 = ConstI64 1
 $5 = ConstI64 2
 $6 = ConstI64 4
@@ -3082,6 +3104,38 @@ $36 = RegionLoad 0 $13
 $37 = RegionLoad 0 32
 $38 = RegionLoad 0 23
 $39 = RegionLoad 0 24
+$es_ch8 = CmpEq $0 8
+If $es_ch8
+%12 = 0
+Block
+Loop
+$wh_ci = LocalGet 12
+$wh_clt = CmpLt $wh_ci 11
+$wh_cdn = MaskNot $wh_clt
+BrIf $wh_cdn 1
+$wh_cs = Add 2994 $wh_ci
+$wh_cb = ConstDataLoad u8x1 0 $wh_cs
+$wh_cd = Add 19456 $wh_ci
+RegionStore u8x1 1 $wh_cd $wh_cb
+%12 = Add $wh_ci 1
+Br 0
+End
+End
+$wh_ddl = RegionLoad 0 20
+$wh_ddl1 = Add $wh_ddl 1
+RegionLease u8x1 1
+$wh_b0l = Add $36 1
+$wh_b0 = FfiBuf 1 ptr_nul $15 $wh_b0l
+$wh_b1 = FfiBuf 1 ptr_nul $15 $wh_b0l
+$wh_fl = FfiBuf 1 ptr_ro 19456 11
+$wh_dd = FfiBuf 1 ptr_ro 0 $wh_ddl1
+$wh_nl = FfiBuf 1 ptr_ro -1 0
+$wh_z0 = ConstI64 0
+CallArg proof=1 a=$wh_dd b=$wh_nl c=$wh_z0
+FfiCall 5 $wh_b0 $wh_b1 $wh_fl
+RegionEndLease u8x1 1
+FfiCall 6 127
+End
 RegionLease u8x1 1
 $40 = Add $36 1
 $41 = FfiBuf 1 ptr_nul $15 $40
@@ -3148,8 +3202,14 @@ End 1
 Func 25
 $0 = LocalGet 0
 $1 = Sub $0 3
+$sc_c8 = CmpEq $0 8
+If $sc_c8
+%24 = 56
+Else
 $2 = Mul $1 8
-$3 = Add $2 64
+%24 = Add $2 64
+End
+$3 = LocalGet 24
 $4 = ConstI64 1
 $5 = ConstI64 2
 $6 = ConstI64 3
@@ -3587,8 +3647,14 @@ $0 = ConstI64 0
 %3 = $0
 $1 = LocalGet 0
 $2 = Sub $1 3
+$dr_c8 = CmpEq $1 8
+If $dr_c8
+%4 = 56
+Else
 $3 = Mul $2 8
-$4 = Add $3 64
+%4 = Add $3 64
+End
+$4 = LocalGet 4
 $5 = ConstI64 2
 $6 = Add $4 $5
 $7 = Add $4 5
@@ -3698,7 +3764,9 @@ $7 = Call 27(6)
 $8 = Add $6 $7
 $9 = Call 27(7)
 $10 = Add $8 $9
-End $10
+$wh_d = Call 27(8)
+$wh_tot = Add $10 $wh_d
+End $wh_tot
 # func 29: dch::wa_call(i64, i64) -> i64  (direct slot-1 call, no zalo/tg/sidecar re-routing)
 Func 29
 $0 = LocalGet 0
@@ -4139,4 +4207,14 @@ If $6
 Return 1
 End
 End 0
+# func 36: dch::has_enabled_webhooks() -> i64
+Func 36
+$t_ok = Call 19(1, 3005, 90)
+$t_eq = CmpEq $t_ok 1
+$t_no = MaskNot $t_eq
+If $t_no
+Return 0
+End
+$w_ok = Call 19(1, 3095, 54)
+End $w_ok
 output $f7

@@ -31,7 +31,7 @@ ffi 16 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 17 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 data seg 0 "/proc/self/exe\0/rsale-cli\0/opt/rsale/rsale-cli\0rsale-cli\0agent\0rpc\0rsale-agent\0{\"dataDir\":\"\",\"port\":,\"stdio\":,\"req\":}RSALE_CLI_BIN\0"
 proof 1 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
-proof 2 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=49152 witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=458752 witness=u8:plain
 proof 30 rule=region_decl target=3 lo=0 hi=4096 witness=u8:plain
 proof 31 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64

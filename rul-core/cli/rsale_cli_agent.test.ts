@@ -79,7 +79,7 @@ describe("agent setup", () => {
   const presets: [string[], string[]][] = [
     [["--preset", "readonly"], ["inbox", "timeline", "read"]],
     [[], ["inbox", "timeline", "read", "crm_write"]],
-    [["--preset", "full"], ["inbox", "timeline", "read", "crm_write", "send"]],
+    [["--preset", "full"], ["inbox", "timeline", "read", "crm_write", "send", "webhooks"]],
   ];
   for (const [flags, scopes] of presets) {
     test(`preset ${flags[1] ?? "default (crm)"}: scopes, 0600, no raw token in output`, () => {

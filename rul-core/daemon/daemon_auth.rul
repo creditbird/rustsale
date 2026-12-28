@@ -33,7 +33,7 @@ ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
-data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\nwritedaemon.sendFile\",\"conv_id\":,\"channel\":\"\",\"media_type\":\"\",\"size_bytes\":,\"sha256\":\"\",\"target\":\"conv:whatsapptelegramzaloemailmessengerunknown\"}\n"
+data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\nwritedaemon.sendFile\",\"conv_id\":,\"channel\":\"\",\"media_type\":\"\",\"size_bytes\":,\"sha256\":\"\",\"target\":\"conv:whatsapptelegramzaloemailmessengerunknown\"}\nwebhooks"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
@@ -420,12 +420,17 @@ End
 $147 = Call 10($134, 69, 5)
 $148 = CmpEq $147 1
 If $148
-%21 = BitOr %21 255
+%21 = BitOr %21 511
 End
 $wr_0 = Call 10($134, 202, 5)
 $wr_1 = CmpEq $wr_0 1
 If $wr_1
 %21 = BitOr %21 64
+End
+$wh_0 = Call 10($134, 349, 8)
+$wh_1 = CmpEq $wh_0 1
+If $wh_1
+%21 = BitOr %21 256
 End
 End
 %22 = Add $128 1
@@ -650,8 +655,8 @@ $53 = Call 8(64)
 $54 = CmpEq $53 1
 If $54
 RegionStore 10 263 64
-RegionStore 10 264 255
-Return 255
+RegionStore 10 264 511
+Return 511
 End
 End
 End -1
@@ -1130,6 +1135,27 @@ $aa_8 = Cast u8x1 $aa_6
 RegionStore u8x1 9 $aa_7 $aa_8
 %4 = Add $aa_7 1
 %41 = Add $aa_1 1
+Br 0
+End
+End
+End
+$awh_0 = CmpEq $0 256
+If $awh_0
+%43 = 0
+Block
+Loop
+$awh_1 = LocalGet 43
+$awh_2 = CmpLt $awh_1 8
+$awh_3 = MaskNot $awh_2
+BrIf $awh_3 1
+$awh_4 = Add 349 $awh_1
+$awh_5 = ConstDataLoad u8x1 0 $awh_4
+$awh_6 = Cast $awh_5
+$awh_7 = LocalGet 4
+$awh_8 = Cast u8x1 $awh_6
+RegionStore u8x1 9 $awh_7 $awh_8
+%4 = Add $awh_7 1
+%43 = Add $awh_1 1
 Br 0
 End
 End

@@ -10,9 +10,9 @@ region jtape "json.tape"    1 i64 4194304  import;
 region jstk  "json.stack"   2 i64 256      import;
 region jout  "json.out"     3 u8  4194304  import;
 region meta  "dch.meta"     4 i64 128      import;
-region paths "dch.paths"    5 u8  45056    import;
+region paths "dch.paths"    5 u8  49152    import;
 region tx    "dch.tx"       6 u8  524288   import;
-region rx    "dch.rx"       7 u8  10485760 import;
+region rx    "dch.rx"       7 u8  11534336 import;
 region ev    "dch.ev"       8 u8  262144   import;
 region evm   "dch.ev_meta"  9 i64 512      import;
 region buf   "ddesk.buf"   10 u8  3670016  export;
@@ -38,6 +38,9 @@ import json::unescape_str(2)       @jsrc,jtape,jout;
 import dch::stop_child(1)          @meta,paths;
 import dch::ensure_worker(0)       @meta,paths,tx,rx;
 import dch::drain_sidecar_events(1) @meta,paths,rx,ev,evm;
+import dch::ensure_sidecar(1)      @meta,paths;
+import dch::sidecar_call(3)        @meta,paths,tx,rx,ev,evm;
+import dch::has_enabled_webhooks(0) @meta,paths;
 import dpool::migrate_db(0)        @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb,pxy_buf,pxy_st,sv_cfg,sv_name,sv_val,sv_meta;
 import dpool::boot_pool(0)         @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb,pxy_buf,pxy_st,sv_cfg,sv_name,sv_val,sv_meta;
 import dpool::start_channel(1)     @jsrc,jtape,jstk,jout,meta,paths,tx,rx,ev,evm,pm,pb,pxy_buf,pxy_st,sv_cfg,sv_name,sv_val,sv_meta;
@@ -188,6 +191,15 @@ data OP_STORAGE_PFX str "storage.";
 data OP_S_SUMMARY  str "storage.summary";
 data OP_S_CLEAR    str "storage.clearCache";
 data OP_S_LIMIT    str "storage.setLimit";
+data OP_WH_PFX     str "webhooks.";
+data OP_WH_LIST    str "webhooks.list";
+data OP_WH_CREATE  str "webhooks.create";
+data OP_WH_UPDATE  str "webhooks.update";
+data OP_WH_DELETE  str "webhooks.delete";
+data OP_WH_TEST    str "webhooks.test";
+data K_CLIENT_NAME str "clientName";
+data J_CLIENT_DESK str "\"clientName\":\"desktop\"";
+data M_WH_MISS     str "rsale-webhook-worker is missing (ENOENT)";
 
 data J_NULL        str "null";
 data J_ID_PFX      str "{\"id\":";
@@ -878,6 +890,7 @@ export func boot_channels() {
   meta[55]  = check_bin_xok(20480, meta[54]);
   meta[95]  = check_bin_xok(36864, meta[94]);
   meta[103] = check_bin_xok(40960, meta[102]);
+  meta[63]  = check_bin_xok(45056, meta[62]);
   dpool::refresh_email_bin_avail();
 
   // 1. Always start rsale-rul-worker first so base rustsale.db schema exists
@@ -888,6 +901,11 @@ export func boot_channels() {
 
   // 3. Boot dynamic account pool (MAX_ACTIVE_ACCOUNTS = 32) with legacy cold-boot compatibility
   dpool::boot_pool();
+
+  // 4. RS #732: Auto-boot rsale-webhook-worker (slot 8) when any enabled webhook exists
+  if (meta[63] == 1 && dch::has_enabled_webhooks() == 1) {
+    dch::ensure_sidecar(8);
+  }
 
   if (meta[104] == 1) {
     meta[108] = 0;
@@ -1303,6 +1321,57 @@ func handle_desktop_line(reply_fd, line_off, line_len) {
     return wrc;
   }
 
+  // RS #732: webhooks.* management RPCs (trusted local desktop session -> sidecar slot 8)
+  if (tx_starts_cd(op_len, OP_WH_PFX.off, OP_WH_PFX.len) == 1) {
+    let is_wh_create = tx_eq_cd(op_len, OP_WH_CREATE.off, OP_WH_CREATE.len);
+    let is_wh_ok = is_wh_create;
+    if (is_wh_ok == 0 && tx_eq_cd(op_len, OP_WH_LIST.off, OP_WH_LIST.len) == 1) { is_wh_ok = 1; }
+    if (is_wh_ok == 0 && tx_eq_cd(op_len, OP_WH_UPDATE.off, OP_WH_UPDATE.len) == 1) { is_wh_ok = 1; }
+    if (is_wh_ok == 0 && tx_eq_cd(op_len, OP_WH_DELETE.off, OP_WH_DELETE.len) == 1) { is_wh_ok = 1; }
+    if (is_wh_ok == 0 && tx_eq_cd(op_len, OP_WH_TEST.off, OP_WH_TEST.len) == 1) { is_wh_ok = 1; }
+    if (is_wh_ok == 0) {
+      return reply_err(reply_fd, id_len, -104, sp(M_BAD_OP.off, M_BAD_OP.len));
+    }
+    if (meta[63] == 0) {
+      meta[63] = check_bin_xok(45056, meta[62]);
+    }
+    if (meta[63] == 0) {
+      return reply_err(reply_fd, id_len, -105, sp(M_WH_MISS.off, M_WH_MISS.len));
+    }
+    if (is_wh_create == 1 && (argsn < 0 || find_key(argsn, K_CLIENT_NAME.off, K_CLIENT_NAME.len) < 0)) {
+      if (args_len < 2 || tx[256] != 123 || tx[256 + args_len - 1] != 125) {
+        tx[256] = 123;
+        let k = 0;
+        while (k < J_CLIENT_DESK.len) { tx[257 + k] = cd[J_CLIENT_DESK.off + k]; k += 1; }
+        tx[257 + J_CLIENT_DESK.len] = 125;
+        args_len = J_CLIENT_DESK.len + 2;
+      } else if (args_len + J_CLIENT_DESK.len + 2 <= 260000) {
+        let has_field = 0;
+        let scan = 1;
+        while (scan < args_len - 1) {
+          let chb = tx[256 + scan];
+          if (chb != 32 && chb != 9 && chb != 10 && chb != 13) { has_field = 1; break; }
+          scan += 1;
+        }
+        let wp = 256 + args_len - 1;
+        if (has_field == 1) {
+          tx[wp] = 44;
+          wp += 1;
+        }
+        let k = 0;
+        while (k < J_CLIENT_DESK.len) { tx[wp + k] = cd[J_CLIENT_DESK.off + k]; k += 1; }
+        wp += J_CLIENT_DESK.len;
+        tx[wp] = 125;
+        args_len = (wp + 1) - 256;
+      }
+    }
+    let wrlen = dch::sidecar_call(8, op_len, args_len);
+    if (wrlen <= 0) {
+      return reply_err(reply_fd, id_len, -105, sp(M_CH_UNAVAIL.off, M_CH_UNAVAIL.len));
+    }
+    return rewrite_and_send_child_reply(reply_fd, id_len, wrlen);
+  }
+
   // Fast-path in-process daemon / storage / supervisor ping ops
   let is_ping = tx_eq_cd(op_len, OP_PING.off, OP_PING.len);
   let is_d_pfx = tx_starts_cd(op_len, OP_DAEMON_PFX.off, OP_DAEMON_PFX.len);
@@ -1469,6 +1538,7 @@ func pump_ndjson(in_fd, reply_fd, is_unix) {
 func shutdown_primary(http_fd) {
   // Stop every pool worker + ephemeral login + sidecar + worker cleanly (0 zombies)
   dpool::shutdown_all();
+  dch::stop_child(8);
   dch::stop_child(7);
   dch::stop_child(6);
   dch::stop_child(5);
@@ -1575,6 +1645,7 @@ export func poll_and_step(http_fd, wait_ms) {
   let idx_s4   = -1;
   let idx_s5   = -1;
   let idx_s6   = -1;
+  let idx_s8   = -1;
 
   let sigfd = ld64le(D_SIGFD);
   if (sigfd >= 0)     { idx_sig  = nfds; nfds = add_poll(nfds, sigfd); }
@@ -1586,6 +1657,7 @@ export func poll_and_step(http_fd, wait_ms) {
   if (meta[74] >= 0)  { idx_s4   = nfds; nfds = add_poll(nfds, meta[74]); }
   if (meta[82] >= 0)  { idx_s5   = nfds; nfds = add_poll(nfds, meta[82]); }
   if (meta[90] >= 0)  { idx_s6   = nfds; nfds = add_poll(nfds, meta[90]); }
+  if (meta[58] >= 0)  { idx_s8   = nfds; nfds = add_poll(nfds, meta[58]); }
 
   // Add all active pool slot stdouts (up to 32)
   let s = 0;
@@ -1661,6 +1733,9 @@ export func poll_and_step(http_fd, wait_ms) {
   }
   if (idx_s6 >= 0 && (ld16le(D_POLL + idx_s6 * 8 + 6) & 25) != 0) {
     dch::drain_sidecar_events(6);
+  }
+  if (idx_s8 >= 0 && (ld16le(D_POLL + idx_s8 * 8 + 6) & 25) != 0) {
+    dch::drain_sidecar_events(8);
   }
 
   // Detect any unexpected child exit, schedule backoff recovery, and push daemon-channel-state

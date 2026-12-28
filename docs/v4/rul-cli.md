@@ -1,13 +1,13 @@
 # `rsale-cli` — CLI-First Pure-Rul Tool (`RS #457` / `RS #570` Wave 2 / `RS #571` Wave 3 / `RS #572` Wave 4)
 
-`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `37/64` regions). It covers all **25 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
+`rsale-cli` is RSale's standalone **100% pure-Rul Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `37/64` regions). It covers all **26 command groups** over `rsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
 
 - **Binary & aliases:**
   - Canonical binary: `/opt/rsale/rsale-cli` -> `/usr/bin/rsale-cli`
   - **Headless container & build dir:** `/usr/bin/rsale` links directly to `rsale-cli`
   - **Desktop Linux packages:** `/usr/bin/rsale` launches the **GUI** (`/usr/bin/rustsale-v4`), so desktop users invoke `rsale-cli` for the CLI
   - **Legacy compat symlinks:** `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rsale/rustsale-cli` all resolve to `rsale-cli`
-- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md). Top-level `rsale-cli --help` is `1,367 B` (`26` lines, `<= 26` lines / `2,200 B`).
+- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md). Top-level `rsale-cli --help` is `1,424 B` (`26` lines, `<= 26` lines / `2,200 B`).
 
 ---
 
@@ -72,10 +72,11 @@ Explicit CLI flags always override environment variables:
 | `RSALE_SMTP_PASSWORD` | `rsale-cli smtp create` (legacy compat) / `email` fallback | Legacy alias `smtp create` still accepts `--password <p>` for backward compatibility, preferring env/stdin and zeroing RAM |
 | `RSALE_FB_TOKEN` | `rsale-cli facebook pages` | `--token <fb-token>` |
 | `RSALE_TG_PASSWORD` | `rsale-cli auth telegram-password` | Reads 1 line from `stdin` if unset; `--password` on argv is **strictly forbidden** (exit `2`), never echoed/logged, and RAM buffers are zero-filled right after RPC |
+| `RSALE_WEBHOOK_SECRET` | `rsale-cli webhooks create\|update` | Fallback when neither `--secret-env <VAR>`, `--secret-stdin`, nor `--clear-secret` is passed (legacy fallback `RUSTSALE_WEBHOOK_SECRET`); `--secret` / `--signing-secret` on argv is **strictly forbidden** (exit `2`), and RAM buffers are zero-filled right after RPC |
 
 ---
 
-## 3. Command Groups (25 Groups)
+## 3. Command Groups (26 Groups)
 
 Run `rsale-cli <group> --help` for concise per-group flags.
 
@@ -84,7 +85,7 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 | `agent` | AI client setup, see [`agent` below](#agent--ai-client-setup): `status`, `setup`, `print-config`, `skill`. |
 | `serve` | `exec`s `rsale-daemon` (`$RSALE_DAEMON_BIN` -> `$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rsale/rsale-daemon`). `--data-dir` is optional (uses the [data directory rule](#data-directory-resolution), creating missing parents `0700`); forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects empty/invalid `--data-dir`, `'` in values, or overlong paths/commands (exit 2). |
 | `status` | Checks `GET /healthz` and `daemon.status`. Exits `1` if either fails. |
-| `token` | `create --name <client> --scopes <csv> [--data-dir <dir>]` (scopes: `inbox,timeline,read,crm_write,send`; prints `rs_<64 hex>` once, writes SHA-256 atomically `0600` to `local-api-clients.json`), `list [--data-dir <dir>]` (never prints token/hash), `revoke --name <client> [--purge] [--data-dir <dir>]`. |
+| `token` | `create --name <client> --scopes <csv> [--data-dir <dir>]` (scopes: `inbox,timeline,read,crm_write,send,webhooks,admin`; prints `rs_<64 hex>` once, writes SHA-256 atomically `0600` to `local-api-clients.json`), `list [--data-dir <dir>]` (never prints token/hash), `revoke --name <client> [--purge] [--data-dir <dir>]`. |
 | `auth` | `status`, `zalo-qr [--wait-sec <N>] [--ascii]`, `whatsapp-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]`, `telegram-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]` (ephemeral `--login-only`, auto-generates safe `cli-<16hex>` `attemptId` when omitted), `telegram-phone --phone <+...> [--attempt-id <id>]`, `telegram-code --attempt-id <id> --code <otp>`, `telegram-password --attempt-id <id>` (reads `RSALE_TG_PASSWORD` or `stdin`; rejects `--password` argv with exit `2`, zero-fills RAM), `disconnect-zalo --imei <i>`, `disconnect-whatsapp --account-id <A>`, `disconnect-telegram --account-id <A>`, `telegram-accounts`, `telegram-sync`, `telegram-status`. |
 | `accounts` | `list [--channel <zalo\|whatsapp\|telegram\|email\|messenger>] [--status active\|paused\|disconnected]`, `pause --id <N>`, `resume --id <N>`, `set-default --id <N>`, `set-label --id <N> --label <str> [--color <tok>]`, `set-proxy --id <N> --proxy <url\|none>` (`none` sends `"proxyUrl": null`), `test-proxy [--id <N>] [--proxy <url>]` (`accounts.testProxy`), `health [--id <N>]`. |
 | `inbox` | `list [--limit <N>] [--channel <ch>] [--account-id <N>]`, `unread [--limit <N>] [--channel <ch>] [--account-id <N>]` (`--account-id` must be integer `>= 1`). |
@@ -106,6 +107,7 @@ Run `rsale-cli <group> --help` for concise per-group flags.
 | `license` | `status` — cached license status and hardware id. |
 | `backup` | `[--output <file>] [--db <path>] [--force] [--json]` — creates a single `.rsbak` ZIP (`manifest.json` + `database.sqlite`, mode `0600`); refuses overwriting existing files unless `--force` is passed and never overwrites `--db` or its `-wal`/`-shm` sidecars; strips live sessions, cookies, tokens, and passwords; read-only against the live DB. |
 | `restore` | `--input <file> [--db <path>] [--dry-run] [--json]` — idempotent merge from `.rsbak` or `.db`; writes `<db>.pre-restore-<ts>.bak` (`0600`) first and preserves live sessions. |
+| `webhooks` | Outbound push webhook subscriptions (`webhooks` scope): `list [--enabled true\|false] [--channel <ch>]`, `create --name <name> (--url <url> \| --url-env <VAR>) [--channels <csv>] [--account-ids <csv>] [--include-groups true\|false] [--conversation-ids <csv>] [--sender-ids <csv>] [--project-code <code>] [--debounce-ms <ms>] [--max-wait-ms <ms>] [--enabled true\|false] [--secret-env <VAR> \| --secret-stdin]`, `update --id <N> [...flags] [--clear-secret]`, `enable --id <N>`, `disable --id <N>`, `delete --id <N>`, `test --id <N>`. Rejects `--secret` / `--signing-secret` on argv with exit `2`. |
 
 ### `agent` — AI client setup
 
@@ -119,7 +121,7 @@ rsale-cli agent skill
 | Subcommand | Behavior |
 |---|---|
 | `status [--json]` | Daemon `/healthz`, current token (source, client, scopes; never the token itself), bundled `SKILL.md` path (`embedded` when no file is installed), and detected Claude Desktop / Claude Code / Cursor / Codex / OpenCode / `~/.agents/skills` directories and MCP registration. |
-| `setup` | `--preset readonly` (`inbox,timeline,read`), `crm` (default, `+crm_write`), `full` (`+send`); `--name <client>` (default `rsale-agent`); `--data-dir <dir>`. Writes `local-api-clients.json` and `<data-dir>/cli.token`. A second run keeps the token unless the scopes or the registry entry no longer match. The raw token is printed only with `--show-token`. |
+| `setup` | `--preset readonly` (`inbox,timeline,read`), `crm` (default, `+crm_write`), `full` (`+send,webhooks`); `--name <client>` (default `rsale-agent`); `--data-dir <dir>`. Writes `local-api-clients.json` and `<data-dir>/cli.token`. A second run keeps the token unless the scopes or the registry entry no longer match. The raw token is printed only with `--show-token`. |
 | `setup --install-skills` | Writes `rsale/SKILL.md` into `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.config/opencode/skills` only when that directory already exists; updates `~/.agents/skills/rsale-cli/SKILL.md` if present. |
 | `setup --register-mcp auto\|csv` | Merges the `rsale` server (`/usr/bin/rsale-mcp --stdio`) into the client config and keeps other servers. `auto` touches detected clients only. An existing config is backed up to `<file>.bak-<timestamp>` first; invalid JSON is refused and left unchanged. A non-default `--data-dir` is passed as `env.RSALE_DATA_DIR`. |
 | `print-config [--client c]` | Prints the snippet for `claude-desktop`, `claude-code`, `cursor`, `codex`, `opencode`, `openmausbot` or `http`; writes nothing. |
@@ -148,5 +150,5 @@ Files are written atomically (`O_EXCL` temp + rename) with mode `0600`; symlinke
 | `cli_token.rul` | Atomic `local-api-clients.json` (`0600`) create/list/revoke |
 | `cli_commands.rul` | Table-driven RPC dispatcher across business groups + `RSALE_SMTP_PASSWORD`/`RSALE_FB_TOKEN` fallback |
 | `cli_agent.rul` | `agent status\|setup\|print-config\|skill`; embeds a copy of `skills/rsale/SKILL.md` |
-| `cli_help.rul` | Tiered zero-token-bloat help (`0..24`, top-level `1,367 B`) |
+| `cli_help.rul` | Tiered zero-token-bloat help (`0..25`, top-level `1,424 B`) |
 | `cli_main.rul` | Entry point: group routing, `serve`, `status`, `auth` QR polling + `telegram-phone` / secure `telegram-password` |
