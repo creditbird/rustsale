@@ -130,6 +130,15 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
     });
   }
 
+  test("chat --help lists send-file with --as-document and keeps send-image (RS #727)", () => {
+    const res = runCli("chat", "--help");
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toContain("send-file");
+    expect(res.stdout).toContain("--as-document");
+    expect(res.stdout).toContain("--channel-account-id");
+    expect(res.stdout).toContain("send-image");
+  });
+
   test("unknown group --help exits with code 2", () => {
     const res = runCli("nonexistent", "--help");
     expect(res.exitCode).toBe(2);
@@ -300,6 +309,65 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
         paths: ["/tmp/rustsale-allowed-images/a.png", "/tmp/rustsale-allowed-images/b.jpg"],
         caption: 'Báo giá "VIP"',
       },
+    });
+    // RS #727: chat send-file routes to daemon.sendFile with --as-document & --channel-account-id
+    expect(
+      runRpc(
+        "chat",
+        "send-file",
+        "--id",
+        "42",
+        "--path",
+        "/tmp/a.mp4",
+        "--path",
+        "/tmp/b.pdf",
+        "--caption",
+        "Demo",
+        "--as-document",
+        "--channel-account-id",
+        "7",
+      ),
+    ).toEqual({
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: {
+        id: 42,
+        paths: ["/tmp/a.mp4", "/tmp/b.pdf"],
+        caption: "Demo",
+        as_document: true,
+        channelAccountId: 7,
+      },
+    });
+    expect(
+      runRpc(
+        "chat",
+        "send-file",
+        "--id",
+        "42",
+        "--path=/tmp/a.mp3",
+        "--as-document=false",
+      ),
+    ).toEqual({
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: {
+        id: 42,
+        paths: ["/tmp/a.mp3"],
+        as_document: false,
+      },
+    });
+    // RS #727: boundary 10 paths succeeds for chat send-file
+    const tenArgs = ["chat", "send-file", "--id", "42"];
+    const expectedTen: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const p = `/tmp/file-${i}.pdf`;
+      tenArgs.push("--path", p);
+      expectedTen.push(p);
+    }
+    expect(runRpc(...tenArgs)).toEqual({
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: { id: 42, paths: expectedTen },
     });
   });
 
@@ -749,6 +817,17 @@ describe("cli_commands.rul: JSON escaping, global flags & strict error handling"
       ["accounts", "health", "--id", "-3"],
       ["auth", "telegram-code", "--attempt-id", "a1"],
       ["auth", "telegram-code", "--code", "12345"],
+      // RS #727 chat send-file validation cases
+      ["chat", "send-file", "--path", "/tmp/a.pdf"], // missing --id
+      ["chat", "send-file", "--id", "0", "--path", "/tmp/a.pdf"], // id must be > 0
+      ["chat", "send-file", "--id", "-3", "--path", "/tmp/a.pdf"], // negative id
+      ["chat", "send-file", "--id", "abc", "--path", "/tmp/a.pdf"], // non-int id
+      ["chat", "send-file", "--id", "42"], // missing --path
+      ["chat", "send-file", "--id", "42", "--path", ""], // empty --path
+      ["chat", "send-file", "--id", "42", "--path", "/tmp/a.pdf", "--as-document", "yes"], // bad bool
+      ["chat", "send-file", "--id", "42", "--path", "/tmp/a.pdf", "--channel-account-id", "0"], // non-positive account id
+      ["chat", "send-file", "--id", "42", "--path", "/tmp/a.pdf", "--channel-account-id", "-1"],
+      ["chat", "send-file", "--id", "42", "--path", "/tmp/a.pdf", "--channel-account-id", "abc"],
     ];
 
     for (const args of badCases) {
@@ -766,6 +845,18 @@ describe("cli_commands.rul: JSON escaping, global flags & strict error handling"
     const args = ["chat", "send-image", "--id", "1"];
     for (let i = 0; i < 21; i++) {
       args.push("--path", `/tmp/img-${i}.png`);
+    }
+    const res = runCli(...args);
+    expect(res.exitCode).toBe(2);
+    const errObj = JSON.parse(res.stderr.trim()) as { ok: boolean; error: { code: string } };
+    expect(errObj.ok).toBe(false);
+    expect(errObj.error.code).toBe("USAGE_ERROR");
+  });
+
+  test("rejects chat send-file with > 10 --path flags (RS #727)", () => {
+    const args = ["chat", "send-file", "--id", "1"];
+    for (let i = 0; i < 11; i++) {
+      args.push("--path", `/tmp/file-${i}.pdf`);
     }
     const res = runCli(...args);
     expect(res.exitCode).toBe(2);

@@ -1,9 +1,9 @@
-# `rsale-mcp` — Thin 16-Tool Pure-Rul MCP Server
+# `rsale-mcp` — Thin 17-Tool Pure-Rul MCP Server
 
 `rsale-mcp` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~100 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `23/64` regions, no `bunx mcp-remote` proxy required).
 
 - **Binary & compat symlink:** `/opt/rsale/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
-- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`5,453 B`, ~1,211 cl100k tokens) with the **16 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 25-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~680 tokens).
+- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`6,343 B`, ~1,400 cl100k tokens) with the **17 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 25-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~738 tokens).
 
 ---
 
@@ -70,7 +70,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 
 ---
 
-## 3. The 16 Front-Line Tools (`tools/list` & `tools/call`)
+## 3. The 17 Front-Line Tools (`tools/list` & `tools/call`)
 
 | # | Tool | Scope | `POST /v1/rpc` Mapping | Input Constraints & Behavior |
 |---|---|---|---|---|
@@ -90,6 +90,19 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 | 14 | `templates_list` | readonly | `templates.list` | `{}` |
 | 15 | `campaigns_list` | readonly | `campaigns.unifiedCampaigns` | `{limit?: 1..200}` |
 | 16 | `dashboard_summary` | readonly | `dashboard.summary` | `{since?: string (days, e.g. "30")}` |
+| 17 | `send_file` | `send` | `daemon` / `daemon.sendFile` | `{id: int, paths: string[1..10], caption?: string (<=4000), as_document?: bool, channel_account_id?: int}` — sends images (`jpg/png/webp/gif`), video (`mp4/mov/webm/3gp`), audio (`mp3/ogg/m4a/aac/wav`), or documents (`pdf/docx/xlsx/pptx/csv/txt/zip`). Pre-daemon guard rejects relative paths, `..`/`\u002e\u002e`, NUL, `<1`/`>10` paths, and unknown properties. Forwards `channel_account_id` as `channelAccountId` and preserves structured daemon errors (`PATH_NOT_ALLOWED`, `FORBIDDEN_FILE_TYPE`, `UNSUPPORTED_MEDIA_TYPE`, `FILE_TOO_LARGE_FOR_CHANNEL`, `RATE_LIMITED`, `FORBIDDEN`). |
+
+### Per-Channel File Size Limits (`send_file` / `daemon.sendFile`)
+
+| Channel | Max File Size | Notes |
+|---|---|---|
+| WhatsApp | `16 MiB` media / `100 MiB` document | Pass `as_document: true` (CLI `--as-document`) for files/videos `> 16 MiB` up to `100 MiB` |
+| Telegram | `2000 MiB` | Native file & media ceiling |
+| Zalo | `10 MiB` image / `100 MiB` file & video | Images capped at `10 MiB`; documents & videos up to `100 MiB` |
+| Email (SMTP) | `24 MiB` MIME | Total MIME attachment ceiling |
+| Messenger | `25 MiB` | Platform attachment ceiling |
+
+Daemon directory allowlist: `RSALE_ALLOWED_MEDIA_DIRS` (fallback `RSALE_ALLOWED_IMAGE_DIRS`); rate limit: `RSALE_RATE_LIMIT_MEDIA_PER_MIN`.
 
 `readonly` = works with a token from `rsale-cli agent setup --preset readonly`.
 
