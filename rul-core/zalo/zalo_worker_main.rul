@@ -3769,16 +3769,14 @@ Block
     If $m65_w1
       %tms = 50
     End
-    # RS #729: drain any interleaved WS events queued during wait_upload_url (or buffered rx bytes) immediately
+    # RS #729 B1: drain any interleaved WS events queued in EVQ (or pending close) immediately;
+    # NEVER force %tms=0 on WS_ST_RX_LEN > 0 (partial TCP frame would busy-spin at ~95% CPU).
     $m65_qcnt = RegionLoad i64x1 35 43
     $m65_pcls = RegionLoad i64x1 35 44
-    $m65_rxl = RegionLoad i64x1 35 11
     $m65_hq = CmpGt $m65_qcnt 0
     $m65_hc = CmpEq $m65_pcls 1
-    $m65_hr = CmpGt $m65_rxl 0
     $m65_q1 = MaskOr $m65_hq $m65_hc
-    $m65_q2 = MaskOr $m65_q1 $m65_hr
-    If $m65_q2
+    If $m65_q1
       %tms = 0
     End
     # RS #454 T3: idle point of the poll loop: give payload-grown scratch regions (8-16 MiB uploads/downloads) back to the OS

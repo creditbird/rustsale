@@ -490,6 +490,8 @@ data seg 0 {
   K_FILE_ID = "fileId"
   K_FILE_URL = "fileUrl"
   K_URL = "url"
+  S_HTTPS_PFX = "https://"
+  S_HTTP_PFX = "http://"
   K_SEENS = "seens"
   K_GROUP_SEENS = "groupSeens"
   K_DELIVEREDS = "delivereds"
@@ -2096,13 +2098,13 @@ End
 $f58_c601a = CmpEq %cmd 601
 $f58_c601 = MaskAnd $f58_c601a $f58_s0
 If $f58_c601
+  local %c601_i = 25
+  local %c601_j = 26
+  local %c601_ok = 27
   %ev_kind = 13
   %arr_idx = Call 49(%pay_idx, K_CONTROLS.off, K_CONTROLS.len)
   $f58_hac = CmpGt %arr_idx -1
   If $f58_hac
-    local %c601_i = 25
-    local %c601_j = 26
-    local %c601_ok = 27
     %c601_i = 0
     Block
       Loop
@@ -2189,10 +2191,44 @@ If $f58_c601
       End
     End
   Else
-    $f58_drec = Call 78(%pay_idx)
-    $f58_drok = CmpEq $f58_drec 1
-    If $f58_drok
-      %ev_kind = 12
+    # RS #729 B2.3: without controls[], strictly require act_type == "file_done" before caching
+    $f58_dati = Call 49(%pay_idx, K_ACT_TYPE.off, K_ACT_TYPE.len)
+    $f58_dhat = CmpGt $f58_dati -1
+    If $f58_dhat
+      $f58_datl = Call json::unescape_str($f58_dati, 0)
+      $f58_dafd = CmpEq $f58_datl 9
+      If $f58_dafd
+        %c601_ok = 1
+        %c601_j = 0
+        Block
+          Loop
+            $f58_dfdl = CmpLt %c601_j 9
+            $f58_dfdd = MaskNot $f58_dfdl
+            BrIf $f58_dfdd 1
+            $f58_dfdb = RegionLoad u8x1 5 %c601_j
+            $f58_dfdi = Cast $f58_dfdb
+            $f58_dfco = Add K_ACT_FILE_DONE.off %c601_j
+            $f58_dfcb = ConstDataLoad u8x1 0 $f58_dfco
+            $f58_dfci = Cast $f58_dfcb
+            $f58_dfne = CmpEq $f58_dfdi $f58_dfci
+            $f58_dfbad = MaskNot $f58_dfne
+            If $f58_dfbad
+              %c601_ok = 0
+              Br 2
+            End
+            %c601_j = Add %c601_j 1
+            Br 0
+          End
+        End
+        $f58_disfd = CmpEq %c601_ok 1
+        If $f58_disfd
+          $f58_drec = Call 78(%pay_idx)
+          $f58_drok = CmpEq $f58_drec 1
+          If $f58_drok
+            %ev_kind = 12
+          End
+        End
+      End
     End
   End
 End
@@ -3662,9 +3698,28 @@ Block
                         %p = Add %p 1
                         $f77_vl2 = CmpLt %p %endp
                         $f77_vd2 = MaskNot $f77_vl2
-                        BrIf $f77_vd2 1
+                        If $f77_vd2
+                          Return 0
+                        End
                         $f77_chb2 = RegionLoad u8x1 5 %p
                         %ch = Cast $f77_chb2
+                        # RS #729 B2.2: reject control/unicode escapes (\r,\n,\t,\u,...); allow only \", \\, \/
+                        $f77_eqq = CmpEq %ch 34
+                        $f77_eqb = CmpEq %ch 92
+                        $f77_eqs = CmpEq %ch 47
+                        $f77_e1 = MaskOr $f77_eqq $f77_eqb
+                        $f77_eok = MaskOr $f77_e1 $f77_eqs
+                        $f77_ebad = MaskNot $f77_eok
+                        If $f77_ebad
+                          Return 0
+                        End
+                      End
+                      # RS #729 B2.2: reject ASCII control/space (<=32) and DEL/non-ASCII (>=127)
+                      $f77_clo = CmpLt %ch 33
+                      $f77_chi = CmpGt %ch 126
+                      $f77_cbad = MaskOr $f77_clo $f77_chi
+                      If $f77_cbad
+                        Return 0
                       End
                       $f77_fit = CmpLt %w %maxl
                       If $f77_fit
@@ -3672,12 +3727,14 @@ Block
                         $f77_outb = Cast u8x1 %ch
                         RegionStore u8x1 5 $f77_dp $f77_outb
                         %w = Add %w 1
+                      Else
+                        Return 0
                       End
                       %p = Add %p 1
                       Br 0
                     End
                   End
-                  Return %w
+                  Return 0
                 End
               End
             End
@@ -3705,6 +3762,8 @@ local %url_l = 3
 local %dk = 4
 local %tmp_i = 5
 local %ds_l = 6
+local %ui = 7
+local %scheme_ok = 8
 $f78_neg = CmpLt %cnt_idx 0
 If $f78_neg
   Return 0
@@ -3781,9 +3840,86 @@ If $f78_nu4
   %tmp_i = Call 49(%cnt_idx, K_URL.off, K_URL.len)
   %url_l = Call 76(%tmp_i, 1024, 2048)
 End
-$f78_nou = CmpLt %url_l 1
+$f78_nou = CmpLt %url_l 8
 If $f78_nou
   Return 0
+End
+# RS #729 B2.1: validate fileUrl before UPCACHE — require https:// or http:// and printable ASCII 33..126 only
+%scheme_ok = 0
+$f78_ge9 = CmpGt %url_l 8
+If $f78_ge9
+  %scheme_ok = 1
+  %ui = 0
+  Block
+    Loop
+      $f78_sl1 = CmpLt %ui S_HTTPS_PFX.len
+      $f78_sd1 = MaskNot $f78_sl1
+      BrIf $f78_sd1 1
+      $f78_up1 = Add 1024 %ui
+      $f78_ub1 = RegionLoad u8x1 5 $f78_up1
+      $f78_ui1 = Cast $f78_ub1
+      $f78_cp1 = Add S_HTTPS_PFX.off %ui
+      $f78_cb1 = ConstDataLoad u8x1 0 $f78_cp1
+      $f78_ci1 = Cast $f78_cb1
+      $f78_eq1 = CmpEq $f78_ui1 $f78_ci1
+      $f78_ne1 = MaskNot $f78_eq1
+      If $f78_ne1
+        %scheme_ok = 0
+        Br 2
+      End
+      %ui = Add %ui 1
+      Br 0
+    End
+  End
+End
+$f78_try_http = CmpEq %scheme_ok 0
+If $f78_try_http
+  %scheme_ok = 1
+  %ui = 0
+  Block
+    Loop
+      $f78_sl2 = CmpLt %ui S_HTTP_PFX.len
+      $f78_sd2 = MaskNot $f78_sl2
+      BrIf $f78_sd2 1
+      $f78_up2 = Add 1024 %ui
+      $f78_ub2 = RegionLoad u8x1 5 $f78_up2
+      $f78_ui2 = Cast $f78_ub2
+      $f78_cp2 = Add S_HTTP_PFX.off %ui
+      $f78_cb2 = ConstDataLoad u8x1 0 $f78_cp2
+      $f78_ci2 = Cast $f78_cb2
+      $f78_eq2 = CmpEq $f78_ui2 $f78_ci2
+      $f78_ne2 = MaskNot $f78_eq2
+      If $f78_ne2
+        %scheme_ok = 0
+        Br 2
+      End
+      %ui = Add %ui 1
+      Br 0
+    End
+  End
+End
+$f78_sbad = CmpEq %scheme_ok 0
+If $f78_sbad
+  Return 0
+End
+%ui = 0
+Block
+  Loop
+    $f78_vl = CmpLt %ui %url_l
+    $f78_vd = MaskNot $f78_vl
+    BrIf $f78_vd 1
+    $f78_vp = Add 1024 %ui
+    $f78_vb = RegionLoad u8x1 5 $f78_vp
+    $f78_vi = Cast $f78_vb
+    $f78_vlo = CmpLt $f78_vi 33
+    $f78_vhi = CmpGt $f78_vi 126
+    $f78_vbad = MaskOr $f78_vlo $f78_vhi
+    If $f78_vbad
+      Return 0
+    End
+    %ui = Add %ui 1
+    Br 0
+  End
 End
 _ = Call 74(512, %fid_l, 1024, %url_l)
 End 1

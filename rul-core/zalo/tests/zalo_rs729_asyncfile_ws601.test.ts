@@ -20,6 +20,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -164,6 +165,7 @@ describe("RS #729 Zalo asyncfile/upload WS cmd=601 fileUrl + extention + zca-js 
   let bin = "";
   let server: ReturnType<typeof Bun.serve> | null = null;
   let activeWs: any = null;
+  let wsUrlOverride: string | null = null;
   let uploadBehavior: UploadBehavior | null = null;
 
   const uploadCalls: UploadRec[] = [];
@@ -227,7 +229,7 @@ describe("RS #729 Zalo asyncfile/upload WS cmd=601 fileUrl + extention + zca-js 
               reaction: [base],
               chat_zalo: [base],
             },
-            zpw_ws: [`ws://127.0.0.1:${srv.port}/ws`],
+            zpw_ws: [wsUrlOverride ?? `ws://127.0.0.1:${srv.port}/ws`],
           };
           return Response.json({
             error_code: 0,
@@ -639,6 +641,253 @@ describe("RS #729 Zalo asyncfile/upload WS cmd=601 fileUrl + extention + zca-js 
         5000,
         "interleaved inbound message preserved even after upload timeout",
       );
+    } finally {
+      await sess.close();
+    }
+  }, 30000);
+
+  test("B1 regression: partial WS frame (4 header bytes of 1024 B frame) does NOT busy-spin CPU", async () => {
+    const readCpuTicks = (pid: number): number => {
+      const raw = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const rp = raw.lastIndexOf(")");
+      const fields = raw.slice(rp + 2).trim().split(/\s+/);
+      // fields[11]=utime (field 14), fields[12]=stime (field 15)
+      return Number(fields[11] ?? 0) + Number(fields[12] ?? 0);
+    };
+
+    let rawClientSock: net.Socket | null = null;
+    let upgradeCount = 0;
+    const rawSrv = net.createServer((sock) => {
+      rawClientSock = sock;
+      let reqBuf = "";
+      let sockUpgraded = false;
+      sock.on("data", (chunk) => {
+        if (sockUpgraded) return;
+        reqBuf += chunk.toString("latin1");
+        if (!reqBuf.includes("\r\n\r\n")) return;
+        const m = reqBuf.match(/Sec-WebSocket-Key:\s*([^\r\n]+)/i);
+        const key = (m?.[1] ?? "").trim();
+        const accept = createHash("sha1")
+          .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+          .digest("base64");
+        sock.write(
+          "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        );
+        sockUpgraded = true;
+        upgradeCount++;
+      });
+    });
+
+    await new Promise<void>((res) => rawSrv.listen(0, "127.0.0.1", () => res()));
+    const rawPort = (rawSrv.address() as net.AddressInfo).port;
+    wsUrlOverride = `ws://127.0.0.1:${rawPort}/ws`;
+    const sess = spawnWorkerSession("sess-b1-partial-ws", { RSALE_ZALO_UPLOAD_WS_TIMEOUT_MS: "2000" });
+
+    try {
+      expect((await sess.rpc("ping", {})).ok).toBe("pong");
+      const beforeUpgrades = upgradeCount;
+      const recon = await sess.rpc("zalo.reconnect", { imei: "imei-rs729" });
+      expect(recon.err).toBeUndefined();
+      await waitUntil(() => upgradeCount > beforeUpgrades && rawClientSock !== null, 5000, "raw TCP WS upgraded");
+
+      // Send ONLY the first 4 bytes of a 1024-byte binary WS frame (FIN=1, op=2, len=126 -> 0x0400)
+      rawClientSock!.write(Buffer.from([0x82, 0x7e, 0x04, 0x00]));
+      // Give the worker a moment to read those 4 bytes into ws.rx (WS_ST_RX_LEN == 4)
+      await new Promise((r) => setTimeout(r, 120));
+
+      const pid = sess.proc.pid!;
+      const ticks0 = readCpuTicks(pid);
+      await new Promise((r) => setTimeout(r, 1000));
+      const ticks1 = readCpuTicks(pid);
+      const deltaTicks = ticks1 - ticks0;
+      console.log(`[RS #729 B1] partial 4/1028 B WS frame CPU ticks over 1.0s: ${deltaTicks}`);
+      expect(deltaTicks).toBeLessThan(15);
+
+      // Worker remains responsive
+      expect((await sess.rpc("ping", {})).ok).toBe("pong");
+    } finally {
+      wsUrlOverride = null;
+      try {
+        rawClientSock?.destroy();
+      } catch {
+        /* ignore */
+      }
+      rawSrv.close();
+      await sess.close();
+    }
+  }, 30000);
+
+  test("B2.1/B2.2/B2.3 security regressions: reject control/NUL/space/javascript URLs, >2048 B stringified data URLs, and non-file_done cmd=601", async () => {
+    wsUrlOverride = null;
+    const sess = spawnWorkerSession("sess-b2-sec", { RSALE_ZALO_UPLOAD_WS_TIMEOUT_MS: "350" });
+    try {
+      expect((await sess.rpc("ping", {})).ok).toBe("pong");
+      activeWs = null;
+      const recon = await sess.rpc("zalo.reconnect", { imei: "imei-rs729" });
+      expect(recon.err).toBeUndefined();
+      await waitUntil(() => activeWs !== null, 5000, "WS connected (B2 security)");
+      await new Promise((r) => setTimeout(r, 150));
+
+      const vidBytes = Buffer.from("synthetic-b2-security-payload", "utf8");
+      const vidPath = path.join(sess.spool, "sec_clip.mp4");
+      fs.writeFileSync(vidPath, vidBytes, { mode: 0o600 });
+
+      // ---- B2.1a: CRLF, NUL, space, javascript: URLs all rejected -> timeout, 0 asyncfile/msg ----
+      sess.stage(10, "st-b21-reject", "video", "video/mp4", "sec_clip.mp4", vidPath, vidBytes.length);
+      uploadBehavior = async ({ params, pushWs }) => {
+        setTimeout(() => {
+          pushWs(makeFileDoneFrame("729201", "https://f64.mock.zalo.local/a.mp4\r\nX-Evil: 1"));
+          pushWs(makeFileDoneFrame("729201", "https://f64.mock.zalo.local/a\x00.mp4"));
+          pushWs(makeFileDoneFrame("729201", "https://f64.mock.zalo.local/has space.mp4"));
+          pushWs(makeFileDoneFrame("729201", "javascript:alert(1)"));
+        }, 25);
+        return { fileId: "729201", finished: 1, clientFileId: params.clientId };
+      };
+      const sendsBeforeB21a = sendCalls.length;
+      const rB21a = await sess.rpc("conversationActions.sendMessage", {
+        conversationId: 10,
+        stagedAttachmentId: "st-b21-reject",
+      });
+      expect(rB21a.err).toBeTruthy();
+      expect(rB21a.err.code).toBe(-314);
+      expect(sendCalls.length).toBe(sendsBeforeB21a);
+
+      // ---- B2.1b: malicious frames ignored; subsequent valid https:// URL succeeds ----
+      sess.stage(10, "st-b21-recover", "video", "video/mp4", "sec_clip.mp4", vidPath, vidBytes.length);
+      uploadBehavior = async ({ params, pushWs }) => {
+        setTimeout(() => {
+          pushWs(makeFileDoneFrame("729202", "javascript:alert(1)"));
+          pushWs(makeFileDoneFrame("729202", "https://f64.mock.zalo.local/bad\r\nurl"));
+        }, 20);
+        setTimeout(() => {
+          pushWs(makeFileDoneFrame("729202", "https://f64.mock.zalo.local/clean_729202.mp4"));
+        }, 70);
+        return { fileId: "729202", finished: 1, clientFileId: params.clientId };
+      };
+      const rB21b = await sess.rpc("conversationActions.sendMessage", {
+        conversationId: 10,
+        stagedAttachmentId: "st-b21-recover",
+      });
+      expect(rB21b.err).toBeUndefined();
+      expect(sendCalls[sendCalls.length - 1]!.params.fileUrl).toBe("https://f64.mock.zalo.local/clean_729202.mp4");
+
+      // ---- B2.2: stringified JSON data with >2048 B URL (plus escaped \n / truncated escape) rejected (no silent truncation!) ----
+      sess.stage(10, "st-b22-overlen", "video", "video/mp4", "sec_clip.mp4", vidPath, vidBytes.length);
+      uploadBehavior = async ({ params, pushWs }) => {
+        setTimeout(() => {
+          const overlongUrl = "https://f64.mock.zalo.local/" + "z".repeat(2600);
+          const fOverlong = encodeWsFrame(
+            601,
+            0,
+            encryptedWsPayload(2, WS_CIPHER_KEY_RAW, {
+              error_code: 0,
+              data: {
+                controls: [
+                  {
+                    content: {
+                      act_type: "file_done",
+                      fileId: "729203",
+                      data: JSON.stringify({ url: overlongUrl }),
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+          const fEscCtrl = encodeWsFrame(
+            601,
+            0,
+            encryptedWsPayload(2, WS_CIPHER_KEY_RAW, {
+              error_code: 0,
+              data: {
+                controls: [
+                  {
+                    content: {
+                      act_type: "file_done",
+                      fileId: "729203",
+                      data: '{"url":"https://f64.mock.zalo.local/a\\nb.mp4"}',
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+          const fTruncEsc = encodeWsFrame(
+            601,
+            0,
+            encryptedWsPayload(2, WS_CIPHER_KEY_RAW, {
+              error_code: 0,
+              data: {
+                controls: [
+                  {
+                    content: {
+                      act_type: "file_done",
+                      fileId: "729203",
+                      data: '{"url":"https://f64.mock.zalo.local/trunc\\',
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+          pushWs(fOverlong);
+          pushWs(fEscCtrl);
+          pushWs(fTruncEsc);
+        }, 25);
+        return { fileId: "729203", finished: 1, clientFileId: params.clientId };
+      };
+      const sendsBeforeB22 = sendCalls.length;
+      const rB22 = await sess.rpc("conversationActions.sendMessage", {
+        conversationId: 10,
+        stagedAttachmentId: "st-b22-overlen",
+      });
+      expect(rB22.err).toBeTruthy();
+      expect(rB22.err.code).toBe(-314);
+      expect(sendCalls.length).toBe(sendsBeforeB22);
+
+      // ---- B2.3: cmd=601 without controls[] with act_type="not_file_done" or missing act_type rejected ----
+      sess.stage(10, "st-b23-noctrl", "video", "video/mp4", "sec_clip.mp4", vidPath, vidBytes.length);
+      uploadBehavior = async ({ params, pushWs }) => {
+        setTimeout(() => {
+          const fWrongAct = encodeWsFrame(
+            601,
+            0,
+            encryptedWsPayload(2, WS_CIPHER_KEY_RAW, {
+              error_code: 0,
+              data: {
+                act_type: "not_file_done",
+                fileId: "729204",
+                url: "https://f64.mock.zalo.local/spoof_wrong_act.mp4",
+              },
+            }),
+          );
+          const fMissingAct = encodeWsFrame(
+            601,
+            0,
+            encryptedWsPayload(2, WS_CIPHER_KEY_RAW, {
+              error_code: 0,
+              data: {
+                fileId: "729204",
+                url: "https://f64.mock.zalo.local/spoof_no_act.mp4",
+              },
+            }),
+          );
+          pushWs(fWrongAct);
+          pushWs(fMissingAct);
+        }, 25);
+        return { fileId: "729204", finished: 1, clientFileId: params.clientId };
+      };
+      const sendsBeforeB23 = sendCalls.length;
+      const rB23 = await sess.rpc("conversationActions.sendMessage", {
+        conversationId: 10,
+        stagedAttachmentId: "st-b23-noctrl",
+      });
+      expect(rB23.err).toBeTruthy();
+      expect(rB23.err.code).toBe(-314);
+      expect(sendCalls.length).toBe(sendsBeforeB23);
     } finally {
       await sess.close();
     }

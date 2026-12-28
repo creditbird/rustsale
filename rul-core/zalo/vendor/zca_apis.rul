@@ -3425,6 +3425,14 @@ If $f103_is_af
   End
   $f103_nourl = CmpLt %furl_l 1
   If $f103_nourl
+    # RS #729 N1: guard RegionLen 31 >= 2048 before writing fid / reading url in zcaws.ev
+    $f103_evl = RegionLen 31
+    $f103_ev_sm1 = CmpLt $f103_evl %fid_l
+    $f103_ev_sm2 = CmpLt $f103_evl 2048
+    $f103_ev_bad = MaskOr $f103_ev_sm1 $f103_ev_sm2
+    If $f103_ev_bad
+      Return ZCA_ERR_WS_CLOSED
+    End
     # Copy fileId into zcaws.ev[0..fid_l) (region 31) and wait for WS cmd=601
     %i = 0
     Block
