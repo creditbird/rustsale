@@ -32,6 +32,7 @@ import json::node_kind(1)    @j_tape;
 import json::node_off(1)     @j_tape;
 import json::node_len(1)     @j_tape;
 import json::node_size(1)    @j_tape;
+import json::node_next(1)    @j_tape;
 import json::obj_find_key(3) @j_src,j_tape,j_out;
 import json::arr_get(2)      @j_tape;
 import json::read_i64(1)     @j_src,j_tape;
@@ -294,6 +295,32 @@ func j_find(obj, coff, clen) {
   return json::obj_find_key(obj, 0, clen);
 }
 
+// Return the LAST occurrence of key in a JSON object so daemon-appended trusted fields (clientName)
+// always override any duplicate key supplied earlier by an untrusted caller.
+func j_find_last(obj, coff, clen) {
+  if (obj < 0 || json::node_kind(obj) != J_OBJECT) { return -1; }
+  let end = json::node_next(obj);
+  let cur = obj + 1;
+  let found = -1;
+  while (cur < end && cur + 1 < end) {
+    let val = cur + 1;
+    let kl = json::unescape_str(cur, 0);
+    if (kl == clen) {
+      let eq = 1;
+      let i = 0;
+      while (i < clen) {
+        if (j_out[i] != cd[coff + i]) { eq = 0; break; }
+        i += 1;
+      }
+      if (eq == 1) { found = val; }
+    }
+    let nx = json::node_next(val);
+    if (nx <= cur) { break; }
+    cur = nx;
+  }
+  return found;
+}
+
 func j_find2(obj, c1o, c1l, c2o) {
   let idx = j_find(obj, c1o, c1l);
   if (idx >= 0) { return idx; }
@@ -451,9 +478,9 @@ func parse_crud_fields(args, is_create) {
     st[CRUD_URL_LEN] = l;
   } else if (is_create != 0) { return -1; }
 
-  // clientName / client_name
-  x = j_find(args, AK_CLIENT.off, AK_CLIENT.len);
-  if (x < 0) { x = j_find(args, AK_CLIENT_S.off, AK_CLIENT_S.len); }
+  // clientName / client_name (take last clientName so daemon-injected authenticated identity cannot be spoofed)
+  x = j_find_last(args, AK_CLIENT.off, AK_CLIENT.len);
+  if (x < 0) { x = j_find_last(args, AK_CLIENT_S.off, AK_CLIENT_S.len); }
   if (x >= 0) {
     if (json::node_kind(x) == J_NULL) { st[CRUD_HAS_CLIENT] = 1; st[CRUD_CLIENT_LEN] = 0; }
     else {

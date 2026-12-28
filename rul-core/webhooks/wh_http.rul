@@ -2624,21 +2624,21 @@ $fn_50 = Func 50
 local %hoff_0 = 0
 local %hlen_1 = 1
 local %i_2_0 = 2
-local %all_num_3_1 = 3
-local %has_leading_zero_oct_4_2 = 4
-local %at_lbl_5_3 = 5
-local %c_6_4 = 6
-local %nx_7_5 = 7
-local %t_7_6 = 7
-local %is_d_8_7 = 8
-local %t_9_8 = 9
-local %is_x_10_9 = 10
-local %only_dd_6_10 = 6
-local %c_7_11 = 7
+local %only_dd_3_1 = 3
+local %all_hex_lbl_4_2 = 4
+local %has_hex_pfx_5_3 = 5
+local %at_lbl_6_4 = 6
+local %c_7_5 = 7
+local %t_8_6 = 8
+local %is_d_9_7 = 9
+local %nx_10_8 = 10
+local %t_10_9 = 10
+local %is_h_11_10 = 11
 %i_2_0 = 0
-%all_num_3_1 = 1
-%has_leading_zero_oct_4_2 = 0
-%at_lbl_5_3 = 1
+%only_dd_3_1 = 1
+%all_hex_lbl_4_2 = 1
+%has_hex_pfx_5_3 = 0
+%at_lbl_6_4 = 1
 Block
 Loop proof=0
 $f50_1 = CmpLt %i_2_0 %hlen_1
@@ -2648,114 +2648,90 @@ Block
 $f50_3 = Add %hoff_0 %i_2_0
 $f50_4 = RegionLoad u8x1 0 $f50_3
 $f50_5 = Cast $f50_4
-%c_6_4 = $f50_5
-$f50_6 = CmpEq %c_6_4 46
+%c_7_5 = $f50_5
+$f50_6 = CmpEq %c_7_5 46
 If $f50_6
-%at_lbl_5_3 = 1
+%at_lbl_6_4 = 1
 Else
-$f50_7 = CmpEq %at_lbl_5_3 1
-$f50_8 = CmpEq %c_6_4 48
-$f50_9 = MaskAnd $f50_7 $f50_8
-$f50_10 = Add %i_2_0 1
-$f50_11 = CmpLt $f50_10 %hlen_1
-$f50_12 = MaskAnd $f50_9 $f50_11
-If $f50_12
-$f50_13 = Add %hoff_0 %i_2_0
-$f50_14 = Add $f50_13 1
-$f50_15 = RegionLoad u8x1 0 $f50_14
-$f50_16 = Cast $f50_15
-%nx_7_5 = $f50_16
-$f50_18 = CmpEq %nx_7_5 46
-$f50_17 = MaskNot $f50_18
-If $f50_17
-%has_leading_zero_oct_4_2 = 1
+$f50_8 = CmpLt %c_7_5 48
+$f50_7 = MaskNot $f50_8
+$f50_10 = CmpGt %c_7_5 57
+$f50_9 = MaskNot $f50_10
+$f50_11 = MaskAnd $f50_7 $f50_9
+%t_8_6 = 0
+If $f50_11
+%t_8_6 = 1
+End
+%is_d_9_7 = %t_8_6
+$f50_12 = CmpEq %is_d_9_7 0
+$f50_13 = MaskNot $f50_12
+$f50_14 = MaskNot $f50_13
+If $f50_14
+%only_dd_3_1 = 0
+End
+$f50_15 = CmpEq %at_lbl_6_4 1
+$f50_16 = CmpEq %c_7_5 48
+$f50_17 = MaskAnd $f50_15 $f50_16
+$f50_18 = Add %i_2_0 1
+$f50_19 = CmpLt $f50_18 %hlen_1
+$f50_20 = MaskAnd $f50_17 $f50_19
+If $f50_20
+$f50_21 = Add %hoff_0 %i_2_0
+$f50_22 = Add $f50_21 1
+$f50_23 = RegionLoad u8x1 0 $f50_22
+$f50_24 = Cast $f50_23
+%nx_10_8 = $f50_24
+$f50_25 = CmpEq %nx_10_8 120
+$f50_26 = CmpEq %nx_10_8 88
+$f50_27 = MaskOr $f50_25 $f50_26
+If $f50_27
+%has_hex_pfx_5_3 = 1
+%i_2_0 = Add %i_2_0 2
+%at_lbl_6_4 = 0
+Br 3
 End
 End
-%at_lbl_5_3 = 0
-$f50_20 = CmpLt %c_6_4 48
-$f50_19 = MaskNot $f50_20
-$f50_22 = CmpGt %c_6_4 57
-$f50_21 = MaskNot $f50_22
-$f50_23 = MaskAnd $f50_19 $f50_21
-%t_7_6 = 0
-If $f50_23
-%t_7_6 = 1
+%at_lbl_6_4 = 0
+$f50_28 = CmpEq %is_d_9_7 0
+$f50_29 = MaskNot $f50_28
+$f50_31 = CmpLt %c_7_5 97
+$f50_30 = MaskNot $f50_31
+$f50_33 = CmpGt %c_7_5 102
+$f50_32 = MaskNot $f50_33
+$f50_34 = MaskAnd $f50_30 $f50_32
+$f50_35 = MaskOr $f50_29 $f50_34
+$f50_37 = CmpLt %c_7_5 65
+$f50_36 = MaskNot $f50_37
+$f50_39 = CmpGt %c_7_5 70
+$f50_38 = MaskNot $f50_39
+$f50_40 = MaskAnd $f50_36 $f50_38
+$f50_41 = MaskOr $f50_35 $f50_40
+%t_10_9 = 0
+If $f50_41
+%t_10_9 = 1
 End
-%is_d_8_7 = %t_7_6
-$f50_24 = CmpEq %c_6_4 120
-$f50_25 = CmpEq %c_6_4 88
-$f50_26 = MaskOr $f50_24 $f50_25
-$f50_28 = CmpLt %c_6_4 97
-$f50_27 = MaskNot $f50_28
-$f50_30 = CmpGt %c_6_4 102
-$f50_29 = MaskNot $f50_30
-$f50_31 = MaskAnd $f50_27 $f50_29
-$f50_32 = MaskOr $f50_26 $f50_31
-$f50_34 = CmpLt %c_6_4 65
-$f50_33 = MaskNot $f50_34
-$f50_36 = CmpGt %c_6_4 70
-$f50_35 = MaskNot $f50_36
-$f50_37 = MaskAnd $f50_33 $f50_35
-$f50_38 = MaskOr $f50_32 $f50_37
-%t_9_8 = 0
-If $f50_38
-%t_9_8 = 1
-End
-%is_x_10_9 = %t_9_8
-$f50_39 = CmpEq %is_d_8_7 0
-$f50_40 = MaskNot $f50_39
-$f50_41 = MaskNot $f50_40
-$f50_42 = CmpEq %is_x_10_9 0
+%is_h_11_10 = %t_10_9
+$f50_42 = CmpEq %is_h_11_10 0
 $f50_43 = MaskNot $f50_42
 $f50_44 = MaskNot $f50_43
-$f50_45 = MaskAnd $f50_41 $f50_44
+If $f50_44
+%all_hex_lbl_4_2 = 0
+End
+End
+%i_2_0 = Add %i_2_0 1
+End
+Br 0
+End
+End
+$f50_45 = CmpEq %only_dd_3_1 1
 If $f50_45
-%all_num_3_1 = 0
-End
-End
-%i_2_0 = Add %i_2_0 1
-End
-Br 0
-End
-End
-$f50_46 = CmpEq %all_num_3_1 1
-If $f50_46
 Return 1
 End
-$f50_47 = CmpEq %has_leading_zero_oct_4_2 1
-If $f50_47
-%only_dd_6_10 = 1
-%i_2_0 = 0
-Block
-Loop proof=0
-$f50_48 = CmpLt %i_2_0 %hlen_1
-$f50_49 = MaskNot $f50_48
-BrIf $f50_49 1
-Block
-$f50_50 = Add %hoff_0 %i_2_0
-$f50_51 = RegionLoad u8x1 0 $f50_50
-$f50_52 = Cast $f50_51
-%c_7_11 = $f50_52
-$f50_54 = CmpLt %c_7_11 48
-$f50_53 = MaskNot $f50_54
-$f50_56 = CmpGt %c_7_11 57
-$f50_55 = MaskNot $f50_56
-$f50_57 = MaskAnd $f50_53 $f50_55
-$f50_58 = CmpEq %c_7_11 46
-$f50_59 = MaskOr $f50_57 $f50_58
-$f50_60 = MaskNot $f50_59
-If $f50_60
-%only_dd_6_10 = 0
-End
-%i_2_0 = Add %i_2_0 1
-End
-Br 0
-End
-End
-$f50_61 = CmpEq %only_dd_6_10 1
-If $f50_61
+$f50_46 = CmpEq %has_hex_pfx_5_3 1
+$f50_47 = CmpEq %all_hex_lbl_4_2 1
+$f50_48 = MaskAnd $f50_46 $f50_47
+If $f50_48
 Return 1
-End
 End
 Return 0
 End 0

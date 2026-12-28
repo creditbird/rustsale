@@ -792,6 +792,7 @@ jobs:
             rul-core/cli/cli_commands.test.ts
             rul-core/cli/rsale_cli.test.ts
             rul-core/cli/rsale_cli_agent.test.ts
+            rul-core/cli/rsale_cli_webhooks.test.ts
             rul-core/cli/rsale_cli_wave2.test.ts
             rul-core/cli/rsale_cli_wave3.test.ts
             rul-core/cli/rsale_cli_wave4.test.ts

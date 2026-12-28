@@ -206,41 +206,40 @@ func is_bad_host_char(c) {
   return 0;
 }
 
-// Detect obfuscated numeric/octal/hex IPv4 hostnames (e.g. "2130706433", "0x7f000001", "0177.0.0.1")
+// Detect obfuscated numeric/octal/hex IPv4 hostnames (e.g. "2130706433", "0x7f000001", "0177.0.0.1", "127.1")
+// without falsely rejecting legitimate hex-letter domains like "cafe.de".
 func is_weird_numeric_host(hoff, hlen) {
   let i = 0;
-  let all_num = 1;
-  let has_leading_zero_oct = 0;
+  let only_dd = 1;
+  let all_hex_lbl = 1;
+  let has_hex_pfx = 0;
   let at_lbl = 1;
   while (i < hlen) {
     let c = mem[hoff + i];
     if (c == 46) {
       at_lbl = 1;
     } else {
+      let is_d = (c >= 48 && c <= 57);
+      if (!is_d) { only_dd = 0; }
       if (at_lbl == 1 && c == 48 && i + 1 < hlen) {
         let nx = mem[hoff + i + 1];
-        if (nx != 46) { has_leading_zero_oct = 1; }
+        if (nx == 120 || nx == 88) {
+          has_hex_pfx = 1;
+          i += 2;
+          at_lbl = 0;
+          continue;
+        }
       }
       at_lbl = 0;
-      let is_d = (c >= 48 && c <= 57);
-      let is_x = (c == 120 || c == 88 || (c >= 97 && c <= 102) || (c >= 65 && c <= 70));
-      if (!is_d && !is_x) { all_num = 0; }
+      let is_h = is_d || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+      if (!is_h) { all_hex_lbl = 0; }
     }
     i += 1;
   }
-  // If all characters are hex/digits/dots (e.g., 2130706433, 0x7f000001, 0177.0.0.1) and it wasn't a valid canonical IPv4:
-  if (all_num == 1) { return 1; }
-  if (has_leading_zero_oct == 1) {
-    // Check if every char is digit or dot
-    let only_dd = 1;
-    i = 0;
-    while (i < hlen) {
-      let c = mem[hoff + i];
-      if (!((c >= 48 && c <= 57) || c == 46)) { only_dd = 0; }
-      i += 1;
-    }
-    if (only_dd == 1) { return 1; }
-  }
+  // All decimal digits & dots (no DNS TLD is all-numeric: catches 2130706433, 0177.0.0.1, 127.1)
+  if (only_dd == 1) { return 1; }
+  // Any 0x/0X label combined with only hex/digit labels (catches 0x7f000001, 0x7f.0.0.1)
+  if (has_hex_pfx == 1 && all_hex_lbl == 1) { return 1; }
   return 0;
 }
 
