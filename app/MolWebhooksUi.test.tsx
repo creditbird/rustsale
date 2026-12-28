@@ -8,6 +8,7 @@ import {
   deleteWebhook,
   isWebhookUnsupportedError,
   listWebhooks,
+  normalizeWebhookTestResult,
   parseConversationIdsCsv,
   parseSecondsField,
   parseSenderExternalIdsCsv,
@@ -312,6 +313,68 @@ test("webhooksOps: URL/CSV/seconds validators and unsupported error detection", 
   expect(isWebhookUnsupportedError(new CoreError("unavailable", "daemon down"))).toBe(false);
 });
 
+test("webhooksOps: normalizeWebhookTestResult handles pending, ok, and error replies", () => {
+  expect(
+    normalizeWebhookTestResult(
+      { ok: true, id: 7, status: "pending", pending: true, httpCode: null, errorCode: null, latencyMs: 26 },
+      7,
+    ),
+  ).toEqual({
+    ok: true,
+    id: 7,
+    status: "pending",
+    pending: true,
+    httpCode: null,
+    errorCode: null,
+    latencyMs: 26,
+  });
+
+  // `status: "pending"` alone (snake_case latency_ms + fallbackId)
+  expect(normalizeWebhookTestResult({ status: "pending", latency_ms: 28 }, 9)).toEqual({
+    ok: true,
+    id: 9,
+    status: "pending",
+    pending: true,
+    httpCode: null,
+    errorCode: null,
+    latencyMs: 28,
+  });
+
+  // `pending: true` flag alone without status string
+  expect(normalizeWebhookTestResult({ pending: true, id: 10 }, 0)).toEqual({
+    ok: true,
+    id: 10,
+    status: "pending",
+    pending: true,
+    httpCode: null,
+    errorCode: null,
+    latencyMs: 0,
+  });
+
+  // Fast ok and error replies keep exact non-pending shape
+  expect(
+    normalizeWebhookTestResult({ ok: true, id: 3, status: "ok", httpCode: 200, errorCode: null, latencyMs: 12 }, 3),
+  ).toEqual({
+    ok: true,
+    id: 3,
+    status: "ok",
+    httpCode: 200,
+    errorCode: null,
+    latencyMs: 12,
+  });
+
+  expect(
+    normalizeWebhookTestResult({ ok: false, id: 4, status: "error", httpCode: 502, errorCode: "BAD_GATEWAY", latencyMs: 18 }, 4),
+  ).toEqual({
+    ok: false,
+    id: 4,
+    status: "error",
+    httpCode: 502,
+    errorCode: "BAD_GATEWAY",
+    latencyMs: 18,
+  });
+});
+
 test("i18n: webhooks keys and full preset hint are translated in both VI and EN", () => {
   expect(t("settings.agents.presetHint.full", "vi").toLowerCase()).toContain("webhook");
   expect(t("settings.agents.presetHint.full", "en").toLowerCase()).toContain("webhook");
@@ -326,6 +389,7 @@ test("i18n: webhooks keys and full preset hint are translated in both VI and EN"
     "settings.webhooks.includeGroupsYes",
     "settings.webhooks.statusNever",
     "settings.webhooks.test",
+    "settings.webhooks.testPending",
     "settings.webhooks.clearSecret",
     "settings.webhooks.deleteTitle",
   ];
@@ -619,4 +683,66 @@ test("Webhooks UI: leaving the AI Agents tab unmounts WebhooksSection and wipes 
   await app.waitFor("id:webhook-form-error");
   expect((await app.texts()).join("\n")).toContain("Vui lòng nhập URL đích.");
   expect(d.of("webhooks.create").length).toBe(0);
+});
+
+test("Webhooks UI: test returning status pending shows info notice without false error, auto-refreshes, and cleans up timer on unmount", async () => {
+  const initial: WebhookRecord[] = [
+    makeWebhook({
+      id: 1,
+      name: "Slow Receiver",
+      enabled: true,
+      urlMasked: "https://example.com/slow-hook/***",
+      lastStatus: null,
+      lastHttpCode: null,
+    }),
+  ];
+
+  const d = fakeDaemon(initial, {
+    "webhooks.test": (a: Record<string, unknown>) => {
+      const id = Number(a.id);
+      // Simulate background worker finishing shortly after returning `pending`.
+      d.setWebhooks(
+        d.getWebhooks().map((w) =>
+          w.id === id
+            ? {
+                ...w,
+                lastStatus: "ok",
+                lastHttpCode: 200,
+                lastErrorCode: null,
+                lastDeliveredAt: "2026-12-28T12:00:00Z",
+                failureCount: 0,
+              }
+            : w,
+        ),
+      );
+      return { ok: true, id, status: "pending", pending: true, httpCode: null, errorCode: null, latencyMs: 26 };
+    },
+  });
+
+  const app = await openAgentsWebhooks(d.overrides);
+  await app.waitFor("id:webhook-row-1");
+  const listsBeforeTest = d.of("webhooks.list").length;
+
+  await app.press("id:webhook-test-1");
+  await eventually(async () => (await app.texts()).join("\n").includes(t("settings.webhooks.testPending", "vi")));
+
+  const duringPending = (await app.texts()).join("\n");
+  expect(duringPending).toContain(t("settings.webhooks.testPending", "vi"));
+  expect(duringPending).not.toContain(t("settings.webhooks.testFail", "vi"));
+  expect(duringPending).not.toContain(t("settings.webhooks.testError", "vi"));
+  expect(d.of("webhooks.test")).toEqual([{ id: 1 }]);
+
+  // Auto-refresh timer (~2000ms) calls webhooks.list and updates the row status badge.
+  await app.wait(2200);
+  await eventually(async () => d.of("webhooks.list").length > listsBeforeTest, 5000);
+  await eventually(async () => (await app.texts()).join("\n").includes("OK · 200"), 3000);
+
+  // Trigger another pending test and unmount immediately: cleanup() must cancel the timer so no extra webhooks.list fires.
+  const listsBeforeUnmount = d.of("webhooks.list").length;
+  await app.press("id:webhook-test-1");
+  await eventually(async () => d.of("webhooks.test").length === 2);
+  await app.press("id:settings-tab-general");
+  await app.waitFor("id:webhooks-card", { state: "gone" });
+  await app.wait(2300);
+  expect(d.of("webhooks.list").length).toBe(listsBeforeUnmount);
 });

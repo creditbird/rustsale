@@ -583,6 +583,7 @@ export function WebhooksSection(props: { refreshTick?: number }) {
   let disposed = false;
   let loadGen = 0;
   let prevTick = -1;
+  let pendingRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   const webhooks = signal<WebhookRecord[] | null>(null);
   const error = signal<string | null>(null);
@@ -602,8 +603,16 @@ export function WebhooksSection(props: { refreshTick?: number }) {
   const sortedAccounts = computed(() => sortAccountsByChannelGroup(managedAccounts()));
   const accountMap = computed(() => accountByIdMap(managedAccounts()));
 
+  const clearPendingRefresh = () => {
+    if (pendingRefreshTimer !== null) {
+      clearTimeout(pendingRefreshTimer);
+      pendingRefreshTimer = null;
+    }
+  };
+
   cleanup(() => {
     disposed = true;
+    clearPendingRefresh();
   });
 
   const loadAll = async () => {
@@ -696,14 +705,22 @@ export function WebhooksSection(props: { refreshTick?: number }) {
     try {
       const res = await testWebhook(w.id);
       if (disposed) return;
-      if (res.ok) {
+      if (res.status === "pending" || res.pending === true) {
+        notify(t("settings.webhooks.testPending"), "info");
+        clearPendingRefresh();
+        pendingRefreshTimer = setTimeout(() => {
+          pendingRefreshTimer = null;
+          if (!disposed) void loadAll();
+        }, 2000);
+      } else if (res.ok) {
         const code = res.httpCode !== null ? `HTTP ${res.httpCode}` : "OK";
         notify(`${t("settings.webhooks.testOk")} · ${code} (${res.latencyMs}ms)`, "success");
+        await loadAll();
       } else {
         const detail = res.errorCode ?? (res.httpCode !== null ? `HTTP ${res.httpCode}` : "ERR");
         notify(`${t("settings.webhooks.testFail")} · ${detail} (${res.latencyMs}ms)`, "danger");
+        await loadAll();
       }
-      await loadAll();
     } catch (e) {
       if (disposed) return;
       report(e, {

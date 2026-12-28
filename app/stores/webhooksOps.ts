@@ -55,7 +55,8 @@ export interface WebhookRecord {
 export interface WebhookTestResult {
   ok: boolean;
   id: number;
-  status: "ok" | "error";
+  status: "ok" | "error" | "pending";
+  pending?: boolean;
   httpCode: number | null;
   errorCode: string | null;
   latencyMs: number;
@@ -245,15 +246,30 @@ export function normalizeWebhookRecord(raw: unknown): WebhookRecord {
 
 export function normalizeWebhookTestResult(raw: unknown, fallbackId = 0): WebhookTestResult {
   const r = rec(raw);
+  const id = int(r.id, fallbackId);
+  const httpCode = nullableInt(r.httpCode ?? r.http_code);
+  const errorCode = nullableStr(r.errorCode ?? r.error_code);
+  const latencyMs = Math.max(0, int(r.latencyMs ?? r.latency_ms, 0));
+  if (r.status === "pending" || r.pending === true) {
+    return {
+      ok: true,
+      id,
+      status: "pending",
+      pending: true,
+      httpCode,
+      errorCode,
+      latencyMs,
+    };
+  }
   const ok = r.ok === true || r.status === "ok";
   const status: "ok" | "error" = r.status === "ok" ? "ok" : r.status === "error" ? "error" : ok ? "ok" : "error";
   return {
     ok,
-    id: int(r.id, fallbackId),
+    id,
     status,
-    httpCode: nullableInt(r.httpCode ?? r.http_code),
-    errorCode: nullableStr(r.errorCode ?? r.error_code),
-    latencyMs: Math.max(0, int(r.latencyMs ?? r.latency_ms, 0)),
+    httpCode,
+    errorCode,
+    latencyMs,
   };
 }
 
