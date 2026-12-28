@@ -928,6 +928,8 @@ data seg 0 {
   S_380 = "provider_failure: Zalo API call failed (rc="
   S_381 = "provider_failure: Zalo API rate limited (zalo error_code="
   S_382 = "not_found: zalo_stranger_search_blocked (zalo error_code="
+  S_383 = "document"
+  S_384 = "forceFile"
 }
 
 # func 15: pack_span
@@ -3118,6 +3120,14 @@ If $f93_has_st
     _ = Call 52(ATT_PATH_SCR, %fp_l)
     _ = Call 49(S_63.off, S_63.len)
     _ = Call 52(COL_D, %fn_l)
+    $f93_is_doc = Call 29(ATT_MT_SCR, %mt_l, S_383.off, S_383.len)
+    $f93_is_fil = Call 29(ATT_MT_SCR, %mt_l, S_370.off, S_370.len)
+    $f93_doc_or_fil = BitOr $f93_is_doc $f93_is_fil
+    $f93_ff_yes = CmpEq $f93_doc_or_fil 1
+    If $f93_ff_yes
+      _ = Call 49(S_384.off, S_384.len)
+      _ = Call 50(1)
+    End
     $f93_ul_l = Call 56()
     %rc = Call 86(S_67.off, S_67.len, $f93_ul_l)
     $f93_ub2 = CmpLt %rc 0

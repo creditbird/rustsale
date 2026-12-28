@@ -44,6 +44,7 @@ const EXPECTED_TOOLS = [
   "templates_list",
   "campaigns_list",
   "dashboard_summary",
+  "send_file",
 ];
 
 // ---- Real rsale-rul-worker NDJSON client ----
@@ -185,6 +186,7 @@ function requiredScope(target: string, op: string, args: any): string | null {
         return "read";
       case "daemon.sendMessage":
       case "daemon.sendImage":
+      case "daemon.sendFile":
         return "send";
       case "daemon.leadUpsert":
       case "daemon.dealUpsert":
@@ -401,6 +403,50 @@ beforeAll(async () => {
           case "daemon.sendImage":
             result = { ok: true, conversationId: a.id, queued: a.paths.length, caption: a.caption ?? null };
             break;
+          case "daemon.sendFile": {
+            const firstPath = String(a.paths?.[0] ?? "");
+            if (firstPath.includes("forbidden-dir")) {
+              return Response.json(
+                { ok: false, error: { code: "PATH_NOT_ALLOWED", message: "path outside allowed media directories" } },
+                { status: 403 },
+              );
+            }
+            if (firstPath.endsWith(".exe")) {
+              return Response.json(
+                { ok: false, error: { code: "FORBIDDEN_FILE_TYPE", message: "executable files are forbidden" } },
+                { status: 400 },
+              );
+            }
+            if (firstPath.endsWith(".xyz")) {
+              return Response.json(
+                { ok: false, error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "unsupported media type" } },
+                { status: 415 },
+              );
+            }
+            if (firstPath.includes("too-large")) {
+              return Response.json(
+                {
+                  ok: false,
+                  error: {
+                    code: "FILE_TOO_LARGE_FOR_CHANNEL",
+                    message: "file exceeds channel max size",
+                    channel: "whatsapp",
+                    max_bytes: 16777216,
+                  },
+                },
+                { status: 413 },
+              );
+            }
+            result = {
+              ok: true,
+              conversationId: a.id,
+              queued: a.paths.length,
+              caption: a.caption ?? null,
+              as_document: a.as_document ?? false,
+              channelAccountId: a.channelAccountId ?? null,
+            };
+            break;
+          }
           case "daemon.leadUpsert":
             result = { id: a.id ?? 10, action: a.id ? "updated" : "created", name: a.name };
             break;
@@ -482,7 +528,7 @@ async function postMcp(
 }
 
 describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
-  test("handshake, version negotiation, notifications, ping, tools/list (exact 16 tools), and JSON-RPC errors", async () => {
+  test("handshake, version negotiation, notifications, ping, tools/list (exact 17 tools), and JSON-RPC errors", async () => {
     const client = new McpStdioClient(mcpBin, ["--stdio", "--api-url", daemonUrl, "--token-file", tokenFileFull]);
     try {
       // initialize default / 2025-06-18
@@ -520,13 +566,20 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       expect(ping.id).toBe(4);
       expect(ping.result).toEqual({});
 
-      // tools/list exact 16 tools
+      // tools/list exact 17 tools
       const list = await client.request({ jsonrpc: "2.0", id: 5, method: "tools/list" });
       const names = list.result.tools.map((t: any) => t.name);
       expect(names).toEqual(EXPECTED_TOOLS);
-      expect(list.result.tools.length).toBe(16);
-      // RS #457 + #570: thin MCP — the whole tool catalogue must stay <= ~1,100 tokens (~4 chars/token)
-      expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(8000); // RS #599: 16 tools, budget 2200 tokens
+      expect(list.result.tools.length).toBe(17);
+      // RS #457 + #570 + #727: thin MCP — the whole tool catalogue stays within budget
+      expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(8000);
+      const sendFileTool = list.result.tools.find((t: any) => t.name === "send_file");
+      expect(sendFileTool.inputSchema.required).toEqual(["id", "paths"]);
+      expect(sendFileTool.inputSchema.additionalProperties).toBe(false);
+      expect(sendFileTool.inputSchema.properties.paths.minItems).toBe(1);
+      expect(sendFileTool.inputSchema.properties.paths.maxItems).toBe(10);
+      expect(sendFileTool.inputSchema.properties.as_document.type).toBe("boolean");
+      expect(sendFileTool.inputSchema.properties.channel_account_id.type).toBe("integer");
       const inboxTool = list.result.tools.find((t: any) => t.name === "inbox_unread");
       expect(inboxTool.inputSchema.properties.limit).toEqual({ type: "integer", minimum: 1, maximum: 200 });
       expect(inboxTool.inputSchema.properties.account_id).toEqual({ type: "integer", minimum: 1 });
@@ -747,6 +800,65 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       expect(r6.result.isError).toBe(false);
       expect(JSON.parse(r6.result.content[0].text).queued).toBe(1);
 
+      // 6b. RS #727: send_file over stdio (as_document + channel_account_id + caption -> daemon.sendFile)
+      const r6f = await client.request({
+        jsonrpc: "2.0",
+        id: 601,
+        method: "tools/call",
+        params: {
+          name: "send_file",
+          arguments: {
+            id: 42,
+            paths: ["/tmp/demo.mp4", "/tmp/spec.pdf"],
+            caption: "Demo video + spec",
+            as_document: true,
+            channel_account_id: 7,
+          },
+        },
+      });
+      expect(r6f.result.isError).toBe(false);
+      expect(JSON.parse(r6f.result.content[0].text)).toEqual({
+        ok: true,
+        conversationId: 42,
+        queued: 2,
+        caption: "Demo video + spec",
+        as_document: true,
+        channelAccountId: 7,
+      });
+      expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+        target: "daemon",
+        op: "daemon.sendFile",
+        args: {
+          id: 42,
+          paths: ["/tmp/demo.mp4", "/tmp/spec.pdf"],
+          caption: "Demo video + spec",
+          as_document: true,
+          channelAccountId: 7,
+        },
+      });
+
+      // 6c. RS #727: send_file structured error forwarding over stdio
+      for (const [errId, badPath, expectedCode] of [
+        [602, "/tmp/too-large-wa.mp4", "FILE_TOO_LARGE_FOR_CHANNEL"],
+        [603, "/tmp/payload.exe", "FORBIDDEN_FILE_TYPE"],
+        [604, "/tmp/unknown.xyz", "UNSUPPORTED_MEDIA_TYPE"],
+        [605, "/tmp/forbidden-dir/a.pdf", "PATH_NOT_ALLOWED"],
+      ] as const) {
+        const er = await client.request({
+          jsonrpc: "2.0",
+          id: errId,
+          method: "tools/call",
+          params: { name: "send_file", arguments: { id: 42, paths: [badPath] } },
+        });
+        expect(er.result.isError).toBe(true);
+        const body = JSON.parse(er.result.content[0].text);
+        expect(body.code).toBe(expectedCode);
+        if (expectedCode === "FILE_TOO_LARGE_FOR_CHANNEL") {
+          expect(body.channel).toBe("whatsapp");
+          expect(body.max_bytes).toBe(16777216);
+        }
+      }
+
       // 7. leads_search -> REAL rsale-rul-worker SQLite leads.page!
       const r7 = await client.request({
         jsonrpc: "2.0",
@@ -824,7 +936,7 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
     }
   });
 
-  test("stdio security guards: 401/403/429 and send_image path-traversal/NUL/bounds", async () => {
+  test("stdio security guards: 401/403/429 and send_image/send_file path-traversal/NUL/bounds/additionalProperties", async () => {
     // Scope 403 via inbox-only token
     const inboxClient = new McpStdioClient(mcpBin, ["--api-url", daemonUrl, "--token-file", tokenFileInbox]);
     try {
@@ -872,7 +984,49 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       const escRes = await inboxClient.readLineJson();
       expect(escRes.result.isError).toBe(true);
       expect(JSON.parse(escRes.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+
+      // RS #727: send_file pre-daemon guards (relative, .., \u002e\u002e, NUL, empty, >10, additionalProperties, bad types)
+      const badSendFileArgs: Array<Record<string, unknown>> = [
+        { id: 42, paths: [] },
+        { id: 42, paths: Array.from({ length: 11 }, (_, i) => `/tmp/f-${i}.pdf`) },
+        { id: 42, paths: ["relative/file.pdf"] },
+        { id: 42, paths: ["/tmp/../etc/passwd"] },
+        { id: 42, paths: ["/tmp/allowed/.."] },
+        { id: 42, paths: ["/tmp/a\u0000.pdf"] },
+        { id: 42, paths: ["/tmp/a.pdf"], unknown_extra: true },
+        { id: 0, paths: ["/tmp/a.pdf"] },
+        { id: -1, paths: ["/tmp/a.pdf"] },
+        { id: 42, paths: ["/tmp/a.pdf"], as_document: "true" },
+        { id: 42, paths: ["/tmp/a.pdf"], channel_account_id: 0 },
+        { id: 42, paths: ["/tmp/a.pdf"], channel_account_id: "7" },
+      ];
+      for (let i = 0; i < badSendFileArgs.length; i++) {
+        const res = await inboxClient.request({
+          jsonrpc: "2.0",
+          id: 200 + i,
+          method: "tools/call",
+          params: { name: "send_file", arguments: badSendFileArgs[i] },
+        });
+        expect(res.result.isError).toBe(true);
+        expect(JSON.parse(res.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+      }
+      await inboxClient.sendRaw(
+        '{"jsonrpc":"2.0","id":299,"method":"tools/call","params":{"name":"send_file","arguments":{"id":42,"paths":["/tmp/\\u002e\\u002e/etc/passwd"]}}}',
+      );
+      const escSf = await inboxClient.readLineJson();
+      expect(escSf.result.isError).toBe(true);
+      expect(JSON.parse(escSf.result.content[0].text).code).toBe("INVALID_ARGUMENT");
       expect(rpcCallsSeen.length).toBe(beforeCount);
+
+      // send_file requires send scope -> 403 FORBIDDEN for inbox-only token
+      const denySf = await inboxClient.request({
+        jsonrpc: "2.0",
+        id: 300,
+        method: "tools/call",
+        params: { name: "send_file", arguments: { id: 42, paths: ["/tmp/a.pdf"] } },
+      });
+      expect(denySf.result.isError).toBe(true);
+      expect(JSON.parse(denySf.result.content[0].text).code).toBe("FORBIDDEN");
     } finally {
       await inboxClient.close();
     }
@@ -1147,6 +1301,44 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(t6.status).toBe(200);
     expect(JSON.parse(t6.json.result.content[0].text).queued).toBe(1);
 
+    // 6b. RS #727: send_file over Streamable HTTP POST /mcp
+    const t6f = await postMcp({
+      jsonrpc: "2.0",
+      id: 160,
+      method: "tools/call",
+      params: {
+        name: "send_file",
+        arguments: {
+          id: 42,
+          paths: ["/tmp/clip.mp4", "/tmp/doc.pdf"],
+          caption: "HTTP Demo",
+          as_document: true,
+          channel_account_id: 9,
+        },
+      },
+    });
+    expect(t6f.status).toBe(200);
+    expect(t6f.json.result.isError).toBe(false);
+    expect(JSON.parse(t6f.json.result.content[0].text)).toEqual({
+      ok: true,
+      conversationId: 42,
+      queued: 2,
+      caption: "HTTP Demo",
+      as_document: true,
+      channelAccountId: 9,
+    });
+    expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: {
+        id: 42,
+        paths: ["/tmp/clip.mp4", "/tmp/doc.pdf"],
+        caption: "HTTP Demo",
+        as_document: true,
+        channelAccountId: 9,
+      },
+    });
+
     // 7. leads_search (real worker)
     const t7 = await postMcp({
       jsonrpc: "2.0",
@@ -1188,7 +1380,7 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(JSON.parse(t10.json.result.content[0].text).length).toBe(2);
   });
 
-  test("HTTP per-caller Authorization forwarding: scope 403, rate-limit 429 + Retry-After, and send_image traversal guard", async () => {
+  test("HTTP per-caller Authorization forwarding: scope 403, rate-limit 429 + Retry-After, and send_image/send_file guards", async () => {
     // Narrow-scope token (inbox only): initialize & inbox_unread succeed, read_attachment/send_message fail with FORBIDDEN
     const initNarrow = await postMcp({ jsonrpc: "2.0", id: 1, method: "initialize" }, { token: TOKEN_INBOX_ONLY });
     expect(initNarrow.status).toBe(200);
@@ -1237,6 +1429,65 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(trav.status).toBe(200);
     expect(trav.json.result.isError).toBe(true);
     expect(JSON.parse(trav.json.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+
+    // RS #727: send_file pre-daemon guards over HTTP
+    for (const [idx, badArgs] of [
+      { id: 42, paths: ["rel/a.pdf"] },
+      { id: 42, paths: ["/tmp/../etc/shadow"] },
+      { id: 42, paths: ["/tmp/a\u0000.pdf"] },
+      { id: 42, paths: [] },
+      { id: 42, paths: Array.from({ length: 11 }, (_, i) => `/tmp/f-${i}.pdf`) },
+      { id: 42, paths: ["/tmp/a.pdf"], extra_prop: 1 },
+    ].entries()) {
+      const r = await postMcp({
+        jsonrpc: "2.0",
+        id: 70 + idx,
+        method: "tools/call",
+        params: { name: "send_file", arguments: badArgs },
+      });
+      expect(r.status).toBe(200);
+      expect(r.json.result.isError).toBe(true);
+      expect(JSON.parse(r.json.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+    }
+    const escHttp = await postMcp(null, {
+      rawBody:
+        '{"jsonrpc":"2.0","id":79,"method":"tools/call","params":{"name":"send_file","arguments":{"id":42,"paths":["/tmp/\\u002e\\u002e/etc/shadow"]}}}',
+    });
+    expect(escHttp.status).toBe(200);
+    expect(escHttp.json.result.isError).toBe(true);
+    expect(JSON.parse(escHttp.json.result.content[0].text).code).toBe("INVALID_ARGUMENT");
     expect(rpcCallsSeen.length).toBe(beforeCalls);
+
+    // RS #727: send_file structured error forwarding + 403 scope + 429 rate-limit over HTTP
+    for (const [id, p, code] of [
+      [80, "/tmp/too-large-wa.mp4", "FILE_TOO_LARGE_FOR_CHANNEL"],
+      [81, "/tmp/run.exe", "FORBIDDEN_FILE_TYPE"],
+      [82, "/tmp/forbidden-dir/a.pdf", "PATH_NOT_ALLOWED"],
+    ] as const) {
+      const r = await postMcp({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "send_file", arguments: { id: 42, paths: [p] } },
+      });
+      expect(r.status).toBe(200);
+      expect(r.json.result.isError).toBe(true);
+      expect(JSON.parse(r.json.result.content[0].text).code).toBe(code);
+    }
+    const sf403 = await postMcp(
+      { jsonrpc: "2.0", id: 83, method: "tools/call", params: { name: "send_file", arguments: { id: 42, paths: ["/tmp/a.pdf"] } } },
+      { token: TOKEN_INBOX_ONLY },
+    );
+    expect(sf403.status).toBe(200);
+    expect(sf403.json.result.isError).toBe(true);
+    expect(JSON.parse(sf403.json.result.content[0].text).code).toBe("FORBIDDEN");
+
+    const sf429 = await postMcp(
+      { jsonrpc: "2.0", id: 84, method: "tools/call", params: { name: "send_file", arguments: { id: 42, paths: ["/tmp/a.pdf"] } } },
+      { token: TOKEN_RATE_LIMITED },
+    );
+    expect(sf429.status).toBe(429);
+    expect(sf429.headers.get("retry-after")).toBe("17");
+    expect(sf429.json.error.code).toBe("RATE_LIMITED");
   });
 });

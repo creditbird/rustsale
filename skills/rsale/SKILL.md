@@ -22,11 +22,11 @@ Tool names by scope:
 - `timeline`: `read_timeline`, `read_attachment` (image)
 - `read`: `mark_read`, `accounts_list`, `leads_search`, `templates_list`, `campaigns_list`, `dashboard_summary`, `ai_proposals` list
 - `crm_write`: `lead_upsert`, `deal_upsert`, `ai_proposals` edit/reject
-- `send`: `send_message`, `send_image`, `chat_start` (new chat), `ai_proposals` approve
+- `send`: `send_message`, `send_image`, `send_file` (video/audio/doc), `chat_start`, `ai_proposals` approve
 
 ## Groups
 - `serve`, `status`, `token`, `auth`, `accounts`: daemon, tokens, login, proxy
-- `inbox`, `chat`: list, search, send, files, recall (`read` MARKS read)
+- `inbox`, `chat`: list, search, send, `send-file` (`--as-document`), recall (`read` MARKS read)
 - `leads`, `categories`, `contacts`, `deals`: CRM, import/export, pipeline
 - `campaigns`, `templates`, `outreach`: bulk send
 - `maps`, `ai`, `facebook`: scraping, proposals, posts

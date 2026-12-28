@@ -67,8 +67,10 @@ rsale-daemon \
 | — | `RSALE_LOCAL_API_CLIENTS_FILE` | `RUSTSALE_LOCAL_API_CLIENTS_FILE` | `<data_dir>/local-api-clients.json` |
 | — | `RSALE_LOCAL_API_TOKEN` | `RUSTSALE_LOCAL_API_TOKEN` | *(optional single-token fallback, all 5 scopes)* |
 | — | `RSALE_ALLOWED_IMAGE_DIRS` | `RUSTSALE_ALLOWED_IMAGE_DIRS` | `<data_dir>/allowed-images:/tmp/rustsale-allowed-images` |
+| — | `RSALE_ALLOWED_MEDIA_DIRS` | `RUSTSALE_ALLOWED_MEDIA_DIRS` | Allowed directories for `daemon.sendFile` (falls back to `RSALE_ALLOWED_IMAGE_DIRS`) |
 | — | `RSALE_RATE_LIMIT_SEND_PER_MIN` | `RUSTSALE_RATE_LIMIT_SEND_PER_MIN` | `20` |
 | — | `RSALE_RATE_LIMIT_IMAGE_PER_MIN` | `RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN` | `30` |
+| — | `RSALE_RATE_LIMIT_MEDIA_PER_MIN` | `RUSTSALE_RATE_LIMIT_MEDIA_PER_MIN` | Media/file send rate limit per minute for `daemon.sendFile` |
 | — | `RSALE_CAMPAIGN_TICK_MS` | `RUSTSALE_CAMPAIGN_TICK_MS` | `5000` |
 
 ### Data Directory Safety & Single-Owner Concurrency (`RS #536`)
@@ -108,10 +110,11 @@ rsale-daemon \
 5. `daemon.markRead` (`read`, audited) — calls `conversations.markRead`.
 6. `daemon.sendMessage` (`send`, rate-limited, audited) — resolves `channelAccountId` from SQLite if omitted, then sends via channel outbox.
 7. `daemon.sendImage` (`send`, per-image rate-limited, audited) — validates `1..=20` paths against `RSALE_ALLOWED_IMAGE_DIRS` + `realpath` + `O_NOFOLLOW` + regular file `<= 10 MiB` + JPG/PNG/WebP magic + `<= 24 MP` (`413 IMAGE_TOO_LARGE`), stages `0600` to `<data_dir>/attachment-spool/`, sends optional caption + `sendBatch`, and discards staged files on failure.
-8. `daemon.readAttachment` (`timeline`) — calls `conversationNetwork.downloadAttachment`, reads `localPath` with `O_RDONLY | O_NOFOLLOW` (`<= 8 MiB`), returns Base64 + `mime_type` + `byte_length`.
-9. `daemon.leadUpsert` (`crm_write`, audited) — updates by `id` or exact `phone` match, else inserts, and optionally assigns `category_id`.
-10. `daemon.dealUpsert` (`crm_write`, audited) — updates stage by `id`, else creates a new deal.
-11. `daemon.runCampaignTick` (`send`) — runs an immediate unified campaign scheduler tick.
+8. `daemon.sendFile` (`send`, rate-limited by `RSALE_RATE_LIMIT_MEDIA_PER_MIN`, audited) — validates `1..=10` paths against `RSALE_ALLOWED_MEDIA_DIRS` + `realpath` + `O_NOFOLLOW` + magic/MIME allowlist (`jpg/png/webp/gif`, `mp4/mov/webm/3gp`, `mp3/ogg/m4a/aac/wav`, `pdf/docx/xlsx/pptx/csv/txt/zip`) + per-channel size limits (WhatsApp `16 MiB` media / `100 MiB` doc with `as_document: true`, Telegram `2000 MiB`, Zalo `10 MiB` image / `100 MiB` file-video, Email `24 MiB` MIME, Messenger `25 MiB`), optional `caption` and `channelAccountId`. Structured errors: `PATH_NOT_ALLOWED`, `FORBIDDEN_FILE_TYPE`, `UNSUPPORTED_MEDIA_TYPE`, `FILE_TOO_LARGE_FOR_CHANNEL`, `RATE_LIMITED`, `FORBIDDEN`.
+9. `daemon.readAttachment` (`timeline`) — calls `conversationNetwork.downloadAttachment`, reads `localPath` with `O_RDONLY | O_NOFOLLOW` (`<= 8 MiB`), returns Base64 + `mime_type` + `byte_length`.
+10. `daemon.leadUpsert` (`crm_write`, audited) — updates by `id` or exact `phone` match, else inserts, and optionally assigns `category_id`.
+11. `daemon.dealUpsert` (`crm_write`, audited) — updates stage by `id`, else creates a new deal.
+12. `daemon.runCampaignTick` (`send`) — runs an immediate unified campaign scheduler tick.
 
 ### Wave 2 Direct Ops (`classify_direct_op`)
 
@@ -121,4 +124,4 @@ Added in `RS #457` for 100% `rsale-cli` coverage:
 
 ### `POST /mcp` (In-Process MCP `2025-06-18`)
 
-Serves the exact same 10 front-line tools as standalone [`rsale-mcp`](rul-mcp.md): `inbox_unread`, `read_timeline`, `read_attachment`, `mark_read`, `send_message`, `send_image`, `leads_search`, `lead_upsert`, `deal_upsert`, `ai_proposals`.
+Serves the front-line MCP tools alongside standalone [`rsale-mcp`](rul-mcp.md) (17 tools including `send_file`).

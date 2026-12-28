@@ -38,6 +38,10 @@ export func zcac::encode_aes_b64 37
 export func zcac::decode_aes_b64 38
 export func zcac::params_encrypt_v2 39
 export func zcac::decrypt_ws_data 40
+export func zcac::md5_stream_init 41
+export func zcac::md5_stream_update 42
+export func zcac::md5_stream_final_hex 43
+export func zcac::md5_stream_free 44
 
 ffi 0 lib="libcrypto.so.3" sym="EVP_MD_CTX_new" params=none ret=i64 worker_safe=true
 ffi 1 lib="libcrypto.so.3" sym="EVP_MD_CTX_free" params=i64 ret=void worker_safe=true
@@ -121,6 +125,10 @@ proof 43 rule=func_sig target=37 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 44 rule=func_sig target=38 lo=3 hi=i64,i64,i64 witness=i64
 proof 45 rule=func_sig target=39 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 46 rule=func_sig target=40 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=41 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=42 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=44 lo=1 hi=i64 witness=i64
 proof 47 rule=func_region_effect func=0 slot=0 pre=owned post=owned
 proof 48 rule=func_region_effect func=0 slot=1 pre=owned post=owned
 proof 49 rule=func_region_effect func=1 slot=none pre=owned post=owned
@@ -228,6 +236,13 @@ proof 150 rule=func_region_effect func=40 slot=0 pre=owned post=owned
 proof 151 rule=func_region_effect func=40 slot=1 pre=owned post=owned
 proof 152 rule=func_region_effect func=40 slot=2 pre=owned post=owned
 proof 153 rule=func_region_effect func=40 slot=3 pre=owned post=owned
+proof auto rule=func_region_effect func=41 slot=none pre=owned post=owned
+proof auto rule=func_region_effect func=42 slot=0 pre=owned post=owned
+proof auto rule=func_region_effect func=43 slot=0 pre=owned post=owned
+proof auto rule=func_region_effect func=43 slot=1 pre=owned post=owned
+proof auto rule=func_region_effect func=43 slot=2 pre=owned post=owned
+proof auto rule=func_region_effect func=43 slot=3 pre=owned post=owned
+proof auto rule=func_region_effect func=44 slot=none pre=owned post=owned
 
 # func 0: _ens(i64, i64, i64) -> i64
 $fn_0 = Func 0
@@ -3313,5 +3328,115 @@ $f40_t46 = Sub 33554432 %ooff
 $f40_cr47 = Call 1(%buf_off, $f40_cr40)
 $f40_cr48 = Call zcac::zlib_inflate(0, $f40_cr47, %ooff, $f40_t46)
 End $f40_cr48
+
+# func 41: zcac::md5_stream_init() -> EVP_MD_CTX* | 0
+$fn_41 = Func 41
+local %ctx = 0
+local %md = 1
+local %ok = 2
+%ctx = FfiCall i64x1 a=0 b=none c=none d=none
+$f41_z = CmpEq %ctx 0
+If $f41_z
+Return 0
+End
+%md = FfiCall i64x1 a=2 b=none c=none d=none
+$f41_mdz = CmpEq %md 0
+If $f41_mdz
+_ = FfiCall i64x1 a=1 b=%ctx c=none d=none
+Return 0
+End
+$f41_z0 = ConstI64 i64x1 const_i64=0
+$f41_rc = FfiCall i64x1 a=3 b=%ctx c=%md d=$f41_z0
+$f41_sx1 = Shl $f41_rc 32
+%ok = ShrS $f41_sx1 32
+$f41_eq = CmpEq %ok 1
+$f41_ne = MaskNot $f41_eq
+If $f41_ne
+_ = FfiCall i64x1 a=1 b=%ctx c=none d=none
+Return 0
+End
+End %ctx
+
+# func 42: zcac::md5_stream_update(ctx, ioff, ilen) -> 0 | <0
+$fn_42 = Func 42
+local %ctx = 0
+local %ioff = 1
+local %ilen = 2
+local %ok = 3
+$f42_cz = CmpEq %ctx 0
+$f42_lt1 = CmpLt %ioff 0
+$f42_lt2 = CmpLt %ilen 0
+$f42_rlen = RegionLen 0
+$f42_gt1 = CmpGt %ioff $f42_rlen
+$f42_rem = Sub $f42_rlen %ioff
+$f42_gt2 = CmpGt %ilen $f42_rem
+$f42_b1 = MaskOr $f42_cz $f42_lt1
+$f42_b2 = MaskOr $f42_lt2 $f42_gt1
+$f42_b3 = MaskOr $f42_b1 $f42_b2
+$f42_bad = MaskOr $f42_b3 $f42_gt2
+If $f42_bad
+Return -1
+End
+$f42_z = CmpEq %ilen 0
+If $f42_z
+Return 0
+End
+RegionLease u8x1 0
+$f42_o = Add %ioff 0
+$f42_n = Add %ilen 0
+$f42_fb = FfiBuf i64x1 a=0 b=ptr_ro c=$f42_o d=$f42_n
+$f42_rc = FfiCall i64x1 a=4 b=%ctx c=$f42_fb d=$f42_n
+$f42_sx1 = Shl $f42_rc 32
+%ok = ShrS $f42_sx1 32
+RegionEndLease u8x1 0
+$f42_eq = CmpEq %ok 1
+$f42_ne = MaskNot $f42_eq
+If $f42_ne
+Return -3
+End
+End 0
+
+# func 43: zcac::md5_stream_final_hex(ctx, ooff) -> 32 | <0 (always frees ctx)
+$fn_43 = Func 43
+local %ctx = 0
+local %ooff = 1
+local %ok = 2
+$f43_cz = CmpEq %ctx 0
+If $f43_cz
+Return -1
+End
+$f43_lt = CmpLt %ooff 0
+If $f43_lt
+_ = FfiCall i64x1 a=1 b=%ctx c=none d=none
+Return -1
+End
+_ = RegionStore i64x1 3 4 0
+$f43_c32 = ConstI64 i64x1 const_i64=32
+$f43_c16 = ConstI64 i64x1 const_i64=16
+$f43_fb1 = FfiBuf i64x1 a=2 b=ptr_mut c=$f43_c32 d=$f43_c16
+$f43_c4 = ConstI64 i64x1 const_i64=4
+$f43_c1 = ConstI64 i64x1 const_i64=1
+$f43_fb2 = FfiBuf i64x1 a=3 b=ptr_mut c=$f43_c4 d=$f43_c1
+$f43_rc = FfiCall i64x1 a=5 b=%ctx c=$f43_fb1 d=$f43_fb2
+$f43_sx1 = Shl $f43_rc 32
+%ok = ShrS $f43_sx1 32
+_ = FfiCall i64x1 a=1 b=%ctx c=none d=none
+$f43_eq = CmpEq %ok 1
+$f43_ne = MaskNot $f43_eq
+If $f43_ne
+Return -3
+End
+$f43_hx = Call 9(32, 16, %ooff, 0)
+End $f43_hx
+
+# func 44: zcac::md5_stream_free(ctx) -> 0
+$fn_44 = Func 44
+local %ctx = 0
+$f44_nz = CmpEq %ctx 0
+$f44_ok = MaskNot $f44_nz
+If $f44_ok
+_ = FfiCall i64x1 a=1 b=%ctx c=none d=none
+End
+End 0
 
 output $fn_40

@@ -64,7 +64,8 @@ afterAll(() => { srv?.stop(true); rmSync(TMP, { recursive: true, force: true });
 
 describe("rsale-cli: 7 new groups map to the right daemon ops", () => {
   const cases: [string[], string, string, Record<string, unknown>][] = [
-    [["chat", "send-file", "--id", "5", "--path", "/tmp/a.png", "--caption", "hi"], "daemon", "daemon.sendImage", { id: 5, paths: ["/tmp/a.png"], caption: "hi" }],
+    [["chat", "send-file", "--id", "5", "--path", "/tmp/a.mp4", "--path", "/tmp/b.pdf", "--caption", "hi", "--as-document", "--channel-account-id", "7"], "daemon", "daemon.sendFile", { id: 5, paths: ["/tmp/a.mp4", "/tmp/b.pdf"], caption: "hi", as_document: true, channelAccountId: 7 }],
+    [["chat", "send-image", "--id", "5", "--path", "/tmp/a.png", "--caption", "hi"], "daemon", "daemon.sendImage", { id: 5, paths: ["/tmp/a.png"], caption: "hi" }],
     [["chat", "download-attachment", "--id", "9"], "engine", "conversationNetwork.downloadAttachment", { attachmentId: 9 }],
     [["chat", "react", "--message-id", "7", "--conversation-id", "3", "--reaction", "like", "--active", "false"], "engine", "conversationNetwork.setReaction", { messageId: 7, conversationId: 3, reaction: "like", active: false }],
     [["chat", "pin", "--conversation-id", "3", "--message-id", "7"], "worker", "conversationActions.pinMessage", { conversationId: 3, messageId: 7, pinnedBy: "cli" }],

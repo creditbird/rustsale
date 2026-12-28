@@ -8485,6 +8485,18 @@ $f191_51 = Shl $f191_50 32
 $f191_52 = ShrS $f191_51 32
 End
 End
+$f191_54 = CmpLt %ml_0_0 20840448
+$f191_53 = MaskNot $f191_54
+If $f191_53
+$f191_55 = ConstI64 i64x1 const_i64=20316160
+$f191_56 = ConstI64 i64x1 const_i64=524288
+$f191_57 = ConstI64 i64x1 const_i64=524288
+$f191_58 = ConstI64 i64x1 const_i64=4
+$f191_59 = FfiBuf i64x1 a=0 b=ptr_mut c=$f191_55 d=$f191_56
+$f191_60 = FfiCall i64x1 a=19 b=$f191_59 c=$f191_57 d=$f191_58
+$f191_61 = Shl $f191_60 32
+$f191_62 = ShrS $f191_61 32
+End
 Return 0
 End 0
 
@@ -9519,25 +9531,30 @@ local %stbuf_8_6 = 8
 local %mode_9_7 = 9
 local %fsize_10_8 = 10
 local %fid_11_9 = 11
-local %parts_12_10 = 12
-local %t_13_11 = 13
-local %big_14_12 = 14
-local %total_big_15_13 = 15
-local %part_no_16_14 = 16
-local %rem_17_15 = 17
-local %ur_18_16 = 18
-local %t_19_17 = 19
-local %want_20_18 = 20
-local %got_21_19 = 21
-local %nr_22_20 = 22
-local %d_19_21 = 19
-local %fn_sp_20_22 = 20
-local %fno_21_23 = 21
-local %fnl_22_24 = 22
-local %k_23_25 = 23
-local %t_24_26 = 24
-local %mi_sp_23_27 = 23
-local %tx_sp_24_28 = 24
+local %t_12_10 = 12
+local %big_13_11 = 13
+local %t_14_12 = 14
+local %chunk_sz_15_13 = 15
+local %t_16_14 = 16
+local %buf_off_17_15 = 17
+local %parts_18_16 = 18
+local %total_big_19_17 = 19
+local %part_no_20_18 = 20
+local %rem_21_19 = 21
+local %ur_22_20 = 22
+local %t_23_21 = 23
+local %want_24_22 = 24
+local %got_25_23 = 25
+local %nr_26_24 = 26
+local %d_23_25 = 23
+local %mkind_24_26 = 24
+local %fn_sp_25_27 = 25
+local %fno_26_28 = 26
+local %fnl_27_29 = 27
+local %k_28_30 = 28
+local %t_29_31 = 29
+local %mi_sp_28_32 = 28
+local %tx_sp_29_33 = 29
 $f203_1 = Call 83(1097864)
 %path_sp_2_0 = $f203_1
 $f203_2 = Call 77(%path_sp_2_0)
@@ -9614,7 +9631,7 @@ $f203_49 = Shl $f203_48 32
 $f203_50 = ShrS $f203_49 32
 Return -1003
 End
-$f203_51 = CmpGt %fsize_10_8 104857600
+$f203_51 = CmpGt %fsize_10_8 2097152000
 If $f203_51
 $f203_52 = Add %fd_7_5 0
 $f203_53 = FfiCall i64x1 a=4 b=$f203_52 c=none d=none
@@ -9630,162 +9647,214 @@ $f203_59 = CmpEq %fid_11_9 0
 If $f203_59
 %fid_11_9 = 1
 End
-$f203_60 = Add %fsize_10_8 65536
-$f203_61 = Sub $f203_60 1
-$f203_62 = Div $f203_61 65536
-%parts_12_10 = $f203_62
-$f203_63 = CmpGt %fsize_10_8 10485760
+$f203_60 = CmpGt %fsize_10_8 10485760
+If $f203_60
+%t_12_10 = 1
+Else
+%t_12_10 = 0
+End
+%big_13_11 = %t_12_10
+$f203_61 = CmpEq %big_13_11 1
+If $f203_61
+%t_14_12 = 524288
+Else
+%t_14_12 = 65536
+End
+%chunk_sz_15_13 = %t_14_12
+$f203_62 = CmpEq %big_13_11 1
+If $f203_62
+%t_16_14 = 20316160
+Else
+%t_16_14 = 2162688
+End
+%buf_off_17_15 = %t_16_14
+$f203_63 = CmpEq %big_13_11 1
 If $f203_63
-%t_13_11 = 1
+$f203_64 = Call 101(20840448)
+$f203_65 = CmpLt $f203_64 0
+If $f203_65
+$f203_66 = Add %fd_7_5 0
+$f203_67 = FfiCall i64x1 a=4 b=$f203_66 c=none d=none
+$f203_68 = Shl $f203_67 32
+$f203_69 = ShrS $f203_68 32
+Return -1002
+End
+End
+$f203_70 = Add %fsize_10_8 %chunk_sz_15_13
+$f203_71 = Sub $f203_70 1
+$f203_72 = Div $f203_71 %chunk_sz_15_13
+%parts_18_16 = $f203_72
+$f203_73 = CmpGt %parts_18_16 4000
+If $f203_73
+$f203_74 = Add %fd_7_5 0
+$f203_75 = FfiCall i64x1 a=4 b=$f203_74 c=none d=none
+$f203_76 = Shl $f203_75 32
+$f203_77 = ShrS $f203_76 32
+Return -1004
+End
+$f203_78 = Shl %parts_18_16 1
+$f203_79 = BitOr $f203_78 %big_13_11
+%total_big_19_17 = $f203_79
+%part_no_20_18 = 0
+%rem_21_19 = %fsize_10_8
+%ur_22_20 = 0
+Block
+Loop proof=0
+$f203_80 = CmpGt %rem_21_19 0
+$f203_81 = MaskNot $f203_80
+BrIf $f203_81 1
+Block
+$f203_82 = CmpGt %rem_21_19 %chunk_sz_15_13
+If $f203_82
+%t_23_21 = %chunk_sz_15_13
 Else
-%t_13_11 = 0
+%t_23_21 = %rem_21_19
 End
-%big_14_12 = %t_13_11
-$f203_64 = Shl %parts_12_10 1
-$f203_65 = BitOr $f203_64 %big_14_12
-%total_big_15_13 = $f203_65
-%part_no_16_14 = 0
-%rem_17_15 = %fsize_10_8
-%ur_18_16 = 0
+%want_24_22 = %t_23_21
+%got_25_23 = 0
 Block
 Loop proof=0
-$f203_66 = CmpGt %rem_17_15 0
-$f203_67 = MaskNot $f203_66
-BrIf $f203_67 1
+$f203_83 = CmpLt %got_25_23 %want_24_22
+$f203_84 = MaskNot $f203_83
+BrIf $f203_84 1
 Block
-$f203_68 = CmpGt %rem_17_15 65536
-If $f203_68
-%t_19_17 = 65536
-Else
-%t_19_17 = %rem_17_15
-End
-%want_20_18 = %t_19_17
-%got_21_19 = 0
-Block
-Loop proof=0
-$f203_69 = CmpLt %got_21_19 %want_20_18
-$f203_70 = MaskNot $f203_69
-BrIf $f203_70 1
-Block
-$f203_71 = Add %fd_7_5 0
-$f203_72 = Add 2162688 %got_21_19
-$f203_73 = Sub %want_20_18 %got_21_19
-$f203_74 = Sub %want_20_18 %got_21_19
-$f203_75 = FfiBuf i64x1 a=0 b=ptr_mut c=$f203_72 d=$f203_73
-$f203_76 = FfiCall i64x1 a=5 b=$f203_71 c=$f203_75 d=$f203_74
-%nr_22_20 = $f203_76
-$f203_78 = CmpGt %nr_22_20 0
-$f203_77 = MaskNot $f203_78
-If $f203_77
+$f203_85 = Add %fd_7_5 0
+$f203_86 = Add %buf_off_17_15 %got_25_23
+$f203_87 = Sub %want_24_22 %got_25_23
+$f203_88 = Sub %want_24_22 %got_25_23
+$f203_89 = FfiBuf i64x1 a=0 b=ptr_mut c=$f203_86 d=$f203_87
+$f203_90 = FfiCall i64x1 a=5 b=$f203_85 c=$f203_89 d=$f203_88
+%nr_26_24 = $f203_90
+$f203_92 = CmpGt %nr_26_24 0
+$f203_91 = MaskNot $f203_92
+If $f203_91
 Br 3
 End
-%got_21_19 = Add %got_21_19 %nr_22_20
+%got_25_23 = Add %got_25_23 %nr_26_24
 End
 Br 0
 End
 End
-$f203_80 = CmpEq %got_21_19 %want_20_18
-$f203_79 = MaskNot $f203_80
-If $f203_79
-%ur_18_16 = -1002
+$f203_94 = CmpEq %got_25_23 %want_24_22
+$f203_93 = MaskNot $f203_94
+If $f203_93
+%ur_22_20 = -1002
 Br 3
 End
-$f203_81 = Call 79(2162688, %got_21_19)
-$f203_82 = Call 32(%fid_11_9, %part_no_16_14, %total_big_15_13, $f203_81)
-%ur_18_16 = $f203_82
-$f203_83 = CmpLt %ur_18_16 0
-If $f203_83
+$f203_95 = Call 79(%buf_off_17_15, %got_25_23)
+$f203_96 = Call 32(%fid_11_9, %part_no_20_18, %total_big_19_17, $f203_95)
+%ur_22_20 = $f203_96
+$f203_97 = CmpLt %ur_22_20 0
+If $f203_97
 Br 3
 End
-%part_no_16_14 = Add %part_no_16_14 1
-%rem_17_15 = Sub %rem_17_15 %got_21_19
+%part_no_20_18 = Add %part_no_20_18 1
+%rem_21_19 = Sub %rem_21_19 %got_25_23
 End
 Br 0
 End
 End
-$f203_84 = Add %fd_7_5 0
-$f203_85 = FfiCall i64x1 a=4 b=$f203_84 c=none d=none
-$f203_86 = Shl $f203_85 32
-$f203_87 = ShrS $f203_86 32
-$f203_88 = CmpLt %ur_18_16 0
-If $f203_88
-Return %ur_18_16
+$f203_98 = Add %fd_7_5 0
+$f203_99 = FfiCall i64x1 a=4 b=$f203_98 c=none d=none
+$f203_100 = Shl $f203_99 32
+$f203_101 = ShrS $f203_100 32
+$f203_102 = CmpEq %big_13_11 1
+If $f203_102
+$f203_103 = ConstI64 i64x1 const_i64=20316160
+$f203_104 = ConstI64 i64x1 const_i64=524288
+$f203_105 = ConstI64 i64x1 const_i64=524288
+$f203_106 = ConstI64 i64x1 const_i64=4
+$f203_107 = FfiBuf i64x1 a=0 b=ptr_mut c=$f203_103 d=$f203_104
+$f203_108 = FfiCall i64x1 a=19 b=$f203_107 c=$f203_105 d=$f203_106
+$f203_109 = Shl $f203_108 32
+$f203_110 = ShrS $f203_109 32
 End
-%d_19_21 = 2097152
-$f203_89 = Call 92(%d_19_21, 112)
-$f203_90 = Add %d_19_21 0
-$f203_91 = Call 88($f203_90, %fid_11_9)
-$f203_92 = Add %d_19_21 8
-$f203_93 = Call 88($f203_92, %part_no_16_14)
-$f203_94 = Add %d_19_21 16
-$f203_95 = Call 88($f203_94, %big_14_12)
-$f203_96 = Add %d_19_21 24
-$f203_97 = Call 83(1097840)
-$f203_98 = Call 195($f203_97)
-$f203_99 = Call 88($f203_96, $f203_98)
-$f203_100 = Call 83(1097856)
-%fn_sp_20_22 = $f203_100
-$f203_101 = Call 77(%fn_sp_20_22)
-%fno_21_23 = $f203_101
-$f203_102 = Call 78(%fn_sp_20_22)
-%fnl_22_24 = $f203_102
-$f203_103 = CmpEq %fno_21_23 0
-$f203_105 = CmpGt %fnl_22_24 0
-$f203_104 = MaskNot $f203_105
-$f203_106 = MaskOr $f203_103 $f203_104
-If $f203_106
-%k_23_25 = %pl_4_2
+$f203_111 = CmpLt %ur_22_20 0
+If $f203_111
+Return %ur_22_20
+End
+%d_23_25 = 2097152
+$f203_112 = Call 92(%d_23_25, 112)
+$f203_113 = Add %d_23_25 0
+$f203_114 = Call 88($f203_113, %fid_11_9)
+$f203_115 = Add %d_23_25 8
+$f203_116 = Call 88($f203_115, %part_no_20_18)
+$f203_117 = Add %d_23_25 16
+$f203_118 = Call 88($f203_117, %big_13_11)
+$f203_119 = Call 83(1097840)
+$f203_120 = Call 195($f203_119)
+%mkind_24_26 = $f203_120
+$f203_121 = CmpEq %mkind_24_26 1
+$f203_122 = CmpGt %fsize_10_8 10485760
+$f203_123 = MaskAnd $f203_121 $f203_122
+If $f203_123
+%mkind_24_26 = 2
+End
+$f203_124 = Add %d_23_25 24
+$f203_125 = Call 88($f203_124, %mkind_24_26)
+$f203_126 = Call 83(1097856)
+%fn_sp_25_27 = $f203_126
+$f203_127 = Call 77(%fn_sp_25_27)
+%fno_26_28 = $f203_127
+$f203_128 = Call 78(%fn_sp_25_27)
+%fnl_27_29 = $f203_128
+$f203_129 = CmpEq %fno_26_28 0
+$f203_131 = CmpGt %fnl_27_29 0
+$f203_130 = MaskNot $f203_131
+$f203_132 = MaskOr $f203_129 $f203_130
+If $f203_132
+%k_28_30 = %pl_4_2
 Block
 Loop proof=0
-%t_24_26 = 0
-$f203_107 = CmpGt %k_23_25 0
-If $f203_107
-$f203_108 = Add %po_3_1 %k_23_25
-$f203_109 = Sub $f203_108 1
-$f203_110 = RegionLoad u8x1 0 $f203_109
-$f203_111 = Cast $f203_110
-$f203_113 = CmpEq $f203_111 47
-$f203_112 = MaskNot $f203_113
-If $f203_112
-%t_24_26 = 1
+%t_29_31 = 0
+$f203_133 = CmpGt %k_28_30 0
+If $f203_133
+$f203_134 = Add %po_3_1 %k_28_30
+$f203_135 = Sub $f203_134 1
+$f203_136 = RegionLoad u8x1 0 $f203_135
+$f203_137 = Cast $f203_136
+$f203_139 = CmpEq $f203_137 47
+$f203_138 = MaskNot $f203_139
+If $f203_138
+%t_29_31 = 1
 End
 End
-$f203_114 = CmpEq %t_24_26 1
-$f203_115 = MaskNot $f203_114
-BrIf $f203_115 1
+$f203_140 = CmpEq %t_29_31 1
+$f203_141 = MaskNot $f203_140
+BrIf $f203_141 1
 Block
-%k_23_25 = Sub %k_23_25 1
+%k_28_30 = Sub %k_28_30 1
 End
 Br 0
 End
 End
-$f203_116 = Add %po_3_1 %k_23_25
-%fno_21_23 = $f203_116
-$f203_117 = Sub %pl_4_2 %k_23_25
-%fnl_22_24 = $f203_117
+$f203_142 = Add %po_3_1 %k_28_30
+%fno_26_28 = $f203_142
+$f203_143 = Sub %pl_4_2 %k_28_30
+%fnl_27_29 = $f203_143
 End
-$f203_118 = Add %d_19_21 64
-$f203_119 = Call 88($f203_118, %fno_21_23)
-$f203_120 = Add %d_19_21 72
-$f203_121 = Call 88($f203_120, %fnl_22_24)
-$f203_122 = Call 83(1097848)
-%mi_sp_23_27 = $f203_122
-$f203_123 = Add %d_19_21 80
-$f203_124 = Call 77(%mi_sp_23_27)
-$f203_125 = Call 88($f203_123, $f203_124)
-$f203_126 = Add %d_19_21 88
-$f203_127 = Call 78(%mi_sp_23_27)
-$f203_128 = Call 88($f203_126, $f203_127)
-$f203_129 = Call 83(1097824)
-%tx_sp_24_28 = $f203_129
-$f203_130 = Add %d_19_21 96
-$f203_131 = Call 77(%tx_sp_24_28)
-$f203_132 = Call 88($f203_130, $f203_131)
-$f203_133 = Add %d_19_21 104
-$f203_134 = Call 78(%tx_sp_24_28)
-$f203_135 = Call 88($f203_133, $f203_134)
-$f203_136 = Call 33(%did_0, %d_19_21, %rto_1, 0)
-Return $f203_136
+$f203_144 = Add %d_23_25 64
+$f203_145 = Call 88($f203_144, %fno_26_28)
+$f203_146 = Add %d_23_25 72
+$f203_147 = Call 88($f203_146, %fnl_27_29)
+$f203_148 = Call 83(1097848)
+%mi_sp_28_32 = $f203_148
+$f203_149 = Add %d_23_25 80
+$f203_150 = Call 77(%mi_sp_28_32)
+$f203_151 = Call 88($f203_149, $f203_150)
+$f203_152 = Add %d_23_25 88
+$f203_153 = Call 78(%mi_sp_28_32)
+$f203_154 = Call 88($f203_152, $f203_153)
+$f203_155 = Call 83(1097824)
+%tx_sp_29_33 = $f203_155
+$f203_156 = Add %d_23_25 96
+$f203_157 = Call 77(%tx_sp_29_33)
+$f203_158 = Call 88($f203_156, $f203_157)
+$f203_159 = Add %d_23_25 104
+$f203_160 = Call 78(%tx_sp_29_33)
+$f203_161 = Call 88($f203_159, $f203_160)
+$f203_162 = Call 33(%did_0, %d_23_25, %rto_1, 0)
+Return $f203_162
 End 0
 
 # func 204: sup_cd_sp

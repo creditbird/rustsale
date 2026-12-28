@@ -149,12 +149,12 @@ afterAll(async () => {
 });
 
 describe("RS #599 MCP", () => {
-  test("tools/list is identical on both transports, 16 tools, under 2200 tokens", async () => {
+  test("tools/list is identical on both transports, 17 tools (including send_file), under 2200 tokens", async () => {
     const s = stdio([LIST]).replies[0].result;
     const h = (await http(TOK_FULL, LIST)).json.result;
     expect(s).toEqual(h);
-    expect(s.tools.length).toBe(16);
-    expect(s.tools.slice(10).map((t: any) => t.name)).toEqual(NEW_TOOLS);
+    expect(s.tools.length).toBe(17);
+    expect(s.tools.slice(10).map((t: any) => t.name)).toEqual([...NEW_TOOLS, "send_file"]);
     const bytes = Buffer.byteLength(JSON.stringify(s));
     console.log(`tools/list: ${bytes} bytes, ~${Math.ceil(bytes / 4)} tokens`);
     expect(bytes / 4).toBeLessThan(2200);

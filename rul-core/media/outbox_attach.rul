@@ -38,7 +38,7 @@ ffi 1 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="pread" params=i64,ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="lseek" params=i64,i64,i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="getrandom" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
-data seg 0 "0123456789abcdefABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+//attachments-spool/\r\n--Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nContent-Type: ; name=\"\"\r\nContent-Disposition: attachment; filename=\"\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\"----=_RSale_----RSaleBoundarymultipart/mixed; boundary=\"multipart/form-data; boundary=attachmentapplication/octet-streamimagevideoaudiofileContent-Disposition: form-data; name=\"recipient\"\r\n\r\n{\"id\":\"\"}\r\nContent-Disposition: form-data; name=\"messaging_type\"\r\n\r\nRESPONSEMESSAGE_TAGContent-Disposition: form-data; name=\"tag\"\r\n\r\nHUMAN_AGENT\r\nContent-Disposition: form-data; name=\"message\"\r\n\r\n{\"attachment\":{\"type\":\"\",\"payload\":{\"is_reusable\":false}}}\r\nContent-Disposition: form-data; name=\"filedata\"; filename=\"\"\r\nContent-Type: \r\n\r\nUPDATE messages SET content_type=?1 WHERE id=?2INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%SZ','now'))"
+data seg 0 "0123456789abcdefABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+//attachments-spool/\r\n--Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nContent-Type: ; name=\"\"\r\nContent-Disposition: attachment; filename=\"\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\"----=_RSale_----RSaleBoundarymultipart/mixed; boundary=\"multipart/form-data; boundary=attachmentapplication/octet-streamimagevideoaudiofileContent-Disposition: form-data; name=\"recipient\"\r\n\r\n{\"id\":\"\"}\r\nContent-Disposition: form-data; name=\"messaging_type\"\r\n\r\nRESPONSEMESSAGE_TAGContent-Disposition: form-data; name=\"tag\"\r\n\r\nHUMAN_AGENT\r\nContent-Disposition: form-data; name=\"message\"\r\n\r\n{\"attachment\":{\"type\":\"\",\"payload\":{\"is_reusable\":false}}}\r\nContent-Disposition: form-data; name=\"filedata\"; filename=\"\"\r\nContent-Type: \r\n\r\nUPDATE messages SET content_type=?1 WHERE id=?2INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%SZ','now'))document"
 proof 2 rule=region_decl target=0 lo=0 hi=64 witness=i64:plain
 proof 3 rule=region_decl target=1 lo=0 hi=1048576 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=16 witness=u8:plain
@@ -798,6 +798,22 @@ $14 = MaskNot $13
 If $14
 %1 = 3
 End
+$doc_0 = ConstI64 1408
+$doc_1 = Add %0 0
+$doc_2 = Call 27($doc_0, $doc_1, 1051, 8)
+$doc_3 = CmpEq $doc_2 0
+$doc_4 = MaskNot $doc_3
+If $doc_4
+%1 = 4
+End
+$fil_0 = ConstI64 1408
+$fil_1 = Add %0 0
+$fil_2 = Call 27($fil_0, $fil_1, 423, 4)
+$fil_3 = CmpEq $fil_2 0
+$fil_4 = MaskNot $fil_3
+If $fil_4
+%1 = 4
+End
 $15 = CmpEq %1 0
 $16 = RegionLoad 13 7
 $17 = CmpGt $16 6
@@ -1086,6 +1102,10 @@ $62 = CmpEq %0 2
 If $62
 %9 = 16777216
 End
+$62_z = CmpEq %0 0
+If $62_z
+%9 = 2097152000
+End
 $63 = Add %7 0
 %8 = FfiCall 3 $63 0 2
 $64 = CmpLt %8 1
@@ -1104,6 +1124,8 @@ $71 = Shl $70 32
 ShrS $71 32
 Return -323
 End
+$need_buf = CmpGt %0 0
+If $need_buf
 $72 = Call 19(%8)
 $73 = CmpEq $72 0
 $74 = MaskNot $73
@@ -1143,6 +1165,7 @@ Return -322
 End
 %10 = Add %10 %12
 Br 0
+End
 End
 End
 $91 = Add %7 0
