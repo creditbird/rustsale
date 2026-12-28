@@ -328,7 +328,7 @@ describe("RS #727 daemon.sendFile + Security Gate + Per-Channel Caps + Audit + /
       daemonBin,
       mediaBin,
       dataDir,
-      env: { RSALE_RATE_LIMIT_MEDIA_PER_MIN: "200" },
+      env: { RSALE_RATE_LIMIT_MEDIA_PER_MIN: "500" },
     });
   }, 180_000);
 
@@ -392,6 +392,192 @@ describe("RS #727 daemon.sendFile + Security Gate + Per-Channel Caps + Audit + /
       });
     }
   });
+
+  test("B1 Security: parent symlink outside/inside allowed dirs rejected (403 PATH_NOT_ALLOWED) on BOTH daemon.sendFile and daemon.sendImage; real nested subdirs OK", async () => {
+    // 1. Real nested subdirs MUST work (multi-component openat traversal)
+    const nestedMediaDir = join(allowedMedia, "real-sub", "deep");
+    const nestedImgDir = join(allowedImages, "real-sub", "deep");
+    mkdirSync(nestedMediaDir, { recursive: true, mode: 0o700 });
+    mkdirSync(nestedImgDir, { recursive: true, mode: 0o700 });
+    const nestedPdf = join(nestedMediaDir, "ok.pdf");
+    const nestedPng = join(nestedImgDir, "ok.png");
+    writeFileSync(nestedPdf, TINY_PDF);
+    writeFileSync(nestedPng, TINY_PNG);
+
+    const rNestedFile = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: { id: 1, paths: [nestedPdf] },
+    });
+    expect(rNestedFile.status).toBe(200);
+    expect(rNestedFile.json.ok).toBe(true);
+
+    const rNestedImg = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendImage",
+      args: { id: 1, paths: [nestedPng] },
+    });
+    expect(rNestedImg.status).toBe(200);
+    expect(rNestedImg.json.ok).toBe(true);
+
+    // 2. PoC #1: <outside>/link-to-allowed/real-inside.* -> 403 PATH_NOT_ALLOWED on BOTH sendFile & sendImage
+    const outLinkMedia = join(outsideDir, "link-to-allowed-media");
+    const outLinkImg = join(outsideDir, "link-to-allowed-images");
+    const realInsidePdf = join(allowedMedia, "real-inside.pdf");
+    const realInsidePng = join(allowedImages, "real-inside.png");
+    writeFileSync(realInsidePdf, TINY_PDF);
+    writeFileSync(realInsidePng, TINY_PNG);
+    symlinkSync(allowedMedia, outLinkMedia);
+    symlinkSync(allowedImages, outLinkImg);
+
+    const rPoc1File = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: { id: 1, paths: [join(outLinkMedia, "real-inside.pdf")] },
+    });
+    expect(rPoc1File.status).toBe(403);
+    expect(rPoc1File.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+    const rPoc1Img = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendImage",
+      args: { id: 1, paths: [join(outLinkImg, "real-inside.png")] },
+    });
+    expect(rPoc1Img.status).toBe(403);
+    expect(rPoc1Img.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+    // 3. PoC #2: <allowed>/sym-dir-in/sub.* (symlink dir inside allowed dir pointing to another valid allowed subdir) -> 403 on BOTH
+    const symInMedia = join(allowedMedia, "sym-dir-in");
+    const symInImg = join(allowedImages, "sym-dir-in");
+    symlinkSync(nestedMediaDir, symInMedia);
+    symlinkSync(nestedImgDir, symInImg);
+
+    const rPoc2File = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: { id: 1, paths: [join(symInMedia, "ok.pdf")] },
+    });
+    expect(rPoc2File.status).toBe(403);
+    expect(rPoc2File.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+    const rPoc2Img = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendImage",
+      args: { id: 1, paths: [join(symInImg, "ok.png")] },
+    });
+    expect(rPoc2Img.status).toBe(403);
+    expect(rPoc2Img.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+    // 4. Malformed relative tails (//, /./, trailing /) -> 403 PATH_NOT_ALLOWED
+    for (const bad of [
+      `${allowedMedia}//real-inside.pdf`,
+      `${allowedMedia}/./real-inside.pdf`,
+      `${allowedMedia}/real-sub/`,
+    ]) {
+      const rBad = await rpc(daemon.baseUrl, TOK_SEND, {
+        target: "daemon",
+        op: "daemon.sendFile",
+        args: { id: 1, paths: [bad] },
+      });
+      expect({ bad, status: rBad.status, code: rBad.json?.error?.code }).toEqual({
+        bad,
+        status: 403,
+        code: "PATH_NOT_ALLOWED",
+      });
+    }
+  });
+
+  test("B1 Security: renameat2(RENAME_EXCHANGE) parent-dir race stress test leaks 0/N secret files", async () => {
+    const secretDir = join(root, "b1-secret-dir");
+    const raceDir = join(allowedMedia, "race-dir");
+    const swapSym = join(allowedMedia, "race-swap-sym");
+    const outsideA = join(outsideDir, "race-out-a");
+    const outsideB = join(outsideDir, "race-out-b");
+    mkdirSync(secretDir, { recursive: true, mode: 0o700 });
+    mkdirSync(raceDir, { recursive: true, mode: 0o700 });
+
+    const benignPdf = Buffer.from("%PDF-1.4\n% BENIGN_ALLOWED_FILE\n%%EOF\n");
+    const secretPdf = Buffer.from("%PDF-1.4\n% TOP_SECRET_B1_OUTSIDE_PROOF\n%%EOF\n");
+    const secretSha = sha256(secretPdf);
+    writeFileSync(join(raceDir, "doc.pdf"), benignPdf);
+    writeFileSync(join(secretDir, "doc.pdf"), secretPdf);
+    symlinkSync(secretDir, swapSym);
+    symlinkSync(allowedMedia, outsideA);
+    symlinkSync(secretDir, outsideB);
+
+    // Spawn a real OS-level renameat2(RENAME_EXCHANGE) tight-loop racer in a separate Bun process
+    const racerCode = `
+      import { dlopen, FFIType } from "bun:ffi";
+      const libc = dlopen("libc.so.6", {
+        renameat2: { args: [FFIType.i32, FFIType.cstring, FFIType.i32, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
+      });
+      const AT_FDCWD = -100;
+      const RENAME_EXCHANGE = 2;
+      const a1 = Buffer.from(process.argv[1] + "\\0");
+      const b1 = Buffer.from(process.argv[2] + "\\0");
+      const a2 = Buffer.from(process.argv[3] + "\\0");
+      const b2 = Buffer.from(process.argv[4] + "\\0");
+      const stopAt = Date.now() + 8000;
+      while (Date.now() < stopAt) {
+        libc.symbols.renameat2(AT_FDCWD, a1, AT_FDCWD, b1, RENAME_EXCHANGE);
+        libc.symbols.renameat2(AT_FDCWD, a2, AT_FDCWD, b2, RENAME_EXCHANGE);
+      }
+    `;
+    const racer = Bun.spawn([process.execPath, "-e", racerCode, raceDir, swapSym, outsideA, outsideB], {
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+
+    let insideOk = 0;
+    let insideBlocked = 0;
+    let outsideBlocked = 0;
+    try {
+      const targetInside = join(raceDir, "doc.pdf");
+      const targetOutside = join(outsideA, "real-inside.pdf");
+      // Fire 60 rapid requests while renameat2(RENAME_EXCHANGE) swaps directories continuously
+      for (let i = 0; i < 60; i++) {
+        const [rIn, rOut] = await Promise.all([
+          rpc(daemon.baseUrl, TOK_SEND, {
+            target: "daemon",
+            op: "daemon.sendFile",
+            args: { id: 1, paths: [targetInside] },
+          }),
+          rpc(daemon.baseUrl, TOK_SEND, {
+            target: "daemon",
+            op: "daemon.sendFile",
+            args: { id: 1, paths: [targetOutside] },
+          }),
+        ]);
+        if (rIn.status === 200) {
+          insideOk++;
+        } else {
+          expect(rIn.status).toBe(403);
+          expect(rIn.json.error.code).toBe("PATH_NOT_ALLOWED");
+          insideBlocked++;
+        }
+        // Outside symlink must NEVER pass (100% blocked regardless of race state)
+        expect(rOut.status).toBe(403);
+        expect(rOut.json.error.code).toBe("PATH_NOT_ALLOWED");
+        outsideBlocked++;
+      }
+    } finally {
+      racer.kill();
+      await racer.exited;
+    }
+
+    expect(outsideBlocked).toBe(60);
+    expect(insideOk + insideBlocked).toBe(60);
+    // Verify 0/60 leaked secret SHA-256 in audit.jsonl and 0 secret bytes in attachments-spool
+    const auditRaw = readFileSync(join(dataDir, "audit.jsonl"), "utf8");
+    expect(auditRaw).not.toContain(secretSha);
+    const spoolOut = join(dataDir, "attachments-spool");
+    if (existsSync(spoolOut)) {
+      for (const f of readdirSync(spoolOut)) {
+        const content = readFileSync(join(spoolOut, f));
+        expect(content.includes("TOP_SECRET_B1_OUTSIDE_PROOF")).toBe(false);
+      }
+    }
+  }, 30_000);
 
   test("hard denylist (ELF/MZ/shebang/HTML/SVG/ZIP-APK/denied extensions) -> 400 FORBIDDEN_FILE_TYPE; fake .pdf/.mp4/.jpg -> 400 UNSUPPORTED_MEDIA_TYPE; >24MP PNG/GIF -> 413 IMAGE_TOO_LARGE", async () => {
     const forbiddenCases: Array<[string, Buffer]> = [
@@ -543,6 +729,21 @@ describe("RS #727 daemon.sendFile + Security Gate + Per-Channel Caps + Audit + /
     expect(rWa18.json.error.actual_bytes).toBe(18 * 1024 * 1024);
     expect(rWa18.json.error.message).toContain("as_document");
 
+    // N3: WhatsApp > 16 MiB image without as_document -> 413 with same --as-document / as_document:true hint
+    const waImg18 = join(allowedMedia, "wa-18m.png");
+    writeSparse(waImg18, TINY_PNG, 18 * 1024 * 1024);
+    const rWaImg18 = await rpc(daemon.baseUrl, TOK_SEND, {
+      target: "daemon",
+      op: "daemon.sendFile",
+      args: { id: 1, paths: [waImg18] },
+    });
+    expect(rWaImg18.status).toBe(413);
+    expect(rWaImg18.json.error.code).toBe("FILE_TOO_LARGE_FOR_CHANNEL");
+    expect(rWaImg18.json.error.channel).toBe("whatsapp");
+    expect(rWaImg18.json.error.max_bytes).toBe(16777216);
+    expect(rWaImg18.json.error.message).toContain("as_document");
+    rmSync(waImg18, { force: true });
+
     // WhatsApp: 20 MiB video WITH as_document: true -> 200 OK
     const wa20 = join(allowedMedia, "wa-20m.mp4");
     writeSparse(wa20, TINY_MP4, 20 * 1024 * 1024);
@@ -674,14 +875,27 @@ describe("RS #727 daemon.sendFile + Security Gate + Per-Channel Caps + Audit + /
     expect(mRes.status).toBe(200);
     expect(mRes.json.result.isError).toBe(false);
 
-    // additionalProperties: false rejects unknown fields on send_file
-    const mBad = await mcp(daemon.baseUrl, TOK_SEND, {
-      jsonrpc: "2.0",
-      id: 728,
-      method: "tools/call",
-      params: { name: "send_file", arguments: { id: 1, paths: [pdfPath], bogus: 123 } },
-    });
-    expect(mBad.json.result.isError).toBe(true);
+    // additionalProperties: false & N2 strict type validation on embedded /mcp send_file
+    for (const badArgs of [
+      { id: 1, paths: [pdfPath], bogus: 123 },
+      { id: 1, paths: [pdfPath], as_document: null },
+      { id: 1, paths: [pdfPath], as_document: "true" },
+      { id: 1, paths: [pdfPath], caption: null },
+      { id: 1, paths: [pdfPath], caption: 12345 },
+      { id: 1, paths: [pdfPath], caption: "a".repeat(4001) },
+      { id: 1, paths: [pdfPath], channel_account_id: null },
+    ]) {
+      const mBad = await mcp(daemon.baseUrl, TOK_SEND, {
+        jsonrpc: "2.0",
+        id: 728,
+        method: "tools/call",
+        params: { name: "send_file", arguments: badArgs },
+      });
+      expect({ badArgs: Object.keys(badArgs), isError: mBad.json?.result?.isError }).toEqual({
+        badArgs: Object.keys(badArgs),
+        isError: true,
+      });
+    }
 
     // Regression: legacy daemon.sendImage still works on allowed-images
     const imgPath = join(allowedImages, "legacy-img.png");

@@ -9648,19 +9648,15 @@ $t17_7 = CmpLt $sf_cp 0
 $t17_8 = MaskNot $t17_7
 If $t17_8
 $sf_ck = Call 2($sf_cp)
-$t17_9 = CmpEq $sf_ck 1
-$t17_10 = MaskNot $t17_9
-If $t17_10
 $t17_11 = CmpEq $sf_ck 5
 $t17_12 = MaskNot $t17_11
 If $t17_12
 Return -1
 End
 $fc_9 = Call 4($sf_cp)
-$fc_10 = CmpGt $fc_9 16000
+$fc_10 = CmpGt $fc_9 4000
 If $fc_10
 Return -1
-End
 End
 %6 = Add %6 1
 End
@@ -9683,9 +9679,6 @@ $t17_19 = CmpLt $sf_ca 0
 $t17_20 = MaskNot $t17_19
 If $t17_20
 $sf_cak = Call 2($sf_ca)
-$t17_21 = CmpEq $sf_cak 1
-$t17_22 = MaskNot $t17_21
-If $t17_22
 $t17_23 = CmpEq $sf_cak 4
 $t17_24 = MaskNot $t17_23
 If $t17_24
@@ -9695,7 +9688,6 @@ $fc_11 = Call 9($sf_ca)
 $fc_12 = CmpLt $fc_11 1
 If $fc_12
 Return -1
-End
 End
 %6 = Add %6 1
 End
