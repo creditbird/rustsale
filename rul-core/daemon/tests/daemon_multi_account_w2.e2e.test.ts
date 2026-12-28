@@ -50,6 +50,7 @@ const EXPECTED_TOOLS = [
   "campaigns_list",
   "dashboard_summary",
   "send_file",
+  "webhooks",
 ];
 
 function sha256Hex(s: string): string {
@@ -751,12 +752,12 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     }
   });
 
-  test("4. Real rsale-mcp (stdio + HTTP) AND embedded rsale-daemon /mcp keep exact 16 tools & execute multi-account inbox_unread E2E", async () => {
+  test("4. Real rsale-mcp (stdio + HTTP) AND embedded rsale-daemon /mcp keep exact 18 tools & execute multi-account inbox_unread E2E", async () => {
     // A. Embedded rsale-daemon POST /mcp
     const dList = await postMcpUrl(daemonUrl, TOK_FULL, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     expect(dList.status).toBe(200);
     expect(dList.json.result.tools.map((t: any) => t.name)).toEqual(EXPECTED_TOOLS);
-    expect(JSON.stringify(dList.json.result).length).toBeLessThanOrEqual(8000); // RS #599: 16 tools, budget 2200 tokens
+    expect(JSON.stringify(dList.json.result).length).toBeLessThanOrEqual(8000); // RS #732: 18 tools, budget <= 8000 B
     const dInboxTool = dList.json.result.tools[0];
     expect(dInboxTool.inputSchema.properties.account_id).toEqual({ type: "integer", minimum: 1 });
     expect(dInboxTool.inputSchema.properties.channel).toEqual({

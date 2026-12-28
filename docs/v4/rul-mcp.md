@@ -1,9 +1,9 @@
-# `rsale-mcp` — Thin 17-Tool Pure-Rul MCP Server
+# `rsale-mcp` — Thin 18-Tool Pure-Rul MCP Server
 
-`rsale-mcp` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~100 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `23/64` regions, no `bunx mcp-remote` proxy required).
+`rsale-mcp` is RSale's standalone **100% pure-Rul Compact `.rul`** MCP server (Model Context Protocol `2025-06-18`, backward-compatible with `2025-03-26` and `2024-11-05`). It compiles to a single ~135 KiB native binary linked only against `libc.so.6` (`0` Rust, `0` GUI libraries, `24/64` regions, no `bunx mcp-remote` proxy required).
 
 - **Binary & compat symlink:** `/opt/rsale/rsale-mcp` -> `/usr/bin/rsale-mcp` (legacy compat symlink `/usr/bin/rustsale-mcp` -> `rsale-mcp`).
-- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (`6,343 B`, ~1,400 cl100k tokens) with the **17 front-line tools** that benefit from structured image blocks and interactive chat flows. For full 25-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (~738 tokens).
+- **CLI-First + Thin MCP Architecture:** `rsale-mcp` intentionally keeps `tools/list` lean (~7.2 KiB, ~1,800 cl100k tokens) with the **18 front-line tools** that benefit from structured image blocks, interactive chat flows, and webhook self-service. For full 26-group CRM/campaign/settings/import/backup operations, pair it with [`rsale-cli`](rul-cli.md) and [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md).
 
 ---
 
@@ -70,7 +70,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 
 ---
 
-## 3. The 17 Front-Line Tools (`tools/list` & `tools/call`)
+## 3. The 18 Front-Line Tools (`tools/list` & `tools/call`)
 
 | # | Tool | Scope | `POST /v1/rpc` Mapping | Input Constraints & Behavior |
 |---|---|---|---|---|
@@ -91,6 +91,7 @@ rsale-mcp --http --listen 127.0.0.1 --port 8788 --api-url http://127.0.0.1:8787
 | 15 | `campaigns_list` | readonly | `campaigns.unifiedCampaigns` | `{limit?: 1..200}` |
 | 16 | `dashboard_summary` | readonly | `dashboard.summary` | `{since?: string (days, e.g. "30")}` |
 | 17 | `send_file` | `send` | `daemon` / `daemon.sendFile` | `{id: int, paths: string[1..10], caption?: string (<=4000), as_document?: bool, channel_account_id?: int}` — sends images (`jpg/png/webp/gif`), video (`mp4/mov/webm/3gp`), audio (`mp3/ogg/m4a/aac/wav`), or documents (`pdf/docx/xlsx/pptx/csv/txt/zip`). Pre-daemon guard rejects relative paths, `..`/`\u002e\u002e`, NUL, `<1`/`>10` paths, and unknown properties. Forwards `channel_account_id` as `channelAccountId` and preserves structured daemon errors (`PATH_NOT_ALLOWED`, `FORBIDDEN_FILE_TYPE`, `UNSUPPORTED_MEDIA_TYPE`, `FILE_TOO_LARGE_FOR_CHANNEL`, `RATE_LIMITED`, `FORBIDDEN`). |
+| 18 | `webhooks` | `webhooks` | `daemon` / `webhooks.list`, `webhooks.create`, `webhooks.update`, `webhooks.delete`, `webhooks.test` | `{action: "list"\|"upsert"\|"delete"\|"test", id?: int >= 1, name?: string (1..120), url?: string (1..2048), signing_secret?: string (<=512), clear_signing_secret?: bool, enabled?: bool, channels?: ("zalo"\|"whatsapp"\|"telegram"\|"email"\|"messenger")[], account_ids?: int[], include_groups?: bool, conversation_ids?: int[], sender_external_ids?: string[], project_code?: string (<=64), debounce_ms?: int (0..120000), max_wait_ms?: int (0..180000), channel?: "zalo"\|"whatsapp"\|"telegram"\|"email"\|"messenger"}`. `additionalProperties: false`; `delete`/`test` require `id > 0`; `upsert` with `id > 0` routes to `webhooks.update`, without `id` requires `name` + `url` and routes to `webhooks.create`. |
 
 ### Per-Channel File Size Limits (`send_file` / `daemon.sendFile`)
 
@@ -210,7 +211,7 @@ rsale-cli chat timeline --id 42 --limit 20 \
   --before '{"occurredAt":"2026-12-26T10:00:00Z","messageId":77}'
 ```
 
-- **Linked region budget (Rul `v1.3.1`, hard cap `<= 64`):** `rsale-mcp` uses **`23/64` regions** (`0` Rust, `0` GUI libs); embedded `rsale-daemon` uses **`42/64` regions** (including `daemon_storage.rul`).
+- **Linked region budget (hard cap `<= 64`):** `rsale-mcp` uses **`24/64` regions** (`0` Rust, `0` GUI libs); embedded `rsale-daemon` uses **`52/64` regions** (`+0` new regions for webhooks).
 
 ---
 

@@ -102,3 +102,42 @@ if [ -e /opt/rsale/rsale-email-worker ]; then
   rc_emnodir=0; /opt/rsale/rsale-email-worker --data-dir "$em_d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_emnodir=$?
   [ "$rc_emnodir" = 78 ]
 fi
+
+# RS #732: verify pure-Rul rsale-webhook-worker binary, permissions, symlink, shared libs (0 GUI), and smoke contract when bundled.
+if [ -e /opt/rsale/rsale-webhook-worker ]; then
+  test -x /opt/rsale/rsale-webhook-worker
+  test "$(stat -c '%a' /opt/rsale/rsale-webhook-worker)" = "755"
+  test "$(readlink /usr/bin/rsale-webhook-worker)" = /opt/rsale/rsale-webhook-worker
+  wh_ldd="$(ldd /opt/rsale/rsale-webhook-worker 2>&1)"
+  if grep -q 'not found' <<<"$wh_ldd"; then
+    echo "MISSING LIBS in /opt/rsale/rsale-webhook-worker:" >&2
+    grep 'not found' <<<"$wh_ldd" >&2
+    exit 1
+  fi
+  if grep -iE 'libgtk-4|libwebkit|libX11' <<<"$wh_ldd"; then
+    echo "rsale-webhook-worker unexpectedly links GUI libs:" >&2
+    printf '%s\n' "$wh_ldd" >&2
+    exit 1
+  fi
+  wh_ver="$(/opt/rsale/rsale-webhook-worker --version)"
+  echo "webhook-worker version: $wh_ver"
+  case "$wh_ver" in "rsale-webhook-worker 0.1.0"*) ;; *) exit 1 ;; esac
+  wh_d="$(mktemp -d)"
+  trap 'rm -rf "$wh_d"' EXIT
+  wh_reply="$(printf '{"id":"wh-1","op":"ping"}\n' | timeout 10 /opt/rsale/rsale-webhook-worker --data-dir "$wh_d")"
+  echo "webhook-worker ping: $wh_reply"
+  case "$wh_reply" in *pong*) ;; *) exit 1 ;; esac
+  coproc WH { /opt/rsale/rsale-webhook-worker --data-dir "$wh_d"; }
+  printf '{"id":"info-1","op":"engine.info"}\n' >&"${WH[1]}"
+  IFS= read -r -t 10 wh_info <&"${WH[0]}"
+  echo "webhook-worker info: $wh_info"
+  case "$wh_info" in *\"id\":\"info-1\"*\"name\":\"rsale-webhook-worker\"*) ;; *) exit 1 ;; esac
+  rc_whlock=0; /opt/rsale/rsale-webhook-worker --data-dir "$wh_d" </dev/null >/dev/null 2>&1 || rc_whlock=$?
+  [ "$rc_whlock" = 75 ]
+  wh_in="${WH[1]}"; exec {wh_in}>&-
+  wait "$WH_PID"
+  rc_whmiss=0; env -u RSALE_DATA_DIR -u RUSTSALE_DATA_DIR /opt/rsale/rsale-webhook-worker </dev/null >/dev/null 2>&1 || rc_whmiss=$?
+  [ "$rc_whmiss" = 2 ]
+  rc_whnodir=0; /opt/rsale/rsale-webhook-worker --data-dir "$wh_d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_whnodir=$?
+  [ "$rc_whnodir" = 2 ]
+fi

@@ -197,7 +197,7 @@ data seg 0 {
 }
 
 proof 2 rule=region_decl target=0 lo=0 hi=128 witness=i64:plain
-proof 3 rule=region_decl target=1 lo=0 hi=45056 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=49152 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=16384 witness=u8:plain
 proof 6 rule=region_decl target=4 lo=0 hi=4194304 witness=u8:plain

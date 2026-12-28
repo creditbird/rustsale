@@ -10,6 +10,8 @@
 #                       if unset and scripts/v4/build-rul-tg-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RSALE_EMAIL_WORKER  path to a pre-built rsale-email-worker binary to stage next to the runner (#571; fallback RUSTSALE_EMAIL_WORKER);
 #                       if unset and scripts/v4/build-rul-email-worker.sh exists, stage_p3_rul_binaries builds it with rul.
+#   RSALE_WEBHOOK_WORKER path to a pre-built rsale-webhook-worker binary to stage next to the runner (#732; fallback RUSTSALE_WEBHOOK_WORKER);
+#                       if unset and scripts/v4/build-rul-webhook-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RSALE_KELVOT_SYNC   path to a pre-built rsale-kelvot-sync binary to stage next to the runner (#565);
 #                       if unset and scripts/v4/build-rul-kelvot-sync.sh exists, stage_p3_rul_binaries builds it with rul.
 # Build settings (not committed, see README.md): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY from the
@@ -40,6 +42,14 @@ if [[ -n "${RSALE_EMAIL_WORKER:-}" && ! ( -f "$RSALE_EMAIL_WORKER" && -x "$RSALE
 fi
 if [[ -n "${RUSTSALE_EMAIL_WORKER:-}" && ! ( -f "$RUSTSALE_EMAIL_WORKER" && -x "$RUSTSALE_EMAIL_WORKER" ) ]]; then
   echo "RUSTSALE_EMAIL_WORKER=$RUSTSALE_EMAIL_WORKER is not an executable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_WEBHOOK_WORKER:-}" && ! ( -f "$RSALE_WEBHOOK_WORKER" && -x "$RSALE_WEBHOOK_WORKER" ) ]]; then
+  echo "RSALE_WEBHOOK_WORKER=$RSALE_WEBHOOK_WORKER is not an executable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_WEBHOOK_WORKER:-}" && ! ( -f "$RUSTSALE_WEBHOOK_WORKER" && -x "$RUSTSALE_WEBHOOK_WORKER" ) ]]; then
+  echo "RUSTSALE_WEBHOOK_WORKER=$RUSTSALE_WEBHOOK_WORKER is not an executable file" >&2
   exit 1
 fi
 if [[ -n "${RSALE_KELVOT_SYNC:-}" && ! ( -f "$RSALE_KELVOT_SYNC" && -x "$RSALE_KELVOT_SYNC" ) ]]; then

@@ -16,6 +16,7 @@ const BINS = {
   TG_WORKER: "tg-worker",
   EMAIL_WORKER: "email-worker",
   MEDIA_WORKER: "media-worker",
+  WEBHOOK_WORKER: "webhook-worker",
   LICENSE_WORKER: "license-worker",
   UTIL_WORKER: "util-worker",
   SCRAPER_WORKER: "scraper-worker",

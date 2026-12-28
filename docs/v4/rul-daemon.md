@@ -1,10 +1,10 @@
 # `rsale-daemon` — Headless Pure-Rul Local API & MCP Daemon
 
-`rsale-daemon` is a standalone, **100% pure-Rul `v1.3.1` Compact `.rul`** headless Linux daemon (`38/64` regions, `0` Rust, `0` GTK4/X11) that supervises RSale's pure-Rul worker/channel processes over NDJSON pipes and exposes:
+`rsale-daemon` is a standalone, **100% pure-Rul Compact `.rul`** headless Linux daemon (`52/64` regions, `0` Rust, `0` GTK4/X11) that supervises RSale's pure-Rul worker/channel processes over NDJSON pipes and exposes:
 
 - **`GET /healthz`** — unauthenticated liveness check (`200 OK` when supervised worker and channel sidecar are healthy, `503 Service Unavailable` otherwise).
-- **`POST /v1/rpc`** — authenticated JSON RPC surface implementing composite `daemon.*` operations plus scope-checked allowlisted forwarding to supervised workers (`worker`, `engine`/`wa`, `zalo`, `license`, `util`, `scraper`, `media`).
-- **`POST /mcp`** — in-process Streamable HTTP MCP server (`2025-06-18`, compatible with `2025-03-26` and `2024-11-05`), `Origin` guard, Bearer SHA-256 scope enforcement, banner `rsale-mcp`, and all 10 front-line tools.
+- **`POST /v1/rpc`** — authenticated JSON RPC surface implementing composite `daemon.*` and `webhooks.*` operations plus scope-checked allowlisted forwarding to supervised workers (`worker`, `engine`/`wa`, `zalo`, `license`, `util`, `scraper`, `media`, `webhooks`).
+- **`POST /mcp`** — in-process Streamable HTTP MCP server (`2025-06-18`, compatible with `2025-03-26` and `2024-11-05`), `Origin` guard, Bearer SHA-256 scope enforcement, banner `rsale-daemon`, and all 18 front-line tools.
 - **Background campaign scheduler tick** — runs every `5s` by default (`RSALE_CAMPAIGN_TICK_MS` / `RUSTSALE_CAMPAIGN_TICK_MS`) and can be triggered on demand via `daemon.runCampaignTick`.
 
 ---
@@ -18,8 +18,8 @@ All source files are hand-maintained **Compact `.rul`** (`0` `.rls`), linked wit
 | `rul-core/campaigns/campaign_sched.rul` | Shared SQLite WAL unified campaign scheduler core (`csched::*`) |
 | `rul-core/daemon/daemon_sha256.rul` | Pure-Rul SHA-256, lowercase hex encoding, constant-time 64-hex compare (`dsha::*`) |
 | `rul-core/daemon/daemon_media.rul` | Pure-Rul Base64 encoder, JPEG/PNG/WebP magic + 24 MP check, `RSALE_ALLOWED_IMAGE_DIRS` + `realpath` + `O_NOFOLLOW` containment, `0600` spool copy (`<= 10 MiB`), and `O_NOFOLLOW` attachment reader (`<= 8 MiB`) (`dmed::*`) |
-| `rul-core/daemon/daemon_auth.rul` | Bearer SHA-256 auth (`local-api-clients.json` `SysStat` hot-reload + `RSALE_LOCAL_API_TOKEN` `legacy-env` fallback), 5-scope bitmask (`inbox`, `timeline`, `read`, `crm_write`, `send`), sliding-window text/image rate limiter (`429 Retry-After`), and `O_NOFOLLOW` `0600` `audit.jsonl` writer (`dauth::*`) |
-| `rul-core/daemon/daemon_children.rul` | POSIX pipe/fork/exec/waitpid/poll supervisor for `rsale-rul-worker` (`rustsale.db` + lazy `administrative-catalog/catalog.db`), `rsale-wa-worker`, `rsale-zalo-worker`, `rsale-tg-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, plus 256-slot async event ring buffer with monotonic `seq` and instant desktop push (`dch::*`) |
+| `rul-core/daemon/daemon_auth.rul` | Bearer SHA-256 auth (`local-api-clients.json` `SysStat` hot-reload + `RSALE_LOCAL_API_TOKEN` `legacy-env` fallback), scope bitmask (`inbox`, `timeline`, `read`, `crm_write`, `send`, `write:campaigns`, `write`, `admin`, `webhooks`), sliding-window text/image/media rate limiter (`429 Retry-After`), and `O_NOFOLLOW` `0600` `audit.jsonl` writer (`dauth::*`) |
+| `rul-core/daemon/daemon_children.rul` | POSIX pipe2(`O_CLOEXEC`)/fork/exec/waitpid/poll supervisor for `rsale-rul-worker` (`rustsale.db` + lazy `administrative-catalog/catalog.db`), `rsale-wa-worker`, `rsale-zalo-worker`, `rsale-tg-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, and slot 8 `rsale-webhook-worker` (auto-started on boot when enabled `agent_webhooks` rows exist), plus 256-slot async event ring buffer with monotonic `seq` and instant desktop push (`dch::*`) |
 | `rul-core/daemon/daemon_desktop.rul` | Unified `--desktop` dual-plane NDJSON dispatcher, `daemon.lock` + `daemon.sock` (`0600`, `SO_PEERCRED`), proxy bridge mode, boot channel auto-start, and safe `local-api-clients.json` inheritance (`ddesk::*`, compiled from `rul-core/daemon/wl/daemon_desktop.wl`) |
 | `rul-core/daemon/daemon_ops.rul` | `POST /v1/rpc` dispatcher (composite `daemon.*` ops + allowlisted direct ops including 13 Wave 2 ops) and in-process `POST /mcp` (`dops::*`) |
 | `rul-core/daemon/daemon_main.rul` | CLI/env parsing (`load_env_to_scr`: checks `RSALE_*` first, falls back to `RUSTSALE_*`), `--data-dir` guard + `chmod 0700`, `/proc/self/exe` sibling discovery (fallback `/opt/rsale/...`), and loopback HTTP server `127.0.0.1:<port>` (`daemon::main`) |
@@ -64,6 +64,7 @@ rsale-daemon \
 | `--util-worker-bin <abs>` | `RSALE_UTIL_WORKER_BIN` | `RUSTSALE_UTIL_WORKER_BIN` | sibling / `/opt/rsale/rsale-util-worker` |
 | `--scraper-worker-bin <abs>` | `RSALE_SCRAPER_WORKER_BIN` | `RUSTSALE_SCRAPER_WORKER_BIN` | sibling / `/opt/rsale/rsale-scraper-worker` |
 | `--media-worker-bin <abs>` | `RSALE_MEDIA_WORKER_BIN` | `RUSTSALE_MEDIA_WORKER_BIN` | sibling / `/opt/rsale/rsale-media-worker` |
+| `--webhook-worker-bin <abs>` | `RSALE_WEBHOOK_WORKER_BIN` | `RUSTSALE_WEBHOOK_WORKER_BIN` | sibling `/rsale-webhook-worker`, then `/opt/rsale/rsale-webhook-worker` |
 | — | `RSALE_LOCAL_API_CLIENTS_FILE` | `RUSTSALE_LOCAL_API_CLIENTS_FILE` | `<data_dir>/local-api-clients.json` |
 | — | `RSALE_LOCAL_API_TOKEN` | `RUSTSALE_LOCAL_API_TOKEN` | *(optional single-token fallback, all 5 scopes)* |
 | — | `RSALE_ALLOWED_IMAGE_DIRS` | `RUSTSALE_ALLOWED_IMAGE_DIRS` | `<data_dir>/allowed-images:/tmp/rustsale-allowed-images` |
@@ -88,14 +89,15 @@ rsale-daemon \
 ## 3. Security, Scopes, Rate Limiting & Audit
 
 1. **Loopback & Origin:** Binds exclusively to `127.0.0.1:<port>`. On `POST /mcp`, any `Origin` header whose host is not `localhost`, `127.0.0.1`, or `[::1]` is rejected with `403 Forbidden`.
-2. **Bearer SHA-256 + 5 Scopes:**
+2. **Bearer SHA-256 + Scopes:**
    - Clients are loaded from `local-api-clients.json` (`[{"name","sha256","scopes":[...],"disabled":false}]`) and hot-reloaded on `mtime`/`size` change (`SysStat`).
    - Disabled clients (`"disabled": true`) are rejected. Tokens are hashed with pure-Rul SHA-256 and compared in constant time.
-   - Scopes: `inbox`, `timeline`, `read`, `crm_write`, `send`. Missing/invalid token -> `401 Unauthorized`; missing scope -> `403 Forbidden` with `required_scope`.
+   - Scopes: `inbox`, `timeline`, `read`, `crm_write`, `send`, `webhooks` (bit 8 = `256`; automatically included in `admin` = `511` and the `full` preset). Missing/invalid token -> `401 Unauthorized`; missing scope -> `403 Forbidden` with `required_scope`.
    - **`conversations.markUnread` requires `crm_write`** (`RS #457`); read-only tokens receive `403`.
+   - **`webhooks.list/create/update/delete/test` require `webhooks`** (`RS #732`); `readonly`/`crm`/`send` tokens without `webhooks`/`admin` receive `403 FORBIDDEN` with `"required_scope":"webhooks"`.
    - Direct calls to `db.open`, `db.close`, or any op outside `classify_direct_op` are denied with `403 UNSUPPORTED_OP`.
 3. **Rate Limiting:** Sliding 60-second window for `send` operations (`20` text sends/min, `30` images/min by default). Exceeding budget returns `429 Too Many Requests` with `Retry-After` and `retry_after_sec`.
-4. **Audit Log:** Every `mark_read`, `crm_write`, `send`, and denied/rate-limited (`401`/`403`/`429`) request appends a JSON line to `<data_dir>/audit.jsonl` (`O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW`, mode `0600`). Raw tokens and secrets are never logged.
+4. **Audit Log:** Every `mark_read`, `crm_write`, `send`, `webhooks.create/update/delete/test` (`target: "webhook:<id>"` or `""`), and denied/rate-limited (`401`/`403`/`429`) request appends a JSON line to `<data_dir>/audit.jsonl` (`O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW`, mode `0600`). Raw tokens, webhook URLs, `signing_secret`, and request bodies are never logged.
 
 ---
 
@@ -116,6 +118,13 @@ rsale-daemon \
 11. `daemon.dealUpsert` (`crm_write`, audited) — updates stage by `id`, else creates a new deal.
 12. `daemon.runCampaignTick` (`send`) — runs an immediate unified campaign scheduler tick.
 
+### Outbound Webhooks Sidecar Ops (`webhooks.*`, `RS #732`)
+
+Routed over sidecar slot 8 (`rsale-webhook-worker`, `+0` new daemon regions, auto-started at boot when `agent_webhooks` has `enabled = 1`):
+- `webhooks.list`, `webhooks.create`, `webhooks.update`, `webhooks.delete`, `webhooks.test`
+- On HTTP `POST /v1/rpc` (`target: "daemon"`): requires scope `webhooks` (`403` with `required_scope: "webhooks"` if missing); `webhooks.create` injects `"clientName":"<authenticated_client>"`; `create`/`update`/`delete`/`test` are logged to `audit.jsonl` with zero URL/secret/body leakage.
+- On trusted Desktop stdio / `daemon.sock`: routed directly to slot 8 without Bearer scope; `webhooks.create` injects `"clientName":"desktop"` if omitted.
+
 ### Wave 2 Direct Ops (`classify_direct_op`)
 
 Added in `RS #457` for 100% `rsale-cli` coverage:
@@ -124,4 +133,4 @@ Added in `RS #457` for 100% `rsale-cli` coverage:
 
 ### `POST /mcp` (In-Process MCP `2025-06-18`)
 
-Serves the front-line MCP tools alongside standalone [`rsale-mcp`](rul-mcp.md) (17 tools including `send_file`).
+Serves the front-line MCP tools alongside standalone [`rsale-mcp`](rul-mcp.md) (18 tools including `send_file` and `webhooks`).

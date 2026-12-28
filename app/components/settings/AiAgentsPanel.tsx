@@ -42,6 +42,7 @@ import {
   LoadingState,
   Modal,
 } from "../../ui";
+import { WebhooksSection } from "./WebhooksSection";
 
 const PRESET_LABEL: Record<AgentPreset, I18nKey> = {
   readonly: "settings.agents.preset.readonly",
@@ -552,6 +553,7 @@ export function AiAgentsPanel() {
   const unsupported = signal(false);
   const tokens = signal<AgentToken[] | null>(null);
   const tokensError = signal<string | null>(null);
+  const refreshSeq = signal(0);
 
   const loadStatus = async () => {
     const mine = ++statusGen;
@@ -594,6 +596,7 @@ export function AiAgentsPanel() {
   const reload = () => {
     void loadStatus();
     void loadTokens();
+    refreshSeq.update((n) => n + 1);
   };
   reload();
 
@@ -618,6 +621,7 @@ export function AiAgentsPanel() {
             <ActivationCard status={s()} onDone={reload} />
             <TokensCard tokens={tokens()} error={tokensError()} onReload={reload}
               onReloadTokens={() => { void loadTokens(); }} />
+            <WebhooksSection refreshTick={refreshSeq()} />
             <GuidesCard />
           </View>
         )}

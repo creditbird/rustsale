@@ -38,6 +38,10 @@ const sources = [
   "wa/wl/wa_db_bridge.wl",
   "wa/wl/wa_domain_ops.wl",
   "wa/wl/wa_worker_main.wl",
+  "webhooks/wl/wh_db.wl",
+  "webhooks/wl/wh_http.wl",
+  "webhooks/wl/wh_main.wl",
+  "webhooks/wl/wh_ops.wl",
 ];
 
 const outputOf = (wl: string) => moved[wl] ?? wl.replace("/wl/", "/").replace(/\.wl$/, ".rul");

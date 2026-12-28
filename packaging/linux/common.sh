@@ -121,6 +121,11 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rsale-email-worker"
     ln -s "$INSTALL_DIR/rsale-email-worker" "$root/usr/bin/rsale-email-worker"
   fi
+  # RS #732: pure-Rul Outbound Webhook sidecar (0 Rust, 0 GTK4/X11, links libsqlite3 + libssl + libcrypto) sits next to the runner and links into /usr/bin.
+  if [[ -f "$src/rsale-webhook-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-webhook-worker"
+    ln -s "$INSTALL_DIR/rsale-webhook-worker" "$root/usr/bin/rsale-webhook-worker"
+  fi
   # RS-V4 #348 / RS #457: the pure-Rul CLI (`rsale-cli`), daemon and MCP (`rsale-mcp`) binaries sit next to the GUI runner
   # in /opt/rsale/ and never collide with /opt/rsale/RSale or /usr/bin/rsale (find_runner()).
   # Desktop packages: /usr/bin/rsale is the GUI launcher created above (checked by verify-os-shell-e2e.sh) and is
@@ -346,6 +351,7 @@ stage_p3_rul_binaries() {
     "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rsale-wa-worker" \
     "RUSTSALE_TG_WORKER:scripts/v4/build-rul-tg-worker.sh:rsale-tg-worker" \
     "RSALE_EMAIL_WORKER:scripts/v4/build-rul-email-worker.sh:rsale-email-worker" \
+    "RSALE_WEBHOOK_WORKER:scripts/v4/build-rul-webhook-worker.sh:rsale-webhook-worker" \
     "RSALE_KELVOT_SYNC:scripts/v4/build-rul-kelvot-sync.sh:rsale-kelvot-sync"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"

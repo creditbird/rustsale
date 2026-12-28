@@ -21,7 +21,7 @@ const TOKEN_RATE_LIMITED = "rs_test_ratelimit_token_0004";
 const TOKEN_BAD = "rs_test_invalid_token_9999";
 
 const SCOPES_BY_TOKEN: Record<string, Set<string>> = {
-  [TOKEN_FULL]: new Set(["inbox", "timeline", "read", "crm_write", "send"]),
+  [TOKEN_FULL]: new Set(["inbox", "timeline", "read", "crm_write", "send", "webhooks"]),
   [TOKEN_INBOX_ONLY]: new Set(["inbox"]),
   [TOKEN_CRM_ONLY]: new Set(["read", "crm_write"]),
   [TOKEN_RATE_LIMITED]: new Set(["inbox", "timeline", "read", "crm_write", "send"]),
@@ -45,6 +45,7 @@ const EXPECTED_TOOLS = [
   "campaigns_list",
   "dashboard_summary",
   "send_file",
+  "webhooks",
 ];
 
 // ---- Real rsale-rul-worker NDJSON client ----
@@ -191,6 +192,12 @@ function requiredScope(target: string, op: string, args: any): string | null {
       case "daemon.leadUpsert":
       case "daemon.dealUpsert":
         return "crm_write";
+      case "webhooks.list":
+      case "webhooks.create":
+      case "webhooks.update":
+      case "webhooks.delete":
+      case "webhooks.test":
+        return "webhooks";
     }
   }
   if (target === "worker") {
@@ -453,6 +460,32 @@ beforeAll(async () => {
           case "daemon.dealUpsert":
             result = { id: a.id ?? 20, lead_id: a.lead_id, title: a.title, action: a.id ? "updated" : "created" };
             break;
+          case "webhooks.list":
+            result = {
+              items: [
+                {
+                  id: 1,
+                  name: "Sales Alert",
+                  url: "https://hooks.example.test/sales",
+                  enabled: true,
+                  channels: a.channel ? [a.channel] : ["zalo", "whatsapp"],
+                },
+              ],
+              filter: a,
+            };
+            break;
+          case "webhooks.create":
+            result = { id: 7, action: "created", name: a.name, url: a.url, enabled: a.enabled ?? true, received: a };
+            break;
+          case "webhooks.update":
+            result = { id: a.id, action: "updated", received: a };
+            break;
+          case "webhooks.delete":
+            result = { id: a.id, deleted: true };
+            break;
+          case "webhooks.test":
+            result = { id: a.id, delivered: true, status: 200 };
+            break;
         }
       }
 
@@ -528,7 +561,7 @@ async function postMcp(
 }
 
 describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
-  test("handshake, version negotiation, notifications, ping, tools/list (exact 17 tools), and JSON-RPC errors", async () => {
+  test("handshake, version negotiation, notifications, ping, tools/list (exact 18 tools), and JSON-RPC errors", async () => {
     const client = new McpStdioClient(mcpBin, ["--stdio", "--api-url", daemonUrl, "--token-file", tokenFileFull]);
     try {
       // initialize default / 2025-06-18
@@ -566,13 +599,19 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       expect(ping.id).toBe(4);
       expect(ping.result).toEqual({});
 
-      // tools/list exact 17 tools
+      // tools/list exact 18 tools
       const list = await client.request({ jsonrpc: "2.0", id: 5, method: "tools/list" });
       const names = list.result.tools.map((t: any) => t.name);
       expect(names).toEqual(EXPECTED_TOOLS);
-      expect(list.result.tools.length).toBe(17);
-      // RS #457 + #570 + #727: thin MCP — the whole tool catalogue stays within budget
+      expect(list.result.tools.length).toBe(18);
+      // RS #457 + #570 + #727 + #732: thin MCP — the whole tool catalogue stays within budget
       expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(8000);
+      const webhooksTool = list.result.tools.find((t: any) => t.name === "webhooks");
+      expect(webhooksTool.inputSchema.required).toEqual(["action"]);
+      expect(webhooksTool.inputSchema.additionalProperties).toBe(false);
+      expect(webhooksTool.inputSchema.properties.action.enum).toEqual(["list", "upsert", "delete", "test"]);
+      expect(webhooksTool.inputSchema.properties.debounce_ms).toEqual({ type: "integer", minimum: 0, maximum: 120000 });
+      expect(webhooksTool.inputSchema.properties.max_wait_ms).toEqual({ type: "integer", minimum: 0, maximum: 180000 });
       const sendFileTool = list.result.tools.find((t: any) => t.name === "send_file");
       expect(sendFileTool.inputSchema.required).toEqual(["id", "paths"]);
       expect(sendFileTool.inputSchema.additionalProperties).toBe(false);
@@ -931,6 +970,101 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       });
       expect(r10Reject.result.isError).toBe(false);
       expect(JSON.parse(r10Reject.result.content[0].text)).toBe(true);
+
+      // 18. RS #732: webhooks (list, upsert create & update, delete, test)
+      const whList = await client.request({
+        jsonrpc: "2.0",
+        id: 1801,
+        method: "tools/call",
+        params: { name: "webhooks", arguments: { action: "list", enabled: true, channel: "zalo" } },
+      });
+      expect(whList.result.isError).toBe(false);
+      expect(JSON.parse(whList.result.content[0].text).items[0].channels).toEqual(["zalo"]);
+      expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+        target: "daemon",
+        op: "webhooks.list",
+        args: { enabled: true, channel: "zalo" },
+      });
+
+      const whCreate = await client.request({
+        jsonrpc: "2.0",
+        id: 1802,
+        method: "tools/call",
+        params: {
+          name: "webhooks",
+          arguments: {
+            action: "upsert",
+            name: "Inbound Hook",
+            url: "https://hooks.example.test/inbound",
+            signing_secret: "whsec_test_1234",
+            enabled: true,
+            channels: ["zalo", "whatsapp"],
+            account_ids: [1, 2],
+            include_groups: false,
+            conversation_ids: [42],
+            sender_external_ids: ["ext-1"],
+            project_code: "DEMO",
+            debounce_ms: 1500,
+            max_wait_ms: 10000,
+          },
+        },
+      });
+      expect(whCreate.result.isError).toBe(false);
+      expect(JSON.parse(whCreate.result.content[0].text).action).toBe("created");
+      expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+        target: "daemon",
+        op: "webhooks.create",
+      });
+
+      const whUpdate = await client.request({
+        jsonrpc: "2.0",
+        id: 1803,
+        method: "tools/call",
+        params: {
+          name: "webhooks",
+          arguments: {
+            action: "upsert",
+            id: 7,
+            enabled: false,
+            clear_signing_secret: true,
+          },
+        },
+      });
+      expect(whUpdate.result.isError).toBe(false);
+      expect(JSON.parse(whUpdate.result.content[0].text).action).toBe("updated");
+      expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+        target: "daemon",
+        op: "webhooks.update",
+        args: { id: 7, enabled: false, clear_signing_secret: true },
+      });
+
+      const whTest = await client.request({
+        jsonrpc: "2.0",
+        id: 1804,
+        method: "tools/call",
+        params: { name: "webhooks", arguments: { action: "test", id: 7 } },
+      });
+      expect(whTest.result.isError).toBe(false);
+      expect(JSON.parse(whTest.result.content[0].text).delivered).toBe(true);
+      expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+        target: "daemon",
+        op: "webhooks.test",
+        args: { id: 7 },
+      });
+
+      const whDel = await client.request({
+        jsonrpc: "2.0",
+        id: 1805,
+        method: "tools/call",
+        params: { name: "webhooks", arguments: { action: "delete", id: 7 } },
+      });
+      expect(whDel.result.isError).toBe(false);
+      expect(JSON.parse(whDel.result.content[0].text).deleted).toBe(true);
+      expect(rpcCallsSeen[rpcCallsSeen.length - 1]).toMatchObject({
+        target: "daemon",
+        op: "webhooks.delete",
+        args: { id: 7 },
+      });
     } finally {
       await client.close();
     }
@@ -1027,6 +1161,47 @@ describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       });
       expect(denySf.result.isError).toBe(true);
       expect(JSON.parse(denySf.result.content[0].text).code).toBe("FORBIDDEN");
+
+      // RS #732: webhooks pre-daemon validation & scope guards over stdio
+      const beforeWh = rpcCallsSeen.length;
+      const badWebhookArgs: Array<Record<string, unknown>> = [
+        {},
+        { action: "invalid" },
+        { action: "delete" },
+        { action: "delete", id: 0 },
+        { action: "test" },
+        { action: "test", id: -1 },
+        { action: "upsert", name: "OnlyName" },
+        { action: "upsert", url: "https://hooks.example.test/no-name" },
+        { action: "upsert", name: "BadChan", url: "https://hooks.example.test/a", channels: ["sms"] },
+        { action: "list", channel: "sms" },
+        { action: "upsert", name: "BadDeb", url: "https://hooks.example.test/a", debounce_ms: 120001 },
+        { action: "upsert", name: "BadMax", url: "https://hooks.example.test/a", max_wait_ms: 180001 },
+        { action: "list", extra_field: 1 },
+      ];
+      for (let i = 0; i < badWebhookArgs.length; i++) {
+        const res = await inboxClient.request({
+          jsonrpc: "2.0",
+          id: 310 + i,
+          method: "tools/call",
+          params: { name: "webhooks", arguments: badWebhookArgs[i] },
+        });
+        expect(res.result.isError).toBe(true);
+        expect(JSON.parse(res.result.content[0].text).code).toBe("INVALID_ARGUMENT");
+      }
+      expect(rpcCallsSeen.length).toBe(beforeWh);
+
+      const denyWh = await inboxClient.request({
+        jsonrpc: "2.0",
+        id: 340,
+        method: "tools/call",
+        params: { name: "webhooks", arguments: { action: "list" } },
+      });
+      expect(denyWh.result.isError).toBe(true);
+      expect(JSON.parse(denyWh.result.content[0].text)).toMatchObject({
+        code: "FORBIDDEN",
+        required_scope: "webhooks",
+      });
     } finally {
       await inboxClient.close();
     }
@@ -1378,6 +1553,29 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     });
     expect(t10.status).toBe(200);
     expect(JSON.parse(t10.json.result.content[0].text).length).toBe(2);
+
+    // 18. RS #732: webhooks over Streamable HTTP POST /mcp
+    const t18List = await postMcp({
+      jsonrpc: "2.0",
+      id: 21,
+      method: "tools/call",
+      params: { name: "webhooks", arguments: { action: "list" } },
+    });
+    expect(t18List.status).toBe(200);
+    expect(t18List.json.result.isError).toBe(false);
+    expect(JSON.parse(t18List.json.result.content[0].text).items.length).toBe(1);
+
+    const t18Upsert = await postMcp({
+      jsonrpc: "2.0",
+      id: 22,
+      method: "tools/call",
+      params: {
+        name: "webhooks",
+        arguments: { action: "upsert", name: "HTTP Hook", url: "https://hooks.example.test/http" },
+      },
+    });
+    expect(t18Upsert.status).toBe(200);
+    expect(JSON.parse(t18Upsert.json.result.content[0].text).action).toBe("created");
   });
 
   test("HTTP per-caller Authorization forwarding: scope 403, rate-limit 429 + Retry-After, and send_image/send_file guards", async () => {
@@ -1489,5 +1687,27 @@ describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
     expect(sf429.status).toBe(429);
     expect(sf429.headers.get("retry-after")).toBe("17");
     expect(sf429.json.error.code).toBe("RATE_LIMITED");
+
+    // RS #732: webhooks 403 scope guard & validation over HTTP
+    const wh403 = await postMcp(
+      { jsonrpc: "2.0", id: 85, method: "tools/call", params: { name: "webhooks", arguments: { action: "list" } } },
+      { token: TOKEN_CRM_ONLY },
+    );
+    expect(wh403.status).toBe(200);
+    expect(wh403.json.result.isError).toBe(true);
+    expect(JSON.parse(wh403.json.result.content[0].text)).toMatchObject({
+      code: "FORBIDDEN",
+      required_scope: "webhooks",
+    });
+
+    const whBad = await postMcp({
+      jsonrpc: "2.0",
+      id: 86,
+      method: "tools/call",
+      params: { name: "webhooks", arguments: { action: "upsert", name: "MissingUrl" } },
+    });
+    expect(whBad.status).toBe(200);
+    expect(whBad.json.result.isError).toBe(true);
+    expect(JSON.parse(whBad.json.result.content[0].text).code).toBe("INVALID_ARGUMENT");
   });
 });
