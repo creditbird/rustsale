@@ -53,6 +53,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rsale.png
 
 %changelog
+* Mon Dec 28 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-71
+- Video, audio & document sendFile support across daemon (streaming media_spool), CLI (chat send-file), and MCP (send_file) with per-channel size limits and security gate (#727/#728); Zalo asyncfile WebSocket cmd=601 fileUrl resolution and extention/zca-js payload fix (#729/#730); multi-channel Outbound Webhooks push subscriptions (#732/#733) with pure-Rul rsale-webhook-worker sidecar, agent_webhooks table, webhooks scope, HMAC-SHA256 signing, SSRF guard, and CLI/MCP/Settings UI; 100% pure Rul (16 pure-Rul binaries / 17 headless binaries), 0 Rust; includes everything in 0.1.0-70
+
 * Sun Dec 27 2026 RSale Packagers <packaging@rustsale.invalid> - 0.1.0-70
 - WhatsApp 1:1 @lid own-device DeviceSentMessage fan-out and incoming <receipt type="retry"> responder (#724/#725); 100% pure Rul, 0 Rust, no schema change; includes everything in 0.1.0-69
 

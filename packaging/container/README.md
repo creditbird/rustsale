@@ -1,6 +1,6 @@
 # RSale v4 Headless Server Container (`Containerfile.headless`)
 
-Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootless**, **0 GTK4 / 0 WebKitGTK / 0 X11 server / 0 Wayland compositor**, **0 Rust**), gom đủ bộ **16 binary headless** của RSale v4 (15 binary thuần Rul `v1.3.1` Compact `.rul` + `cloak-runtime`) trong `/opt/rsale/`:
+Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootless**, **0 GTK4 / 0 WebKitGTK / 0 X11 server / 0 Wayland compositor**, **0 Rust**), gom đủ bộ **17 binary headless** của RSale v4 (16 binary thuần Rul `v1.3.1` Compact `.rul` + `cloak-runtime`) trong `/opt/rsale/`:
 
 | Đường dẫn trong container | Vai trò | Symlink `/usr/bin` |
 |---|---|---|
@@ -18,29 +18,30 @@ Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootles
 | `/opt/rsale/rsale-wa-worker` | WhatsApp worker thuần Rul (`wa-rl`, 5 ops + giám sát phiên nền, 0 Rust) | `/usr/bin/rsale-wa-worker` |
 | `/opt/rsale/rsale-tg-worker` | Telegram worker thuần Rul (`tg-rl` + SQLite + OpenSSL 3 + zlib, đăng nhập QR/SĐT/2FA + đồng bộ/gửi/tải media nền, 0 Rust) | `/usr/bin/rsale-tg-worker` |
 | `/opt/rsale/rsale-email-worker` | Email worker thuần Rul (IMAP/SMTP + SQLite + OpenSSL 3, đồng bộ/gửi thư & đa tài khoản nền, 0 Rust) | `/usr/bin/rsale-email-worker` |
+| `/opt/rsale/rsale-webhook-worker` | Outbound Webhook worker thuần Rul (đẩy sự kiện đa kênh, ký HMAC-SHA256, chống SSRF, retry nền, 0 Rust) | `/usr/bin/rsale-webhook-worker` |
 | `/opt/rsale/rsale-kelvot-sync` | CLI đồng bộ CRM RSale → KELVOT ERP thuần Rul (SQLite + OpenSSL 3, `RSALE_*` / `KELVOT_*`, 0 Rust) | `/usr/bin/rsale-kelvot-sync` |
 | `/opt/rsale/cloak-runtime` | Trình điều khiển Google Maps headless dùng `/usr/bin/chromium` | *(gọi theo đường dẫn tuyệt đối)* |
 
 ## 1. Chuẩn bị thư mục binary và build image
 
-Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, `libgdk-pixbuf-2.0-0`, gói `chromium` Debian thuần không cần Snap). Cả 15 binary thuần Rul (`rsale-daemon`, `rsale-mcp`, `rsale-cli`, `rsale-fb-poller`, `rsale-campaign-scheduler`, `rsale-zalo-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, `rsale-rul-worker`, `rsale-wa-worker`, `rsale-tg-worker`, `rsale-email-worker`, `rsale-kelvot-sync`) và `cloak-runtime` (có thể tách từ gói `rsale_<ver>_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
+Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, `libgdk-pixbuf-2.0-0`, gói `chromium` Debian thuần không cần Snap). Cả 16 binary thuần Rul (`rsale-daemon`, `rsale-mcp`, `rsale-cli`, `rsale-fb-poller`, `rsale-campaign-scheduler`, `rsale-zalo-worker`, `rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`, `rsale-rul-worker`, `rsale-wa-worker`, `rsale-tg-worker`, `rsale-email-worker`, `rsale-webhook-worker`, `rsale-kelvot-sync`) và `cloak-runtime` (có thể tách từ gói `rsale_<ver>_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
 
 ```bash
-# Ví dụ gom 16 binary vào một thư mục tạm ngoài repo:
+# Ví dụ gom 17 binary vào một thư mục tạm ngoài repo:
 STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 # Copy hoặc giải nén từ gói debian-13 .deb (/opt/rsale/*) vào $STAGE:
 #   rsale-daemon, rsale-mcp, rsale-cli, rsale-fb-poller,
 #   rsale-campaign-scheduler, rsale-zalo-worker, rsale-license-worker,
 #   rsale-util-worker, rsale-scraper-worker, rsale-media-worker,
 #   rsale-rul-worker, rsale-wa-worker, rsale-tg-worker,
-#   rsale-email-worker, rsale-kelvot-sync, cloak-runtime
+#   rsale-email-worker, rsale-webhook-worker, rsale-kelvot-sync, cloak-runtime
 # Kèm skill cho AI agent (RS #598), lấy từ repo:
 install -D -m 0644 skills/rsale/SKILL.md "$STAGE/skills/rsale/SKILL.md"
 
 podman build \
   --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rsale-headless:0.1.0-70 \
+  -t localhost/rsale-headless:0.1.0-71 \
   "$STAGE"
 
 rm -rf "$STAGE"
@@ -48,7 +49,7 @@ rm -rf "$STAGE"
 
 Trong lúc build, `Containerfile.headless` tự chạy 2 cổng kiểm cứng (fail ngay nếu vi phạm):
 1. `dpkg-query` & `dpkg -l`: khẳng định **0 gói** `libgtk-4*`, `webkitgtk*`, `xserver-xorg*`, `xvfb`, `xwayland`, `weston`...
-2. `ELF` + `ldd`: khẳng định đủ 16 binary hợp lệ, không thiếu shared library (`not found`) và không link `libgtk-4`/`libwebkit`/`libX11`.
+2. `ELF` + `ldd`: khẳng định đủ 17 binary hợp lệ, không thiếu shared library (`not found`) và không link `libgtk-4`/`libwebkit`/`libX11`.
 
 ## 2. Chạy thử thủ công (Podman rootless)
 
@@ -65,7 +66,7 @@ podman run -d --name rsale-headless-test \
   -p 127.0.0.1:18787:8787 \
   -v /tmp/rsv4-headless-data:/data:Z \
   -e RUSTSALE_SECRET_STORE=env \
-  localhost/rsale-headless:0.1.0-70
+  localhost/rsale-headless:0.1.0-71
 
 # Kiểm tra healthz từ host (chỉ mở loopback)
 curl -fsS http://127.0.0.1:18787/healthz
@@ -75,7 +76,7 @@ curl -fsS http://127.0.0.1:18787/healthz
 - Mặc định: `RUSTSALE_SECRET_STORE=env` (truyền secret qua `--env-file` quyền `0600`).
 - Chuyển sang lưu file trong `/data/secrets` (`0700`/`0600`):
   - Qua biến môi trường: `-e RUSTSALE_SECRET_STORE=file`
-  - Hoặc qua `CMD` args: `podman run ... localhost/rsale-headless:0.1.0-70 --secret-store file --port 8787`
+  - Hoặc qua `CMD` args: `podman run ... localhost/rsale-headless:0.1.0-71 --secret-store file --port 8787`
 
 ## 3. Triển khai trên VPS bằng systemd Quadlet (rootless)
 
