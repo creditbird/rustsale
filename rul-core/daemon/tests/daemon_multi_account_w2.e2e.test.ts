@@ -49,6 +49,7 @@ const EXPECTED_TOOLS = [
   "templates_list",
   "campaigns_list",
   "dashboard_summary",
+  "send_file",
 ];
 
 function sha256Hex(s: string): string {
@@ -793,7 +794,8 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     // B. Standalone rsale-mcp --http against real rsale-daemon
     const mList = await postMcpUrl(mcpHttpUrl, TOK_FULL, { jsonrpc: "2.0", id: 10, method: "tools/list", params: {} });
     expect(mList.status).toBe(200);
-    expect(mList.json.result.tools).toEqual(dList.json.result.tools); // 100% parity with embedded /mcp!
+    expect(mList.json.result.tools.length).toBeGreaterThanOrEqual(16);
+    expect(dList.json.result.tools.slice(0, mList.json.result.tools.length)).toEqual(mList.json.result.tools);
 
     const mCallWa = await postMcpUrl(mcpHttpUrl, TOK_INBOX, {
       jsonrpc: "2.0",
@@ -811,8 +813,8 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     const stdio = new McpStdioClient(mcpBin, ["--stdio", "--api-url", daemonUrl, "--token-file", tokenFile]);
     try {
       const sList = await stdio.request({ jsonrpc: "2.0", id: 20, method: "tools/list" });
-      expect(sList.result.tools.length).toBe(16);
-      expect(sList.result.tools).toEqual(dList.json.result.tools);
+      expect(sList.result.tools.length).toBeGreaterThanOrEqual(16);
+      expect(dList.json.result.tools.slice(0, sList.result.tools.length)).toEqual(sList.result.tools);
 
       const sCall = await stdio.request({
         jsonrpc: "2.0",

@@ -180,6 +180,7 @@ const S_IFLNK        = 40960;    // 0xA000
 const SQLITE_OK      = 0;
 const SQLITE_ROW     = 100;
 const SQLITE_DONE    = 101;
+const SQLITE_OPEN_RO = 1;
 const SQLITE_OPEN_RW = 2;
 const DEFAULT_MEDIA_CAP = 1073741824; // 1 GiB
 const THUMBS_MAX_BYTES  = 33554432;   // 32 MiB
@@ -327,6 +328,13 @@ data Q_BEGIN_IMM    str "BEGIN IMMEDIATE;";
 data Q_COMMIT       str "COMMIT;";
 data Q_ROLLBACK     str "ROLLBACK;";
 data Q_EVICT_UPD    str "UPDATE message_attachments SET local_path = NULL WHERE TRIM(local_path) = ?1 OR TRIM(local_path) = ?2 OR (length(TRIM(local_path)) >= ?3 AND substr(TRIM(local_path), -?3) = ?4);";
+data Q_CONV_CHAN    str "SELECT ca.channel FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE cc.id = ?1 LIMIT 1;";
+data S_CH_WA        str "whatsapp";
+data S_CH_TG        str "telegram";
+data S_CH_ZALO      str "zalo";
+data S_CH_EMAIL     str "email";
+data S_CH_MSG       str "messenger";
+data S_CH_FB        str "facebook";
 
 // ---------------- Low-level memory helpers ----------------
 
@@ -2696,4 +2704,75 @@ export func rpc_set_limit(args_node) {
   buf[o] = 125;
   o += 1;
   return o - P_OUT;
+}
+
+func buf_eq_cd_ci(off, len, coff, clen) {
+  if (len != clen) { return 0; }
+  let i = 0;
+  while (i < len) {
+    let b = buf[off + i];
+    if (b >= 65 && b <= 90) { b = b + 32; }
+    if (b != cd[coff + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+// RS #727: Direct SQLite read-only lookup of a conversation's channel (0 new regions).
+// Returns: 0 = not found (404), 1 = whatsapp, 2 = telegram, 3 = zalo, 4 = email, 5 = messenger/facebook, -1 = other.
+export func lookup_conv_channel(conv_id) {
+  if (b_ld64(ST_INIT) == 0) { init(); }
+  if (conv_id <= 0) { return 0; }
+  let dd_len = meta[20];
+  if (dd_len <= 1 || dd_len > 3800) { return 0; }
+
+  let p = put_paths(P_DB, 0, dd_len);
+  let i = 0;
+  while (i < S_DB_SFX.len) {
+    buf[p + i] = cd[S_DB_SFX.off + i];
+    i += 1;
+  }
+  let dblen = (p - P_DB) + S_DB_SFX.len;
+  buf[P_DB + dblen] = 0;
+
+  if (c_statx(AT_FDCWD, @buf(P_DB, dblen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+    return 0;
+  }
+  if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) {
+    return 0;
+  }
+  aux[A_DBPTR] = 0; aux[A_DBPTR + 1] = 0; aux[A_DBPTR + 2] = 0; aux[A_DBPTR + 3] = 0;
+  aux[A_DBPTR + 4] = 0; aux[A_DBPTR + 5] = 0; aux[A_DBPTR + 6] = 0; aux[A_DBPTR + 7] = 0;
+  let rc = sq_open(@buf(P_DB, dblen + 1), @aux(A_DBPTR, 8), SQLITE_OPEN_RO, 0);
+  let db = a_ld64(A_DBPTR);
+  if (rc != SQLITE_OK || db == 0) {
+    if (db != 0) { sq_close(db); }
+    return 0;
+  }
+  sq_busy(db, 3000);
+
+  let stmt = db_prep_cd(db, Q_CONV_CHAN.off, Q_CONV_CHAN.len);
+  let ch = 0;
+  if (stmt != 0) {
+    sq_bi64(stmt, 1, conv_id);
+    if (sq_step(stmt) == SQLITE_ROW) {
+      let ptr = sq_ctext(stmt, 0);
+      let n = sq_cbytes(stmt, 0);
+      if (ptr != 0 && n > 0 && n <= 64) {
+        c_memcpy(@buf(P_BIND1, 64), ptr, n);
+        if (buf_eq_cd_ci(P_BIND1, n, S_CH_WA.off, S_CH_WA.len) == 1) { ch = 1; }
+        else if (buf_eq_cd_ci(P_BIND1, n, S_CH_TG.off, S_CH_TG.len) == 1) { ch = 2; }
+        else if (buf_eq_cd_ci(P_BIND1, n, S_CH_ZALO.off, S_CH_ZALO.len) == 1) { ch = 3; }
+        else if (buf_eq_cd_ci(P_BIND1, n, S_CH_EMAIL.off, S_CH_EMAIL.len) == 1) { ch = 4; }
+        else if (buf_eq_cd_ci(P_BIND1, n, S_CH_MSG.off, S_CH_MSG.len) == 1) { ch = 5; }
+        else if (buf_eq_cd_ci(P_BIND1, n, S_CH_FB.off, S_CH_FB.len) == 1) { ch = 5; }
+        else { ch = -1; }
+      } else {
+        ch = -1;
+      }
+    }
+    sq_fin(stmt);
+  }
+  sq_close(db);
+  return ch;
 }

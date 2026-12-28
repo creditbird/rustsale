@@ -27,12 +27,13 @@ export func dauth::set_legacy_token 13
 export func dauth::authenticate 14
 export func dauth::check_rate_limit 15
 export func dauth::write_audit 16
+export func dauth::write_audit_send_file 17
 ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
-data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\nwrite"
+data seg 0 "namesha256scopesdisabledinboxtimelinereadcrm_writesendwrite:campaignsadminauthlegacy-envanonymousokdenied_401denied_403rate_limitederror{\"ts_ms\":,\"client\":\"\",\"scope\":\"\",\"op\":\"\",\"status\":\"\",\"target\":\"\"}\nwritedaemon.sendFile\",\"conv_id\":,\"channel\":\"\",\"media_type\":\"\",\"size_bytes\":,\"sha256\":\"\",\"target\":\"conv:whatsapptelegramzaloemailmessengerunknown\"}\n"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
@@ -44,7 +45,7 @@ proof 9 rule=region_decl target=7 lo=0 hi=64 witness=i64:plain
 proof 10 rule=region_decl target=8 lo=0 hi=8 witness=i64:plain
 proof 11 rule=region_decl target=9 lo=0 hi=131072 witness=u8:plain
 proof 12 rule=region_decl target=10 lo=0 hi=320 witness=i64:plain
-proof 13 rule=region_decl target=11 lo=0 hi=520 witness=i64:plain
+proof 13 rule=region_decl target=11 lo=0 hi=780 witness=i64:plain
 proof 14 rule=func_sig target=0 lo=1 hi=i64 witness=i64
 proof 15 rule=func_sig target=1 lo=1 hi=i64 witness=i64
 proof 16 rule=func_sig target=2 lo=1 hi=i64 witness=i64
@@ -62,6 +63,7 @@ proof 27 rule=func_sig target=13 lo=1 hi=i64 witness=i64
 proof 28 rule=func_sig target=14 lo=1 hi=i64 witness=i64
 proof 29 rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
 proof 30 rule=func_sig target=16 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 31 rule=func_sig target=17 lo=4 hi=i64,i64,i64,i64 witness=i64
 func_region_effect func=0 slots=0..=2 pre=owned post=owned
 func_region_effect func=1 slot=1 pre=owned post=owned
 func_region_effect func=2 slot=1 pre=owned post=owned
@@ -79,6 +81,7 @@ func_region_effect func=13 slots=4..=10 pre=owned post=owned
 func_region_effect func=14 slots=0..=10 pre=owned post=owned
 func_region_effect func=15 slots=10,11 pre=owned post=owned
 func_region_effect func=16 slots=9,10 pre=owned post=owned
+func_region_effect func=17 slots=9,10 pre=owned post=owned
 # func 9: find_key(i64, i64, i64) -> i64
 Func 9
 %3 = 0
@@ -464,11 +467,12 @@ $f12 = Func 12
 Call 6()
 RegionNew u8x1 9 131072
 RegionNew 10 320
-RegionNew 11 520
+RegionNew 11 780
 RegionStore 10 257 -1
 RegionStore 10 263 -1
 RegionStore 10 265 20
 RegionStore 10 266 30
+RegionStore 10 267 30
 End 0
 # func 13: dauth::set_legacy_token(i64) -> i64
 Func 13
@@ -661,9 +665,16 @@ If $2
 %3 = 256
 %4 = 513
 Else
+$2_m = CmpEq $0 2
+If $2_m
+%2 = RegionLoad 10 267
+%3 = 514
+%4 = 770
+Else
 %2 = RegionLoad 10 265
 %3 = 0
 %4 = 512
+End
 End
 $3 = LocalGet 2
 $4 = CmpGt $3 0
@@ -1396,6 +1407,749 @@ $271 = ConstI64 29696
 $272 = Add $4 1
 $273 = FfiBuf 9 ptr_nul $271 $272
 FfiCall 4 $273 384
+RegionEndLease u8x1 9
+End
+End 0
+# func 17: dauth::write_audit_send_file(conv_id, ch_code, size_bytes, status_code) -> i64
+Func 17
+$conv = LocalGet 0
+$ch = LocalGet 1
+$sz = LocalGet 2
+$st = LocalGet 3
+$aplen = RegionLoad 10 261
+$au_1 = CmpGt $aplen 0
+$au_2 = MaskNot $au_1
+If $au_2
+Return 0
+End
+$au_3 = SysClockGettime 0
+$ts = Div $au_3 1000000
+%4 = 41984
+%15 = 0
+Block
+Loop
+$a0_i = LocalGet 15
+$a0_lt = CmpLt $a0_i 9
+$a0_dn = MaskNot $a0_lt
+BrIf $a0_dn 1
+$au_4 = Add 136 $a0_i
+$a0_b = ConstDataLoad u8x1 0 $au_4
+RegionStore u8x1 9 %4 $a0_b
+%4 = Add %4 1
+%15 = Add $a0_i 1
+Br 0
+End
+End
+%16 = $ts
+$au_5 = CmpLt %16 0
+If $au_5
+$au_6 = Cast u8x1 45
+RegionStore u8x1 9 %4 $au_6
+%4 = Add %4 1
+%16 = Sub 0 %16
+End
+$au_7 = CmpEq %16 0
+If $au_7
+$au_8 = Cast u8x1 48
+RegionStore u8x1 9 %4 $au_8
+%4 = Add %4 1
+Else
+%17 = %4
+Block
+Loop
+$ts_v = LocalGet 16
+$au_9 = CmpEq $ts_v 0
+BrIf $au_9 1
+$au_10 = Rem $ts_v 10
+$au_11 = Add 48 $au_10
+$au_12 = Cast u8x1 $au_11
+RegionStore u8x1 9 %4 $au_12
+%4 = Add %4 1
+%16 = Div $ts_v 10
+Br 0
+End
+End
+%18 = %17
+%19 = Sub %4 1
+Block
+Loop
+$ts_l = LocalGet 18
+$ts_r = LocalGet 19
+$au_13 = CmpLt $ts_l $ts_r
+$au_14 = MaskNot $au_13
+BrIf $au_14 1
+$ts_bl = RegionLoad u8x1 9 $ts_l
+$ts_br = RegionLoad u8x1 9 $ts_r
+RegionStore u8x1 9 $ts_l $ts_br
+RegionStore u8x1 9 $ts_r $ts_bl
+%18 = Add $ts_l 1
+%19 = Sub $ts_r 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$a1_i = LocalGet 15
+$a1_lt = CmpLt $a1_i 11
+$a1_dn = MaskNot $a1_lt
+BrIf $a1_dn 1
+$au_15 = Add 145 $a1_i
+$a1_b = ConstDataLoad u8x1 0 $au_15
+RegionStore u8x1 9 %4 $a1_b
+%4 = Add %4 1
+%15 = Add $a1_i 1
+Br 0
+End
+End
+$cid = RegionLoad 10 263
+$au_16 = CmpLt $cid 0
+$au_17 = MaskNot $au_16
+$au_18 = CmpLt $cid 64
+$cid_ok = MaskAnd $au_17 $au_18
+If $cid_ok
+$au_19 = Mul $cid 4
+$cnlen = RegionLoad 10 $au_19
+$cnoff = Mul $cid 384
+%15 = 0
+Block
+Loop
+$ci = LocalGet 15
+$au_20 = CmpLt $ci $cnlen
+$au_21 = MaskNot $au_20
+BrIf $au_21 1
+$au_22 = Add $cnoff $ci
+$cb = RegionLoad u8x1 9 $au_22
+RegionStore u8x1 9 %4 $cb
+%4 = Add %4 1
+%15 = Add $ci 1
+Br 0
+End
+End
+Else
+$au_23 = CmpEq $cid 64
+If $au_23
+%15 = 0
+Block
+Loop
+$leg_i = LocalGet 15
+$leg_lt = CmpLt $leg_i 10
+$leg_dn = MaskNot $leg_lt
+BrIf $leg_dn 1
+$au_24 = Add 78 $leg_i
+$leg_b = ConstDataLoad u8x1 0 $au_24
+RegionStore u8x1 9 %4 $leg_b
+%4 = Add %4 1
+%15 = Add $leg_i 1
+Br 0
+End
+End
+Else
+%15 = 0
+Block
+Loop
+$ano_i = LocalGet 15
+$ano_lt = CmpLt $ano_i 9
+$ano_dn = MaskNot $ano_lt
+BrIf $ano_dn 1
+$au_25 = Add 88 $ano_i
+$ano_b = ConstDataLoad u8x1 0 $au_25
+RegionStore u8x1 9 %4 $ano_b
+%4 = Add %4 1
+%15 = Add $ano_i 1
+Br 0
+End
+End
+End
+End
+%15 = 0
+Block
+Loop
+$a2_i = LocalGet 15
+$a2_lt = CmpLt $a2_i 11
+$a2_dn = MaskNot $a2_lt
+BrIf $a2_dn 1
+$au_26 = Add 156 $a2_i
+$a2_b = ConstDataLoad u8x1 0 $au_26
+RegionStore u8x1 9 %4 $a2_b
+%4 = Add %4 1
+%15 = Add $a2_i 1
+Br 0
+End
+End
+%15 = 0
+Block
+Loop
+$sc_i = LocalGet 15
+$sc_lt = CmpLt $sc_i 4
+$sc_dn = MaskNot $sc_lt
+BrIf $sc_dn 1
+$au_27 = Add 50 $sc_i
+$sc_b = ConstDataLoad u8x1 0 $au_27
+RegionStore u8x1 9 %4 $sc_b
+%4 = Add %4 1
+%15 = Add $sc_i 1
+Br 0
+End
+End
+%15 = 0
+Block
+Loop
+$a3_i = LocalGet 15
+$a3_lt = CmpLt $a3_i 8
+$a3_dn = MaskNot $a3_lt
+BrIf $a3_dn 1
+$au_28 = Add 167 $a3_i
+$a3_b = ConstDataLoad u8x1 0 $au_28
+RegionStore u8x1 9 %4 $a3_b
+%4 = Add %4 1
+%15 = Add $a3_i 1
+Br 0
+End
+End
+%15 = 0
+Block
+Loop
+$op_i = LocalGet 15
+$op_lt = CmpLt $op_i 15
+$op_dn = MaskNot $op_lt
+BrIf $op_dn 1
+$au_29 = Add 207 $op_i
+$op_b = ConstDataLoad u8x1 0 $au_29
+RegionStore u8x1 9 %4 $op_b
+%4 = Add %4 1
+%15 = Add $op_i 1
+Br 0
+End
+End
+%15 = 0
+Block
+Loop
+$a4_i = LocalGet 15
+$a4_lt = CmpLt $a4_i 12
+$a4_dn = MaskNot $a4_lt
+BrIf $a4_dn 1
+$au_30 = Add 175 $a4_i
+$a4_b = ConstDataLoad u8x1 0 $au_30
+RegionStore u8x1 9 %4 $a4_b
+%4 = Add %4 1
+%15 = Add $a4_i 1
+Br 0
+End
+End
+$au_31 = CmpEq $st 0
+If $au_31
+%15 = 0
+Block
+Loop
+$s0_i = LocalGet 15
+$s0_lt = CmpLt $s0_i 2
+$s0_dn = MaskNot $s0_lt
+BrIf $s0_dn 1
+$au_32 = Add 97 $s0_i
+$s0_b = ConstDataLoad u8x1 0 $au_32
+RegionStore u8x1 9 %4 $s0_b
+%4 = Add %4 1
+%15 = Add $s0_i 1
+Br 0
+End
+End
+End
+$au_33 = CmpEq $st 1
+If $au_33
+%15 = 0
+Block
+Loop
+$s1_i = LocalGet 15
+$s1_lt = CmpLt $s1_i 10
+$s1_dn = MaskNot $s1_lt
+BrIf $s1_dn 1
+$au_34 = Add 99 $s1_i
+$s1_b = ConstDataLoad u8x1 0 $au_34
+RegionStore u8x1 9 %4 $s1_b
+%4 = Add %4 1
+%15 = Add $s1_i 1
+Br 0
+End
+End
+End
+$au_35 = CmpEq $st 2
+If $au_35
+%15 = 0
+Block
+Loop
+$s2_i = LocalGet 15
+$s2_lt = CmpLt $s2_i 10
+$s2_dn = MaskNot $s2_lt
+BrIf $s2_dn 1
+$au_36 = Add 109 $s2_i
+$s2_b = ConstDataLoad u8x1 0 $au_36
+RegionStore u8x1 9 %4 $s2_b
+%4 = Add %4 1
+%15 = Add $s2_i 1
+Br 0
+End
+End
+End
+$au_37 = CmpEq $st 3
+If $au_37
+%15 = 0
+Block
+Loop
+$s3_i = LocalGet 15
+$s3_lt = CmpLt $s3_i 12
+$s3_dn = MaskNot $s3_lt
+BrIf $s3_dn 1
+$au_38 = Add 119 $s3_i
+$s3_b = ConstDataLoad u8x1 0 $au_38
+RegionStore u8x1 9 %4 $s3_b
+%4 = Add %4 1
+%15 = Add $s3_i 1
+Br 0
+End
+End
+End
+$au_39 = CmpEq $st 4
+If $au_39
+%15 = 0
+Block
+Loop
+$s4_i = LocalGet 15
+$s4_lt = CmpLt $s4_i 5
+$s4_dn = MaskNot $s4_lt
+BrIf $s4_dn 1
+$au_40 = Add 131 $s4_i
+$s4_b = ConstDataLoad u8x1 0 $au_40
+RegionStore u8x1 9 %4 $s4_b
+%4 = Add %4 1
+%15 = Add $s4_i 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$kc_i = LocalGet 15
+$kc_lt = CmpLt $kc_i 12
+$kc_dn = MaskNot $kc_lt
+BrIf $kc_dn 1
+$au_41 = Add 222 $kc_i
+$kc_b = ConstDataLoad u8x1 0 $au_41
+RegionStore u8x1 9 %4 $kc_b
+%4 = Add %4 1
+%15 = Add $kc_i 1
+Br 0
+End
+End
+%16 = $conv
+$au_42 = CmpLt %16 0
+If $au_42
+$au_43 = Cast u8x1 45
+RegionStore u8x1 9 %4 $au_43
+%4 = Add %4 1
+%16 = Sub 0 %16
+End
+$au_44 = CmpEq %16 0
+If $au_44
+$au_45 = Cast u8x1 48
+RegionStore u8x1 9 %4 $au_45
+%4 = Add %4 1
+Else
+%17 = %4
+Block
+Loop
+$cv_v = LocalGet 16
+$au_46 = CmpEq $cv_v 0
+BrIf $au_46 1
+$au_47 = Rem $cv_v 10
+$au_48 = Add 48 $au_47
+$au_49 = Cast u8x1 $au_48
+RegionStore u8x1 9 %4 $au_49
+%4 = Add %4 1
+%16 = Div $cv_v 10
+Br 0
+End
+End
+%18 = %17
+%19 = Sub %4 1
+Block
+Loop
+$cv_l = LocalGet 18
+$cv_r = LocalGet 19
+$au_50 = CmpLt $cv_l $cv_r
+$au_51 = MaskNot $au_50
+BrIf $au_51 1
+$cv_bl = RegionLoad u8x1 9 $cv_l
+$cv_br = RegionLoad u8x1 9 $cv_r
+RegionStore u8x1 9 $cv_l $cv_br
+RegionStore u8x1 9 $cv_r $cv_bl
+%18 = Add $cv_l 1
+%19 = Sub $cv_r 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$kch_i = LocalGet 15
+$kch_lt = CmpLt $kch_i 12
+$kch_dn = MaskNot $kch_lt
+BrIf $kch_dn 1
+$au_52 = Add 234 $kch_i
+$kch_b = ConstDataLoad u8x1 0 $au_52
+RegionStore u8x1 9 %4 $kch_b
+%4 = Add %4 1
+%15 = Add $kch_i 1
+Br 0
+End
+End
+$au_53 = CmpEq $ch 1
+If $au_53
+%15 = 0
+Block
+Loop
+$c1_i = LocalGet 15
+$c1_lt = CmpLt $c1_i 8
+$c1_dn = MaskNot $c1_lt
+BrIf $c1_dn 1
+$au_54 = Add 305 $c1_i
+$c1_b = ConstDataLoad u8x1 0 $au_54
+RegionStore u8x1 9 %4 $c1_b
+%4 = Add %4 1
+%15 = Add $c1_i 1
+Br 0
+End
+End
+Else
+$au_55 = CmpEq $ch 2
+If $au_55
+%15 = 0
+Block
+Loop
+$c2_i = LocalGet 15
+$c2_lt = CmpLt $c2_i 8
+$c2_dn = MaskNot $c2_lt
+BrIf $c2_dn 1
+$au_56 = Add 313 $c2_i
+$c2_b = ConstDataLoad u8x1 0 $au_56
+RegionStore u8x1 9 %4 $c2_b
+%4 = Add %4 1
+%15 = Add $c2_i 1
+Br 0
+End
+End
+Else
+$au_57 = CmpEq $ch 3
+If $au_57
+%15 = 0
+Block
+Loop
+$c3_i = LocalGet 15
+$c3_lt = CmpLt $c3_i 4
+$c3_dn = MaskNot $c3_lt
+BrIf $c3_dn 1
+$au_58 = Add 321 $c3_i
+$c3_b = ConstDataLoad u8x1 0 $au_58
+RegionStore u8x1 9 %4 $c3_b
+%4 = Add %4 1
+%15 = Add $c3_i 1
+Br 0
+End
+End
+Else
+$au_59 = CmpEq $ch 4
+If $au_59
+%15 = 0
+Block
+Loop
+$c4_i = LocalGet 15
+$c4_lt = CmpLt $c4_i 5
+$c4_dn = MaskNot $c4_lt
+BrIf $c4_dn 1
+$au_60 = Add 325 $c4_i
+$c4_b = ConstDataLoad u8x1 0 $au_60
+RegionStore u8x1 9 %4 $c4_b
+%4 = Add %4 1
+%15 = Add $c4_i 1
+Br 0
+End
+End
+Else
+$au_61 = CmpEq $ch 5
+If $au_61
+%15 = 0
+Block
+Loop
+$c5_i = LocalGet 15
+$c5_lt = CmpLt $c5_i 9
+$c5_dn = MaskNot $c5_lt
+BrIf $c5_dn 1
+$au_62 = Add 330 $c5_i
+$c5_b = ConstDataLoad u8x1 0 $au_62
+RegionStore u8x1 9 %4 $c5_b
+%4 = Add %4 1
+%15 = Add $c5_i 1
+Br 0
+End
+End
+Else
+%15 = 0
+Block
+Loop
+$cu_i = LocalGet 15
+$cu_lt = CmpLt $cu_i 7
+$cu_dn = MaskNot $cu_lt
+BrIf $cu_dn 1
+$au_63 = Add 339 $cu_i
+$cu_b = ConstDataLoad u8x1 0 $au_63
+RegionStore u8x1 9 %4 $cu_b
+%4 = Add %4 1
+%15 = Add $cu_i 1
+Br 0
+End
+End
+End
+End
+End
+End
+End
+%15 = 0
+Block
+Loop
+$kmt_i = LocalGet 15
+$kmt_lt = CmpLt $kmt_i 16
+$kmt_dn = MaskNot $kmt_lt
+BrIf $kmt_dn 1
+$au_64 = Add 246 $kmt_i
+$kmt_b = ConstDataLoad u8x1 0 $au_64
+RegionStore u8x1 9 %4 $kmt_b
+%4 = Add %4 1
+%15 = Add $kmt_i 1
+Br 0
+End
+End
+$mtlen = RegionLoad 10 280
+$au_65 = CmpGt $mtlen 0
+$au_66 = CmpLt $mtlen 64
+$au_67 = MaskAnd $au_65 $au_66
+If $au_67
+%15 = 0
+Block
+Loop
+$mi = LocalGet 15
+$au_68 = CmpLt $mi $mtlen
+$au_69 = MaskNot $au_68
+BrIf $au_69 1
+$au_70 = Add 39000 $mi
+$mb = RegionLoad u8x1 9 $au_70
+RegionStore u8x1 9 %4 $mb
+%4 = Add %4 1
+%15 = Add $mi 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$ksz_i = LocalGet 15
+$ksz_lt = CmpLt $ksz_i 15
+$ksz_dn = MaskNot $ksz_lt
+BrIf $ksz_dn 1
+$au_71 = Add 262 $ksz_i
+$ksz_b = ConstDataLoad u8x1 0 $au_71
+RegionStore u8x1 9 %4 $ksz_b
+%4 = Add %4 1
+%15 = Add $ksz_i 1
+Br 0
+End
+End
+%16 = $sz
+$au_72 = CmpLt %16 0
+If $au_72
+$au_73 = Cast u8x1 45
+RegionStore u8x1 9 %4 $au_73
+%4 = Add %4 1
+%16 = Sub 0 %16
+End
+$au_74 = CmpEq %16 0
+If $au_74
+$au_75 = Cast u8x1 48
+RegionStore u8x1 9 %4 $au_75
+%4 = Add %4 1
+Else
+%17 = %4
+Block
+Loop
+$sz_v = LocalGet 16
+$au_76 = CmpEq $sz_v 0
+BrIf $au_76 1
+$au_77 = Rem $sz_v 10
+$au_78 = Add 48 $au_77
+$au_79 = Cast u8x1 $au_78
+RegionStore u8x1 9 %4 $au_79
+%4 = Add %4 1
+%16 = Div $sz_v 10
+Br 0
+End
+End
+%18 = %17
+%19 = Sub %4 1
+Block
+Loop
+$sz_l = LocalGet 18
+$sz_r = LocalGet 19
+$au_80 = CmpLt $sz_l $sz_r
+$au_81 = MaskNot $au_80
+BrIf $au_81 1
+$sz_bl = RegionLoad u8x1 9 $sz_l
+$sz_br = RegionLoad u8x1 9 $sz_r
+RegionStore u8x1 9 $sz_l $sz_br
+RegionStore u8x1 9 $sz_r $sz_bl
+%18 = Add $sz_l 1
+%19 = Sub $sz_r 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$ksh_i = LocalGet 15
+$ksh_lt = CmpLt $ksh_i 11
+$ksh_dn = MaskNot $ksh_lt
+BrIf $ksh_dn 1
+$au_82 = Add 277 $ksh_i
+$ksh_b = ConstDataLoad u8x1 0 $au_82
+RegionStore u8x1 9 %4 $ksh_b
+%4 = Add %4 1
+%15 = Add $ksh_i 1
+Br 0
+End
+End
+$shlen = RegionLoad 10 281
+$au_83 = CmpGt $shlen 0
+$au_84 = CmpLt $shlen 128
+$au_85 = MaskAnd $au_83 $au_84
+If $au_85
+%15 = 0
+Block
+Loop
+$si = LocalGet 15
+$au_86 = CmpLt $si $shlen
+$au_87 = MaskNot $au_86
+BrIf $au_87 1
+$au_88 = Add 39100 $si
+$sb = RegionLoad u8x1 9 $au_88
+RegionStore u8x1 9 %4 $sb
+%4 = Add %4 1
+%15 = Add $si 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$ktg_i = LocalGet 15
+$ktg_lt = CmpLt $ktg_i 17
+$ktg_dn = MaskNot $ktg_lt
+BrIf $ktg_dn 1
+$au_89 = Add 288 $ktg_i
+$ktg_b = ConstDataLoad u8x1 0 $au_89
+RegionStore u8x1 9 %4 $ktg_b
+%4 = Add %4 1
+%15 = Add $ktg_i 1
+Br 0
+End
+End
+%16 = $conv
+$au_90 = CmpLt %16 0
+If $au_90
+$au_91 = Cast u8x1 45
+RegionStore u8x1 9 %4 $au_91
+%4 = Add %4 1
+%16 = Sub 0 %16
+End
+$au_92 = CmpEq %16 0
+If $au_92
+$au_93 = Cast u8x1 48
+RegionStore u8x1 9 %4 $au_93
+%4 = Add %4 1
+Else
+%17 = %4
+Block
+Loop
+$cv2_v = LocalGet 16
+$au_94 = CmpEq $cv2_v 0
+BrIf $au_94 1
+$au_95 = Rem $cv2_v 10
+$au_96 = Add 48 $au_95
+$au_97 = Cast u8x1 $au_96
+RegionStore u8x1 9 %4 $au_97
+%4 = Add %4 1
+%16 = Div $cv2_v 10
+Br 0
+End
+End
+%18 = %17
+%19 = Sub %4 1
+Block
+Loop
+$cv2_l = LocalGet 18
+$cv2_r = LocalGet 19
+$au_98 = CmpLt $cv2_l $cv2_r
+$au_99 = MaskNot $au_98
+BrIf $au_99 1
+$cv2_bl = RegionLoad u8x1 9 $cv2_l
+$cv2_br = RegionLoad u8x1 9 $cv2_r
+RegionStore u8x1 9 $cv2_l $cv2_br
+RegionStore u8x1 9 $cv2_r $cv2_bl
+%18 = Add $cv2_l 1
+%19 = Sub $cv2_r 1
+Br 0
+End
+End
+End
+%15 = 0
+Block
+Loop
+$end_i = LocalGet 15
+$end_lt = CmpLt $end_i 3
+$end_dn = MaskNot $end_lt
+BrIf $end_dn 1
+$au_100 = Add 346 $end_i
+$end_b = ConstDataLoad u8x1 0 $au_100
+RegionStore u8x1 9 %4 $end_b
+%4 = Add %4 1
+%15 = Add $end_i 1
+Br 0
+End
+End
+$line_len = Sub %4 41984
+$au_101 = Add 29696 $aplen
+$au_102 = Cast u8x1 0
+RegionStore u8x1 9 $au_101 $au_102
+RegionLease u8x1 9
+$au_103 = Add $aplen 1
+$apbuf = FfiBuf 9 ptr_nul 29696 $au_103
+$afd = FfiCall 0 $apbuf 132161 384
+RegionEndLease u8x1 9
+$au_104 = CmpLt $afd 0
+$au_105 = MaskNot $au_104
+If $au_105
+RegionLease u8x1 9
+$lbuf = FfiBuf 9 ptr_ro 41984 $line_len
+FfiCall 2 $afd $lbuf $line_len
+RegionEndLease u8x1 9
+FfiCall 3 $afd
+RegionLease u8x1 9
+$au_106 = Add $aplen 1
+$apbuf2 = FfiBuf 9 ptr_nul 29696 $au_106
+FfiCall 4 $apbuf2 384
 RegionEndLease u8x1 9
 End
 End 0

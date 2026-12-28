@@ -9,6 +9,9 @@ export region dsha.hh 4
 export func dsha::init 3
 export func dsha::sha256 4
 export func dsha::ct_eq_hex64 5
+export func dsha::stream_init 6
+export func dsha::stream_update 7
+export func dsha::stream_final 8
 data seg 0 hex "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f26a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd1930313233343536373839616263646566"
 proof 2 rule=region_decl target=0 lo=0 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=256 witness=u8:plain
@@ -21,12 +24,18 @@ proof 9 rule=func_sig target=2 lo=1 hi=i64 witness=i64
 proof 10 rule=func_sig target=3 lo=0 hi=0 witness=i64
 proof 11 rule=func_sig target=4 lo=1 hi=i64 witness=i64
 proof 12 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 13 rule=func_sig target=6 lo=0 hi=0 witness=i64
+proof 14 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 15 rule=func_sig target=8 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=none pre=owned post=owned
 func_region_effect func=1 slot=none pre=owned post=owned
 func_region_effect func=2 slots=0,3,4 pre=owned post=owned
 func_region_effect func=3 slots=0..=4 pre=owned post=owned
 func_region_effect func=4 slots=0..=4 pre=owned post=owned
 func_region_effect func=5 slot=1 pre=owned post=owned
+func_region_effect func=6 slots=1,4 pre=owned post=owned
+func_region_effect func=7 slots=0,1,3,4 pre=owned post=owned
+func_region_effect func=8 slots=0..=4 pre=owned post=owned
 # func 0: rotr32(i64, i64) -> i64
 Func 0
 $0 = LocalGet 0
@@ -471,4 +480,255 @@ If $16
 %4 = 1
 End
 End %4
+# func 6: dsha::stream_init() -> i64
+Func 6
+%0 = 0
+Block
+Loop
+$i = LocalGet 0
+$lt = CmpLt $i 8
+$dn = MaskNot $lt
+BrIf $dn 1
+$sf_1 = Mul $i 4
+$off = Add 256 $sf_1
+$iv = Call 1($off)
+RegionStore 4 $i $iv
+%0 = Add $i 1
+Br 0
+End
+End
+%0 = 192
+Block
+Loop
+$j = LocalGet 0
+$lt2 = CmpLt $j 201
+$dn2 = MaskNot $lt2
+BrIf $dn2 1
+$z = Cast u8x1 0
+RegionStore u8x1 1 $j $z
+%0 = Add $j 1
+Br 0
+End
+End
+End 0
+# func 7: dsha::stream_update(n) -> i64 (data sits at dsha.msg[64..64+n), 0 <= n <= 65472)
+Func 7
+$n = LocalGet 0
+$rem_b = RegionLoad u8x1 1 192
+$rem = Cast $rem_b
+$start = Sub 64 $rem
+%1 = 0
+Block
+Loop
+$i = LocalGet 1
+$lt = CmpLt $i $rem
+$dn = MaskNot $lt
+BrIf $dn 1
+$src = Add 128 $i
+$b = RegionLoad u8x1 1 $src
+$dst = Add $start $i
+RegionStore u8x1 0 $dst $b
+%1 = Add $i 1
+Br 0
+End
+End
+%2 = $start
+%3 = Add $rem $n
+Block
+Loop
+$av = LocalGet 3
+$lt64 = CmpLt $av 64
+BrIf $lt64 1
+$pos = LocalGet 2
+Call 2($pos)
+%2 = Add $pos 64
+%3 = Sub $av 64
+Br 0
+End
+End
+$left = LocalGet 3
+$base = LocalGet 2
+%1 = 0
+Block
+Loop
+$k = LocalGet 1
+$lt2 = CmpLt $k $left
+$dn2 = MaskNot $lt2
+BrIf $dn2 1
+$s2 = Add $base $k
+$b2 = RegionLoad u8x1 0 $s2
+$d2 = Add 128 $k
+RegionStore u8x1 1 $d2 $b2
+%1 = Add $k 1
+Br 0
+End
+End
+$lb = Cast u8x1 $left
+RegionStore u8x1 1 192 $lb
+# Load 64-bit LE total_bytes from dsha.hex[193..201), add n, store back
+%4 = 0
+%1 = 0
+Block
+Loop
+$bi = LocalGet 1
+$blt = CmpLt $bi 8
+$bdn = MaskNot $blt
+BrIf $bdn 1
+$bo = Add 193 $bi
+$bb = RegionLoad u8x1 1 $bo
+$bv = Cast $bb
+$sh = Mul $bi 8
+$shifted = Shl $bv $sh
+%4 = BitOr %4 $shifted
+%1 = Add $bi 1
+Br 0
+End
+End
+$tot = Add %4 $n
+%1 = 0
+Block
+Loop
+$bi2 = LocalGet 1
+$blt2 = CmpLt $bi2 8
+$bdn2 = MaskNot $blt2
+BrIf $bdn2 1
+$sh2 = Mul $bi2 8
+$sv = ShrU $tot $sh2
+$sb = BitAnd $sv 255
+$sc = Cast u8x1 $sb
+$bo2 = Add 193 $bi2
+RegionStore u8x1 1 $bo2 $sc
+%1 = Add $bi2 1
+Br 0
+End
+End
+End 0
+# func 8: dsha::stream_final() -> i64
+Func 8
+$rem_b = RegionLoad u8x1 1 192
+$rem = Cast $rem_b
+%0 = 0
+Block
+Loop
+$i = LocalGet 0
+$lt = CmpLt $i $rem
+$dn = MaskNot $lt
+BrIf $dn 1
+$src = Add 128 $i
+$b = RegionLoad u8x1 1 $src
+RegionStore u8x1 0 $i $b
+%0 = Add $i 1
+Br 0
+End
+End
+$pad80 = Cast u8x1 128
+RegionStore u8x1 0 $rem $pad80
+%1 = Add $rem 1
+Block
+Loop
+$p = LocalGet 1
+$m = Rem $p 64
+$eq56 = CmpEq $m 56
+BrIf $eq56 1
+$z = Cast u8x1 0
+RegionStore u8x1 0 $p $z
+%1 = Add $p 1
+Br 0
+End
+End
+# Load 64-bit LE total_bytes from dsha.hex[193..201)
+%2 = 0
+%0 = 0
+Block
+Loop
+$bi = LocalGet 0
+$blt = CmpLt $bi 8
+$bdn = MaskNot $blt
+BrIf $bdn 1
+$bo = Add 193 $bi
+$bb = RegionLoad u8x1 1 $bo
+$bv = Cast $bb
+$sh = Mul $bi 8
+$shifted = Shl $bv $sh
+%2 = BitOr %2 $shifted
+%0 = Add $bi 1
+Br 0
+End
+End
+$bits = Mul %2 8
+$pend = LocalGet 1
+%0 = 0
+Block
+Loop
+$bi2 = LocalGet 0
+$blt2 = CmpLt $bi2 8
+$bdn2 = MaskNot $blt2
+BrIf $bdn2 1
+$sf_2 = Mul $bi2 8
+$sh2 = Sub 56 $sf_2
+$sv = ShrU $bits $sh2
+$sb = BitAnd $sv 255
+$sc = Cast u8x1 $sb
+$po = Add $pend $bi2
+RegionStore u8x1 0 $po $sc
+%0 = Add $bi2 1
+Br 0
+End
+End
+$total_padded = Add $pend 8
+%3 = 0
+Block
+Loop
+$off = LocalGet 3
+$ltc = CmpLt $off $total_padded
+$dnc = MaskNot $ltc
+BrIf $dnc 1
+Call 2($off)
+%3 = Add $off 64
+Br 0
+End
+End
+# Format dsha.hh[0..7] into dsha.dig[0..31] and lowercase hex dsha.hex[0..63]
+%0 = 0
+Block
+Loop
+$hi = LocalGet 0
+$hlt = CmpLt $hi 8
+$hdn = MaskNot $hlt
+BrIf $hdn 1
+$hw = RegionLoad 4 $hi
+%4 = 0
+Block
+Loop
+$bj = LocalGet 4
+$bltj = CmpLt $bj 4
+$bdnj = MaskNot $bltj
+BrIf $bdnj 1
+$sf_3 = Mul $bj 8
+$shj = Sub 24 $sf_3
+$sf_4 = ShrU $hw $shj
+$bvj = BitAnd $sf_4 255
+$sf_5 = Mul $hi 4
+$didx = Add $sf_5 $bj
+$bcj = Cast u8x1 $bvj
+RegionStore u8x1 2 $didx $bcj
+$hpos0 = Mul $didx 2
+$sf_6 = ShrU $bvj 4
+$nib0 = Add 288 $sf_6
+$hc0 = ConstDataLoad u8x1 0 $nib0
+RegionStore u8x1 1 $hpos0 $hc0
+$hpos1 = Add $hpos0 1
+$sf_7 = BitAnd $bvj 15
+$nib1 = Add 288 $sf_7
+$hc1 = ConstDataLoad u8x1 0 $nib1
+RegionStore u8x1 1 $hpos1 $hc1
+%4 = Add $bj 1
+Br 0
+End
+End
+%0 = Add $hi 1
+Br 0
+End
+End
+End 32
 output $f3
