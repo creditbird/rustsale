@@ -31,6 +31,7 @@ export const LEGACY_LICENSE_SESSION_KEY = "rustsale_license_session";
 export const LICENSE_EVENTS = {
   CHANGED: "license-changed",
   PAYMENT_UPDATED: "license-payment-updated",
+  GOOGLE_AUTH: "license-google-auth",
 } as const;
 
 export const LICENSE_ENGINE_READ_OPS = [
@@ -42,6 +43,8 @@ export const LICENSE_ENGINE_READ_OPS = [
 export const LICENSE_ENGINE_EFFECT_OPS = [
   "license.refresh",
   "license.signIn",
+  "license.signInWithGoogle",
+  "license.cancelGoogleSignIn",
   "license.register",
   "license.signOut",
   "license.revokeDevice",
@@ -181,6 +184,25 @@ export interface LicenseStopPaymentPollingReply {
   stopped: boolean;
 }
 
+export interface LicenseGoogleSignInReply {
+  pending: boolean;
+  auth_url: string | null;
+  redirect_to?: string;
+  expires_in_ms?: number;
+}
+
+export interface LicenseCancelGoogleSignInReply {
+  canceled: boolean;
+}
+
+export type LicenseGoogleAuthStatus = "completed" | "canceled" | "timeout" | "error";
+
+/** Payload for `{"event":"license-google-auth","data":...}` (snake_case, no tokens). */
+export interface LicenseGoogleAuthEvent {
+  status: LicenseGoogleAuthStatus;
+  code?: string;
+}
+
 /** Payload for `{"event":"license-changed","data":...}` (snake_case, no tokens). */
 export interface LicenseChangedEvent {
   configured: boolean;
@@ -252,6 +274,10 @@ export type LicenseErrorCode =
   | "LICENSE_DEVICE_NOT_FOUND"
   | "LICENSE_PAYMENT_FAILED"
   | "LICENSE_SECRET_STORE_ERROR"
+  | "LICENSE_OAUTH_DENIED"
+  | "LICENSE_OAUTH_TIMEOUT"
+  | "LICENSE_OAUTH_EXCHANGE_FAILED"
+  | "LICENSE_OAUTH_INVALID_CALLBACK"
   | "INVALID_REQUEST"
   | "UNSUPPORTED_OP"
   | "ENGINE_BUSY"
@@ -269,6 +295,10 @@ export const LICENSE_ERROR_MESSAGES: Record<LicenseErrorCode, string> = {
   LICENSE_DEVICE_NOT_FOUND: "Không tìm thấy thiết bị cần thu hồi.",
   LICENSE_PAYMENT_FAILED: "Không thể tạo hoặc xử lý đơn thanh toán. Vui lòng thử lại.",
   LICENSE_SECRET_STORE_ERROR: "Không thể lưu hoặc đọc phiên bản quyền trên thiết bị này.",
+  LICENSE_OAUTH_DENIED: "Đăng nhập Google bị huỷ hoặc từ chối quyền truy cập.",
+  LICENSE_OAUTH_TIMEOUT: "Hết thời gian chờ xác nhận đăng nhập Google. Vui lòng thử lại.",
+  LICENSE_OAUTH_EXCHANGE_FAILED: "Không thể hoàn tất xác thực với máy chủ bản quyền. Vui lòng thử lại.",
+  LICENSE_OAUTH_INVALID_CALLBACK: "Phản hồi đăng nhập Google không hợp lệ. Vui lòng thử lại.",
   INVALID_REQUEST: "Thông tin yêu cầu bản quyền không hợp lệ.",
   UNSUPPORTED_OP: "Phiên bản engine hiện tại chưa hỗ trợ thao tác bản quyền này.",
   ENGINE_BUSY: "Đang xử lý yêu cầu bản quyền khác. Vui lòng thử lại sau giây lát.",
@@ -304,7 +334,7 @@ const WORKER_ERROR_TO_ERROR_CODE: Record<string, LicenseErrorCode> = {
 };
 
 const STABLE_LICENSE_CODE_RE =
-  /\b(LICENSE_UNCONFIGURED|LICENSE_UNAUTHENTICATED|LICENSE_INVALID_CREDENTIALS|LICENSE_NETWORK_ERROR|LICENSE_DEVICE_NOT_FOUND|LICENSE_PAYMENT_FAILED|LICENSE_SECRET_STORE_ERROR)\b/u;
+  /\b(LICENSE_UNCONFIGURED|LICENSE_UNAUTHENTICATED|LICENSE_INVALID_CREDENTIALS|LICENSE_NETWORK_ERROR|LICENSE_DEVICE_NOT_FOUND|LICENSE_PAYMENT_FAILED|LICENSE_SECRET_STORE_ERROR|LICENSE_OAUTH_DENIED|LICENSE_OAUTH_TIMEOUT|LICENSE_OAUTH_EXCHANGE_FAILED|LICENSE_OAUTH_INVALID_CALLBACK)\b/u;
 
 const VERIFICATION_REASONS = new Set<VerificationReason>([
   "device_registered",
@@ -333,6 +363,20 @@ function sanitizeHttpsUrl(value: unknown): string | undefined {
   const trimmed = value.trim();
   if (!trimmed.startsWith("https://")) return undefined;
   return trimmed;
+}
+
+/**
+ * Fail-closed sanitizer for OAuth authorize URLs returned by `license.signInWithGoogle`.
+ * Accepts only `https://...`, `http://127.0.0.1...`, or `http://localhost...` with no whitespace/control chars;
+ * never accepts `javascript:`, `data:`, `file:`, or untrusted plain-HTTP hosts.
+ */
+export function sanitizeGoogleAuthUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed === "" || /[\s\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  if (/^https:\/\/[^/?#]+/u.test(trimmed)) return trimmed;
+  if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|\?|#|$)/u.test(trimmed)) return trimmed;
+  return null;
 }
 
 function sanitizeUser(value: unknown): LicenseUser | null {
@@ -503,6 +547,25 @@ function parsePaymentUpdatedEvent(value: unknown): LicensePaymentUpdatedEvent | 
   return ev;
 }
 
+const GOOGLE_AUTH_STATUSES = new Set<LicenseGoogleAuthStatus>([
+  "completed",
+  "canceled",
+  "timeout",
+  "error",
+]);
+
+function parseGoogleAuthEvent(value: unknown): LicenseGoogleAuthEvent | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.status !== "string" || !GOOGLE_AUTH_STATUSES.has(value.status as LicenseGoogleAuthStatus)) {
+    return null;
+  }
+  const ev: LicenseGoogleAuthEvent = { status: value.status as LicenseGoogleAuthStatus };
+  if (typeof value.code === "string" && value.code.trim() !== "") {
+    ev.code = value.code.trim();
+  }
+  return ev;
+}
+
 function extractCodeFromNode(node: unknown): LicenseErrorCode | null {
   if (typeof node === "string") {
     if (STRING_ERROR_CODES.has(node)) return node as LicenseErrorCode;
@@ -568,13 +631,15 @@ export async function scrubLegacyLicenseSession(
   }
 }
 
-/** Typed wrapper over all 10 `license.*` engine ops. */
+/** Typed wrapper over all 12 `license.*` engine ops. */
 export interface LicenseEngineClient {
   status(): Promise<LicenseSnapshot>;
   refresh(): Promise<LicenseSnapshot>;
   plans(): Promise<LicensePlansReply>;
   paymentStatus(orderCode?: number): Promise<LicensePaymentStatusReply>;
   signIn(email: string, password: string): Promise<LicenseSnapshot>;
+  signInWithGoogle(): Promise<LicenseGoogleSignInReply>;
+  cancelGoogleSignIn(): Promise<LicenseCancelGoogleSignInReply>;
   register(email: string, password: string): Promise<LicenseRegisterReply>;
   signOut(): Promise<LicenseSnapshot>;
   revokeDevice(deviceId: string): Promise<LicenseSnapshot>;
@@ -582,7 +647,7 @@ export interface LicenseEngineClient {
   stopPaymentPolling(cancelOrder?: boolean): Promise<LicenseStopPaymentPollingReply>;
 }
 
-/** Creates a typed client wrapping the 10 `license.*` ops over an `EngineCaller`. */
+/** Creates a typed client wrapping the 12 `license.*` ops over an `EngineCaller`. */
 export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClient {
   return {
     async status(): Promise<LicenseSnapshot> {
@@ -623,6 +688,27 @@ export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClie
     async signIn(email: string, password: string): Promise<LicenseSnapshot> {
       const raw = await call("license.signIn", { email, password });
       return sanitizeSnapshot(raw);
+    },
+
+    async signInWithGoogle(): Promise<LicenseGoogleSignInReply> {
+      const raw = await call("license.signInWithGoogle", {});
+      if (!isRecord(raw)) {
+        throw new Error("LICENSE_OAUTH_EXCHANGE_FAILED");
+      }
+      const out: LicenseGoogleSignInReply = {
+        pending: raw.pending === true,
+        auth_url: sanitizeGoogleAuthUrl(raw.auth_url),
+      };
+      if (typeof raw.redirect_to === "string") out.redirect_to = raw.redirect_to;
+      if (typeof raw.expires_in_ms === "number" && Number.isFinite(raw.expires_in_ms)) {
+        out.expires_in_ms = raw.expires_in_ms;
+      }
+      return out;
+    },
+
+    async cancelGoogleSignIn(): Promise<LicenseCancelGoogleSignInReply> {
+      const raw = await call("license.cancelGoogleSignIn", {});
+      return { canceled: isRecord(raw) ? raw.canceled === true : false };
     },
 
     async register(email: string, password: string): Promise<LicenseRegisterReply> {
@@ -691,11 +777,13 @@ export interface LicenseEngineStore {
   readonly selectedPlan: SignalCell<string>;
   readonly transaction: SignalCell<PaymentTransaction | null>;
   readonly polling: SignalCell<boolean>;
+  readonly googleAuthPending: SignalCell<boolean>;
+  readonly googleAuthUrl: SignalCell<string | null>;
   /** Activates engine mode: subscribes to events and runs the Q4 legacy session scrub once. */
   activate(): Promise<void>;
   /** Unsubscribes from engine events (idempotent). */
   dispose(): void;
-  /** Processes one engine event (`license-changed` / `license-payment-updated`). Returns true if handled. */
+  /** Processes one engine event (`license-changed` / `license-payment-updated` / `license-google-auth`). Returns true if handled. */
   handleEngineEvent(name: string, data: unknown): boolean;
   /** Applies a full redacted `LicenseSnapshot` to the reactive signals. */
   applySnapshot(snapshot: LicenseSnapshot): void;
@@ -715,6 +803,10 @@ export interface LicenseEngineStore {
   closeModal(): void;
   /** Authenticates via `license.signIn` (tokens stay inside `rsale-wa-worker`). */
   signIn(email: string, password: string): Promise<void>;
+  /** Starts loopback Google OAuth PKCE sign-in via `license.signInWithGoogle`. */
+  signInWithGoogle(): Promise<void>;
+  /** Cancels a pending loopback Google OAuth sign-in via `license.cancelGoogleSignIn`. */
+  cancelGoogleSignIn(): Promise<void>;
   /** Registers an account via `license.register`; leaves current session untouched. */
   register(email: string, password: string): Promise<boolean>;
   /** Signs out via `license.signOut`, clearing local reactive state. */
@@ -755,6 +847,8 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
   const selectedPlan = signal<string>("pro");
   const transaction = signal<PaymentTransaction | null>(null);
   const polling = signal(false);
+  const googleAuthPending = signal(false);
+  const googleAuthUrl = signal<string | null>(null);
 
   let loadingCount = 0;
   let scrubbed = false;
@@ -897,6 +991,39 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     });
   }
 
+  function applyGoogleAuthEvent(ev: LicenseGoogleAuthEvent): void {
+    googleAuthPending.set(false);
+    googleAuthUrl.set(null);
+
+    if (ev.status === "completed") {
+      error.set(null);
+      success.set("Đăng nhập bằng Google thành công!");
+      if (verified()) {
+        tab.set("status");
+      }
+      void loadStatus().then((snap) => {
+        if (snap && snap.verified && snap.verification.allowed && tab() === "auth") {
+          tab.set("status");
+        }
+      });
+      return;
+    }
+
+    if (ev.status === "canceled") {
+      return;
+    }
+
+    success.set(null);
+    if (ev.status === "timeout") {
+      error.set(LICENSE_ERROR_MESSAGES.LICENSE_OAUTH_TIMEOUT);
+      return;
+    }
+
+    error.set(
+      formatLicenseEngineError(ev.code, "Đăng nhập bằng Google thất bại. Vui lòng thử lại."),
+    );
+  }
+
   function handleEngineEvent(name: string, data: unknown): boolean {
     if (name === LICENSE_EVENTS.CHANGED) {
       const ev = parseLicenseChangedEvent(data);
@@ -906,6 +1033,11 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     if (name === LICENSE_EVENTS.PAYMENT_UPDATED) {
       const ev = parsePaymentUpdatedEvent(data);
       if (ev !== null) applyPaymentUpdatedEvent(ev);
+      return true;
+    }
+    if (name === LICENSE_EVENTS.GOOGLE_AUTH) {
+      const ev = parseGoogleAuthEvent(data);
+      if (ev !== null) applyGoogleAuthEvent(ev);
       return true;
     }
     return false;
@@ -1035,6 +1167,9 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
   function closeModal(): void {
     if (preventClose()) return;
     void stopPaymentPolling(false);
+    if (googleAuthPending()) {
+      void cancelGoogleSignIn();
+    }
     modalOpen.set(false);
   }
 
@@ -1043,6 +1178,9 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     if (trimmedEmail === "" || password === "") {
       error.set("Vui lòng nhập đầy đủ Email và Mật khẩu.");
       return;
+    }
+    if (googleAuthPending()) {
+      await cancelGoogleSignIn();
     }
     beginLoad();
     error.set(null);
@@ -1060,6 +1198,41 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
       );
     } finally {
       endLoad();
+    }
+  }
+
+  async function signInWithGoogle(): Promise<void> {
+    await activate();
+    beginLoad();
+    error.set(null);
+    success.set(null);
+    try {
+      const reply = await client.signInWithGoogle();
+      if (reply.pending) {
+        googleAuthPending.set(true);
+        googleAuthUrl.set(reply.auth_url);
+      } else {
+        googleAuthPending.set(false);
+        googleAuthUrl.set(null);
+      }
+    } catch (err) {
+      googleAuthPending.set(false);
+      googleAuthUrl.set(null);
+      error.set(
+        formatLicenseEngineError(err, "Không thể bắt đầu đăng nhập bằng Google. Vui lòng thử lại."),
+      );
+    } finally {
+      endLoad();
+    }
+  }
+
+  async function cancelGoogleSignIn(): Promise<void> {
+    googleAuthPending.set(false);
+    googleAuthUrl.set(null);
+    try {
+      await client.cancelGoogleSignIn();
+    } catch {
+      // Canceling Google OAuth wait is best-effort for UI state; the worker enforces its own expiry.
     }
   }
 
@@ -1089,6 +1262,9 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
   }
 
   async function signOut(): Promise<void> {
+    if (googleAuthPending()) {
+      await cancelGoogleSignIn();
+    }
     const activeOrder = transaction()?.order_code ?? null;
     if (activeOrder !== null) locallyCanceledOrderCode = activeOrder;
     transaction.set(null);
@@ -1198,6 +1374,8 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     selectedPlan,
     transaction,
     polling,
+    googleAuthPending,
+    googleAuthUrl,
     activate,
     dispose,
     handleEngineEvent,
@@ -1210,6 +1388,8 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     openModal,
     closeModal,
     signIn,
+    signInWithGoogle,
+    cancelGoogleSignIn,
     register,
     signOut,
     revokeDevice,

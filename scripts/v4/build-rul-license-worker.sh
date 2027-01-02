@@ -300,6 +300,7 @@ EOF
 
 lic_mods=(
   "$root/rul-core/common/secret_vault.rul"
+  "$root/rul-core/license/lic_oauth.rul"
   "$root/rul-core/license/license.rul"
   "$root/rul-core/license/license_main.rul"
 )
