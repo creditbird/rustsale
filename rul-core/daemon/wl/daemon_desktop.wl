@@ -893,7 +893,7 @@ export func boot_channels() {
   meta[63]  = check_bin_xok(45056, meta[62]);
   dpool::refresh_email_bin_avail();
 
-  // 1. Always start rsale-rul-worker first so base rustsale.db schema exists
+  // 1. Always start rsale-rul-worker first so base rsale.db schema exists
   dch::ensure_worker();
 
   // 2. Run idempotent multi-account schema migration (channel_accounts + account_daily_counters)

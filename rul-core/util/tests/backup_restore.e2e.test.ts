@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import zlib from "node:zlib";
@@ -621,4 +621,141 @@ describe("streaming / performance", () => {
     // no snapshot/tmp leftovers in the OS temp dir tied to this run
     expect(readdirSync(tmp).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   }, 600000);
+});
+
+describe("RS #740: atomic rustsale.db->rsale.db migration, .rsbak entry compat & 3-OS dataDir resolution", () => {
+  test("backup & restore migrate rustsale.db->rsale.db atomically, never clobber existing rsale.db, ignore symlink, support database.sqlite/rsale.db/rustsale.db .rsbak, and resolve Linux/macOS/Windows dataDir", () => {
+    const cliOut = join(tmp, "rs740-cli-bin");
+    const mcpOut = join(tmp, "rs740-mcp-bin");
+    const rCliB = Bun.spawnSync(["bash", join(REPO_ROOT, "scripts/v4/build-rul-cli.sh"), cliOut], { stdout: "pipe", stderr: "pipe" });
+    expect(rCliB.exitCode).toBe(0);
+    const cliBin = join(cliOut, "rsale-cli");
+
+    const rMcpB = Bun.spawnSync(["bash", join(REPO_ROOT, "scripts/v4/build-rul-mcp.sh"), mcpOut], { stdout: "pipe", stderr: "pipe" });
+    expect(rMcpB.exitCode).toBe(0);
+    const mcpBin = join(mcpOut, "rsale-mcp");
+
+    // 1. Atomic migration rustsale.db -> rsale.db on default backup
+    const d1 = join(tmp, "rs740-mig");
+    mkdirSync(d1, { recursive: true });
+    const db1 = createSchema(join(d1, "rustsale.db"));
+    seedFull(db1);
+    db1.close();
+    const out1 = join(tmp, "rs740-mig.rsbak");
+    expect(Bun.spawnSync([cliBin, "--data-dir", d1, "backup", "--output", out1, "--json"], { stdout: "pipe", stderr: "pipe" }).exitCode).toBe(0);
+    expect(existsSync(join(d1, "rsale.db"))).toBe(true);
+    expect(existsSync(join(d1, "rustsale.db"))).toBe(false);
+
+    // 2. Never clobber existing rsale.db
+    const d2 = join(tmp, "rs740-noclobber");
+    mkdirSync(d2, { recursive: true });
+    const db2New = createSchema(join(d2, "rsale.db"));
+    db2New.query("INSERT INTO categories (name) VALUES ('KEEP_ME')").run();
+    db2New.close();
+    const db2Old = createSchema(join(d2, "rustsale.db"));
+    db2Old.query("INSERT INTO categories (name) VALUES ('OLD_IGNORE')").run();
+    db2Old.close();
+    expect(Bun.spawnSync([cliBin, "--data-dir", d2, "backup", "--output", join(tmp, "rs740-nc.rsbak"), "--json"], { stdout: "pipe", stderr: "pipe" }).exitCode).toBe(0);
+    expect(existsSync(join(d2, "rustsale.db"))).toBe(true);
+    expect(count(join(d2, "rsale.db"), "SELECT count(*) c FROM categories WHERE name='KEEP_ME'")).toBe(1);
+
+    // 3. Symlink rustsale.db refused
+    const d3 = join(tmp, "rs740-sym");
+    mkdirSync(d3, { recursive: true });
+    const ext = join(tmp, "rs740-ext.db");
+    createSchema(ext).close();
+    symlinkSync(ext, join(d3, "rustsale.db"));
+    expect(Bun.spawnSync([cliBin, "--data-dir", d3, "backup", "--output", join(tmp, "rs740-sym.rsbak"), "--json"], { stdout: "pipe", stderr: "pipe" }).exitCode).not.toBe(0);
+    expect(lstatSync(join(d3, "rustsale.db")).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(d3, "rsale.db"))).toBe(false);
+
+    // 4. .rsbak compat: database.sqlite, rsale.db, rustsale.db accepted; duplicate DB entries rejected
+    const srcPath = join(tmp, "rs740-src.db");
+    const sdb = createSchema(srcPath);
+    seedFull(sdb);
+    sdb.exec("PRAGMA journal_mode = DELETE;");
+    sdb.close();
+    const dbBytes = readFileSync(srcPath);
+    const manBytes = Buffer.from(JSON.stringify({
+      format: "rsale-backup",
+      schema_version: 1,
+      created_at: "2027-01-02T00:00:00Z",
+      database_sha256: sha(dbBytes),
+      database_size_bytes: dbBytes.length,
+      sanitized: true,
+      summary: { leads: 1, categories: 2, templates: 4, totalConversations: 4, totalMessages: 12 },
+    }), "utf8");
+    for (const entryName of ["database.sqlite", "rsale.db", "rustsale.db"]) {
+      const bakPath = join(tmp, `rs740-compat-${entryName}.rsbak`);
+      writeFileSync(bakPath, buildZip([
+        { name: "manifest.json", data: manBytes, deflate: false },
+        { name: entryName, data: dbBytes, deflate: true },
+      ]));
+      const dstDir = join(tmp, `rs740-dst-${entryName}`);
+      mkdirSync(dstDir, { recursive: true });
+      createSchema(join(dstDir, "rsale.db")).close();
+      const rr = Bun.spawnSync([cliBin, "--data-dir", dstDir, "restore", "--input", bakPath, "--json"], { stdout: "pipe", stderr: "pipe" });
+      expect(rr.exitCode).toBe(0);
+      const parsed = JSON.parse(rr.stdout.toString().trim());
+      expect(parsed.importedMessages).toBeGreaterThanOrEqual(12);
+    }
+    const dupBak = join(tmp, "rs740-dup.rsbak");
+    writeFileSync(dupBak, buildZip([
+      { name: "manifest.json", data: manBytes, deflate: false },
+      { name: "database.sqlite", data: dbBytes, deflate: true },
+      { name: "rsale.db", data: dbBytes, deflate: true },
+    ]));
+    const dstDup = join(tmp, "rs740-dst-dup");
+    mkdirSync(dstDup, { recursive: true });
+    createSchema(join(dstDup, "rsale.db")).close();
+    expect(Bun.spawnSync([cliBin, "--data-dir", dstDup, "restore", "--input", dupBak, "--json"], { stdout: "pipe", stderr: "pipe" }).exitCode).toBe(1);
+
+    // 5. Cross-platform dataDir: macOS Library/Application Support, Windows APPDATA/LOCALAPPDATA + drive validation, and rsale-mcp token discovery
+    const macHome = join(tmp, "rs740-mac");
+    const macCrm = join(macHome, "Library", "Application Support", "com.rsale.crm");
+    mkdirSync(macCrm, { recursive: true, mode: 0o700 });
+    const mdb = createSchema(join(macCrm, "rsale.db")); seedFull(mdb); mdb.close();
+    expect(Bun.spawnSync([cliBin, "backup", "--output", join(tmp, "rs740-mac.rsbak"), "--json"], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: macHome },
+      stdout: "pipe", stderr: "pipe",
+    }).exitCode).toBe(0);
+
+    const winApp = join(tmp, "rs740-winapp");
+    const winCrm = join(winApp, "com.rsale.crm");
+    mkdirSync(winCrm, { recursive: true, mode: 0o700 });
+    const wdb = createSchema(join(winCrm, "rsale.db")); seedFull(wdb); wdb.close();
+    expect(Bun.spawnSync([cliBin, "backup", "--output", join(tmp, "rs740-win.rsbak"), "--json"], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", APPDATA: winApp },
+      stdout: "pipe", stderr: "pipe",
+    }).exitCode).toBe(0);
+
+    // Windows drive accepted by validate_data_dir (exit 1 missing file, NOT exit 2 usage error); UNC/traversal/legacy rejected (exit 2)
+    expect(Bun.spawnSync([cliBin, "--data-dir", "C:\\Users\\demo\\AppData\\Roaming\\com.rsale.crm", "backup", "--output", join(tmp, "rs740-w.rsbak")], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin" }, stdout: "pipe", stderr: "pipe",
+    }).exitCode).toBe(1);
+    for (const badDir of ["\\\\server\\share\\rsale", "relative\\dir", "C:\\a\\..\\b", "C:\\Users\\com.rustsale.crm"]) {
+      expect(Bun.spawnSync([cliBin, "--data-dir", badDir, "backup", "--output", join(tmp, "rs740-bad.rsbak")], {
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin" }, stdout: "pipe", stderr: "pipe",
+      }).exitCode).toBe(2);
+    }
+
+    // rsale-cli help mentions rsale.db (no rustsale.db)
+    const hb = Bun.spawnSync([cliBin, "backup", "--help"], { stdout: "pipe", stderr: "pipe" }).stdout.toString();
+    expect(hb).toContain("<data-dir>/rsale.db");
+    expect(hb).not.toContain("rustsale.db");
+
+    // rsale-mcp discovers cli.token from macOS and Windows APPDATA
+    for (const [dir, env] of [[macCrm, { HOME: macHome }], [winCrm, { APPDATA: winApp }]] as const) {
+      const tp = join(dir, "cli.token");
+      writeFileSync(tp, "tok_rs740_xplat\n", { mode: 0o600 });
+      chmodSync(tp, 0o600);
+      const rm = Bun.spawnSync([mcpBin, "--stdio"], {
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env },
+        stdin: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }) + "\n"),
+        stdout: "pipe", stderr: "pipe",
+      });
+      expect(rm.exitCode).toBe(0);
+      expect(rm.stdout.toString()).toContain("rsale-mcp");
+    }
+  }, SLOW_RUNNER_MS);
 });

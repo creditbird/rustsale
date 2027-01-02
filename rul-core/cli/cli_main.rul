@@ -591,6 +591,10 @@ data seg 92 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"inv
 data seg 93 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"--data-dir path is too long (max 1500 bytes)\"}}\n"
 data seg 94 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"serve command line is too long (max 1999 bytes)\"}}\n"
 data seg 95 "com.rustsale.crm"
+data seg 96 "APPDATA"
+data seg 97 "LOCALAPPDATA"
+data seg 98 "/Library/Application Support"
+data seg 99 "/com.rsale.crm"
 # __ginit
 Func 46
 RegionNew 3 16
@@ -4847,13 +4851,6 @@ End
 End
 End
 End
-$rs_nox = CmpEq %3 0
-$rs_noh = CmpEq %4 0
-$rs_nob = MaskAnd $rs_nox $rs_noh
-If $rs_nob
-$rs_neg = Sub 0 1
-Return $rs_neg
-End
 # Candidate 1: $HOME/.local/share/rsale
 $rs_hh1 = CmpGt %4 0
 If $rs_hh1
@@ -4894,13 +4891,149 @@ If $rs_ok4
 Return %5
 End
 End
-# 3. Fallback when none exist: $HOME/.local/share/rsale if HOME set, else $XDG_DATA_HOME/rsale
+# Candidate 5 (macOS): $HOME/Library/Application Support/com.rsale.crm
+$rs_hh5 = CmpGt %4 0
+If $rs_hh5
+%5 = Call 154(6144, %4, 2, 0)
+$rs_c5 = Call 149(0, %5)
+$rs_ok5 = CmpEq $rs_c5 1
+If $rs_ok5
+Return %5
+End
+End
+# Candidate 6 (macOS): $HOME/Library/Application Support/rsale
+$rs_hh6 = CmpGt %4 0
+If $rs_hh6
+%5 = Call 154(6144, %4, 2, 1)
+$rs_c6 = Call 149(0, %5)
+$rs_ok6 = CmpEq $rs_c6 1
+If $rs_ok6
+Return %5
+End
+End
+# Load Windows APPDATA into s8[8192..] (%6) and test %APPDATA%\com.rsale.crm, %APPDATA%\rsale
+%2 = 0
+Block
+Loop
+$rs_akl = CmpLt %2 7
+$rs_akd = MaskNot $rs_akl
+BrIf $rs_akd 1
+$rs_akb = ConstDataLoad u8x1 96 %2
+RegionStore u8x1 5 %2 $rs_akb
+%2 = Add %2 1
+Br 0
+End
+End
+%6 = Call 8(7)
+$rs_ab1 = CmpLt %6 1
+$rs_ab2 = CmpGt %6 1800
+$rs_ab = MaskOr $rs_ab1 $rs_ab2
+If $rs_ab
+%6 = 0
+Else
+%2 = 0
+Block
+Loop
+$rs_alt = CmpLt %2 %6
+$rs_adn = MaskNot $rs_alt
+BrIf $rs_adn 1
+$rs_as = Add %2 HTTP_S8_VAL
+$rs_abv = RegionLoad u8x1 5 $rs_as
+$rs_ad = Add %2 8192
+RegionStore u8x1 1 $rs_ad $rs_abv
+%2 = Add %2 1
+Br 0
+End
+End
+%5 = Call 154(8192, %6, 3, 0)
+$rs_c7 = Call 149(0, %5)
+$rs_ok7 = CmpEq $rs_c7 1
+If $rs_ok7
+Return %5
+End
+%5 = Call 154(8192, %6, 3, 1)
+$rs_c8 = Call 149(0, %5)
+$rs_ok8 = CmpEq $rs_c8 1
+If $rs_ok8
+Return %5
+End
+End
+# Load Windows LOCALAPPDATA and test %LOCALAPPDATA%\rsale
+%2 = 0
+Block
+Loop
+$rs_lkl = CmpLt %2 12
+$rs_lkd = MaskNot $rs_lkl
+BrIf $rs_lkd 1
+$rs_lkb = ConstDataLoad u8x1 97 %2
+RegionStore u8x1 5 %2 $rs_lkb
+%2 = Add %2 1
+Br 0
+End
+End
+%7 = Call 8(12)
+$rs_lb1 = CmpLt %7 1
+$rs_lb2 = CmpGt %7 1800
+$rs_lb = MaskOr $rs_lb1 $rs_lb2
+If $rs_lb
+%7 = 0
+Else
+%2 = 0
+Block
+Loop
+$rs_llt = CmpLt %2 %7
+$rs_ldn = MaskNot $rs_llt
+BrIf $rs_ldn 1
+$rs_ls = Add %2 HTTP_S8_VAL
+$rs_lbv = RegionLoad u8x1 5 $rs_ls
+$rs_ld = Add %2 2048
+RegionStore u8x1 1 $rs_ld $rs_lbv
+%2 = Add %2 1
+Br 0
+End
+End
+%5 = Call 154(2048, %7, 3, 1)
+$rs_c9 = Call 149(0, %5)
+$rs_ok9 = CmpEq $rs_c9 1
+If $rs_ok9
+Return %5
+End
+End
+$rs_nox = CmpEq %3 0
+$rs_noh = CmpEq %4 0
+$rs_noa = CmpEq %6 0
+$rs_nol = CmpEq %7 0
+$rs_no1 = MaskAnd $rs_nox $rs_noh
+$rs_no2 = MaskAnd $rs_noa $rs_nol
+$rs_nob = MaskAnd $rs_no1 $rs_no2
+If $rs_nob
+$rs_neg = Sub 0 1
+Return $rs_neg
+End
+# 3. Fallback when none exist: macOS if $HOME/Library/Application Support exists, else Linux $HOME/.local/share/rsale, else $XDG_DATA_HOME/rsale, else %APPDATA%\com.rsale.crm, else %LOCALAPPDATA%\rsale
 $rs_fh = CmpGt %4 0
 If $rs_fh
+%5 = Call 154(6144, %4, 2, 2)
+$rs_cmac = Call 149(0, %5)
+$rs_imac = CmpEq $rs_cmac 1
+If $rs_imac
+%5 = Call 154(6144, %4, 2, 0)
+Return %5
+End
 %5 = Call 154(6144, %4, 1, 0)
 Return %5
 End
+$rs_fx = CmpGt %3 0
+If $rs_fx
 %5 = Call 154(4096, %3, 0, 0)
+Return %5
+End
+$rs_fa = CmpGt %6 0
+If $rs_fa
+%5 = Call 154(8192, %6, 3, 0)
+Return %5
+End
+%5 = Call 154(2048, %7, 3, 1)
 Return %5
 End 0
 # mkparents_serve(len) -> 0 on success, or failing prefix length (> 0) in cli_main.s8[0..fail_len]
@@ -4918,7 +5051,9 @@ $mp_pm1 = Sub %1 1
 $mp_pb = RegionLoad u8x1 1 $mp_pm1
 $mp_pi = Cast $mp_pb
 $mp_psl = CmpEq $mp_pi 47
-$mp_nps = MaskNot $mp_psl
+$mp_pbs = CmpEq $mp_pi 92
+$mp_psp = MaskOr $mp_psl $mp_pbs
+$mp_nps = MaskNot $mp_psp
 BrIf $mp_nps 1
 %1 = Sub %1 1
 Br 0
@@ -4932,7 +5067,9 @@ $mp_dn = MaskNot $mp_lt
 BrIf $mp_dn 1
 $mp_b = RegionLoad u8x1 1 %2
 $mp_v = Cast $mp_b
-$mp_sl = CmpEq $mp_v 47
+$mp_sl1 = CmpEq $mp_v 47
+$mp_sl2 = CmpEq $mp_v 92
+$mp_sl = MaskOr $mp_sl1 $mp_sl2
 If $mp_sl
 %3 = 0
 $mp_gt = CmpGt %2 1
@@ -5197,10 +5334,11 @@ RegionStore u8x1 0 %0 $ad_qt
 %0 = Add %0 1
 Return %0
 End 0
-# build_cand(base_off, base_len, add_local_share, legacy) -> len in cli_main.s8[0..len]
+# build_cand(base_off, base_len, mode, variant) -> len in cli_main.s8[0..len]
 Func 154
 %4 = 0
 %5 = 0
+%6 = 0
 Block
 Loop
 $bc_lt = CmpLt %4 %1
@@ -5208,6 +5346,11 @@ $bc_dn = MaskNot $bc_lt
 BrIf $bc_dn 1
 $bc_s = Add %0 %4
 $bc_b = RegionLoad u8x1 1 $bc_s
+$bc_bi = Cast $bc_b
+$bc_isbs = CmpEq $bc_bi 92
+If $bc_isbs
+%6 = 1
+End
 RegionStore u8x1 1 %5 $bc_b
 %4 = Add %4 1
 %5 = Add %5 1
@@ -5229,6 +5372,103 @@ RegionStore u8x1 1 %5 $bc_b1
 Br 0
 End
 End
+End
+$bc_mac = CmpEq %2 2
+If $bc_mac
+%4 = 0
+Block
+Loop
+$bc_ml = CmpLt %4 28
+$bc_md = MaskNot $bc_ml
+BrIf $bc_md 1
+$bc_mb = ConstDataLoad u8x1 98 %4
+RegionStore u8x1 1 %5 $bc_mb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+$bc_mbase = CmpEq %3 2
+If $bc_mbase
+$bc_mz = Cast u8x1 0
+RegionStore u8x1 1 %5 $bc_mz
+Return %5
+End
+$bc_mcrm = CmpEq %3 0
+If $bc_mcrm
+%4 = 0
+Block
+Loop
+$bc_cl = CmpLt %4 14
+$bc_cd = MaskNot $bc_cl
+BrIf $bc_cd 1
+$bc_cb = ConstDataLoad u8x1 99 %4
+RegionStore u8x1 1 %5 $bc_cb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+Else
+%4 = 0
+Block
+Loop
+$bc_rl = CmpLt %4 6
+$bc_rd = MaskNot $bc_rl
+BrIf $bc_rd 1
+$bc_rb = ConstDataLoad u8x1 87 %4
+RegionStore u8x1 1 %5 $bc_rb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+End
+$bc_mz2 = Cast u8x1 0
+RegionStore u8x1 1 %5 $bc_mz2
+Return %5
+End
+$bc_win = CmpEq %2 3
+If $bc_win
+$bc_wpos = LocalGet 5
+$bc_wcrm = CmpEq %3 0
+If $bc_wcrm
+%4 = 0
+Block
+Loop
+$bc_wl = CmpLt %4 14
+$bc_wd = MaskNot $bc_wl
+BrIf $bc_wd 1
+$bc_wb = ConstDataLoad u8x1 99 %4
+RegionStore u8x1 1 %5 $bc_wb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+Else
+%4 = 0
+Block
+Loop
+$bc_wrl = CmpLt %4 6
+$bc_wrd = MaskNot $bc_wrl
+BrIf $bc_wrd 1
+$bc_wrb = ConstDataLoad u8x1 87 %4
+RegionStore u8x1 1 %5 $bc_wrb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+End
+$bc_usebs = CmpEq %6 1
+If $bc_usebs
+$bc_bsb = Cast u8x1 92
+RegionStore u8x1 1 $bc_wpos $bc_bsb
+End
+$bc_wz = Cast u8x1 0
+RegionStore u8x1 1 %5 $bc_wz
+Return %5
 End
 $bc_leg = CmpEq %3 1
 If $bc_leg
@@ -5264,7 +5504,7 @@ $bc_z = Cast u8x1 0
 RegionStore u8x1 1 %5 $bc_z
 Return %5
 End 0
-# validate_serve_data_dir(len) -> 1 if valid (mirrors daemon_main::validate_data_dir: abs, no '..', no NUL, not legacy com.rustsale.crm), else 0
+# validate_serve_data_dir(len) -> 1 if valid (mirrors daemon_main::validate_data_dir: abs POSIX or Win drive, no '..', no NUL, not legacy com.rustsale.crm), else 0
 Func 155
 $vd0 = LocalGet 0
 $vd_lt2 = CmpLt $vd0 2
@@ -5276,7 +5516,39 @@ End
 $vd_b0 = RegionLoad u8x1 1 0
 $vd_c0 = Cast $vd_b0
 $vd_sl = CmpEq $vd_c0 47
-$vd_nsl = MaskNot $vd_sl
+%5 = 0
+If $vd_sl
+%5 = 1
+End
+$vd_wge3 = CmpLt $vd0 3
+$vd_whas3 = MaskNot $vd_wge3
+If $vd_whas3
+$vd_ua = CmpLt $vd_c0 65
+$vd_ua2 = MaskNot $vd_ua
+$vd_uz = CmpGt $vd_c0 90
+$vd_uz2 = MaskNot $vd_uz
+$vd_up = MaskAnd $vd_ua2 $vd_uz2
+$vd_la = CmpLt $vd_c0 97
+$vd_la2 = MaskNot $vd_la
+$vd_lz = CmpGt $vd_c0 122
+$vd_lz2 = MaskNot $vd_lz
+$vd_lo = MaskAnd $vd_la2 $vd_lz2
+$vd_al = MaskOr $vd_up $vd_lo
+$vd_b1 = RegionLoad u8x1 1 1
+$vd_c1 = Cast $vd_b1
+$vd_col = CmpEq $vd_c1 58
+$vd_b2 = RegionLoad u8x1 1 2
+$vd_c2w = Cast $vd_b2
+$vd_wsl = CmpEq $vd_c2w 47
+$vd_wbs = CmpEq $vd_c2w 92
+$vd_wsp = MaskOr $vd_wsl $vd_wbs
+$vd_w12 = MaskAnd $vd_al $vd_col
+$vd_wok = MaskAnd $vd_w12 $vd_wsp
+If $vd_wok
+%5 = 1
+End
+End
+$vd_nsl = CmpEq %5 0
 If $vd_nsl
 Return 0
 End
@@ -5364,7 +5636,9 @@ Else
 $vd_b19 = RegionLoad u8x1 1 $vd_i19
 $vd_c19 = Cast $vd_b19
 $vd_is19sl = CmpEq $vd_c19 47
-If $vd_is19sl
+$vd_is19bs = CmpEq $vd_c19 92
+$vd_is19sp = MaskOr $vd_is19sl $vd_is19bs
+If $vd_is19sp
 %4 = 1
 End
 End

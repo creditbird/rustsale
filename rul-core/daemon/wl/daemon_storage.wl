@@ -186,7 +186,7 @@ const DEFAULT_MEDIA_CAP = 1073741824; // 1 GiB
 const THUMBS_MAX_BYTES  = 33554432;   // 32 MiB
 
 // ---------------- String Constants ----------------
-data S_DB_SFX       str "/rustsale.db";
+data S_DB_SFX       str "/rsale.db";
 data S_DIR_GMAPS    str "google-maps-profiles";
 data S_DIR_SPOOL    str "attachments-spool";
 data S_DIR_HTML_SP  str "email-html-spool";
@@ -268,9 +268,12 @@ data Q_SET_LIMIT    str "INSERT INTO app_metadata (key, value) VALUES ('storage.
 data Q_FTS5_CNT     str "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('messages_fts','leads_fts');";
 
 // P2 (#564) Storage RPC dir/file names, JSON keys & serialization fragments
-data S_DB_FILE      str "rustsale.db";
-data S_WAL_FILE     str "rustsale.db-wal";
-data S_SHM_FILE     str "rustsale.db-shm";
+data S_DB_FILE      str "rsale.db";
+data S_WAL_FILE     str "rsale.db-wal";
+data S_SHM_FILE     str "rsale.db-shm";
+data S_OLD_DB_FILE  str "rustsale.db";
+data S_OLD_WAL_FILE str "rustsale.db-wal";
+data S_OLD_SHM_FILE str "rustsale.db-shm";
 data S_DIR_CATALOG  str "administrative-catalog";
 data S_DIR_WA_SESS  str "whatsapp-sessions";
 data S_DIR_TG_SESS  str "telegram-sessions";
@@ -660,7 +663,56 @@ func extract_gmaps_dir(src, len, dst) {
 
 // ---------------- SQLite helpers ----------------
 
+// RS #740: Atomically migrate regular non-symlink rustsale.db (+ -wal/-shm) -> rsale.db without clobbering.
+func migrate_reg_pair_ddfd(dd_fd, s_off_len, d_off_len) {
+  let soff = (s_off_len >> 32) & 4294967295;
+  let slen = s_off_len & 4294967295;
+  let doff = (d_off_len >> 32) & 4294967295;
+  let dlen = d_off_len & 4294967295;
+  put_cd(P_NAME2, doff, dlen);
+  if (c_statx(dd_fd, @buf(P_NAME2, dlen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) == 0) {
+    return 0;
+  }
+  put_cd(P_NAME, soff, slen);
+  if (c_statx(dd_fd, @buf(P_NAME, slen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
+    return 0;
+  }
+  if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) {
+    return 0;
+  }
+  return c_renameat(dd_fd, @buf(P_NAME, slen + 1), dd_fd, @buf(P_NAME2, dlen + 1)) == 0 ? 1 : 0;
+}
+
+func migrate_legacy_db_ddfd(dd_fd) {
+  let moved = migrate_reg_pair_ddfd(
+    dd_fd,
+    (S_OLD_DB_FILE.off << 32) | S_OLD_DB_FILE.len,
+    (S_DB_FILE.off << 32) | S_DB_FILE.len
+  );
+  if (moved == 1) {
+    migrate_reg_pair_ddfd(
+      dd_fd,
+      (S_OLD_WAL_FILE.off << 32) | S_OLD_WAL_FILE.len,
+      (S_WAL_FILE.off << 32) | S_WAL_FILE.len
+    );
+    migrate_reg_pair_ddfd(
+      dd_fd,
+      (S_OLD_SHM_FILE.off << 32) | S_OLD_SHM_FILE.len,
+      (S_SHM_FILE.off << 32) | S_SHM_FILE.len
+    );
+  }
+  return moved;
+}
+
 func db_open_rw(dd_len) {
+  let ddp = put_paths(P_TMP, 0, dd_len);
+  buf[ddp] = 0;
+  let dd_fd = c_open(@buf(P_TMP, dd_len + 1), O_DIR_NF, 0);
+  if (dd_fd >= 0) {
+    migrate_legacy_db_ddfd(dd_fd);
+    c_close(dd_fd);
+  }
+
   let p = put_paths(P_DB, 0, dd_len);
   let i = 0;
   while (i < S_DB_SFX.len) {
@@ -669,7 +721,7 @@ func db_open_rw(dd_len) {
   }
   let dblen = (p - P_DB) + S_DB_SFX.len;
   buf[P_DB + dblen] = 0;
-  // Only open if rustsale.db already exists as a regular file (do not create an empty DB!)
+  // Only open if rsale.db already exists as a regular file (do not create an empty DB!)
   if (c_statx(AT_FDCWD, @buf(P_DB, dblen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
     return 0;
   }
@@ -2087,7 +2139,8 @@ func compute_summary(dd_len) {
   let dd_fd = c_open(@buf(P_DD, dd_len + 1), O_DIR_NF, 0);
   if (dd_fd < 0) { return -1; }
 
-  // 1. Database files: rustsale.db, -wal, -shm + catalog + session dirs
+  // 1. Database files: rsale.db, -wal, -shm + catalog + session dirs (migrate legacy rustsale.db first if present)
+  migrate_legacy_db_ddfd(dd_fd);
   let sz = stat_dd_reg(dd_fd, S_DB_FILE.off, S_DB_FILE.len);
   if (sz >= 0) {
     b_st64(SUM_DB_BYTES, sz);

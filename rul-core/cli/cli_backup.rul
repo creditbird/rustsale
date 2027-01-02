@@ -74,7 +74,7 @@ data seg 0 {
   K_F_DRY = "--dry-run"
   K_F_FORCE = "--force"
   K_F_JSON = "--json"
-  K_P_DB = "/rustsale.db"
+  K_P_DB = "/rsale.db"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=SQLITX_HANDLES witness=i64:plain
@@ -238,11 +238,13 @@ local %dry = 2
 local %r = 3
 local %p = 4
 local %force = 5
+local %bs = 6
 %json = 0
 %dry = 0
 %r = 0
 %p = 0
 %force = 0
+%bs = 0
 $f15_t1 = Call sqlitx::init()
 $f15_t2 = Call bk::init()
 $f15_t3 = Call 13(K_F_JSON.off, K_F_JSON.len)
@@ -273,6 +275,25 @@ If $f15_t9
     Return 2
   End
   $f15_cp = Call 11(IO_DB, %p)
+  %bs = 0
+  %r = 0
+  Block
+    Loop proof=0
+      $f15_wlt = CmpLt %r %p
+      $f15_wdn = MaskNot $f15_wlt
+      BrIf $f15_wdn 1
+      $f15_wo = Add IO_DB %r
+      $f15_wb = RegionLoad u8x1 4 $f15_wo
+      $f15_wi = Cast i64x1 $f15_wb
+      $f15_isbs = CmpEq $f15_wi 92
+      If $f15_isbs
+        %bs = 1
+        Br 2
+      End
+      %r = Add %r 1
+      Br 0
+    End
+  End
   %r = 0
   Block
     Loop proof=0
@@ -288,6 +309,12 @@ If $f15_t9
       %r = $f15_rn
       Br 0
     End
+  End
+  $f15_usebs = CmpEq %bs 1
+  If $f15_usebs
+    $f15_sep_o = Add IO_DB %p
+    $f15_sep_b = Cast u8x1 92
+    _ = RegionStore u8x1 4 $f15_sep_o $f15_sep_b
   End
   $f15_ze1 = Add IO_DB %p
   $f15_ze2 = Add $f15_ze1 K_P_DB.len

@@ -336,12 +336,12 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
   test("1. All 8 standard SQLite PRAGMAs applied consistently across rsale-rul-worker (rw & ro), daemon, campaign-scheduler, and all vendored/worker Rul sources", async () => {
     const dir = join(tmpRoot, "t1-pragmas");
     mkdirSync(dir, { recursive: true });
-    const dbPath = join(dir, "rustsale.db");
+    const dbPath = join(dir, "rsale.db");
 
     // 1a. Live runtime check on rsale-rul-worker RW handle via db.info
     const w = new StdioRpcWorker(workerBin, [], {}, dir);
     try {
-      const openRw = await w.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const openRw = await w.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(openRw.ok?.h).toBeGreaterThan(0);
       const h = openRw.ok.h;
 
@@ -357,7 +357,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       expect(infoRw.ok.autoVacuum).toBe(2);
 
       // 1b. Live runtime check on rsale-rul-worker RO handle (must not fail on WAL/RO)
-      const openRo = await w.call("db.open", { path: "rustsale.db", mode: "ro" });
+      const openRo = await w.call("db.open", { path: "rsale.db", mode: "ro" });
       expect(openRo.ok?.h).toBeGreaterThan(0);
       const hRo = openRo.ok.h;
       const infoRo = await w.call("db.info", { h: hRo });
@@ -465,7 +465,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     {
       const dir = join(tmpRoot, "t2a-deltas-floor");
       mkdirSync(dir, { recursive: true });
-      const db = createP1Schema(join(dir, "rustsale.db"));
+      const db = createP1Schema(join(dir, "rsale.db"));
       const ins = db.prepare(
         "INSERT INTO conversation_deltas (channel, conversation_id, delta_type, payload_json, created_at_ms) VALUES ('whatsapp', 1, 'message', '{}', ?)",
       );
@@ -478,7 +478,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       const d = await startDaemon({ daemonBin, workerBin, dataDir: dir });
       expect(await d.stopGraceful()).toBe(0);
 
-      const chk = new Database(join(dir, "rustsale.db"), { readonly: true });
+      const chk = new Database(join(dir, "rsale.db"), { readonly: true });
       const cnt = (chk.query("SELECT COUNT(*) AS c FROM conversation_deltas").get() as any).c;
       const minSeq = (chk.query("SELECT MIN(sequence) AS m FROM conversation_deltas").get() as any).m;
       chk.close();
@@ -490,7 +490,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     {
       const dir = join(tmpRoot, "t2b-deltas-under-3000");
       mkdirSync(dir, { recursive: true });
-      const db = createP1Schema(join(dir, "rustsale.db"));
+      const db = createP1Schema(join(dir, "rsale.db"));
       const ins = db.prepare(
         "INSERT INTO conversation_deltas (channel, conversation_id, delta_type, payload_json, created_at_ms) VALUES ('zalo', 1, 'message', '{}', ?)",
       );
@@ -502,7 +502,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       const d = await startDaemon({ daemonBin, workerBin, dataDir: dir });
       expect(await d.stopGraceful()).toBe(0);
 
-      const chk = new Database(join(dir, "rustsale.db"), { readonly: true });
+      const chk = new Database(join(dir, "rsale.db"), { readonly: true });
       const cnt = (chk.query("SELECT COUNT(*) AS c FROM conversation_deltas").get() as any).c;
       chk.close();
       expect(cnt).toBe(2000);
@@ -512,7 +512,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     {
       const dir = join(tmpRoot, "t2c-deltas-5m-burst");
       mkdirSync(dir, { recursive: true });
-      const db = createP1Schema(join(dir, "rustsale.db"));
+      const db = createP1Schema(join(dir, "rsale.db"));
       const ins = db.prepare(
         "INSERT INTO conversation_deltas (channel, conversation_id, delta_type, payload_json, created_at_ms) VALUES ('telegram', 1, 'message', '{}', ?)",
       );
@@ -533,7 +533,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       });
       expect(await d.stopGraceful()).toBe(0);
 
-      const chk = new Database(join(dir, "rustsale.db"), { readonly: true });
+      const chk = new Database(join(dir, "rsale.db"), { readonly: true });
       const cnt = (chk.query("SELECT COUNT(*) AS c FROM conversation_deltas").get() as any).c;
       chk.close();
       expect(cnt).toBe(3500);
@@ -543,7 +543,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     {
       const dir = join(tmpRoot, "t2d-deltas-72h-keep");
       mkdirSync(dir, { recursive: true });
-      const db = createP1Schema(join(dir, "rustsale.db"));
+      const db = createP1Schema(join(dir, "rsale.db"));
       const ins = db.prepare(
         "INSERT INTO conversation_deltas (channel, conversation_id, delta_type, payload_json, created_at_ms) VALUES ('whatsapp', 1, 'message', '{}', ?)",
       );
@@ -556,7 +556,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       const d = await startDaemon({ daemonBin, workerBin, dataDir: dir });
       expect(await d.stopGraceful()).toBe(0);
 
-      const chk = new Database(join(dir, "rustsale.db"), { readonly: true });
+      const chk = new Database(join(dir, "rsale.db"), { readonly: true });
       const cnt = (chk.query("SELECT COUNT(*) AS c FROM conversation_deltas").get() as any).c;
       const minSeq = (chk.query("SELECT MIN(sequence) AS m FROM conversation_deltas").get() as any).m;
       chk.close();
@@ -568,7 +568,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
   test("3. Expire messages.raw_payload_json > 14 days while preserving <=14d, unsupported, error_code, and failed rows", async () => {
     const dir = join(tmpRoot, "t3-raw-payload");
     mkdirSync(dir, { recursive: true });
-    const db = createP1Schema(join(dir, "rustsale.db"));
+    const db = createP1Schema(join(dir, "rsale.db"));
 
     const oldIso = new Date(Date.now() - 20 * 24 * 3600 * 1000).toISOString();
     const veryOldIso = new Date(Date.now() - 35 * 24 * 3600 * 1000).toISOString();
@@ -589,7 +589,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     const d = await startDaemon({ daemonBin, workerBin, dataDir: dir });
     expect(await d.stopGraceful()).toBe(0);
 
-    const chk = new Database(join(dir, "rustsale.db"), { readonly: true });
+    const chk = new Database(join(dir, "rsale.db"), { readonly: true });
     const rows = chk
       .query("SELECT id, raw_payload_json FROM messages ORDER BY id ASC")
       .all() as Array<{ id: number; raw_payload_json: string | null }>;
@@ -607,7 +607,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
   test("4. One-time auto_vacuum=INCREMENTAL migration (0->2, idempotent 2nd boot) + periodic maintenance + graceful SIGTERM WAL truncate", async () => {
     const dir = join(tmpRoot, "t4-av-periodic-sigterm");
     mkdirSync(dir, { recursive: true });
-    const dbPath = join(dir, "rustsale.db");
+    const dbPath = join(dir, "rsale.db");
 
     // Seed DB with auto_vacuum = 0 (NONE) and bloated deleted pages
     const db = createP1Schema(dbPath, { autoVacuum: 0, wal: true });
@@ -749,13 +749,13 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     // 5a. Via rsale-daemon startup (2x idempotent)
     const dirA = join(tmpRoot, "t5a-daemon-norm");
     mkdirSync(dirA, { recursive: true });
-    seedLegacyPaths(join(dirA, "rustsale.db"));
+    seedLegacyPaths(join(dirA, "rsale.db"));
     const d1 = await startDaemon({ daemonBin, workerBin, dataDir: dirA });
     expect(await d1.stopGraceful()).toBe(0);
-    verifyNormalized(join(dirA, "rustsale.db"));
+    verifyNormalized(join(dirA, "rsale.db"));
     const d2 = await startDaemon({ daemonBin, workerBin, dataDir: dirA });
     expect(await d2.stopGraceful()).toBe(0);
-    verifyNormalized(join(dirA, "rustsale.db"));
+    verifyNormalized(join(dirA, "rsale.db"));
 
     // 5b. Via rsale-rul-worker db.open(rw) (2x idempotent) on full RSale schema
     const dirB = join(tmpRoot, "t5b-worker-norm");
@@ -763,12 +763,12 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     const w = new StdioRpcWorker(workerBin, [], {}, dirB);
     try {
       // Initialize full RSale schema via rsale-rul-worker first
-      const r0 = await w.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const r0 = await w.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(r0.ok?.h).toBeGreaterThan(0);
       await w.call("db.close", { h: r0.ok.h });
 
       // Seed legacy local_path rows into the full schema
-      const dbB = new Database(join(dirB, "rustsale.db"));
+      const dbB = new Database(join(dirB, "rsale.db"));
       dbB.exec(`
         PRAGMA foreign_keys = OFF;
         INSERT INTO message_attachments (id, message_id, attachment_type, local_path, created_at) VALUES
@@ -787,15 +787,15 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       `);
       dbB.close();
 
-      const r1 = await w.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const r1 = await w.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(r1.ok?.h).toBeGreaterThan(0);
       await w.call("db.close", { h: r1.ok.h });
-      verifyNormalized(join(dirB, "rustsale.db"));
+      verifyNormalized(join(dirB, "rsale.db"));
 
-      const r2 = await w.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const r2 = await w.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(r2.ok?.h).toBeGreaterThan(0);
       await w.call("db.close", { h: r2.ok.h });
-      verifyNormalized(join(dirB, "rustsale.db"));
+      verifyNormalized(join(dirB, "rsale.db"));
     } finally {
       await w.stop();
     }
@@ -804,12 +804,12 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
   test("6. Multi-process concurrency stress test: daemon (periodic maint) + rsale-rul-worker + campaign-scheduler + parallel writers -> 0 SQLITE_BUSY & integrity_check=ok", async () => {
     const dir = join(tmpRoot, "t6-concurrency");
     mkdirSync(dir, { recursive: true });
-    const dbPath = join(dir, "rustsale.db");
+    const dbPath = join(dir, "rsale.db");
 
     // Initialize full RSale schema via rsale-rul-worker
     const initW = new StdioRpcWorker(workerBin, [], {}, dir);
     try {
-      const o = await initW.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const o = await initW.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(o.ok?.h).toBeGreaterThan(0);
       await initW.call("db.close", { h: o.ok.h });
     } finally {
@@ -827,7 +827,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     const w2 = new StdioRpcWorker(workerBin, [], {}, dir);
     const busyErrors: string[] = [];
     try {
-      const openRes = await w2.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const openRes = await w2.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(openRes.ok?.h).toBeGreaterThan(0);
       const h = openRes.ok.h;
 
@@ -930,7 +930,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     for (const d of [srcDir, dstDir]) {
       const w = new StdioRpcWorker(workerBin, [], {}, d);
       try {
-        const o = await w.call("db.open", { path: "rustsale.db", mode: "rw" });
+        const o = await w.call("db.open", { path: "rsale.db", mode: "rw" });
         expect(o.ok?.h).toBeGreaterThan(0);
         await w.call("db.close", { h: o.ok.h });
       } finally {
@@ -939,7 +939,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     }
 
     // Force src DB back to auto_vacuum=0 + insert lead, account, conv, message, legacy local_path attachment
-    const srcDbPath = join(srcDir, "rustsale.db");
+    const srcDbPath = join(srcDir, "rsale.db");
     {
       const db = new Database(srcDbPath);
       db.exec("PRAGMA auto_vacuum = 0; VACUUM;");
@@ -974,7 +974,7 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
     expect(statSync(bakPath).mode & 0o777).toBe(0o600);
 
     // Restore into dstDir via rsale-cli
-    const dstDbPath = join(dstDir, "rustsale.db");
+    const dstDbPath = join(dstDir, "rsale.db");
     const rest1 = Bun.spawnSync(
       [cliBin, "restore", "--input", bakPath, "--db", dstDbPath, "--json"],
       { stdout: "pipe", stderr: "pipe" },

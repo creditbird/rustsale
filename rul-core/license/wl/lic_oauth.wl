@@ -57,6 +57,8 @@ ffi c_exit "libc.so.6" "_exit" (i) -> void;
 // Static strings
 data E_NO_BRW str "RSALE_OAUTH_NO_BROWSER";
 data P_XDG str "xdg-open";
+data P_OPEN str "open";
+data P_EXPLORER str "explorer.exe";
 data P_DEVNULL str "/dev/null";
 data P_HEX_UP str "0123456789ABCDEF";
 data P_HEX_LO str "0123456789abcdef";
@@ -411,6 +413,10 @@ func try_open_browser(url_off, url_len, lfd) {
   lstate[ST_TMP1 + P_XDG.len] = 0;
   st_ap_cd(ST_TMP1 + 32, P_DEVNULL.off, P_DEVNULL.len);
   lstate[ST_TMP1 + 32 + P_DEVNULL.len] = 0;
+  st_ap_cd(ST_TMP1 + 64, P_OPEN.off, P_OPEN.len);
+  lstate[ST_TMP1 + 64 + P_OPEN.len] = 0;
+  st_ap_cd(ST_TMP1 + 96, P_EXPLORER.off, P_EXPLORER.len);
+  lstate[ST_TMP1 + 96 + P_EXPLORER.len] = 0;
   let pid = c_fork();
   if (pid < 0) { return -1; }
   if (pid == 0) {
@@ -424,7 +430,10 @@ func try_open_browser(url_off, url_len, lfd) {
         c_dup2(nfd, 2);
         if (nfd > 2) { c_close(nfd); }
       }
+      // Cross-platform browser opener: Linux (xdg-open) -> macOS (open) -> Windows/WSL (explorer.exe).
       c_execlp(@lstate(ST_TMP1, P_XDG.len + 1), @lstate(ST_TMP1, P_XDG.len + 1), @lstate(url_off, url_len + 1), 0);
+      c_execlp(@lstate(ST_TMP1 + 64, P_OPEN.len + 1), @lstate(ST_TMP1 + 64, P_OPEN.len + 1), @lstate(url_off, url_len + 1), 0);
+      c_execlp(@lstate(ST_TMP1 + 96, P_EXPLORER.len + 1), @lstate(ST_TMP1 + 96, P_EXPLORER.len + 1), @lstate(url_off, url_len + 1), 0);
       c_exit(127);
     }
     c_exit(0);
