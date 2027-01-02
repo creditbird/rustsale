@@ -781,16 +781,11 @@ class TestCoreState {
       case "Engine.license.refresh":
         return {
           configured: false,
+          authenticated: false,
           verified: false,
-          hardware: { hardware_id: "TEST-HWID", hostname: "test", os_info: "linux" },
           user: null,
-          verification: null,
-          devices: [],
-          active_payment: null,
-          polling: false,
+          verification: { allowed: false, reason: "unconfigured" },
         };
-      case "Engine.license.plans":
-        return { plans: [], fallback: true };
       case "Engine.importLeads.inspectFile": {
         const a = asObj(args[0]);
         return {

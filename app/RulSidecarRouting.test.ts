@@ -16,7 +16,7 @@ import {
   rememberConversationChannel,
 } from "./stores/engineBridge";
 import { useEngineCaller } from "./stores/engineOps";
-import { loadHardwareInfo, loadSubscriptionPlans } from "./stores/license";
+import { loadLicenseStatus, refreshLicenseVerification } from "./stores/license";
 import { realMediaDeps } from "./stores/mediaSpool";
 import { discoverPagesChecked, loadCountryStatus, saveDiscoveredPage } from "./stores/netEngine";
 import {
@@ -117,8 +117,13 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
     });
     useRulSidecarCaller("license", async (op) => {
       calls.license.push(op);
-      if (op === "license.plans") return [];
-      return { configured: false, verified: false, hardware: { hardware_id: "hw-1" } };
+      return {
+        configured: false,
+        authenticated: false,
+        verified: false,
+        user: null,
+        verification: { allowed: false, reason: "unconfigured" },
+      };
     });
     useRulSidecarCaller("util", async (op) => {
       calls.util.push(op);
@@ -135,10 +140,9 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
     });
 
     // 1. License cluster -> rsale-license-worker
-    await loadHardwareInfo();
-    await loadSubscriptionPlans();
-    expect(calls.license.includes("license.status")).toBe(true);
-    expect(calls.license.includes("license.plans")).toBe(true);
+    await loadLicenseStatus();
+    await refreshLicenseVerification();
+    expect(calls.license).toEqual(["license.status", "license.refresh"]);
 
     // 2. NetEngine (Facebook discover/save + GeoNames catalog) -> rsale-scraper-worker
     await discoverPagesChecked("EAAB_TOKEN");

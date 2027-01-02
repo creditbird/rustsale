@@ -708,27 +708,26 @@ test("B12 update card: the check button runs and reports a status; the sidebar b
   expect(app.shows("id:settings-update-status")).toBe(true);
 });
 
-test("B13 license: the sidebar button opens the modal, shows the HWID, copies it, and closes", async () => {
+test("B13 account: the sidebar button opens the Google Account modal, shows signed-in email, and closes", async () => {
   const { app } = await shell();
-  await app.waitUntil(() => has(app, "PRO") || has(app, "Bản quyền"));
+  await app.waitUntil(() => has(app, "mol@rustsale.test") || has(app, "Đã đăng nhập"));
   await app.press("id:sidebar-license-btn");
   await app.waitFor("id:license-modal");
-  await app.waitFor("id:license-hwid-value");
-  expect(has(app, "HWID-MOL-0001")).toBe(true);
-  await app.press("id:license-copy-hwid");
-  await app.waitUntil(() => app.clipboard() === "HWID-MOL-0001");
-  await app.press("id:license-close");
+  await app.waitFor("id:license-user-email");
+  await app.waitFor("id:license-status-valid");
+  expect(has(app, "mol@rustsale.test")).toBe(true);
+  expect(has(app, "Đã đăng nhập")).toBe(true);
+  await app.press("id:license-modal-close");
   await app.waitUntil(() => !app.shows("id:license-modal"));
 });
 
-test("B14 license: the modal's account tab signs out through the engine and shows the sign-in form", async () => {
+test("B14 account: the modal signs out through the worker and shows the Google sign-in button", async () => {
   const { app } = await shell();
   await app.press("id:sidebar-license-btn");
   await app.waitFor("id:license-modal");
-  await app.press("id:license-tab-auth");
   await app.waitFor("id:license-logout");
   await app.press("id:license-logout");
-  await app.waitFor("id:license-auth-email");
+  await app.waitFor("id:license-auth-google");
   expect(app.shows("id:license-logout")).toBe(false);
 });
 

@@ -28,7 +28,6 @@ export type RulSidecarKind = "license" | "util" | "scraper" | "media";
 export const RUL_SIDECAR_IDLE_TIMEOUT_MS = 45_000;
 
 const SCRAPE_JOB_EVENT = "google-maps-scrape-job-event";
-const PAYMENT_UPDATED_EVENT = "license-payment-updated";
 const GOOGLE_AUTH_EVENT = "license-google-auth";
 /** Event/reply statuses that mean a scrape job is working on its own. */
 const JOB_ACTIVE_STATUSES: readonly string[] = ["running", "starting"];
@@ -50,13 +49,10 @@ const JOB_START_OPS: readonly string[] = [
   "googleMapsMore.retryEmailEnrichment",
 ];
 const JOB_STOP_OPS: readonly string[] = ["googleMaps.pauseJob", "googleMaps.cancelJob"];
-const PAYMENT_POLL_OPS: readonly string[] = ["license.createPayment", "license.status", "license.paymentStatus"];
-const PAYMENT_STOP_OPS: readonly string[] = ["license.stopPaymentPolling", "license.signOut"];
 const GOOGLE_AUTH_START_OP = "license.signInWithGoogle";
 const GOOGLE_AUTH_STOP_OPS: readonly string[] = [
   "license.cancelGoogleSignIn",
   "license.signOut",
-  "license.signIn",
 ];
 const GOOGLE_AUTH_ENDED_STATUSES: readonly string[] = [
   "completed",
@@ -188,7 +184,7 @@ export function resolveRulSidecarCommand(
 /**
  * Persistent NDJSON sidecar client for one of the 4 pure-Rul workers (`license`, `util`, `scraper`, `media`).
  * Reuses `ZaloWorkerClient`'s tested supervisor + NDJSON framing + `emitCoreEvent` push forwarding, and adds the RS #414
- * idle auto-stop: a worker that is idle (no call in flight, no recent event, no running scrape job / payment poll)
+ * idle auto-stop: a worker that is idle (no call in flight, no recent event, no running scrape job / Google OAuth wait)
  * for `idleTimeoutMs` is stopped to hand its RAM and threads back; the next call respawns it.
  */
 export class RulSidecarClient extends ZaloWorkerClient {
@@ -199,8 +195,6 @@ export class RulSidecarClient extends ZaloWorkerClient {
   private idleTimer: unknown = null;
   /** `scraper`: ids of scrape jobs the worker is running in the background. */
   private readonly activeJobs = new Set<string>();
-  /** `license`: a VietQR payment poll is running inside the worker. */
-  private paymentPolling = false;
   /** `license`: a loopback Google OAuth PKCE callback listener is waiting in the worker. */
   private oauthPending = false;
 
@@ -225,10 +219,10 @@ export class RulSidecarClient extends ZaloWorkerClient {
     this.idleClock = opts.timers ?? realTimers;
   }
 
-  /** True while the worker does background work that no pending call represents (scrape job running, payment polling, Google OAuth wait). */
+  /** True while the worker does background work that no pending call represents (scrape job running, Google OAuth wait). */
   isBusy(): boolean {
     if (this.kind === "scraper") return this.activeJobs.size > 0;
-    if (this.kind === "license") return this.paymentPolling || this.oauthPending;
+    if (this.kind === "license") return this.oauthPending;
     return false;
   }
 
@@ -258,7 +252,6 @@ export class RulSidecarClient extends ZaloWorkerClient {
   override async stop(): Promise<void> {
     this.cancelIdleTimer();
     this.activeJobs.clear();
-    this.paymentPolling = false;
     this.oauthPending = false;
     await super.stop();
   }
@@ -275,7 +268,6 @@ export class RulSidecarClient extends ZaloWorkerClient {
     else if (e.type === "exit" || e.type === "dead" || e.type === "stopped" || e.type === "restart") {
       this.cancelIdleTimer();
       this.activeJobs.clear();
-      this.paymentPolling = false;
       this.oauthPending = false;
     }
   }
@@ -300,8 +292,6 @@ export class RulSidecarClient extends ZaloWorkerClient {
       if (status === null || id === null) return;
       if (JOB_ACTIVE_STATUSES.includes(status)) this.activeJobs.add(id);
       else if (JOB_ENDED_STATUSES.includes(status)) this.activeJobs.delete(id);
-    } else if (this.kind === "license" && name === PAYMENT_UPDATED_EVENT) {
-      if (typeof r?.polling === "boolean") this.paymentPolling = r.polling;
     } else if (this.kind === "license" && name === GOOGLE_AUTH_EVENT) {
       const status = typeof r?.status === "string" ? r.status : null;
       if (status !== null && GOOGLE_AUTH_ENDED_STATUSES.includes(status)) {
@@ -321,8 +311,6 @@ export class RulSidecarClient extends ZaloWorkerClient {
         if (id !== null) this.activeJobs.delete(id);
       }
     } else if (this.kind === "license") {
-      if (PAYMENT_STOP_OPS.includes(op)) this.paymentPolling = false;
-      else if (PAYMENT_POLL_OPS.includes(op) && typeof r?.polling === "boolean") this.paymentPolling = r.polling;
       if (op === GOOGLE_AUTH_START_OP) {
         this.oauthPending = r?.pending === true;
       } else if (GOOGLE_AUTH_STOP_OPS.includes(op)) {

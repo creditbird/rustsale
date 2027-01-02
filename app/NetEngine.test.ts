@@ -18,7 +18,15 @@ import {
   toNetError,
   type CountryProgress,
 } from "./stores/netEngine";
-import { licenseHwInfo, licenseUser, licenseVerified, loadHardwareInfo, signInLicense } from "./stores/license";
+import {
+  cancelGoogleLicenseSignIn,
+  licenseGoogleAuthPending,
+  licenseUser,
+  licenseVerified,
+  loadLicenseStatus,
+  logoutLicense,
+  signInLicenseWithGoogle,
+} from "./stores/license";
 
 interface Call {
   op: string;
@@ -213,27 +221,40 @@ test("progressText shows the phase and the size in MB, and leaves the total out 
 
 // ---- license facade ----
 
-test("the license facade forwards sign-in to the engine, keeps nothing, and reads the hardware id from the snapshot", async () => {
-  const snapshot = (verified: boolean) => ({
+test("the license facade forwards Google-only account ops to the worker and keeps no tokens", async () => {
+  const snapshot = (authenticated: boolean) => ({
     configured: true,
-    verified,
-    hardware: { hardware_id: "HWID-1", hostname: "pc", os_info: "linux" },
-    user: verified ? { id: "u1", email: "a@b.test" } : null,
-    verification: verified ? { allowed: true, reason: "existing_device", plan_id: "pro" } : { allowed: false, reason: "unauthenticated" },
-    devices: [],
-    active_payment: null,
-    polling: false,
+    authenticated,
+    verified: authenticated,
+    user: authenticated ? { id: "u1", email: "a@b.test" } : null,
+    verification: authenticated
+      ? { allowed: true, reason: "authenticated" }
+      : { allowed: false, reason: "unauthenticated" },
   });
-  const calls = script((op) => (op === "license.signIn" ? snapshot(true) : snapshot(false)));
-  await signInLicense("", "");
-  expect(calls).toHaveLength(0);
-  await loadHardwareInfo();
-  expect(licenseHwInfo()?.hardware_id).toBe("HWID-1");
-  expect(licenseVerified()).toBe(false);
-  await signInLicense("a@b.test", "secret");
-  expect(calls.map((c) => c.op)).toEqual(["license.status", "license.signIn"]);
-  expect(calls[1]?.args).toEqual({ email: "a@b.test", password: "secret" });
+  const calls = script((op) => {
+    if (op === "license.status") return snapshot(true);
+    if (op === "license.signInWithGoogle") {
+      return { pending: true, auth_url: "https://auth.rsale.test/auth/v1/authorize?provider=google" };
+    }
+    if (op === "license.cancelGoogleSignIn") return { canceled: true };
+    if (op === "license.signOut") return snapshot(false);
+    return snapshot(false);
+  });
+  await loadLicenseStatus();
   expect(licenseVerified()).toBe(true);
   expect(licenseUser()?.email).toBe("a@b.test");
+  await signInLicenseWithGoogle();
+  expect(licenseGoogleAuthPending()).toBe(true);
+  await cancelGoogleLicenseSignIn();
+  expect(licenseGoogleAuthPending()).toBe(false);
+  await logoutLicense();
+  expect(licenseVerified()).toBe(false);
+  expect(licenseUser()).toBeNull();
+  expect(calls.map((c) => c.op)).toEqual([
+    "license.status",
+    "license.signInWithGoogle",
+    "license.cancelGoogleSignIn",
+    "license.signOut",
+  ]);
   useEngineCaller(null);
 });

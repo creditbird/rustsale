@@ -1,6 +1,6 @@
 // RS #414 (M3): idle auto-stop (45 s) of the 4 auxiliary pure-Rul sidecars and its guards.
 //   - license / util / scraper / media stop themselves when idle and a later `callRulSidecar` respawns them transparently;
-//   - never while a call is in flight, a scrape job runs (scraper) or a VietQR payment poll runs (license);
+//   - never while a call is in flight, a scrape job runs (scraper) or a Google OAuth wait runs (license);
 //   - an unsolicited event restarts the idle window;
 //   - a call that lands while the worker is `stopping` (idle reap in progress) respawns it and succeeds (no WORKER_EXITED).
 import { expect, test } from "nsh/test";
@@ -262,43 +262,6 @@ test("scraper resumeJob / retry replies mark busy and cancelJob releases it", as
   }
 });
 
-test("license never idles while the payment poll runs and rests once polling is false", async () => {
-  try {
-    const r = rig("license", (msg) => {
-      if (msg.op === "license.createPayment") return { transaction: null, polling: true };
-      if (msg.op === "license.stopPaymentPolling") return { stopped: true };
-      return { ok: true };
-    });
-    await callRulSidecar("license", "license.createPayment", {});
-    expect(r.client().isBusy()).toBe(true);
-    r.clock.advance(IDLE * 4);
-    await flush();
-    expect(r.client().state).toBe("running");
-    r.children[0].event("license-payment-updated", { order_code: 1, status: "completed", polling: false });
-    expect(r.client().isBusy()).toBe(false);
-    r.clock.advance(IDLE);
-    await flush();
-    expect(r.client().state).toBe("stopped");
-    await stopRulSidecar("license");
-
-    // stopPaymentPolling releases the flag as well
-    const r2 = rig("license", (msg) => {
-      if (msg.op === "license.status") return { polling: true };
-      if (msg.op === "license.stopPaymentPolling") return { stopped: true };
-      return { ok: true };
-    });
-    await callRulSidecar("license", "license.status", {});
-    expect(r2.client().isBusy()).toBe(true);
-    await callRulSidecar("license", "license.stopPaymentPolling", {});
-    expect(r2.client().isBusy()).toBe(false);
-    r2.clock.advance(IDLE);
-    await flush();
-    expect(r2.client().state).toBe("stopped");
-  } finally {
-    await done();
-  }
-});
-
 test("license never idles while Google OAuth PKCE is pending and rests after completion, cancel, timeout, or error", async () => {
   try {
     // 1. Every terminal `license-google-auth` status releases `oauthPending` and re-arms the 45 s idle window.
@@ -330,8 +293,8 @@ test("license never idles while Google OAuth PKCE is pending and rests after com
       await stopRulSidecar("license");
     }
 
-    // 2. Explicit cancel, signOut, and password signIn replies also clear `oauthPending`.
-    for (const stopOp of ["license.cancelGoogleSignIn", "license.signOut", "license.signIn"]) {
+    // 2. Explicit cancel and signOut replies also clear `oauthPending`.
+    for (const stopOp of ["license.cancelGoogleSignIn", "license.signOut"]) {
       const r = rig("license", (msg) => {
         if (msg.op === "license.signInWithGoogle") {
           return { pending: true, auth_url: "https://auth.rsale.test/auth/v1/authorize?provider=google" };
@@ -348,28 +311,6 @@ test("license never idles while Google OAuth PKCE is pending and rests after com
       expect(r.client().state).toBe("stopped");
       await stopRulSidecar("license");
     }
-
-    // 3. Payment polling and Google OAuth compose independently via OR; signOut clears both.
-    const r3 = rig("license", (msg) => {
-      if (msg.op === "license.createPayment") return { transaction: null, polling: true };
-      if (msg.op === "license.signInWithGoogle") return { pending: true, auth_url: "https://auth.rsale.test/authorize" };
-      if (msg.op === "license.cancelGoogleSignIn") return { canceled: true };
-      return { ok: true };
-    });
-    await callRulSidecar("license", "license.createPayment", {});
-    await callRulSidecar("license", "license.signInWithGoogle", {});
-    expect(r3.client().isBusy()).toBe(true);
-    await callRulSidecar("license", "license.cancelGoogleSignIn", {});
-    // Payment poll is still running, so the worker stays busy.
-    expect(r3.client().isBusy()).toBe(true);
-    r3.clock.advance(IDLE * 2);
-    await flush();
-    expect(r3.client().state).toBe("running");
-    await callRulSidecar("license", "license.signOut", {});
-    expect(r3.client().isBusy()).toBe(false);
-    r3.clock.advance(IDLE);
-    await flush();
-    expect(r3.client().state).toBe("stopped");
   } finally {
     await done();
   }

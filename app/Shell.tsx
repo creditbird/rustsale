@@ -18,8 +18,7 @@ import {
 import {
   cleanupLicenseTimers,
   licenseConfigured,
-    licenseUser,
-  licenseVerification,
+  licenseUser,
   licenseVerified,
   openLicenseModal,
   runStartupLicenseGate,
@@ -125,11 +124,8 @@ function updateBadgeLabel(): string {
 
 function licenseStatusSubtitle(): string {
   const user = licenseUser();
-  const verification = licenseVerification();
   if (user && licenseVerified()) {
-    return verification?.plan_id
-      ? `${verification.plan_id.toUpperCase()} • ${t("shell.licenseActive")}`
-      : t("shell.licenseActive");
+    return t("shell.licenseActive");
   }
   if (licenseConfigured() && !licenseVerified()) {
     return t("shell.licenseNeedActivation");

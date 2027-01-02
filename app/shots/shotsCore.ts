@@ -758,16 +758,11 @@ function createShotsDemoState() {
       case "Engine.license.refresh":
         return {
           configured: false,
+          authenticated: true,
           verified: true,
-          hardware: { hardware_id: "DEMO-HWID-0001", hostname: "rsale-demo", os_info: "Linux x86_64" },
-          user: { email: "demo@example.com" },
-          verification: { plan_id: "pro", expires_at: "2027-12-31T00:00:00Z" },
-          devices: [],
-          active_payment: null,
-          polling: false,
+          user: { id: "demo-1", email: "demo@example.com" },
+          verification: { allowed: true, reason: "authenticated" },
         };
-      case "Engine.license.plans":
-        return { plans: [], fallback: true };
 
       case "Leads.page": {
         const rows = filterLeads(asObj(args[0]));
