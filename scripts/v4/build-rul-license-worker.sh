@@ -8,7 +8,8 @@
 #   scripts/v4/build-rul-license-worker.sh [OUT_DIR]   (default: ~/.cache/rsale/license-worker)
 #   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 #   Build-time Supabase baking (fail-closed):
-#     RUSTSALE_SUPABASE_URL / VITE_SUPABASE_URL + RUSTSALE_SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY
+#     RSALE_SUPABASE_URL / RUSTSALE_SUPABASE_URL / VITE_SUPABASE_URL
+#     RSALE_SUPABASE_ANON_KEY / RUSTSALE_SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -43,8 +44,8 @@ for mod in "${stdlib_mods[@]}"; do
 done
 
 # Fail-closed validation of compile-time Supabase settings (never prints values).
-baked_url="${RUSTSALE_SUPABASE_URL:-${VITE_SUPABASE_URL:-}}"
-baked_key="${RUSTSALE_SUPABASE_ANON_KEY:-${VITE_SUPABASE_ANON_KEY:-}}"
+baked_url="${RSALE_SUPABASE_URL:-${RUSTSALE_SUPABASE_URL:-${VITE_SUPABASE_URL:-}}}"
+baked_key="${RSALE_SUPABASE_ANON_KEY:-${RUSTSALE_SUPABASE_ANON_KEY:-${VITE_SUPABASE_ANON_KEY:-}}}"
 
 validate_baked_supabase() {
   local u="$1" k="$2"

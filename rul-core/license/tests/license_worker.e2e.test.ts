@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-license-worker.sh");
-const BIN_OUT_DIR = "/tmp/toro-m1-bin";
+const BIN_OUT_DIR = "/tmp/rsale-lic-e2e-bin";
 const WORKER_BIN = join(BIN_OUT_DIR, "rsale-license-worker");
 
 interface NdjsonMessage {
@@ -168,7 +168,17 @@ function makeJwt(payload: Record<string, unknown>): string {
   return `${b64u({ alg: "HS256", typ: "JWT" })}.${b64u(payload)}.signature_bytes`;
 }
 
+async function isPortClosed(urlStr: string): Promise<boolean> {
+  try {
+    await fetch(urlStr, { signal: AbortSignal.timeout(500) });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 let tempRoot = "";
+let buildStderr = "";
 
 beforeAll(() => {
   rmSync(BIN_OUT_DIR, { recursive: true, force: true });
@@ -179,12 +189,13 @@ beforeAll(() => {
       RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
     },
   });
+  buildStderr = build.stderr.toString();
   if (build.exitCode !== 0) {
     throw new Error(
-      `build-rul-license-worker.sh failed (${build.exitCode}):\n${build.stderr.toString()}`,
+      `build-rul-license-worker.sh failed (${build.exitCode}):\n${buildStderr}`,
     );
   }
-  tempRoot = mkdtempSync(join(tmpdir(), "toro-m1-e2e-"));
+  tempRoot = mkdtempSync(join(tmpdir(), "rsale-lic-e2e-"));
 });
 
 afterAll(() => {
@@ -192,13 +203,22 @@ afterAll(() => {
   rmSync(BIN_OUT_DIR, { recursive: true, force: true });
 });
 
-describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
-  test("binary hygiene: --version, 0 missing libs, 0 GUI libs via ldd", () => {
+describe("rsale-license-worker (Google-only pure Rul auth worker)", () => {
+  test("binary hygiene: --version, <= 64 regions, 0 missing/GUI libs via ldd, 0 legacy payment/membership/HWID strings", async () => {
     expect(existsSync(WORKER_BIN)).toBe(true);
     const ver = Bun.spawnSync([WORKER_BIN, "--version"]);
     expect(ver.exitCode).toBe(0);
     expect(ver.stdout.toString().trim()).toBe("rsale-license-worker 0.1.0");
 
+    // Region count <= 30 (and strictly <= 64)
+    const regMatch = /Regions=(\d+)/.exec(buildStderr);
+    expect(regMatch).not.toBeNull();
+    const regionCount = Number(regMatch![1]);
+    expect(regionCount).toBeGreaterThan(0);
+    expect(regionCount).toBeLessThanOrEqual(30);
+    expect(regionCount).toBeLessThanOrEqual(64);
+
+    // 0 missing libs, 0 GUI libs
     const ldd = Bun.spawnSync(["ldd", WORKER_BIN]);
     expect(ldd.exitCode).toBe(0);
     const lddOut = ldd.stdout.toString();
@@ -208,24 +228,41 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
     expect(lddOut).toContain("libc.so.6");
     expect(lddOut).toContain("libssl.so.3");
     expect(lddOut).toContain("libcrypto.so.3");
+
+    // 0 VietQR / SePay / PayOS / bank / subscription / HWID / legacy op strings in compiled ELF binary
+    const binBytes = Buffer.from(await Bun.file(WORKER_BIN).arrayBuffer());
+    const binLatin1 = binBytes.toString("latin1");
+    const forbiddenStrings = [
+      "vietqr",
+      "sepay",
+      "payos",
+      "101874355801",
+      "SEVQR",
+      "subscription_plans",
+      "user_devices",
+      "payment_transactions",
+      "check_or_register_device",
+      "grant_type=password",
+      "/auth/v1/signup",
+      "HWID-",
+      "hardware_id",
+      "license-payment-updated",
+      "license.plans",
+      "license.createPayment",
+      "license.paymentStatus",
+      "license.stopPaymentPolling",
+      "license.register",
+      "license.revokeDevice",
+    ];
+    for (const needle of forbiddenStrings) {
+      expect(binLatin1.toLowerCase()).not.toContain(needle.toLowerCase());
+    }
   });
 
-  test("protocol framing, ping, worker.info, hardware_id parity, and fail-closed config validation", async () => {
-    const hostname = "toro-test-host";
-    const user = "toro-test-user";
-    const expectedHash = createHash("sha256")
-      .update(`linux:x86_64:${hostname}:${user}`)
-      .digest("hex")
-      .toUpperCase();
-    const expectedHwid = `HWID-${expectedHash.slice(0, 4)}-${expectedHash.slice(4, 8)}-${expectedHash.slice(8, 12)}-${expectedHash.slice(12, 16)}`;
+  test("protocol framing, ping, worker.info, engine.info, removed 7 ops return -104, and fail-closed config validation", async () => {
+    const w = new LicenseWorkerHarness(["--secret-store", "env"], {});
 
-    const w = new LicenseWorkerHarness(["--secret-store", "env"], {
-      HOSTNAME: hostname,
-      USER: user,
-    });
-
-    const pingRes = await w.call(1, "ping");
-    expect(pingRes).toEqual({ id: 1, ok: "pong" });
+    expect(await w.call(1, "ping")).toEqual({ id: 1, ok: "pong" });
 
     const infoRes = await w.call("req-info", "worker.info");
     expect(infoRes.ok).toEqual({
@@ -235,39 +272,53 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
       pureRul: true,
     });
 
-    const statusRes = await w.call(2, "license.status", {});
-    const snap = statusRes.ok as Record<string, unknown>;
-    expect(snap.configured).toBe(false);
-    expect(snap.verified).toBe(false);
-    expect(snap.hardware).toEqual({
-      hardware_id: expectedHwid,
-      hostname,
-      os_info: "linux (x86_64)",
+    const engInfoRes = await w.call("req-eng", "engine.info");
+    expect(engInfoRes.ok).toEqual({
+      name: "rsale-license-worker",
+      version: "0.1.0",
+      protocol: 1,
+      pureRul: true,
     });
-    expect(snap.user).toBeNull();
-    expect(snap.verification).toEqual({ allowed: false, reason: "unconfigured" });
-    expect(snap.devices).toEqual([]);
-    expect(snap.active_payment).toBeNull();
-    expect(snap.polling).toBe(false);
 
-    // license.status rejects refresh:true
-    const badStatus = await w.call(3, "license.status", { refresh: true });
+    // Unconfigured status snapshot matches locked schema (no hardware/devices/active_payment/polling)
+    const statusRes = await w.call(2, "license.status", {});
+    expect(statusRes.ok).toEqual({
+      configured: false,
+      authenticated: false,
+      verified: false,
+      user: null,
+      verification: { allowed: false, reason: "unconfigured" },
+    });
+
+    // Unconfigured refresh returns the same clean unconfigured snapshot
+    const refUn = await w.call(3, "license.refresh", {});
+    expect(refUn.ok).toEqual({
+      configured: false,
+      authenticated: false,
+      verified: false,
+      user: null,
+      verification: { allowed: false, reason: "unconfigured" },
+    });
+
+    // license.status rejects { refresh: true } with -100
+    const badStatus = await w.call(4, "license.status", { refresh: true });
     expect((badStatus.err as { code: number }).code).toBe(-100);
 
-    // Offline fallback plans when unconfigured
-    const plansRes = await w.call(4, "license.plans", {});
-    const plansOk = plansRes.ok as { plans: Array<{ id: string; price: number }>; fallback: boolean };
-    expect(plansOk.fallback).toBe(true);
-    expect(plansOk.plans.map((p) => p.id)).toEqual(["pro", "enterprise"]);
-    expect(plansOk.plans[0].price).toBe(199000);
-
-    // Unconfigured signIn -> -230
-    const signInUn = await w.call(5, "license.signIn", { email: "a@b.com", password: "secret" });
-    expect(signInUn.err).toEqual({ code: -230, message: "LICENSE_UNCONFIGURED" });
-
-    // Unknown op -> -104
-    const unsup = await w.call(6, "license.nonexistent", {});
-    expect(unsup.err).toEqual({ code: -104, message: "unsupported op" });
+    // All 7 removed legacy ops + unknown op MUST return -104 unsupported op
+    const removedOps = [
+      "license.plans",
+      "license.createPayment",
+      "license.paymentStatus",
+      "license.stopPaymentPolling",
+      "license.signIn",
+      "license.register",
+      "license.revokeDevice",
+      "license.nonexistent",
+    ];
+    for (let i = 0; i < removedOps.length; i++) {
+      const res = await w.call(100 + i, removedOps[i], {});
+      expect(res.err).toEqual({ code: -104, message: "unsupported op" });
+    }
 
     // Invalid args (null) -> -100
     const badArgsP = w.waitFor((m) => m.id === 7);
@@ -285,8 +336,8 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
 
     // Fail-closed config checks: reject non-HTTPS remote URL, sb_secret_, service_role JWT
     const badConfigs = [
-      { RUSTSALE_SUPABASE_URL: "http://proj.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: "sb_publishable_ok" },
-      { RUSTSALE_SUPABASE_URL: "https://proj.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: "sb_secret_live_123" },
+      { RSALE_SUPABASE_URL: "http://proj.supabase.co", RSALE_SUPABASE_ANON_KEY: "sb_publishable_ok_123456" },
+      { RSALE_SUPABASE_URL: "https://proj.supabase.co", RSALE_SUPABASE_ANON_KEY: "sb_secret_live_123" },
       {
         RUSTSALE_SUPABASE_URL: "https://proj.supabase.co",
         RUSTSALE_SUPABASE_ANON_KEY: makeJwt({ role: "service_role" }),
@@ -299,60 +350,455 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
       expect(await wb.close()).toBe(0);
     }
 
-    // Valid production HTTPS + anon JWT -> configured: true
-    const wg = new LicenseWorkerHarness(["--secret-store", "env"], {
-      RUSTSALE_SUPABASE_URL: "https://proj.supabase.co",
-      RUSTSALE_SUPABASE_ANON_KEY: makeJwt({ role: "anon", iss: "supabase" }),
-    });
-    const stg = await wg.call(1, "license.status", {});
-    expect((stg.ok as Record<string, unknown>).configured).toBe(true);
-    expect((stg.ok as { verification: { reason: string } }).verification.reason).toBe("unauthenticated");
-    expect(await wg.close()).toBe(0);
+    // Valid production HTTPS + anon JWT via RSALE_SUPABASE_* and legacy RUSTSALE_SUPABASE_* -> configured: true
+    for (const env of [
+      {
+        RSALE_SUPABASE_URL: "https://proj.supabase.co",
+        RSALE_SUPABASE_ANON_KEY: makeJwt({ role: "anon", iss: "supabase" }),
+      },
+      {
+        RUSTSALE_SUPABASE_URL: "https://proj.supabase.co",
+        RUSTSALE_SUPABASE_ANON_KEY: makeJwt({ role: "anon", iss: "supabase" }),
+      },
+    ]) {
+      const wg = new LicenseWorkerHarness(["--secret-store", "env"], env);
+      const stg = await wg.call(1, "license.status", {});
+      expect(stg.ok).toEqual({
+        configured: true,
+        authenticated: false,
+        verified: false,
+        user: null,
+        verification: { allowed: false, reason: "unauthenticated" },
+      });
+      expect(await wg.close()).toBe(0);
+    }
   });
 
-  test("all 10 license.* ops + token refresh + 3s non-blocking payment polling + stopPaymentPolling + zero secret leakage", async () => {
-    const SECRET_PASSWORD = "SuperSecretPassword!98765";
-    const ACCESS_TOKEN_1 = "tok_access_initial_xyz_999";
-    const ACCESS_TOKEN_2 = "tok_access_rotated_abc_888";
-    const REFRESH_TOKEN_1 = "tok_refresh_secret_777";
-    const ANON_KEY = "test_loopback_anon_key_555";
-    const USER_ID = "user-uuid-1234";
-    const USER_EMAIL = "owner@rustsale.test";
-    const DEV_UUID_1 = "550e8400-e29b-41d4-a716-446655440000";
-    const DEV_UUID_2 = "660e8400-e29b-41d4-a716-446655440001";
+  test("Google OAuth PKCE S256: happy path, auto-load vault status, favicon 404, error/invalid/exchange-fail, banned user refused, cancel, timeout, zero secret leaks", async () => {
+    const AUTH_CODE = "pkce_auth_code_secret_987654321+a/b=c\"d";
+    const ACCESS_TOKEN = "tok_google_access_secret_alpha_9911";
+    const REFRESH_TOKEN = "tok_google_refresh_secret_beta_8822";
+    const ANON_KEY = "test_loopback_google_anon_key";
+    const USER_ID = "user-google-uuid-7380";
+    const USER_EMAIL = "google.user@example.com";
+    const RAW_ERR_DESC = "Sensitive_Internal_Reason_<script>alert(1)</script>";
 
-    let activeToken = ACCESS_TOKEN_1;
-    let force401Once = false;
-    let rpcDisabled = false;
-    let plansDown = false;
-    let currentPlanId = "pro";
-    let paymentPollHits = 0;
-    let activeOrderCode = 0;
-    let paymentStatus = "pending";
+    // 1. Unconfigured -> -230 LICENSE_UNCONFIGURED
+    {
+      const wu = new LicenseWorkerHarness(["--secret-store", "env"], {
+        RSALE_OAUTH_NO_BROWSER: "1",
+      });
+      const res = await wu.call(1, "license.signInWithGoogle", {});
+      expect(res.err).toEqual({ code: -230, message: "LICENSE_UNCONFIGURED" });
+      const canc = await wu.call(2, "license.cancelGoogleSignIn", {});
+      expect(canc.ok).toEqual({ canceled: false });
+      expect(await wu.close()).toBe(0);
+    }
+
+    let exchangeMode: "ok" | "http500" | "missing_fields" | "banned_future" | "banned_past" = "ok";
+    let lastPkceBody: { auth_code?: string; code_verifier?: string } | null = null;
+    let lastApiKey = "";
+    let lastContentType = "";
+    let restHits = 0;
+    let userGetHits = 0;
+    const seenVerifiers: string[] = [];
+
+    const mockSupabase = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const auth = req.headers.get("authorization") ?? "";
+
+        if (url.pathname.startsWith("/rest/v1/")) {
+          restHits += 1;
+          return Response.json({ error: "unexpected_rest_call" }, { status: 500 });
+        }
+
+        if (req.method === "POST" && url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "pkce") {
+          lastApiKey = req.headers.get("apikey") ?? "";
+          lastContentType = req.headers.get("content-type") ?? "";
+          lastPkceBody = (await req.json()) as { auth_code?: string; code_verifier?: string };
+          if (lastPkceBody.code_verifier) {
+            seenVerifiers.push(lastPkceBody.code_verifier);
+          }
+          if (exchangeMode === "http500") {
+            return Response.json({ error: "server_error" }, { status: 500 });
+          }
+          if (exchangeMode === "missing_fields") {
+            return Response.json({ token_type: "bearer" }, { status: 200 });
+          }
+          if (exchangeMode === "banned_future") {
+            return Response.json({
+              access_token: ACCESS_TOKEN,
+              refresh_token: REFRESH_TOKEN,
+              expires_in: 3600,
+              user: { id: USER_ID, email: USER_EMAIL, banned_until: "2099-12-31T23:59:59Z" },
+            });
+          }
+          if (exchangeMode === "banned_past") {
+            return Response.json({
+              access_token: ACCESS_TOKEN,
+              refresh_token: REFRESH_TOKEN,
+              expires_in: 3600,
+              user: { id: USER_ID, email: USER_EMAIL, banned_until: "0001-01-01T00:00:00Z" },
+            });
+          }
+          return Response.json({
+            access_token: ACCESS_TOKEN,
+            refresh_token: REFRESH_TOKEN,
+            expires_in: 3600,
+            user: { id: USER_ID, email: USER_EMAIL, banned_until: null },
+          });
+        }
+
+        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
+          userGetHits += 1;
+          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          return Response.json({ id: USER_ID, email: USER_EMAIL });
+        }
+
+        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
+          return new Response("", { status: 204 });
+        }
+
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const secretsDir = join(tempRoot, "google-oauth-secrets");
+    mkdirSync(secretsDir, { recursive: true });
+    const baseEnv = {
+      RSALE_SUPABASE_URL: `http://127.0.0.1:${mockSupabase.port}`,
+      RSALE_SUPABASE_ANON_KEY: ANON_KEY,
+      RSALE_OAUTH_NO_BROWSER: "1",
+    };
+
+    try {
+      // 2. Happy path + non-blocking poll + /favicon.ico 404 + PKCE S256 math + vault 0600 + events + 0 REST calls
+      {
+        const w = new LicenseWorkerHarness(
+          ["--secret-store", "file", "--secrets-dir", secretsDir],
+          baseEnv,
+        );
+
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const ok = startRes.ok as {
+          pending: boolean;
+          auth_url: string;
+          redirect_to: string;
+          expires_in_ms: number;
+        };
+        expect(ok.pending).toBe(true);
+        expect(ok.expires_in_ms).toBe(180000);
+        expect(ok.redirect_to).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+
+        const authUrl = new URL(ok.auth_url);
+        expect(`${authUrl.protocol}//${authUrl.host}${authUrl.pathname}`).toBe(
+          `http://127.0.0.1:${mockSupabase.port}/auth/v1/authorize`,
+        );
+        expect(authUrl.searchParams.get("provider")).toBe("google");
+        expect(authUrl.searchParams.get("code_challenge_method")).toBe("s256");
+        expect(authUrl.searchParams.get("redirect_to")).toBe(ok.redirect_to);
+        const challenge = authUrl.searchParams.get("code_challenge") ?? "";
+        expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+        // Non-blocking: ping & license.status respond immediately while OAuth is pending
+        const t0 = Date.now();
+        expect(await w.call(2, "ping")).toEqual({ id: 2, ok: "pong" });
+        const pendingSt = await w.call(3, "license.status", {});
+        expect(pendingSt.ok).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          user: null,
+          verification: { allowed: false, reason: "unauthenticated" },
+        });
+        expect(Date.now() - t0).toBeLessThan(1500);
+
+        // /favicon.ico returns 404 + Cache-Control: no-store AND keeps listener alive
+        const origin = new URL(ok.redirect_to).origin;
+        const favRes = await fetch(`${origin}/favicon.ico`);
+        expect(favRes.status).toBe(404);
+        expect(favRes.headers.get("cache-control")).toBe("no-store");
+
+        // Real /callback with URL-encoded auth_code -> 200 UTF-8 HTML + PKCE exchange + both events
+        const licChangedP = w.waitForEvent(
+          "license-changed",
+          (d) => d.verified === true,
+          6000,
+        );
+        const authDoneP = w.waitForEvent(
+          "license-google-auth",
+          (d) => d.status === "completed",
+          6000,
+        );
+        const cbRes = await fetch(
+          `${ok.redirect_to}?code=${encodeURIComponent(AUTH_CODE)}`,
+        );
+        expect(cbRes.status).toBe(200);
+        expect(cbRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(cbRes.headers.get("cache-control")).toBe("no-store");
+        expect(cbRes.headers.get("x-content-type-options")).toBe("nosniff");
+        const cbHtml = await cbRes.text();
+        expect(cbHtml).toContain("RSale");
+
+        const [licEv, authEv] = await Promise.all([licChangedP, authDoneP]);
+        expect(licEv).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          reason: "authenticated",
+          user: { id: USER_ID, email: USER_EMAIL },
+        });
+        expect(authEv).toEqual({ status: "completed" });
+
+        // Verify Supabase PKCE exchange payload & SHA256(code_verifier) === code_challenge
+        expect(lastApiKey).toBe(ANON_KEY);
+        expect(lastContentType).toContain("application/json");
+        expect(lastPkceBody?.auth_code).toBe(AUTH_CODE);
+        const verifier = lastPkceBody?.code_verifier ?? "";
+        expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        const expectedChallenge = createHash("sha256")
+          .update(verifier)
+          .digest("base64")
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replace(/=+$/g, "");
+        expect(expectedChallenge).toBe(challenge);
+
+        // Strictly ZERO calls to /rest/v1/* (no check_or_register_device / user_devices!)
+        expect(restHits).toBe(0);
+
+        // Session persisted to secret_vault with 0600 permissions
+        const vaultFile = join(secretsDir, "license_session.secret");
+        expect(existsSync(vaultFile)).toBe(true);
+        expect(statSync(vaultFile).mode & 0o777).toBe(0o600);
+
+        // Single-use: loopback listener closed immediately
+        expect(await isPortClosed(ok.redirect_to)).toBe(true);
+
+        // license.status reflects authenticated + verified + user
+        const stAfter = await w.call(4, "license.status", {});
+        expect(stAfter.ok).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          user: { id: USER_ID, email: USER_EMAIL },
+          verification: { allowed: true, reason: "authenticated" },
+        });
+
+        // Zero secret leakage across stdout & stderr
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        expect(allOut).not.toContain(ACCESS_TOKEN);
+        expect(allOut).not.toContain(REFRESH_TOKEN);
+        expect(allOut).not.toContain(verifier);
+        expect(allOut).not.toContain(AUTH_CODE);
+        expect(allOut).not.toContain(ANON_KEY);
+
+        expect(await w.close()).toBe(0);
+      }
+
+      // 2b. Fresh worker restart: license.status auto-loads license_session from vault ONCE (0 HTTP calls)
+      {
+        const prevUserHits = userGetHits;
+        const wReload = new LicenseWorkerHarness(
+          ["--secret-store", "file", "--secrets-dir", secretsDir],
+          baseEnv,
+        );
+        const stReload = await wReload.call(1, "license.status", {});
+        expect(stReload.ok).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          user: { id: USER_ID, email: USER_EMAIL },
+          verification: { allowed: true, reason: "authenticated" },
+        });
+        expect(userGetHits).toBe(prevUserHits);
+        expect(restHits).toBe(0);
+        expect(await wReload.close()).toBe(0);
+      }
+
+      // 3. Banned user on PKCE exchange -> refused (502, LICENSE_OAUTH_EXCHANGE_FAILED, NOT saved to vault!)
+      {
+        exchangeMode = "banned_future";
+        const banSecretsDir = join(tempRoot, "google-oauth-banned");
+        mkdirSync(banSecretsDir, { recursive: true });
+        const w = new LicenseWorkerHarness(
+          ["--secret-store", "file", "--secrets-dir", banSecretsDir],
+          baseEnv,
+        );
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(`${redirectTo}?code=banned_user_code_1`);
+        expect(res.status).toBe(502);
+        const ev = await errEvP;
+        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_EXCHANGE_FAILED" });
+        expect(existsSync(join(banSecretsDir, "license_session.secret"))).toBe(false);
+
+        const st = await w.call(2, "license.status", {});
+        expect(st.ok).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          user: null,
+          verification: { allowed: false, reason: "unauthenticated" },
+        });
+        expect(await w.close()).toBe(0);
+      }
+
+      // 3b. Go zero-time banned_until ("0001-01-01T00:00:00Z") is NOT banned -> succeeds
+      {
+        exchangeMode = "banned_past";
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+        const doneP = w.waitForEvent("license-google-auth", (d) => d.status === "completed", 5000);
+        const res = await fetch(`${redirectTo}?code=zero_time_code_1`);
+        expect(res.status).toBe(200);
+        expect(await doneP).toEqual({ status: "completed" });
+        expect(await w.close()).toBe(0);
+      }
+      exchangeMode = "ok";
+
+      // 4. Browser error callback (?error=access_denied&error_description=...)
+      {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(
+          `${redirectTo}?error=access_denied&error_description=${encodeURIComponent(RAW_ERR_DESC)}`,
+        );
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        const html = await res.text();
+        expect(html).not.toContain("Sensitive_Internal_Reason");
+        expect(html).not.toContain("<script>");
+
+        expect(await errEvP).toEqual({ status: "error", code: "LICENSE_OAUTH_DENIED" });
+        expect(await isPortClosed(redirectTo)).toBe(true);
+
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        expect(allOut).not.toContain("Sensitive_Internal_Reason");
+        expect(await w.close()).toBe(0);
+      }
+
+      // 5. Missing/empty code (/callback, /callback?foo=bar, /callback?code=)
+      for (const suffix of ["", "?foo=bar", "?code="]) {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(`${redirectTo}${suffix}`);
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(await errEvP).toEqual({ status: "error", code: "LICENSE_OAUTH_INVALID_CALLBACK" });
+        expect(await isPortClosed(redirectTo)).toBe(true);
+        expect(await w.close()).toBe(0);
+      }
+
+      // 6. Exchange failures (HTTP 500 & HTTP 200 missing access_token/user)
+      for (const mode of ["http500", "missing_fields"] as const) {
+        exchangeMode = mode;
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(`${redirectTo}?code=fail_code_${mode}`);
+        expect(res.status).toBe(502);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(await errEvP).toEqual({ status: "error", code: "LICENSE_OAUTH_EXCHANGE_FAILED" });
+        expect(await isPortClosed(redirectTo)).toBe(true);
+
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        expect(allOut).not.toContain(`fail_code_${mode}`);
+        for (const v of seenVerifiers) {
+          expect(allOut).not.toContain(v);
+        }
+        expect(await w.close()).toBe(0);
+      }
+      exchangeMode = "ok";
+
+      // 7. Cancel via license.cancelGoogleSignIn + re-start closes old port + signOut aborts listener
+      {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const s1 = await w.call(1, "license.signInWithGoogle", {});
+        const redir1 = (s1.ok as { redirect_to: string }).redirect_to;
+
+        const s2 = await w.call(2, "license.signInWithGoogle", {});
+        const redir2 = (s2.ok as { redirect_to: string }).redirect_to;
+        expect(redir2).not.toBe(redir1);
+        expect(await isPortClosed(redir1)).toBe(true);
+
+        const cancEvP = w.waitForEvent("license-google-auth", undefined, 4000);
+        const canc1 = await w.call(3, "license.cancelGoogleSignIn", {});
+        expect(canc1.ok).toEqual({ canceled: true });
+        expect(await cancEvP).toEqual({ status: "canceled" });
+        expect(await isPortClosed(redir2)).toBe(true);
+
+        const canc2 = await w.call(4, "license.cancelGoogleSignIn", {});
+        expect(canc2.ok).toEqual({ canceled: false });
+
+        const s3 = await w.call(5, "license.signInWithGoogle", {});
+        const redir3 = (s3.ok as { redirect_to: string }).redirect_to;
+        await w.call(6, "license.signOut", {});
+        expect(await isPortClosed(redir3)).toBe(true);
+
+        expect(await w.close()).toBe(0);
+      }
+
+      // 8. Timeout (short timeout_ms = 800)
+      {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const tStart = Date.now();
+        const startRes = await w.call(1, "license.signInWithGoogle", { timeout_ms: 800 });
+        const ok = startRes.ok as { redirect_to: string; expires_in_ms: number };
+        expect(ok.expires_in_ms).toBe(800);
+
+        const toEv = await w.waitForEvent("license-google-auth", undefined, 4000);
+        const elapsed = Date.now() - tStart;
+        expect(toEv).toEqual({ status: "timeout", code: "LICENSE_OAUTH_TIMEOUT" });
+        expect(elapsed).toBeGreaterThanOrEqual(700);
+        expect(elapsed).toBeLessThan(3500);
+        expect(await isPortClosed(ok.redirect_to)).toBe(true);
+
+        expect(await w.close()).toBe(0);
+      }
+    } finally {
+      mockSupabase.stop(true);
+    }
+  }, 30000);
+
+  test("license.refresh & license.signOut: live GET /auth/v1/user, token rotation, offline grace (5xx & network down), 401/403 & banned_until revocation, logout", async () => {
+    const ACCESS_1 = "tok_refresh_access_initial_111";
+    const ACCESS_2 = "tok_refresh_access_rotated_222";
+    const REFRESH_1 = "tok_refresh_secret_rt_333";
+    const REFRESH_2 = "tok_refresh_secret_rt_444";
+    const ANON_KEY = "test_refresh_anon_key_555";
+    const USER_ID = "user-refresh-uuid-0001";
+    const USER_EMAIL_1 = "member@rsale.test";
+    const USER_EMAIL_2 = "updated@rsale.test";
+
+    let activeAccess = ACCESS_1;
+    let activeRefresh = REFRESH_1;
+    let currentEmail = USER_EMAIL_1;
+    let userMode: "ok" | "401_once" | "401_always" | "403" | "500" | "banned_utc" | "banned_tz" = "ok";
+    let refreshMode: "ok" | "401" | "503" = "ok";
     let logoutCalled = false;
-
-    const devices = [
-      {
-        id: DEV_UUID_1,
-        user_id: USER_ID,
-        hardware_id: "HWID-AAAA-BBBB-CCCC-DDDD",
-        device_name: "workstation-1",
-        os_info: "linux (x86_64)",
-        status: "active",
-        last_active: "2026-12-16T00:00:00Z",
-        created_at: "2026-12-01T00:00:00Z",
-      },
-      {
-        id: DEV_UUID_2,
-        user_id: USER_ID,
-        hardware_id: "HWID-1111-2222-3333-4444",
-        device_name: "laptop-2",
-        os_info: "linux (x86_64)",
-        status: "active",
-        last_active: "2026-12-15T00:00:00Z",
-        created_at: "2026-12-02T00:00:00Z",
-      },
-    ];
 
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -361,392 +807,303 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
         const url = new URL(req.url);
         const auth = req.headers.get("authorization") ?? "";
 
-        // Auth: signup
-        if (req.method === "POST" && url.pathname === "/auth/v1/signup") {
-          const body = (await req.json()) as { email: string; password: string };
-          if (!body.email || body.password.length < 6) {
-            return Response.json({ error: "weak_password" }, { status: 422 });
+        if (req.method === "POST" && url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "refresh_token") {
+          const body = (await req.json()) as { refresh_token?: string };
+          if (refreshMode === "503") {
+            return Response.json({ error: "unavailable" }, { status: 503 });
           }
-          return Response.json({ id: "new-user-id", email: body.email });
-        }
-
-        // Auth: token (password or refresh_token)
-        if (req.method === "POST" && url.pathname === "/auth/v1/token") {
-          const grant = url.searchParams.get("grant_type");
-          const body = (await req.json()) as { email?: string; password?: string; refresh_token?: string };
-          if (grant === "password") {
-            if (body.email === USER_EMAIL && body.password === SECRET_PASSWORD) {
-              return Response.json({
-                access_token: activeToken,
-                refresh_token: REFRESH_TOKEN_1,
-                expires_in: 3600,
-                user: { id: USER_ID, email: USER_EMAIL },
-              });
-            }
-            return Response.json({ error: "invalid_grant" }, { status: 400 });
-          }
-          if (grant === "refresh_token") {
-            if (body.refresh_token === REFRESH_TOKEN_1) {
-              activeToken = ACCESS_TOKEN_2;
-              return Response.json({
-                access_token: ACCESS_TOKEN_2,
-                refresh_token: REFRESH_TOKEN_1,
-                expires_in: 3600,
-                user: { id: USER_ID, email: USER_EMAIL },
-              });
-            }
+          if (refreshMode === "401" || body.refresh_token !== activeRefresh) {
             return Response.json({ error: "invalid_grant" }, { status: 401 });
           }
-        }
-
-        // Auth: logout
-        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
-          logoutCalled = true;
-          return new Response("", { status: 204 });
-        }
-
-        // Auth: user
-        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
-          if (force401Once) {
-            force401Once = false;
-            return Response.json({ error: "expired" }, { status: 401 });
-          }
-          if (auth !== `Bearer ${activeToken}`) {
-            return Response.json({ error: "unauthorized" }, { status: 401 });
-          }
-          return Response.json({ id: USER_ID, email: USER_EMAIL });
-        }
-
-        // Plans
-        if (req.method === "GET" && url.pathname === "/rest/v1/subscription_plans") {
-          if (plansDown) return Response.json({ error: "db_down" }, { status: 500 });
-          return Response.json([
-            {
-              id: "pro",
-              name: "PRO Live",
-              price: 250000,
-              duration_days: 30,
-              max_devices: 3,
-              description: "Live PRO plan",
-              badge_text: "HOT",
-              is_active: true,
-              sort_order: 1,
-            },
-            {
-              id: "enterprise",
-              name: "ENT Live",
-              price: 550000,
-              duration_days: 90,
-              max_devices: 10,
-              description: "Live ENT plan",
-              is_active: true,
-              sort_order: 2,
-            },
-          ]);
-        }
-
-        // Require valid bearer for all remaining REST calls
-        if (auth !== `Bearer ${activeToken}`) {
-          return Response.json({ error: "unauthorized" }, { status: 401 });
-        }
-
-        // RPC: check_or_register_device
-        if (req.method === "POST" && url.pathname === "/rest/v1/rpc/check_or_register_device") {
-          if (rpcDisabled) return Response.json({ message: "not found" }, { status: 404 });
-          const body = (await req.json()) as { p_hardware_id: string };
-          devices[0].hardware_id = body.p_hardware_id;
+          activeAccess = ACCESS_2;
+          activeRefresh = REFRESH_2;
           return Response.json({
-            allowed: true,
-            reason: "existing_device",
-            device_id: DEV_UUID_1,
-            plan_id: currentPlanId,
-            expires_at: "2027-12-31T23:59:59Z",
-            max_devices: currentPlanId === "enterprise" ? 10 : 3,
+            access_token: activeAccess,
+            refresh_token: activeRefresh,
+            expires_in: 3600,
+            user: { id: USER_ID, email: currentEmail },
           });
         }
 
-        // Fallback: subscriptions
-        if (req.method === "GET" && url.pathname === "/rest/v1/subscriptions") {
-          return Response.json([
-            {
-              plan_id: currentPlanId,
-              max_devices: 3,
-              expires_at: "2027-12-31T23:59:59Z",
-            },
-          ]);
+        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
+          if (userMode === "500") {
+            return Response.json({ error: "internal" }, { status: 500 });
+          }
+          if (userMode === "403") {
+            return Response.json({ error: "user_banned" }, { status: 403 });
+          }
+          if (userMode === "401_once") {
+            userMode = "ok";
+            return Response.json({ error: "expired" }, { status: 401 });
+          }
+          if (userMode === "401_always") {
+            return Response.json({ error: "revoked" }, { status: 401 });
+          }
+          if (auth !== `Bearer ${activeAccess}`) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          if (userMode === "banned_utc") {
+            return Response.json({
+              id: USER_ID,
+              email: currentEmail,
+              banned_until: "2099-06-15T12:00:00.500000Z",
+            });
+          }
+          if (userMode === "banned_tz") {
+            return Response.json({
+              id: USER_ID,
+              email: currentEmail,
+              banned_until: "2099-06-15T19:00:00+07:00",
+            });
+          }
+          return Response.json({ id: USER_ID, email: currentEmail, banned_until: null });
         }
 
-        // User devices GET / DELETE
-        if (url.pathname === "/rest/v1/user_devices") {
-          if (req.method === "GET") {
-            return Response.json(devices);
-          }
-          if (req.method === "DELETE") {
-            const idFilter = url.searchParams.get("id") ?? "";
-            const targetId = idFilter.replace(/^eq\./, "");
-            const idx = devices.findIndex((d) => d.id === targetId);
-            if (idx < 0) return Response.json([]);
-            const [removed] = devices.splice(idx, 1);
-            return Response.json([removed]);
-          }
-        }
-
-        // Payment transactions POST / GET
-        if (url.pathname === "/rest/v1/payment_transactions") {
-          if (req.method === "POST") {
-            const body = (await req.json()) as Record<string, unknown>;
-            activeOrderCode = Number(body.order_code);
-            paymentStatus = "pending";
-            return Response.json([
-              {
-                id: "pay-tx-1",
-                order_code: activeOrderCode,
-                user_id: USER_ID,
-                amount: body.amount,
-                provider: body.provider,
-                plan_id: body.plan_id,
-                duration_days: body.duration_days,
-                status: paymentStatus,
-                qr_code_url: body.qr_code_url,
-                created_at: "2026-12-16T02:00:00Z",
-              },
-            ]);
-          }
-          if (req.method === "GET") {
-            paymentPollHits += 1;
-            const oc = Number((url.searchParams.get("order_code") ?? "").replace(/^eq\./, ""));
-            if (oc !== activeOrderCode) return Response.json([]);
-            return Response.json([
-              {
-                id: "pay-tx-1",
-                order_code: activeOrderCode,
-                user_id: USER_ID,
-                amount: 250000,
-                provider: "sepay",
-                plan_id: "pro",
-                duration_days: 30,
-                status: paymentStatus,
-                qr_code_url: `https://img.vietqr.io/image/ICB-101874355801-compact2.png?amount=250000&addInfo=RS%20SEVQR%20TKPRS%20${activeOrderCode}`,
-                created_at: "2026-12-16T02:00:00Z",
-              },
-            ]);
-          }
+        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
+          logoutCalled = true;
+          return new Response("", { status: 204 });
         }
 
         return new Response("not found", { status: 404 });
       },
     });
 
-    const dataDir = join(tempRoot, "data-main");
-    mkdirSync(dataDir, { recursive: true });
-    const secretsDir = join(dataDir, "secrets");
+    const writeVaultSession = (dir: string, sess: Record<string, unknown>) => {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+      const file = join(dir, "license_session.secret");
+      writeFileSync(file, JSON.stringify(sess), { mode: 0o600 });
+      chmodSync(file, 0o600);
+      return file;
+    };
+
+    const baseEnv = {
+      RSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
+      RSALE_SUPABASE_ANON_KEY: ANON_KEY,
+    };
 
     try {
-      const w = new LicenseWorkerHarness(
-        ["--data-dir", dataDir, "--secret-store", "file"],
-        {
-          RUSTSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
-          RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
-        },
-      );
+      // 1. Live 200 OK + email sync + reactive 401 rotation + 5xx offline grace + signOut
+      {
+        const sdir = join(tempRoot, "refresh-live");
+        const secFile = writeVaultSession(sdir, {
+          access_token: ACCESS_1,
+          refresh_token: REFRESH_1,
+          expires_at: 4102444800,
+          user: { id: USER_ID, email: USER_EMAIL_1 },
+        });
 
-      // 1. license.register (leaves session untouched)
-      const regRes = await w.call(10, "license.register", {
-        email: "newuser@rustsale.test",
-        password: SECRET_PASSWORD,
-      });
-      expect(regRes.ok).toEqual({ ok: true });
-      const stAfterReg = await w.call(11, "license.status", {});
-      expect((stAfterReg.ok as Record<string, unknown>).user).toBeNull();
+        const w = new LicenseWorkerHarness(["--secret-store", "file", "--secrets-dir", sdir], baseEnv);
 
-      // 2. license.signIn with bad password -> -232
-      const badSignIn = await w.call(12, "license.signIn", {
-        email: USER_EMAIL,
-        password: "wrong-password-123",
-      });
-      expect(badSignIn.err).toEqual({ code: -232, message: "LICENSE_INVALID_CREDENTIALS" });
+        // Live 200 OK updates email and sets authenticated
+        currentEmail = USER_EMAIL_2;
+        const r1 = await w.call(1, "license.refresh", {});
+        expect(r1.ok).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          user: { id: USER_ID, email: USER_EMAIL_2 },
+          verification: { allowed: true, reason: "authenticated" },
+        });
+        const ev1 = await w.waitForEvent("license-changed", (d) => d.reason === "authenticated");
+        expect(ev1).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          reason: "authenticated",
+          user: { id: USER_ID, email: USER_EMAIL_2 },
+        });
 
-      // 3. license.signIn valid -> verified: true + secret file 0700/0600 + license-changed event
-      const signInRes = await w.call(13, "license.signIn", {
-        email: USER_EMAIL,
-        password: SECRET_PASSWORD,
-      });
-      const signInSnap = signInRes.ok as Record<string, unknown>;
-      expect(signInSnap.configured).toBe(true);
-      expect(signInSnap.verified).toBe(true);
-      expect(signInSnap.user).toEqual({ id: USER_ID, email: USER_EMAIL });
-      expect((signInSnap.devices as unknown[]).length).toBe(2);
+        // 401 on GET /auth/v1/user -> automatic refresh_token rotation -> retry succeeds!
+        userMode = "401_once";
+        const r2 = await w.call(2, "license.refresh", {});
+        expect(r2.ok).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          user: { id: USER_ID, email: USER_EMAIL_2 },
+          verification: { allowed: true, reason: "authenticated" },
+        });
+        expect(activeAccess).toBe(ACCESS_2);
+        const persisted = JSON.parse(await Bun.file(secFile).text()) as { access_token: string; refresh_token: string; user: { email: string } };
+        expect(persisted.access_token).toBe(ACCESS_2);
+        expect(persisted.refresh_token).toBe(REFRESH_2);
+        expect(persisted.user.email).toBe(USER_EMAIL_2);
 
-      // Verify file permissions on secretsDir (0700) and license_session.secret (0600)
-      const secFile = join(secretsDir, "license_session.secret");
-      expect(existsSync(secFile)).toBe(true);
-      expect(statSync(secretsDir).mode & 0o777).toBe(0o700);
-      expect(statSync(secFile).mode & 0o777).toBe(0o600);
+        // 500 server error -> OFFLINE GRACE (does NOT delete vault file!)
+        userMode = "500";
+        const r3 = await w.call(3, "license.refresh", {});
+        expect(r3.ok).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          user: { id: USER_ID, email: USER_EMAIL_2 },
+          verification: { allowed: true, reason: "offline_grace" },
+        });
+        expect(existsSync(secFile)).toBe(true);
+        const evOff = await w.waitForEvent("license-changed", (d) => d.reason === "offline_grace");
+        expect(evOff).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          reason: "offline_grace",
+          user: { id: USER_ID, email: USER_EMAIL_2 },
+        });
 
-      // Verify persisted session reloads across worker restart in `file` mode
-      const wRestart = new LicenseWorkerHarness(
-        ["--data-dir", dataDir, "--secret-store", "file"],
-        {
-          RUSTSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
-          RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
-        },
-      );
-      const rRestart = await wRestart.call(1, "license.refresh", {});
-      expect((rRestart.ok as { verified: boolean; user: { email: string } }).verified).toBe(true);
-      expect((rRestart.ok as { user: { email: string } }).user.email).toBe(USER_EMAIL);
-      expect(await wRestart.close()).toBe(0);
+        // Cached license.status preserves offline_grace
+        const stOff = await w.call(4, "license.status", {});
+        expect(stOff.ok).toEqual({
+          configured: true,
+          authenticated: true,
+          verified: true,
+          user: { id: USER_ID, email: USER_EMAIL_2 },
+          verification: { allowed: true, reason: "offline_grace" },
+        });
+        userMode = "ok";
 
-      // Verify license-changed event was emitted
-      const chgEv = await w.waitForEvent("license-changed", (d) => d.verified === true);
-      expect(chgEv.reason).toBe("existing_device");
-      expect(chgEv.plan_id).toBe("pro");
+        // signOut -> POST /auth/v1/logout + deletes vault + emits license-changed with user:null
+        const rOut = await w.call(5, "license.signOut", {});
+        expect(rOut.ok).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          user: null,
+          verification: { allowed: false, reason: "unauthenticated" },
+        });
+        expect(logoutCalled).toBe(true);
+        expect(existsSync(secFile)).toBe(false);
+        const evOut = await w.waitForEvent("license-changed", (d) => d.authenticated === false);
+        expect(evOut).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          reason: "unauthenticated",
+          user: null,
+        });
 
-      // 4. license.refresh with 401 -> automatic token rotation + retry succeeds!
-      force401Once = true;
-      const refRes = await w.call(14, "license.refresh", {});
-      expect((refRes.ok as Record<string, unknown>).verified).toBe(true);
-      expect(activeToken).toBe(ACCESS_TOKEN_2);
-
-      // 4b. license.refresh fallback path when RPC returns 404
-      rpcDisabled = true;
-      const refFb = await w.call(15, "license.refresh", {});
-      expect((refFb.ok as { verified: boolean; verification: { reason: string } }).verified).toBe(true);
-      expect((refFb.ok as { verification: { reason: string } }).verification.reason).toBe("existing_device");
-      rpcDisabled = false;
-
-      // 5. license.plans live & fallback
-      const plansLive = await w.call(16, "license.plans", {});
-      const plOk = plansLive.ok as { plans: Array<{ id: string; price: number }>; fallback: boolean };
-      expect(plOk.fallback).toBe(false);
-      expect(plOk.plans[0].price).toBe(250000);
-
-      plansDown = true;
-      const plansFb = await w.call(17, "license.plans", {});
-      expect((plansFb.ok as { fallback: boolean }).fallback).toBe(true);
-      plansDown = false;
-      // Refresh live plans back into cache so createPayment uses 250000
-      await w.call(18, "license.plans", {});
-
-      // 6. license.revokeDevice validation & execution
-      for (const badId of ["", "abc&user_id=neq.0", "dev-2", "a".repeat(65)]) {
-        const rBad = await w.call(`bad-${badId}`, "license.revokeDevice", { device_id: badId });
-        expect((rBad.err as { code: number }).code).toBe(-100);
-      }
-      const rMissing = await w.call(19, "license.revokeDevice", {
-        device_id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
-      });
-      expect(rMissing.err).toEqual({ code: -234, message: "LICENSE_DEVICE_NOT_FOUND" });
-
-      const rOk = await w.call(20, "license.revokeDevice", { device_id: DEV_UUID_2 });
-      expect(((rOk.ok as Record<string, unknown>).devices as unknown[]).length).toBe(1);
-
-      // 7. license.createPayment + non-blocking status + paymentStatus + real 3s polling -> "paid"
-      const cpRes = await w.call(21, "license.createPayment", { plan_id: "pro" });
-      const cpOk = cpRes.ok as { transaction: { order_code: number; amount: number; status: string }; polling: boolean };
-      expect(cpOk.polling).toBe(true);
-      expect(cpOk.transaction.order_code).toBeGreaterThan(0);
-      expect(cpOk.transaction.amount).toBe(250000);
-      expect(cpOk.transaction.status).toBe("pending");
-
-      const payStartEv = await w.waitForEvent(
-        "license-payment-updated",
-        (d) => d.polling === true && d.order_code === cpOk.transaction.order_code,
-      );
-      expect(payStartEv.transfer_memo).toBe(`RS SEVQR TKPRS ${cpOk.transaction.order_code}`);
-
-      // Non-blocking check while 3s polling is active: license.status must reply in < 200ms!
-      const t0 = performance.now();
-      const fastStatus = await w.call(22, "license.status", {});
-      const elapsedMs = performance.now() - t0;
-      expect(elapsedMs).toBeLessThan(200);
-      expect((fastStatus.ok as Record<string, unknown>).polling).toBe(true);
-
-      // license.paymentStatus (cached, one-shot, invalid order_code)
-      const psCached = await w.call(23, "license.paymentStatus", {});
-      expect((psCached.ok as { polling: boolean; transaction: { order_code: number } }).polling).toBe(true);
-      expect((psCached.ok as { transaction: { order_code: number } }).transaction.order_code).toBe(
-        cpOk.transaction.order_code,
-      );
-
-      const psBad = await w.call(24, "license.paymentStatus", { order_code: 0 });
-      expect((psBad.err as { code: number }).code).toBe(-100);
-
-      const psOneShot = await w.call(25, "license.paymentStatus", {
-        order_code: cpOk.transaction.order_code,
-      });
-      expect((psOneShot.ok as { transaction: { status: string } }).transaction.status).toBe("pending");
-
-      // Flip server status to "paid" + upgrade plan to "enterprise" -> wait for real 3000ms poll tick!
-      paymentStatus = "paid";
-      currentPlanId = "enterprise";
-      const paidEv = await w.waitForEvent(
-        "license-payment-updated",
-        (d) => d.status === "paid" && d.polling === false,
-        6000,
-      );
-      expect(paidEv.order_code).toBe(cpOk.transaction.order_code);
-      expect(paidEv.transfer_memo).toBe(`RS SEVQR TKPRS ${cpOk.transaction.order_code}`);
-
-      const upgradedEv = await w.waitForEvent(
-        "license-changed",
-        (d) => d.verified === true && d.plan_id === "enterprise",
-        4000,
-      );
-      expect(upgradedEv.max_devices).toBe(10);
-
-      const stAfterPay = await w.call(26, "license.status", {});
-      expect((stAfterPay.ok as Record<string, unknown>).polling).toBe(false);
-      expect((stAfterPay.ok as Record<string, unknown>).active_payment).toBeNull();
-
-      // 8. license.stopPaymentPolling stops cleanly (no further polls)
-      const cp2 = await w.call(27, "license.createPayment", { plan_id: "pro" });
-      expect((cp2.ok as { polling: boolean }).polling).toBe(true);
-      const stopRes = await w.call(28, "license.stopPaymentPolling", { cancel_order: true });
-      expect(stopRes.ok).toEqual({ stopped: true });
-
-      const cancEv = await w.waitForEvent(
-        "license-payment-updated",
-        (d) => d.status === "canceled" && d.polling === false,
-        2000,
-      );
-      expect(cancEv.order_code).toBe((cp2.ok as { transaction: { order_code: number } }).transaction.order_code);
-
-      const hitsAfterStop = paymentPollHits;
-      await Bun.sleep(3300);
-      expect(paymentPollHits).toBe(hitsAfterStop);
-
-      // 9. license.signOut deletes secret file, calls /auth/v1/logout, clears state
-      const soRes = await w.call(29, "license.signOut", {});
-      const soSnap = soRes.ok as Record<string, unknown>;
-      expect(soSnap.verified).toBe(false);
-      expect(soSnap.user).toBeNull();
-      expect(soSnap.devices).toEqual([]);
-      expect(logoutCalled).toBe(true);
-      expect(existsSync(secFile)).toBe(false);
-
-      // 10. Zero secret leakage across ALL stdout lines & stderr!
-      const allOutput = w.allLines.join("\n") + "\n" + w.stderrText;
-      for (const secret of [
-        SECRET_PASSWORD,
-        "wrong-password-123",
-        ACCESS_TOKEN_1,
-        ACCESS_TOKEN_2,
-        REFRESH_TOKEN_1,
-        ANON_KEY,
-      ]) {
-        expect(allOutput).not.toContain(secret);
+        // Zero secret leakage
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        for (const s of [ACCESS_1, ACCESS_2, REFRESH_1, REFRESH_2, ANON_KEY]) {
+          expect(allOut).not.toContain(s);
+        }
+        expect(await w.close()).toBe(0);
       }
 
-      expect(await w.close()).toBe(0);
+      // 2. 401 with rejected refresh_token -> revokes session & deletes vault
+      {
+        activeAccess = ACCESS_1;
+        activeRefresh = REFRESH_1;
+        userMode = "401_always";
+        refreshMode = "401";
+        const sdir = join(tempRoot, "refresh-401");
+        const secFile = writeVaultSession(sdir, {
+          access_token: ACCESS_1,
+          refresh_token: REFRESH_1,
+          expires_at: 4102444800,
+          user: { id: USER_ID, email: USER_EMAIL_1 },
+        });
+
+        const w = new LicenseWorkerHarness(["--secret-store", "file", "--secrets-dir", sdir], baseEnv);
+        const r = await w.call(1, "license.refresh", {});
+        expect(r.ok).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          user: null,
+          verification: { allowed: false, reason: "unauthenticated" },
+        });
+        expect(existsSync(secFile)).toBe(false);
+        const ev = await w.waitForEvent("license-changed", (d) => d.authenticated === false);
+        expect(ev.user).toBeNull();
+        expect(await w.close()).toBe(0);
+        userMode = "ok";
+        refreshMode = "ok";
+      }
+
+      // 3. 403 on GET /auth/v1/user -> revokes session & deletes vault
+      {
+        userMode = "403";
+        const sdir = join(tempRoot, "refresh-403");
+        const secFile = writeVaultSession(sdir, {
+          access_token: ACCESS_1,
+          refresh_token: REFRESH_1,
+          expires_at: 4102444800,
+          user: { id: USER_ID, email: USER_EMAIL_1 },
+        });
+
+        const w = new LicenseWorkerHarness(["--secret-store", "file", "--secrets-dir", sdir], baseEnv);
+        const r = await w.call(1, "license.refresh", {});
+        expect(r.ok).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          user: null,
+          verification: { allowed: false, reason: "unauthenticated" },
+        });
+        expect(existsSync(secFile)).toBe(false);
+        expect(await w.close()).toBe(0);
+        userMode = "ok";
+      }
+
+      // 4. banned_until in future (UTC fractional & +07:00 offset) -> revokes session & deletes vault
+      for (const mode of ["banned_utc", "banned_tz"] as const) {
+        userMode = mode;
+        const sdir = join(tempRoot, `refresh-${mode}`);
+        const secFile = writeVaultSession(sdir, {
+          access_token: ACCESS_1,
+          refresh_token: REFRESH_1,
+          expires_at: 4102444800,
+          user: { id: USER_ID, email: USER_EMAIL_1 },
+        });
+
+        const w = new LicenseWorkerHarness(["--secret-store", "file", "--secrets-dir", sdir], baseEnv);
+        const r = await w.call(1, "license.refresh", {});
+        expect(r.ok).toEqual({
+          configured: true,
+          authenticated: false,
+          verified: false,
+          user: null,
+          verification: { allowed: false, reason: "unauthenticated" },
+        });
+        expect(existsSync(secFile)).toBe(false);
+        const ev = await w.waitForEvent("license-changed", (d) => d.authenticated === false);
+        expect(ev.user).toBeNull();
+        expect(await w.close()).toBe(0);
+      }
+      userMode = "ok";
     } finally {
       server.stop(true);
     }
+
+    // 5. Connection refused (server stopped -> true transient network error) -> OFFLINE GRACE, vault kept!
+    {
+      const sdir = join(tempRoot, "refresh-netdown");
+      const secFile = writeVaultSession(sdir, {
+        access_token: ACCESS_1,
+        refresh_token: REFRESH_1,
+        expires_at: 1000, // expired token + unreachable network still keeps offline grace!
+        user: { id: USER_ID, email: USER_EMAIL_1 },
+      });
+
+      const w = new LicenseWorkerHarness(["--secret-store", "file", "--secrets-dir", sdir], baseEnv);
+      const r = await w.call(1, "license.refresh", {});
+      expect(r.ok).toEqual({
+        configured: true,
+        authenticated: true,
+        verified: true,
+        user: { id: USER_ID, email: USER_EMAIL_1 },
+        verification: { allowed: true, reason: "offline_grace" },
+      });
+      expect(existsSync(secFile)).toBe(true);
+      expect(await w.close()).toBe(0);
+    }
   }, 20000);
 
-  test("secret_vault security: file O_NOFOLLOW symlink refusal, 0644 refusal, 64 KiB read/write cap, and env mode", async () => {
+  test("secret_vault security: file O_NOFOLLOW symlink refusal, 0644 refusal, 64 KiB read/write cap, env mode, and keyring mode", async () => {
     const VALID_TOKEN = "tok_env_and_file_check";
+    const VALID_REFRESH = "tok_env_and_file_refresh";
     const USER_ID = "u-sec-1";
-    const USER_EMAIL = "sec@rustsale.test";
+    const USER_EMAIL = "sec@rsale.test";
     let returnOversizedToken = false;
 
     const server = Bun.serve({
@@ -754,9 +1111,10 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
       port: 0,
       async fetch(req) {
         const url = new URL(req.url);
-        if (req.method === "POST" && url.pathname === "/auth/v1/token") {
+        if (req.method === "POST" && url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "pkce") {
           return Response.json({
             access_token: returnOversizedToken ? "x".repeat(66000) : VALID_TOKEN,
+            refresh_token: VALID_REFRESH,
             expires_in: 3600,
             user: { id: USER_ID, email: USER_EMAIL },
           });
@@ -767,23 +1125,22 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
           }
           return Response.json({ error: "unauthorized" }, { status: 401 });
         }
-        if (req.method === "POST" && url.pathname === "/rest/v1/rpc/check_or_register_device") {
-          return Response.json({ allowed: true, reason: "existing_device", plan_id: "pro" });
-        }
-        if (req.method === "GET" && url.pathname === "/rest/v1/user_devices") {
-          return Response.json([]);
+        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
+          return new Response("", { status: 204 });
         }
         return new Response("not found", { status: 404 });
       },
     });
 
     const baseEnv = {
-      RUSTSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
-      RUSTSALE_SUPABASE_ANON_KEY: "test_key_sec",
+      RSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
+      RSALE_SUPABASE_ANON_KEY: "test_key_sec",
+      RSALE_OAUTH_NO_BROWSER: "1",
     };
 
     const validSessionJson = JSON.stringify({
       access_token: VALID_TOKEN,
+      refresh_token: VALID_REFRESH,
       user: { id: USER_ID, email: USER_EMAIL },
     });
 
@@ -801,8 +1158,13 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
         baseEnv,
       );
       const rSym = await wSym.call(1, "license.refresh", {});
-      expect((rSym.ok as { verified: boolean; verification: { reason: string } }).verified).toBe(false);
-      expect((rSym.ok as { verification: { reason: string } }).verification.reason).toBe("unauthenticated");
+      expect(rSym.ok).toEqual({
+        configured: true,
+        authenticated: false,
+        verified: false,
+        user: null,
+        verification: { allowed: false, reason: "unauthenticated" },
+      });
       expect(await wSym.close()).toBe(0);
 
       // B. Insecure permissions (0644) refusal
@@ -835,42 +1197,46 @@ describe("rsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
       expect((rBigR.ok as { verified: boolean }).verified).toBe(false);
       expect(await wBigR.close()).toBe(0);
 
-      // D. Hard 64 KiB cap on WRITE (> 65536 bytes refused with -236 LICENSE_SECRET_STORE_ERROR)
+      // D. Hard 64 KiB cap on WRITE (> 65536 bytes refused during Google PKCE persist)
       returnOversizedToken = true;
       const bigWriteDir = join(tempRoot, "sec-bigwrite");
       const wBigW = new LicenseWorkerHarness(
         ["--secret-store", "file", "--secrets-dir", bigWriteDir],
         baseEnv,
       );
-      const rBigW = await wBigW.call(1, "license.signIn", {
-        email: USER_EMAIL,
-        password: "any-password",
-      });
-      expect(rBigW.err).toEqual({ code: -236, message: "LICENSE_SECRET_STORE_ERROR" });
+      const sBigW = await wBigW.call(1, "license.signInWithGoogle", {});
+      const redirBigW = (sBigW.ok as { redirect_to: string }).redirect_to;
+      const evBigWP = wBigW.waitForEvent("license-google-auth", undefined, 5000);
+      const cbBigW = await fetch(`${redirBigW}?code=oversized_token_code`);
+      expect(cbBigW.status).toBe(502);
+      expect(await evBigWP).toEqual({ status: "error", code: "LICENSE_OAUTH_EXCHANGE_FAILED" });
       expect(existsSync(join(bigWriteDir, "license_session.secret"))).toBe(false);
       expect(await wBigW.close()).toBe(0);
       returnOversizedToken = false;
 
-      // E. `env` backend: loads RUSTSALE_SECRET_LICENSE_SESSION cleanly & stays read-only on signIn
+      // E. `env` backend: loads RUSTSALE_SECRET_LICENSE_SESSION cleanly & stays read-only on Google sign-in
       const wEnv = new LicenseWorkerHarness(["--secret-store", "env"], {
         ...baseEnv,
         RUSTSALE_SECRET_LICENSE_SESSION: validSessionJson,
       });
       const rEnv = await wEnv.call(1, "license.refresh", {});
-      expect((rEnv.ok as { verified: boolean; user: { email: string } }).verified).toBe(true);
-      expect((rEnv.ok as { user: { email: string } }).user.email).toBe(USER_EMAIL);
-      // signIn on read-only env backend succeeds in RAM
-      const rEnvSignIn = await wEnv.call(2, "license.signIn", {
-        email: USER_EMAIL,
-        password: "pw-in-env-mode",
+      expect(rEnv.ok).toEqual({
+        configured: true,
+        authenticated: true,
+        verified: true,
+        user: { id: USER_ID, email: USER_EMAIL },
+        verification: { allowed: true, reason: "authenticated" },
       });
-      expect((rEnvSignIn.ok as { verified: boolean }).verified).toBe(true);
+      const sEnv = await wEnv.call(2, "license.signInWithGoogle", {});
+      const redirEnv = (sEnv.ok as { redirect_to: string }).redirect_to;
+      const doneEnvP = wEnv.waitForEvent("license-google-auth", (d) => d.status === "completed", 5000);
+      const cbEnv = await fetch(`${redirEnv}?code=env_mode_code`);
+      expect(cbEnv.status).toBe(200);
+      expect(await doneEnvP).toEqual({ status: "completed" });
       expect(wEnv.stderrText).not.toContain(VALID_TOKEN);
-      expect(wEnv.stderrText).not.toContain("pw-in-env-mode");
       expect(await wEnv.close()).toBe(0);
 
-      // F. `keyring` backend: mock `secret-tool` in temp PATH verifies store via stdin pipe (never argv),
-      //    lookup round-trip across restart, and clear on signOut!
+      // F. `keyring` backend: mock `secret-tool` verifies stdin pipe (never argv), restart restore, and signOut clear
       const fakeBinDir = join(tempRoot, "fake-bin");
       const fakeStoreFile = join(tempRoot, "fake-keyring.dat");
       const fakeArgvLog = join(tempRoot, "fake-keyring-argv.log");
@@ -909,25 +1275,31 @@ exit 2
         PATH: `${fakeBinDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
       };
       const wKr1 = new LicenseWorkerHarness(["--secret-store", "keyring"], krEnv);
-      const rKrSignIn = await wKr1.call(1, "license.signIn", {
-        email: USER_EMAIL,
-        password: "kr-password-secret",
-      });
-      expect((rKrSignIn.ok as { verified: boolean }).verified).toBe(true);
+      const sKr1 = await wKr1.call(1, "license.signInWithGoogle", {});
+      const redirKr1 = (sKr1.ok as { redirect_to: string }).redirect_to;
+      const doneKrP = wKr1.waitForEvent("license-google-auth", (d) => d.status === "completed", 5000);
+      const cbKr1 = await fetch(`${redirKr1}?code=kr_secret_code`);
+      expect(cbKr1.status).toBe(200);
+      expect(await doneKrP).toEqual({ status: "completed" });
       expect(existsSync(fakeStoreFile)).toBe(true);
-      // Assert secret NEVER appeared in secret-tool argv!
       const argvLogText = await Bun.file(fakeArgvLog).text();
       expect(argvLogText).toContain("store --label=rustsale service rustsale-v3-dev username license_session");
       expect(argvLogText).not.toContain(VALID_TOKEN);
-      expect(argvLogText).not.toContain("kr-password-secret");
+      expect(argvLogText).not.toContain(VALID_REFRESH);
       expect(await wKr1.close()).toBe(0);
 
       // Restart in keyring mode -> lookup restores session, signOut clears it
       const wKr2 = new LicenseWorkerHarness(["--secret-store", "keyring"], krEnv);
       const rKrRef = await wKr2.call(1, "license.refresh", {});
-      expect((rKrRef.ok as { verified: boolean; user: { email: string } }).verified).toBe(true);
-      expect((rKrRef.ok as { user: { email: string } }).user.email).toBe(USER_EMAIL);
+      expect(rKrRef.ok).toEqual({
+        configured: true,
+        authenticated: true,
+        verified: true,
+        user: { id: USER_ID, email: USER_EMAIL },
+        verification: { allowed: true, reason: "authenticated" },
+      });
       const rKrOut = await wKr2.call(2, "license.signOut", {});
+      expect((rKrOut.ok as { authenticated: boolean; verified: boolean }).authenticated).toBe(false);
       expect((rKrOut.ok as { verified: boolean }).verified).toBe(false);
       expect(existsSync(fakeStoreFile)).toBe(false);
       expect(await wKr2.close()).toBe(0);
@@ -959,6 +1331,7 @@ exit 2
     ]);
     expect(gen.exitCode).toBe(0);
 
+    const TLS_TOKEN = "tok_tls_loopback_valid";
     const httpsServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -968,19 +1341,8 @@ exit 2
       },
       fetch(req) {
         const url = new URL(req.url);
-        if (url.pathname === "/rest/v1/subscription_plans") {
-          return Response.json([
-            {
-              id: "tls_pro",
-              name: "TLS PRO",
-              price: 333000,
-              duration_days: 30,
-              max_devices: 5,
-              description: "Served over OpenSSL 3 TLS",
-              is_active: true,
-              sort_order: 1,
-            },
-          ]);
+        if (url.pathname === "/auth/v1/user" && req.headers.get("authorization") === `Bearer ${TLS_TOKEN}`) {
+          return Response.json({ id: "tls-user-1", email: "tls@example.com" });
         }
         return new Response("not found", { status: 404 });
       },
@@ -988,21 +1350,28 @@ exit 2
 
     try {
       const w = new LicenseWorkerHarness(["--secret-store", "env"], {
-        RUSTSALE_LICENSE_BASE_URL: `https://127.0.0.1:${httpsServer.port}`,
-        RUSTSALE_SUPABASE_ANON_KEY: "tls_loopback_key",
+        RSALE_LICENSE_BASE_URL: `https://127.0.0.1:${httpsServer.port}`,
+        RSALE_SUPABASE_ANON_KEY: "tls_loopback_key",
+        RUSTSALE_SECRET_LICENSE_SESSION: JSON.stringify({
+          access_token: TLS_TOKEN,
+          user: { id: "tls-user-1", email: "tls@example.com" },
+        }),
       });
-      const res = await w.call(1, "license.plans", {});
-      const ok = res.ok as { plans: Array<{ id: string; price: number }>; fallback: boolean };
-      expect(ok.fallback).toBe(false);
-      expect(ok.plans[0].id).toBe("tls_pro");
-      expect(ok.plans[0].price).toBe(333000);
+      const res = await w.call(1, "license.refresh", {});
+      expect(res.ok).toEqual({
+        configured: true,
+        authenticated: true,
+        verified: true,
+        user: { id: "tls-user-1", email: "tls@example.com" },
+        verification: { allowed: true, reason: "authenticated" },
+      });
       expect(await w.close()).toBe(0);
     } finally {
       httpsServer.stop(true);
     }
   });
 
-  test("RS-V4 #386: real TLS 1.3 multi-record (>4 KiB) burst + immediate close, OpenSSL err-queue recovery, and Postgres numeric(12,2) decimal parsing", async () => {
+  test("TLS 1.3 multi-record (>2 KiB) burst + immediate close & OpenSSL err-queue recovery", async () => {
     const certPath = join(tempRoot, "tls13-multi-cert.pem");
     const keyPath = join(tempRoot, "tls13-multi-key.pem");
     const statsPath = join(tempRoot, "tls13-multi-stats.json");
@@ -1028,20 +1397,19 @@ exit 2
     ]);
     expect(gen.exitCode).toBe(0);
 
-    const EXPIRED_TOKEN = "tok_expired_rs386_initial_000";
-    const REFRESH_TOKEN = "tok_refresh_rs386_secret_111";
-    const ROTATED_TOKEN = "tok_rotated_rs386_" + "a".repeat(900);
-    const USER_ID = "user-rs386-uuid-0001";
-    const USER_EMAIL = "rs386@rustsale.test";
-    const ANON_KEY = "tls13_rs386_anon_key";
+    const EXPIRED_TOKEN = "tok_expired_tls13_initial_000";
+    const REFRESH_TOKEN = "tok_refresh_tls13_secret_111";
+    const ROTATED_TOKEN = "tok_rotated_tls13_" + "a".repeat(900);
+    const USER_ID = "user-tls13-uuid-0001";
+    const USER_EMAIL = "tls13@rsale.test";
+    const ANON_KEY = "tls13_loopback_anon_key";
 
-    const pyServer = `import json, os, socket, ssl, sys, threading
+    const pyServer = `import json, socket, ssl, sys, threading
 
 cert_path = sys.argv[1]
 key_path = sys.argv[2]
 stats_path = sys.argv[3]
 
-EXPIRED_TOKEN = ${JSON.stringify(EXPIRED_TOKEN)}
 REFRESH_TOKEN = ${JSON.stringify(REFRESH_TOKEN)}
 ROTATED_TOKEN = ${JSON.stringify(ROTATED_TOKEN)}
 USER_ID = ${JSON.stringify(USER_ID)}
@@ -1056,34 +1424,15 @@ stats = {
     "tls_versions": [],
     "records_by_path": {},
     "refresh_hits": 0,
-    "devices_hits": 0,
+    "user_hits": 0,
     "poison_injected": 0,
-    "create_payment_hits": 0,
-    "payment_status_hits": 0,
 }
 lock = threading.Lock()
-state = {"poison_once": True, "order_code": 0, "payment_status_calls": 0}
+state = {"poison_once": True}
 
 def save_stats():
     with open(stats_path, "w", encoding="utf-8") as f:
         json.dump(stats, f)
-
-def build_plans_raw_json():
-    pad = "P" * 520
-    # Construct raw JSON text literally preserving .00 decimals (no float normalization).
-    items = [
-        f'{{"id":"starter","name":"Starter 2K","price":2000.00,"duration_days":7,"max_devices":1,"description":"Starter {pad}","badge_text":"TEST","is_active":true,"sort_order":1}}',
-        f'{{"id":"enterprise","name":"Enterprise 499K","price":499000.00,"duration_days":30,"max_devices":10,"description":"Enterprise {pad}","badge_text":"PRO","is_active":true,"sort_order":2}}',
-        f'{{"id":"pro_str","name":"Pro String Decimal","price":"199000.00","duration_days":30,"max_devices":3,"description":"String price {pad}","badge_text":"STR","is_active":true,"sort_order":3}}',
-        f'{{"id":"free_zero","name":"Zero Decimal","price":0.00,"duration_days":30,"max_devices":1,"description":"Zero price {pad}","is_active":true,"sort_order":4}}',
-        f'{{"id":"bad_neg","name":"Negative Price","price":-500.00,"duration_days":30,"max_devices":1,"description":"Bad negative {pad}","is_active":true,"sort_order":5}}',
-        f'{{"id":"bad_fmt","name":"Malformed Price","price":"199000.00abc","duration_days":30,"max_devices":1,"description":"Bad fmt {pad}","is_active":true,"sort_order":6}}',
-        f'{{"id":"bad_dot","name":"Trailing Dot","price":"123.","duration_days":30,"max_devices":1,"description":"Trailing dot {pad}","is_active":true,"sort_order":7}}',
-        f'{{"id":"bad_lead","name":"Leading Dot","price":".50","duration_days":30,"max_devices":1,"description":"Leading dot {pad}","is_active":true,"sort_order":8}}',
-    ]
-    raw = "[" + ",".join(items) + "]"
-    assert len(raw.encode("utf-8")) > 4096
-    return raw
 
 def build_refresh_raw_json():
     meta_pad = "M" * 1600
@@ -1096,28 +1445,22 @@ def build_refresh_raw_json():
         "user": {
             "id": USER_ID,
             "email": USER_EMAIL,
-            "app_metadata": {"provider": "email", "providers": ["email"], "padding": meta_pad},
+            "app_metadata": {"provider": "google", "providers": ["google"], "padding": meta_pad},
         },
     }
     raw = json.dumps(obj)
     assert len(raw.encode("utf-8")) > 2048
     return raw
 
-def build_devices_raw_json():
-    pad = "D" * 620
-    devs = []
-    for i in range(1, 5):
-        devs.append({
-            "id": f"550e8400-e29b-41d4-a716-44665544000{i}",
-            "user_id": USER_ID,
-            "hardware_id": f"HWID-000{i}-AAAA-BBBB-CCCC",
-            "device_name": f"tls13-host-{i}",
-            "os_info": f"linux (x86_64) {pad}",
-            "status": "active",
-            "last_active": "2026-12-16T04:00:00Z",
-            "created_at": f"2026-12-0{i}T00:00:00Z",
-        })
-    raw = json.dumps(devs)
+def build_user_raw_json():
+    meta_pad = "U" * 2400
+    obj = {
+        "id": USER_ID,
+        "email": USER_EMAIL,
+        "banned_until": None,
+        "user_metadata": {"provider": "google", "padding": meta_pad},
+    }
+    raw = json.dumps(obj)
     assert len(raw.encode("utf-8")) > 2048
     return raw
 
@@ -1148,7 +1491,7 @@ def read_http_request(tls_sock):
         rest += chunk
     return method, target, headers, rest[:clen]
 
-def send_multirecord_burst(tls_sock, status_line, body_str, chunk_size=750):
+def send_multirecord_burst(tls_sock, status_line, body_str, chunk_size=650):
     body = body_str.encode("utf-8")
     hdr = (
         f"HTTP/1.1 {status_line}\\r\\n"
@@ -1158,7 +1501,6 @@ def send_multirecord_burst(tls_sock, status_line, body_str, chunk_size=750):
         "\\r\\n"
     ).encode("ascii")
     payload = hdr + body
-    # Coalesce multiple distinct TLS 1.3 records into one TCP burst, then immediately close.
     tls_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
     records = 0
     for i in range(0, len(payload), chunk_size):
@@ -1176,8 +1518,7 @@ def handle(conn):
                 stats["poison_injected"] += 1
                 save_stats()
         if do_poison:
-            # Deliberately send invalid non-TLS bytes so OpenSSL client SSL_do_handshake fails
-            # and pushes SSL_R_WRONG_VERSION_NUMBER onto its thread error queue.
+            # Deliberately send invalid non-TLS bytes to poison OpenSSL thread error queue
             conn.recv(4096)
             conn.sendall(b"HTTP/1.1 400 Bad TLS Record For Queue Test\\r\\n\\r\\n")
             conn.close()
@@ -1195,18 +1536,12 @@ def handle(conn):
 
         status_line = "404 Not Found"
         resp_body = '{"error":"not_found"}'
-        chunk_size = 750
 
-        if method == "GET" and path == "/rest/v1/subscription_plans":
-            status_line = "200 OK"
-            resp_body = build_plans_raw_json()
-            chunk_size = 900
-        elif method == "POST" and path == "/auth/v1/token" and "grant_type=refresh_token" in query:
+        if method == "POST" and path == "/auth/v1/token" and "grant_type=refresh_token" in query:
             req_obj = json.loads(body.decode("utf-8"))
             if req_obj.get("refresh_token") == REFRESH_TOKEN:
                 status_line = "200 OK"
                 resp_body = build_refresh_raw_json()
-                chunk_size = 650
                 with lock:
                     stats["refresh_hits"] += 1
             else:
@@ -1215,74 +1550,14 @@ def handle(conn):
         elif method == "GET" and path == "/auth/v1/user":
             if auth == f"Bearer {ROTATED_TOKEN}":
                 status_line = "200 OK"
-                resp_body = json.dumps({"id": USER_ID, "email": USER_EMAIL})
+                resp_body = build_user_raw_json()
+                with lock:
+                    stats["user_hits"] += 1
             else:
                 status_line = "401 Unauthorized"
                 resp_body = '{"error":"expired"}'
-        elif method == "POST" and path == "/rest/v1/rpc/check_or_register_device":
-            if auth == f"Bearer {ROTATED_TOKEN}":
-                status_line = "200 OK"
-                resp_body = json.dumps({
-                    "allowed": True,
-                    "reason": "existing_device",
-                    "device_id": "550e8400-e29b-41d4-a716-446655440001",
-                    "plan_id": "enterprise",
-                    "expires_at": "2027-12-31T23:59:59Z",
-                    "max_devices": 10,
-                })
-            else:
-                status_line = "401 Unauthorized"
-                resp_body = '{"error":"unauthorized"}'
-        elif method == "GET" and path == "/rest/v1/user_devices":
-            if auth == f"Bearer {ROTATED_TOKEN}":
-                status_line = "200 OK"
-                resp_body = build_devices_raw_json()
-                chunk_size = 650
-                with lock:
-                    stats["devices_hits"] += 1
-            else:
-                status_line = "401 Unauthorized"
-                resp_body = '{"error":"unauthorized"}'
-        elif path == "/rest/v1/payment_transactions":
-            if auth != f"Bearer {ROTATED_TOKEN}":
-                status_line = "401 Unauthorized"
-                resp_body = '{"error":"unauthorized"}'
-            elif method == "POST":
-                req_obj = json.loads(body.decode("utf-8"))
-                oc = int(req_obj["order_code"])
-                with lock:
-                    state["order_code"] = oc
-                    stats["create_payment_hits"] += 1
-                pad = "X" * 1800
-                status_line = "201 Created"
-                # Literal Postgres numeric(12,2) amount: 499000.00 + >2 KiB multi-record payload
-                resp_body = (
-                    f'[{{"id":"pay-rs386-1","order_code":{oc},"user_id":"{USER_ID}",'
-                    f'"amount":499000.00,"provider":"sepay","plan_id":"enterprise",'
-                    f'"duration_days":30,"status":"pending",'
-                    f'"qr_code_url":"https://img.vietqr.io/image/ICB-101874355801-compact2.png?amount=499000&addInfo=RS%20SEVQR%20TKPRS%20{oc}",'
-                    f'"created_at":"2026-12-16T04:00:00Z","meta_pad":"{pad}"}}]'
-                )
-                chunk_size = 650
-            elif method == "GET":
-                with lock:
-                    oc = state["order_code"]
-                    state["payment_status_calls"] += 1
-                    call_no = state["payment_status_calls"]
-                    stats["payment_status_hits"] += 1
-                pad = "Y" * 1800
-                amt_lit = '499000.00' if call_no == 1 else '"499000.00"'
-                status_line = "200 OK"
-                resp_body = (
-                    f'[{{"id":"pay-rs386-1","order_code":{oc},"user_id":"{USER_ID}",'
-                    f'"amount":{amt_lit},"provider":"sepay","plan_id":"enterprise",'
-                    f'"duration_days":30,"status":"pending",'
-                    f'"qr_code_url":"https://img.vietqr.io/image/ICB-101874355801-compact2.png?amount=499000&addInfo=RS%20SEVQR%20TKPRS%20{oc}",'
-                    f'"created_at":"2026-12-16T04:00:00Z","meta_pad":"{pad}"}}]'
-                )
-                chunk_size = 650
 
-        rec_count = send_multirecord_burst(tls_sock, status_line, resp_body, chunk_size=chunk_size)
+        rec_count = send_multirecord_burst(tls_sock, status_line, resp_body, chunk_size=650)
         with lock:
             stats["tls_versions"].append(ver)
             stats["records_by_path"].setdefault(f"{method} {path}", []).append(rec_count)
@@ -1315,7 +1590,6 @@ while True:
       stderr: "pipe",
     });
 
-    // Wait for "READY <port>"
     const reader = pyProc.stdout.getReader();
     const decoder = new TextDecoder();
     let readyLine = "";
@@ -1332,114 +1606,50 @@ while True:
     const expiredSessionJson = JSON.stringify({
       access_token: EXPIRED_TOKEN,
       refresh_token: REFRESH_TOKEN,
-      expires_at: 1000, // expired in 1970 -> forces POST /auth/v1/token?grant_type=refresh_token
+      expires_at: 1000, // expired -> triggers proactive refresh_token (conn #1 poisoned -> conn #2 GET /user 401 -> conn #3 refresh_token -> conn #4 GET /user 200!)
       user: { id: USER_ID, email: USER_EMAIL },
     });
 
     const w = new LicenseWorkerHarness(["--secret-store", "env"], {
-      RUSTSALE_LICENSE_BASE_URL: `https://127.0.0.1:${port}`,
-      RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
+      RSALE_LICENSE_BASE_URL: `https://127.0.0.1:${port}`,
+      RSALE_SUPABASE_ANON_KEY: ANON_KEY,
       RUSTSALE_SECRET_LICENSE_SESSION: expiredSessionJson,
     });
 
     try {
-      // 1. license.plans with an expired session:
-      //    - Connection #1 (proactive refresh_token) hits intentional non-TLS garbage -> OpenSSL
-      //      SSL_do_handshake fails and pushes SSL_R_WRONG_VERSION_NUMBER onto thread error queue;
-      //      stdlib/tls.rul drain_err_queue() clears it immediately.
-      //    - Connection #2 (GET /rest/v1/subscription_plans on the SAME worker process) succeeds
-      //      over real TLS 1.3 multi-record (>4 KiB, >=4 records in 1 TCP burst + immediate close)
-      //      and parses literal Postgres numeric(12,2) decimals & rejects malformed prices.
-      const plansRes = await w.call(1, "license.plans", {});
-      const plansOk = plansRes.ok as {
-        plans: Array<{ id: string; price: number }>;
-        fallback: boolean;
-      };
-      expect(plansOk.fallback).toBe(false);
-      const priceById = Object.fromEntries(plansOk.plans.map((p) => [p.id, p.price]));
-      expect(priceById.starter).toBe(2000);
-      expect(priceById.enterprise).toBe(499000);
-      expect(priceById.pro_str).toBe(199000);
-      expect(priceById.free_zero).toBe(0);
-      expect(priceById.bad_neg).toBe(0);
-      expect(priceById.bad_fmt).toBe(0);
-      expect(priceById.bad_dot).toBe(0);
-      expect(priceById.bad_lead).toBe(0);
-
-      // 2. license.refresh with still-expired access_token -> forces multi-record TLS 1.3
-      //    POST /auth/v1/token?grant_type=refresh_token (>2 KiB) + GET /rest/v1/user_devices (>2 KiB, 4 devices)
-      //    in 1 TCP burst + immediate close.
-      const refRes = await w.call(2, "license.refresh", {});
-      const refOk = refRes.ok as {
-        verified: boolean;
-        devices: Array<{ id: string }>;
-        verification: { allowed: boolean; plan_id: string };
-      };
-      expect(refOk.verified).toBe(true);
-      expect(refOk.verification.allowed).toBe(true);
-      expect(refOk.verification.plan_id).toBe("enterprise");
-      expect(refOk.devices.length).toBeGreaterThanOrEqual(3);
-
-      // 3. license.createPayment & license.paymentStatus with literal "amount": 499000.00 (and "499000.00")
-      const cpRes = await w.call(3, "license.createPayment", { plan_id: "enterprise" });
-      const cpOk = cpRes.ok as {
-        transaction: { order_code: number; amount: number; status: string };
-        polling: boolean;
-      };
-      expect(cpOk.polling).toBe(true);
-      expect(cpOk.transaction.order_code).toBeGreaterThan(0);
-      expect(cpOk.transaction.amount).toBe(499000);
-
-      const ps1 = await w.call(4, "license.paymentStatus", {
-        order_code: cpOk.transaction.order_code,
+      const refRes = await w.call(1, "license.refresh", {});
+      expect(refRes.ok).toEqual({
+        configured: true,
+        authenticated: true,
+        verified: true,
+        user: { id: USER_ID, email: USER_EMAIL },
+        verification: { allowed: true, reason: "authenticated" },
       });
-      expect((ps1.ok as { transaction: { amount: number } }).transaction.amount).toBe(499000);
-
-      // Second paymentStatus returns string "amount": "499000.00"
-      const ps2 = await w.call(5, "license.paymentStatus", {
-        order_code: cpOk.transaction.order_code,
-      });
-      expect((ps2.ok as { transaction: { amount: number } }).transaction.amount).toBe(499000);
-
-      await w.call(6, "license.stopPaymentPolling", { cancel_order: false });
       expect(await w.close()).toBe(0);
 
-      // Verify server-side telemetry: true TLSv1.3, >=3 records on multi-record endpoints, refresh + devices hit!
       const stats = JSON.parse(await Bun.file(statsPath).text()) as {
         tls_versions: string[];
         records_by_path: Record<string, number[]>;
         refresh_hits: number;
-        devices_hits: number;
+        user_hits: number;
         poison_injected: number;
-        create_payment_hits: number;
-        payment_status_hits: number;
       };
       expect(stats.poison_injected).toBe(1);
-      expect(stats.tls_versions.length).toBeGreaterThanOrEqual(6);
+      expect(stats.tls_versions.length).toBeGreaterThanOrEqual(3);
       for (const v of stats.tls_versions) {
         expect(v).toBe("TLSv1.3");
       }
-      expect(stats.records_by_path["GET /rest/v1/subscription_plans"]?.[0]).toBeGreaterThanOrEqual(4);
       expect(stats.records_by_path["POST /auth/v1/token"]?.[0]).toBeGreaterThanOrEqual(3);
-      expect(stats.records_by_path["GET /rest/v1/user_devices"]?.[0]).toBeGreaterThanOrEqual(3);
-      expect(stats.records_by_path["POST /rest/v1/payment_transactions"]?.[0]).toBeGreaterThanOrEqual(3);
-      expect(stats.records_by_path["GET /rest/v1/payment_transactions"]?.[0]).toBeGreaterThanOrEqual(3);
+      expect(stats.records_by_path["GET /auth/v1/user"]?.at(-1)).toBeGreaterThanOrEqual(3);
       expect(stats.refresh_hits).toBeGreaterThanOrEqual(1);
-      expect(stats.devices_hits).toBeGreaterThanOrEqual(1);
-      expect(stats.create_payment_hits).toBe(1);
-      expect(stats.payment_status_hits).toBeGreaterThanOrEqual(2);
+      expect(stats.user_hits).toBeGreaterThanOrEqual(1);
     } finally {
       pyProc.kill();
       await pyProc.exited;
     }
   }, 20000);
 
-  test("compile-time Supabase baking: grep -aqF parity, clean-env configured:true, fail-closed rejections, and runtime env override", async () => {
-    const bakedOutDir = join(tempRoot, "baked-prod-bin");
-    const bakedBin = join(bakedOutDir, "rsale-license-worker");
-    const bakedUrl = "https://baked-m1-check.supabase.co";
-    const bakedAnonJwt = makeJwt({ role: "anon", iss: "supabase", ref: "bakedm1" });
-
+  test("compile-time Supabase baking: grep -aqF parity, RSALE_SUPABASE_* + RUSTSALE_SUPABASE_* + VITE_SUPABASE_* compat, fail-closed rejections, and runtime override", async () => {
     const baseBuildEnv = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: process.env.HOME ?? "/tmp",
@@ -1447,41 +1657,72 @@ while True:
       RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
     };
 
-    // 1. Build with RUSTSALE_SUPABASE_URL + valid anon JWT
-    const buildOk = Bun.spawnSync(["bash", BUILD_SCRIPT, bakedOutDir], {
+    const bakedUrl = "https://baked-rsale-check.supabase.co";
+    const bakedAnonJwt = makeJwt({ role: "anon", iss: "supabase", ref: "bakedrsale" });
+
+    // 1. Primary RSALE_SUPABASE_* env vars
+    const rsaleOutDir = join(tempRoot, "baked-rsale-bin");
+    const rsaleBin = join(rsaleOutDir, "rsale-license-worker");
+    const buildRsale = Bun.spawnSync(["bash", BUILD_SCRIPT, rsaleOutDir], {
       env: {
         ...baseBuildEnv,
-        RUSTSALE_SUPABASE_URL: bakedUrl,
-        RUSTSALE_SUPABASE_ANON_KEY: bakedAnonJwt,
+        RSALE_SUPABASE_URL: bakedUrl,
+        RSALE_SUPABASE_ANON_KEY: bakedAnonJwt,
       },
     });
-    expect(buildOk.exitCode).toBe(0);
-    expect(existsSync(bakedBin)).toBe(true);
-    // Temporary generated module & intermediate .rl must be cleaned up
-    expect(existsSync(join(bakedOutDir, "license_baked.rul"))).toBe(false);
-    expect(existsSync(join(bakedOutDir, "rsale-license-worker.rl"))).toBe(false);
+    expect(buildRsale.exitCode).toBe(0);
+    expect(existsSync(rsaleBin)).toBe(true);
+    expect(existsSync(join(rsaleOutDir, "license_baked.rul"))).toBe(false);
+    expect(existsSync(join(rsaleOutDir, "rsale-license-worker.rl"))).toBe(false);
 
     // Exact assert_supabase_baked check (grep -aqF) for both URL and anon key
     for (const needle of [bakedUrl, bakedAnonJwt]) {
       const grepRes = Bun.spawnSync(
-        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, bakedBin],
+        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, rsaleBin],
       );
       expect(grepRes.exitCode).toBe(0);
     }
 
     // Running baked binary with completely clean env still returns configured: true
-    const wClean = new LicenseWorkerHarness(["--secret-store", "env"], {}, bakedBin);
+    const wClean = new LicenseWorkerHarness(["--secret-store", "env"], {}, rsaleBin);
     const stClean = await wClean.call(1, "license.status", {});
-    const snapClean = stClean.ok as { configured: boolean; verification: { allowed: boolean; reason: string } };
-    expect(snapClean.configured).toBe(true);
-    expect(snapClean.verification).toEqual({ allowed: false, reason: "unauthenticated" });
+    expect(stClean.ok).toEqual({
+      configured: true,
+      authenticated: false,
+      verified: false,
+      user: null,
+      verification: { allowed: false, reason: "unauthenticated" },
+    });
     expect(await wClean.close()).toBe(0);
 
-    // 2. Build using VITE_SUPABASE_* fallback (as passed by build-deb.yml)
+    // 2. Legacy RUSTSALE_SUPABASE_* fallback
+    const legacyOutDir = join(tempRoot, "baked-legacy-bin");
+    const legacyBin = join(legacyOutDir, "rsale-license-worker");
+    const legacyUrl = "https://legacy-fallback.supabase.co";
+    const legacyJwt = makeJwt({ role: "anon", iss: "supabase", ref: "legacy" });
+    const buildLegacy = Bun.spawnSync(["bash", BUILD_SCRIPT, legacyOutDir], {
+      env: {
+        ...baseBuildEnv,
+        RUSTSALE_SUPABASE_URL: legacyUrl,
+        RUSTSALE_SUPABASE_ANON_KEY: legacyJwt,
+      },
+    });
+    expect(buildLegacy.exitCode).toBe(0);
+    for (const needle of [legacyUrl, legacyJwt]) {
+      const grepRes = Bun.spawnSync(
+        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, legacyBin],
+      );
+      expect(grepRes.exitCode).toBe(0);
+    }
+    const wLeg = new LicenseWorkerHarness(["--secret-store", "env"], {}, legacyBin);
+    expect(((await wLeg.call(1, "license.status", {})).ok as { configured: boolean }).configured).toBe(true);
+    expect(await wLeg.close()).toBe(0);
+
+    // 3. VITE_SUPABASE_* fallback (used by build-deb.yml)
     const viteOutDir = join(tempRoot, "baked-vite-bin");
     const viteBin = join(viteOutDir, "rsale-license-worker");
-    const viteUrl = "https://vite-fallback-m1.supabase.co";
-    const viteKey = "sb_publishable_m1_valid_key_001";
+    const viteUrl = "https://vite-fallback.supabase.co";
+    const viteKey = "sb_publishable_valid_key_001";
     const buildVite = Bun.spawnSync(["bash", BUILD_SCRIPT, viteOutDir], {
       env: {
         ...baseBuildEnv,
@@ -1497,31 +1738,20 @@ while True:
       expect(grepRes.exitCode).toBe(0);
     }
     const wVite = new LicenseWorkerHarness(["--secret-store", "env"], {}, viteBin);
-    const stVite = await wVite.call(1, "license.status", {});
-    expect((stVite.ok as { configured: boolean }).configured).toBe(true);
+    expect(((await wVite.call(1, "license.status", {})).ok as { configured: boolean }).configured).toBe(true);
     expect(await wVite.close()).toBe(0);
 
-    // 3. Runtime env overrides baked config cleanly
+    // 4. Runtime env overrides baked config cleanly
     let seenApiKey = "";
+    const OVERRIDE_TOK = "tok_runtime_override_ok";
     const overrideServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch(req) {
         const u = new URL(req.url);
-        if (u.pathname === "/rest/v1/subscription_plans") {
+        if (u.pathname === "/auth/v1/user") {
           seenApiKey = req.headers.get("apikey") ?? "";
-          return Response.json([
-            {
-              id: "override_plan",
-              name: "Override Plan",
-              price: 123000,
-              duration_days: 30,
-              max_devices: 2,
-              description: "Runtime env override",
-              is_active: true,
-              sort_order: 1,
-            },
-          ]);
+          return Response.json({ id: "override-u1", email: "override@example.com" });
         }
         return new Response("not found", { status: 404 });
       },
@@ -1530,33 +1760,35 @@ while True:
       const wOverride = new LicenseWorkerHarness(
         ["--secret-store", "env"],
         {
-          RUSTSALE_SUPABASE_URL: `http://127.0.0.1:${overrideServer.port}`,
-          RUSTSALE_SUPABASE_ANON_KEY: "runtime_override_key",
+          RSALE_SUPABASE_URL: `http://127.0.0.1:${overrideServer.port}`,
+          RSALE_SUPABASE_ANON_KEY: "runtime_override_key",
+          RUSTSALE_SECRET_LICENSE_SESSION: JSON.stringify({
+            access_token: OVERRIDE_TOK,
+            user: { id: "override-u1", email: "override@example.com" },
+          }),
         },
-        bakedBin,
+        rsaleBin,
       );
-      const plansRes = await wOverride.call(1, "license.plans", {});
-      const plansOk = plansRes.ok as { plans: Array<{ id: string }>; fallback: boolean };
-      expect(plansOk.fallback).toBe(false);
-      expect(plansOk.plans[0].id).toBe("override_plan");
+      const refRes = await wOverride.call(1, "license.refresh", {});
+      expect((refRes.ok as { verified: boolean }).verified).toBe(true);
       expect(seenApiKey).toBe("runtime_override_key");
       expect(await wOverride.close()).toBe(0);
     } finally {
       overrideServer.stop(true);
     }
 
-    // 4. Fail-closed build rejections (non-zero exit + zero secret leakage)
+    // 5. Fail-closed build rejections (non-zero exit + zero secret leakage)
     const serviceRoleJwt = makeJwt({ role: "service_role", iss: "supabase" });
     const secretKey = "sb_secret_super_sensitive_value_999";
     const badBuilds: Array<{ label: string; env: Record<string, string>; forbiddenLeak?: string }> = [
       {
         label: "sb_secret_ key",
-        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: secretKey },
+        env: { RSALE_SUPABASE_URL: bakedUrl, RSALE_SUPABASE_ANON_KEY: secretKey },
         forbiddenLeak: secretKey,
       },
       {
         label: "service_role JWT",
-        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: serviceRoleJwt },
+        env: { RSALE_SUPABASE_URL: bakedUrl, RSALE_SUPABASE_ANON_KEY: serviceRoleJwt },
         forbiddenLeak: serviceRoleJwt,
       },
       {
@@ -1566,11 +1798,11 @@ while True:
       },
       {
         label: "half-configured (URL without key)",
-        env: { RUSTSALE_SUPABASE_URL: bakedUrl },
+        env: { RSALE_SUPABASE_URL: bakedUrl },
       },
       {
         label: "newline injection in key",
-        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: `${bakedAnonJwt}\nX-Evil: 1` },
+        env: { RSALE_SUPABASE_URL: bakedUrl, RSALE_SUPABASE_ANON_KEY: `${bakedAnonJwt}\nX-Evil: 1` },
         forbiddenLeak: bakedAnonJwt,
       },
     ];
@@ -1586,365 +1818,5 @@ while True:
         expect(combined).not.toContain(bad.forbiddenLeak);
       }
     }
-  }, 20000);
-
-  test("Google OAuth PKCE S256 (RS #735): happy path, non-blocking poll, favicon 404, error/invalid/exchange-fail, cancel, timeout, unconfigured, zero secret leaks", async () => {
-    const AUTH_CODE = "pkce_auth_code_secret_987654321+a/b=c\"d";
-    const ACCESS_TOKEN = "tok_google_access_secret_alpha_9911";
-    const REFRESH_TOKEN = "tok_google_refresh_secret_beta_8822";
-    const ANON_KEY = "test_loopback_google_anon_key";
-    const USER_ID = "user-google-uuid-7350";
-    const USER_EMAIL = "google.user@example.com";
-    const RAW_ERR_DESC = "Sensitive_Internal_Reason_<script>alert(1)</script>";
-
-    async function isPortClosed(urlStr: string): Promise<boolean> {
-      try {
-        await fetch(urlStr, { signal: AbortSignal.timeout(500) });
-        return false;
-      } catch {
-        return true;
-      }
-    }
-
-    // 7. Unconfigured -> -230 LICENSE_UNCONFIGURED
-    {
-      const wu = new LicenseWorkerHarness(["--secret-store", "env"], {
-        RSALE_OAUTH_NO_BROWSER: "1",
-      });
-      const res = await wu.call(1, "license.signInWithGoogle", {});
-      expect(res.err).toEqual({ code: -230, message: "LICENSE_UNCONFIGURED" });
-      const canc = await wu.call(2, "license.cancelGoogleSignIn", {});
-      expect(canc.ok).toEqual({ canceled: false });
-      expect(await wu.close()).toBe(0);
-    }
-
-    let exchangeMode: "ok" | "http500" | "missing_fields" = "ok";
-    let lastPkceBody: { auth_code?: string; code_verifier?: string } | null = null;
-    let lastApiKey = "";
-    let lastContentType = "";
-    let checkDeviceHits = 0;
-    let userDevicesHits = 0;
-    const seenVerifiers: string[] = [];
-
-    const mockSupabase = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(req) {
-        const url = new URL(req.url);
-        const auth = req.headers.get("authorization") ?? "";
-
-        if (req.method === "POST" && url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "pkce") {
-          lastApiKey = req.headers.get("apikey") ?? "";
-          lastContentType = req.headers.get("content-type") ?? "";
-          lastPkceBody = (await req.json()) as { auth_code?: string; code_verifier?: string };
-          if (lastPkceBody.code_verifier) {
-            seenVerifiers.push(lastPkceBody.code_verifier);
-          }
-          if (exchangeMode === "http500") {
-            return Response.json({ error: "server_error" }, { status: 500 });
-          }
-          if (exchangeMode === "missing_fields") {
-            return Response.json({ token_type: "bearer" }, { status: 200 });
-          }
-          return Response.json({
-            access_token: ACCESS_TOKEN,
-            refresh_token: REFRESH_TOKEN,
-            expires_in: 3600,
-            user: { id: USER_ID, email: USER_EMAIL },
-          });
-        }
-
-        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
-          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
-            return Response.json({ error: "unauthorized" }, { status: 401 });
-          }
-          return Response.json({ id: USER_ID, email: USER_EMAIL });
-        }
-
-        if (req.method === "POST" && url.pathname === "/rest/v1/rpc/check_or_register_device") {
-          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
-            return Response.json({ error: "unauthorized" }, { status: 401 });
-          }
-          checkDeviceHits += 1;
-          return Response.json({
-            allowed: true,
-            reason: "device_registered",
-            device_id: "770e8400-e29b-41d4-a716-446655440735",
-            plan_id: "pro",
-            expires_at: "2027-12-31T00:00:00Z",
-            max_devices: 3,
-            current_devices: 1,
-          });
-        }
-
-        if (req.method === "GET" && url.pathname === "/rest/v1/user_devices") {
-          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
-            return Response.json({ error: "unauthorized" }, { status: 401 });
-          }
-          userDevicesHits += 1;
-          return Response.json([
-            {
-              id: "770e8400-e29b-41d4-a716-446655440735",
-              user_id: USER_ID,
-              hardware_id: "HWID-7350-0000-0000-0001",
-              device_name: "example-workstation",
-              os_info: "linux (x86_64)",
-              status: "active",
-              last_active: "2027-01-02T00:00:00Z",
-              created_at: "2027-01-02T00:00:00Z",
-            },
-          ]);
-        }
-
-        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
-          return new Response("", { status: 204 });
-        }
-
-        return new Response("not found", { status: 404 });
-      },
-    });
-
-    const secretsDir = join(tempRoot, "google-oauth-secrets");
-    mkdirSync(secretsDir, { recursive: true });
-    const baseEnv = {
-      RUSTSALE_SUPABASE_URL: `http://127.0.0.1:${mockSupabase.port}`,
-      RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
-      RSALE_OAUTH_NO_BROWSER: "1",
-      HOSTNAME: "example-host",
-      USER: "example-user",
-    };
-
-    try {
-      // 1. Happy path + non-blocking poll + /favicon.ico 404 + PKCE S256 math + vault 0600 + events + status
-      {
-        const w = new LicenseWorkerHarness(
-          ["--secret-store", "file", "--secrets-dir", secretsDir],
-          baseEnv,
-        );
-
-        const startRes = await w.call(1, "license.signInWithGoogle", {});
-        const ok = startRes.ok as {
-          pending: boolean;
-          auth_url: string;
-          redirect_to: string;
-          expires_in_ms: number;
-        };
-        expect(ok.pending).toBe(true);
-        expect(ok.expires_in_ms).toBe(180000);
-        expect(ok.redirect_to).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
-
-        const authUrl = new URL(ok.auth_url);
-        expect(`${authUrl.protocol}//${authUrl.host}${authUrl.pathname}`).toBe(
-          `http://127.0.0.1:${mockSupabase.port}/auth/v1/authorize`,
-        );
-        expect(authUrl.searchParams.get("provider")).toBe("google");
-        expect(authUrl.searchParams.get("code_challenge_method")).toBe("s256");
-        expect(authUrl.searchParams.get("redirect_to")).toBe(ok.redirect_to);
-        const challenge = authUrl.searchParams.get("code_challenge") ?? "";
-        expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
-
-        // Non-blocking: ping & license.status must respond immediately while OAuth is pending
-        const t0 = Date.now();
-        expect(await w.call(2, "ping")).toEqual({ id: 2, ok: "pong" });
-        const pendingSt = await w.call(3, "license.status", {});
-        expect((pendingSt.ok as { verified: boolean }).verified).toBe(false);
-        expect(Date.now() - t0).toBeLessThan(1500);
-
-        // /favicon.ico must return 404 + Cache-Control: no-store AND keep listener alive
-        const origin = new URL(ok.redirect_to).origin;
-        const favRes = await fetch(`${origin}/favicon.ico`);
-        expect(favRes.status).toBe(404);
-        expect(favRes.headers.get("cache-control")).toBe("no-store");
-
-        // Real /callback with URL-encoded auth_code -> 200 UTF-8 HTML + PKCE exchange + events
-        const licChangedP = w.waitForEvent(
-          "license-changed",
-          (d) => d.verified === true,
-          6000,
-        );
-        const authDoneP = w.waitForEvent(
-          "license-google-auth",
-          (d) => d.status === "completed",
-          6000,
-        );
-        const cbRes = await fetch(
-          `${ok.redirect_to}?code=${encodeURIComponent(AUTH_CODE)}`,
-        );
-        expect(cbRes.status).toBe(200);
-        expect(cbRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
-        expect(cbRes.headers.get("cache-control")).toBe("no-store");
-        expect(cbRes.headers.get("x-content-type-options")).toBe("nosniff");
-        const cbHtml = await cbRes.text();
-        expect(cbHtml).toContain("RSale");
-
-        const [licEv, authEv] = await Promise.all([licChangedP, authDoneP]);
-        expect(licEv.verified).toBe(true);
-        expect((licEv.user as { email: string }).email).toBe(USER_EMAIL);
-        expect(authEv).toEqual({ status: "completed" });
-
-        // Verify Supabase PKCE exchange payload & SHA256(code_verifier) === code_challenge
-        expect(lastApiKey).toBe(ANON_KEY);
-        expect(lastContentType).toContain("application/json");
-        expect(lastPkceBody?.auth_code).toBe(AUTH_CODE);
-        const verifier = lastPkceBody?.code_verifier ?? "";
-        expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-        const expectedChallenge = createHash("sha256")
-          .update(verifier)
-          .digest("base64")
-          .replaceAll("+", "-")
-          .replaceAll("/", "_")
-          .replace(/=+$/g, "");
-        expect(expectedChallenge).toBe(challenge);
-
-        // Verify check_or_register_device & user_devices were called
-        expect(checkDeviceHits).toBe(1);
-        expect(userDevicesHits).toBe(1);
-
-        // Verify session persisted to secret_vault with 0600 permissions
-        const vaultFile = join(secretsDir, "license_session.secret");
-        expect(existsSync(vaultFile)).toBe(true);
-        expect(statSync(vaultFile).mode & 0o777).toBe(0o600);
-
-        // Single-use: loopback listener must be closed immediately
-        expect(await isPortClosed(ok.redirect_to)).toBe(true);
-
-        // license.status now reflects verified: true + user.email
-        const stAfter = await w.call(4, "license.status", {});
-        const snapAfter = stAfter.ok as { verified: boolean; user: { id: string; email: string } };
-        expect(snapAfter.verified).toBe(true);
-        expect(snapAfter.user).toEqual({ id: USER_ID, email: USER_EMAIL });
-
-        // 8. Zero secret leakage across all stdout lines and stderr
-        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
-        expect(allOut).not.toContain(ACCESS_TOKEN);
-        expect(allOut).not.toContain(REFRESH_TOKEN);
-        expect(allOut).not.toContain(verifier);
-        expect(allOut).not.toContain(AUTH_CODE);
-
-        expect(await w.close()).toBe(0);
-      }
-
-      // 2. Browser error callback (?error=access_denied&error_description=...)
-      {
-        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
-        const startRes = await w.call(1, "license.signInWithGoogle", {});
-        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
-
-        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
-        const res = await fetch(
-          `${redirectTo}?error=access_denied&error_description=${encodeURIComponent(RAW_ERR_DESC)}`,
-        );
-        expect(res.status).toBe(400);
-        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
-        expect(res.headers.get("cache-control")).toBe("no-store");
-        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-        const html = await res.text();
-        expect(html).not.toContain("Sensitive_Internal_Reason");
-        expect(html).not.toContain("<script>");
-
-        const ev = await errEvP;
-        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_DENIED" });
-        expect(await isPortClosed(redirectTo)).toBe(true);
-
-        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
-        expect(allOut).not.toContain("Sensitive_Internal_Reason");
-        expect(await w.close()).toBe(0);
-      }
-
-      // 3. Missing code (/callback and /callback?foo=bar)
-      for (const suffix of ["", "?foo=bar", "?code="]) {
-        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
-        const startRes = await w.call(1, "license.signInWithGoogle", {});
-        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
-
-        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
-        const res = await fetch(`${redirectTo}${suffix}`);
-        expect(res.status).toBe(400);
-        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
-        expect(res.headers.get("cache-control")).toBe("no-store");
-        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-        const ev = await errEvP;
-        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_INVALID_CALLBACK" });
-        expect(await isPortClosed(redirectTo)).toBe(true);
-        expect(await w.close()).toBe(0);
-      }
-
-      // 4. Exchange failures (HTTP 500 & HTTP 200 missing access_token/user)
-      for (const mode of ["http500", "missing_fields"] as const) {
-        exchangeMode = mode;
-        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
-        const startRes = await w.call(1, "license.signInWithGoogle", {});
-        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
-
-        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
-        const res = await fetch(`${redirectTo}?code=fail_code_${mode}`);
-        expect(res.status).toBe(502);
-        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
-        expect(res.headers.get("cache-control")).toBe("no-store");
-        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-        const ev = await errEvP;
-        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_EXCHANGE_FAILED" });
-        expect(await isPortClosed(redirectTo)).toBe(true);
-
-        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
-        expect(allOut).not.toContain(`fail_code_${mode}`);
-        for (const v of seenVerifiers) {
-          expect(allOut).not.toContain(v);
-        }
-        expect(await w.close()).toBe(0);
-      }
-      exchangeMode = "ok";
-
-      // 5. Cancel via license.cancelGoogleSignIn + re-start closes old port + signOut aborts listener
-      {
-        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
-        const s1 = await w.call(1, "license.signInWithGoogle", {});
-        const redir1 = (s1.ok as { redirect_to: string }).redirect_to;
-
-        // Re-starting signInWithGoogle closes old listener and opens a new one
-        const s2 = await w.call(2, "license.signInWithGoogle", {});
-        const redir2 = (s2.ok as { redirect_to: string }).redirect_to;
-        expect(redir2).not.toBe(redir1);
-        expect(await isPortClosed(redir1)).toBe(true);
-
-        const cancEvP = w.waitForEvent("license-google-auth", undefined, 4000);
-        const canc1 = await w.call(3, "license.cancelGoogleSignIn", {});
-        expect(canc1.ok).toEqual({ canceled: true });
-        expect(await cancEvP).toEqual({ status: "canceled" });
-        expect(await isPortClosed(redir2)).toBe(true);
-
-        // Second cancel is idempotent -> { canceled: false }
-        const canc2 = await w.call(4, "license.cancelGoogleSignIn", {});
-        expect(canc2.ok).toEqual({ canceled: false });
-
-        // signOut closes any open OAuth listener cleanly
-        const s3 = await w.call(5, "license.signInWithGoogle", {});
-        const redir3 = (s3.ok as { redirect_to: string }).redirect_to;
-        await w.call(6, "license.signOut", {});
-        expect(await isPortClosed(redir3)).toBe(true);
-
-        expect(await w.close()).toBe(0);
-      }
-
-      // 6. Timeout (short timeout_ms = 800)
-      {
-        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
-        const tStart = Date.now();
-        const startRes = await w.call(1, "license.signInWithGoogle", { timeout_ms: 800 });
-        const ok = startRes.ok as { redirect_to: string; expires_in_ms: number };
-        expect(ok.expires_in_ms).toBe(800);
-
-        const toEv = await w.waitForEvent("license-google-auth", undefined, 4000);
-        const elapsed = Date.now() - tStart;
-        expect(toEv).toEqual({ status: "timeout", code: "LICENSE_OAUTH_TIMEOUT" });
-        expect(elapsed).toBeGreaterThanOrEqual(700);
-        expect(elapsed).toBeLessThan(3500);
-        expect(await isPortClosed(ok.redirect_to)).toBe(true);
-
-        expect(await w.close()).toBe(0);
-      }
-    } finally {
-      mockSupabase.stop(true);
-    }
-  }, 30000);
+  }, 25000);
 });

@@ -28,6 +28,8 @@ const sources = [
   "email/wl/em_ops.wl",
   "email/wl/em_vault.wl",
   "license/wl/lic_oauth.wl",
+  "license/wl/license.wl",
+  "license/wl/license_main.wl",
   "media/wl/media_path.wl",
   "scraper/wl/scraper_gc.wl",
   "scraper/wl/scraper_email.wl",
