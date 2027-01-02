@@ -1,134 +1,68 @@
-# Hướng dẫn chi tiết: Tích hợp Webhook Tự động Thanh toán SePay với Supabase
+# Hướng dẫn tích hợp SePay Payment Webhook an toàn với Supabase
 
-Tài liệu này hướng dẫn bạn cách thiết lập **SePay Webhook** để khi khách hàng quét mã VietQR và chuyển khoản thành công, hệ thống Supabase sẽ **tự động xác nhận giao dịch, gia hạn thời hạn sử dụng và nâng hạn mức số lượng máy (HWID)** cho khách hàng ngay lập tức.
+Tài liệu này hướng dẫn triển khai **SePay Webhook** cho RSale thông qua **Supabase Edge Function (`sepay-webhook`)** có xác thực header `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` bằng so sánh constant-time.
 
----
-
-## 🛠️ PHƯƠNG PHÁP 1: Dùng Supabase Edge Function (Khuyên dùng - Đã có HMAC SHA256 Signature Verification)
-
-### Mã nguồn Edge Function bảo mật (Dán trực tiếp vào Supabase Web Editor)
-
-```typescript
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import crypto from 'node:crypto'
-
-// Định nghĩa CORS Headers chuẩn Deno/TypeScript
-const corsHeaders: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-sepay-signature, x-sepay-timestamp',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-}
-
-Deno.serve(async (req: Request) => {
-  // 1. Xử lý CORS Preflight request
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
-  }
-
-  try {
-    // Đọc raw body dưới dạng text để tính toán chữ ký HMAC chính xác tuyệt đối
-    const rawBody = await req.text()
-
-    // 2. Xác thực chữ ký bảo mật HMAC-SHA256 từ SePay (nếu có cấu hình SEPAY_SECRET_KEY trong Supabase Secrets)
-    const secret = Deno.env.get('SEPAY_SECRET_KEY')
-    if (secret) {
-      const signature = req.headers.get('x-sepay-signature') || ''
-      const timestamp = req.headers.get('x-sepay-timestamp') || ''
-      
-      const expected = 'sha256=' + crypto.createHmac('sha256', secret)
-        .update(timestamp + '.' + rawBody)
-        .digest('hex')
-
-      if (signature !== expected) {
-        console.error('Invalid SePay Signature. Expected:', expected, 'Received:', signature)
-        return new Response(
-          JSON.stringify({ success: false, message: 'Invalid signature' }), 
-          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
-      }
-    }
-
-    // Parse JSON payload từ rawBody
-    const payload = JSON.parse(rawBody)
-    console.log('SePay Webhook Received:', JSON.stringify(payload))
-
-    // 3. Chỉ xử lý giao dịch tiền vào (transferType = "in")
-    if (payload?.transferType && payload.transferType !== 'in') {
-      console.log('Ignored outgoing transaction (transferType != in)')
-      return new Response(
-        JSON.stringify({ success: true, message: 'Ignored outgoing transaction' }), 
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
-    }
-
-    // 4. Trích xuất mã đơn hàng (orderCode) từ code, content hoặc description
-    // Nội dung chuyển khoản thường có dạng: "RUSTSALE 442368189" hoặc "SEVN442368189" hoặc "442368189"
-    const textToSearch = `${payload?.code || ''} ${payload?.content || ''} ${payload?.description || ''}`
-    
-    const regexExact = new RegExp('\\b\\d{6,12}\\b')
-    const regexFallback = new RegExp('\\d{6,12}')
-    const match = textToSearch.match(regexExact) || textToSearch.match(regexFallback)
-
-    if (!match) {
-      console.warn('Could not extract orderCode from SePay payload:', textToSearch)
-      return new Response(
-        JSON.stringify({ success: true, message: 'No valid orderCode found in payload' }), 
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
-    }
-
-    const orderCode = Number(match[0])
-    const amount = Number(payload?.transferAmount || 0)
-
-    // 5. Khởi tạo Supabase Admin Client
-    const url = Deno.env.get('SUPABASE_URL') || ''
-    const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
-    const supabase = createClient(url, key)
-
-    // 6. Gọi stored procedure process_payment_webhook trong Database
-    const { data: resData, error } = await supabase.rpc('process_payment_webhook', {
-      p_order_code: orderCode,
-      p_amount: amount,
-      p_status: 'PAID'
-    })
-
-    if (error) {
-      console.error('Supabase RPC Error:', error)
-    } else {
-      console.log('Process Payment Success:', resData)
-    }
-
-    // 7. Trả về HTTP 200 OK cho SePay
-    return new Response(
-      JSON.stringify({ success: true, result: resData }), 
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    )
-  } catch (err) {
-    console.error('SePay Webhook Exception:', err)
-    return new Response(
-      JSON.stringify({ success: true, warning: String(err) }), 
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    )
-  }
-})
-```
+> **Lưu ý bảo mật:** Không bao giờ cấp `GRANT EXECUTE ... TO anon` trên `process_payment_webhook` hoặc `sepay_webhook_receiver`. Chỉ Edge Function `sepay-webhook` (sau khi xác thực API Key hợp lệ) mới gọi `process_payment_webhook` bằng `service_role`.
 
 ---
 
-## 🔐 Cấu hình Secret Key trên Supabase Secrets
+## 1. Kiến trúc xác thực
 
-Thêm Secret Key vào Supabase Secrets (hoặc qua Supabase Dashboard -> Project Settings -> Edge Functions -> Secrets):
+1. Khách hàng tạo đơn hàng `pending` trong `public.payment_transactions` (trigger `enforce_payment_transaction_integrity` tự động tra `subscription_plans` để ép `amount`, `duration_days`, `status = 'pending'`).
+2. Khi tiền vào tài khoản, SePay gửi HTTP `POST` kèm header `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` tới:
+   `https://<YOUR_SUPABASE_PROJECT_REF>.supabase.co/functions/v1/sepay-webhook`
+   (hoặc qua domain trung gian `https://api.example.com/functions/v1/sepay-webhook`).
+3. `supabase/functions/sepay-webhook/index.ts`:
+   - Kiểm tra đủ biến môi trường (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SEPAY_WEBHOOK_API_KEY`) — thiếu sẽ fail-closed `500`.
+   - Chỉ chấp nhận `POST` với body `<= 1 MiB`.
+   - Xác thực header `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>` theo thời gian hằng (constant-time); trả `401` nếu thiếu hoặc sai.
+   - Bỏ qua giao dịch tiền ra (`transferType === 'out'`), chỉ xử lý `transferType === 'in'` có `transferAmount > 0` hữu hạn và trích xuất `orderCode` 6–12 chữ số từ `code` / `content` / `description`.
+   - Gọi `public.process_payment_webhook` bằng `service_role` (khoá dòng `FOR UPDATE`, kiểm tra `v_tx.status = 'pending'` và `p_amount >= v_tx.amount`).
+   - Trả `500` nếu RPC lỗi để SePay tự retry.
+
+---
+
+## 2. Cấu hình Secret trên Supabase
+
+Tạo một API Key ngẫu nhiên đủ mạnh (tối thiểu 32 ký tự) và lưu vào Supabase Secrets:
 
 ```bash
-bunx supabase secrets set SEPAY_SECRET_KEY=your_secret_key_here
+supabase secrets set SEPAY_WEBHOOK_API_KEY="<YOUR_RANDOM_SEPAY_API_KEY>"
 ```
+
+(`SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` được Supabase tự động cung cấp cho Edge Functions.)
 
 ---
 
-## 🔗 Điền Webhook URL & Secret Key vào SePay Dashboard
+## 3. Áp dụng Migration & Deploy Edge Function
 
-1. Đăng nhập **[SePay Dashboard](https://my.sepay.vn)** -> Vào **Cấu hình Webhooks**.
-2. Nhập URL Edge Function: `https://<YOUR_SUPABASE_PROJECT_REF>.supabase.co/functions/v1/sepay-webhook` (hoặc `/payos-webhook`).
-3. Điền **Secret Key** của bạn.
-4. Kiểu dữ liệu (Payload pattern): **JSON**.
-5. Bấm **Gọi thử (Test Webhook)** -> SePay sẽ tính chữ ký và gửi thử 1 payload mẫu, nhận phản hồi `200 OK`.
+```bash
+# 1. Áp dụng migration bảo mật RLS & RPC
+supabase db push
+
+# 2. Deploy Edge Function (verify_jwt = false đã khai báo trong supabase/config.toml)
+supabase functions deploy sepay-webhook
+```
+
+Webhook URL của bạn sẽ là:
+`https://<YOUR_SUPABASE_PROJECT_REF>.supabase.co/functions/v1/sepay-webhook`
+
+---
+
+## 4. Cấu hình trên SePay Dashboard
+
+1. Đăng nhập **[SePay Dashboard](https://my.sepay.vn)** -> **Tích hợp Webhooks** -> **Thêm Webhooks**.
+2. **Gọi đến URL:** `https://<YOUR_SUPABASE_PROJECT_REF>.supabase.co/functions/v1/sepay-webhook` (ví dụ thử nghiệm: `https://example.com/functions/v1/sepay-webhook`).
+3. **Kiểu chứng thực:** chọn **API Key** (SePay sẽ gửi header `Authorization: Apikey <API_KEY>`).
+4. **API Key:** nhập đúng giá trị `SEPAY_WEBHOOK_API_KEY` đã cài ở Bước 2.
+5. **Request Content-Type:** `application/json`.
+6. **Sự kiện:** chỉ bật cho **Tiền vào** (`transferType = "in"`).
+7. Nhấn **Lưu** và gửi sự kiện thử nghiệm để xác nhận phản hồi `200 OK`.
+
+---
+
+## 5. Khắc phục sự cố
+
+- **Nhận `401 Unauthorized`:** Kiểm tra kiểu chứng thực trên SePay đã chọn **API Key** (`Authorization: Apikey ...`) và giá trị khớp chính xác với `SEPAY_WEBHOOK_API_KEY` (phân biệt chữ hoa/thường).
+- **Nhận `400 missing_order_code`:** Nội dung chuyển khoản không chứa dãy `order_code` từ 6–12 chữ số.
+- **Nhận `500 Server configuration error`:** Thiếu `SEPAY_WEBHOOK_API_KEY`, `SUPABASE_URL`, hoặc `SUPABASE_SERVICE_ROLE_KEY` trong Supabase Secrets.
