@@ -6,7 +6,7 @@ cap NET|FS_READ|CLOCK|FFI|DIVERGE;
 // - Generates 32-byte CSPRNG code_verifier (43-char Base64URL no-pad) & S256 code_challenge.
 // - Binds non-blocking SOCK_CLOEXEC TCP loopback 127.0.0.1:0 -> http://127.0.0.1:<port>/callback.
 // - Builds Supabase GoTrue authorize URL with lowercase `code_challenge_method=s256`.
-// - Detached browser launch via double-fork + execlp("xdg-open") (skipped when RSALE_OAUTH_NO_BROWSER=1).
+// - Pure loopback PKCE engine (0 fork, 0 _exit; browser launch handled by CLI/host).
 // - Handles non-/callback requests with 404 (keeping listener open), single-use /callback,
 //   timeout, cancel, immediate zeroization of verifier/code/request buffers, and UTF-8 HTML responses
 //   with Cache-Control: no-store & X-Content-Type-Options: nosniff.
@@ -33,10 +33,6 @@ import json::read_i64(1) @j_src,j_tape;
 import json::last_status(0) @j_tape;
 import sha256::digest(3) @sha_msg,sha_out,sha_st;
 
-ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
-ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
-ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
-ffi c_open "libc.so.6" "open" (nul, i, i) -> i32;
 ffi c_close "libc.so.6" "close" (i) -> i32;
 ffi c_getrandom "libc.so.6" "getrandom" (mut, i, i) -> i64;
 ffi c_socket "libc.so.6" "socket" (i, i, i) -> i32;
@@ -48,18 +44,8 @@ ffi c_accept "libc.so.6" "accept" (i, mut, mut) -> i32;
 ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_send "libc.so.6" "send" (i, ro, i, i) -> i64;
 ffi c_recv "libc.so.6" "recv" (i, mut, i, i) -> i64;
-ffi c_fork "libc.so.6" "fork" () -> i32;
-ffi c_dup2 "libc.so.6" "dup2" (i, i) -> i32;
-ffi c_execlp "libc.so.6" "execlp" (nul, nul, nul, i) -> i32;
-ffi c_waitpid "libc.so.6" "waitpid" (i, mut, i) -> i32;
-ffi c_exit "libc.so.6" "_exit" (i) -> void;
 
 // Static strings
-data E_NO_BRW str "RSALE_OAUTH_NO_BROWSER";
-data P_XDG str "xdg-open";
-data P_OPEN str "open";
-data P_EXPLORER str "explorer.exe";
-data P_DEVNULL str "/dev/null";
 data P_HEX_UP str "0123456789ABCDEF";
 data P_HEX_LO str "0123456789abcdef";
 
@@ -83,6 +69,8 @@ data B_PKCE_2 str ",\"code_verifier\":";
 data R_PEND_1 str "{\"pending\":true,\"auth_url\":";
 data R_PEND_2 str ",\"redirect_to\":";
 data R_PEND_3 str ",\"expires_in_ms\":";
+data R_PEND_4 str ",\"port\":";
+data R_PEND_5 str ",\"session_id\":";
 data R_CANC_T str "{\"canceled\":true}";
 data R_CANC_F str "{\"canceled\":false}";
 
@@ -125,6 +113,8 @@ const OA_URL_LEN = 168;
 const OA_EXCH_PLEN = 169;
 const OA_EXCH_BLEN = 170;
 const OA_EV_LEN = 171;
+const OA_SESSION_ID = 172;
+const OA_LAST_RESULT = 173;
 
 // Dedicated slice in lic.state[524288..655360) (license.rul uses 0..505792)
 const ST_VERIFIER = 524288;   // 256 B
@@ -395,53 +385,6 @@ func send_all_cd(cfd, coff, clen) {
   return 0;
 }
 
-func read_env_flag_one(coff, clen) {
-  st_ap_cd(ST_TMP1, coff, clen);
-  lstate[ST_TMP1 + clen] = 0;
-  let ptr = c_getenv(@lstate(ST_TMP1, clen + 1));
-  if (ptr == 0) { return 0; }
-  let n = c_strlen(ptr);
-  if (n != 1) { return 0; }
-  c_memcpy(@lstate(ST_TMP2, 1), ptr, 1);
-  return lstate[ST_TMP2] == 49 ? 1 : 0;
-}
-
-func try_open_browser(url_off, url_len, lfd) {
-  if (read_env_flag_one(E_NO_BRW.off, E_NO_BRW.len) == 1) { return 0; }
-  lstate[url_off + url_len] = 0;
-  st_ap_cd(ST_TMP1, P_XDG.off, P_XDG.len);
-  lstate[ST_TMP1 + P_XDG.len] = 0;
-  st_ap_cd(ST_TMP1 + 32, P_DEVNULL.off, P_DEVNULL.len);
-  lstate[ST_TMP1 + 32 + P_DEVNULL.len] = 0;
-  st_ap_cd(ST_TMP1 + 64, P_OPEN.off, P_OPEN.len);
-  lstate[ST_TMP1 + 64 + P_OPEN.len] = 0;
-  st_ap_cd(ST_TMP1 + 96, P_EXPLORER.off, P_EXPLORER.len);
-  lstate[ST_TMP1 + 96 + P_EXPLORER.len] = 0;
-  let pid = c_fork();
-  if (pid < 0) { return -1; }
-  if (pid == 0) {
-    let pid2 = c_fork();
-    if (pid2 == 0) {
-      if (lfd >= 0) { c_close(lfd); }
-      let nfd = c_open(@lstate(ST_TMP1 + 32, P_DEVNULL.len + 1), 2, 0);
-      if (nfd >= 0) {
-        c_dup2(nfd, 0);
-        c_dup2(nfd, 1);
-        c_dup2(nfd, 2);
-        if (nfd > 2) { c_close(nfd); }
-      }
-      // Cross-platform browser opener: Linux (xdg-open) -> macOS (open) -> Windows/WSL (explorer.exe).
-      c_execlp(@lstate(ST_TMP1, P_XDG.len + 1), @lstate(ST_TMP1, P_XDG.len + 1), @lstate(url_off, url_len + 1), 0);
-      c_execlp(@lstate(ST_TMP1 + 64, P_OPEN.len + 1), @lstate(ST_TMP1 + 64, P_OPEN.len + 1), @lstate(url_off, url_len + 1), 0);
-      c_execlp(@lstate(ST_TMP1 + 96, P_EXPLORER.len + 1), @lstate(ST_TMP1 + 96, P_EXPLORER.len + 1), @lstate(url_off, url_len + 1), 0);
-      c_exit(127);
-    }
-    c_exit(0);
-  }
-  c_waitpid(pid, @lstate(ST_TMP3, 8), 0);
-  return 0;
-}
-
 func fill_rand_st(off, len) {
   let got = 0;
   while (got < len) {
@@ -495,6 +438,8 @@ export func init() {
   lmeta[OA_EXCH_PLEN] = 0;
   lmeta[OA_EXCH_BLEN] = 0;
   lmeta[OA_EV_LEN] = 0;
+  lmeta[OA_SESSION_ID] = 0;
+  lmeta[OA_LAST_RESULT] = 0;
   return 0;
 }
 
@@ -514,6 +459,12 @@ export func abort_silent() {
 export func listen_fd() {
   if (lmeta[OA_ACTIVE] == 0) { return -1; }
   return lmeta[OA_LISTEN_FD];
+}
+
+export func poll_listen(tms) {
+  let lfd = lmeta[OA_LISTEN_FD];
+  if (lmeta[OA_ACTIVE] == 0 || lfd < 0) { return -1; }
+  return poll_sock(lfd, 1, tms);
 }
 
 export func next_wait_ms(now_ms) {
@@ -642,6 +593,9 @@ export func start(alen) {
   }
 
   let now_ms = sys_clock(1) / 1000000;
+  let sid = lmeta[OA_SESSION_ID] + 1;
+  lmeta[OA_SESSION_ID] = sid;
+  lmeta[OA_LAST_RESULT] = 0;
   lmeta[OA_LISTEN_FD] = lfd;
   lmeta[OA_PORT] = port;
   lmeta[OA_ACTIVE] = 1;
@@ -667,16 +621,17 @@ export func start(alen) {
   let aulen = p - ST_URL;
   lmeta[OA_URL_LEN] = aulen;
 
-  // 9. Launch browser (non-blocking double-fork; skipped if RSALE_OAUTH_NO_BROWSER=1)
-  try_open_browser(ST_URL, aulen, lfd);
-
-  // 10. Format immediate NDJSON ok payload in lio[IO_RESP..]
+  // 9. Format immediate ok payload in lio[IO_RESP..] (browser launch is owned by CLI/host)
   let op = io_ap_cd(IO_RESP, R_PEND_1.off, R_PEND_1.len);
   op = io_ap_jstr_st(op, ST_URL, aulen);
   op = io_ap_cd(op, R_PEND_2.off, R_PEND_2.len);
   op = io_ap_jstr_st(op, ST_REDIR, rlen);
   op = io_ap_cd(op, R_PEND_3.off, R_PEND_3.len);
   op = io_ap_i64(op, timeout_ms);
+  op = io_ap_cd(op, R_PEND_4.off, R_PEND_4.len);
+  op = io_ap_i64(op, port);
+  op = io_ap_cd(op, R_PEND_5.off, R_PEND_5.len);
+  op = io_ap_i64(op, sid);
   lio[op] = 125; op += 1;
   let out_len = op - IO_RESP;
   lmeta[M_OUT_LEN] = out_len;
@@ -815,6 +770,7 @@ export func accept_and_prepare() {
     send_all_cd(cfd, H_400_DENY.off, H_400_DENY.len);
     c_close(cfd);
     close_and_wipe_internal();
+    lmeta[OA_LAST_RESULT] = -1;
     write_ev_cd(EV_DENIED.off, EV_DENIED.len);
     return -1;
   }
@@ -828,6 +784,7 @@ export func accept_and_prepare() {
     send_all_cd(cfd, H_400_INVAL.off, H_400_INVAL.len);
     c_close(cfd);
     close_and_wipe_internal();
+    lmeta[OA_LAST_RESULT] = -1;
     write_ev_cd(EV_INVAL_CB.off, EV_INVAL_CB.len);
     return -1;
   }
@@ -891,7 +848,9 @@ export func finish_exchange(ok) {
   st_zero(ST_TMP3, 1024);
 
   if (ok == 1) {
+    lmeta[OA_LAST_RESULT] = 1;
     return write_ev_cd(EV_COMPLETED.off, EV_COMPLETED.len);
   }
+  lmeta[OA_LAST_RESULT] = -1;
   return write_ev_cd(EV_EXCH_FAIL.off, EV_EXCH_FAIL.len);
 }

@@ -21,7 +21,7 @@
 #     Graph API `reactions` snapshot omits previously active `(actor_external_id, reaction)`
 #     pairs (preserving existing reactions on HTTP 400 fallback, errors, missing field, or
 #     `paging.next` pagination) and emits `conversation-invalidated` (`reason: "reaction"`).
-cap 0x5f8
+cap 0x4f8
 import region json.src 0
 import region json.tape 1
 import region json.stack 2
@@ -49,6 +49,7 @@ export region fbms.pmeta 23
 export region fbms.work 24
 export region fbms.mpq 25
 export region fbms.mpqm 26
+export region fbms.evbuf 27
 import func json::parse 0
 import func json::node_kind 1
 import func json::node_size 2
@@ -103,6 +104,7 @@ proof 25 rule=region_decl target=23 lo=0 hi=512 witness=i64:plain
 proof 26 rule=region_decl target=24 lo=0 hi=262144 witness=u8:plain
 proof 27 rule=region_decl target=25 lo=0 hi=131072 witness=u8:plain
 proof 28 rule=region_decl target=26 lo=0 hi=512 witness=i64:plain
+proof auto rule=region_decl target=27 lo=0 hi=262144 witness=u8:plain
 proof 29 rule=func_sig target=0 lo=1 hi=i64 witness=i64
 proof 30 rule=func_sig target=1 lo=1 hi=i64 witness=i64
 proof 31 rule=func_sig target=2 lo=1 hi=i64 witness=i64
@@ -172,35 +174,35 @@ func_region_effect func=27 slots=5,8..=18,20,24 pre=owned post=owned
 func_region_effect func=28 slot=20 pre=owned post=owned
 func_region_effect func=29 slots=19..=21 pre=owned post=owned
 func_region_effect func=30 slots=0,1,3,19..=21,24 pre=owned post=owned
-func_region_effect func=31 slots=0,1,3,19..=21,24 pre=owned post=owned
+func_region_effect func=31 slots=0,1,3,19..=21,24,27 pre=owned post=owned
 func_region_effect func=32 slots=0,1,3,20,24 pre=owned post=owned
-func_region_effect func=33 slots=0,1,3,19..=21,24..=26 pre=owned post=owned
-func_region_effect func=34 slots=0..=3,5,8..=21,24..=26 pre=owned post=owned
-func_region_effect func=35 slots=0..=26 pre=owned post=owned
-func_region_effect func=36 slots=20..=26 pre=owned post=owned
-func_region_effect func=37 slots=0..=26 pre=owned post=owned
+func_region_effect func=33 slots=0,1,3,19..=21,24..=27 pre=owned post=owned
+func_region_effect func=34 slots=0..=3,5,8..=21,24..=27 pre=owned post=owned
+func_region_effect func=35 slots=0..=27 pre=owned post=owned
+func_region_effect func=36 slots=20..=27 pre=owned post=owned
+func_region_effect func=37 slots=0..=27 pre=owned post=owned
 proof 268 rule=func_sig target=38 lo=3 hi=i64,i64,i64 witness=i64
 proof 269 rule=func_sig target=39 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 270 rule=func_sig target=40 lo=0 hi=0 witness=i64
 func_region_effect func=38 slot=24 pre=owned post=owned
 func_region_effect func=39 slots=19..=21,24 pre=owned post=owned
-func_region_effect func=40 slots=0..=3,5,8..=21,24..=26 pre=owned post=owned
+func_region_effect func=40 slots=0..=3,5,8..=21,24..=27 pre=owned post=owned
 proof 298 rule=func_sig target=41 lo=3 hi=i64,i64,i64 witness=i64
 proof 299 rule=func_sig target=42 lo=2 hi=i64,i64 witness=i64
 proof 300 rule=func_sig target=43 lo=3 hi=i64,i64,i64 witness=i64
 proof 301 rule=func_sig target=44 lo=1 hi=i64 witness=i64
 proof 302 rule=func_sig target=45 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=41 slot=24 pre=owned post=owned
-func_region_effect func=42 slot=24 pre=owned post=owned
+func_region_effect func=42 slots=20,24,27 pre=owned post=owned
 func_region_effect func=43 slots=19..=21,24 pre=owned post=owned
 func_region_effect func=44 slots=0,1,3,24 pre=owned post=owned
-func_region_effect func=45 slots=0,1,3,19..=21,24 pre=owned post=owned
+func_region_effect func=45 slots=0,1,3,19..=21,24,27 pre=owned post=owned
 proof 320 rule=func_sig target=46 lo=1 hi=i64 witness=i64
 proof 321 rule=func_sig target=47 lo=1 hi=i64 witness=i64
 proof 322 rule=func_sig target=48 lo=2 hi=i64,i64 witness=i64
 proof 323 rule=func_sig target=49 lo=2 hi=i64,i64 witness=i64
 proof 324 rule=func_sig target=50 lo=4 hi=i64,i64,i64,i64 witness=i64
-func_region_effect func=46 slot=24 pre=owned post=owned
+func_region_effect func=46 slots=20,24,27 pre=owned post=owned
 func_region_effect func=47 slots=19..=21 pre=owned post=owned
 func_region_effect func=48 slots=19..=21,24 pre=owned post=owned
 func_region_effect func=49 slot=24 pre=owned post=owned
@@ -4182,6 +4184,8 @@ RegionNew 23 512
 RegionNew u8x1 24 262144
 RegionNew u8x1 25 131072
 RegionNew 26 512
+RegionNew u8x1 27 262144
+RegionStore 20 80 0
 End 0
 # func 37: fbms::run_cycle() -> i64
 Func 37
@@ -4189,6 +4193,7 @@ RegionStore 20 0 0
 RegionStore 20 1 0
 RegionStore 20 2 0
 RegionStore 20 3 0
+RegionStore 20 80 0
 $0 = RegionLoad 19 0
 $1 = CmpEq $0 0
 If $1
@@ -5550,30 +5555,26 @@ End
 End
 %2 = Add %2 3
 %7 = Sub %2 197632
+$ev42_cur = RegionLoad 20 80
+$ev42_end = Add $ev42_cur %7
+$ev42_ov = CmpGt $ev42_end 262144
+$ev42_ok = MaskNot $ev42_ov
+If $ev42_ok
 %6 = 0
 Block
 Loop
-$64 = LocalGet 6
-$65 = LocalGet 7
-$66 = CmpLt $64 $65
-$67 = MaskNot $66
-BrIf $67 1
-$68 = ConstI64 1
-$69 = Add 197632 $64
-$70 = Sub $65 $64
-%8 = SysWrite $68 24 $69 $70
-$71 = CmpEq %8 -4
-If $71
-Br 1
-End
-$72 = CmpGt %8 0
-$73 = MaskNot $72
-If $73
-Br 2
-End
-%6 = Add $64 %8
+$ev42_lt = CmpLt %6 %7
+$ev42_dn = MaskNot $ev42_lt
+BrIf $ev42_dn 1
+$ev42_src = Add 197632 %6
+$ev42_b = RegionLoad u8x1 24 $ev42_src
+$ev42_dst = Add $ev42_cur %6
+RegionStore u8x1 27 $ev42_dst $ev42_b
+%6 = Add %6 1
 Br 0
 End
+End
+RegionStore 20 80 $ev42_end
 End
 End 0
 # func 43: upsert_single_reaction(i64, i64, i64) -> i64
@@ -6157,30 +6158,26 @@ End
 End
 %1 = Add %1 75
 %6 = Sub %1 197632
+$ev46_cur = RegionLoad 20 80
+$ev46_end = Add $ev46_cur %6
+$ev46_ov = CmpGt $ev46_end 262144
+$ev46_ok = MaskNot $ev46_ov
+If $ev46_ok
 %5 = 0
 Block
 Loop
-$38 = LocalGet 5
-$39 = LocalGet 6
-$40 = CmpLt $38 $39
-$41 = MaskNot $40
-BrIf $41 1
-$42 = ConstI64 1
-$43 = Add 197632 $38
-$44 = Sub $39 $38
-%7 = SysWrite $42 24 $43 $44
-$45 = CmpEq %7 -4
-If $45
-Br 1
-End
-$46 = CmpGt %7 0
-$47 = MaskNot $46
-If $47
-Br 2
-End
-%5 = Add $38 %7
+$ev46_lt = CmpLt %5 %6
+$ev46_dn = MaskNot $ev46_lt
+BrIf $ev46_dn 1
+$ev46_src = Add 197632 %5
+$ev46_b = RegionLoad u8x1 24 $ev46_src
+$ev46_dst = Add $ev46_cur %5
+RegionStore u8x1 27 $ev46_dst $ev46_b
+%5 = Add %5 1
 Br 0
 End
+End
+RegionStore 20 80 $ev46_end
 End
 End 0
 # func 47: lookup_direct_conv_id(i64) -> i64

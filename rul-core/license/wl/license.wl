@@ -2119,8 +2119,19 @@ export func shutdown() {
   cfg_zero(CFG_KEY, 2048);
   cfg_zero(CFG_HTTP_BODY, 16384);
   sv::zero();
-  if (lmeta[M_TLS_CTX_VER] >= 0) { tls::ctx_free(lmeta[M_TLS_CTX_VER]); }
-  if (lmeta[M_TLS_CTX_NOVER] >= 0) { tls::ctx_free(lmeta[M_TLS_CTX_NOVER]); }
+  if (lmeta[M_TLS_CTX_VER] >= 0) { tls::ctx_free(lmeta[M_TLS_CTX_VER]); lmeta[M_TLS_CTX_VER] = -1; }
+  if (lmeta[M_TLS_CTX_NOVER] >= 0) { tls::ctx_free(lmeta[M_TLS_CTX_NOVER]); lmeta[M_TLS_CTX_NOVER] = -1; }
+  return 0;
+}
+
+// Per-call cleanup for stateless RLFX calls: frees TLS contexts and zeroes secret RAM without closing active OAuth listen_fd.
+export func cleanup_call() {
+  st_zero(ST_AT, 90880);
+  cfg_zero(CFG_KEY, 2048);
+  cfg_zero(CFG_HTTP_BODY, 16384);
+  sv::zero();
+  if (lmeta[M_TLS_CTX_VER] >= 0) { tls::ctx_free(lmeta[M_TLS_CTX_VER]); lmeta[M_TLS_CTX_VER] = -1; }
+  if (lmeta[M_TLS_CTX_NOVER] >= 0) { tls::ctx_free(lmeta[M_TLS_CTX_NOVER]); lmeta[M_TLS_CTX_NOVER] = -1; }
   return 0;
 }
 
