@@ -1586,5 +1586,365 @@ while True:
         expect(combined).not.toContain(bad.forbiddenLeak);
       }
     }
-  });
+  }, 20000);
+
+  test("Google OAuth PKCE S256 (RS #735): happy path, non-blocking poll, favicon 404, error/invalid/exchange-fail, cancel, timeout, unconfigured, zero secret leaks", async () => {
+    const AUTH_CODE = "pkce_auth_code_secret_987654321+a/b=c\"d";
+    const ACCESS_TOKEN = "tok_google_access_secret_alpha_9911";
+    const REFRESH_TOKEN = "tok_google_refresh_secret_beta_8822";
+    const ANON_KEY = "test_loopback_google_anon_key";
+    const USER_ID = "user-google-uuid-7350";
+    const USER_EMAIL = "google.user@example.com";
+    const RAW_ERR_DESC = "Sensitive_Internal_Reason_<script>alert(1)</script>";
+
+    async function isPortClosed(urlStr: string): Promise<boolean> {
+      try {
+        await fetch(urlStr, { signal: AbortSignal.timeout(500) });
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    // 7. Unconfigured -> -230 LICENSE_UNCONFIGURED
+    {
+      const wu = new LicenseWorkerHarness(["--secret-store", "env"], {
+        RSALE_OAUTH_NO_BROWSER: "1",
+      });
+      const res = await wu.call(1, "license.signInWithGoogle", {});
+      expect(res.err).toEqual({ code: -230, message: "LICENSE_UNCONFIGURED" });
+      const canc = await wu.call(2, "license.cancelGoogleSignIn", {});
+      expect(canc.ok).toEqual({ canceled: false });
+      expect(await wu.close()).toBe(0);
+    }
+
+    let exchangeMode: "ok" | "http500" | "missing_fields" = "ok";
+    let lastPkceBody: { auth_code?: string; code_verifier?: string } | null = null;
+    let lastApiKey = "";
+    let lastContentType = "";
+    let checkDeviceHits = 0;
+    let userDevicesHits = 0;
+    const seenVerifiers: string[] = [];
+
+    const mockSupabase = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const auth = req.headers.get("authorization") ?? "";
+
+        if (req.method === "POST" && url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "pkce") {
+          lastApiKey = req.headers.get("apikey") ?? "";
+          lastContentType = req.headers.get("content-type") ?? "";
+          lastPkceBody = (await req.json()) as { auth_code?: string; code_verifier?: string };
+          if (lastPkceBody.code_verifier) {
+            seenVerifiers.push(lastPkceBody.code_verifier);
+          }
+          if (exchangeMode === "http500") {
+            return Response.json({ error: "server_error" }, { status: 500 });
+          }
+          if (exchangeMode === "missing_fields") {
+            return Response.json({ token_type: "bearer" }, { status: 200 });
+          }
+          return Response.json({
+            access_token: ACCESS_TOKEN,
+            refresh_token: REFRESH_TOKEN,
+            expires_in: 3600,
+            user: { id: USER_ID, email: USER_EMAIL },
+          });
+        }
+
+        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
+          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          return Response.json({ id: USER_ID, email: USER_EMAIL });
+        }
+
+        if (req.method === "POST" && url.pathname === "/rest/v1/rpc/check_or_register_device") {
+          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          checkDeviceHits += 1;
+          return Response.json({
+            allowed: true,
+            reason: "device_registered",
+            device_id: "770e8400-e29b-41d4-a716-446655440735",
+            plan_id: "pro",
+            expires_at: "2027-12-31T00:00:00Z",
+            max_devices: 3,
+            current_devices: 1,
+          });
+        }
+
+        if (req.method === "GET" && url.pathname === "/rest/v1/user_devices") {
+          if (auth !== `Bearer ${ACCESS_TOKEN}`) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          userDevicesHits += 1;
+          return Response.json([
+            {
+              id: "770e8400-e29b-41d4-a716-446655440735",
+              user_id: USER_ID,
+              hardware_id: "HWID-7350-0000-0000-0001",
+              device_name: "example-workstation",
+              os_info: "linux (x86_64)",
+              status: "active",
+              last_active: "2027-01-02T00:00:00Z",
+              created_at: "2027-01-02T00:00:00Z",
+            },
+          ]);
+        }
+
+        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
+          return new Response("", { status: 204 });
+        }
+
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const secretsDir = join(tempRoot, "google-oauth-secrets");
+    mkdirSync(secretsDir, { recursive: true });
+    const baseEnv = {
+      RUSTSALE_SUPABASE_URL: `http://127.0.0.1:${mockSupabase.port}`,
+      RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
+      RSALE_OAUTH_NO_BROWSER: "1",
+      HOSTNAME: "example-host",
+      USER: "example-user",
+    };
+
+    try {
+      // 1. Happy path + non-blocking poll + /favicon.ico 404 + PKCE S256 math + vault 0600 + events + status
+      {
+        const w = new LicenseWorkerHarness(
+          ["--secret-store", "file", "--secrets-dir", secretsDir],
+          baseEnv,
+        );
+
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const ok = startRes.ok as {
+          pending: boolean;
+          auth_url: string;
+          redirect_to: string;
+          expires_in_ms: number;
+        };
+        expect(ok.pending).toBe(true);
+        expect(ok.expires_in_ms).toBe(180000);
+        expect(ok.redirect_to).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+
+        const authUrl = new URL(ok.auth_url);
+        expect(`${authUrl.protocol}//${authUrl.host}${authUrl.pathname}`).toBe(
+          `http://127.0.0.1:${mockSupabase.port}/auth/v1/authorize`,
+        );
+        expect(authUrl.searchParams.get("provider")).toBe("google");
+        expect(authUrl.searchParams.get("code_challenge_method")).toBe("s256");
+        expect(authUrl.searchParams.get("redirect_to")).toBe(ok.redirect_to);
+        const challenge = authUrl.searchParams.get("code_challenge") ?? "";
+        expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+        // Non-blocking: ping & license.status must respond immediately while OAuth is pending
+        const t0 = Date.now();
+        expect(await w.call(2, "ping")).toEqual({ id: 2, ok: "pong" });
+        const pendingSt = await w.call(3, "license.status", {});
+        expect((pendingSt.ok as { verified: boolean }).verified).toBe(false);
+        expect(Date.now() - t0).toBeLessThan(1500);
+
+        // /favicon.ico must return 404 + Cache-Control: no-store AND keep listener alive
+        const origin = new URL(ok.redirect_to).origin;
+        const favRes = await fetch(`${origin}/favicon.ico`);
+        expect(favRes.status).toBe(404);
+        expect(favRes.headers.get("cache-control")).toBe("no-store");
+
+        // Real /callback with URL-encoded auth_code -> 200 UTF-8 HTML + PKCE exchange + events
+        const licChangedP = w.waitForEvent(
+          "license-changed",
+          (d) => d.verified === true,
+          6000,
+        );
+        const authDoneP = w.waitForEvent(
+          "license-google-auth",
+          (d) => d.status === "completed",
+          6000,
+        );
+        const cbRes = await fetch(
+          `${ok.redirect_to}?code=${encodeURIComponent(AUTH_CODE)}`,
+        );
+        expect(cbRes.status).toBe(200);
+        expect(cbRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(cbRes.headers.get("cache-control")).toBe("no-store");
+        expect(cbRes.headers.get("x-content-type-options")).toBe("nosniff");
+        const cbHtml = await cbRes.text();
+        expect(cbHtml).toContain("RSale");
+
+        const [licEv, authEv] = await Promise.all([licChangedP, authDoneP]);
+        expect(licEv.verified).toBe(true);
+        expect((licEv.user as { email: string }).email).toBe(USER_EMAIL);
+        expect(authEv).toEqual({ status: "completed" });
+
+        // Verify Supabase PKCE exchange payload & SHA256(code_verifier) === code_challenge
+        expect(lastApiKey).toBe(ANON_KEY);
+        expect(lastContentType).toContain("application/json");
+        expect(lastPkceBody?.auth_code).toBe(AUTH_CODE);
+        const verifier = lastPkceBody?.code_verifier ?? "";
+        expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        const expectedChallenge = createHash("sha256")
+          .update(verifier)
+          .digest("base64")
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replace(/=+$/g, "");
+        expect(expectedChallenge).toBe(challenge);
+
+        // Verify check_or_register_device & user_devices were called
+        expect(checkDeviceHits).toBe(1);
+        expect(userDevicesHits).toBe(1);
+
+        // Verify session persisted to secret_vault with 0600 permissions
+        const vaultFile = join(secretsDir, "license_session.secret");
+        expect(existsSync(vaultFile)).toBe(true);
+        expect(statSync(vaultFile).mode & 0o777).toBe(0o600);
+
+        // Single-use: loopback listener must be closed immediately
+        expect(await isPortClosed(ok.redirect_to)).toBe(true);
+
+        // license.status now reflects verified: true + user.email
+        const stAfter = await w.call(4, "license.status", {});
+        const snapAfter = stAfter.ok as { verified: boolean; user: { id: string; email: string } };
+        expect(snapAfter.verified).toBe(true);
+        expect(snapAfter.user).toEqual({ id: USER_ID, email: USER_EMAIL });
+
+        // 8. Zero secret leakage across all stdout lines and stderr
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        expect(allOut).not.toContain(ACCESS_TOKEN);
+        expect(allOut).not.toContain(REFRESH_TOKEN);
+        expect(allOut).not.toContain(verifier);
+        expect(allOut).not.toContain(AUTH_CODE);
+
+        expect(await w.close()).toBe(0);
+      }
+
+      // 2. Browser error callback (?error=access_denied&error_description=...)
+      {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(
+          `${redirectTo}?error=access_denied&error_description=${encodeURIComponent(RAW_ERR_DESC)}`,
+        );
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        const html = await res.text();
+        expect(html).not.toContain("Sensitive_Internal_Reason");
+        expect(html).not.toContain("<script>");
+
+        const ev = await errEvP;
+        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_DENIED" });
+        expect(await isPortClosed(redirectTo)).toBe(true);
+
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        expect(allOut).not.toContain("Sensitive_Internal_Reason");
+        expect(await w.close()).toBe(0);
+      }
+
+      // 3. Missing code (/callback and /callback?foo=bar)
+      for (const suffix of ["", "?foo=bar", "?code="]) {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(`${redirectTo}${suffix}`);
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        const ev = await errEvP;
+        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_INVALID_CALLBACK" });
+        expect(await isPortClosed(redirectTo)).toBe(true);
+        expect(await w.close()).toBe(0);
+      }
+
+      // 4. Exchange failures (HTTP 500 & HTTP 200 missing access_token/user)
+      for (const mode of ["http500", "missing_fields"] as const) {
+        exchangeMode = mode;
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const startRes = await w.call(1, "license.signInWithGoogle", {});
+        const redirectTo = (startRes.ok as { redirect_to: string }).redirect_to;
+
+        const errEvP = w.waitForEvent("license-google-auth", undefined, 5000);
+        const res = await fetch(`${redirectTo}?code=fail_code_${mode}`);
+        expect(res.status).toBe(502);
+        expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        const ev = await errEvP;
+        expect(ev).toEqual({ status: "error", code: "LICENSE_OAUTH_EXCHANGE_FAILED" });
+        expect(await isPortClosed(redirectTo)).toBe(true);
+
+        const allOut = w.allLines.join("\n") + "\n" + w.stderrText;
+        expect(allOut).not.toContain(`fail_code_${mode}`);
+        for (const v of seenVerifiers) {
+          expect(allOut).not.toContain(v);
+        }
+        expect(await w.close()).toBe(0);
+      }
+      exchangeMode = "ok";
+
+      // 5. Cancel via license.cancelGoogleSignIn + re-start closes old port + signOut aborts listener
+      {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const s1 = await w.call(1, "license.signInWithGoogle", {});
+        const redir1 = (s1.ok as { redirect_to: string }).redirect_to;
+
+        // Re-starting signInWithGoogle closes old listener and opens a new one
+        const s2 = await w.call(2, "license.signInWithGoogle", {});
+        const redir2 = (s2.ok as { redirect_to: string }).redirect_to;
+        expect(redir2).not.toBe(redir1);
+        expect(await isPortClosed(redir1)).toBe(true);
+
+        const cancEvP = w.waitForEvent("license-google-auth", undefined, 4000);
+        const canc1 = await w.call(3, "license.cancelGoogleSignIn", {});
+        expect(canc1.ok).toEqual({ canceled: true });
+        expect(await cancEvP).toEqual({ status: "canceled" });
+        expect(await isPortClosed(redir2)).toBe(true);
+
+        // Second cancel is idempotent -> { canceled: false }
+        const canc2 = await w.call(4, "license.cancelGoogleSignIn", {});
+        expect(canc2.ok).toEqual({ canceled: false });
+
+        // signOut closes any open OAuth listener cleanly
+        const s3 = await w.call(5, "license.signInWithGoogle", {});
+        const redir3 = (s3.ok as { redirect_to: string }).redirect_to;
+        await w.call(6, "license.signOut", {});
+        expect(await isPortClosed(redir3)).toBe(true);
+
+        expect(await w.close()).toBe(0);
+      }
+
+      // 6. Timeout (short timeout_ms = 800)
+      {
+        const w = new LicenseWorkerHarness(["--secret-store", "env"], baseEnv);
+        const tStart = Date.now();
+        const startRes = await w.call(1, "license.signInWithGoogle", { timeout_ms: 800 });
+        const ok = startRes.ok as { redirect_to: string; expires_in_ms: number };
+        expect(ok.expires_in_ms).toBe(800);
+
+        const toEv = await w.waitForEvent("license-google-auth", undefined, 4000);
+        const elapsed = Date.now() - tStart;
+        expect(toEv).toEqual({ status: "timeout", code: "LICENSE_OAUTH_TIMEOUT" });
+        expect(elapsed).toBeGreaterThanOrEqual(700);
+        expect(elapsed).toBeLessThan(3500);
+        expect(await isPortClosed(ok.redirect_to)).toBe(true);
+
+        expect(await w.close()).toBe(0);
+      }
+    } finally {
+      mockSupabase.stop(true);
+    }
+  }, 30000);
 });

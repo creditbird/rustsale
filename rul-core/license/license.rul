@@ -84,12 +84,24 @@ import func baked::url_len 113
 import func baked::url_byte 114
 import func baked::key_len 115
 import func baked::key_byte 116
+import func lic_oauth::init 118
+import func lic_oauth::shutdown 119
+import func lic_oauth::abort_silent 120
+import func lic_oauth::listen_fd 121
+import func lic_oauth::next_wait_ms 122
+import func lic_oauth::start 123
+import func lic_oauth::cancel 124
+import func lic_oauth::check_timeout 125
+import func lic_oauth::accept_and_prepare 126
+import func lic_oauth::finish_exchange 127
 export func lic::init 107
 export func lic::dispatch_op 108
 export func lic::poll_tick 109
 export func lic::next_poll_wait_ms 110
 export func lic::pop_event 111
 export func lic::shutdown 112
+export func lic::oauth_listen_fd 128
+export func lic::oauth_on_readable 129
 
 ffi 0 lib="libc.so.6" sym="getaddrinfo" params=ptr_nul,ptr_nul,ptr_ro,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="freeaddrinfo" params=i64 ret=void worker_safe=true
@@ -252,6 +264,18 @@ proof auto rule=func_sig target=baked::url_byte lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=baked::key_len lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=baked::key_byte lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=117 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=lic_oauth::init lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic_oauth::shutdown lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic_oauth::abort_silent lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic_oauth::listen_fd lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic_oauth::next_wait_ms lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=lic_oauth::start lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=lic_oauth::cancel lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic_oauth::check_timeout lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=lic_oauth::accept_and_prepare lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic_oauth::finish_exchange lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=lic::oauth_listen_fd lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=lic::oauth_on_readable lo=0 hi=0 witness=i64
 
 func_region_effect func=base64::init slots=0,1 pre=owned post=owned
 func_region_effect func=base64::decode_url slots=0,1 pre=owned post=owned
@@ -354,23 +378,35 @@ func_region_effect func=97 slots=2..=14,19..=26 pre=owned post=owned
 func_region_effect func=98 slots=2..=14,19..=26 pre=owned post=owned
 func_region_effect func=99 slots=2..=14,19..=26 pre=owned post=owned
 func_region_effect func=100 slots=2..=5,23..=26 pre=owned post=owned
-func_region_effect func=101 slots=2..=14,19..=26 pre=owned post=owned
+func_region_effect func=101 slots=0..=15,17..=26 pre=owned post=owned
 func_region_effect func=102 slots=2..=14,23..=26 pre=owned post=owned
-func_region_effect func=103 slots=2..=14,19..=26 pre=owned post=owned
+func_region_effect func=103 slots=0..=15,17..=26 pre=owned post=owned
 func_region_effect func=104 slots=2..=14,19..=26 pre=owned post=owned
 func_region_effect func=105 slots=2..=14,19..=26 pre=owned post=owned
 func_region_effect func=106 slots=2..=5,24..=26 pre=owned post=owned
 func_region_effect func=lic::init slots=0..=26 pre=owned post=owned
-func_region_effect func=lic::dispatch_op slots=2..=14,19..=26 pre=owned post=owned
-func_region_effect func=lic::poll_tick slots=2..=14,19..=26 pre=owned post=owned
-func_region_effect func=lic::next_poll_wait_ms slots=26 pre=owned post=owned
+func_region_effect func=lic::dispatch_op slots=0..=15,17..=26 pre=owned post=owned
+func_region_effect func=lic::poll_tick slots=0..=15,17..=26 pre=owned post=owned
+func_region_effect func=lic::next_poll_wait_ms slots=0..=5,15,17,18,23..=26 pre=owned post=owned
 func_region_effect func=lic::pop_event slots=24..=26 pre=owned post=owned
-func_region_effect func=lic::shutdown slots=6,19..=24,26 pre=owned post=owned
+func_region_effect func=lic::shutdown slots=0..=6,15,17..=26 pre=owned post=owned
 func_region_effect func=baked::url_len slots=none pre=owned post=owned
 func_region_effect func=baked::url_byte slots=none pre=owned post=owned
 func_region_effect func=baked::key_len slots=none pre=owned post=owned
 func_region_effect func=baked::key_byte slots=none pre=owned post=owned
 func_region_effect func=117 slots=2,3 pre=owned post=owned
+func_region_effect func=lic_oauth::init slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::shutdown slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::abort_silent slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::listen_fd slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::next_wait_ms slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::start slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::cancel slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::check_timeout slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::accept_and_prepare slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic_oauth::finish_exchange slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic::oauth_listen_fd slots=0..=5,15,17,18,23..=26 pre=owned post=owned
+func_region_effect func=lic::oauth_on_readable slots=0..=15,17..=26 pre=owned post=owned
 
 # func 41: now_unix_sec()
 Func 41
@@ -8464,6 +8500,7 @@ End %tel
 # func 101: op_sign_in(alen)
 Func 101
 local %alen = 0
+_ = Call lic_oauth::abort_silent()
 $f101_w_1 = RegionLoad i64x1 26 1
 $f101_eq_2 = CmpEq $f101_w_1 1
 $f101_not_3 = MaskNot $f101_eq_2
@@ -8888,6 +8925,7 @@ End 11
 
 # func 103: op_sign_out()
 Func 103
+_ = Call lic_oauth::abort_silent()
 $f103_call_1 = Call 82()
 $f103_w_2 = RegionLoad i64x1 26 1
 $f103_eq_3 = CmpEq $f103_w_2 1
@@ -10115,6 +10153,7 @@ If $f107_eq_112
 Else
   _ = Call 81(0, 1611, 12)
 End
+_ = Call lic_oauth::init()
 RegionStore i64x1 26 0 1
 End 0
 
@@ -10172,12 +10211,32 @@ If $f108_eq_19
   $f108_call_20 = Call 106(%alen)
   Return $f108_call_20
 End
+$f108_eq_22 = CmpEq %op 11
+If $f108_eq_22
+  $f108_call_23 = Call lic_oauth::start(%alen)
+  Return $f108_call_23
+End
+$f108_eq_24 = CmpEq %op 12
+If $f108_eq_24
+  $f108_call_25 = Call lic_oauth::cancel()
+  $f108_evl_26 = RegionLoad i64x1 26 171
+  $f108_gt_27 = CmpGt $f108_evl_26 0
+  If $f108_gt_27
+    _ = Call 77(786432, $f108_evl_26)
+  End
+  Return $f108_call_25
+End
 $f108_call_21 = Call 69(-104, 2482, 14)
 End $f108_call_21
 
 # func 109: lic::poll_tick(now_ms)
 Func 109
 local %now_ms = 0
+$f109_oa_ev = Call lic_oauth::check_timeout(%now_ms)
+$f109_oa_gt = CmpGt $f109_oa_ev 0
+If $f109_oa_gt
+  _ = Call 77(786432, $f109_oa_ev)
+End
 $f109_w_1 = RegionLoad i64x1 26 55
 $f109_eq_2 = CmpEq $f109_w_1 1
 $f109_not_3 = MaskNot $f109_eq_2
@@ -10297,24 +10356,32 @@ End $f109_w_61
 # func 110: lic::next_poll_wait_ms(now_ms)
 Func 110
 local %now_ms = 0
+local %pw = 1
+%pw = 200
 $f110_w_1 = RegionLoad i64x1 26 55
 $f110_eq_2 = CmpEq $f110_w_1 1
-$f110_not_3 = MaskNot $f110_eq_2
-If $f110_not_3
-  Return 200
+If $f110_eq_2
+  $f110_w_4 = RegionLoad i64x1 26 58
+  $f110_sub_5 = Sub $f110_w_4 %now_ms
+  $f110_gt_6 = CmpGt $f110_sub_5 0
+  $f110_not_7 = MaskNot $f110_gt_6
+  If $f110_not_7
+    %pw = 0
+  Else
+    $f110_gt_8 = CmpGt $f110_sub_5 100
+    If $f110_gt_8
+      %pw = 100
+    Else
+      %pw = $f110_sub_5
+    End
+  End
 End
-$f110_w_4 = RegionLoad i64x1 26 58
-$f110_sub_5 = Sub $f110_w_4 %now_ms
-$f110_gt_6 = CmpGt $f110_sub_5 0
-$f110_not_7 = MaskNot $f110_gt_6
-If $f110_not_7
-  Return 0
+$f110_ow = Call lic_oauth::next_wait_ms(%now_ms)
+$f110_olt = CmpLt $f110_ow %pw
+If $f110_olt
+  Return $f110_ow
 End
-$f110_gt_8 = CmpGt $f110_sub_5 100
-If $f110_gt_8
-  Return 100
-End
-End $f110_sub_5
+End %pw
 
 # func 111: lic::pop_event(doff)
 Func 111
@@ -10374,6 +10441,7 @@ End $f111_w_4
 
 # func 112: lic::shutdown()
 Func 112
+_ = Call lic_oauth::shutdown()
 RegionStore i64x1 26 55 0
 local %_z_i = 0
 %_z_i = 0
@@ -10549,4 +10617,255 @@ If $f117_has_dot
   End
 End
 End %val
+
+# func 128: lic::oauth_listen_fd() -> fd or -1
+Func 128
+$f128_fd = Call lic_oauth::listen_fd()
+End $f128_fd
+
+# func 129: lic::oauth_on_readable() -> queued event count
+Func 129
+local %rc = 0
+local %evl = 1
+local %status = 2
+local %rlen = 3
+local %_i = 4
+local %ok = 5
+local %u_idx = 6
+local %uid_l = 7
+local %em_l = 8
+local %ea = 9
+%rc = Call lic_oauth::accept_and_prepare()
+$f129_is0 = CmpEq %rc 0
+If $f129_is0
+  Return 0
+End
+$f129_neg = CmpLt %rc 0
+If $f129_neg
+  %evl = RegionLoad i64x1 26 171
+  $f129_evgt = CmpGt %evl 0
+  If $f129_evgt
+    _ = Call 77(786432, %evl)
+  End
+  $f129_q1 = RegionLoad i64x1 26 65
+  Return $f129_q1
+End
+$f129_plen = RegionLoad i64x1 26 169
+$f129_blen = RegionLoad i64x1 26 170
+%status = Call 76(2, $f129_plen, $f129_blen, 0)
+%_i = 0
+Block
+  Loop
+    $f129_ltx = CmpLt %_i 4096
+    $f129_dtx = MaskNot $f129_ltx
+    BrIf $f129_dtx 1
+    $f129_ztx = Cast u8x1 0
+    RegionStore u8x1 10 %_i $f129_ztx
+    $f129_itx = Add %_i 1
+    %_i = $f129_itx
+    Br 0
+  End
+End
+%ok = 0
+%rlen = RegionLoad i64x1 26 73
+$f129_eq200 = CmpEq %status 200
+$f129_rpos = CmpGt %rlen 0
+$f129_rover = CmpGt %rlen 524288
+$f129_rfit = MaskNot $f129_rover
+$f129_rok = MaskAnd $f129_rpos $f129_rfit
+$f129_do_parse = MaskAnd $f129_eq200 $f129_rok
+If $f129_do_parse
+    %_i = 0
+    Block
+      Loop
+        $f129_lt1 = CmpLt %_i %rlen
+        $f129_dn1 = MaskNot $f129_lt1
+        BrIf $f129_dn1 1
+        $f129_b1 = RegionLoad u8x1 12 %_i
+        RegionStore u8x1 2 %_i $f129_b1
+        $f129_z0 = Cast u8x1 0
+        RegionStore u8x1 12 %_i $f129_z0
+        $f129_inc1 = Add %_i 1
+        %_i = $f129_inc1
+        Br 0
+      End
+    End
+    $f129_nc = Call json::parse(%rlen)
+    $f129_ncok = CmpGt $f129_nc 0
+    $f129_k0 = Call json::node_kind(0)
+    $f129_isobj = CmpEq $f129_k0 7
+    $f129_pok = MaskAnd $f129_ncok $f129_isobj
+    If $f129_pok
+      $f129_ati = Call 61(0, 1851, 12)
+      %u_idx = Call 61(0, 1896, 4)
+      $f129_at_ok = CmpLt $f129_ati 0
+      $f129_at_has = MaskNot $f129_at_ok
+      $f129_u_ok = CmpLt %u_idx 0
+      $f129_u_has = MaskNot $f129_u_ok
+      $f129_both1 = MaskAnd $f129_at_has $f129_u_has
+      If $f129_both1
+        $f129_atk = Call json::node_kind($f129_ati)
+        $f129_uk = Call json::node_kind(%u_idx)
+        $f129_ats = CmpEq $f129_atk 5
+        $f129_uo = CmpEq $f129_uk 7
+        $f129_both2 = MaskAnd $f129_ats $f129_uo
+        If $f129_both2
+          $f129_uidi = Call 61(%u_idx, 1791, 2)
+          $f129_uid_neg = CmpLt $f129_uidi 0
+          $f129_uid_has = MaskNot $f129_uid_neg
+          If $f129_uid_has
+            $f129_uidk = Call json::node_kind($f129_uidi)
+            $f129_uids = CmpEq $f129_uidk 5
+            If $f129_uids
+              $f129_atl = Call 62(0, 1851, 12, 0)
+              $f129_rtl = Call 62(0, 1863, 13, 73728)
+              %uid_l = Call 62(%u_idx, 1791, 2, 90112)
+              %em_l = Call 62(%u_idx, 1793, 5, 90368)
+              $f129_emneg = CmpLt %em_l 0
+              If $f129_emneg
+                %em_l = 0
+              End
+              %ea = -1
+              $f129_eai = Call 61(0, 1876, 10)
+              $f129_ea_neg = CmpLt $f129_eai 0
+              $f129_ea_has = MaskNot $f129_ea_neg
+              If $f129_ea_has
+                $f129_eak = Call json::node_kind($f129_eai)
+                $f129_ean = CmpEq $f129_eak 4
+                If $f129_ean
+                  $f129_eav = Call json::read_i64($f129_eai)
+                  $f129_east = Call json::last_status()
+                  $f129_eaok1 = CmpEq $f129_east 0
+                  $f129_eaok2 = CmpGt $f129_eav 0
+                  $f129_eaok = MaskAnd $f129_eaok1 $f129_eaok2
+                  If $f129_eaok
+                    %ea = $f129_eav
+                  End
+                End
+              End
+              $f129_ealt0 = CmpLt %ea 0
+              If $f129_ealt0
+                $f129_eii = Call 61(0, 1886, 10)
+                $f129_ei_neg = CmpLt $f129_eii 0
+                $f129_ei_has = MaskNot $f129_ei_neg
+                If $f129_ei_has
+                  $f129_eik = Call json::node_kind($f129_eii)
+                  $f129_ein = CmpEq $f129_eik 4
+                  If $f129_ein
+                    $f129_eiv = Call json::read_i64($f129_eii)
+                    $f129_eist = Call json::last_status()
+                    $f129_eiok1 = CmpEq $f129_eist 0
+                    $f129_eiok2 = CmpGt $f129_eiv 0
+                    $f129_eiok = MaskAnd $f129_eiok1 $f129_eiok2
+                    If $f129_eiok
+                      $f129_now = Call 41()
+                      $f129_ea_c = Add $f129_now $f129_eiv
+                      %ea = $f129_ea_c
+                    End
+                  End
+                End
+              End
+              $f129_atpos = CmpGt $f129_atl 0
+              $f129_uidpos = CmpGt %uid_l 0
+              $f129_tokok = MaskAnd $f129_atpos $f129_uidpos
+              If $f129_tokok
+                RegionStore i64x1 26 23 $f129_atl
+                $f129_rtpos = CmpGt $f129_rtl 0
+                If $f129_rtpos
+                  RegionStore i64x1 26 24 $f129_rtl
+                Else
+                  RegionStore i64x1 26 24 0
+                End
+                RegionStore i64x1 26 25 %ea
+                RegionStore i64x1 26 26 %uid_l
+                RegionStore i64x1 26 27 %em_l
+                $f129_ps = Call 83()
+                $f129_psneg = CmpLt $f129_ps 0
+                If $f129_psneg
+                  RegionStore i64x1 26 22 0
+                Else
+                  %ok = 1
+                End
+              End
+              $f129_notok = CmpEq %ok 0
+              If $f129_notok
+                %_i = 0
+                Block
+                  Loop
+                    $f129_lt4 = CmpLt %_i 90112
+                    $f129_dn4 = MaskNot $f129_lt4
+                    BrIf $f129_dn4 1
+                    $f129_z3 = Cast u8x1 0
+                    RegionStore u8x1 24 %_i $f129_z3
+                    $f129_inc4 = Add %_i 1
+                    %_i = $f129_inc4
+                    Br 0
+                  End
+                End
+                RegionStore i64x1 26 22 0
+                RegionStore i64x1 26 23 0
+                RegionStore i64x1 26 24 0
+              End
+            End
+          End
+        End
+      End
+    End
+    %_i = 0
+    Block
+      Loop
+        $f129_lt2 = CmpLt %_i %rlen
+        $f129_dn2 = MaskNot $f129_lt2
+        BrIf $f129_dn2 1
+        $f129_z1 = Cast u8x1 0
+        RegionStore u8x1 2 %_i $f129_z1
+        $f129_inc2 = Add %_i 1
+        %_i = $f129_inc2
+        Br 0
+      End
+    End
+    %_i = 0
+    Block
+      Loop
+        $f129_lt3 = CmpLt %_i 8192
+        $f129_dn3 = MaskNot $f129_lt3
+        BrIf $f129_dn3 1
+        $f129_z2 = Cast u8x1 0
+        RegionStore u8x1 5 %_i $f129_z2
+        $f129_inc3 = Add %_i 1
+        %_i = $f129_inc3
+        Br 0
+      End
+    End
+Else
+  If $f129_rok
+    %_i = 0
+    Block
+      Loop
+        $f129_ltb = CmpLt %_i %rlen
+        $f129_dnb = MaskNot $f129_ltb
+        BrIf $f129_dnb 1
+        $f129_zb = Cast u8x1 0
+        RegionStore u8x1 12 %_i $f129_zb
+        $f129_incb = Add %_i 1
+        %_i = $f129_incb
+        Br 0
+      End
+    End
+  End
+End
+$f129_isok = CmpEq %ok 1
+If $f129_isok
+  RegionStore i64x1 26 22 1
+  RegionStore i64x1 26 21 1
+  RegionStore i64x1 26 62 0
+  _ = Call 95(1)
+  %evl = Call lic_oauth::finish_exchange(1)
+  _ = Call 77(786432, %evl)
+Else
+  %evl = Call lic_oauth::finish_exchange(0)
+  _ = Call 77(786432, %evl)
+End
+$f129_q2 = RegionLoad i64x1 26 65
+End $f129_q2
 
