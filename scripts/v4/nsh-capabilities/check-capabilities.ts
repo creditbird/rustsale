@@ -152,6 +152,10 @@ const TG_STREAM_USE = /\btelegram\.streamMedia\b/u;
  * Note (RS #742): `WORKER_PROGRAM` in `app/worker/locate.ts` is kept strictly for legacy `transport: "process"`
  * test compatibility; production `app/` runs `librsale_worker` in-process via `nsh-rul` and must not grant
  * `/opt/rsale/rsale-rul-worker` in `capabilities.process.execute`.
+ * Note (RS #743): `RUL_SIDECAR_SPECS.{media,util}.program` in `app/sidecars/rulSidecar.ts` are kept strictly for
+ * legacy `RulSidecarClient` test compatibility; production `app/` runs `librsale_media` and `librsale_util`
+ * in-process via `nsh-rul` (`app/sidecars/rulTransport.ts`) and must not grant `/opt/rsale/rsale-media-worker` or
+ * `/opt/rsale/rsale-util-worker` in `capabilities.process.execute`.
  */
 const PROGRAM_LITERALS: RegExp[] = [
   /\bprogram:\s*"([^"]+)"/gu,

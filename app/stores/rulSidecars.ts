@@ -1,27 +1,47 @@
 /**
- * RS-V4 #380 (M4): reactive store & RPC routers for the 4 new pure-Rul sidecars
- * (`rsale-license-worker`, `rsale-util-worker`, `rsale-scraper-worker`, `rsale-media-worker`).
+ * RS-V4 #380 (M4) & RS #743 (Wave 2): reactive store & RPC routers for the 4 pure-Rul sidecars
+ * (`license`, `util`, `scraper`, `media`).
  *
- * Backwards-compatibility rule for unit tests:
- *   When a legacy test installs `useEngineCaller(fake)` without installing a sidecar-specific caller/factory
- *   override (`useRulSidecarCaller` / `useRulSidecarFactory`), calls transparently fall back to `callEngine`
- *   (identical to `engineBridge.ts`'s `defaultZaloCaller` pattern), so 100% of existing unit tests stay green.
- *   In production (no `useEngineCaller` mock) or when a sidecar override is installed, every op routes directly
- *   to its dedicated pure-Rul sidecar.
+ * Transport routing order (`callRulSidecar` & `ensureMediaWorkerReady`):
+ *   1. `useRulSidecarCaller` (`s.caller !== null`) -> invoke test caller (`ensureMediaWorkerReady` is a no-op).
+ *   2. `useRulSidecarFactory` (`s.factory !== null`) -> legacy `RulSidecarClient` child-process path
+ *      (preserves 100% compatibility with `RulSidecarIdleReap.test.ts`, `PerUserIsolation740.test.tsx`,
+ *      and `IdlePerfAndMessengerPoller.test.ts`).
+ *   3. `useEngineCaller` (`hasEngineCallerOverride()` without sidecar overrides) -> fallback `callEngine`
+ *      (`ensureMediaWorkerReady` is a no-op).
+ *   4. Production default:
+ *      - `"media"` & `"util"`: in-process `nsh-rul` (`RLFX` v1 `RulInProcessSidecar` over `librsale_media` /
+ *        `librsale_util`, zero `process.spawn` cold start, zero 45 s idle-reap, RS #451 `media.sweepSpools`,
+ *        RS #740 per-user `close()` cleanup).
+ *      - `"license"` & `"scraper"`: persistent child-process `RulSidecarClient` (scheduled for Wave 3 `#744`).
  */
 import process from "process";
 import { signal } from "nsh";
 import {
+  IN_PROCESS_SIDECAR_KINDS,
+  type InProcessSidecarKind,
+  isInProcessSidecarKind,
+} from "../sidecars/locate";
+import {
   RUL_SIDECAR_KINDS,
   RulSidecarClient,
-  type RulSidecarCallOptions,
+  type RulSidecarCallOptions as LegacyRulSidecarCallOptions,
   type RulSidecarClientOptions,
   type RulSidecarEvent,
   type RulSidecarKind,
   type RulSidecarState,
 } from "../sidecars/rulSidecar";
+import {
+  type AbortSignalLike,
+  RulInProcessSidecar,
+  type RulInProcessSidecarOptions,
+} from "../sidecars/rulTransport";
 import { WorkerError } from "../worker/errors";
 import { callEngine, hasEngineCallerOverride } from "./engineOps";
+
+export type RulSidecarCallOptions = LegacyRulSidecarCallOptions & {
+  signal?: AbortSignalLike;
+};
 
 export type RulSidecarCall = (
   op: string,
@@ -42,6 +62,8 @@ interface SidecarSlot {
   readonly restarts: ReturnType<typeof signal<number>>;
   readonly problem: ReturnType<typeof signal<string | null>>;
   client: RulSidecarClient | null;
+  inProcess: RulInProcessSidecar | null;
+  inProcessOpts: Partial<RulInProcessSidecarOptions> | null;
   factory: RulSidecarFactory | null;
   caller: RulSidecarCall | null;
   sleepFn: (ms: number) => Promise<void>;
@@ -55,6 +77,8 @@ function makeSlot(): SidecarSlot {
     restarts: signal(0),
     problem: signal<string | null>(null),
     client: null,
+    inProcess: null,
+    inProcessOpts: null,
     factory: null,
     caller: null,
     sleepFn: defaultSleep,
@@ -105,11 +129,54 @@ function syncSlot(kind: RulSidecarKind, c: RulSidecarClient, e: RulSidecarEvent 
   else if (e?.type === "ready") s.problem.set(null);
 }
 
+function resolveSidecarDataDir(kind: RulSidecarKind, explicitDataDir?: string): string {
+  const hostDataDir =
+    typeof process.dataDir === "string" && process.dataDir.trim() !== "" ? process.dataDir : null;
+  const dataDir =
+    kind === "license"
+      ? (explicitDataDir ??
+          licenseRootDataDir ??
+          hostDataDir ??
+          (defaultUserDataDir !== null && !/[/\\]users[/\\][0-9a-f-]{36}$/iu.test(defaultUserDataDir)
+            ? defaultUserDataDir
+            : null))
+      : (explicitDataDir ?? defaultUserDataDir ?? hostDataDir);
+  if (dataDir === null || dataDir === undefined) {
+    throw new Error(`this host has no data directory, so the ${kind} worker cannot start`);
+  }
+  return dataDir;
+}
+
 /** Tests only: override the client factory for one sidecar kind. */
 export function useRulSidecarFactory(kind: RulSidecarKind, factory: RulSidecarFactory | null): void {
   const s = slots[kind];
   s.factory = factory;
   s.client = null;
+  if (s.inProcess !== null) {
+    const old = s.inProcess;
+    s.inProcess = null;
+    void old.close().catch(() => undefined);
+  }
+  s.state.set("stopped");
+  s.restarts.set(0);
+  s.problem.set(null);
+}
+
+/**
+ * Tests only: inject in-process `nsh-rul` options (`openRulModule`, `rulModule`, `libPath`, `env`, `platform`,
+ * `timers`, `reapIntervalMs`, `onCoreEvent`) for `"media"` or `"util"`. Reset by `resetAllRulSidecarOverrides()`.
+ */
+export function useInProcessSidecarOptions(
+  kind: InProcessSidecarKind,
+  opts: Partial<RulInProcessSidecarOptions> | null,
+): void {
+  const s = slots[kind];
+  s.inProcessOpts = opts;
+  if (s.inProcess !== null) {
+    const old = s.inProcess;
+    s.inProcess = null;
+    void old.close().catch(() => undefined);
+  }
   s.state.set("stopped");
   s.restarts.set(0);
   s.problem.set(null);
@@ -126,17 +193,20 @@ export function useRulSidecarCaller(
   s.sleepFn = sleep ?? defaultSleep;
 }
 
-/** Tests only: reset all 4 sidecar caller and factory overrides. */
+/** Tests only: reset all 4 sidecar caller, factory, and in-process option overrides. */
 export function resetAllRulSidecarOverrides(): void {
   for (const kind of RUL_SIDECAR_KINDS) {
     useRulSidecarCaller(kind, null);
     useRulSidecarFactory(kind, null);
   }
+  for (const kind of IN_PROCESS_SIDECAR_KINDS) {
+    useInProcessSidecarOptions(kind, null);
+  }
 }
 
 export function hasRulSidecarOverride(kind: RulSidecarKind): boolean {
   const s = slots[kind];
-  return s.caller !== null || s.factory !== null;
+  return s.caller !== null || s.factory !== null || s.inProcessOpts !== null;
 }
 
 /** Returns (or lazily creates) the persistent `RulSidecarClient` for `kind`. */
@@ -146,20 +216,7 @@ export function rulSidecarClient(
 ): RulSidecarClient {
   const s = slots[kind];
   if (s.client !== null) return s.client;
-  const hostDataDir =
-    typeof process.dataDir === "string" && process.dataDir.trim() !== "" ? process.dataDir : null;
-  const dataDir =
-    kind === "license"
-      ? (opts.dataDir ??
-          licenseRootDataDir ??
-          hostDataDir ??
-          (defaultUserDataDir !== null && !/[/\\]users[/\\][0-9a-f-]{36}$/iu.test(defaultUserDataDir)
-            ? defaultUserDataDir
-            : null))
-      : (opts.dataDir ?? defaultUserDataDir ?? hostDataDir);
-  if (dataDir === null || dataDir === undefined) {
-    throw new Error(`this host has no data directory, so the ${kind} worker cannot start`);
-  }
+  const dataDir = resolveSidecarDataDir(kind, opts.dataDir);
   const make = s.factory ?? ((o: RulSidecarClientOptions) => new RulSidecarClient(o));
   const c = make({
     ...opts,
@@ -174,12 +231,61 @@ export function rulSidecarClient(
   return c;
 }
 
-/** Starts one pure-Rul sidecar; spawn failures are recorded in its problem signal, never thrown. */
+/** Returns (or lazily creates) the in-process `RulInProcessSidecar` for `"media"` or `"util"` (`RS #743`). */
+export function rulInProcessSidecar(
+  kind: InProcessSidecarKind,
+  opts: Partial<Omit<RulInProcessSidecarOptions, "kind">> = {},
+): RulInProcessSidecar {
+  const s = slots[kind];
+  const merged = { ...(s.inProcessOpts ?? {}), ...opts };
+  const dataDir = resolveSidecarDataDir(kind, merged.dataDir);
+  if (s.inProcess !== null && !s.inProcess.isClosed && s.inProcess.dataDir === dataDir) {
+    return s.inProcess;
+  }
+  if (s.inProcess !== null) {
+    const stale = s.inProcess;
+    s.inProcess = null;
+    void stale.close().catch(() => undefined);
+  }
+  const userOnStateChange = merged.onStateChange;
+  const inst = new RulInProcessSidecar({
+    ...merged,
+    kind,
+    dataDir,
+    onStateChange: (state, problem) => {
+      if (s.inProcess === inst) {
+        s.state.set(state);
+        if (problem !== undefined) s.problem.set(problem);
+        else if (state === "running") s.problem.set(null);
+      }
+      userOnStateChange?.(state, problem);
+    },
+  });
+  s.inProcess = inst;
+  return inst;
+}
+
+/** Starts one pure-Rul sidecar; failures are recorded in its problem signal, never thrown. */
 export function startRulSidecar(
   kind: RulSidecarKind,
   opts: Partial<Omit<RulSidecarClientOptions, "kind">> = {},
 ): void {
   const s = slots[kind];
+  if (s.factory === null && isInProcessSidecarKind(kind)) {
+    try {
+      const ip = rulInProcessSidecar(kind, opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {});
+      void ip.ensureReady().catch((e: unknown) => {
+        if (s.inProcess === ip) {
+          s.state.set("dead");
+          s.problem.set(e instanceof Error ? e.message : String(e));
+        }
+      });
+    } catch (e) {
+      s.state.set("dead");
+      s.problem.set(e instanceof Error ? e.message : String(e));
+    }
+    return;
+  }
   try {
     const c = rulSidecarClient(kind, opts);
     c.start();
@@ -190,22 +296,47 @@ export function startRulSidecar(
   }
 }
 
-/** Stops one pure-Rul sidecar cleanly and resets its handle so a later start creates a fresh client. */
+/** Stops one pure-Rul sidecar (in-process or child-process) cleanly and resets its handle. */
 export async function stopRulSidecar(kind: RulSidecarKind): Promise<void> {
   const s = slots[kind];
-  if (s.client === null) return;
-  const c = s.client;
-  s.client = null;
-  const stopped = c.stop();
-  syncSlot(kind, c, null);
-  await stopped;
-  syncSlot(kind, c, null);
+  const tasks: Promise<void>[] = [];
+
+  if (s.inProcess !== null) {
+    const ip = s.inProcess;
+    s.inProcess = null;
+    s.state.set("stopping");
+    tasks.push(
+      ip.close().finally(() => {
+        if (s.inProcess === null && s.client === null) {
+          s.state.set("stopped");
+          s.restarts.set(0);
+          s.problem.set(null);
+        }
+      }),
+    );
+  }
+
+  if (s.client !== null) {
+    const c = s.client;
+    s.client = null;
+    const stopped = c.stop();
+    syncSlot(kind, c, null);
+    tasks.push(
+      stopped.then(() => {
+        syncSlot(kind, c, null);
+      }),
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
 }
 
 /**
  * Starts all 4 pure-Rul sidecars (`license`, `util`, `scraper`, `media`) against `opts.dataDir`.
  * Kept exported for backwards compatibility; production boot (`app/stores/core.ts`) leaves all 4
- * sidecars lazy-started via `callRulSidecar()` -> `readySidecar(kind)` on first op (#392).
+ * sidecars lazy-started via `callRulSidecar()` on first op (#392).
  */
 export function startAllRulSidecars(opts: { dataDir?: string } = {}): void {
   for (const kind of RUL_SIDECAR_KINDS) {
@@ -259,9 +390,9 @@ async function readySidecar(kind: RulSidecarKind): Promise<RulSidecarClient> {
 }
 
 /**
- * Calls one NDJSON op on the given pure-Rul sidecar.
- * Honors sidecar overrides first, falls back to `callEngine` when a legacy test mocked `useEngineCaller(fake)`,
- * and otherwise invokes the dedicated pure-Rul sidecar client.
+ * Calls one op on the given pure-Rul sidecar.
+ * Priority: `useRulSidecarCaller` -> `useRulSidecarFactory` -> `useEngineCaller` fallback ->
+ * in-process `RulInProcessSidecar` for `"media"` & `"util"` (`RS #743`) or `RulSidecarClient` for `"license"` & `"scraper"`.
  */
 export async function callRulSidecar(
   kind: RulSidecarKind,
@@ -271,23 +402,50 @@ export async function callRulSidecar(
 ): Promise<unknown> {
   const s = slots[kind];
   if (s.caller !== null) return s.caller(op, args, o);
-  if (s.factory === null && hasEngineCallerOverride()) return callEngine(op, args, o);
+  if (s.factory !== null) {
+    const c = await readySidecar(kind);
+    return c.call(op, args, o);
+  }
+  if (s.inProcessOpts === null && hasEngineCallerOverride()) return callEngine(op, args, o);
+  if (isInProcessSidecarKind(kind)) {
+    let ip: RulInProcessSidecar;
+    try {
+      ip = rulInProcessSidecar(kind);
+    } catch (e) {
+      throw e instanceof WorkerError
+        ? e
+        : new WorkerError("WORKER_DEAD", e instanceof Error ? e.message : String(e), false);
+    }
+    return ip.call(op, args, o);
+  }
   const c = await readySidecar(kind);
   return c.call(op, args, o);
 }
 
 /**
- * RS #451: wakes the pure-Rul media worker (its start runs `sweep_spools()` and reaches `running`) and claims it from
- * the idle reaper BEFORE the app writes a file into `attachment-spool/`. Without it a paste/drop on a cold or
- * idle-reaped worker lets the start-up sweep delete the fresh incoming copy. A no-op under a test caller/engine mock.
+ * RS #451 & RS #743: ensures the media worker has completed `media.sweepSpools` for the active `dataDir`
+ * BEFORE the app writes a file into `attachment-spool/`. Without it a paste/drop on a cold media worker
+ * lets the initial sweep delete the fresh incoming copy. A no-op under a test caller/engine mock.
  */
 export async function ensureMediaWorkerReady(): Promise<void> {
   const s = slots.media;
   if (s.caller !== null) return;
-  if (s.factory === null && hasEngineCallerOverride()) return;
-  const c = await readySidecar("media");
-  // `readySidecar` already claims the worker; repeated so the claim is explicit and survives a refactor of it.
-  c.cancelIdleTimer();
+  if (s.factory !== null) {
+    const c = await readySidecar("media");
+    // `readySidecar` already claims the worker; repeated so the claim is explicit and survives a refactor of it.
+    c.cancelIdleTimer();
+    return;
+  }
+  if (s.inProcessOpts === null && hasEngineCallerOverride()) return;
+  let ip: RulInProcessSidecar;
+  try {
+    ip = rulInProcessSidecar("media");
+  } catch (e) {
+    throw e instanceof WorkerError
+      ? e
+      : new WorkerError("WORKER_DEAD", e instanceof Error ? e.message : String(e), false);
+  }
+  await ip.ensureReady();
 }
 
 export const callLicenseWorker: RulSidecarCall = (op, args, o) => callRulSidecar("license", op, args, o);
