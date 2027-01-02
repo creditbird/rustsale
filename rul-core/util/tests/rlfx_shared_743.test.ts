@@ -463,6 +463,8 @@ describe("RS #743 Wave 2: librsale_util RLFX v1 shared library", () => {
     expect(await host.abiVersion()).toEqual({ status: 0, reserved: 0, bits: 1 });
     expect((await host.tryReap(0)).ret).toBe(-1);
     expect((await host.tryReap(-42)).ret).toBe(-1);
+    expect((await host.tryReap(2147483648)).ret).toBe(-1);
+    expect((await host.tryReap(0x1ffffffff)).ret).toBe(-1);
 
     const ping = await host.call({ id: "u1", op: "ping" });
     expect(ping.magic).toBe(RWR1_MAGIC);

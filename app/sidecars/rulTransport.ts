@@ -871,9 +871,9 @@ export class RulInProcessSidecar {
   }
 
   private observeAux(outAux: bigint): void {
-    if (this.kind !== "util" || outAux <= 0n) return;
+    if (this.kind !== "util" || outAux <= 0n || outAux > 0x7fffffffn) return;
     const pid = Number(outAux);
-    if (!Number.isSafeInteger(pid) || pid <= 0) return;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return;
     this.detachedPids.add(pid);
     if (!this.closed) this.scheduleReapTimer();
   }

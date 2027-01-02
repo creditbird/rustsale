@@ -777,7 +777,12 @@ test("RS #743: util system.openDetached tracks outAux PID, reaps via rsale_util_
     handle(frame) {
       const { id, op, args } = frame.msg;
       if (op === "system.openDetached") {
-        const pid = args?.target === "/tmp/a.pdf" ? 9001n : 9002n;
+        const pid =
+          args?.target === "/tmp/a.pdf"
+            ? 9001n
+            : args?.target === "/tmp/overflow.pdf"
+              ? 0x1_ffff_ffffn
+              : 9002n;
         return encodeRwr1({ outAux: pid, payload: JSON.stringify({ id, ok: { opened: true } }) });
       }
       return encodeRwr1({ payload: JSON.stringify({ id, ok: { op } }) });
@@ -802,6 +807,15 @@ test("RS #743: util system.openDetached tracks outAux PID, reaps via rsale_util_
   expect(sidecar.pendingDetachedPids).toBe(0);
   expect(sidecar.hasReapTimer).toBe(false);
   expect(clock.pending).toBe(0);
+
+  // Out-of-range outAux (> INT32_MAX, e.g. 0x1_ffff_ffff -> 32-bit -1) must be ignored and never reaped
+  expect(await sidecar.call("system.openDetached", { kind: "file", target: "/tmp/overflow.pdf" })).toEqual({
+    opened: true,
+  });
+  expect(sidecar.pendingDetachedPids).toBe(0);
+  expect(sidecar.hasReapTimer).toBe(false);
+  expect(clock.pending).toBe(0);
+  expect(fake.reapCalls).toEqual([]);
 
   // First openDetached returns PID 9001 -> tracked and compact timer armed
   expect(await sidecar.call("system.openDetached", { kind: "file", target: "/tmp/a.pdf" })).toEqual({

@@ -5,7 +5,7 @@
 # Exports:
 #   - rsale_util_abi_version() -> 1
 #   - rsale_util_call(buf_ro, buf_mut) -> written_bytes (RWF1 -> RWR1, supports OK_WITH_EVENTS=4 & out_aux=child_pid)
-#   - rsale_util_try_reap(pid: i64) -> 1 (reaped/ECHILD), 0 (still running), -1 (pid <= 0)
+#   - rsale_util_try_reap(pid: i64) -> 1 (reaped/ECHILD), 0 (still running), -1 (pid <= 0 or > INT32_MAX)
 
 cap NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
 default fg=1 pol=simd
@@ -450,11 +450,15 @@ End
 $r7_tot = Add 24 $r7_ol
 End $r7_tot
 
-# func 8: rsale_util_try_reap(pid: i64) -> 1 (reaped or ECHILD/gone), 0 (still alive), -1 (pid <= 0)
+# func 8: rsale_util_try_reap(pid: i64) -> 1 (reaped or ECHILD/gone), 0 (still alive), -1 (pid <= 0 or > INT32_MAX)
 $f8 = Func 8
 $r8_pid = LocalGet 0
-$r8_bad = CmpLt $r8_pid 1
-If $r8_bad
+$r8_lo = CmpLt $r8_pid 1
+If $r8_lo
+  Return -1
+End
+$r8_hi = CmpGt $r8_pid 2147483647
+If $r8_hi
   Return -1
 End
 _ = RegionNew u8x1 45 8
