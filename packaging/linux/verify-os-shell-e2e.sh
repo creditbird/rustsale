@@ -1737,8 +1737,9 @@ else:
         f"{worker_lib_path} not bundled in this package",
     )
 
-# 1e. RS #743: Packaged in-process RLFX v1 media & util shared libraries (/opt/rsale/librsale_{media,util}.so)
-# when bundled: readable ELF shared objects, not symlinked into /usr/bin, 0 missing libs, ldd policy, 0 fork sym.
+# 1e. RS #743/#744: Packaged in-process RLFX v1 media, util, campaigns, fb_poller & license shared libraries
+# (/opt/rsale/librsale_{media,util,campaigns,fb_poller,license}.so) when bundled: readable ELF shared objects,
+# not symlinked into /usr/bin, 0 missing libs, ldd policy, 0 fork sym.
 def _check_rlfx_no_fork(lib_path):
     import shutil, subprocess
     hits = []
@@ -1752,6 +1753,8 @@ def _check_rlfx_no_fork(lib_path):
                 break
     return hits
 
+_STRICT_RLFX_FORBIDDEN_RE = r"libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"
+
 for lib_key, lib_name, forbidden_re in (
     (
         "media_lib",
@@ -1761,7 +1764,22 @@ for lib_key, lib_name, forbidden_re in (
     (
         "util_lib",
         "librsale_util.so",
-        r"libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus",
+        _STRICT_RLFX_FORBIDDEN_RE,
+    ),
+    (
+        "campaigns_lib",
+        "librsale_campaigns.so",
+        _STRICT_RLFX_FORBIDDEN_RE,
+    ),
+    (
+        "fb_poller_lib",
+        "librsale_fb_poller.so",
+        _STRICT_RLFX_FORBIDDEN_RE,
+    ),
+    (
+        "license_lib",
+        "librsale_license.so",
+        _STRICT_RLFX_FORBIDDEN_RE,
     ),
 ):
     lib_path = os.path.join(os.path.dirname(wa_worker_bin), lib_name)

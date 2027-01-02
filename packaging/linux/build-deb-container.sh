@@ -22,7 +22,7 @@ IMG="rustsale-deb-build:$TAG"
 "$CTR" build -q --build-arg "BASE=$BASE" -t "$IMG" -f "$HERE/container/Containerfile.deb" "$HERE/container"
 
 # A clean copy of the committed files (HEAD; the container runs nsh package with Rust >= 1.97 solely to link external nshm nsh-rul@v0.1.0 — 0 Rust in repo)
-# and a copy of nsh's home. All pure-Rul workers (including librsale_worker.so, librsale_media.so, librsale_util.so and rsale-wa-worker) are staged on the host.
+# and a copy of nsh's home. All pure-Rul workers (including librsale_{worker,media,util,campaigns,fb_poller,license}.so and rsale-wa-worker) are staged on the host.
 WORK="$(mktemp -d)"; # Files written by the container run as root; on a CI runner fall back to sudo, and never let cleanup change the exit code.
 trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/src" "$OUT"
@@ -52,14 +52,14 @@ mkdir -p "$WORK/sidecar"
 
 "$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/p3:/p3:ro" -v "$(cd "$OUT" && pwd):/out" \
   -e RUSTSALE_GIT_COMMIT="$RUSTSALE_GIT_COMMIT" \
-  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_SUPABASE_URL -e RUSTSALE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD \
+  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RSALE_SUPABASE_URL -e RSALE_SUPABASE_ANON_KEY -e RUSTSALE_SUPABASE_URL -e RUSTSALE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD \
   -w /src "$IMG" bash -euo pipefail -c '
     export PATH=/root/.nsh/bin:$PATH
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rsale-rul-worker ]; then install -m 0755 /worker/rsale-rul-worker "$APP_DIR/rsale-rul-worker"; fi
-    for p3lib in librsale_worker.so librsale_media.so librsale_util.so; do
+    for p3lib in librsale_worker.so librsale_media.so librsale_util.so librsale_campaigns.so librsale_fb_poller.so librsale_license.so; do
       if [ -f "/p3/$p3lib" ]; then install -m 0755 "/p3/$p3lib" "$APP_DIR/$p3lib"; fi
     done
     for p3bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-wa-worker rsale-tg-worker rsale-email-worker rsale-webhook-worker rsale-kelvot-sync; do

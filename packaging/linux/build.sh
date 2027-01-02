@@ -13,6 +13,15 @@
 #   RSALE_UTIL_LIB      path to a pre-built librsale_util.so shared library to stage next to the runner (#743;
 #                       fallback RUSTSALE_UTIL_LIB); if unset and scripts/v4/build-rul-util-lib.sh exists,
 #                       stage_p3_rul_binaries builds it with rul.
+#   RSALE_CAMPAIGNS_LIB path to a pre-built librsale_campaigns.so shared library to stage next to the runner (#744;
+#                       fallback RUSTSALE_CAMPAIGNS_LIB); if unset and scripts/v4/build-rul-campaigns-lib.sh exists,
+#                       stage_p3_rul_binaries builds it with rul.
+#   RSALE_FB_POLLER_LIB path to a pre-built librsale_fb_poller.so shared library to stage next to the runner (#744;
+#                       fallback RUSTSALE_FB_POLLER_LIB); if unset and scripts/v4/build-rul-fb-poller-lib.sh exists,
+#                       stage_p3_rul_binaries builds it with rul.
+#   RSALE_LICENSE_LIB   path to a pre-built librsale_license.so shared library to stage next to the runner (#744;
+#                       fallback RUSTSALE_LICENSE_LIB); if unset and scripts/v4/build-rul-license-lib.sh exists,
+#                       stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_WA_WORKER  path to a pre-built rsale-wa-worker binary to stage next to the runner (#385);
 #                       if unset and scripts/v4/build-rul-wa-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_TG_WORKER  path to a pre-built rsale-tg-worker binary to stage next to the runner (#499);
@@ -59,6 +68,30 @@ if [[ -n "${RSALE_UTIL_LIB:-}" && ! -f "$RSALE_UTIL_LIB" ]]; then
 fi
 if [[ -n "${RUSTSALE_UTIL_LIB:-}" && ! -f "$RUSTSALE_UTIL_LIB" ]]; then
   echo "RUSTSALE_UTIL_LIB=$RUSTSALE_UTIL_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_CAMPAIGNS_LIB:-}" && ! -f "$RSALE_CAMPAIGNS_LIB" ]]; then
+  echo "RSALE_CAMPAIGNS_LIB=$RSALE_CAMPAIGNS_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_CAMPAIGNS_LIB:-}" && ! -f "$RUSTSALE_CAMPAIGNS_LIB" ]]; then
+  echo "RUSTSALE_CAMPAIGNS_LIB=$RUSTSALE_CAMPAIGNS_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_FB_POLLER_LIB:-}" && ! -f "$RSALE_FB_POLLER_LIB" ]]; then
+  echo "RSALE_FB_POLLER_LIB=$RSALE_FB_POLLER_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_FB_POLLER_LIB:-}" && ! -f "$RUSTSALE_FB_POLLER_LIB" ]]; then
+  echo "RUSTSALE_FB_POLLER_LIB=$RUSTSALE_FB_POLLER_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_LICENSE_LIB:-}" && ! -f "$RSALE_LICENSE_LIB" ]]; then
+  echo "RSALE_LICENSE_LIB=$RSALE_LICENSE_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_LICENSE_LIB:-}" && ! -f "$RUSTSALE_LICENSE_LIB" ]]; then
+  echo "RUSTSALE_LICENSE_LIB=$RUSTSALE_LICENSE_LIB is not a readable file" >&2
   exit 1
 fi
 if [[ -n "${RUSTSALE_WA_WORKER:-}" && ! ( -f "$RUSTSALE_WA_WORKER" && -x "$RUSTSALE_WA_WORKER" ) ]]; then

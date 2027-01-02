@@ -140,11 +140,12 @@ assert_media_lib() {
   assert_rlfx_no_fork "$f"
 }
 
-# RS #743: validates the in-process RLFX v1 util shared library (librsale_util.so):
-# must be a regular ELF shared object (ET_DYN), 0 missing libs, 0 GUI/GLib/GDK/X11/Wayland/Qt/DBus libs, 0 dynamic fork symbols.
-assert_util_lib() {
-  local f="$1" magic
-  [[ -f "$f" ]] || { echo "refusing to package: missing util shared library $f" >&2; return 1; }
+# RS #743/#744: validates strict headless RLFX v1 shared libraries (librsale_util.so, librsale_campaigns.so,
+# librsale_fb_poller.so, librsale_license.so): must be a regular ELF shared object (ET_DYN), 0 missing libs,
+# 0 GUI/GLib/GDK/X11/Wayland/Qt/Audio/DBus libs, 0 dynamic fork symbols.
+_assert_strict_rlfx_lib() {
+  local label="$1" f="$2" magic
+  [[ -f "$f" ]] || { echo "refusing to package: missing ${label} shared library $f" >&2; return 1; }
   magic="$(head -c 4 "$f" | od -An -c | tr -d ' ')"
   [[ "$magic" == '177ELF' ]] || { echo "refusing to package: $f is not an ELF binary" >&2; return 1; }
   if command -v readelf >/dev/null 2>&1; then
@@ -167,6 +168,26 @@ assert_util_lib() {
     fi
   fi
   assert_rlfx_no_fork "$f"
+}
+
+# RS #743: validates the in-process RLFX v1 util shared library (librsale_util.so).
+assert_util_lib() {
+  _assert_strict_rlfx_lib "util" "$1"
+}
+
+# RS #744: validates the in-process RLFX v1 campaigns shared library (librsale_campaigns.so).
+assert_campaigns_lib() {
+  _assert_strict_rlfx_lib "campaigns" "$1"
+}
+
+# RS #744: validates the in-process RLFX v1 fb_poller shared library (librsale_fb_poller.so).
+assert_fb_poller_lib() {
+  _assert_strict_rlfx_lib "fb_poller" "$1"
+}
+
+# RS #744: validates the in-process RLFX v1 license shared library (librsale_license.so).
+assert_license_lib() {
+  _assert_strict_rlfx_lib "license" "$1"
 }
 
 # RS #598: the agent skill ships read-only with the package, next to the daemon (which serves it at GET /skill.md)
@@ -343,6 +364,20 @@ stage_tree() {
   if [[ -f "$src/librsale_util.so" ]]; then
     assert_util_lib "$src/librsale_util.so"
     chmod 0755 "$root$INSTALL_DIR/librsale_util.so"
+  fi
+  # RS #744: in-process RLFX v1 campaigns, fb_poller & license shared libraries sit next to the runner in /opt/rsale/
+  # (never symlinked into /usr/bin; standalone rsale-campaign-scheduler, rsale-fb-poller & rsale-license-worker stay for headless/CLI).
+  if [[ -f "$src/librsale_campaigns.so" ]]; then
+    assert_campaigns_lib "$src/librsale_campaigns.so"
+    chmod 0755 "$root$INSTALL_DIR/librsale_campaigns.so"
+  fi
+  if [[ -f "$src/librsale_fb_poller.so" ]]; then
+    assert_fb_poller_lib "$src/librsale_fb_poller.so"
+    chmod 0755 "$root$INSTALL_DIR/librsale_fb_poller.so"
+  fi
+  if [[ -f "$src/librsale_license.so" ]]; then
+    assert_license_lib "$src/librsale_license.so"
+    chmod 0755 "$root$INSTALL_DIR/librsale_license.so"
   fi
   # RS-V4 #385: pure-Rul WhatsApp worker (wa-rl, 0 Rust, 0 GTK4/X11) sits next to the runner and links into /usr/bin.
   if [[ -f "$src/rsale-wa-worker" ]]; then
@@ -541,7 +576,7 @@ assert_supabase_baked() {
 
 # Exports validated Supabase settings for downstream build steps without copying `.env` into containers:
 # - VITE_SUPABASE_* for assert_supabase_baked inside build-deb.sh/build-tarball.sh/build-rpm.sh;
-# - RUSTSALE_SUPABASE_* for rsale-license-worker's build-time config (post-#380 pure-Rul license ownership).
+# - RSALE_SUPABASE_* (and legacy RUSTSALE_SUPABASE_*) for rsale-license-worker & librsale_license.so build-time config.
 # Always call after assert_supabase_settings and generate_build_config so a non-public key can never be exported.
 export_supabase_env() {
   local url key
@@ -550,10 +585,12 @@ export_supabase_env() {
   if [[ -n "$url" && -n "$key" ]]; then
     export VITE_SUPABASE_URL="$url"
     export VITE_SUPABASE_ANON_KEY="$key"
+    export RSALE_SUPABASE_URL="$url"
+    export RSALE_SUPABASE_ANON_KEY="$key"
     export RUSTSALE_SUPABASE_URL="$url"
     export RUSTSALE_SUPABASE_ANON_KEY="$key"
   else
-    unset VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY RUSTSALE_SUPABASE_URL RUSTSALE_SUPABASE_ANON_KEY
+    unset VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY RSALE_SUPABASE_URL RSALE_SUPABASE_ANON_KEY RUSTSALE_SUPABASE_URL RUSTSALE_SUPABASE_ANON_KEY
   fi
 }
 
@@ -694,4 +731,37 @@ stage_p3_rul_binaries() {
     install -m 0755 "$src_bin" "$dest/librsale_util.so"
     rm -rf "$tmp_out"
   fi
+
+  # RS #744: stage in-process RLFX v1 campaigns, fb_poller & license shared libraries next to the runner.
+  # Supports RSALE_{CAMPAIGNS,FB_POLLER,LICENSE}_LIB (silent fallback RUSTSALE_{CAMPAIGNS,FB_POLLER,LICENSE}_LIB)
+  # or builds via scripts/v4/build-rul-{campaigns,fb-poller,license}-lib.sh.
+  local w3_spec w3_env w3_legacy w3_script w3_so w3_assert w3_val
+  for w3_spec in \
+    "RSALE_CAMPAIGNS_LIB:RUSTSALE_CAMPAIGNS_LIB:scripts/v4/build-rul-campaigns-lib.sh:librsale_campaigns.so:assert_campaigns_lib" \
+    "RSALE_FB_POLLER_LIB:RUSTSALE_FB_POLLER_LIB:scripts/v4/build-rul-fb-poller-lib.sh:librsale_fb_poller.so:assert_fb_poller_lib" \
+    "RSALE_LICENSE_LIB:RUSTSALE_LICENSE_LIB:scripts/v4/build-rul-license-lib.sh:librsale_license.so:assert_license_lib"; do
+    IFS=':' read -r w3_env w3_legacy w3_script w3_so w3_assert <<< "$w3_spec"
+    w3_val="${!w3_env:-${!w3_legacy:-}}"
+    if [[ -n "$w3_val" ]]; then
+      [[ -f "$w3_val" ]] || { echo "${w3_env}=${w3_val} is not a readable file" >&2; return 1; }
+      "$w3_assert" "$w3_val"
+      install -m 0755 "$w3_val" "$dest/$w3_so"
+    elif [[ -x "$REPO/$w3_script" ]]; then
+      command -v "$rul_bin" >/dev/null 2>&1 || { echo "rul not found (needed to run $w3_script; set RUL_BIN or $w3_env)" >&2; return 1; }
+      tmp_out="$(mktemp -d)"
+      built="$(RUL_BIN="$rul_bin" RUL_TARGET="${RUL_TARGET:-x86_64}" "$REPO/$w3_script" "$tmp_out" | tail -n 1)"
+      if [[ -n "$built" && -f "$built" ]]; then
+        src_bin="$built"
+      elif [[ -f "$tmp_out/$w3_so" ]]; then
+        src_bin="$tmp_out/$w3_so"
+      else
+        rm -rf "$tmp_out"
+        echo "error: $w3_script did not produce $w3_so in $tmp_out" >&2
+        return 1
+      fi
+      "$w3_assert" "$src_bin"
+      install -m 0755 "$src_bin" "$dest/$w3_so"
+      rm -rf "$tmp_out"
+    fi
+  done
 }

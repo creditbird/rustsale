@@ -41,9 +41,10 @@ tar -xzf %{SOURCE0}
 cp -a . %{buildroot}/
 
 %files
-# Includes /opt/rsale/librsale_worker.so, /opt/rsale/librsale_media.so, and /opt/rsale/librsale_util.so
-# (in-process RLFX v1 shared libraries, RS #742/#743; never symlinked into /usr/bin)
-# alongside /opt/rsale/rsale-rul-worker, /opt/rsale/rsale-media-worker, /opt/rsale/rsale-util-worker, and all other pure-Rul binaries.
+# Includes /opt/rsale/librsale_{worker,media,util,campaigns,fb_poller,license}.so
+# (in-process RLFX v1 shared libraries, RS #742/#743/#744; never symlinked into /usr/bin)
+# alongside /opt/rsale/rsale-rul-worker, /opt/rsale/rsale-media-worker, /opt/rsale/rsale-util-worker,
+# /opt/rsale/rsale-campaign-scheduler, /opt/rsale/rsale-fb-poller, /opt/rsale/rsale-license-worker, and all other pure-Rul binaries.
 /opt/rsale
 /usr/share/rsale
 /usr/bin/rsale
