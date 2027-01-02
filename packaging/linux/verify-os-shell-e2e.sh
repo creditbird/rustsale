@@ -678,6 +678,7 @@ import sys
 import time
 
 CORE_CHILD_PRIORITY = (
+    "rsale-daemon",
     "rsale-rul-worker",
     "rsale-zalo-worker",
     "rsale-wa-worker",
@@ -1111,7 +1112,7 @@ PYPARSE
   fi
   if [[ -n "$s_child_pid" ]]; then
     if [[ -z "$CHILD_PID" ]] \
-      || [[ "$CHILD_BIN" != "rsale-rul-worker" && "$s_child_bin" == "rsale-rul-worker" ]] \
+      || [[ "$CHILD_BIN" != "rsale-daemon" && "$CHILD_BIN" != "rsale-rul-worker" && ( "$s_child_bin" == "rsale-daemon" || "$s_child_bin" == "rsale-rul-worker" ) ]] \
       || [[ "$CAPTURED_ENV" == "0" && ! -r "/proc/$CHILD_PID/environ" ]]; then
       CHILD_PID="$s_child_pid"
       CHILD_BIN="$s_child_bin"
@@ -1154,11 +1155,11 @@ PYCHK
       SNI_READY=1
     fi
   fi
-  # Early exit once preferred rsale-rul-worker environ + SNI menu + IconPixmap inspection succeed,
-  # rsale-zalo-worker has been observed (checkEnabledWhatsapp() runs after startZaloWorker()),
+  # Early exit once preferred core child (rsale-daemon or rsale-rul-worker) environ + SNI menu + IconPixmap
+  # inspection succeed, rsale-zalo-worker has been observed (checkEnabledWhatsapp() runs after startZaloWorker()),
   # and the 2.0s settle window passes. If rsale-zalo-worker has not been seen yet (or is absent),
   # keep polling until STARTUP_WAIT so late spawns are caught without causing a false failure.
-  if [[ "$CHILD_BIN" == "rsale-rul-worker" \
+  if [[ ( "$CHILD_BIN" == "rsale-daemon" || "$CHILD_BIN" == "rsale-rul-worker" ) \
      && "$CAPTURED_ENV" == "1" \
      && "$SNI_READY" == "1" \
      && "$DESC_BINS_JSON" == *'"rsale-zalo-worker"'* ]]; then
@@ -1711,6 +1712,30 @@ report(
     f"bin={wa_worker_bin} missing_libs={wa_missing_libs} gui_libs={wa_gui_libs} engine_info={wa_info_reply!r}",
     hard_fail=not wa_bin_ok,
 )
+
+# 1d. RS #742: Packaged in-process RLFX v1 worker shared library (/opt/rsale/librsale_worker.so) when bundled:
+# readable ELF shared object, not symlinked into /usr/bin, 0 missing libs, 0 GUI libs.
+worker_lib_path = os.path.join(os.path.dirname(wa_worker_bin), "librsale_worker.so")
+if os.path.exists(worker_lib_path):
+    import subprocess
+    wl_ldd = subprocess.run(["ldd", worker_lib_path], capture_output=True, text=True, check=False)
+    wl_out = (wl_ldd.stdout or "") + "\n" + (wl_ldd.stderr or "")
+    wl_missing = [ln.strip() for ln in wl_out.splitlines() if "not found" in ln]
+    wl_gui = [ln.strip() for ln in wl_out.splitlines() if re.search(r"libgtk-4|libwebkit|libX11", ln, re.I)]
+    wl_no_usr_bin = not os.path.exists("/usr/bin/librsale_worker.so")
+    wl_ok = os.path.isfile(worker_lib_path) and wl_no_usr_bin and not wl_missing and not wl_gui
+    report(
+        "worker_lib.shared_library_ldd",
+        "PASS" if wl_ok else "FAIL",
+        f"lib={worker_lib_path} no_usr_bin={wl_no_usr_bin} missing_libs={wl_missing} gui_libs={wl_gui}",
+        hard_fail=not wl_ok,
+    )
+else:
+    report(
+        "worker_lib.shared_library_ldd",
+        "SKIP",
+        f"{worker_lib_path} not bundled in this package",
+    )
 
 # 2. D-Bus watcher & notifications availability
 watcher_ok = bool(dbus.get("watcher_owned")) and bool(dbus.get("notifications_owned"))

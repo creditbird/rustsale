@@ -4,6 +4,9 @@
 # Usage: build.sh [out-dir]            (default: <repo>/dist/linux, git-ignored)
 # Optional env:
 #   RUSTSALE_WORKER     path to a pre-built rsale-rul-worker binary to stage next to the runner (#188)
+#   RSALE_WORKER_LIB    path to a pre-built librsale_worker.so shared library to stage next to the runner (#742;
+#                       fallback RUSTSALE_WORKER_LIB); if unset and scripts/v4/build-rul-worker-lib.sh exists,
+#                       stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_WA_WORKER  path to a pre-built rsale-wa-worker binary to stage next to the runner (#385);
 #                       if unset and scripts/v4/build-rul-wa-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_TG_WORKER  path to a pre-built rsale-tg-worker binary to stage next to the runner (#499);
@@ -26,6 +29,14 @@ if [[ "${RUSTSALE_DEMO:-}" == "1" ]]; then
 fi
 if [[ -n "${RUSTSALE_WORKER:-}" && ! ( -f "$RUSTSALE_WORKER" && -x "$RUSTSALE_WORKER" ) ]]; then
   echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_WORKER_LIB:-}" && ! -f "$RSALE_WORKER_LIB" ]]; then
+  echo "RSALE_WORKER_LIB=$RSALE_WORKER_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_WORKER_LIB:-}" && ! -f "$RUSTSALE_WORKER_LIB" ]]; then
+  echo "RUSTSALE_WORKER_LIB=$RUSTSALE_WORKER_LIB is not a readable file" >&2
   exit 1
 fi
 if [[ -n "${RUSTSALE_WA_WORKER:-}" && ! ( -f "$RUSTSALE_WA_WORKER" && -x "$RUSTSALE_WA_WORKER" ) ]]; then
