@@ -9,10 +9,10 @@ name: Heavy check (manual)
 # SECURITY: the repo is public, so this workflow takes NO free-form command. `task` is a fixed choice; the other inputs
 # are validated against strict patterns in the `plan` job and only ever reach a step through an env var (never `${{ }}`
 # inside a script). No secrets are used, the token is read-only, and every job runs `permissions: contents: read`.
-# Also runs `qa-full` automatically on every push to master or v4/main that touches rul-core/ or scripts/v4/ (0 Rust).
+# Also runs `qa-full` automatically on every push to master that touches rul-core/ or scripts/v4/ (0 Rust).
 on:
   push:
-    branches: ['master', 'v4/main']
+    branches: ['master']
     paths:
       - 'rul-core/**'
       - 'scripts/v4/**'
@@ -52,7 +52,7 @@ permissions:
 
 concurrency:
   group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.package }}-${{ inputs.test_filter }}-${{ inputs.platform }}
-  # RS-V4 #200 + #266 + #381: push to master/v4/main and newer dispatches for the same task+ref cancel superseded runs.
+  # RS-V4 #200 + #266 + #381: push to master and newer dispatches for the same task+ref cancel superseded runs.
   # flaky-loop is a merge gate and keeps running to the end, so it is never cancelled by a later dispatch.
   cancel-in-progress: ${{ github.event_name == 'push' || inputs.task != 'flaky-loop' }}
 
@@ -88,7 +88,7 @@ jobs:
               echo "::error::invalid ref"; exit 1
             fi
             # N1: only commits that are on a branch/tag of THIS repo (never refs/pull/* or a fork's sha), so fork code
-            # cannot run inside the cache scope of master/v4/main.
+            # cannot run inside the cache scope of master.
             heads="$(git ls-remote --heads --tags "https://github.com/${GITHUB_REPOSITORY}.git")"
             if ! printf '%s\n' "$heads" | awk '{print $2}' | grep -Fxq -e "refs/heads/$IN_REF" -e "refs/tags/$IN_REF" \
                && ! printf '%s\n' "$heads" | awk '{print $1}' | grep -Fxq -- "$IN_REF"; then

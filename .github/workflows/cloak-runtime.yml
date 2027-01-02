@@ -18,7 +18,7 @@ on:
       - 'scripts/patch-playwright-for-bun-compile.ts'
       - '.github/workflows/cloak-runtime.yml'
   push:
-    branches: ['master', 'v4/main']
+    branches: ['master']
     paths:
       - 'sidecars/cloak-runtime/**'
       - 'package.json'

@@ -1,7 +1,7 @@
 name: NSH v4 core (Rul workers & zero-Rust gates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #248 + #190 + #380 + #381 + #385 + #430: active core gate for master and v4/main (100% Rust-free):
+# RS-V4 #248 + #190 + #380 + #381 + #385 + #430: active core gate for master (100% Rust-free):
 # builds pure-Rul rsale-wa-worker (wa-rl), verifies ldd (0 GUI libs) + engine.info + exit codes,
 # runs rul-core/wa/tests/ and (RS #508) rul-core/worker/tests/ on the built worker, verifies rsale_worker.rul + all pure-Rul workers, runs backup_restore +
 # util/CLI test suites on Ubuntu 24.04 (libsqlite3 3.45.1), checks secret-guard, and enforces 0 tracked
@@ -20,7 +20,7 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'feat/rs385-*', 'fix/rsv4-*']
+    branches: ['master']
     paths:
       - '**/*.rs'
       - '*.rs'
@@ -42,7 +42,7 @@ on:
       - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
   push:
-    branches: ['master', 'v4/main']
+    branches: ['master']
     paths:
       - '**/*.rs'
       - '*.rs'
@@ -1143,10 +1143,6 @@ jobs:
             exit 0
           fi
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
-            BASE_REF="v4/main"
-            git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          fi
           scripts/v4/check-zero-new-rust.sh "origin/${BASE_REF}"
 
   compact-rul-format:

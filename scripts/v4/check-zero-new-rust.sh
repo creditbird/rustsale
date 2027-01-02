@@ -7,18 +7,13 @@
 #   (3) the diff creates any Cargo.toml or Cargo.lock file, or
 #   (4) the diff adds/swaps a dependency in any Cargo.toml table (parsed with Python 3.11+ stdlib `tomllib.loads()`).
 # Usage: scripts/v4/check-zero-new-rust.sh [base-ref]
-#   Default when omitted: origin/$GITHUB_BASE_REF, else origin/master (if it already contains v4), else origin/v4/main.
+#   Default when omitted: origin/$GITHUB_BASE_REF, else origin/master.
 set -euo pipefail
 
 base="${1:-}"
 if [ -z "$base" ]; then
   if [ -n "${GITHUB_BASE_REF:-}" ]; then
     base="origin/${GITHUB_BASE_REF}"
-  elif git rev-parse --verify --quiet "origin/master^{commit}" >/dev/null \
-       && git cat-file -e "origin/master:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
-    base="origin/master"
-  elif git rev-parse --verify --quiet "origin/v4/main^{commit}" >/dev/null; then
-    base="origin/v4/main"
   else
     base="origin/master"
   fi

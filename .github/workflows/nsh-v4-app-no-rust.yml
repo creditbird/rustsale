@@ -2,7 +2,7 @@ name: NSH v4 app gates (no Rust)
 run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
 # RS-V4 #189 (P2-5) + #190 + #381 + #385 CI cutover. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
-# Default gate of PRs into master / v4/main (and pushes to master / v4/main) — 100% Rust-free:
+# Default gate of PRs into master (and pushes to master) — 100% Rust-free:
 # no cargo, no rustc, no native/, 0 tracked *.rs / Cargo files repo-wide.
 #
 # Jobs:
@@ -29,7 +29,7 @@ on:
         required: false
         default: ''
   push:
-    branches: ['master', 'v4/main']
+    branches: ['master']
     paths:
       - '.github/workflows/nsh-v4-app-no-rust.yml'
       - '.github/actions/rul-core/**'
@@ -38,7 +38,7 @@ on:
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
   pull_request:
-    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
+    branches: ['master']
     paths:
       - '.github/workflows/nsh-v4-app-no-rust.yml'
       - '.github/actions/rul-core/**'
@@ -390,10 +390,6 @@ jobs:
             exit 0
           fi
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
-            BASE_REF="v4/main"
-            git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          fi
           scripts/v4/check-zero-new-rust.sh "origin/${BASE_REF}"
 
   report-dispatch-status:
