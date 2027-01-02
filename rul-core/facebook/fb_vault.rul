@@ -20,12 +20,12 @@ ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
-ffi 7 lib="libc.so.6" sym="pipe" params=ptr_mut ret=i64
-ffi 8 lib="libc.so.6" sym="fork" params=none ret=i64
-ffi 9 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64
-ffi 10 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_nul,ptr_nul,i64 ret=i64
-ffi 11 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64
-ffi 12 lib="libc.so.6" sym="_exit" params=i64 ret=void
+ffi 7 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="dlsym" params=i64,ptr_nul ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="memchr" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="posix_spawn_file_actions_init" params=ptr_mut ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="posix_spawn_file_actions_destroy" params=ptr_mut ret=i64 worker_safe=true
 ffi 13 lib="libcrypto.so.3" sym="EVP_CIPHER_CTX_new" params=none ret=i64
 ffi 14 lib="libcrypto.so.3" sym="EVP_CIPHER_CTX_free" params=i64 ret=void
 ffi 15 lib="libcrypto.so.3" sym="EVP_aes_256_gcm" params=none ret=i64
@@ -33,7 +33,12 @@ ffi 16 lib="libcrypto.so.3" sym="EVP_DecryptInit_ex" params=i64,i64,i64,ptr_ro,p
 ffi 17 lib="libcrypto.so.3" sym="EVP_CIPHER_CTX_ctrl" params=i64,i64,i64,ptr_mut ret=i64
 ffi 18 lib="libcrypto.so.3" sym="EVP_DecryptUpdate" params=i64,ptr_mut,ptr_mut,ptr_ro,i64 ret=i64
 ffi 19 lib="libcrypto.so.3" sym="EVP_DecryptFinal_ex" params=i64,ptr_mut,ptr_mut ret=i64
-data seg 0 "RUSTSALE_SECRET_FACEBOOK_VAULT_KEY\0/facebook_vault_key.secret\0/bin/sh\0sh\0-c\0exec secret-tool lookup service rustsale-v3-dev username facebook_vault_key\0/dev/null\0"
+ffi 20 lib="libc.so.6" sym="posix_spawn_file_actions_addopen" params=ptr_mut,i64,ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 21 lib="libc.so.6" sym="posix_spawn_file_actions_adddup2" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 22 lib="libc.so.6" sym="posix_spawn_file_actions_addclose" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 23 lib="libc.so.6" sym="posix_spawn_file_actions_addclosefrom_np" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 24 lib="libc.so.6" sym="posix_spawnp" params=ptr_mut,ptr_nul,ptr_ro,ptr_ro,ptr_ro,i64 ret=i64 worker_safe=true
+data seg 0 "RUSTSALE_SECRET_FACEBOOK_VAULT_KEY\0/facebook_vault_key.secret\0/dev/null\0environ\0secret-tool\0lookup\0service\0rustsale-v3-dev\0username\0facebook_vault_key\0"
 proof 2 rule=region_decl target=0 lo=0 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=65536 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=32 witness=i64:plain
@@ -48,6 +53,7 @@ proof 12 rule=func_sig target=6 lo=0 hi=0 witness=i64
 proof 13 rule=func_sig target=7 lo=0 hi=0 witness=i64
 proof 14 rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
 proof 15 rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof 16 rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slot=none pre=owned post=owned
 func_region_effect func=1 slot=none pre=owned post=owned
 func_region_effect func=2 slots=0,1 pre=owned post=owned
@@ -58,6 +64,7 @@ func_region_effect func=6 slots=0..=3 pre=owned post=owned
 func_region_effect func=7 slots=0..=2 pre=owned post=owned
 func_region_effect func=8 slots=0..=3 pre=owned post=owned
 func_region_effect func=9 slots=1,2 pre=owned post=owned
+func_region_effect func=10 slot=0 pre=owned post=owned
 # func 0: b64_val(i64) -> i64
 Func 0
 $0 = LocalGet 0
@@ -530,10 +537,10 @@ If $117
 Return -26
 End
 End 0
-# func 5: load_key_from_keyring() -> i64
+# func 5: load_key_from_keyring() -> i64 (0 fork, 0 /bin/sh: pipe2(O_CLOEXEC) + posix_spawnp("secret-tool", ...))
 Func 5
 $0 = FfiBuf 1 ptr_mut 16672 8
-$1 = FfiCall 7 $0
+$1 = FfiCall 7 $0 524288
 $2 = ConstI64 32
 $3 = Shl $1 $2
 $4 = ShrS $3 $2
@@ -578,139 +585,191 @@ $38 = Shl $37 24
 $39 = BitOr $26 $30
 $40 = BitOr $34 $38
 %1 = BitOr $39 $40
-$41 = ConstI64 4096
+# Copy NUL-terminated strings seg0[62..151] (89 bytes) to fbv.in[4096..4185]
 %2 = 0
 Block
 Loop
 $42 = LocalGet 2
-$43 = CmpLt $42 8
+$43 = CmpLt $42 89
 $44 = MaskNot $43
 BrIf $44 1
 $45 = Add 62 $42
 $46 = ConstDataLoad u8x1 0 $45
-$47 = Cast $46
-$48 = Add $41 $42
-$49 = Cast u8x1 $47
-RegionStore u8x1 0 $48 $49
+$48 = Add 4096 $42
+RegionStore u8x1 0 $48 $46
 %2 = Add $42 1
 Br 0
 End
 End
-Add $41 8
-$50 = ConstI64 4104
-%3 = 0
-Block
-Loop
-$51 = LocalGet 3
-$52 = CmpLt $51 3
-$53 = MaskNot $52
-BrIf $53 1
-$54 = Add 70 $51
-$55 = ConstDataLoad u8x1 0 $54
-$56 = Cast $55
-$57 = Add $50 $51
-$58 = Cast u8x1 $56
-RegionStore u8x1 0 $57 $58
-%3 = Add $51 1
-Br 0
-End
-End
-Add $50 3
-$59 = ConstI64 4107
-%4 = 0
-Block
-Loop
-$60 = LocalGet 4
-$61 = CmpLt $60 3
-$62 = MaskNot $61
-BrIf $62 1
-$63 = Add 73 $60
-$64 = ConstDataLoad u8x1 0 $63
-$65 = Cast $64
-$66 = Add $59 $60
-$67 = Cast u8x1 $65
-RegionStore u8x1 0 $66 $67
-%4 = Add $60 1
-Br 0
-End
-End
-Add $59 3
-$68 = ConstI64 4110
-%5 = 0
-Block
-Loop
-$69 = LocalGet 5
-$70 = CmpLt $69 76
-$71 = MaskNot $70
-BrIf $71 1
-$72 = Add 76 $69
-$73 = ConstDataLoad u8x1 0 $72
-$74 = Cast $73
-$75 = Add $68 $69
-$76 = Cast u8x1 $74
-RegionStore u8x1 0 $75 $76
-%5 = Add $69 1
-Br 0
-End
-End
-Add $68 76
-$77 = ConstI64 4186
-%6 = 0
-Block
-Loop
-$78 = LocalGet 6
-$79 = CmpLt $78 10
-$80 = MaskNot $79
-BrIf $80 1
-$81 = Add 152 $78
-$82 = ConstDataLoad u8x1 0 $81
-$83 = Cast $82
-$84 = Add $77 $78
-$85 = Cast u8x1 $83
-RegionStore u8x1 0 $84 $85
-%6 = Add $78 1
-Br 0
-End
-End
-Add $77 10
-$86 = FfiCall 8
-$87 = ConstI64 32
-$88 = Shl $86 $87
-%7 = ShrS $88 $87
-$89 = CmpLt %7 0
-If $89
+# Resolve raw C base pointer of fbv.in[4096] via memchr for '/' (47)
+$bp_buf = FfiBuf 0 ptr_mut 4096 16
+%3 = FfiCall 9 $bp_buf 47 16
+$bp_z = CmpEq %3 0
+If $bp_z
 FfiCall 3 %0
 FfiCall 3 %1
 Return -31
 End
-$90 = CmpEq %7 0
-If $90
-FfiCall 3 %0
-FfiCall 9 %1 1
-FfiCall 3 %1
+# Build argv[7] at fbv.in[4224..4280]: ["secret-tool","lookup","service","rustsale-v3-dev","username","facebook_vault_key",NULL]
+$av0 = Add %3 18
+$av1 = Add %3 30
+$av2 = Add %3 37
+$av3 = Add %3 45
+$av4 = Add %3 61
+$av5 = Add %3 70
+Call 10(4224, $av0)
+Call 10(4232, $av1)
+Call 10(4240, $av2)
+Call 10(4248, $av3)
+Call 10(4256, $av4)
+Call 10(4264, $av5)
+Call 10(4272, 0)
+# Resolve char **environ via dlsym(0, "environ") + memcpy 8 bytes
+%4 = 0
 RegionLease u8x1 0
-$91 = FfiBuf 0 ptr_nul 4186 10
-$92 = FfiCall 0 $91 1 0
-$93 = ConstI64 32
-$94 = Shl $92 $93
-$95 = ShrS $94 $93
-$96 = CmpLt $95 0
-$97 = MaskNot $96
-If $97
-FfiCall 9 $95 2
-FfiCall 3 $95
-End
-$98 = FfiBuf 0 ptr_nul 4096 8
-$99 = FfiBuf 0 ptr_nul 4104 3
-$100 = FfiBuf 0 ptr_nul 4107 3
-$101 = FfiBuf 0 ptr_nul 4110 76
-$102 = ConstI64 0
-CallArg proof=1 a=$101 b=$102 c=none
-FfiCall 10 $98 $99 $100
+$es_buf = FfiBuf 0 ptr_nul 4106 8
+$es_sym = FfiCall 8 0 $es_buf
 RegionEndLease u8x1 0
-FfiCall 12 127
+$es_nz = CmpEq $es_sym 0
+$es_ok = MaskNot $es_nz
+If $es_ok
+$ev_dst = FfiBuf 1 ptr_mut 16688 8
+FfiCall 6 $ev_dst $es_sym 8
+$eb0 = RegionLoad u8x1 1 16688
+$ei0 = Cast $eb0
+$eb1 = RegionLoad u8x1 1 16689
+$ei1 = Cast $eb1
+$es1 = Shl $ei1 8
+$eb2 = RegionLoad u8x1 1 16690
+$ei2 = Cast $eb2
+$es2 = Shl $ei2 16
+$eb3 = RegionLoad u8x1 1 16691
+$ei3 = Cast $eb3
+$es3 = Shl $ei3 24
+$eb4 = RegionLoad u8x1 1 16692
+$ei4 = Cast $eb4
+$es4 = Shl $ei4 32
+$eb5 = RegionLoad u8x1 1 16693
+$ei5 = Cast $eb5
+$es5 = Shl $ei5 40
+$eb6 = RegionLoad u8x1 1 16694
+$ei6 = Cast $eb6
+$es6 = Shl $ei6 48
+$eb7 = RegionLoad u8x1 1 16695
+$ei7 = Cast $eb7
+$es7 = Shl $ei7 56
+$ea0 = BitOr $ei0 $es1
+$ea1 = BitOr $es2 $es3
+$ea2 = BitOr $es4 $es5
+$ea3 = BitOr $es6 $es7
+$ea4 = BitOr $ea0 $ea1
+$ea5 = BitOr $ea2 $ea3
+%4 = BitOr $ea4 $ea5
 End
+# Zero 256B posix_spawn_file_actions_t at fbv.in[4352..4608] and 4B pid at fbv.out[16680..16684]
+%5 = 0
+Block
+Loop
+$zf_lt = CmpLt %5 256
+$zf_dn = MaskNot $zf_lt
+BrIf $zf_dn 1
+$zf_o = Add 4352 %5
+$zf_z = Cast u8x1 0
+RegionStore u8x1 0 $zf_o $zf_z
+%5 = Add %5 1
+Br 0
+End
+End
+# Copy "/dev/null\0" (10B) to fbv.out[16704..16714] so addopen(fa_in_0, fd, dn_in_1) has separate regions
+%6 = 0
+Block
+Loop
+$dn_lt = CmpLt %6 10
+$dn_dn = MaskNot $dn_lt
+BrIf $dn_dn 1
+$dn_s = Add 62 %6
+$dn_b = ConstDataLoad u8x1 0 $dn_s
+$dn_d = Add 16704 %6
+RegionStore u8x1 1 $dn_d $dn_b
+%6 = Add %6 1
+Br 0
+End
+End
+$pz = Cast u8x1 0
+RegionStore u8x1 1 16680 $pz
+RegionStore u8x1 1 16681 $pz
+RegionStore u8x1 1 16682 $pz
+RegionStore u8x1 1 16683 $pz
+$fa_mut = FfiBuf 0 ptr_mut 4352 256
+$fa_rc = FfiCall 10 $fa_mut
+$fa_s = Shl $fa_rc 32
+$fa_i = ShrS $fa_s 32
+$fa_bad = CmpEq $fa_i 0
+$fa_nb = MaskNot $fa_bad
+If $fa_nb
+FfiCall 3 %0
 FfiCall 3 %1
+Return -31
+End
+RegionLease u8x1 1
+$dn_nul = FfiBuf 1 ptr_nul 16704 10
+$c_fd0 = ConstI64 0
+$c_fd2 = ConstI64 2
+$c_o0 = ConstI64 0
+$c_o1 = ConstI64 1
+$c_m0 = ConstI64 0
+CallArg proof=1 a=$c_o0 b=$c_m0 c=none
+FfiCall 20 $fa_mut $c_fd0 $dn_nul
+CallArg proof=1 a=$c_o1 b=$c_m0 c=none
+FfiCall 20 $fa_mut $c_fd2 $dn_nul
+RegionEndLease u8x1 1
+FfiCall 21 $fa_mut %1 1
+$p0_gt2 = CmpGt %0 2
+If $p0_gt2
+FfiCall 22 $fa_mut %0
+End
+$p1_gt2 = CmpGt %1 2
+If $p1_gt2
+FfiCall 22 $fa_mut %1
+End
+FfiCall 23 $fa_mut 3
+# posix_spawnp(&pid_in_1, "secret-tool"_in_0, fa_in_0, NULL, argv_in_0, envp)
+RegionLease u8x1 0
+$pid_out = FfiBuf 1 ptr_mut 16680 4
+$prog_nul = FfiBuf 0 ptr_nul 4114 12
+$fa_ro = FfiBuf 0 ptr_ro 4352 256
+$attr_null = FfiBuf 0 ptr_ro -1 0
+$argv_ro = FfiBuf 0 ptr_ro 4224 56
+$envp_v = LocalGet 4
+CallArg proof=1 a=$attr_null b=$argv_ro c=$envp_v
+$sp_rc = FfiCall 24 $pid_out $prog_nul $fa_ro
+RegionEndLease u8x1 0
+$fa_mut2 = FfiBuf 0 ptr_mut 4352 256
+FfiCall 12 $fa_mut2
+FfiCall 3 %1
+$sp_s = Shl $sp_rc 32
+$sp_i = ShrS $sp_s 32
+$sp_ok = CmpEq $sp_i 0
+$sp_bad = MaskNot $sp_ok
+If $sp_bad
+FfiCall 3 %0
+Return -31
+End
+# Read child_pid (u32 LE at fbv.out[16680..16684])
+$cp0 = RegionLoad u8x1 1 16680
+$cpi0 = Cast $cp0
+$cp1 = RegionLoad u8x1 1 16681
+$cpi1 = Cast $cp1
+$cps1 = Shl $cpi1 8
+$cp2 = RegionLoad u8x1 1 16682
+$cpi2 = Cast $cp2
+$cps2 = Shl $cpi2 16
+$cp3 = RegionLoad u8x1 1 16683
+$cpi3 = Cast $cp3
+$cps3 = Shl $cpi3 24
+$cpa = BitOr $cpi0 $cps1
+$cpb = BitOr $cps2 $cps3
+%7 = BitOr $cpa $cpb
 %8 = 0
 Block
 Loop
@@ -1209,5 +1268,48 @@ End
 End
 End
 RegionStore 2 3 0
+End 0
+# func 10: wr_ptr_in(off, val) -> 0 (stores 64-bit LE pointer into fbv.in[off..off+8])
+Func 10
+$o = LocalGet 0
+$v = LocalGet 1
+$b0 = BitAnd $v 255
+$c0 = Cast u8x1 $b0
+RegionStore u8x1 0 $o $c0
+$v1 = ShrU $v 8
+$b1 = BitAnd $v1 255
+$c1 = Cast u8x1 $b1
+$o1 = Add $o 1
+RegionStore u8x1 0 $o1 $c1
+$v2 = ShrU $v 16
+$b2 = BitAnd $v2 255
+$c2 = Cast u8x1 $b2
+$o2 = Add $o 2
+RegionStore u8x1 0 $o2 $c2
+$v3 = ShrU $v 24
+$b3 = BitAnd $v3 255
+$c3 = Cast u8x1 $b3
+$o3 = Add $o 3
+RegionStore u8x1 0 $o3 $c3
+$v4 = ShrU $v 32
+$b4 = BitAnd $v4 255
+$c4 = Cast u8x1 $b4
+$o4 = Add $o 4
+RegionStore u8x1 0 $o4 $c4
+$v5 = ShrU $v 40
+$b5 = BitAnd $v5 255
+$c5 = Cast u8x1 $b5
+$o5 = Add $o 5
+RegionStore u8x1 0 $o5 $c5
+$v6 = ShrU $v 48
+$b6 = BitAnd $v6 255
+$c6 = Cast u8x1 $b6
+$o6 = Add $o 6
+RegionStore u8x1 0 $o6 $c6
+$v7 = ShrU $v 56
+$b7 = BitAnd $v7 255
+$c7 = Cast u8x1 $b7
+$o7 = Add $o 7
+RegionStore u8x1 0 $o7 $c7
 End 0
 output $f6

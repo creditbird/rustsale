@@ -1,0 +1,471 @@
+# RS #743 (Wave 2 Track 1): Thin Section 5d RLFX v1 C-ABI shared library entrypoint for `librsale_util.{so,dylib,dll}`.
+# Links with stdlib + util modules + `util_worker_core.rul` via `rul link --shared` / `rul build --shared`.
+# ZERO CAP_STDIO, ZERO SysExit, ZERO SysRead, ZERO SysWrite, ZERO fork.
+# Regions: 53 core + 2 caller buffers (53=buf_ro, 54=buf_mut hi=64 MiB) = 55 <= 64.
+# Exports:
+#   - rsale_util_abi_version() -> 1
+#   - rsale_util_call(buf_ro, buf_mut) -> written_bytes (RWF1 -> RWR1, supports OK_WITH_EVENTS=4 & out_aux=child_pid)
+#   - rsale_util_try_reap(pid: i64) -> 1 (reaped/ECHILD), 0 (still running), -1 (pid <= 0)
+
+cap NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
+default fg=1 pol=simd
+
+const UW_IN_MAX = 2097152
+const UW_OUT_MAX = 4194304
+const UW_STATE_MAX = 128
+const IN_DATA_DIR = 1048576
+
+const UWS_DATA_DIR_LEN = 1
+const UWS_RLFX_MODE = 4
+const UWS_OUT_LEN = 5
+const UWS_RESP_FLAGS = 6
+const UWS_OUT_AUX = 7
+const UWS_HAS_BASE_DIR = 8
+
+import region sha256.msg 0
+import region sha256.key 1
+import region sha256.out 2
+import region sha256.state 3
+import region base64.in 4
+import region base64.out 5
+import region json.src 6
+import region json.tape 7
+import region json.stack 8
+import region json.out 9
+import region tls.slots 10
+import region tls.cipher 11
+import region tls.plain 12
+import region tls.str 13
+import region sqlitx.handles 14
+import region sqlitx.sql 15
+import region sqlitx.buf 16
+import region sqlitx.null 17
+import region csv.src 18
+import region csv.out 19
+import region csv.cells 20
+import region csv.rows 21
+import region csv.meta 22
+import region zip.in 23
+import region zip.out 24
+import region zip.entries 25
+import region zip.name 26
+import region zip.meta 27
+import region smtp.cfg 28
+import region smtp.body 29
+import region smtp.tx 30
+import region smtp.rx 31
+import region smtp.meta 32
+import region hwid.out 33
+import region hwid.scratch 34
+import region imp.cfg 35
+import region imp.out 36
+import region imp.sst 37
+import region imp.idx 38
+import region imp.dedup 39
+import region imp.state 40
+import region smtpo.out 41
+import region smtpo.work 42
+import region smtpo.state 43
+import region uw.in 44
+import region uw.out 45
+import region uw.state 46
+import region bk.io 47
+import region bk.out 48
+import region bk.state 49
+import region bk.buf 50
+import region sysopen.in 51
+import region sysopen.out 52
+
+import func util_core::init_all 0
+import func util_core::handle_line 1
+
+c_export 0 func=6 sym="rsale_util_abi_version" params=void ret=i64
+c_export 1 func=7 sym="rsale_util_call" params=buf_ro(53),buf_mut(54) ret=i64
+c_export 2 func=8 sym="rsale_util_try_reap" params=i64 ret=i64
+
+ffi 0 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+
+proof auto rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=2 lo=0 hi=4096 witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=4 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=6 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=7 lo=0 hi=4194304 witness=i64:plain
+proof auto rule=region_decl target=8 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=9 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=10 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=11 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=12 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=13 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=14 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=15 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=16 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=17 lo=0 hi=16 witness=u8:plain
+proof auto rule=region_decl target=18 lo=0 hi=16777216 witness=u8:plain
+proof auto rule=region_decl target=19 lo=0 hi=16777216 witness=u8:plain
+proof auto rule=region_decl target=20 lo=0 hi=4194304 witness=i64:plain
+proof auto rule=region_decl target=21 lo=0 hi=1048576 witness=i64:plain
+proof auto rule=region_decl target=22 lo=0 hi=16 witness=i64:plain
+proof auto rule=region_decl target=23 lo=0 hi=33554432 witness=u8:plain
+proof auto rule=region_decl target=24 lo=0 hi=33554432 witness=u8:plain
+proof auto rule=region_decl target=25 lo=0 hi=32768 witness=i64:plain
+proof auto rule=region_decl target=26 lo=0 hi=4224 witness=u8:plain
+proof auto rule=region_decl target=27 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=28 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=29 lo=0 hi=25165824 witness=u8:plain
+proof auto rule=region_decl target=30 lo=0 hi=52428800 witness=u8:plain
+proof auto rule=region_decl target=31 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=32 lo=0 hi=128 witness=i64:plain
+proof auto rule=region_decl target=33 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=34 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=35 lo=0 hi=131072 witness=u8:plain
+proof auto rule=region_decl target=36 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=37 lo=0 hi=8388608 witness=u8:plain
+proof auto rule=region_decl target=38 lo=0 hi=2097152 witness=i64:plain
+proof auto rule=region_decl target=39 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=40 lo=0 hi=1024 witness=i64:plain
+proof auto rule=region_decl target=41 lo=0 hi=524288 witness=u8:plain
+proof auto rule=region_decl target=42 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=43 lo=0 hi=4096 witness=i64:plain
+proof auto rule=region_decl target=44 lo=0 hi=UW_IN_MAX witness=u8:plain
+proof auto rule=region_decl target=45 lo=0 hi=UW_OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=46 lo=0 hi=UW_STATE_MAX witness=i64:plain
+proof auto rule=region_decl target=47 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=48 lo=0 hi=1310720 witness=u8:plain
+proof auto rule=region_decl target=49 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=50 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=51 lo=0 hi=32768 witness=u8:plain
+proof auto rule=region_decl target=52 lo=0 hi=16384 witness=u8:plain
+proof auto rule=region_decl target=53 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=54 lo=0 hi=67108864 witness=u8:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=4 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=6 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=7 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=8 lo=1 hi=i64 witness=i64
+
+func_region_effect func=0 slots=0..=52 pre=owned post=owned
+func_region_effect func=1 slots=0..=52 pre=owned post=owned
+func_region_effect func=2 slot=53 pre=leased post=leased
+func_region_effect func=3 slot=53 pre=leased post=leased
+func_region_effect func=4 slot=54 pre=owned post=owned
+func_region_effect func=5 slot=54 pre=owned post=owned
+func_region_effect func=6 slot=none pre=owned post=owned
+func_region_effect func=7 slot=53 pre=leased post=leased
+func_region_effect func=7 slots=0..=52,54 pre=owned post=owned
+func_region_effect func=8 slot=45 pre=owned post=owned
+
+data seg 0 {
+  K_BAD_FRAME = "{\"id\":null,\"err\":{\"code\":-100,\"message\":\"bad RWF1 frame\"}}"
+}
+
+# func 2: rd_u32_le(off) -> u32 in i64 from buf_ro (region 53)
+Func 2
+$r2_o = LocalGet 0
+$r2_b0 = RegionLoad u8x1 53 $r2_o
+$r2_i0 = Cast i64x1 $r2_b0
+$r2_o1 = Add $r2_o 1
+$r2_b1 = RegionLoad u8x1 53 $r2_o1
+$r2_i1 = Cast i64x1 $r2_b1
+$r2_s1 = Shl $r2_i1 8
+$r2_v1 = BitOr $r2_i0 $r2_s1
+$r2_o2 = Add $r2_o 2
+$r2_b2 = RegionLoad u8x1 53 $r2_o2
+$r2_i2 = Cast i64x1 $r2_b2
+$r2_s2 = Shl $r2_i2 16
+$r2_v2 = BitOr $r2_v1 $r2_s2
+$r2_o3 = Add $r2_o 3
+$r2_b3 = RegionLoad u8x1 53 $r2_o3
+$r2_i3 = Cast i64x1 $r2_b3
+$r2_s3 = Shl $r2_i3 24
+$r2_v3 = BitOr $r2_v2 $r2_s3
+End $r2_v3
+
+# func 3: rd_i64_le(off) -> i64 from buf_ro (region 53)
+Func 3
+$r3_o = LocalGet 0
+$r3_lo = Call 2($r3_o)
+$r3_o4 = Add $r3_o 4
+$r3_hi = Call 2($r3_o4)
+$r3_hs = Shl $r3_hi 32
+$r3_v = BitOr $r3_lo $r3_hs
+End $r3_v
+
+# func 4: wr_rwr1_hdr(resp_flags, out_aux, full_len) -> 0 into buf_mut (region 54) [0..24]
+Func 4
+$r4_rf = LocalGet 0
+$r4_aux = LocalGet 1
+$r4_fl = LocalGet 2
+$r4_m0 = Cast u8x1 82
+$r4_m1 = Cast u8x1 87
+$r4_m2 = Cast u8x1 82
+$r4_m3 = Cast u8x1 49
+_ = RegionStore u8x1 54 0 $r4_m0
+_ = RegionStore u8x1 54 1 $r4_m1
+_ = RegionStore u8x1 54 2 $r4_m2
+_ = RegionStore u8x1 54 3 $r4_m3
+$r4_rf0 = BitAnd $r4_rf 255
+$r4_crf0 = Cast u8x1 $r4_rf0
+$r4_rf1s = ShrU $r4_rf 8
+$r4_rf1 = BitAnd $r4_rf1s 255
+$r4_crf1 = Cast u8x1 $r4_rf1
+$r4_rf2s = ShrU $r4_rf 16
+$r4_rf2 = BitAnd $r4_rf2s 255
+$r4_crf2 = Cast u8x1 $r4_rf2
+$r4_rf3s = ShrU $r4_rf 24
+$r4_rf3 = BitAnd $r4_rf3s 255
+$r4_crf3 = Cast u8x1 $r4_rf3
+_ = RegionStore u8x1 54 4 $r4_crf0
+_ = RegionStore u8x1 54 5 $r4_crf1
+_ = RegionStore u8x1 54 6 $r4_crf2
+_ = RegionStore u8x1 54 7 $r4_crf3
+$r4_a0 = BitAnd $r4_aux 255
+$r4_ca0 = Cast u8x1 $r4_a0
+$r4_a1s = ShrU $r4_aux 8
+$r4_a1 = BitAnd $r4_a1s 255
+$r4_ca1 = Cast u8x1 $r4_a1
+$r4_a2s = ShrU $r4_aux 16
+$r4_a2 = BitAnd $r4_a2s 255
+$r4_ca2 = Cast u8x1 $r4_a2
+$r4_a3s = ShrU $r4_aux 24
+$r4_a3 = BitAnd $r4_a3s 255
+$r4_ca3 = Cast u8x1 $r4_a3
+$r4_a4s = ShrU $r4_aux 32
+$r4_a4 = BitAnd $r4_a4s 255
+$r4_ca4 = Cast u8x1 $r4_a4
+$r4_a5s = ShrU $r4_aux 40
+$r4_a5 = BitAnd $r4_a5s 255
+$r4_ca5 = Cast u8x1 $r4_a5
+$r4_a6s = ShrU $r4_aux 48
+$r4_a6 = BitAnd $r4_a6s 255
+$r4_ca6 = Cast u8x1 $r4_a6
+$r4_a7s = ShrU $r4_aux 56
+$r4_a7 = BitAnd $r4_a7s 255
+$r4_ca7 = Cast u8x1 $r4_a7
+_ = RegionStore u8x1 54 8 $r4_ca0
+_ = RegionStore u8x1 54 9 $r4_ca1
+_ = RegionStore u8x1 54 10 $r4_ca2
+_ = RegionStore u8x1 54 11 $r4_ca3
+_ = RegionStore u8x1 54 12 $r4_ca4
+_ = RegionStore u8x1 54 13 $r4_ca5
+_ = RegionStore u8x1 54 14 $r4_ca6
+_ = RegionStore u8x1 54 15 $r4_ca7
+$r4_l0 = BitAnd $r4_fl 255
+$r4_cl0 = Cast u8x1 $r4_l0
+$r4_l1s = ShrU $r4_fl 8
+$r4_l1 = BitAnd $r4_l1s 255
+$r4_cl1 = Cast u8x1 $r4_l1
+$r4_l2s = ShrU $r4_fl 16
+$r4_l2 = BitAnd $r4_l2s 255
+$r4_cl2 = Cast u8x1 $r4_l2
+$r4_l3s = ShrU $r4_fl 24
+$r4_l3 = BitAnd $r4_l3s 255
+$r4_cl3 = Cast u8x1 $r4_l3
+_ = RegionStore u8x1 54 16 $r4_cl0
+_ = RegionStore u8x1 54 17 $r4_cl1
+_ = RegionStore u8x1 54 18 $r4_cl2
+_ = RegionStore u8x1 54 19 $r4_cl3
+$r4_z = Cast u8x1 0
+_ = RegionStore u8x1 54 20 $r4_z
+_ = RegionStore u8x1 54 21 $r4_z
+_ = RegionStore u8x1 54 22 $r4_z
+_ = RegionStore u8x1 54 23 $r4_z
+End 0
+
+# func 5: wr_frame_err(out_cap) -> written_bytes (24 or 24+K_BAD_FRAME.len)
+Func 5
+%1 = 0
+$r5_oc = LocalGet 0
+$r5_need = Add 24 K_BAD_FRAME.len
+$r5_ts = CmpLt $r5_oc $r5_need
+$r5_ok = MaskNot $r5_ts
+If $r5_ok
+  _ = Call 4(2, 0, K_BAD_FRAME.len)
+  %1 = 0
+  Block
+  Loop proof=0
+    $r5_lt = CmpLt %1 K_BAD_FRAME.len
+    $r5_dn = MaskNot $r5_lt
+    BrIf $r5_dn 1
+    $r5_s = Add K_BAD_FRAME.off %1
+    $r5_b = ConstDataLoad u8x1 0 $r5_s
+    $r5_d = Add 24 %1
+    _ = RegionStore u8x1 54 $r5_d $r5_b
+    %1 = Add %1 1
+    Br 0
+  End
+  End
+  Return $r5_need
+End
+_ = Call 4(2, 0, 0)
+End 24
+
+# func 6: rsale_util_abi_version() -> 1
+Func 6
+End 1
+
+# func 7: rsale_util_call(buf_ro(53), buf_mut(54)) -> written_bytes
+Func 7
+%0 = 0
+%1 = 0
+%2 = 0
+$r7_oc = RegionLen 54
+$r7_lt24 = CmpLt $r7_oc 24
+If $r7_lt24
+  Return 0
+End
+$r7_il = RegionLen 53
+$r7_lt32 = CmpLt $r7_il 32
+If $r7_lt32
+  $r7_e0 = Call 5($r7_oc)
+  Return $r7_e0
+End
+$r7_mg = Call 2(0)
+$r7_mok = CmpEq $r7_mg 826693458
+$r7_mb = MaskNot $r7_mok
+If $r7_mb
+  $r7_e1 = Call 5($r7_oc)
+  Return $r7_e1
+End
+$r7_fl = Call 2(4)
+$r7_bb = BitAnd $r7_fl -2
+$r7_fok = CmpEq $r7_bb 0
+$r7_fb = MaskNot $r7_fok
+If $r7_fb
+  $r7_e2 = Call 5($r7_oc)
+  Return $r7_e2
+End
+$r7_rs0 = Call 3(8)
+$r7_r0z = CmpEq $r7_rs0 0
+$r7_r0b = MaskNot $r7_r0z
+If $r7_r0b
+  $r7_e2a = Call 5($r7_oc)
+  Return $r7_e2a
+End
+$r7_rs1 = Call 3(16)
+$r7_r1z = CmpEq $r7_rs1 0
+$r7_r1b = MaskNot $r7_r1z
+If $r7_r1b
+  $r7_e2b = Call 5($r7_oc)
+  Return $r7_e2b
+End
+$r7_bdl = Call 2(24)
+$r7_jl = Call 2(28)
+$r7_bdo = CmpGt $r7_bdl 4096
+If $r7_bdo
+  $r7_e3 = Call 5($r7_oc)
+  Return $r7_e3
+End
+$r7_hbd = BitAnd $r7_fl 1
+$r7_nbd = CmpEq $r7_hbd 0
+$r7_bnz = CmpGt $r7_bdl 0
+$r7_bm = MaskAnd $r7_nbd $r7_bnz
+If $r7_bm
+  $r7_e4 = Call 5($r7_oc)
+  Return $r7_e4
+End
+$r7_jz = CmpEq $r7_jl 0
+$r7_jo = CmpGt $r7_jl 524288
+$r7_jb = MaskOr $r7_jz $r7_jo
+If $r7_jb
+  $r7_e5 = Call 5($r7_oc)
+  Return $r7_e5
+End
+$r7_hbd2 = Add 32 $r7_bdl
+$r7_exp = Add $r7_hbd2 $r7_jl
+$r7_lok = CmpEq $r7_exp $r7_il
+$r7_lb = MaskNot $r7_lok
+If $r7_lb
+  $r7_e6 = Call 5($r7_oc)
+  Return $r7_e6
+End
+# Allocate fresh per-call regions
+_ = Call util_core::init_all()
+_ = RegionStore i64x1 46 UWS_RLFX_MODE 1
+_ = RegionStore i64x1 46 UWS_HAS_BASE_DIR $r7_hbd
+_ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $r7_bdl
+# Copy base_dir into uw.in[IN_DATA_DIR..]
+%0 = 0
+Block
+Loop proof=0
+  $r7_blt = CmpLt %0 $r7_bdl
+  $r7_bdn = MaskNot $r7_blt
+  BrIf $r7_bdn 1
+  $r7_bs = Add 32 %0
+  $r7_bb2 = RegionLoad u8x1 53 $r7_bs
+  $r7_bd = Add IN_DATA_DIR %0
+  _ = RegionStore u8x1 44 $r7_bd $r7_bb2
+  %0 = Add %0 1
+  Br 0
+End
+End
+$r7_zb = Cast u8x1 0
+$r7_bz = Add IN_DATA_DIR $r7_bdl
+_ = RegionStore u8x1 44 $r7_bz $r7_zb
+# Copy JSON payload into uw.in[0..json_len]
+%1 = 0
+Block
+Loop proof=0
+  $r7_jlt = CmpLt %1 $r7_jl
+  $r7_jdn = MaskNot $r7_jlt
+  BrIf $r7_jdn 1
+  $r7_js = Add $r7_hbd2 %1
+  $r7_jb2 = RegionLoad u8x1 53 $r7_js
+  _ = RegionStore u8x1 44 %1 $r7_jb2
+  %1 = Add %1 1
+  Br 0
+End
+End
+_ = Call util_core::handle_line($r7_jl)
+$r7_ol = RegionLoad i64x1 46 UWS_OUT_LEN
+$r7_rf = RegionLoad i64x1 46 UWS_RESP_FLAGS
+$r7_aux = RegionLoad i64x1 46 UWS_OUT_AUX
+$r7_av = Sub $r7_oc 24
+$r7_ts = CmpGt $r7_ol $r7_av
+If $r7_ts
+  _ = Call 4(1, $r7_aux, $r7_ol)
+  Return 24
+End
+_ = Call 4($r7_rf, $r7_aux, $r7_ol)
+%2 = 0
+Block
+Loop proof=0
+  $r7_wlt = CmpLt %2 $r7_ol
+  $r7_wdn = MaskNot $r7_wlt
+  BrIf $r7_wdn 1
+  $r7_wb = RegionLoad u8x1 45 %2
+  $r7_wd = Add 24 %2
+  _ = RegionStore u8x1 54 $r7_wd $r7_wb
+  %2 = Add %2 1
+  Br 0
+End
+End
+$r7_tot = Add 24 $r7_ol
+End $r7_tot
+
+# func 8: rsale_util_try_reap(pid: i64) -> 1 (reaped or ECHILD/gone), 0 (still alive), -1 (pid <= 0)
+$f8 = Func 8
+$r8_pid = LocalGet 0
+$r8_bad = CmpLt $r8_pid 1
+If $r8_bad
+  Return -1
+End
+_ = RegionNew u8x1 45 8
+$r8_sb = FfiBuf 45 ptr_mut 0 4
+$r8_wh = ConstI64 1
+$r8_rc = FfiCall 0 $r8_pid $r8_sb $r8_wh
+$r8_rs = Shl $r8_rc 32
+$r8_ri = ShrS $r8_rs 32
+$r8_alive = CmpEq $r8_ri 0
+If $r8_alive
+  Return 0
+End
+End 1
+output $f8

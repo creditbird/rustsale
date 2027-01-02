@@ -8,7 +8,7 @@
 #   - Calls smtp::zero_secrets() after every send and zeroizes local secret buffers.
 # Regions exported: 3 (smtpo.out, smtpo.work, smtpo.state).
 
-cap STDIO|NET|CLOCK|FFI|DIVERGE
+cap NET|CLOCK|FFI|DIVERGE
 default fg=1 pol=simd
 
 const JSON_SRC_MAX = 4194304
@@ -94,6 +94,8 @@ const W_VAULT_SDIR = 781824
 const W_VAULT_ENV = 785920
 const W_VAULT_KNAME = 786176
 const W_VAULT_END = 786432
+const W_EV_CAP_BASE = 790528
+const W_EV_CAP_MAX = 258048
 const O_RDONLY_NOFOLLOW_CLOEXEC = 655360
 const ST_DATA_DIR_LEN = 0
 const ST_ERR_CODE = 1
@@ -124,6 +126,8 @@ const ST_STRATEGY = 32
 const ST_RR_CUR = 33
 const ST_CUR_SMTP_ID = 34
 const ST_CUR_CH_ACC_ID = 35
+const ST_RLFX_MODE = 50
+const ST_EV_LEN = 51
 const ST_ACCS_BASE = 64
 const ST_LEADS_BASE = 256
 
@@ -461,10 +465,10 @@ func_region_effect func=44 slots=19,21 pre=owned post=owned
 func_region_effect func=45 slots=19,20,21 pre=owned post=owned
 func_region_effect func=46 slots=0,1,3 pre=owned post=owned
 func_region_effect func=47 slots=0,1,3,20 pre=owned post=owned
-func_region_effect func=48 slots=20 pre=owned post=owned
-func_region_effect func=49 slots=20 pre=owned post=owned
-func_region_effect func=50 slots=20 pre=owned post=owned
-func_region_effect func=51 slots=20 pre=owned post=owned
+func_region_effect func=48 slots=20,21 pre=owned post=owned
+func_region_effect func=49 slots=20,21 pre=owned post=owned
+func_region_effect func=50 slots=20,21 pre=owned post=owned
+func_region_effect func=51 slots=20,21 pre=owned post=owned
 func_region_effect func=52 slots=19,20 pre=owned post=owned
 func_region_effect func=53 slots=16 pre=owned post=owned
 func_region_effect func=54 slots=15,17,20 pre=owned post=owned
@@ -883,18 +887,47 @@ End
 End
 End $f47_cr_5
 
-# func 48: internal — write smtpo.work[woff..woff+wlen] to stdout fd 1
+# func 48: internal — write smtpo.work[woff..woff+wlen] to stdout fd 1 (CLI) or capture into smtpo.work[W_EV_CAP_BASE..] (RLFX)
 $fn_48 = Func 48
 local %woff = 0
 local %wlen = 1
-RegionLease u8x1 20
-$f48_bo_1 = Add %woff 0
-$f48_bl_2 = Add %wlen 0
-$f48_fb_3 = FfiBuf i64x1 a=20 b=ptr_ro c=$f48_bo_1 d=$f48_bl_2
-$f48_c_4 = ConstI64 i64x1 const_i64=1
-$f48_av_5 = Add %wlen 0
-_ = FfiCall i64x1 a=0 b=$f48_c_4 c=$f48_fb_3 d=$f48_av_5
-RegionEndLease u8x1 20
+local %i = 2
+%i = 0
+$f48_rm = RegionLoad i64x1 21 ST_RLFX_MODE
+$f48_is_rlfx = CmpEq $f48_rm 1
+If $f48_is_rlfx
+  $f48_cur = RegionLoad i64x1 21 ST_EV_LEN
+  $f48_nxt = Add $f48_cur %wlen
+  $f48_over = CmpGt $f48_nxt W_EV_CAP_MAX
+  $f48_ok = MaskNot $f48_over
+  If $f48_ok
+    %i = 0
+    Block
+    Loop proof=0
+      $f48_lt = CmpLt %i %wlen
+      $f48_dn = MaskNot $f48_lt
+      BrIf $f48_dn 1
+      $f48_s = Add %woff %i
+      $f48_b = RegionLoad u8x1 20 $f48_s
+      $f48_d0 = Add W_EV_CAP_BASE $f48_cur
+      $f48_d = Add $f48_d0 %i
+      _ = RegionStore u8x1 20 $f48_d $f48_b
+      %i = Add %i 1
+      Br 0
+    End
+    End
+    _ = RegionStore i64x1 21 ST_EV_LEN $f48_nxt
+  End
+Else
+  RegionLease u8x1 20
+  $f48_bo_1 = Add %woff 0
+  $f48_bl_2 = Add %wlen 0
+  $f48_fb_3 = FfiBuf i64x1 a=20 b=ptr_ro c=$f48_bo_1 d=$f48_bl_2
+  $f48_c_4 = ConstI64 i64x1 const_i64=1
+  $f48_av_5 = Add %wlen 0
+  _ = FfiCall i64x1 a=0 b=$f48_c_4 c=$f48_fb_3 d=$f48_av_5
+  RegionEndLease u8x1 20
+End
 End 0
 
 # func 49: internal — emit email-outreach-progress event
