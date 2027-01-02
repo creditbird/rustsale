@@ -91,7 +91,7 @@ Apply `docs/supabase_schema.sql` (or the versioned Supabase migrations, includin
    ```
 5. The worker's main `poll()` loop watches both `stdin` and the loopback listener concurrently, so `ping`, `license.status`, `license.refresh`, and `license.cancelGoogleSignIn` remain non-blocking.
    - Requests to paths other than `/callback` (e.g. `/favicon.ico`) receive `404 Not Found` (`Cache-Control: no-store`) without closing the listener.
-   - On `/callback?code=...`, the listener closes immediately (single-use), exchanges `{ "auth_code": "...", "code_verifier": "..." }` via `POST {SUPABASE_URL}/auth/v1/token?grant_type=pkce`, zeroizes `auth_code` and `code_verifier`, stores the session in `secret_vault` (`0600`), verifies the account via `GET {SUPABASE_URL}/auth/v1/user`, returns a UTF-8 HTML page (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`), and emits both `license-changed` and `license-google-auth` (`{"status": "completed"}`).
+   - On `/callback?code=...`, the listener closes immediately (single-use), exchanges `{ "auth_code": "...", "code_verifier": "..." }` via `POST {SUPABASE_URL}/auth/v1/token?grant_type=pkce`, zeroizes `auth_code` and `code_verifier`, checks `user.banned_until`, stores the session in `secret_vault` (`0600`), returns a UTF-8 HTML page (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`), and emits both `license-changed` and `license-google-auth` (`{"status": "completed"}`). Subsequent `license.refresh` calls validate the session against `GET {SUPABASE_URL}/auth/v1/user`.
 
 ### Worker Events & Cancellation
 
