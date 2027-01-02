@@ -6,15 +6,15 @@ RSale is dual-licensed by **CreditBird Technology Co., Ltd.** (`https://creditbi
 
 All source code in this repository is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [`LICENSE`](LICENSE).
 
-- **Self-building from source is free:** When compiled from source without a configured release license server (`VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` unset, or packaged locally with `RUSTSALE_DEV_BUILD=1`), the startup license gate stays **disabled** and the full local-first application runs directly.
+- **Self-building from source is free:** When compiled from source without a configured Supabase auth backend (`VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` unset, or packaged locally with `RUSTSALE_DEV_BUILD=1`), the startup Google sign-in gate stays **disabled** and the full local-first application runs directly.
 - **Network copyleft (AGPL-3.0 Section 13):** If you modify RSale and redistribute it or run a modified version over a network (for example, hosting a multi-user or SaaS service built on `rsale-headless` / `rsale-daemon`), you must make the complete corresponding source code of your modifications available under AGPL-3.0 — unless you hold a Commercial License from CreditBird.
 
-## 2. Official Prebuilt Releases (`50,000 VND / year`)
+## 2. Official Prebuilt Releases (Free — Google Sign-In)
 
 For end users and sales teams who prefer ready-to-install packages instead of compiling Rul, NSH, and native dependencies from source, CreditBird publishes **Official Prebuilt Releases** (`.deb`, `.rpm`, Arch `.pkg.tar.zst`, and official packaged updates/relay infrastructure):
 
-- **Price:** `50,000 VND / year` per official activation (automated self-service VietQR activation inside the official build).
-- **Support scope:** Self-service official builds and community support via GitHub Issues/Discussions. Private 1-on-1 technical support or custom integration is **not** included in the `50,000 VND / year` tier.
+- **Cost & access:** **Free** — simply sign in with a **Google account** inside the official build (no membership subscription, no payment, and no device-count paywall).
+- **Support scope:** Self-service official builds and community support via GitHub Issues/Discussions. Private 1-on-1 technical support or custom integration is **not** included in the free official release tier.
 
 ## 3. Commercial & Enterprise License
 

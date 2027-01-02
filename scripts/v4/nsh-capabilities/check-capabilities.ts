@@ -32,7 +32,7 @@ export interface Usage {
 }
 
 /** Remote images the core hands to `<Image>` (thumbnail, remote url, Zalo sticker): no literal names them in code. */
-export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com", "*.whatsapp.net", "pps.whatsapp.net", "mmg.whatsapp.net", "*.telegram.org", "*.telesco.pe"];
+export const REMOTE_IMAGE_HOSTS: readonly string[] = ["*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com", "*.whatsapp.net", "pps.whatsapp.net", "mmg.whatsapp.net", "*.telegram.org", "*.telesco.pe"];
 
 /**
  * RS #553: the sole permitted HTTP (non-HTTPS) capability exception — loopback Range streaming from `rsale-tg-worker`
@@ -125,7 +125,7 @@ const RULES: Rule[] = [
   { need: "webview", re: /<WebView\b|\bWebView\s*\./u },
   { need: "host", re: /(^|[^.\w])host\s*\.\s*(call|post|on|available)\s*\(/u },
   { need: "network", re: /(^|[^.\w])fetch\s*\(|\bnew\s+WebSocket\b|\bnet\s*\.\s*connect\b/u },
-  // An image whose `src` is an expression can be a remote URL (the engine hands out thumbnails, stickers, the payment QR).
+  // An image whose `src` is an expression can be a remote URL (the engine hands out thumbnails and stickers).
   { need: "network", re: /\bsrc=\{/u },
   { need: "fs", re: /from\s+["'](node:)?fs(\/promises)?["']/u },
   { need: "process", re: /from\s+["'](node:)?process["']/u },

@@ -144,7 +144,7 @@ app/  (NSH 0.10.1 TSX thuần, 0 dòng Rust)
   │                      • rsale-media-worker        Spool, thumbnail <=320px, QR PNG, outbox FB/Email/WA
   │                      • rsale-scraper-worker      Quét Google Maps/danh mục + chống SSRF NET-1
   │                      • rsale-util-worker         HWID, nhập .csv/.xlsx, kiểm tra SMTP & gửi email
-  │                      • rsale-license-worker      Secret vault + Supabase billing nướng lúc build
+  │                      • rsale-license-worker      Secret vault + xác thực đăng nhập Google qua Supabase nướng lúc build
   │                      • rsale-fb-poller           Bộ quét tự động trả lời bình luận Facebook
   │                      • rsale-campaign-scheduler  Bộ lập lịch chiến dịch đa bước
   │
@@ -194,8 +194,8 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 
 RSale áp dụng mô hình cấp phép kép gồm **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** và **[Giấy phép Thương mại CreditBird](COMMERCIAL-LICENSE.md)**:
 
-- **Mã nguồn mở / Tự biên dịch (Miễn phí — AGPL-3.0):** Tự tải mã nguồn, biên dịch và sử dụng miễn phí. Bản tự build không cấu hình máy chủ bản quyền (dùng `RUSTSALE_DEV_BUILD=1` khi tự đóng gói) sẽ tự tắt cổng kiểm tra key lúc khởi động.
-- **Bản cài đặt chính thức đóng gói sẵn (`50.000 VNĐ / năm`):** Gói cài sẵn 1-click (`.deb`, `.rpm`, Arch `.pkg.tar.zst`) do CreditBird phát hành, kích hoạt tự động qua VietQR (tự phục vụ, hỗ trợ cộng đồng qua GitHub Issues/Discussions, không kèm hỗ trợ 1-1).
+- **Mã nguồn mở / Tự biên dịch (Miễn phí — AGPL-3.0):** Tự tải mã nguồn, biên dịch và sử dụng miễn phí. Bản tự build không cấu hình Supabase xác thực (dùng `RUSTSALE_DEV_BUILD=1` khi tự đóng gói) sẽ tự tắt cổng đăng nhập Google lúc khởi động.
+- **Bản cài đặt chính thức đóng gói sẵn (Miễn phí — Đăng nhập Google):** Gói cài sẵn 1-click (`.deb`, `.rpm`, Arch `.pkg.tar.zst`) do CreditBird phát hành hoàn toàn **miễn phí**, chỉ cần đăng nhập bằng tài khoản Google (tự phục vụ, hỗ trợ cộng đồng qua GitHub Issues/Discussions, không kèm hỗ trợ 1-1).
 - **Giấy phép Thương mại / Doanh nghiệp:** Dành cho nhu cầu sửa mã đóng nguồn, đổi thương hiệu (white-label) hoặc chạy dịch vụ SaaS mà không muốn áp dụng nghĩa vụ công khai mã nguồn AGPL-3.0. Xem chi tiết tại [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) hoặc liên hệ tại [creditbirdtech.com](https://creditbirdtech.com).
 - **Thương hiệu:** Tên gọi và logo **RSale** cùng **CreditBird** thuộc quyền sở hữu của Công ty TNHH Công nghệ CreditBird, không nằm trong phạm vi cấp phép mã nguồn AGPL-3.0.
 

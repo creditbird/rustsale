@@ -21,15 +21,6 @@
     "network": {
       "http": [
         {
-          "host": "img.vietqr.io",
-          "schemes": [
-            "https"
-          ],
-          "methods": [
-            "GET"
-          ]
-        },
-        {
           "host": "*.zdn.vn",
           "schemes": [
             "https"

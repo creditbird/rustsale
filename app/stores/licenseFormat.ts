@@ -1,17 +1,4 @@
-/** Pure formatting helpers for UI-46 (kept free of `nsh` imports for unit tests). */
-
-/** Builds the SePay/VietQR transfer memo for an order code. */
-export function transferMemoFor(orderCode: number): string {
-  return `RS SEVQR TKPRS ${orderCode}`;
-}
-
-/** Formats VND amounts with dot grouping for display. */
-export function formatVnd(amount: number): string {
-  if (!Number.isFinite(amount)) return "0 VND";
-  const rounded = Math.round(amount);
-  const grouped = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `${rounded < 0 ? "-" : ""}${grouped} VND`;
-}
+/** Pure formatting helpers for the Account modal (kept free of `nsh` imports for unit tests). */
 
 /** Formats an ISO timestamp into DD/MM/YYYY, safely handling invalid inputs. */
 export function formatLicenseDate(iso?: string | null): string {
@@ -24,7 +11,7 @@ export function formatLicenseDate(iso?: string | null): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-/** Returns user initials for the sidebar account avatar. */
+/** Returns user initials for the account avatar. */
 export function licenseInitials(email?: string | null): string {
   if (!email) return "RS";
   const name = email.split("@")[0] ?? "";

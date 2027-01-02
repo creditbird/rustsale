@@ -29,8 +29,8 @@ describe("app/nsh.json grants (Ishar B1)", () => {
       expect(check(copy, used).length).toBeGreaterThan(0);
     }
     const noHost = structuredClone(manifest);
-    noHost.capabilities.network.http = noHost.capabilities.network.http.filter((r: { host: string }) => r.host !== "img.vietqr.io");
-    expect(check(noHost, used).some((p) => p.rule.includes("img.vietqr.io"))).toBe(true);
+    noHost.capabilities.network.http = noHost.capabilities.network.http.filter((r: { host: string }) => r.host !== "*.zdn.vn");
+    expect(check(noHost, used).some((p) => p.rule.includes("*.zdn.vn"))).toBe(true);
     const noOpen = structuredClone(manifest);
     noOpen.capabilities.process.execute = noOpen.capabilities.process.execute.filter((e: string) => e !== "explorer.exe");
     expect(check(noOpen, used).some((p) => p.rule.includes("explorer.exe"))).toBe(true);
@@ -73,11 +73,15 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache"]);
   });
 
-  test("(a1) img.vietqr.io widened to *.vietqr.io", () => {
+  test("(a1) pps.whatsapp.net widened to *.whatsapp.com and legacy img.vietqr.io rejected as unused", () => {
     const m = real();
-    ruleOf(m, "img.vietqr.io").host = "*.vietqr.io";
+    ruleOf(m, "pps.whatsapp.net").host = "*.whatsapp.com";
     const problems = problemsOf(m);
-    expect(problems.some((x) => x.includes("*.vietqr.io") && x.includes("wildcard wider"))).toBe(true);
+    expect(problems.some((x) => x.includes("*.whatsapp.com") && x.includes("wildcard wider"))).toBe(true);
+
+    const withVietQr = real();
+    http(withVietQr).push({ host: "img.vietqr.io", schemes: ["https"], methods: ["GET"] });
+    expect(problemsOf(withVietQr).some((x) => x.includes("img.vietqr.io") && x.includes("no code reaches"))).toBe(true);
   });
 
   test("(a2) *.zdn.vn widened to *.vn", () => {
@@ -87,10 +91,11 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(problems.some((x) => x.includes("*.vn") && x.includes("wildcard wider"))).toBe(true);
   });
 
-  test("(a3) every known image host is green, and no engine-only host is granted (#230, #232)", () => {
+  test("(a3) every known image host is green, and no engine-only or removed payment host is granted (#230, #232, #738)", () => {
     const m = real();
     const hosts = http(m).map((r) => r.host);
-    for (const host of ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(host);
+    for (const host of ["*.zdn.vn", "*.zadn.vn", "*.dlfl.vn", "*.mdchat.me", "*.fbcdn.net", "*.fbsbx.com", "pps.whatsapp.net"]) expect(hosts).toContain(host);
+    expect(hosts).not.toContain("img.vietqr.io");
     for (const host of ENGINE_ONLY_HOSTS) expect(hosts).not.toContain(host);
     expect(problemsOf(m)).toEqual([]);
   });
@@ -114,10 +119,10 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(calls).toEqual([]);
   });
 
-  test("(b1) img.vietqr.io without its GET-only limit", () => {
+  test("(b1) pps.whatsapp.net without its GET-only limit", () => {
     const m = real();
-    delete ruleOf(m, "img.vietqr.io").methods;
-    expect(problemsOf(m).some((x) => x.includes("img.vietqr.io") && x.includes('methods: ["GET"]'))).toBe(true);
+    delete ruleOf(m, "pps.whatsapp.net").methods;
+    expect(problemsOf(m).some((x) => x.includes("pps.whatsapp.net") && x.includes('methods: ["GET"]'))).toBe(true);
   });
 
   test("(b2) a method list that adds POST is refused too", () => {

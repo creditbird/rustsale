@@ -1,6 +1,6 @@
-# Google (Gmail) OAuth Setup for RSale License Sign-In
+# Google (Gmail) OAuth Setup for RSale Sign-In
 
-RSale supports signing in with a Google (Gmail) account in `rsale-license-worker` using **OAuth 2.0 Authorization Code + PKCE S256** via Supabase GoTrue and an ephemeral loopback callback listener (`http://127.0.0.1:<port>/callback`).
+RSale authenticates official builds exclusively with a **Google (Gmail) account** in `rsale-license-worker` using **OAuth 2.0 Authorization Code + PKCE S256** via Supabase GoTrue and an ephemeral loopback callback listener (`http://127.0.0.1:<port>/callback`).
 
 > [!IMPORTANT]
 > No Google Client Secret is embedded in the RSale desktop binary. Google OAuth credentials stay server-side in your Supabase project, while RSale uses the public Supabase URL + anon/publishable key and a per-attempt CSPRNG PKCE `code_verifier`.
@@ -53,7 +53,29 @@ Because `rsale-license-worker` binds an OS-assigned ephemeral loopback port (`12
 
 ---
 
-## 4. How the Pure-Rul PKCE Flow Works
+## 4. Supabase `public.user_profiles` Table
+
+Apply `docs/supabase_schema.sql` (or the versioned Supabase migrations, including `supabase/migrations/20270102000002_drop_membership_and_billing.sql`) to keep a read-only user directory in `public.user_profiles`:
+
+- **Columns:** `id` (`UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE`), `email`, `full_name`, `avatar_url`, `provider`, `created_at`, `last_sign_in_at`, `updated_at`.
+- **Automatic sync:** Trigger `trigger_sync_google_user_profile` (`AFTER INSERT OR UPDATE OF last_sign_in_at, email, raw_user_meta_data ON auth.users`) calls `public.handle_google_user_profile()` (`SECURITY DEFINER`, `SET search_path = ''`, revoked from `PUBLIC`, `anon`, and `authenticated`) to upsert Google account metadata into `public.user_profiles`.
+- **Strict RLS:** `ROW LEVEL SECURITY` is enabled on `public.user_profiles`; `authenticated` users receive `SELECT` only via policy `"Users view own profile"` (`auth.uid() = id`), with no client `INSERT`, `UPDATE`, or `DELETE` grants.
+
+---
+
+## 5. Pure-Rul Google-Only Auth Ops & PKCE Flow
+
+`rsale-license-worker` exposes 5 Google-only auth operations over stdio NDJSON:
+
+| Op | Purpose |
+|---|---|
+| `license.status` | Returns the cached Google sign-in state (or bypasses the gate when compiled without Supabase config). |
+| `license.refresh` | Validates the stored session against `GET {SUPABASE_URL}/auth/v1/user` (refreshing the access token when needed). Preserves access during transient network errors within the offline grace window; revokes and clears the local session on HTTP `401` / `403`. |
+| `license.signInWithGoogle` | Starts an OAuth 2.0 PKCE S256 sign-in attempt on an ephemeral loopback port (`127.0.0.1:0`). |
+| `license.cancelGoogleSignIn` | Cancels an in-flight Google sign-in attempt, closes the loopback listener, and zeroizes `code_verifier`. |
+| `license.signOut` | Clears the local session from `secret_vault`, closes any open loopback listener, and zeroizes `code_verifier`. |
+
+### PKCE Sign-In Sequence
 
 1. The UI sends NDJSON op `license.signInWithGoogle` (optional `{ "timeout_ms": 180000 }`, clamped to `500..300000` ms).
    - Fails closed with `-230 LICENSE_UNCONFIGURED` if Supabase is not configured.
@@ -67,14 +89,14 @@ Because `rsale-license-worker` binds an OS-assigned ephemeral loopback port (`12
    ```json
    {"id": 1, "ok": {"pending": true, "auth_url": "...", "redirect_to": "http://127.0.0.1:<port>/callback", "expires_in_ms": 180000}}
    ```
-5. The worker's main `poll()` loop watches both `stdin` and the loopback listener concurrently, so `ping`, `license.status`, `license.cancelGoogleSignIn`, and payment polling remain non-blocking.
+5. The worker's main `poll()` loop watches both `stdin` and the loopback listener concurrently, so `ping`, `license.status`, `license.refresh`, and `license.cancelGoogleSignIn` remain non-blocking.
    - Requests to paths other than `/callback` (e.g. `/favicon.ico`) receive `404 Not Found` (`Cache-Control: no-store`) without closing the listener.
-   - On `/callback?code=...`, the listener closes immediately (single-use), exchanges `{ "auth_code": "...", "code_verifier": "..." }` via `POST {SUPABASE_URL}/auth/v1/token?grant_type=pkce`, zeroizes `auth_code` and `code_verifier`, stores the session in `secret_vault` (`0600`), runs `check_or_register_device` + `user_devices`, returns a UTF-8 HTML page (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`), and emits both `license-changed` and `license-google-auth` (`{"status": "completed"}`).
+   - On `/callback?code=...`, the listener closes immediately (single-use), exchanges `{ "auth_code": "...", "code_verifier": "..." }` via `POST {SUPABASE_URL}/auth/v1/token?grant_type=pkce`, zeroizes `auth_code` and `code_verifier`, checks `user.banned_until`, stores the session in `secret_vault` (`0600`), returns a UTF-8 HTML page (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`), and emits both `license-changed` and `license-google-auth` (`{"status": "completed"}`). Subsequent `license.refresh` calls validate the session against `GET {SUPABASE_URL}/auth/v1/user`.
 
 ### Worker Events & Cancellation
 
 - **Cancel in-flight flow:** call `license.cancelGoogleSignIn` → closes listener, zeroizes `code_verifier`, emits `{"event": "license-google-auth", "data": {"status": "canceled"}}`, and replies `{"canceled": true}` (or `{"canceled": false}` when idle).
-- **Automatic cleanup:** `license.signIn`, `license.signOut`, and worker shutdown automatically close any open loopback listener and zeroize `code_verifier`.
+- **Automatic cleanup:** `license.signOut` and worker shutdown automatically close any open loopback listener and zeroize `code_verifier`.
 - **Error / timeout events (`license-google-auth`):**
   - `{"status": "error", "code": "LICENSE_OAUTH_DENIED"}` — user denied consent or provider returned `error` (raw `error_description` is never echoed).
   - `{"status": "error", "code": "LICENSE_OAUTH_INVALID_CALLBACK"}` — `/callback` arrived without a `code`.
@@ -83,7 +105,7 @@ Because `rsale-license-worker` binds an OS-assigned ephemeral loopback port (`12
 
 ---
 
-## 5. Local / Headless Testing
+## 6. Local / Headless Testing
 
 Set `RSALE_OAUTH_NO_BROWSER=1` when running automated tests or on headless servers so `rsale-license-worker` skips `xdg-open` and lets the caller or UI open `auth_url` directly:
 

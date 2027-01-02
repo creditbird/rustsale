@@ -26,18 +26,15 @@ const wired = signal("wiring…");
 
 const pool = new WorkerPool({ readers: 0, timeoutMs: 5000, platform: "linux", spawn: fakeSpawn(() => new FakeWorker(settingsOps(db))) });
 
-// The license gate of the shell talks to the engine: answer it as a signed-in PRO device, like the owner's.
-const snapshot = (verified: boolean) => ({
+// The account gate of the shell talks to the worker: answer it as a signed-in Google account.
+const snapshot = (authenticated: boolean) => ({
   configured: true,
-  verified,
-  hardware: { hardware_id: "HWID-MOL-0001", hostname: "mol-host", os_info: "linux (x86_64)" },
-  user: verified ? { id: "user-1", email: "mol@rustsale.test" } : null,
-  verification: verified
-    ? { allowed: true, reason: "existing_device", plan_id: "pro", expires_at: "2027-01-15T00:00:00Z", max_devices: 3 }
+  authenticated,
+  verified: authenticated,
+  user: authenticated ? { id: "user-1", email: "mol@rustsale.test" } : null,
+  verification: authenticated
+    ? { allowed: true, reason: "authenticated" }
     : { allowed: false, reason: "unauthenticated" },
-  devices: [],
-  active_payment: null,
-  polling: false,
 });
 let signedIn = true;
 useDesktopDaemonCaller(storageDaemonCaller(db));
@@ -49,8 +46,6 @@ useEngineCaller(async (op) => {
     case "license.signOut":
       signedIn = false;
       return snapshot(false);
-    case "license.plans":
-      return { plans: [], fallback: true };
     default:
       throw new Error(`unexpected engine op ${op}`);
   }

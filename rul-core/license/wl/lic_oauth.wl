@@ -494,7 +494,7 @@ export func shutdown() {
   return 0;
 }
 
-// Silent abort (used before license.signIn / license.signOut)
+// Silent abort (used before license.signOut)
 export func abort_silent() {
   if (lmeta[OA_ACTIVE] != 0 || lmeta[OA_LISTEN_FD] >= 0 || lmeta[OA_CLIENT_FD] >= 0) {
     close_and_wipe_internal();
@@ -852,16 +852,17 @@ export func accept_and_prepare() {
   return 1;
 }
 
-// Called by license.rul after PKCE exchange + session save + refresh_verification.
+// Called by license.wl after PKCE exchange + banned_until check + session save.
 // ok == 1 -> send 200 UTF-8 HTML, close cfd, write completed event to lic.io[IO_EV..].
 // ok == 0 -> send 502 UTF-8 HTML, close cfd, write exchange-failed event to lic.io[IO_EV..].
 // Returns event length (>0).
 export func finish_exchange(ok) {
-  // Defense-in-depth wipe of HTTP body buffer
+  // Defense-in-depth wipe of HTTP body buffer (clamped to full 16 KiB CFG_HTTP_BODY capacity)
   let blen = lmeta[OA_EXCH_BLEN];
-  if (blen > 0 && blen <= 8192) {
+  if (blen > 0) {
+    let wlen = blen > 16384 ? 16384 : blen;
     let i = 0;
-    while (i < blen) { lcfg[CFG_HTTP_BODY + i] = 0; i += 1; }
+    while (i < wlen) { lcfg[CFG_HTTP_BODY + i] = 0; i += 1; }
   }
   lmeta[OA_EXCH_PLEN] = 0;
   lmeta[OA_EXCH_BLEN] = 0;

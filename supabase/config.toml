@@ -20,15 +20,3 @@ verify_jwt = false
 # verification using META_APP_SECRET before calling service-role RPCs.
 [functions.meta-data-deletion]
 verify_jwt = false
-
-# SePay delivers payment webhooks without a Supabase JWT; the handler enforces
-# constant-time verification of the `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>`
-# header before calling `process_payment_webhook` via service_role.
-[functions.sepay-webhook]
-verify_jwt = false
-
-# PayOS delivers payment webhooks without a Supabase JWT; the handler enforces
-# constant-time HMAC-SHA256 verification over canonical `payload.data` using
-# `PAYOS_CHECKSUM_KEY` before calling `process_payment_webhook` via service_role.
-[functions.payos-webhook]
-verify_jwt = false

@@ -3015,26 +3015,32 @@ End 0
 $fn_43 = Func 43
 local %ok_0 = 0
 local %blen_1_0 = 1
-local %i_2_1 = 2
-local %cfd_2_2 = 2
+local %t_2_1 = 2
+local %wlen_3_2 = 3
+local %i_4_3 = 4
+local %cfd_2_4 = 2
 $f43_1 = RegionLoad i64x1 12 170
 %blen_1_0 = $f43_1
 $f43_2 = CmpGt %blen_1_0 0
-$f43_4 = CmpGt %blen_1_0 8192
-$f43_3 = MaskNot $f43_4
-$f43_5 = MaskAnd $f43_2 $f43_3
-If $f43_5
-%i_2_1 = 0
+If $f43_2
+$f43_3 = CmpGt %blen_1_0 16384
+If $f43_3
+%t_2_1 = 16384
+Else
+%t_2_1 = %blen_1_0
+End
+%wlen_3_2 = %t_2_1
+%i_4_3 = 0
 Block
 Loop proof=0
-$f43_6 = CmpLt %i_2_1 %blen_1_0
-$f43_7 = MaskNot $f43_6
-BrIf $f43_7 1
+$f43_4 = CmpLt %i_4_3 %wlen_3_2
+$f43_5 = MaskNot $f43_4
+BrIf $f43_5 1
 Block
-$f43_8 = Add 16384 %i_2_1
-$f43_9 = Cast u8x1 0
-_ = RegionStore u8x1 9 $f43_8 $f43_9
-%i_2_1 = Add %i_2_1 1
+$f43_6 = Add 16384 %i_4_3
+$f43_7 = Cast u8x1 0
+_ = RegionStore u8x1 9 $f43_6 $f43_7
+%i_4_3 = Add %i_4_3 1
 End
 Br 0
 End
@@ -3042,33 +3048,33 @@ End
 End
 _ = RegionStore i64x1 12 169 0
 _ = RegionStore i64x1 12 170 0
-$f43_10 = RegionLoad i64x1 12 162
-%cfd_2_2 = $f43_10
-$f43_12 = CmpLt %cfd_2_2 0
-$f43_11 = MaskNot $f43_12
+$f43_8 = RegionLoad i64x1 12 162
+%cfd_2_4 = $f43_8
+$f43_10 = CmpLt %cfd_2_4 0
+$f43_9 = MaskNot $f43_10
+If $f43_9
+$f43_11 = CmpEq %ok_0 1
 If $f43_11
-$f43_13 = CmpEq %ok_0 1
-If $f43_13
-$f43_14 = Call 27(%cfd_2_2, H_200_OK.off, H_200_OK.len)
+$f43_12 = Call 27(%cfd_2_4, H_200_OK.off, H_200_OK.len)
 Else
-$f43_15 = Call 27(%cfd_2_2, H_502_FAIL.off, H_502_FAIL.len)
+$f43_13 = Call 27(%cfd_2_4, H_502_FAIL.off, H_502_FAIL.len)
 End
-$f43_16 = Add %cfd_2_2 0
-$f43_17 = FfiCall i64x1 a=4 b=$f43_16 c=none d=none
-$f43_18 = Shl $f43_17 32
-$f43_19 = ShrS $f43_18 32
+$f43_14 = Add %cfd_2_4 0
+$f43_15 = FfiCall i64x1 a=4 b=$f43_14 c=none d=none
+$f43_16 = Shl $f43_15 32
+$f43_17 = ShrS $f43_16 32
 _ = RegionStore i64x1 12 162 -1
 End
-$f43_20 = Call 7(539392, 1024)
-$f43_21 = Call 7(540416, 1024)
-$f43_22 = Call 7(541440, 1024)
-$f43_23 = CmpEq %ok_0 1
-If $f43_23
-$f43_24 = Call 25(EV_COMPLETED.off, EV_COMPLETED.len)
-Return $f43_24
+$f43_18 = Call 7(539392, 1024)
+$f43_19 = Call 7(540416, 1024)
+$f43_20 = Call 7(541440, 1024)
+$f43_21 = CmpEq %ok_0 1
+If $f43_21
+$f43_22 = Call 25(EV_COMPLETED.off, EV_COMPLETED.len)
+Return $f43_22
 End
-$f43_25 = Call 25(EV_EXCH_FAIL.off, EV_EXCH_FAIL.len)
-Return $f43_25
+$f43_23 = Call 25(EV_EXCH_FAIL.off, EV_EXCH_FAIL.len)
+Return $f43_23
 End 0
 
 output $fn_43

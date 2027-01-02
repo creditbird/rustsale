@@ -47,9 +47,7 @@ For the project overview and quick start, see [README.md](../README.md) ([Tiến
 | [user-guide/README.md](user-guide/README.md) | End-user guide in Vietnamese covering all 12 RSale modules |
 | [CP.md](CP.md) | Omnichannel messaging & fault-tolerance design patterns (CP-1 through CP-6) |
 | [FACEBOOK_OAUTH_FLOW.md](FACEBOOK_OAUTH_FLOW.md) | Facebook Page OAuth flow & local token vault security boundaries |
-| [google_oauth_license_setup.md](google_oauth_license_setup.md) | Google (Gmail) OAuth PKCE setup on Google Cloud Console & Supabase for RSale license sign-in |
-| [payos_webhook_guide.md](payos_webhook_guide.md) | PayOS VietQR payment webhook integration with Supabase |
-| [sepay_webhook_guide.md](sepay_webhook_guide.md) | SePay payment webhook integration with Supabase |
+| [google_oauth_license_setup.md](google_oauth_license_setup.md) | Google (Gmail) OAuth PKCE setup on Google Cloud Console & Supabase for RSale Google sign-in |
 | [IMPLEMENTATION_COMPLETION_HARNESS.md](IMPLEMENTATION_COMPLETION_HARNESS.md) | Verification harness and completion gates for implementation work |
 
 ## Historical Archive

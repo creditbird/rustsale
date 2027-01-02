@@ -234,9 +234,9 @@ async function openRealApp(): Promise<{ app: App; live: boolean }> {
   const live = !has(app, "Chưa tải được danh sách khách") && (has(app, "0 / 0 khách") || has(app, "Không có khách phù hợp"));
   if (!live) return { app, live: false };
 
-  // Wait for background `runStartupLicenseGate()` against real rsale-wa-worker to finish settling.
+  // Wait for background `runStartupLicenseGate()` against real rsale-license-worker to finish settling.
   await app.waitUntil(
-    () => has(app, "Đã kích hoạt") || (has(app, "HWID & Bản quyền") && !app.shows("id:license-modal")),
+    () => has(app, "Đã đăng nhập") || (has(app, "Chế độ cục bộ") && !app.shows("id:license-modal")),
     { timeout: 10_000 },
   ).catch(() => undefined);
   await app.wait(400);
