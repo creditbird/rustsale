@@ -1,8 +1,8 @@
 module wa_db_bridge;
 cap STDIO|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 
-// RS #385 M4a step (a): rustsale.db bridge for the pure-Rul WhatsApp worker.
-// Regions: 0 new (wam.mem + sqlitx.* of the wa-rl stack). rustsale.db schema is owned by rustsale-rul-worker
+// RS #385 M4a step (a): rsale.db bridge for the pure-Rul WhatsApp worker.
+// Regions: 0 new (wam.mem + sqlitx.* of the wa-rl stack). rsale.db schema is owned by rustsale-rul-worker
 // (58 tables): this module NEVER creates tables. It only (1) patches empty capabilities_json,
 // (2) enforces Gate 0 B1 (legacy session store -> re-scan QR), (3) writes NDJSON lines to stdout.
 region mem "wam.mem" 0 u8 167772160 import;
@@ -154,7 +154,7 @@ export func set_paths(dd_len, sd_len, db_len, z) {
   return 0;
 }
 
-// Opens rustsale.db: busy_timeout=5000 + full RS #563 8-PRAGMA batch (via sqlitx::wal_enable). Never creates schema.
+// Opens rsale.db: busy_timeout=5000 + full RS #563 8-PRAGMA batch (via sqlitx::wal_enable). Never creates schema.
 export func db_open() {
   if (ld64le(ST_INIT) != 1 || ld64le(ST_DB_LEN) <= 0) { return WADB_ERR_STATE; }
   if (ld64le(ST_DB_OPEN) != 0) { return 0; }
@@ -290,7 +290,7 @@ export func boot_check_sessions() {
         wa_store::store_close();
         if (rc == -40) {
           if (reauth_account(id, row + 16, fl) == 0) { moved += 1; }
-          db_close();   // sqlitx has a single connection: release rustsale.db before the next store_open
+          db_close();   // sqlitx has a single connection: release rsale.db before the next store_open
         }
       }
     }

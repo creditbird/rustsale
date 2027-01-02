@@ -6,7 +6,7 @@ const WB_END = 0x00800000;
 
 const L_DATA_DIR = 0x00400000;   // 4096 B: absolute data dir (no trailing slash)
 const L_SESS_DIR = 0x00401000;   // 4096 B: <data>/whatsapp-sessions
-const L_DB_PATH  = 0x00402000;   // 4096 B: <data>/rustsale.db
+const L_DB_PATH  = 0x00402000;   // 4096 B: <data>/rsale.db
 const L_TMP1     = 0x00403000;   // 4096 B: path scratch
 const L_TMP2     = 0x00404000;   // 4096 B: path scratch
 const L_ST       = 0x00405000;   // 256 B: i64 state words

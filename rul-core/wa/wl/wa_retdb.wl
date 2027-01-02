@@ -1,4 +1,4 @@
-// RS #724: read-only rustsale.db lookup for incoming <receipt type="retry"> resends (textually included at the end of wa_db_bridge).
+// RS #724: read-only rsale.db lookup for incoming <receipt type="retry"> resends (textually included at the end of wa_db_bridge).
 // Loads an outbound non-removed message (scoped to channel_account_id) and any stored CDN media reference into OB_REC / RR_* buffers.
 // Never mutates messages, message_outbox_jobs, or message_attachments. Every parameter is bound.
 

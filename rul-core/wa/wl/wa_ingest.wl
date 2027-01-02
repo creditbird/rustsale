@@ -1,4 +1,4 @@
-// RS #385 M4a step 4: inbound message / receipt ingest into rustsale.db (textually included at the end of wa_db_bridge).
+// RS #385 M4a step 4: inbound message / receipt ingest into rsale.db (textually included at the end of wa_db_bridge).
 // The normalized record lives at M_REC (RC_* u64 slots, strings are spans into the M_STR arena, 0 = NULL).
 // All values travel through ONE bound INSERT into the TEMP table wa_in (23 params); every later statement is static SQL
 // that only reads wa_in, so no message-derived byte is ever interpolated into SQL text.
@@ -72,7 +72,7 @@ func exec_script(o, n) {
   return 0;
 }
 
-// Short write-coalescing pause before touching rustsale.db: lets a concurrent writer that is already mid-statement (UI / tests with
+// Short write-coalescing pause before touching rsale.db: lets a concurrent writer that is already mid-statement (UI / tests with
 // busy_timeout=0) finish first instead of colliding with our write transaction. Fixed 15 ms.
 ffi c_poll_w "libc.so.6" "poll" (mut, i, i) -> i32;
 func ing_settle() { c_poll_w(@mem(L_TMP2 + 3600, 16), 0, 15); return 0; }
@@ -195,7 +195,7 @@ func nl_kind_missing() {
   return miss;
 }
 
-// Ingests the record at M_REC (kind 0 text, 1 media, 2 reaction, 3 revoke). 0 ok / <0. Leaves rustsale.db open.
+// Ingests the record at M_REC (kind 0 text, 1 media, 2 reaction, 3 revoke). 0 ok / <0. Leaves rsale.db open.
 export func db_ingest_msg() {
   let hist = ld64le(G_HIST);
   if (hist == 0) { ing_settle(); }

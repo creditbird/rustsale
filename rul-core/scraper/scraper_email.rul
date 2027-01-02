@@ -33,7 +33,7 @@ ffi 13 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_sa
 ffi 14 lib="libsqlite3.so.0" sym="sqlite3_changes" params=i64 ret=i64 worker_safe=true
 
 data seg 0 {
-  S_DB_SFX = hex "2f7275737473616c652e6462"
+  S_DB_SFX = hex "2f7273616c652e6462"
   S_ENV = hex "5253414c455f454d41494c5f534954455f54494d454f55545f4d53"
   Q_BEGIN = hex "424547494e20494d4d4544494154453b"
   Q_COMMIT = hex "434f4d4d49543b"
@@ -487,10 +487,13 @@ End 0
 $fn_9 = Func 9
 local %busy_ms_0 = 0
 local %n_1_0 = 1
-local %i_2_1 = 2
-local %len_3_2 = 3
-local %rc_4_3 = 4
-local %db_5_4 = 5
+local %skip_2_1 = 2
+local %t_3_2 = 3
+local %last_4_3 = 4
+local %i_4_4 = 4
+local %len_5_5 = 5
+local %rc_6_6 = 6
+local %db_7_7 = 7
 $f9_1 = RegionLoad i64x1 3 3
 %n_1_0 = $f9_1
 $f9_3 = CmpGt %n_1_0 0
@@ -501,71 +504,100 @@ If $f9_5
 Return 0
 End
 $f9_6 = Call 6(4096, 0, %n_1_0)
-%i_2_1 = 0
+%skip_2_1 = 0
+%t_3_2 = 0
+$f9_7 = CmpGt %n_1_0 0
+$f9_8 = CmpGt S_DB_SFX.len 0
+$f9_9 = MaskAnd $f9_7 $f9_8
+If $f9_9
+$f9_10 = ConstDataLoad u8x1 0 S_DB_SFX.off
+$f9_11 = Cast $f9_10
+$f9_12 = CmpEq $f9_11 47
+If $f9_12
+%t_3_2 = 1
+End
+End
+$f9_13 = CmpEq %t_3_2 1
+If $f9_13
+$f9_14 = Add 4096 %n_1_0
+$f9_15 = Sub $f9_14 1
+$f9_16 = RegionLoad u8x1 0 $f9_15
+$f9_17 = Cast $f9_16
+%last_4_3 = $f9_17
+$f9_18 = CmpEq %last_4_3 47
+$f9_19 = CmpEq %last_4_3 92
+$f9_20 = MaskOr $f9_18 $f9_19
+If $f9_20
+%skip_2_1 = 1
+End
+End
+%i_4_4 = %skip_2_1
 Block
 Loop proof=0
-$f9_7 = CmpLt %i_2_1 S_DB_SFX.len
-$f9_8 = MaskNot $f9_7
-BrIf $f9_8 1
+$f9_21 = CmpLt %i_4_4 S_DB_SFX.len
+$f9_22 = MaskNot $f9_21
+BrIf $f9_22 1
 Block
-$f9_9 = Add 4096 %n_1_0
-$f9_10 = Add $f9_9 %i_2_1
-$f9_11 = Add S_DB_SFX.off %i_2_1
-$f9_12 = ConstDataLoad u8x1 0 $f9_11
-$f9_13 = Cast $f9_12
-$f9_14 = Cast u8x1 $f9_13
-_ = RegionStore u8x1 0 $f9_10 $f9_14
-%i_2_1 = Add %i_2_1 1
+$f9_23 = Add 4096 %n_1_0
+$f9_24 = Add $f9_23 %i_4_4
+$f9_25 = Sub $f9_24 %skip_2_1
+$f9_26 = Add S_DB_SFX.off %i_4_4
+$f9_27 = ConstDataLoad u8x1 0 $f9_26
+$f9_28 = Cast $f9_27
+$f9_29 = Cast u8x1 $f9_28
+_ = RegionStore u8x1 0 $f9_25 $f9_29
+%i_4_4 = Add %i_4_4 1
 End
 Br 0
 End
 End
-$f9_15 = Add %n_1_0 S_DB_SFX.len
-%len_3_2 = $f9_15
-$f9_16 = Add 4096 %len_3_2
-$f9_17 = Cast u8x1 0
-_ = RegionStore u8x1 0 $f9_16 $f9_17
-$f9_18 = Call 4(0)
-$f9_19 = ConstI64 i64x1 const_i64=4096
-$f9_20 = Add %len_3_2 1
-$f9_21 = ConstI64 i64x1 const_i64=0
-$f9_22 = ConstI64 i64x1 const_i64=8
-$f9_23 = ConstI64 i64x1 const_i64=2
+$f9_30 = Add %n_1_0 S_DB_SFX.len
+$f9_31 = Sub $f9_30 %skip_2_1
+%len_5_5 = $f9_31
+$f9_32 = Add 4096 %len_5_5
+$f9_33 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f9_32 $f9_33
+$f9_34 = Call 4(0)
+$f9_35 = ConstI64 i64x1 const_i64=4096
+$f9_36 = Add %len_5_5 1
+$f9_37 = ConstI64 i64x1 const_i64=0
+$f9_38 = ConstI64 i64x1 const_i64=8
+$f9_39 = ConstI64 i64x1 const_i64=2
 RegionLease u8x1 0
-$f9_24 = FfiBuf i64x1 a=0 b=ptr_nul c=$f9_19 d=$f9_20
-$f9_25 = FfiBuf i64x1 a=1 b=ptr_mut c=$f9_21 d=$f9_22
-$f9_27 = ConstI64 i64x1 const_i64=-1
-$f9_28 = ConstI64 i64x1 const_i64=0
-$f9_26 = FfiBuf i64x1 a=0 b=ptr_ro c=$f9_27 d=$f9_28
-_ = CallArg i64x1 proof=1 a=$f9_26 b=none c=none
-$f9_29 = FfiCall i64x1 a=5 b=$f9_24 c=$f9_25 d=$f9_23
+$f9_40 = FfiBuf i64x1 a=0 b=ptr_nul c=$f9_35 d=$f9_36
+$f9_41 = FfiBuf i64x1 a=1 b=ptr_mut c=$f9_37 d=$f9_38
+$f9_43 = ConstI64 i64x1 const_i64=-1
+$f9_44 = ConstI64 i64x1 const_i64=0
+$f9_42 = FfiBuf i64x1 a=0 b=ptr_ro c=$f9_43 d=$f9_44
+_ = CallArg i64x1 proof=1 a=$f9_42 b=none c=none
+$f9_45 = FfiCall i64x1 a=5 b=$f9_40 c=$f9_41 d=$f9_39
 RegionEndLease u8x1 0
-$f9_30 = Shl $f9_29 32
-$f9_31 = ShrS $f9_30 32
-%rc_4_3 = $f9_31
-$f9_32 = Call 3(0)
-%db_5_4 = $f9_32
-$f9_34 = CmpEq %rc_4_3 0
-$f9_33 = MaskNot $f9_34
-$f9_35 = CmpEq %db_5_4 0
-$f9_36 = MaskOr $f9_33 $f9_35
-If $f9_36
-$f9_38 = CmpEq %db_5_4 0
-$f9_37 = MaskNot $f9_38
-If $f9_37
-$f9_39 = Add %db_5_4 0
-$f9_40 = FfiCall i64x1 a=6 b=$f9_39 c=none d=none
-$f9_41 = Shl $f9_40 32
-$f9_42 = ShrS $f9_41 32
+$f9_46 = Shl $f9_45 32
+$f9_47 = ShrS $f9_46 32
+%rc_6_6 = $f9_47
+$f9_48 = Call 3(0)
+%db_7_7 = $f9_48
+$f9_50 = CmpEq %rc_6_6 0
+$f9_49 = MaskNot $f9_50
+$f9_51 = CmpEq %db_7_7 0
+$f9_52 = MaskOr $f9_49 $f9_51
+If $f9_52
+$f9_54 = CmpEq %db_7_7 0
+$f9_53 = MaskNot $f9_54
+If $f9_53
+$f9_55 = Add %db_7_7 0
+$f9_56 = FfiCall i64x1 a=6 b=$f9_55 c=none d=none
+$f9_57 = Shl $f9_56 32
+$f9_58 = ShrS $f9_57 32
 End
 Return 0
 End
-$f9_43 = Add %db_5_4 0
-$f9_44 = Add %busy_ms_0 0
-$f9_45 = FfiCall i64x1 a=7 b=$f9_43 c=$f9_44 d=none
-$f9_46 = Shl $f9_45 32
-$f9_47 = ShrS $f9_46 32
-Return %db_5_4
+$f9_59 = Add %db_7_7 0
+$f9_60 = Add %busy_ms_0 0
+$f9_61 = FfiCall i64x1 a=7 b=$f9_59 c=$f9_60 d=none
+$f9_62 = Shl $f9_61 32
+$f9_63 = ShrS $f9_62 32
+Return %db_7_7
 End 0
 
 # func 10: prep

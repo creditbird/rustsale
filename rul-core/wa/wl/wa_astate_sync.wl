@@ -6,7 +6,7 @@
 //   answer <iq type="result"><sync><collection name version [type="error"] [has_more_patches="true"]><patches><patch>SyncdPatch</patch>...</patches>
 //   [<snapshot>ExternalBlobReference</snapshot>]</collection></sync></iq>
 // SyncdPatch = {1 version{1}, 2 mutations*, 3 externalMutations, 4 snapshotMac, 5 patchMac, 6 keyId{1}}; SyncdMutation = {1 operation, 2 record{1 index{1 blob},
-// 2 value{1 blob}, 3 keyId}}. Every patch is verified in full BEFORE anything is applied, inside ONE rustsale.db transaction (wa_astdb.wl):
+// 2 value{1 blob}, 3 keyId}}. Every patch is verified in full BEFORE anything is applied, inside ONE rsale.db transaction (wa_astdb.wl):
 //   1. version == stored version + 1 (older = replay, skipped; newer = a gap, collection given up for this boot)
 //   2. per mutation: value MAC (HMAC-SHA512 over op, key id, iv || ciphertext) == the last 32 B of the blob, AES-256-CBC decrypt, index MAC
 //      (HMAC-SHA256 of the plaintext index) == record.index.blob, LTHash -= previous value MAC of that index, += this one (SET) / only -= (REMOVE)
@@ -35,7 +35,7 @@ data AX_S_RSNAP str "return_snapshot";
 data AX_S_FALSE str "false";
 data AX_S_TRUE str "true";
 const AX_SNAP_MAX = 60000;      // records of one snapshot (practical cap ~33k from HS_DEC_CAP = 6 MiB plaintext)
-const AX_SNAP_MS = 4000;        // wall-clock budget of the verification of one snapshot (< 5000 ms busy_timeout of other rustsale.db writers)
+const AX_SNAP_MS = 4000;        // wall-clock budget of the verification of one snapshot (< 5000 ms busy_timeout of other rsale.db writers)
 const AX_SNAP_RETRY = 3;        // transient download failures per boot
 data AX_S_HAS str "has_more_patches";
 data AX_S_SRVSYNC str "server_sync";
@@ -353,7 +353,7 @@ func ax_patch(pc) {
   if (ext != 0 || nm > AX_MUT_MAX) { return 0 - 5; }
   if (pv < 1 || smac == 0 || sp_len(smac) != 32 || pmac == 0 || sp_len(pmac) != 32) { return 0 - 3; }
   if (kid == 0 || sp_len(kid) < 1 || sp_len(kid) > 255) { return 0 - 3; }
-  // sqlitx has ONE connection: the key lives in the session db, so it is read (sess_open closes rustsale.db) before the patch transaction opens
+  // sqlitx has ONE connection: the key lives in the session db, so it is read (sess_open closes rsale.db) before the patch transaction opens
   if (sess_open() < 0) { return 0 - 4; }
   let g = wa_store::store_app_state_key_get(kid, AX_KD, 32);
   wa_store::store_close();
@@ -460,7 +460,7 @@ func ax_snap_apply(sp) {
   if (nr > AX_SNAP_MAX) { return 0 - 5; }
   if (pv < 1 || smac == 0 || sp_len(smac) != 32) { return 0 - 3; }
   if (kid == 0 || sp_len(kid) < 1 || sp_len(kid) > 255) { return 0 - 3; }
-  // sqlitx has ONE connection: the key (session db) is read before the transaction on rustsale.db opens
+  // sqlitx has ONE connection: the key (session db) is read before the transaction on rsale.db opens
   if (sess_open() < 0) { return 0 - 4; }
   let g = wa_store::store_app_state_key_get(kid, AX_KD, 32);
   wa_store::store_close();

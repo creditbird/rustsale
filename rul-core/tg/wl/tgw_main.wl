@@ -42,6 +42,8 @@ ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_exit "libc.so.6" "_exit" (i) -> i64;
 // RS #454 T3 / RS #499: PR_SET_THP_DISABLE=41 keeps the sparse mem/io regions from being backed by 2 MiB zero huge pages (THP=always).
 ffi c_prctl "libc.so.6" "prctl" (i, i, i, i, i) -> i64;
+ffi c_statx "libc.so.6" "statx" (i, nul, i, i, mut) -> i32;
+ffi c_renameat2 "libc.so.6" "renameat2" (i, nul, i, nul, i) -> i32;
 
 data F_DD str "--data-dir";
 data F_SS str "--secret-store";
@@ -64,7 +66,12 @@ data N_LOCKS str "/locks";
 data N_LOCK_PFX str "/locks/tg-";
 data N_LOCK_EXT str ".lock";
 data N_SESS str "/telegram-sessions";
-data N_DB str "/rustsale.db";
+data N_DB str "/rsale.db";
+data N_DB_OLD str "/rustsale.db";
+data N_DB_WAL str "/rsale.db-wal";
+data N_DB_OLD_WAL str "/rustsale.db-wal";
+data N_DB_SHM str "/rsale.db-shm";
+data N_DB_OLD_SHM str "/rustsale.db-shm";
 data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
 data N_THUMBS str "/thumbs";
@@ -105,13 +112,50 @@ func die(code, d, dn) {
   c_exit(code);
   return code;
 }
-// path + literal suffix -> NUL-terminated at dst; returns total length.
+// path + literal suffix -> NUL-terminated at dst; returns total length. Avoids // or \/ when base ends with / or \.
 func join(dst, bn, d, dn) {
   cpy(dst, L_DATA_DIR, bn);
-  let i = 0;
-  while (i < dn) { mem[dst + bn + i] = cd[d + i]; i += 1; }
-  mem[dst + bn + dn] = 0;
-  return bn + dn;
+  let skip = 0;
+  if (bn > 0 && dn > 0 && cd[d] == 47) {
+    let last = mem[L_DATA_DIR + bn - 1];
+    if (last == 47 || last == 92) { skip = 1; }
+  }
+  let i = skip;
+  while (i < dn) { mem[dst + bn + i - skip] = cd[d + i]; i += 1; }
+  let tot = bn + dn - skip;
+  mem[dst + tot] = 0;
+  return tot;
+}
+func is_abs_path(o, n) {
+  if (n >= 1 && mem[o] == 47) { return 1; }
+  if (n >= 2 && mem[o] == 92 && mem[o + 1] == 92) { return 1; }
+  if (n >= 3) {
+    let c0 = mem[o];
+    let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);
+    if (is_drv && mem[o + 1] == 58 && (mem[o + 2] == 47 || mem[o + 2] == 92)) { return 1; }
+  }
+  return 0;
+}
+func migrate_one(ol, nl) {
+  if (i32s(c_statx(-100, @mem(L_TMP2, nl + 1), 256, 1, @aux(0, 256))) == 0) { return 0; }
+  if (i32s(c_statx(-100, @mem(L_TMP1, ol + 1), 256, 1, @aux(0, 256))) != 0) { return 0; }
+  let mode = (aux[28] | (aux[29] << 8)) & 61440;
+  if (mode != 32768) { return 0; }
+  if (i32s(c_renameat2(-100, @mem(L_TMP1, ol + 1), -100, @mem(L_TMP2, nl + 1), 1)) == 0) { return 1; }
+  return 0;
+}
+func migrate_legacy_db(dd) {
+  let ol = join(L_TMP1, dd, N_DB_OLD.off, N_DB_OLD.len);
+  let nl = join(L_TMP2, dd, N_DB.off, N_DB.len);
+  if (migrate_one(ol, nl) == 1) {
+    ol = join(L_TMP1, dd, N_DB_OLD_WAL.off, N_DB_OLD_WAL.len);
+    nl = join(L_TMP2, dd, N_DB_WAL.off, N_DB_WAL.len);
+    migrate_one(ol, nl);
+    ol = join(L_TMP1, dd, N_DB_OLD_SHM.off, N_DB_OLD_SHM.len);
+    nl = join(L_TMP2, dd, N_DB_SHM.off, N_DB_SHM.len);
+    migrate_one(ol, nl);
+  }
+  return 0;
 }
 func find_lit(o, n, d, dn) {
   let i = 0;
@@ -123,13 +167,13 @@ func find_lit(o, n, d, dn) {
   }
   return -1;
 }
-// ".." as a whole path component.
+// ".." as a whole path component (handles both / and \).
 func has_dotdot(o, n) {
   let i = 0;
   while (i + 1 < n) {
     if (mem[o + i] == 46 && mem[o + i + 1] == 46) {
-      let before = i == 0 || mem[o + i - 1] == 47;
-      let after = i + 2 >= n || mem[o + i + 2] == 47;
+      let before = i == 0 || mem[o + i - 1] == 47 || mem[o + i - 1] == 92;
+      let after = i + 2 >= n || mem[o + i + 2] == 47 || mem[o + i + 2] == 92;
       if (before && after) { return 1; }
     }
     i += 1;
@@ -239,8 +283,11 @@ func parse_args() {
     }
   }
   if (dd <= 0) { die(64, L_USAGE.off, L_USAGE.len); }
-  if (mem[L_DATA_DIR] != 47) { die(64, L_USAGE.off, L_USAGE.len); }
-  while (dd > 1 && mem[L_DATA_DIR + dd - 1] == 47) { dd -= 1; }
+  if (!is_abs_path(L_DATA_DIR, dd)) { die(64, L_USAGE.off, L_USAGE.len); }
+  while (dd > 1 && (mem[L_DATA_DIR + dd - 1] == 47 || mem[L_DATA_DIR + dd - 1] == 92)) {
+    if (dd == 3 && mem[L_DATA_DIR + 1] == 58) { break; }
+    dd -= 1;
+  }
   return dd;
 }
 // mkdir one level (ignore EEXIST) + chmod 0700.
@@ -340,6 +387,7 @@ export func main() {
   ensure_dir(dd, N_SESS.off, N_SESS.len);
   ensure_dir(dd, N_SPOOL.off, N_SPOOL.len);
   ensure_dir(dd, N_THUMBS.off, N_THUMBS.len);
+  migrate_legacy_db(dd);
   let sd_len = join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
   let md_len = join(L_MEDIA_DIR, dd, N_SPOOL.off, N_SPOOL.len);
   mem[L_DATA_DIR + dd] = 0;

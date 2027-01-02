@@ -1,7 +1,7 @@
 // RS #724: incoming <receipt type="retry"> responder (textually included into wa_domain_ops after wa_media_dl.wl).
 // Handles retry receipts from both our own devices (DeviceSentMessage for 1:1, plain Message for groups) and contacts (plain Message).
 // - Enqueues parsed retry receipts into RR_Q (64 slots) immediately after <ack>, never interfering with an in-flight outbox job.
-// - Drains RR_Q when OB_ST == 0: reads the outbound message (and stored CDN media metadata) read-only from rustsale.db.
+// - Drains RR_Q when OB_ST == 0: reads the outbound message (and stored CDN media metadata) read-only from rsale.db.
 // - Security gates:
 //   * Caps count to 1..5 AND caps total resends per (pmid, device) to 5 (256-slot ring).
 //   * Scopes DB lookup to SUP_ACC, direction='outbound', non-removed.
@@ -348,7 +348,7 @@ func rr_gmark_exists(th, bwl) {
   return 0;
 }
 
-// Loads the message from rustsale.db and checks authorization (fills OB_REC, RR_DSM/RR_DSML, RR_SESS_ADDR/AL).
+// Loads the message from rsale.db and checks authorization (fills OB_REC, RR_DSM/RR_DSML, RR_SESS_ADDR/AL).
 // Returns 1 ok (OB_THREAD holds normalized conv_thread), or negative reject code.
 func rr_load_and_auth() {
   let a = RR_ACTIVE;

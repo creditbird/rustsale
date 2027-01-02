@@ -794,7 +794,7 @@ func lg_finish() {
     wa_db_bridge::unlink_family(fin, finl);
     return lg_fail(T_FINAL.off, T_FINAL.len, acc, 1);
   }
-  // rustsale.db is released at once: the supervisor / logged_out path reopens it on demand (no SQLITE_BUSY for readers)
+  // rsale.db is released at once: the supervisor / logged_out path reopens it on demand (no SQLITE_BUSY for readers)
   wa_db_bridge::db_close();
   // whatsapp-login-success {attemptId,accountId,channelAccountId,accountKey,phoneNumber,lid?} is BUILT now (L_WC/LG_ATT still intact)
   // and EMITTED only after the prekeys are out; nothing between touches L_RPL.

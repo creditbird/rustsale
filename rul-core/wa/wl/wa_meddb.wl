@@ -1,4 +1,4 @@
-// RS #529: rustsale.db side of conversationNetwork.downloadWhatsappMedia (textually included at the end of wa_db_bridge).
+// RS #529: rsale.db side of conversationNetwork.downloadWhatsappMedia (textually included at the end of wa_db_bridge).
 // Reads the E2E media descriptor of ONE WhatsApp attachment (the JSON the ingest wrote into message_attachments.metadata_json: media_key,
 // direct_path, file_sha256, file_enc_sha256, all base64 / path text) and records the decrypted spool file. The attachment id is bound; no
 // attachment byte is ever interpolated into SQL. Rows of other channels are never returned (join on a WhatsApp channel account).
