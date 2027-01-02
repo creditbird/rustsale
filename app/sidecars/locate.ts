@@ -1,6 +1,11 @@
 /**
- * RS #743 (Wave 2): cross-platform shared-library locator for in-process `nsh-rul` (`RLFX` v1)
- * sidecars (`librsale_media.{so,dylib,dll}` and `librsale_util.{so,dylib,dll}`).
+ * RS #743 (Wave 2) & RS #744 (Wave 3): cross-platform shared-library locator for in-process `nsh-rul`
+ * (`RLFX` v1) sidecars and one-shot runners:
+ *   - `media`:     `librsale_media.{so,dylib,dll}`
+ *   - `util`:      `librsale_util.{so,dylib,dll}`
+ *   - `license`:   `librsale_license.{so,dylib,dll}`
+ *   - `campaigns`: `librsale_campaigns.{so,dylib,dll}`
+ *   - `fb_poller`: `librsale_fb_poller.{so,dylib,dll}`
  *
  * Follows `app/worker/locate.ts` (`RS #742`):
  *   - Never loads by bare name or relative path (no implicit PATH / LD_LIBRARY_PATH lookup).
@@ -11,9 +16,25 @@
 import { WorkerError } from "../worker/errors";
 import { isAbsolutePath, pickEnvBinary } from "../worker/locate";
 
-export type InProcessSidecarKind = "media" | "util";
+/** All 5 in-process `nsh-rul` (`RLFX` v1) shared-library kinds (3 sidecar slots + 2 one-shot runners). */
+export type InProcessSidecarKind = "media" | "util" | "license" | "campaigns" | "fb_poller";
 
-export const IN_PROCESS_SIDECAR_KINDS: readonly InProcessSidecarKind[] = ["media", "util"];
+export const IN_PROCESS_SIDECAR_KINDS: readonly InProcessSidecarKind[] = [
+  "media",
+  "util",
+  "license",
+  "campaigns",
+  "fb_poller",
+];
+
+/** The 3 `rulSidecars.ts` slot kinds migrated to in-process `nsh-rul` (`scraper` remains child process). */
+export type InProcessRulSidecarKind = "media" | "util" | "license";
+
+export const IN_PROCESS_RUL_SIDECAR_KINDS: readonly InProcessRulSidecarKind[] = [
+  "media",
+  "util",
+  "license",
+];
 
 export const MEDIA_LIB_BASE = "librsale_media";
 export const MEDIA_LIB_PROGRAM = "/opt/rsale/librsale_media.so";
@@ -24,6 +45,21 @@ export const UTIL_LIB_BASE = "librsale_util";
 export const UTIL_LIB_PROGRAM = "/opt/rsale/librsale_util.so";
 export const UTIL_LIB_ENV = "RSALE_UTIL_LIB";
 const LEGACY_UTIL_LIB_ENV = "RUSTSALE_UTIL_LIB";
+
+export const LICENSE_LIB_BASE = "librsale_license";
+export const LICENSE_LIB_PROGRAM = "/opt/rsale/librsale_license.so";
+export const LICENSE_LIB_ENV = "RSALE_LICENSE_LIB";
+const LEGACY_LICENSE_LIB_ENV = "RUSTSALE_LICENSE_LIB";
+
+export const CAMPAIGNS_LIB_BASE = "librsale_campaigns";
+export const CAMPAIGNS_LIB_PROGRAM = "/opt/rsale/librsale_campaigns.so";
+export const CAMPAIGNS_LIB_ENV = "RSALE_CAMPAIGNS_LIB";
+const LEGACY_CAMPAIGNS_LIB_ENV = "RUSTSALE_CAMPAIGNS_LIB";
+
+export const FB_POLLER_LIB_BASE = "librsale_fb_poller";
+export const FB_POLLER_LIB_PROGRAM = "/opt/rsale/librsale_fb_poller.so";
+export const FB_POLLER_LIB_ENV = "RSALE_FB_POLLER_LIB";
+const LEGACY_FB_POLLER_LIB_ENV = "RUSTSALE_FB_POLLER_LIB";
 
 interface SidecarLibSpec {
   readonly kind: InProcessSidecarKind;
@@ -51,10 +87,44 @@ const SIDECAR_LIB_SPECS: Readonly<Record<InProcessSidecarKind, SidecarLibSpec>> 
     legacyEnvVar: LEGACY_UTIL_LIB_ENV,
     label: "util",
   },
+  license: {
+    kind: "license",
+    baseName: LICENSE_LIB_BASE,
+    defaultProgram: LICENSE_LIB_PROGRAM,
+    envVar: LICENSE_LIB_ENV,
+    legacyEnvVar: LEGACY_LICENSE_LIB_ENV,
+    label: "license",
+  },
+  campaigns: {
+    kind: "campaigns",
+    baseName: CAMPAIGNS_LIB_BASE,
+    defaultProgram: CAMPAIGNS_LIB_PROGRAM,
+    envVar: CAMPAIGNS_LIB_ENV,
+    legacyEnvVar: LEGACY_CAMPAIGNS_LIB_ENV,
+    label: "campaigns",
+  },
+  fb_poller: {
+    kind: "fb_poller",
+    baseName: FB_POLLER_LIB_BASE,
+    defaultProgram: FB_POLLER_LIB_PROGRAM,
+    envVar: FB_POLLER_LIB_ENV,
+    legacyEnvVar: LEGACY_FB_POLLER_LIB_ENV,
+    label: "fb_poller",
+  },
 };
 
 export function isInProcessSidecarKind(kind: string): kind is InProcessSidecarKind {
-  return kind === "media" || kind === "util";
+  return (
+    kind === "media" ||
+    kind === "util" ||
+    kind === "license" ||
+    kind === "campaigns" ||
+    kind === "fb_poller"
+  );
+}
+
+export function isInProcessRulSidecarKind(kind: string): kind is InProcessRulSidecarKind {
+  return kind === "media" || kind === "util" || kind === "license";
 }
 
 /** Platform shared library filename (`.so` Linux, `.dylib` macOS/darwin, `.dll` Windows/win32). */

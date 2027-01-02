@@ -1,28 +1,37 @@
 /**
- * RS #743 (Wave 2): In-process `nsh-rul` (`RLFX` v1) transport for `media` & `util` sidecars.
+ * RS #743 (Wave 2) & RS #744 (Wave 3): In-process `nsh-rul` (`RLFX` v1) transport for
+ * `media`, `util`, `license`, `campaigns`, and `fb_poller`.
  *
- * Speaks the shared `RWF1` / `RWR1` binary framing contract against `librsale_media.{so,dylib,dll}`
- * and `librsale_util.{so,dylib,dll}`:
- *   - `media`: `rsale_media_abi_version()` (`=== 1`), `rsale_media_call(req, out)` via `callBytesAsync`.
- *   - `util`:  `rsale_util_abi_version()` (`=== 1`), `rsale_util_call(req, out)` via `callBytesAsync`,
- *              and optional non-blocking `rsale_util_try_reap(pid)` via `callI64` for `system.openDetached`.
+ * Speaks the shared `RWF1` / `RWR1` binary framing contract against:
+ *   - `media`:     `rsale_media_abi_version()` (`=== 1`), `rsale_media_call(req, out)` via `callBytesAsync`.
+ *   - `util`:      `rsale_util_abi_version()` (`=== 1`), `rsale_util_call(req, out)` via `callBytesAsync`,
+ *                  and optional non-blocking `rsale_util_try_reap(pid)` via `callI64` for `system.openDetached`.
+ *   - `license`:   `rsale_license_abi_version()` (`=== 1`), `rsale_license_call(req, out)` via `callBytesAsync`,
+ *                  with 2-step non-blocking Google OAuth (`license.oauthBegin` + NSH `openUrl` + low-priority
+ *                  `license.oauthAwait` loop preemptible by `license.cancelGoogleSignIn` / `license.signOut` /
+ *                  `license.oauthBegin` / normal ops, and best-effort `license.shutdown` on `close()`).
+ *   - `campaigns`: `rsale_campaigns_abi_version()` (`=== 1`), `rsale_campaigns_call(req, out)` via `callBytesAsync`.
+ *   - `fb_poller`: `rsale_fb_poller_abi_version()` (`=== 1`), `rsale_fb_poller_call(req, out)` via `callBytesAsync`.
  *
  * Safety & correctness invariants:
  *   1. Strict actor-queue serialization: at most ONE native `callBytesAsync` / `callI64` runs at a time
- *      for a sidecar instance — zero data races across open, `media.sweepSpools`, ops, PID reap, and `close()`.
+ *      for a sidecar instance — zero data races across open, `media.sweepSpools`, ops, OAuth await, PID reap,
+ *      and `close()`.
  *   2. Adaptive `outCapacity` + safe 1x retry: pure read-only ops start at 64 KiB (256 KiB for `inspectFile` /
  *      `backup.inspect`) and retry at most once on `RWR1_BUFFER_TOO_SMALL`; ALL mutating / side-effect ops
  *      allocate `24 + 4_194_304` upfront and NEVER retry so a committed op can never execute twice.
  *   3. NDJSON event forwarding (`RWR1_OK_WITH_EVENTS = 4`): emits every `{"event": name, "data": data}` line
- *      in exact order through `emitCoreEvent` (covering `lead-import-progress`, `email-outreach-*`), then
- *      resolves/rejects the final `{"id": ..., "ok"|"err": ...}` line with `ZaloWorkerClient` error shape parity.
+ *      in exact order through `emitCoreEvent` (covering `lead-import-progress`, `email-outreach-*`,
+ *      `license-changed`, `license-google-auth`, `conversation-invalidated`), then resolves/rejects the final
+ *      `{"id": ..., "ok"|"err": ...}` line with `ZaloWorkerClient` error shape parity.
  *   4. RS #451 (`media.sweepSpools`): `ensureReady()` and cold mutating/media calls run `"media.sweepSpools"`
  *      exactly ONCE per active `dataDir` before any staging/media op; `close()` runs best-effort
- *      `"media.cleanupWaQr"`, resets `sweptDataDir = null`, and closes `RulModule` only after any in-flight
- *      native call has returned (RS #740 user-switch safety).
- *   5. No `process.spawn` cold start and no 45 s idle-reap on in-process `media` & `util`.
+ *      `"media.cleanupWaQr"` (media) or `"license.shutdown"` (license), resets `sweptDataDir = null`, and closes
+ *      `RulModule` only after any in-flight native call has returned (RS #740 user-switch safety).
+ *   5. No `process.spawn` cold start, 0 `fork()` in OAuth browser launch (`nsh.openUrl`), and no 45 s idle-reap.
  */
 import process from "process";
+import * as nsh from "nsh";
 import { emitCoreEvent } from "../stores/coreEvents";
 import { MAX_REQUEST_BYTES, WorkerError } from "../worker/errors";
 import { isAbsolutePath } from "../worker/locate";
@@ -65,7 +74,7 @@ export {
 /** RWR1 response flag indicating an NDJSON payload with zero or more `{"event":...}` lines plus final reply. */
 export const RWR1_OK_WITH_EVENTS = 4;
 
-/** Expected ABI version returned by `rsale_{media,util}_abi_version()`. */
+/** Expected ABI version returned by `rsale_{media,util,license,campaigns,fb_poller}_abi_version()`. */
 export const SIDECAR_ABI_VERSION = 1;
 
 export const MEDIA_ABI_VERSION_SYMBOL = "rsale_media_abi_version";
@@ -73,6 +82,12 @@ export const MEDIA_CALL_SYMBOL = "rsale_media_call";
 export const UTIL_ABI_VERSION_SYMBOL = "rsale_util_abi_version";
 export const UTIL_CALL_SYMBOL = "rsale_util_call";
 export const UTIL_TRY_REAP_SYMBOL = "rsale_util_try_reap";
+export const LICENSE_ABI_VERSION_SYMBOL = "rsale_license_abi_version";
+export const LICENSE_CALL_SYMBOL = "rsale_license_call";
+export const CAMPAIGNS_ABI_VERSION_SYMBOL = "rsale_campaigns_abi_version";
+export const CAMPAIGNS_CALL_SYMBOL = "rsale_campaigns_call";
+export const FB_POLLER_ABI_VERSION_SYMBOL = "rsale_fb_poller_abi_version";
+export const FB_POLLER_CALL_SYMBOL = "rsale_fb_poller_call";
 
 /** Max payload bytes accepted in a single sidecar RWR1 reply (4 MiB — accommodates NDJSON event streams). */
 export const SIDECAR_MAX_REPLY_BYTES = 4_194_304;
@@ -87,6 +102,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_QUEUED = 1024;
 const DEFAULT_MAX_QUEUED_BYTES = 16 * 1024 * 1024;
 const DEFAULT_REAP_INTERVAL_MS = 1_000;
+const DEFAULT_OAUTH_AWAIT_WAIT_MS = 100;
 
 /**
  * Strict allow-list of pure read-only sidecar ops that are safe to retry once on `RWR1_BUFFER_TOO_SMALL`.
@@ -100,6 +116,10 @@ const PURE_READ_OPS: ReadonlySet<string> = new Set([
   "engine.info",
   "util.info",
   "util.hardwareId",
+  "license.status",
+  "license.info",
+  "campaigns.info",
+  "fb.info",
   "stagedAttachmentInfo",
   "conversationNetwork.stagedAttachmentInfo",
   "attachmentThumbnail",
@@ -110,6 +130,35 @@ const PURE_READ_OPS: ReadonlySet<string> = new Set([
   "backup.inspect",
   "templates.testSmtpConnection",
 ]);
+
+/** High-priority license ops that preempt and invalidate any active `license.oauthAwait` background loop. */
+const LICENSE_OAUTH_PREEMPT_OPS: ReadonlySet<string> = new Set([
+  "license.cancelGoogleSignIn",
+  "license.signOut",
+  "license.oauthBegin",
+]);
+
+export type OpenUrlFn = (url: string) => Promise<unknown>;
+
+/**
+ * Cross-platform browser launcher using NSH's built-in `openUrl` (0 `fork()`).
+ * Uses namespace access so non-NSH Bun unit harnesses that mock `"nsh"` without `openUrl` still load cleanly.
+ */
+const defaultOpenUrl: OpenUrlFn = (url: string) =>
+  typeof nsh.openUrl === "function" ? nsh.openUrl(url) : Promise.resolve({ opened: false });
+
+/**
+ * Fail-closed sanitizer for Google OAuth authorize URLs (matches `sanitizeGoogleAuthUrl` in `licenseEngine.ts`).
+ * Accepts only `https://...`, `http://127.0.0.1...`, or `http://localhost...` with no whitespace/control chars.
+ */
+export function sanitizeOAuthAuthorizeUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed === "" || /[\s\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  if (/^https:\/\/[^/?#]+/u.test(trimmed)) return trimmed;
+  if (/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|\?|#|$)/u.test(trimmed)) return trimmed;
+  return null;
+}
 
 const LARGE_READ_OPS: ReadonlySet<string> = new Set([
   "importLeads.inspectFile",
@@ -159,6 +208,10 @@ export interface RulInProcessSidecarOptions {
   env?: Readonly<Record<string, string | undefined>>;
   rulModule?: RulModuleLike;
   openRulModule?: OpenRulModuleFn;
+  /** Cross-platform browser URL opener for `license` 2-step OAuth (defaults to NSH `openUrl`). */
+  openUrlFn?: OpenUrlFn;
+  /** Kernel `poll()` slice in ms per `license.oauthAwait` step (default 100 ms). */
+  oauthAwaitWaitMs?: number;
   onCoreEvent?: (name: string, payload: unknown) => void;
   onStateChange?: (state: ZaloWorkerState, problem?: string | null) => void;
   timeoutMs?: number;
@@ -184,6 +237,21 @@ const SYMBOLS_BY_KIND: Readonly<Record<InProcessSidecarKind, SidecarSymbols>> = 
     abiVersion: UTIL_ABI_VERSION_SYMBOL,
     call: UTIL_CALL_SYMBOL,
     tryReap: UTIL_TRY_REAP_SYMBOL,
+  },
+  license: {
+    abiVersion: LICENSE_ABI_VERSION_SYMBOL,
+    call: LICENSE_CALL_SYMBOL,
+    tryReap: null,
+  },
+  campaigns: {
+    abiVersion: CAMPAIGNS_ABI_VERSION_SYMBOL,
+    call: CAMPAIGNS_CALL_SYMBOL,
+    tryReap: null,
+  },
+  fb_poller: {
+    abiVersion: FB_POLLER_ABI_VERSION_SYMBOL,
+    call: FB_POLLER_CALL_SYMBOL,
+    tryReap: null,
   },
 };
 
@@ -266,8 +334,12 @@ function defaultHostPlatform(): string {
   return typeof p === "string" && p !== "" ? p : "linux";
 }
 
+type TaskPriority = "high" | "normal" | "low";
+
 interface ActorTask {
   readonly taskKind: "ready" | "call";
+  readonly priority: TaskPriority;
+  readonly oauthGen?: number;
   readonly id: number;
   readonly op: string;
   readonly jsonBytes: Uint8Array;
@@ -280,7 +352,7 @@ interface ActorTask {
 }
 
 /**
- * Serialized in-process `nsh-rul` sidecar client for `"media"` or `"util"`.
+ * Serialized in-process `nsh-rul` sidecar client for `"media"`, `"util"`, `"license"`, `"campaigns"`, or `"fb_poller"`.
  * Replaces child-process `process.spawn` and 45 s idle-reap with a resident `RulModule`
  * executing `RWF1`/`RWR1` calls off the UI thread via `callBytesAsync`.
  */
@@ -290,8 +362,11 @@ export class RulInProcessSidecar {
   readonly libPath: string;
 
   private readonly symbols: SidecarSymbols;
+  private readonly env: Readonly<Record<string, string | undefined>> | undefined;
   private readonly preopenedMod: RulModuleLike | undefined;
   private readonly openRulModule: OpenRulModuleFn;
+  private readonly openUrlFn: OpenUrlFn;
+  private readonly oauthAwaitWaitMs: number;
   private readonly onCoreEvent: (name: string, payload: unknown) => void;
   private readonly onStateChange: ((state: ZaloWorkerState, problem?: string | null) => void) | undefined;
   private readonly timeoutMs: number;
@@ -318,6 +393,10 @@ export class RulInProcessSidecar {
   private readonly detachedPids = new Set<number>();
   private reapTimer: unknown = null;
 
+  /** Generation counter invalidating any older `license.oauthAwait` background polling loop. */
+  private oauthGen = 0;
+  private oauthLoopActive = false;
+
   constructor(opts: RulInProcessSidecarOptions) {
     if (!isAbsolutePath(opts.dataDir)) {
       throw new WorkerError(
@@ -329,8 +408,12 @@ export class RulInProcessSidecar {
     this.kind = opts.kind;
     this.dataDir = opts.dataDir;
     this.symbols = SYMBOLS_BY_KIND[opts.kind];
+    this.env = opts.env;
     this.preopenedMod = opts.rulModule;
     this.openRulModule = opts.openRulModule ?? defaultOpenRulModule;
+    this.openUrlFn = opts.openUrlFn ?? defaultOpenUrl;
+    const waitMs = opts.oauthAwaitWaitMs ?? DEFAULT_OAUTH_AWAIT_WAIT_MS;
+    this.oauthAwaitWaitMs = Number.isFinite(waitMs) && waitMs > 0 ? Math.trunc(waitMs) : DEFAULT_OAUTH_AWAIT_WAIT_MS;
     this.onCoreEvent = opts.onCoreEvent ?? emitCoreEvent;
     this.onStateChange = opts.onStateChange;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -385,6 +468,11 @@ export class RulInProcessSidecar {
     return this.reapTimer !== null;
   }
 
+  /** True while a background `license.oauthAwait` loop is active for `kind === "license"`. */
+  get hasPendingOAuth(): boolean {
+    return this.oauthLoopActive;
+  }
+
   /**
    * Opens & ABI-verifies the sidecar library. For `"media"`, guarantees `"media.sweepSpools"`
    * runs exactly ONCE for `dataDir` (serialized on the actor queue ahead of all media ops, RS #451).
@@ -392,6 +480,7 @@ export class RulInProcessSidecar {
   ensureReady(opts: InProcessSidecarCallOptions = {}): Promise<void> {
     return this.enqueue({
       taskKind: "ready",
+      priority: "normal",
       id: 0,
       op: this.kind === "media" ? "media.sweepSpools" : "ready",
       jsonBytes: new Uint8Array(0),
@@ -408,42 +497,34 @@ export class RulInProcessSidecar {
     if (this.closed) {
       return Promise.reject(new WorkerError("WORKER_CLOSED", `${this.kind} sidecar closed`, false));
     }
-    const id = this.nextId++;
-    let jsonText: string;
-    try {
-      jsonText = JSON.stringify(args === undefined ? { id, op } : { id, op, args });
-    } catch (err) {
-      return Promise.reject(
-        new WorkerError("INVALID_CALL", `args of ${op} cannot be encoded: ${String(err)}`, false),
-      );
+    if (opts.signal?.aborted) {
+      return Promise.reject(new WorkerError("CANCELLED", "call cancelled", false));
     }
-    const jsonBytes = encoder.encode(jsonText);
-    if (jsonBytes.byteLength + 1 > MAX_REQUEST_BYTES) {
-      return Promise.reject(
-        new WorkerError(
-          "REQUEST_TOO_LARGE",
-          `${op}: ${jsonBytes.byteLength + 1} bytes is over ${MAX_REQUEST_BYTES}`,
-          false,
-        ),
-      );
+
+    // RS #744: 2-step non-blocking Google OAuth flow with 0 `fork()` (`oauthBegin` -> NSH `openUrl` -> bg `oauthAwait`).
+    if (this.kind === "license" && op === "license.signInWithGoogle") {
+      return this.runLicenseSignInWithGoogle(args, opts) as Promise<T>;
     }
-    return this.enqueue({
-      taskKind: "call",
-      id,
-      op,
-      jsonBytes,
-      opts,
-    }) as Promise<T>;
+
+    const isPreempt = this.kind === "license" && LICENSE_OAUTH_PREEMPT_OPS.has(op);
+    if (isPreempt) {
+      this.invalidateOAuthAwaitLoop();
+    }
+
+    return this.enqueueCallOp(op, args, opts, isPreempt ? "high" : "normal") as Promise<T>;
   }
 
   /**
    * Rejects queued unsent tasks (`WORKER_CLOSED`), waits strictly for any in-flight native
    * `callBytesAsync` to exit, runs best-effort cleanup (`media.cleanupWaQr` for `"media"`,
-   * final non-blocking PID reap for `"util"`), resets `sweptDataDir = null`, and closes `RulModule`.
+   * `license.shutdown` for `"license"`, final non-blocking PID reap for `"util"`),
+   * resets `sweptDataDir = null`, and closes `RulModule`.
    */
   close(): Promise<void> {
     if (this.closePromise !== null) return this.closePromise;
     this.closed = true;
+    this.oauthGen += 1;
+    this.oauthLoopActive = false;
     this.cancelReapTimer();
     this.setState("stopping");
 
@@ -461,6 +542,8 @@ export class RulInProcessSidecar {
       if (this.mod !== null && this.mod.isOpen) {
         if (this.kind === "media") {
           await this.bestEffortCleanupWaQr(this.mod);
+        } else if (this.kind === "license") {
+          await this.bestEffortLicenseShutdown(this.mod);
         } else if (this.kind === "util" && this.detachedPids.size > 0) {
           this.reapDetachedPids(this.mod);
         }
@@ -484,6 +567,130 @@ export class RulInProcessSidecar {
 
   // ---- internals ----
 
+  private enqueueCallOp(
+    op: string,
+    args: Record<string, unknown> | undefined,
+    opts: InProcessSidecarCallOptions,
+    priority: TaskPriority,
+    oauthGen?: number,
+  ): Promise<unknown> {
+    const id = this.nextId++;
+    let jsonText: string;
+    try {
+      jsonText = JSON.stringify(args === undefined ? { id, op } : { id, op, args });
+    } catch (err) {
+      return Promise.reject(
+        new WorkerError("INVALID_CALL", `args of ${op} cannot be encoded: ${String(err)}`, false),
+      );
+    }
+    const jsonBytes = encoder.encode(jsonText);
+    if (jsonBytes.byteLength + 1 > MAX_REQUEST_BYTES) {
+      return Promise.reject(
+        new WorkerError(
+          "REQUEST_TOO_LARGE",
+          `${op}: ${jsonBytes.byteLength + 1} bytes is over ${MAX_REQUEST_BYTES}`,
+          false,
+        ),
+      );
+    }
+    return this.enqueue({
+      taskKind: "call",
+      priority,
+      oauthGen,
+      id,
+      op,
+      jsonBytes,
+      opts,
+    });
+  }
+
+  private invalidateOAuthAwaitLoop(): void {
+    this.oauthGen += 1;
+    this.oauthLoopActive = false;
+    for (let i = this.queue.length - 1; i >= 0; i -= 1) {
+      const t = this.queue[i];
+      if (t !== undefined && t.oauthGen !== undefined) {
+        this.dequeue(i);
+        this.finish(t, new WorkerError("CANCELLED", "oauth await superseded", false));
+      }
+    }
+  }
+
+  private async runLicenseSignInWithGoogle(
+    args: Record<string, unknown> | undefined,
+    opts: InProcessSidecarCallOptions,
+  ): Promise<Record<string, unknown>> {
+    this.invalidateOAuthAwaitLoop();
+    const myGen = this.oauthGen;
+    const raw = await this.enqueueCallOp("license.oauthBegin", args ?? {}, opts, "high");
+    const rec =
+      raw !== null && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    const pending = rec.pending === true;
+    const safeUrl = sanitizeOAuthAuthorizeUrl(rec.auth_url);
+
+    if (!this.closed && this.oauthGen === myGen) {
+      if (safeUrl !== null && this.env?.RSALE_OAUTH_NO_BROWSER !== "1") {
+        try {
+          void Promise.resolve(this.openUrlFn(safeUrl)).catch(() => undefined);
+        } catch {
+          // browser launch is best-effort; UI still shows copyable fallback URL
+        }
+      }
+      if (pending) {
+        const sessionId = rec.session_id;
+        void this.runOAuthAwaitLoop(myGen, sessionId);
+      }
+    }
+
+    const reply: Record<string, unknown> = {
+      pending,
+      auth_url: safeUrl,
+    };
+    if (typeof rec.redirect_to === "string") reply.redirect_to = rec.redirect_to;
+    if (typeof rec.expires_in_ms === "number" && Number.isFinite(rec.expires_in_ms)) {
+      reply.expires_in_ms = rec.expires_in_ms;
+    }
+    return reply;
+  }
+
+  private async runOAuthAwaitLoop(gen: number, sessionId: unknown): Promise<void> {
+    this.oauthLoopActive = true;
+    try {
+      while (!this.closed && this.oauthGen === gen) {
+        const awaitArgs: Record<string, unknown> = { wait_ms: this.oauthAwaitWaitMs };
+        if (sessionId !== undefined && sessionId !== null) {
+          awaitArgs.session_id = sessionId;
+        }
+        let res: unknown;
+        try {
+          res = await this.enqueueCallOp(
+            "license.oauthAwait",
+            awaitArgs,
+            { timeoutMs: 0 },
+            "low",
+            gen,
+          );
+        } catch {
+          break;
+        }
+        if (this.closed || this.oauthGen !== gen) break;
+        if (res !== null && typeof res === "object" && !Array.isArray(res)) {
+          const rec = res as Record<string, unknown>;
+          if (rec.done === true || rec.pending === false) {
+            break;
+          }
+        }
+        await Promise.resolve();
+      }
+    } finally {
+      if (this.oauthGen === gen) {
+        this.oauthLoopActive = false;
+      }
+    }
+  }
+
   private setState(next: ZaloWorkerState, problem?: string | null): void {
     this._state = next;
     if (problem !== undefined) this._problem = problem;
@@ -497,6 +704,8 @@ export class RulInProcessSidecar {
 
   private enqueue(spec: {
     taskKind: "ready" | "call";
+    priority: TaskPriority;
+    oauthGen?: number;
     id: number;
     op: string;
     jsonBytes: Uint8Array;
@@ -533,6 +742,8 @@ export class RulInProcessSidecar {
 
       const task: ActorTask = {
         taskKind: spec.taskKind,
+        priority: spec.priority,
+        oauthGen: spec.oauthGen,
         id: spec.id,
         op: spec.op,
         jsonBytes: spec.jsonBytes,
@@ -557,10 +768,24 @@ export class RulInProcessSidecar {
         task.unlisten = () => signal.removeEventListener?.("abort", onAbort);
       }
 
-      this.queue.push(task);
-      this.queueBytes += spec.jsonBytes.byteLength;
+      this.insertTask(task);
       this.pump();
     });
+  }
+
+  private insertTask(task: ActorTask): void {
+    if (task.priority === "high") {
+      let idx = 0;
+      while (idx < this.queue.length && this.queue[idx]!.priority === "high") idx += 1;
+      this.queue.splice(idx, 0, task);
+    } else if (task.priority === "normal") {
+      let idx = this.queue.length;
+      while (idx > 0 && this.queue[idx - 1]!.priority === "low") idx -= 1;
+      this.queue.splice(idx, 0, task);
+    } else {
+      this.queue.push(task);
+    }
+    this.queueBytes += task.jsonBytes.byteLength;
   }
 
   private pump(): void {
@@ -568,6 +793,11 @@ export class RulInProcessSidecar {
     const task = this.dequeue(0);
     if (task === undefined) return;
     if (task.done) {
+      this.pump();
+      return;
+    }
+    if (task.oauthGen !== undefined && task.oauthGen !== this.oauthGen) {
+      this.finish(task, new WorkerError("CANCELLED", "oauth await superseded", false));
       this.pump();
       return;
     }
@@ -939,6 +1169,22 @@ export class RulInProcessSidecar {
       await mod.callBytesAsync(this.symbols.call, reqBytes, SIDECAR_OUT_CAPACITY_MUTATING);
     } catch {
       // best-effort teardown cleanup
+    }
+  }
+
+  private async bestEffortLicenseShutdown(mod: RulModuleLike): Promise<void> {
+    if (!mod.isOpen) return;
+    try {
+      const id = this.nextId++;
+      const reqBytes = encodeRwf1({
+        dbHandleH: 0,
+        dbPtr: 0n,
+        baseDir: this.dataDir,
+        json: JSON.stringify({ id, op: "license.shutdown" }),
+      });
+      await mod.callBytesAsync(this.symbols.call, reqBytes, SIDECAR_OUT_CAPACITY_MUTATING);
+    } catch {
+      // best-effort teardown cleanup (releases any loopback OAuth listener FD)
     }
   }
 

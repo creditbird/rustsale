@@ -220,27 +220,15 @@ test("CampaignCenterScreen triggers immediate scheduler tick on Start and refres
   };
   let sentCount = 0;
   let analyticsLoads = 0;
-  const schedRuns: { program: string; args: string[] }[] = [];
+  const schedClaims: Array<{ limit?: number; recover_stale_seconds?: number }> = [];
 
   const app = await openTestApp({
     entry: "./harness/MolUnifiedCampaignSchedulerApp.tsx",
-    modules: {
-      process: {
-        "default.run": (program: string, args: string[]) => {
-          if (program === "/opt/rsale/rsale-campaign-scheduler") {
-            schedRuns.push({ program, args });
-            return Promise.resolve({
-              code: 0,
-              signal: null,
-              stdout: '{"ok":{"claimed":[],"skipped":0,"cancelled":0,"failed":0,"recovered":0}}\n',
-              stderr: "",
-            });
-          }
-          return Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "" });
-        },
-      },
-    },
     overrides: {
+      "Engine.campaigns.claim": (args: { limit?: number; recover_stale_seconds?: number } = {}) => {
+        schedClaims.push(args);
+        return { claimed: [], skipped: 0, cancelled: 0, failed: 0, recovered: 0 };
+      },
       "Campaigns.unifiedCampaigns": () => [{ ...camp }],
       "Campaigns.startUnifiedCampaign": () => {
         camp = { ...camp, status: "ACTIVE" };
@@ -287,10 +275,10 @@ test("CampaignCenterScreen triggers immediate scheduler tick on Start and refres
   await app.press("id:nav-campaign_center");
   await app.waitFor("id:cc-toggle-42");
 
-  // Pressing "Chạy" activates the campaign and immediately triggers the pure-Rul scheduler
+  // Pressing "Chạy" activates the campaign and immediately triggers the in-process pure-Rul scheduler
   await app.press("id:cc-toggle-42");
-  await app.waitUntil(() => schedRuns.length >= 1 && camp.status === "ACTIVE", { timeout: 8000 });
-  expect(schedRuns[0]?.args).toContain("--claim");
+  await app.waitUntil(() => schedClaims.length >= 1 && camp.status === "ACTIVE", { timeout: 8000 });
+  expect(schedClaims[0]?.recover_stale_seconds).toBe(60);
 
   // Open analytics modal -> shows sent = 0
   await app.press("id:cc-analytics-42");

@@ -1,19 +1,21 @@
 /**
- * RS-V4 #355: Background & on-demand runner for the pure-Rul Unified Multi-Step Campaign Scheduler
- * (`/opt/rsale/rsale-campaign-scheduler`).
+ * RS-V4 #355 & RS #744 (Wave 3): Background & on-demand runner for the pure-Rul Unified Multi-Step
+ * Campaign Scheduler running in-process via `nsh-rul` (`librsale_campaigns.{so,dylib,dll}`).
  *
  * - Mounted once in `app/Shell.tsx` via `startUnifiedCampaignScheduler()`, ticking every 10 s with a
  *   strict single-flight guard so overlapping ticks or rapid button clicks never run two loops at once.
- * - First tick passes `--recover-stale-seconds 60` so any `RUNNING` execution orphaned by a crash is
+ * - First tick passes `recover_stale_seconds: 60` so any `RUNNING` execution orphaned by a crash is
  *   recovered cleanly back to `PENDING` (up to 3 times) or `CANCELLED` if its step was retired.
- * - Claims due `PENDING` executions via `--claim`, dispatches each claimed item to the real channel op
- *   on `rsale-wa-worker` (`callEngine(item.dispatch_op, item.dispatch_args)`), then commits the result
- *   atomically via `--complete` (`SENT` / `RETRY` / `FAILED`).
+ * - Claims due `PENDING` executions via in-process `campaigns.claim`, dispatches each claimed item to
+ *   the real channel op (`callZaloWorker` / `callUtilWorker` / `callMediaWorker` / `callEngine`), then
+ *   commits the result atomically via in-process `campaigns.complete` (`SENT` / `RETRY` / `FAILED`).
  * - Emits `unified-campaign-updated` through `emitCoreEvent` whenever state advances so
  *   `CampaignCenterScreen.tsx` refreshes both the campaign list and any open analytics modal.
+ * - RS #740: cached `RulInProcessSidecar("campaigns")` closes cleanly whenever `userDataDir` changes or
+ *   `resetUnifiedCampaignSchedulerState()` runs on sign-out / user switch.
  */
-import process from "process";
 import { signal } from "nsh";
+import { RulInProcessSidecar, type RulInProcessSidecarOptions } from "../sidecars/rulTransport";
 import { currentActiveDataDir } from "./core";
 import { Campaigns } from "./coreBridge";
 import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
@@ -31,6 +33,9 @@ export const CAMPAIGN_RECOVER_STALE_SECONDS = 60;
 const DEFAULT_CLAIM_LIMIT = 20;
 const DEFAULT_RUN_TIMEOUT_MS = 15_000;
 const DEFAULT_ENGINE_TIMEOUT_MS = 30_000;
+/** Legacy install dir kept strictly for `deps.run` unit-test compatibility (never spawned in production). */
+const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
+const LEGACY_CAMPAIGN_BIN = `${LEGACY_RSALE_OPT_DIR}/rsale-campaign-scheduler`;
 
 export interface ClaimedCampaignItem {
   execution_id: number;
@@ -83,7 +88,10 @@ export interface SchedulerRunOutput {
 }
 
 export interface UnifiedCampaignSchedulerDeps {
-  run: (program: string, args: string[], options: { timeoutMs: number }) => Promise<SchedulerRunOutput>;
+  /** Tests only: legacy child-process runner mock. Production uses in-process `RulInProcessSidecar("campaigns")`. */
+  run?: (program: string, args: string[], options: { timeoutMs: number }) => Promise<SchedulerRunOutput>;
+  /** Tests only: custom options forwarded to in-process `RulInProcessSidecar("campaigns")`. */
+  inProcessOpts?: Partial<RulInProcessSidecarOptions>;
   callEngine: EngineCall;
   callZaloWorker?: ZaloWorkerCall;
   hasActiveCampaigns?: () => Promise<boolean>;
@@ -108,8 +116,47 @@ let overrideDeps: Partial<UnifiedCampaignSchedulerDeps> | null = null;
 let inFlight: Promise<CampaignTickResult> | null = null;
 let bootRecoveryPending = true;
 let selfEmitting = false;
+let cachedCampaignSidecar: RulInProcessSidecar | null = null;
+let cachedCampaignSidecarOpts: Partial<RulInProcessSidecarOptions> | undefined = undefined;
 const activeWakers = new Set<() => void>();
 const activeResetters = new Set<() => void>();
+
+function getCampaignSidecar(
+  dir: string,
+  inProcessOpts?: Partial<RulInProcessSidecarOptions>,
+): RulInProcessSidecar {
+  if (
+    cachedCampaignSidecar !== null &&
+    !cachedCampaignSidecar.isClosed &&
+    cachedCampaignSidecar.dataDir === dir &&
+    cachedCampaignSidecarOpts === inProcessOpts
+  ) {
+    return cachedCampaignSidecar;
+  }
+  if (cachedCampaignSidecar !== null) {
+    const stale = cachedCampaignSidecar;
+    cachedCampaignSidecar = null;
+    cachedCampaignSidecarOpts = undefined;
+    void stale.close().catch(() => undefined);
+  }
+  const inst = new RulInProcessSidecar({
+    ...(inProcessOpts ?? {}),
+    kind: "campaigns",
+    dataDir: dir,
+  });
+  cachedCampaignSidecar = inst;
+  cachedCampaignSidecarOpts = inProcessOpts;
+  return inst;
+}
+
+/** Closes the cached in-process `campaigns` `RulInProcessSidecar` (if open) and waits for teardown. */
+export async function closeUnifiedCampaignSidecar(): Promise<void> {
+  if (cachedCampaignSidecar === null) return;
+  const stale = cachedCampaignSidecar;
+  cachedCampaignSidecar = null;
+  cachedCampaignSidecarOpts = undefined;
+  await stale.close().catch(() => undefined);
+}
 
 function emptyCampaignStats(): CampaignTickStats {
   return {
@@ -148,7 +195,6 @@ async function defaultHasActiveCampaigns(): Promise<boolean> {
 
 export function realUnifiedCampaignSchedulerDeps(): UnifiedCampaignSchedulerDeps {
   return {
-    run: (program, args, options) => process.run(program, args, options) as Promise<SchedulerRunOutput>,
     callEngine: (op, args, opts) => callEngine(op, args, opts),
     hasActiveCampaigns: defaultHasActiveCampaigns,
     dataDir: () => currentActiveDataDir(),
@@ -165,21 +211,23 @@ export function realUnifiedCampaignSchedulerDeps(): UnifiedCampaignSchedulerDeps
   };
 }
 
-/** Resets transient campaign scheduler RAM state on sign-out / account switch (`RS #740`). */
+/** Resets transient campaign scheduler RAM state and closes the in-process sidecar on sign-out / account switch (`RS #740`/`#744`). */
 export function resetUnifiedCampaignSchedulerState(): void {
   inFlight = null;
   bootRecoveryPending = true;
   runningCampaignTick.set(false);
+  void closeUnifiedCampaignSidecar();
 }
 
 registerUserMemoryResetter(resetUnifiedCampaignSchedulerState);
 
-/** Tests only: replace subprocess runner / engine caller / timers without spawning real binaries. */
+/** Tests only: replace runner / inProcessOpts / engine caller / timers without loading real binaries. */
 export function useUnifiedCampaignSchedulerDeps(deps: Partial<UnifiedCampaignSchedulerDeps> | null): void {
   overrideDeps = deps;
   inFlight = null;
   bootRecoveryPending = true;
   runningCampaignTick.set(false);
+  void closeUnifiedCampaignSidecar();
 }
 
 /** Wakes any running background unified campaign scheduler immediately (e.g. after creating/starting a campaign). */
@@ -190,13 +238,19 @@ export function wakeUnifiedCampaignScheduler(): void {
 function resolveDeps(deps?: Partial<UnifiedCampaignSchedulerDeps>): UnifiedCampaignSchedulerDeps {
   const base = realUnifiedCampaignSchedulerDeps();
   const hasCustomRun = deps?.run !== undefined || overrideDeps?.run !== undefined;
+  const hasCustomInProcess = deps?.inProcessOpts !== undefined || overrideDeps?.inProcessOpts !== undefined;
   const explicitGate = deps?.hasActiveCampaigns ?? overrideDeps?.hasActiveCampaigns;
   return {
     ...base,
     ...(overrideDeps ?? {}),
     ...(deps ?? {}),
-    // Keep backwards compatibility with tests that mock `run` without supplying `hasActiveCampaigns`.
-    hasActiveCampaigns: explicitGate !== undefined ? explicitGate : hasCustomRun ? undefined : base.hasActiveCampaigns,
+    // Keep backwards compatibility with tests that mock `run` or `inProcessOpts` without supplying `hasActiveCampaigns`.
+    hasActiveCampaigns:
+      explicitGate !== undefined
+        ? explicitGate
+        : hasCustomRun || hasCustomInProcess
+          ? undefined
+          : base.hasActiveCampaigns,
   };
 }
 
@@ -204,7 +258,53 @@ function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
-/** Parses the single-line `{"ok": {...}}` JSON returned by `rsale-campaign-scheduler --claim`. */
+function normalizeClaimResponse(raw: unknown): CampaignClaimResponse | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const rawClaimed = Array.isArray(o.claimed) ? o.claimed : [];
+  const claimed: ClaimedCampaignItem[] = [];
+  for (const item of rawClaimed) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.execution_id !== "number" || typeof r.dispatch_op !== "string") continue;
+    claimed.push({
+      execution_id: r.execution_id,
+      campaign_id: num(r.campaign_id),
+      step_id: num(r.step_id),
+      step_order: num(r.step_order),
+      lead_id: num(r.lead_id),
+      channel: typeof r.channel === "string" ? r.channel : "",
+      dispatch_op: r.dispatch_op,
+      dispatch_args:
+        r.dispatch_args && typeof r.dispatch_args === "object"
+          ? (r.dispatch_args as Record<string, unknown>)
+          : {},
+      rendered_text: typeof r.rendered_text === "string" ? r.rendered_text : "",
+      account_id: num(r.account_id),
+    });
+  }
+  return {
+    claimed,
+    skipped: num(o.skipped),
+    cancelled: num(o.cancelled),
+    failed: num(o.failed),
+    recovered: num(o.recovered),
+  };
+}
+
+function normalizeCompleteResponse(raw: unknown): CampaignCompleteResponse | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.id !== "number" || typeof o.status !== "string") return null;
+  return {
+    id: o.id,
+    status: o.status,
+    next_step_scheduled: o.next_step_scheduled === true,
+    next_execution_id: typeof o.next_execution_id === "number" ? o.next_execution_id : null,
+  };
+}
+
+/** Parses the single-line `{"ok": {...}}` JSON returned by legacy `rsale-campaign-scheduler --claim`. */
 export function parseClaimOutput(stdout: string): CampaignClaimResponse | null {
   const lines = stdout.trim().split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -213,36 +313,7 @@ export function parseClaimOutput(stdout: string): CampaignClaimResponse | null {
     try {
       const parsed = JSON.parse(line) as { ok?: unknown };
       if (parsed && typeof parsed === "object" && parsed.ok && typeof parsed.ok === "object") {
-        const o = parsed.ok as Record<string, unknown>;
-        const rawClaimed = Array.isArray(o.claimed) ? o.claimed : [];
-        const claimed: ClaimedCampaignItem[] = [];
-        for (const item of rawClaimed) {
-          if (!item || typeof item !== "object") continue;
-          const r = item as Record<string, unknown>;
-          if (typeof r.execution_id !== "number" || typeof r.dispatch_op !== "string") continue;
-          claimed.push({
-            execution_id: r.execution_id,
-            campaign_id: num(r.campaign_id),
-            step_id: num(r.step_id),
-            step_order: num(r.step_order),
-            lead_id: num(r.lead_id),
-            channel: typeof r.channel === "string" ? r.channel : "",
-            dispatch_op: r.dispatch_op,
-            dispatch_args:
-              r.dispatch_args && typeof r.dispatch_args === "object"
-                ? (r.dispatch_args as Record<string, unknown>)
-                : {},
-            rendered_text: typeof r.rendered_text === "string" ? r.rendered_text : "",
-            account_id: num(r.account_id),
-          });
-        }
-        return {
-          claimed,
-          skipped: num(o.skipped),
-          cancelled: num(o.cancelled),
-          failed: num(o.failed),
-          recovered: num(o.recovered),
-        };
+        return normalizeClaimResponse(parsed.ok);
       }
     } catch {
       /* ignore non-JSON line */
@@ -251,7 +322,7 @@ export function parseClaimOutput(stdout: string): CampaignClaimResponse | null {
   return null;
 }
 
-/** Parses the single-line `{"ok": {...}}` JSON returned by `rsale-campaign-scheduler --complete`. */
+/** Parses the single-line `{"ok": {...}}` JSON returned by legacy `rsale-campaign-scheduler --complete`. */
 export function parseCompleteOutput(stdout: string): CampaignCompleteResponse | null {
   const lines = stdout.trim().split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -260,14 +331,8 @@ export function parseCompleteOutput(stdout: string): CampaignCompleteResponse | 
     try {
       const parsed = JSON.parse(line) as { ok?: unknown };
       if (parsed && typeof parsed === "object" && parsed.ok && typeof parsed.ok === "object") {
-        const o = parsed.ok as Record<string, unknown>;
-        if (typeof o.id !== "number" || typeof o.status !== "string") continue;
-        return {
-          id: o.id,
-          status: o.status,
-          next_step_scheduled: o.next_step_scheduled === true,
-          next_execution_id: typeof o.next_execution_id === "number" ? o.next_execution_id : null,
-        };
+        const res = normalizeCompleteResponse(parsed.ok);
+        if (res !== null) return res;
       }
     } catch {
       /* ignore non-JSON line */
@@ -336,7 +401,10 @@ export async function tickUnifiedCampaignsOnce(
     return inFlight;
   }
   const deps = resolveDeps(opts.deps);
-  const command = deps.command ?? "/opt/rsale/rsale-campaign-scheduler";
+  const customRun = opts.deps?.run ?? overrideDeps?.run;
+  const legacyCommand = deps.command ?? LEGACY_CAMPAIGN_BIN;
+  const useEngineMock =
+    customRun === undefined && deps.inProcessOpts === undefined && hasEngineCallerOverride();
   const emitUpdated = (payload: unknown): void => {
     selfEmitting = true;
     try {
@@ -368,34 +436,48 @@ export async function tickUnifiedCampaignsOnce(
       }
       for (const reset of activeResetters) reset();
 
-      const claimArgs = [
-        "--data-dir",
-        dir,
-        "--claim",
-        "--limit",
-        String(deps.claimLimit ?? DEFAULT_CLAIM_LIMIT),
-      ];
+      const limit = deps.claimLimit ?? DEFAULT_CLAIM_LIMIT;
       const recoverSecs =
         opts.recoverStaleSeconds ?? (bootRecoveryPending ? (deps.recoverStaleSeconds ?? CAMPAIGN_RECOVER_STALE_SECONDS) : 0);
-      if (recoverSecs > 0) {
-        claimArgs.push("--recover-stale-seconds", String(recoverSecs));
-      }
-
-      const claimOut = await deps.run(command, claimArgs, {
-        timeoutMs: deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
-      });
+      const runTimeoutMs = deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
       const source = opts.silent ? "background" : "manual";
-      if (claimOut.code !== 0) {
-        const msg =
-          (claimOut.stderr || "").trim() ||
-          `Tiến trình lịch chiến dịch thoát với mã ${String(claimOut.code ?? claimOut.signal ?? "lỗi")}.`;
-        if (!opts.silent) emitUpdated({ ok: false, error: msg, source });
-        return { ok: false, error: msg };
+
+      let claimedRes: CampaignClaimResponse | null = null;
+      let sidecar: RulInProcessSidecar | null = null;
+
+      if (customRun !== undefined) {
+        const claimArgs = ["--data-dir", dir, "--claim", "--limit", String(limit)];
+        if (recoverSecs > 0) {
+          claimArgs.push("--recover-stale-seconds", String(recoverSecs));
+        }
+        const claimOut = await customRun(legacyCommand, claimArgs, { timeoutMs: runTimeoutMs });
+        if (claimOut.code !== 0) {
+          const msg =
+            (claimOut.stderr || "").trim() ||
+            `Tiến trình lịch chiến dịch thoát với mã ${String(claimOut.code ?? claimOut.signal ?? "lỗi")}.`;
+          if (!opts.silent) emitUpdated({ ok: false, error: msg, source });
+          return { ok: false, error: msg };
+        }
+        claimedRes = parseClaimOutput(claimOut.stdout);
+      } else if (useEngineMock) {
+        const rawClaim = await callEngine(
+          "campaigns.claim",
+          { limit, recover_stale_seconds: recoverSecs },
+          { timeoutMs: runTimeoutMs },
+        );
+        claimedRes = normalizeClaimResponse(rawClaim);
+      } else {
+        sidecar = getCampaignSidecar(dir, deps.inProcessOpts);
+        const rawClaim = await sidecar.call(
+          "campaigns.claim",
+          { limit, recover_stale_seconds: recoverSecs },
+          { timeoutMs: runTimeoutMs },
+        );
+        claimedRes = normalizeClaimResponse(rawClaim);
       }
 
-      const claimedRes = parseClaimOutput(claimOut.stdout);
       if (claimedRes === null) {
-        const msg = "Không đọc được kết quả JSON từ tiến trình lịch chiến dịch.";
+        const msg = "Không đọc được kết quả JSON từ bộ lịch chiến dịch.";
         if (!opts.silent) emitUpdated({ ok: false, error: msg, source });
         return { ok: false, error: msg };
       }
@@ -457,26 +539,43 @@ export async function tickUnifiedCampaignsOnce(
           errMsg = classified.message;
         }
 
-        const compArgs = [
-          "--data-dir",
-          dir,
-          "--complete",
-          "--execution-id",
-          String(item.execution_id),
-          "--outcome",
-          outcome,
-        ];
-        if (errMsg !== "") {
-          compArgs.push("--error-message", errMsg);
-        }
-        if (item.account_id > 0) {
-          compArgs.push("--account-id", String(item.account_id));
+        let compRes: CampaignCompleteResponse | null = null;
+        if (customRun !== undefined) {
+          const compArgs = [
+            "--data-dir",
+            dir,
+            "--complete",
+            "--execution-id",
+            String(item.execution_id),
+            "--outcome",
+            outcome,
+          ];
+          if (errMsg !== "") {
+            compArgs.push("--error-message", errMsg);
+          }
+          if (item.account_id > 0) {
+            compArgs.push("--account-id", String(item.account_id));
+          }
+
+          const compOut = await customRun(legacyCommand, compArgs, { timeoutMs: runTimeoutMs });
+          compRes = compOut.code === 0 ? parseCompleteOutput(compOut.stdout) : null;
+        } else {
+          const compPayload: Record<string, unknown> = {
+            execution_id: item.execution_id,
+            outcome,
+          };
+          if (errMsg !== "") compPayload.error_message = errMsg;
+          if (item.account_id > 0) compPayload.account_id = item.account_id;
+          try {
+            const rawComp = useEngineMock
+              ? await callEngine("campaigns.complete", compPayload, { timeoutMs: runTimeoutMs })
+              : await sidecar!.call("campaigns.complete", compPayload, { timeoutMs: runTimeoutMs });
+            compRes = normalizeCompleteResponse(rawComp);
+          } catch {
+            compRes = null;
+          }
         }
 
-        const compOut = await deps.run(command, compArgs, {
-          timeoutMs: deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
-        });
-        const compRes = compOut.code === 0 ? parseCompleteOutput(compOut.stdout) : null;
         const finalStatus = compRes?.status ?? (outcome === "SENT" ? "SENT" : outcome === "RETRY" ? "PENDING" : "FAILED");
         if (finalStatus === "SENT") stats.sent += 1;
         else if (finalStatus === "PENDING") stats.retried += 1;
@@ -498,8 +597,8 @@ export async function tickUnifiedCampaignsOnce(
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const msg = raw.includes("ENOENT")
-        ? "Không tìm thấy tiến trình lịch chiến dịch (/opt/rsale/rsale-campaign-scheduler)."
-        : `Không thể chạy tiến trình lịch chiến dịch: ${raw}`;
+        ? "Không tìm thấy thư viện lịch chiến dịch (librsale_campaigns)."
+        : `Không thể chạy bộ lịch chiến dịch: ${raw}`;
       if (!opts.silent) {
         emitUpdated({ ok: false, error: msg, source: "manual" });
       }

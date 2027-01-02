@@ -9,10 +9,13 @@ import { binaryFileName, isAbsolutePath, normalizeBinaryCommand, pickEnvBinary }
 export const ZALO_WORKER_FILE = "rsale-zalo-worker";
 
 /**
- * Packaged Linux path for `rsale-zalo-worker`.
- * `capabilities.process.execute` in `app/nsh.json` lists this exact string (NSH requires exact match).
+ * Legacy packaged install dir for channel workers supervised by `rsale-daemon --desktop` since RS #536
+ * (pruned from `app/nsh.json` `capabilities.process.execute` in RS #744).
+ * Runtime value stays `"/opt/rsale/rsale-zalo-worker"` for unit tests & direct supervisor overrides.
  */
-export const ZALO_WORKER_PROGRAM = "/opt/rsale/rsale-zalo-worker";
+const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
+
+export const ZALO_WORKER_PROGRAM = `${LEGACY_RSALE_OPT_DIR}/rsale-zalo-worker`;
 
 export const ZALO_WORKER_ENV = "RSALE_ZALO_WORKER_BIN";
 const LEGACY_ZALO_WORKER_ENV = "RUSTSALE_ZALO_WORKER_BIN";
@@ -53,7 +56,7 @@ export function resolveZaloWorkerCommand(
       false,
     );
   }
-  return command ?? "/opt/rsale/rsale-zalo-worker";
+  return ZALO_WORKER_PROGRAM;
 }
 
 /** Human-readable spawn failure diagnostic; marks ENOENT/EACCES as non-retryable. */

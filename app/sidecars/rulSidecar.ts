@@ -88,23 +88,24 @@ export interface RulSidecarSpec {
 }
 
 /**
- * Legacy packaged install dir for sidecars migrated to in-process `nsh-rul` (`util` & `media` in RS #743).
- * Keeping runtime `RUL_SIDECAR_SPECS.{util,media}.program === "/opt/rsale/rsale-{util,media}-worker"` preserves
- * backwards compatibility for `RulSidecarClient` / `RulSidecarRouting` tests while ensuring `check-capabilities.ts`
- * verifies production `app/` no longer spawns those two child binaries.
+ * Legacy packaged install dir for sidecars migrated to in-process `nsh-rul`
+ * (`util` & `media` in RS #743; `license` in RS #744).
+ * Keeping runtime `RUL_SIDECAR_SPECS.{license,util,media}.program === "/opt/rsale/rsale-{license,util,media}-worker"`
+ * preserves backwards compatibility for `RulSidecarClient` / `RulSidecarRouting` tests while ensuring
+ * `check-capabilities.ts` verifies production `app/` no longer spawns those three child binaries.
  */
 const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
 
 /**
  * Packaged Linux paths for the 4 pure-Rul sidecars.
- * `license` & `scraper` keep `program: "/opt/rsale/..."` literals checked statically by `check-capabilities.ts`;
- * `util` & `media` migrated to in-process `nsh-rul` (`librsale_{util,media}.{so,dylib,dll}`) in RS #743.
+ * Only `scraper` keeps a `program: "/opt/rsale/..."` literal checked statically by `check-capabilities.ts`;
+ * `util`, `media` (RS #743) and `license` (RS #744) run in-process via `nsh-rul`.
  */
 export const RUL_SIDECAR_SPECS: Readonly<Record<RulSidecarKind, RulSidecarSpec>> = {
   license: {
     kind: "license",
     fileName: "rsale-license-worker",
-    program: "/opt/rsale/rsale-license-worker",
+    program: `${LEGACY_RSALE_OPT_DIR}/rsale-license-worker`,
     envVar: "RUSTSALE_LICENSE_WORKER_BIN",
     label: "license worker",
   },

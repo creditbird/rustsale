@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, LOOPBACK_TG_STREAM_HOST, LOOPBACK_TG_STREAM_METHODS, LOOPBACK_TG_STREAM_PATH_PREFIXES, check, covers, fsForbiddenAccessProblems, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_OPEN_URL_SCHEMES, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, LOOPBACK_TG_STREAM_HOST, LOOPBACK_TG_STREAM_METHODS, LOOPBACK_TG_STREAM_PATH_PREFIXES, check, covers, fsForbiddenAccessProblems, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -15,7 +15,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
 
   test("the real app uses the APIs the review named (so the check above is not vacuous; `network` now comes from remote `<Image src={...}>`, not from `fetch`)", () => {
     const needs = new Set(usages(REAL_APP).map((u) => u.need));
-    for (const need of ["clipboard", "notifications", "audio", "application", "webview", "fs", "process"]) {
+    for (const need of ["clipboard", "notifications", "audio", "application", "openUrl", "webview", "fs", "process"]) {
       expect(needs.has(need)).toBe(true);
     }
   });
@@ -23,7 +23,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
   test("dropping any one grant of the real manifest makes the check fail", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const used = usages(REAL_APP);
-    for (const key of ["network", "clipboard", "notifications", "audio", "application", "webview", "fs", "process"]) {
+    for (const key of ["network", "clipboard", "notifications", "audio", "application", "openUrl", "webview", "fs", "process"]) {
       const copy = structuredClone(manifest);
       delete copy.capabilities[key];
       expect(check(copy, used).length).toBeGreaterThan(0);
@@ -60,6 +60,69 @@ describe("app/nsh.json grants (Ishar B1)", () => {
       const problems = check(withLegacy, used);
       expect(problems.some((p) => p.rule.includes(legacyBin) && p.rule.includes("no code runs"))).toBe(true);
     }
+  });
+
+  test("RS #744: app/nsh.json process.execute is locked to exactly 5 entries and forbids all 7 removed binaries", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const used = usages(REAL_APP);
+    const removedBins = [
+      "/opt/rsale/rsale-wa-worker",
+      "/opt/rsale/rsale-zalo-worker",
+      "/opt/rsale/rsale-tg-worker",
+      "/opt/rsale/rsale-email-worker",
+      "/opt/rsale/rsale-fb-poller",
+      "/opt/rsale/rsale-campaign-scheduler",
+      "/opt/rsale/rsale-license-worker",
+    ];
+    expect(manifest.capabilities.process.execute).toEqual([
+      "xdg-open",
+      "open",
+      "explorer.exe",
+      "/opt/rsale/rsale-daemon",
+      "/opt/rsale/rsale-scraper-worker",
+    ]);
+    for (const legacyBin of removedBins) {
+      const found = used.filter((x) => x.need === "process" && x.program === legacyBin);
+      expect(found).toEqual([]);
+      expect(manifest.capabilities.process.execute).not.toContain(legacyBin);
+      const withLegacy = structuredClone(manifest);
+      withLegacy.capabilities.process.execute.push(legacyBin);
+      const problems = check(withLegacy, used);
+      expect(problems.some((p) => p.rule.includes(legacyBin) && p.rule.includes("no code runs"))).toBe(true);
+    }
+  });
+
+  test("RS #744: capabilities.openUrl is locked to https/http schemes and rejects widening or unused grant", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const used = usages(REAL_APP);
+    expect(ALLOWED_OPEN_URL_SCHEMES).toEqual(["https", "http"]);
+    expect(manifest.capabilities.openUrl).toEqual({ schemes: ["https", "http"] });
+    expect(used.some((x) => x.need === "openUrl" && x.file === "sidecars/rulTransport.ts")).toBe(true);
+
+    const asTrue = structuredClone(manifest);
+    asTrue.capabilities.openUrl = true;
+    expect(check(asTrue, used).some((p) => p.rule.includes("`openUrl` must be"))).toBe(true);
+
+    for (const badScheme of ["mailto", "tel", "file", "javascript", "*"]) {
+      const widened = structuredClone(manifest);
+      widened.capabilities.openUrl = { schemes: ["https", badScheme] };
+      expect(
+        check(widened, used).some((p) => p.rule.includes("`openUrl.schemes`") && p.rule.includes(badScheme)),
+      ).toBe(true);
+    }
+
+    const emptySchemes = structuredClone(manifest);
+    emptySchemes.capabilities.openUrl = { schemes: [] };
+    expect(check(emptySchemes, used).some((p) => p.rule.includes("`openUrl.schemes` must be"))).toBe(true);
+
+    const extraKey = structuredClone(manifest);
+    extraKey.capabilities.openUrl = { schemes: ["https"], hosts: ["*"] };
+    expect(check(extraKey, used).some((p) => p.rule.includes("`openUrl.hosts` is forbidden"))).toBe(true);
+
+    const withoutOpenUrlUse = used.filter((u) => u.need !== "openUrl");
+    expect(
+      check(manifest, withoutOpenUrlUse).some((p) => p.rule.includes("grants `openUrl`, which no code uses")),
+    ).toBe(true);
   });
 });
 

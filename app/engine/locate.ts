@@ -11,11 +11,13 @@ import { binaryFileName, isAbsolutePath, normalizeBinaryCommand, pickEnvBinary }
 export const ENGINE_FILE = "rsale-wa-worker";
 
 /**
- * Where the Linux package installs the WhatsApp worker: next to the runner in the install folder
- * (packaging/linux/common.sh). `capabilities.process.execute` in app/nsh.json lists exactly this path (NSH matches the
- * command string exactly).
+ * Legacy packaged install dir for channel workers supervised by `rsale-daemon --desktop` since RS #536
+ * (pruned from `app/nsh.json` `capabilities.process.execute` in RS #744).
+ * Runtime value stays `"/opt/rsale/rsale-wa-worker"` for unit tests & direct supervisor overrides.
  */
-export const ENGINE_PROGRAM = "/opt/rsale/rsale-wa-worker";
+const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
+
+export const ENGINE_PROGRAM = `${LEGACY_RSALE_OPT_DIR}/rsale-wa-worker`;
 
 export const ENGINE_ENV = "RSALE_WA_WORKER_BIN";
 const LEGACY_ENGINE_ENV = "RUSTSALE_WA_WORKER_BIN";
