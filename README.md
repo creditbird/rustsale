@@ -23,6 +23,7 @@
   <img src="https://img.shields.io/badge/Linux-Desktop_%26_Headless_Podman-334155.svg" alt="Linux Desktop & Headless Podman">
   <img src="https://img.shields.io/badge/Automation-CLI--First_%2B_Thin_MCP-7c3aed.svg" alt="CLI-First + Thin MCP">
   <img src="https://img.shields.io/badge/Rust-0_lines-16a34a.svg" alt="0 Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0_%2B_Commercial-b91c1c.svg" alt="License: AGPL-3.0 + Commercial"></a>
 </p>
 
 <p align="center">
@@ -190,6 +191,15 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 | [packaging/container/README.md](packaging/container/README.md) | Rootless Podman Quadlet headless server deployment |
 | [docs/user-guide/README.md](docs/user-guide/README.md) | End-user guide (Vietnamese) across all 12 screens |
 | [skills/rsale-cli/SKILL.md](skills/rsale-cli/SKILL.md) | Compact AI agent skill (~680 tokens) for `rsale-cli` |
+
+## License, Editions & Trademarks
+
+RSale is dual-licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** and **[CreditBird Commercial Licenses](COMMERCIAL-LICENSE.md)**:
+
+- **Open Source / Self-Build (Free — AGPL-3.0):** Build and run RSale from source for free. Self-builds compiled without official release billing settings (`RUSTSALE_DEV_BUILD=1` for local packaging) automatically run with the startup license gate disabled.
+- **Official Prebuilt Releases (`50,000 VND / year`):** Ready-to-install packages (`.deb`, `.rpm`, Arch `.pkg.tar.zst`) published by CreditBird with automated VietQR activation (self-service; community support via GitHub Issues/Discussions).
+- **Commercial / Enterprise License:** Required if you modify RSale for closed-source distribution, white-labeling, or hosted SaaS without AGPL-3.0 source disclosure obligations. See [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md), or contact us at [creditbirdtech.com](https://creditbirdtech.com).
+- **Trademarks:** **RSale** and **CreditBird** names and logos are trademarks of CreditBird Technology Co., Ltd. and are not licensed under AGPL-3.0.
 
 ## Legacy Archive
 

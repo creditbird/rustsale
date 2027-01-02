@@ -6,7 +6,7 @@ Obsoletes:      rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
 Release:        %{?pkg_release}%{!?pkg_release:42}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
-License:        Proprietary
+License:        AGPL-3.0-only
 BuildArch:      x86_64
 AutoReqProv:    no
 # A prebuilt runner: nothing to strip or split into debuginfo.

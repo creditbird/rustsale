@@ -23,6 +23,7 @@
   <img src="https://img.shields.io/badge/Linux-Desktop_%26_Headless_Podman-334155.svg" alt="Linux Desktop & Headless Podman">
   <img src="https://img.shields.io/badge/Automation-CLI--First_%2B_Thin_MCP-7c3aed.svg" alt="CLI-First + Thin MCP">
   <img src="https://img.shields.io/badge/Rust-0_dòng-16a34a.svg" alt="0 Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Giấy_phép-AGPL--3.0_%2B_Commercial-b91c1c.svg" alt="Giấy phép: AGPL-3.0 + Commercial"></a>
 </p>
 
 <p align="center">
@@ -188,6 +189,15 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 | [packaging/container/README.md](packaging/container/README.md) | Triển khai máy chủ headless bằng Podman Quadlet rootless |
 | [docs/user-guide/README.md](docs/user-guide/README.md) | Cẩm nang hướng dẫn sử dụng chi tiết 12 màn hình |
 | [skills/rsale-cli/SKILL.md](skills/rsale-cli/SKILL.md) | Skill gọn (~680 token) hướng dẫn AI agent dùng `rsale-cli` |
+
+## Giấy phép, Phiên bản & Thương hiệu
+
+RSale áp dụng mô hình cấp phép kép gồm **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** và **[Giấy phép Thương mại CreditBird](COMMERCIAL-LICENSE.md)**:
+
+- **Mã nguồn mở / Tự biên dịch (Miễn phí — AGPL-3.0):** Tự tải mã nguồn, biên dịch và sử dụng miễn phí. Bản tự build không cấu hình máy chủ bản quyền (dùng `RUSTSALE_DEV_BUILD=1` khi tự đóng gói) sẽ tự tắt cổng kiểm tra key lúc khởi động.
+- **Bản cài đặt chính thức đóng gói sẵn (`50.000 VNĐ / năm`):** Gói cài sẵn 1-click (`.deb`, `.rpm`, Arch `.pkg.tar.zst`) do CreditBird phát hành, kích hoạt tự động qua VietQR (tự phục vụ, hỗ trợ cộng đồng qua GitHub Issues/Discussions, không kèm hỗ trợ 1-1).
+- **Giấy phép Thương mại / Doanh nghiệp:** Dành cho nhu cầu sửa mã đóng nguồn, đổi thương hiệu (white-label) hoặc chạy dịch vụ SaaS mà không muốn áp dụng nghĩa vụ công khai mã nguồn AGPL-3.0. Xem chi tiết tại [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) hoặc liên hệ tại [creditbirdtech.com](https://creditbirdtech.com).
+- **Thương hiệu:** Tên gọi và logo **RSale** cùng **CreditBird** thuộc quyền sở hữu của Công ty TNHH Công nghệ CreditBird, không nằm trong phạm vi cấp phép mã nguồn AGPL-3.0.
 
 ## Lưu trữ bản v3 cũ
 

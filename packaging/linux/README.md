@@ -113,8 +113,8 @@ build without usable values stops instead of producing a package:
 
 On success they print only `supabase settings: baked into rsale-license-worker (url + anon key found, values not shown)`; no
 value is ever printed. `nsh check`, `nsh test`, and `bun test` run without release secrets, so CI stays green.
-A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check then only warns, and the package cannot log in.
-Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
+For a **Community self-build** package (AGPL-3.0, startup license gate disabled automatically), set `RUSTSALE_DEV_BUILD=1`: every billing check then only warns, and the built app runs directly without requiring a license server.
+Do not commit real values; the anon key is public by design but still belongs to the official release configuration, not the source.
 
 ## Check an installed package
 

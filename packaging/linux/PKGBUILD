@@ -11,7 +11,7 @@ pkgrel=71
 pkgdesc='RSale — Sales CRM for customer conversations and outreach (GTK 4 + headless CLI/daemon/MCP)'
 arch=('x86_64')
 url='https://github.com/creditbird/rustsale'
-license=('custom:proprietary')
+license=('AGPL-3.0-only')
 # The prebuilt nsh >= v0.10.1 runner (0 Rust) links gtk4 and glibc at load time (WebKitGTK 6.0 is
 # lazy-loaded via dlopen on first WebView use since NSH PR #5650, so it is no longer DT_NEEDED).
 # sqlite/zlib/gdk-pixbuf2: the pure-Rul workers and Phase 3/4 Rul binaries link

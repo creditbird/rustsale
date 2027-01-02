@@ -1,7 +1,7 @@
 {
-  "name": "tauri-app",
+  "name": "rsale",
   "version": "0.1.21",
-  "description": "",
+  "description": "Local-first omnichannel sales CRM, native GTK 4 inbox, and pure-Rul headless automation server",
   "type": "module",
   "scripts": {
     "build:cloak-runtime": "bun run scripts/build-cloak-runtime.ts",
@@ -10,7 +10,7 @@
     "best-of-n:setup-llm-verifier": "bun .agents/skills/best-of-n-implementation/scripts/setup-verifier.ts",
     "test:best-of-n": "bun test ./.agents/skills/best-of-n-implementation/scripts/orchestrate.test.ts ./.agents/skills/best-of-n-implementation/scripts/agy-ppt-runner.test.ts ./.agents/skills/best-of-n-implementation/scripts/llm-verifier-runner.test.ts"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "dependencies": {
     "chromium-bidi": "11.0.0",
     "cloakbrowser": "0.5.1",
