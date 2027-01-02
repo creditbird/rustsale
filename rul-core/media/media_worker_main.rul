@@ -99,7 +99,9 @@ ffi 5 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64 worker_safe=true
 # RS #454 T2: prctl(PR_SET_THP_DISABLE=41, 1, 0, 0, 0) prevents THP=always from backing sparse Rul regions with 2 MiB huge pages
 ffi 7 lib="libc.so.6" sym="prctl" params=i64,i64,i64,i64,i64 ret=i64 worker_safe=true
-data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImageconversationNetwork.attachmentThumbnail{\"name\":\"rsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\nrsale-media-worker 0.1.0\nrsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rsale-media-worker --version\nconversationNetwork.stageFromAttachment"
+ffi 8 lib="libc.so.6" sym="statx" params=i64,ptr_nul,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="renameat2" params=i64,ptr_nul,i64,ptr_nul,i64 ret=i64 worker_safe=true
+data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImageconversationNetwork.attachmentThumbnail{\"name\":\"rsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\nrsale-media-worker 0.1.0\nrsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rsale-media-worker --version\nconversationNetwork.stageFromAttachment/rsale.db/rustsale.db-wal/rsale.db-wal/rustsale.db-shm/rsale.db-shm"
 proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
@@ -202,6 +204,8 @@ proof 100 rule=func_sig target=49 lo=0 hi=0 witness=i64
 proof 101 rule=func_sig target=50 lo=1 hi=i64 witness=i64
 proof 102 rule=func_sig target=51 lo=0 hi=0 witness=i64
 proof 103 rule=func_sig target=52 lo=1 hi=i64 witness=i64
+proof 104 rule=func_sig target=53 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 105 rule=func_sig target=54 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slots=0,1 pre=owned post=owned
 func_region_effect func=1 slots=2..=5 pre=owned post=owned
 func_region_effect func=2 slots=2..=4 pre=owned post=owned
@@ -255,6 +259,8 @@ func_region_effect func=49 slots=47,48 pre=owned post=owned
 func_region_effect func=50 slots=2,3,5..=19,21,22,32..=35,47,48 pre=owned post=owned
 func_region_effect func=52 slots=2..=19,21,22,32..=35 pre=owned post=owned
 func_region_effect func=51 slots=0,1,10..=12,17,19,24,25,34,44 pre=owned post=owned
+func_region_effect func=53 slot=39 pre=owned post=owned
+func_region_effect func=54 slots=39,40 pre=owned post=owned
 # func 33: write_all(i64, i64, i64) -> i64
 Func 33
 %3 = 0
@@ -1453,16 +1459,31 @@ $174 = RegionLoad 41 1
 $175 = CmpGt $174 0
 If $175
 %9 = $174
-$176 = CmpGt $174 1
+Block
+Loop
+$176 = CmpGt %9 1
+$176n = MaskNot $176
+BrIf $176n 1
 $177 = ConstI64 600000
-$178 = Sub $174 1
+$178 = Sub %9 1
 $179 = Add $177 $178
 $180 = RegionLoad u8x1 39 $179
 $181 = Cast $180
-$182 = CmpEq $181 47
-$183 = MaskAnd $176 $182
-If $183
-%9 = Sub $174 1
+$182f = CmpEq $181 47
+$182b = CmpEq $181 92
+$182 = MaskOr $182f $182b
+$182n = MaskNot $182
+BrIf $182n 1
+$183_is3 = CmpEq %9 3
+If $183_is3
+$183_b1 = RegionLoad u8x1 39 600001
+$183_i1 = Cast $183_b1
+$183_col = CmpEq $183_i1 58
+BrIf $183_col 2
+End
+%9 = Sub %9 1
+Br 0
+End
 End
 $184 = Add 600000 %9
 $185 = Cast u8x1 0
@@ -1499,45 +1520,34 @@ $201 = Cast u8x1 0
 RegionStore u8x1 32 $200 $201
 RegionStore 35 1 %9
 Call 18()
-$202 = ConstI64 600000
-$203 = ConstI64 0
-$204 = LocalGet 9
+# Atomic legacy migration: rustsale.db -> rsale.db (+ -wal / -shm) before opening SQLite
+$mw_ol = Call 53(%9, 640000, 627, 12)
+$mw_nl = Call 53(%9, 644096, 1902, 9)
+$mw_mv = Call 54($mw_ol, $mw_nl)
+$mw_mok = CmpEq $mw_mv 1
+If $mw_mok
+$mw_owl = Call 53(%9, 640000, 1911, 16)
+$mw_nwl = Call 53(%9, 644096, 1927, 13)
+Call 54($mw_owl, $mw_nwl)
+$mw_osl = Call 53(%9, 640000, 1940, 16)
+$mw_nsl = Call 53(%9, 644096, 1956, 13)
+Call 54($mw_osl, $mw_nsl)
+End
+$222 = Call 53(%9, 644096, 1902, 9)
 %11 = 0
 Block
 Loop
 $205 = LocalGet 11
-$206 = CmpLt $205 $204
+$206 = CmpLt $205 $222
 $207 = MaskNot $206
 BrIf $207 1
-$208 = Add $202 $205
+$208 = Add 644096 $205
 $209 = RegionLoad u8x1 39 $208
-$210 = Cast $209
-$211 = Add $203 $205
-$212 = Cast u8x1 $210
-RegionStore u8x1 16 $211 $212
+RegionStore u8x1 16 $205 $209
 %11 = Add $205 1
 Br 0
 End
 End
-$213 = Add $203 $204
-%12 = 0
-Block
-Loop
-$214 = LocalGet 12
-$215 = CmpLt $214 12
-$216 = MaskNot $215
-BrIf $216 1
-$217 = Add 627 $214
-$218 = ConstDataLoad u8x1 0 $217
-$219 = Cast $218
-$220 = Add $213 $214
-$221 = Cast u8x1 $219
-RegionStore u8x1 16 $220 $221
-%12 = Add $214 1
-Br 0
-End
-End
-$222 = Add $213 12
 $223 = Call 11($222)
 $224 = CmpEq $223 0
 If $224
@@ -1708,5 +1718,128 @@ $g44 = CmpGt $t44 524288
 If $g44
 RegionFree u8x1 44
 RegionNew u8x1 44 4096
+End
+End 0
+# func 53: join_dd_mw(dd_len, dst_off, seg_off, seg_len) -> total_len (NUL-terminated in reg 39, avoids // or \/)
+Func 53
+%4 = 0
+Block
+Loop
+$j0 = LocalGet 4
+$j1 = CmpLt $j0 %0
+$j2 = MaskNot $j1
+BrIf $j2 1
+$j_src = Add 600000 $j0
+$j3 = RegionLoad u8x1 39 $j_src
+$j4 = Add %1 $j0
+RegionStore u8x1 39 $j4 $j3
+%4 = Add $j0 1
+Br 0
+End
+End
+%5 = 0
+$j_gt0 = CmpGt %0 0
+$j_sgt = CmpGt %3 0
+$j_both = MaskAnd $j_gt0 $j_sgt
+If $j_both
+$j_s0 = ConstDataLoad u8x1 0 %2
+$j_s0i = Cast $j_s0
+$j_issl = CmpEq $j_s0i 47
+If $j_issl
+$j_lm1 = Sub %0 1
+$j_lo = Add 600000 $j_lm1
+$j_lb = RegionLoad u8x1 39 $j_lo
+$j_li = Cast $j_lb
+$j_lf = CmpEq $j_li 47
+$j_lbk = CmpEq $j_li 92
+$j_lsep = MaskOr $j_lf $j_lbk
+If $j_lsep
+%5 = 1
+End
+End
+End
+%6 = %5
+Block
+Loop
+$j5 = LocalGet 6
+$j6 = CmpLt $j5 %3
+$j7 = MaskNot $j6
+BrIf $j7 1
+$j8 = Add %2 $j5
+$j9 = ConstDataLoad u8x1 0 $j8
+$j10 = Sub $j5 %5
+$j11 = Add %0 $j10
+$j12 = Add %1 $j11
+RegionStore u8x1 39 $j12 $j9
+%6 = Add $j5 1
+Br 0
+End
+End
+$j13 = Sub %3 %5
+$j14 = Add %0 $j13
+$j15 = Add %1 $j14
+$j16 = Cast u8x1 0
+RegionStore u8x1 39 $j15 $j16
+End $j14
+# func 54: migrate_one_mw(old_len at reg39@640000, new_len at reg39@644096; statx in reg40@0) -> 1 migrated, 0 skipped
+Func 54
+$m_cwd = ConstI64 -100
+$m_nf = ConstI64 256
+$m_mask = ConstI64 1
+$m_o0 = ConstI64 640000
+$m_n0 = ConstI64 644096
+$m_ol1 = Add %0 1
+$m_nl1 = Add %1 1
+$m_z0 = ConstI64 0
+$m_s256 = ConstI64 256
+RegionLease u8x1 39
+$m_pn = FfiBuf 39 ptr_nul $m_n0 $m_nl1
+$m_sb1 = FfiBuf 40 ptr_mut $m_z0 $m_s256
+CallArg proof=1 a=$m_mask b=$m_sb1 c=none
+$m_rc1 = FfiCall 8 $m_cwd $m_pn $m_nf
+RegionEndLease u8x1 39
+$m_r1s = Shl $m_rc1 32
+$m_r1 = ShrS $m_r1s 32
+$m_ex = CmpEq $m_r1 0
+If $m_ex
+Return 0
+End
+RegionLease u8x1 39
+$m_po = FfiBuf 39 ptr_nul $m_o0 $m_ol1
+$m_sb2 = FfiBuf 40 ptr_mut $m_z0 $m_s256
+CallArg proof=1 a=$m_mask b=$m_sb2 c=none
+$m_rc2 = FfiCall 8 $m_cwd $m_po $m_nf
+RegionEndLease u8x1 39
+$m_r2s = Shl $m_rc2 32
+$m_r2 = ShrS $m_r2s 32
+$m_oex = CmpEq $m_r2 0
+$m_ono = MaskNot $m_oex
+If $m_ono
+Return 0
+End
+$m_b28 = RegionLoad u8x1 40 28
+$m_i28 = Cast $m_b28
+$m_b29 = RegionLoad u8x1 40 29
+$m_i29 = Cast $m_b29
+$m_hi = Shl $m_i29 8
+$m_md = BitOr $m_i28 $m_hi
+$m_ft = BitAnd $m_md 61440
+$m_reg = CmpEq $m_ft 32768
+$m_nreg = MaskNot $m_reg
+If $m_nreg
+Return 0
+End
+$m_fl = ConstI64 1
+RegionLease u8x1 39
+$m_po2 = FfiBuf 39 ptr_nul $m_o0 $m_ol1
+$m_pn2 = FfiBuf 39 ptr_nul $m_n0 $m_nl1
+CallArg proof=1 a=$m_pn2 b=$m_fl c=none
+$m_rc3 = FfiCall 9 $m_cwd $m_po2 $m_cwd
+RegionEndLease u8x1 39
+$m_r3s = Shl $m_rc3 32
+$m_r3 = ShrS $m_r3s 32
+$m_rok = CmpEq $m_r3 0
+If $m_rok
+Return 1
 End
 End 0

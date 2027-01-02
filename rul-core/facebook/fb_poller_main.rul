@@ -71,7 +71,9 @@ ffi 7 lib="libc.so.6" sym="sigprocmask" params=i64,ptr_ro,i64 ret=i64
 ffi 8 lib="libc.so.6" sym="signalfd" params=i64,ptr_ro,i64 ret=i64
 ffi 9 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64
 ffi 10 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
-data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_FB_TIMEOUT_MS\0RUSTSALE_FB_POLL_INTERVAL_MS\0--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--timeout-ms--timeout-ms=--once--loop--interval-ms--interval-ms=--help-h--version-Vkeyringenvfile/secrets/rustsale.dbrustsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rustsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrustsale-fb-poller 0.1.0\nrustsale-fb-poller: invalid argument\nrustsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrustsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n{\"ok\":{\"pages_polled\":,\"posts_scanned\":,\"comments_seen\":,\"matched\":,\"liked\":,\"public_replied\":,\"private_replied\":,\"skipped\":,\"failed\":}}\n,\"messenger_pages_synced\":,\"messenger_conversations_checked\":,\"messenger_messages_ingested\":,\"messenger_updated_conversation_ids\":[],rsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrsale-fb-poller 0.1.0\nrsale-fb-poller: invalid argument\nrsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n"
+ffi 11 lib="libc.so.6" sym="statx" params=i64,ptr_nul,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="renameat2" params=i64,ptr_nul,i64,ptr_nul,i64 ret=i64 worker_safe=true
+data seg 0 "RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_FB_TIMEOUT_MS\0RUSTSALE_FB_POLL_INTERVAL_MS\0--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--timeout-ms--timeout-ms=--once--loop--interval-ms--interval-ms=--help-h--version-Vkeyringenvfile/secrets/rustsale.dbrustsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rustsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrustsale-fb-poller 0.1.0\nrustsale-fb-poller: invalid argument\nrustsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrustsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrustsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n{\"ok\":{\"pages_polled\":,\"posts_scanned\":,\"comments_seen\":,\"matched\":,\"liked\":,\"public_replied\":,\"private_replied\":,\"skipped\":,\"failed\":}}\n,\"messenger_pages_synced\":,\"messenger_conversations_checked\":,\"messenger_messages_ingested\":,\"messenger_updated_conversation_ids\":[],rsale-fb-poller: invalid --secret-store (expected keyring, env, or file)\nrsale-fb-poller 0.1.0 (pure Rul Facebook Comment Automation poller)\nUsage:\n  rsale-fb-poller --data-dir <abs_path> [--secret-store keyring|env|file]\n                     [--secrets-dir <path>] [--graph-base-url <url>]\n                     [--once | --loop [--interval-ms <ms>]] [--timeout-ms <ms>]\nrsale-fb-poller 0.1.0\nrsale-fb-poller: invalid argument\nrsale-fb-poller: --data-dir is required and must be an existing absolute directory without '..'\nrsale-fb-poller: invalid --graph-base-url (must be https:// or loopback http://)\n/rsale.db/rustsale.db-wal/rsale.db-wal/rustsale.db-shm/rsale.db-shm"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=i64:plain
@@ -135,6 +137,8 @@ proof 61 rule=func_sig target=17 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 62 rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
 proof 63 rule=func_sig target=19 lo=0 hi=0 witness=i64
 proof 64 rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof 65 rule=func_sig target=21 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 66 rule=func_sig target=22 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=1..=4 pre=owned post=owned
@@ -156,6 +160,8 @@ func_region_effect func=17 slots=32,34 pre=owned post=owned
 func_region_effect func=18 slot=32 pre=owned post=owned
 func_region_effect func=19 slots=0,20,35 pre=owned post=owned
 func_region_effect func=20 slots=0..=41 pre=owned post=owned
+func_region_effect func=21 slot=32 pre=owned post=owned
+func_region_effect func=22 slots=32,34 pre=owned post=owned
 # func 13: write_seg_fd(i64, i64, i64) -> i64
 Func 13
 %3 = 0
@@ -1033,7 +1039,46 @@ $153 = CmpGt %7 0
 $154 = MaskNot $153
 $155 = RegionLoad u8x1 32 8192
 $156 = Cast $155
-$157 = CmpEq $156 47
+%8 = 0
+$157p = CmpEq $156 47
+If $157p
+%8 = 1
+End
+$fb_ge2 = CmpGt %7 1
+If $fb_ge2
+$fb_c0b = CmpEq $156 92
+$fb_b1 = RegionLoad u8x1 32 8193
+$fb_i1 = Cast $fb_b1
+$fb_c1b = CmpEq $fb_i1 92
+$fb_unc = MaskAnd $fb_c0b $fb_c1b
+If $fb_unc
+%8 = 1
+End
+End
+$fb_ge3 = CmpGt %7 2
+If $fb_ge3
+$fb_up1 = CmpGt $156 64
+$fb_up2 = CmpLt $156 91
+$fb_up = MaskAnd $fb_up1 $fb_up2
+$fb_lo1 = CmpGt $156 96
+$fb_lo2 = CmpLt $156 123
+$fb_lo = MaskAnd $fb_lo1 $fb_lo2
+$fb_al = MaskOr $fb_up $fb_lo
+$fb_b1d = RegionLoad u8x1 32 8193
+$fb_i1d = Cast $fb_b1d
+$fb_col = CmpEq $fb_i1d 58
+$fb_b2d = RegionLoad u8x1 32 8194
+$fb_i2d = Cast $fb_b2d
+$fb_s2f = CmpEq $fb_i2d 47
+$fb_s2b = CmpEq $fb_i2d 92
+$fb_s2 = MaskOr $fb_s2f $fb_s2b
+$fb_d1 = MaskAnd $fb_al $fb_col
+$fb_d2 = MaskAnd $fb_d1 $fb_s2
+If $fb_d2
+%8 = 1
+End
+End
+$157 = CmpEq %8 1
 $158 = MaskNot $157
 $159 = MaskOr $154 $158
 If $159
@@ -1049,9 +1094,18 @@ $162 = Add 8192 %7
 $163 = Sub $162 1
 $164 = RegionLoad u8x1 32 $163
 $165 = Cast $164
-$166 = CmpEq $165 47
+$166f = CmpEq $165 47
+$166b = CmpEq $165 92
+$166 = MaskOr $166f $166b
 $167 = MaskNot $166
 BrIf $167 1
+$167_is3 = CmpEq %7 3
+If $167_is3
+$167_b1 = RegionLoad u8x1 32 8193
+$167_i1 = Cast $167_b1
+$167_col = CmpEq $167_i1 58
+BrIf $167_col 2
+End
 %7 = Sub %7 1
 Br 0
 End
@@ -1211,48 +1265,36 @@ $246 = ConstI64 1
 $247 = Sub $245 0
 RegionStore 11 $246 $247
 End
-$248 = ConstI64 8192
-$249 = ConstI64 0
-$250 = LocalGet 7
+# Atomic legacy migration: rustsale.db -> rsale.db (+ -wal / -shm) before opening SQLite
+$fb_ol = Call 21(%7, 20480, 355, 12)
+$fb_nl = Call 21(%7, 24576, 1866, 9)
+$fb_mv = Call 22($fb_ol, $fb_nl)
+$fb_mok = CmpEq $fb_mv 1
+If $fb_mok
+$fb_owl = Call 21(%7, 20480, 1875, 16)
+$fb_nwl = Call 21(%7, 24576, 1891, 13)
+Call 22($fb_owl, $fb_nwl)
+$fb_osl = Call 21(%7, 20480, 1904, 16)
+$fb_nsl = Call 21(%7, 24576, 1920, 13)
+Call 22($fb_osl, $fb_nsl)
+End
+%16 = Call 21(%7, 24576, 1866, 9)
 %14 = 0
 Block
 Loop
 $251 = LocalGet 14
-$252 = CmpLt $251 $250
+$252 = CmpLt $251 %16
 $253 = MaskNot $252
 BrIf $253 1
-$254 = Add $248 $251
+$254 = Add 24576 $251
 $255 = RegionLoad u8x1 32 $254
-$256 = Cast $255
-$257 = Add $249 $251
-$258 = Cast u8x1 $256
-RegionStore u8x1 31 $257 $258
+RegionStore u8x1 31 $251 $255
 %14 = Add $251 1
 Br 0
 End
 End
-$259 = Add 0 %7
-%15 = 0
-Block
-Loop
-$260 = LocalGet 15
-$261 = CmpLt $260 12
-$262 = MaskNot $261
-BrIf $262 1
-$263 = Add 355 $260
-$264 = ConstDataLoad u8x1 0 $263
-$265 = Cast $264
-$266 = Add $259 $260
-$267 = Cast u8x1 $265
-RegionStore u8x1 31 $266 $267
-%15 = Add $260 1
-Br 0
-End
-End
-$268 = Add $259 12
 $269 = Cast u8x1 0
-RegionStore u8x1 31 $268 $269
-%16 = Sub $268 0
+RegionStore u8x1 31 %16 $269
 $270 = RegionLoad 33 4
 $271 = CmpEq $270 0
 If $271
@@ -1389,6 +1431,129 @@ End
 Call 9()
 Call 6()
 SysExit 0
+End
+End 0
+# func 21: join_dd_scr(dd_len, dst_off, seg_off, seg_len) -> total_len (NUL-terminated in reg 32, avoids // or \/)
+Func 21
+%4 = 0
+Block
+Loop
+$j0 = LocalGet 4
+$j1 = CmpLt $j0 %0
+$j2 = MaskNot $j1
+BrIf $j2 1
+$j_src = Add 8192 $j0
+$j3 = RegionLoad u8x1 32 $j_src
+$j4 = Add %1 $j0
+RegionStore u8x1 32 $j4 $j3
+%4 = Add $j0 1
+Br 0
+End
+End
+%5 = 0
+$j_gt0 = CmpGt %0 0
+$j_sgt = CmpGt %3 0
+$j_both = MaskAnd $j_gt0 $j_sgt
+If $j_both
+$j_s0 = ConstDataLoad u8x1 0 %2
+$j_s0i = Cast $j_s0
+$j_issl = CmpEq $j_s0i 47
+If $j_issl
+$j_lm1 = Sub %0 1
+$j_lo = Add 8192 $j_lm1
+$j_lb = RegionLoad u8x1 32 $j_lo
+$j_li = Cast $j_lb
+$j_lf = CmpEq $j_li 47
+$j_lbk = CmpEq $j_li 92
+$j_lsep = MaskOr $j_lf $j_lbk
+If $j_lsep
+%5 = 1
+End
+End
+End
+%6 = %5
+Block
+Loop
+$j5 = LocalGet 6
+$j6 = CmpLt $j5 %3
+$j7 = MaskNot $j6
+BrIf $j7 1
+$j8 = Add %2 $j5
+$j9 = ConstDataLoad u8x1 0 $j8
+$j10 = Sub $j5 %5
+$j11 = Add %0 $j10
+$j12 = Add %1 $j11
+RegionStore u8x1 32 $j12 $j9
+%6 = Add $j5 1
+Br 0
+End
+End
+$j13 = Sub %3 %5
+$j14 = Add %0 $j13
+$j15 = Add %1 $j14
+$j16 = Cast u8x1 0
+RegionStore u8x1 32 $j15 $j16
+End $j14
+# func 22: migrate_one_fb(old_len at reg32@20480, new_len at reg32@24576; statx in reg34@0) -> 1 migrated, 0 skipped
+Func 22
+$m_cwd = ConstI64 -100
+$m_nf = ConstI64 256
+$m_mask = ConstI64 1
+$m_o0 = ConstI64 20480
+$m_n0 = ConstI64 24576
+$m_ol1 = Add %0 1
+$m_nl1 = Add %1 1
+$m_z0 = ConstI64 0
+$m_s256 = ConstI64 256
+RegionLease u8x1 32
+$m_pn = FfiBuf 32 ptr_nul $m_n0 $m_nl1
+$m_sb1 = FfiBuf 34 ptr_mut $m_z0 $m_s256
+CallArg proof=1 a=$m_mask b=$m_sb1 c=none
+$m_rc1 = FfiCall 11 $m_cwd $m_pn $m_nf
+RegionEndLease u8x1 32
+$m_r1s = Shl $m_rc1 32
+$m_r1 = ShrS $m_r1s 32
+$m_ex = CmpEq $m_r1 0
+If $m_ex
+Return 0
+End
+RegionLease u8x1 32
+$m_po = FfiBuf 32 ptr_nul $m_o0 $m_ol1
+$m_sb2 = FfiBuf 34 ptr_mut $m_z0 $m_s256
+CallArg proof=1 a=$m_mask b=$m_sb2 c=none
+$m_rc2 = FfiCall 11 $m_cwd $m_po $m_nf
+RegionEndLease u8x1 32
+$m_r2s = Shl $m_rc2 32
+$m_r2 = ShrS $m_r2s 32
+$m_oex = CmpEq $m_r2 0
+$m_ono = MaskNot $m_oex
+If $m_ono
+Return 0
+End
+$m_b28 = RegionLoad u8x1 34 28
+$m_i28 = Cast $m_b28
+$m_b29 = RegionLoad u8x1 34 29
+$m_i29 = Cast $m_b29
+$m_hi = Shl $m_i29 8
+$m_md = BitOr $m_i28 $m_hi
+$m_ft = BitAnd $m_md 61440
+$m_reg = CmpEq $m_ft 32768
+$m_nreg = MaskNot $m_reg
+If $m_nreg
+Return 0
+End
+$m_fl = ConstI64 1
+RegionLease u8x1 32
+$m_po2 = FfiBuf 32 ptr_nul $m_o0 $m_ol1
+$m_pn2 = FfiBuf 32 ptr_nul $m_n0 $m_nl1
+CallArg proof=1 a=$m_pn2 b=$m_fl c=none
+$m_rc3 = FfiCall 12 $m_cwd $m_po2 $m_cwd
+RegionEndLease u8x1 32
+$m_r3s = Shl $m_rc3 32
+$m_r3 = ShrS $m_r3s 32
+$m_rok = CmpEq $m_r3 0
+If $m_rok
+Return 1
 End
 End 0
 output $f20
