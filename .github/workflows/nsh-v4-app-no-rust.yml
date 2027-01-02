@@ -174,7 +174,7 @@ jobs:
   app:
     name: app (rul + nsh only)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -197,18 +197,32 @@ jobs:
             echo '::error::app/nsh.json must not declare "rust" (#190)'
             exit 1
           fi
-      - name: nsh cache
+      # RS #742: Rust stable (>= 1.97) is installed ONLY so `nsh` can compile & link the external `nshm`
+      # dependency `rul-lang/nsh-rul@v0.1.0` (edition = "2024", rust-version = "1.97") into ~/.nsh/builds.
+      # This repository itself remains strictly 0 Rust files (enforced 100% by the `zero-new-rust` job).
+      - name: Rust stable toolchain (>= 1.97, for external nshm nsh-rul@v0.1.0 link only)
+        if: steps.mode.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: nsh & nshm build cache
         if: steps.mode.outputs.run == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
-          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
-      - name: System deps (nsh TUI host only; no compiler toolchain)
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
+          restore-keys: |
+            nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: System deps (nsh host + external nshm nsh-rul build deps)
         if: steps.mode.outputs.run == 'true'
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
       - name: Install nsh
         if: steps.mode.outputs.run == 'true'
         run: |
@@ -227,12 +241,17 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         if: steps.mode.outputs.run == 'true'
         uses: ./.github/actions/rul-core
-      - name: Build the worker for this host and put it on PATH
+      - name: Build the worker binary and RLFX shared library for this host
         if: steps.mode.outputs.run == 'true'
         run: |
           set -euo pipefail
           exe="$(scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/worker-host" | tail -n 1)"
           echo "$(dirname "$exe")" >> "$GITHUB_PATH"
+          if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
+            test -f "$lib"
+            echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.mode.outputs.gate == 'true'
         with:
@@ -274,23 +293,37 @@ jobs:
   conformance:
     name: worker conformance & client-tests (rul + nsh only, lifecycle)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: nsh cache
+      # RS #742: Rust stable (>= 1.97) is installed ONLY so `nsh` can compile & link the external `nshm`
+      # dependency `rul-lang/nsh-rul@v0.1.0` (edition = "2024", rust-version = "1.97") into ~/.nsh/builds.
+      # This repository itself remains strictly 0 Rust files (enforced 100% by the `zero-new-rust` job).
+      - name: Rust stable toolchain (>= 1.97, for external nshm nsh-rul@v0.1.0 link only)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: nsh & nshm build cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
-          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
-      - name: System deps (nsh TUI host only; no compiler toolchain)
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-conformance-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock', 'rul-core/worker/client-tests/nsh.lock') }}
+          restore-keys: |
+            nsh-conformance-${{ runner.os }}-${{ env.NSH_VERSION }}-
+            nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: System deps (nsh TUI host + external nshm nsh-rul build deps)
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
@@ -307,6 +340,14 @@ jobs:
           "$HOME/.local/bin/nsh" --version
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
+      - name: Build librsale_worker.so for in-process RLFX worker tests (RS #742)
+        run: |
+          set -euo pipefail
+          if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
+            test -f "$lib"
+            echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
       - name: Conformance (build worker, nsh check, nsh test --target tui, lifecycle)
         shell: bash
         run: |

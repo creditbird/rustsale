@@ -18,5 +18,12 @@
         "${dataDir}"
       ]
     }
+  },
+  "dependencies": {
+    "nsh-rul": {
+      "github": "rul-lang/nsh-rul",
+      "tag": "v0.1.0",
+      "version": "^0.1.0"
+    }
   }
 }

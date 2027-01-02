@@ -1,4 +1,5 @@
-// RS-V4 #241: the absolute path of the worker the real-worker test (Real.test.ts) starts. test.sh writes the path of the
-// worker it built here and into nsh.json (`process.execute` matches the exact path) and puts both files back on exit.
-// Without it the pool would use the installed package's worker, which a test host does not have.
+// RS-V4 #241 & RS #742: absolute paths of the real worker binary (`transport: "process"`) or shared library
+// (`transport: "in-process"` via `nsh-rul`) that `Real.test.ts` runs against. `test.sh` populates the active
+// path here (and in `nsh.json` for process mode) and restores committed files on exit.
 export const REAL_WORKER: string | undefined = undefined;
+export const REAL_WORKER_LIB: string | undefined = undefined;

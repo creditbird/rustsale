@@ -100,13 +100,26 @@ jobs:
         run: echo "tag=$(printf '%s' "$BASE" | tr ':/' '--')" >> "$GITHUB_OUTPUT"
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build the Rul worker for linux-x86_64 (installed next to the runner by the container script)
+      - name: Build the Rul worker and RLFX shared library for linux-x86_64 (installed next to the runner by the container script)
         run: |
           set -euo pipefail
           dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rsale-rul-worker" >> "$GITHUB_ENV"
+          worker_lib=""
+          if [ -f "$dir/linux-x86_64/librsale_worker.so" ]; then
+            worker_lib="$dir/linux-x86_64/librsale_worker.so"
+          elif [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            worker_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib" | tail -n 1)"
+          fi
+          if [ -n "$worker_lib" ]; then
+            test -f "$worker_lib"
+            if ldd "$worker_lib" | grep "not found"; then echo "librsale_worker.so has missing libs" >&2; exit 1; fi
+            if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
+            sha256sum "$worker_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "RSALE_WORKER_LIB=$worker_lib" >> "$GITHUB_ENV"
+          fi
       - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
@@ -155,14 +168,34 @@ jobs:
             fi
           done
       # RS-V4 #385: rsale-wa-worker is built above with pure Rul (0 Rust/Cargo).
+      # RS #742: cache ~/.nsh and cargo metadata keyed on app/nsh.lock (Containerfile.deb provides Rust >= 1.97 inside the build container).
+      - name: nsh & nshm build cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
+            ~/.cache/nsh
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-deb-${{ steps.tag.outputs.tag }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
+          restore-keys: |
+            nsh-deb-${{ steps.tag.outputs.tag }}-${{ env.NSH_VERSION }}-
       - name: Install nsh (sha256 pinned)
         run: |
-          tmp="$(mktemp -d)"
-          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
-          echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
-          test -x "$tmp/nsh/bin/nsh"
-          mv "$tmp/nsh" "$HOME/.nsh"
+          if [ ! -x "$HOME/.nsh/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"
+            mv "$tmp/nsh" "$HOME/.nsh"
+            rm -rf "$tmp"
+          fi
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
       - name: Build the .deb in a ${{ matrix.base }} container
         env:
@@ -197,6 +230,7 @@ jobs:
           has_email_worker=0; [ -n "${RSALE_EMAIL_WORKER:-${RUSTSALE_EMAIL_WORKER:-}}" ] && has_email_worker=1
           has_webhook_worker=0; [ -n "${RSALE_WEBHOOK_WORKER:-${RUSTSALE_WEBHOOK_WORKER:-}}" ] && has_webhook_worker=1
           has_kelvot_sync=0; [ -n "${RSALE_KELVOT_SYNC:-}" ] && has_kelvot_sync=1
+          has_worker_lib=0; [ -n "${RSALE_WORKER_LIB:-}" ] && has_worker_lib=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
@@ -209,6 +243,7 @@ jobs:
             -e HAS_P3_EMAIL_WORKER="$has_email_worker" \
             -e HAS_P3_WEBHOOK_WORKER="$has_webhook_worker" \
             -e HAS_P3_KELVOT_SYNC="$has_kelvot_sync" \
+            -e HAS_WORKER_LIB="$has_worker_lib" \
             -v "$deb":/tmp/rsale.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -260,6 +295,12 @@ jobs:
             if ldd /opt/rsale/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             if readelf -d /opt/rsale/RSale | grep -iE "libwebkit|libjavascriptcore"; then echo "runner unexpectedly has eager WebKitGTK DT_NEEDED"; exit 1; fi
             test -x /usr/bin/rsale-rul-worker
+            if [ "${HAS_WORKER_LIB:-0}" = "1" ]; then
+              test -f /opt/rsale/librsale_worker.so
+              test ! -e /usr/bin/librsale_worker.so
+              if ldd /opt/rsale/librsale_worker.so | grep "not found"; then echo "librsale_worker.so has missing libs"; exit 1; fi
+              if ldd /opt/rsale/librsale_worker.so | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs"; exit 1; fi
+            fi
             # RS #598: the agent skill ships at both read-only paths
             for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md; do
               test -f "$f" && test -s "$f" && test "$(stat -c %a "$f")" = 644
@@ -538,13 +579,26 @@ jobs:
           bun-version: 1.3.11
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build the Rul worker for linux-x86_64
+      - name: Build the Rul worker and RLFX shared library for linux-x86_64
         run: |
           set -euo pipefail
           dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rsale-rul-worker" >> "$GITHUB_ENV"
+          worker_lib=""
+          if [ -f "$dir/linux-x86_64/librsale_worker.so" ]; then
+            worker_lib="$dir/linux-x86_64/librsale_worker.so"
+          elif [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            worker_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib" | tail -n 1)"
+          fi
+          if [ -n "$worker_lib" ]; then
+            test -f "$worker_lib"
+            if ldd "$worker_lib" | grep "not found"; then echo "librsale_worker.so has missing libs" >&2; exit 1; fi
+            if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
+            sha256sum "$worker_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "RSALE_WORKER_LIB=$worker_lib" >> "$GITHUB_ENV"
+          fi
       - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
@@ -592,14 +646,34 @@ jobs:
               echo "skip $bin_name ($script not present on this ref yet)"
             fi
           done
+      # RS #742: cache ~/.nsh and cargo metadata keyed on app/nsh.lock (Containerfile.arch provides Rust >= 1.97 inside the build container).
+      - name: nsh & nshm build cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
+            ~/.cache/nsh
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-arch-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
+          restore-keys: |
+            nsh-arch-${{ env.NSH_VERSION }}-
       - name: Install nsh (sha256 pinned)
         run: |
-          tmp="$(mktemp -d)"
-          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
-          echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
-          test -x "$tmp/nsh/bin/nsh"
-          mv "$tmp/nsh" "$HOME/.nsh"
+          if [ ! -x "$HOME/.nsh/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"
+            mv "$tmp/nsh" "$HOME/.nsh"
+            rm -rf "$tmp"
+          fi
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
       - name: Build the package in an archlinux container (makepkg)
         env:
@@ -630,6 +704,7 @@ jobs:
           has_email_worker=0; [ -n "${RSALE_EMAIL_WORKER:-${RUSTSALE_EMAIL_WORKER:-}}" ] && has_email_worker=1
           has_webhook_worker=0; [ -n "${RSALE_WEBHOOK_WORKER:-${RUSTSALE_WEBHOOK_WORKER:-}}" ] && has_webhook_worker=1
           has_kelvot_sync=0; [ -n "${RSALE_KELVOT_SYNC:-}" ] && has_kelvot_sync=1
+          has_worker_lib=0; [ -n "${RSALE_WORKER_LIB:-}" ] && has_worker_lib=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
@@ -642,6 +717,7 @@ jobs:
             -e HAS_P3_EMAIL_WORKER="$has_email_worker" \
             -e HAS_P3_WEBHOOK_WORKER="$has_webhook_worker" \
             -e HAS_P3_KELVOT_SYNC="$has_kelvot_sync" \
+            -e HAS_WORKER_LIB="$has_worker_lib" \
             -v "$pkg":/tmp/rsale.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
@@ -741,6 +817,12 @@ jobs:
             grep -qx "Exec=/usr/bin/rsale" /usr/share/applications/com.rsale.crm.desktop
             if ldd /opt/rsale/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             if readelf -d /opt/rsale/RSale | grep -iE "libwebkit|libjavascriptcore"; then echo "runner unexpectedly has eager WebKitGTK DT_NEEDED"; exit 1; fi
+            if [ "${HAS_WORKER_LIB:-0}" = "1" ]; then
+              test -f /opt/rsale/librsale_worker.so
+              test ! -e /usr/bin/librsale_worker.so
+              if ldd /opt/rsale/librsale_worker.so | grep "not found"; then echo "librsale_worker.so has missing libs"; exit 1; fi
+              if ldd /opt/rsale/librsale_worker.so | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs"; exit 1; fi
+            fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac

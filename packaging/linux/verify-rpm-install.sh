@@ -48,6 +48,25 @@ fi
 ldd /opt/rsale/rsale-wa-worker | grep -E 'libssl\.so\.3 =>'
 ldd /opt/rsale/rsale-wa-worker | grep -E 'libcrypto\.so\.3 =>'
 
+# RS #742: verify in-process RLFX v1 worker shared library /opt/rsale/librsale_worker.so when bundled
+# (must NOT be symlinked into /usr/bin, 0 missing libs, 0 GUI libs, links libsqlite3).
+if [ -e /opt/rsale/librsale_worker.so ]; then
+  test -f /opt/rsale/librsale_worker.so
+  test ! -e /usr/bin/librsale_worker.so
+  wl_ldd="$(ldd /opt/rsale/librsale_worker.so 2>&1)"
+  if grep -q 'not found' <<<"$wl_ldd"; then
+    echo "MISSING LIBS in /opt/rsale/librsale_worker.so:" >&2
+    grep 'not found' <<<"$wl_ldd" >&2
+    exit 1
+  fi
+  if grep -iE 'libgtk-4|libwebkit|libX11' <<<"$wl_ldd"; then
+    echo "librsale_worker.so unexpectedly links GUI libs:" >&2
+    printf '%s\n' "$wl_ldd" >&2
+    exit 1
+  fi
+  grep -E 'libsqlite3\.so\.0 =>' <<<"$wl_ldd"
+fi
+
 # RS #565: verify pure-Rul rsale-kelvot-sync binary, permissions, symlink, shared libs (0 GUI), and CLI smoke.
 test -x /opt/rsale/rsale-kelvot-sync
 test "$(stat -c '%a' /opt/rsale/rsale-kelvot-sync)" = "755"

@@ -148,14 +148,15 @@ const HOST_CONSTANT = /_HOST\s*=\s*"([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})"/g
 const TG_STREAM_USE = /\btelegram\.streamMedia\b/u;
 /**
  * A program the code runs by name: `program: "xdg-open"` (the open-file shim), `process.spawn("x", ...)` or
- * `process.run("x", ...)` with a literal, and the default of a `command` option (`opts.command ?? "x"`, how the
- * worker pool in `app/worker/` names `rsale-rul-worker`).
+ * `process.run("x", ...)` with a literal, and the default of a `command` option (`opts.command ?? "x"`).
+ * Note (RS #742): `WORKER_PROGRAM` in `app/worker/locate.ts` is kept strictly for legacy `transport: "process"`
+ * test compatibility; production `app/` runs `librsale_worker` in-process via `nsh-rul` and must not grant
+ * `/opt/rsale/rsale-rul-worker` in `capabilities.process.execute`.
  */
 const PROGRAM_LITERALS: RegExp[] = [
   /\bprogram:\s*"([^"]+)"/gu,
   /\bprocess\s*\.\s*(?:spawn|run)\s*\(\s*"([^"]+)"/gu,
   /\bcommand\b[^\n"]*(?:\?\?|\|\|)\s*"([^"]+)"/gu,
-  /\bWORKER_PROGRAM\s*=\s*"([^"]+)"/gu,
   /\bENGINE_PROGRAM\s*=\s*"([^"]+)"/gu,
 ];
 

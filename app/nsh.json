@@ -167,7 +167,6 @@
         "open",
         "explorer.exe",
         "/opt/rsale/rsale-daemon",
-        "/opt/rsale/rsale-rul-worker",
         "/opt/rsale/rsale-wa-worker",
         "/opt/rsale/rsale-zalo-worker",
         "/opt/rsale/rsale-tg-worker",
@@ -188,6 +187,13 @@
         "XDG_CURRENT_DESKTOP",
         "XDG_SESSION_TYPE"
       ]
+    }
+  },
+  "dependencies": {
+    "nsh-rul": {
+      "github": "rul-lang/nsh-rul",
+      "tag": "v0.1.0",
+      "version": "^0.1.0"
     }
   }
 }

@@ -1,9 +1,17 @@
-# Build image for the .deb: the distro's own glibc, OpenSSL, GTK 4 and linker libs (issue #57, #385: 0 Rust).
+# Build image for the .deb: the distro's own glibc, OpenSSL, GTK 4 and linker libs (issue #57, #385, #742).
 # BASE is debian:13 or ubuntu:24.04. Used by build-deb-container.sh; nothing of the repo is copied in.
+# Rust stable (>= 1.97 via rustup minimal) is installed solely so `nsh package` can compile & link the
+# external `nshm` dependency `rul-lang/nsh-rul@v0.1.0` (edition = "2024", rust-version = "1.97");
+# the RSale repository itself remains strictly 0 Rust files.
 ARG BASE=debian:13
 FROM ${BASE}
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH="/usr/local/cargo/bin:${PATH}"
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config curl ca-certificates git xz-utils binutils dpkg-dev \
       libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev \
+    && curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path \
+    && rustc --version && cargo --version \
     && rm -rf /var/lib/apt/lists/*

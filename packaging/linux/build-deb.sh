@@ -29,6 +29,7 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, ...
   DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" \
     "$SRC/rsale-rul-worker" \
+    "$SRC/librsale_worker.so" \
     "$SRC/rsale-wa-worker" \
     "$SRC/rsale-tg-worker" \
     "$SRC/rsale-email-worker" \
