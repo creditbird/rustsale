@@ -1676,7 +1676,6 @@ Loop proof=0
 End
 End
 _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN %dlen
-_ = Call 44(%dlen)
 %i = 0
 Block
 Loop proof=0

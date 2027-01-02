@@ -104,6 +104,7 @@ ffi c_open "libc.so.6" "open" (nul, i, i) -> i32;
 ffi c_chmod "libc.so.6" "chmod" (nul, i) -> i32;
 ffi c_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
 ffi c_rename "libc.so.6" "rename" (nul, nul) -> i32;
+ffi c_renameat2 "libc.so.6" "renameat2" (i, nul, i, nul, i) -> i32;
 ffi c_unlink "libc.so.6" "unlink" (nul) -> i32;
 ffi c_access "libc.so.6" "access" (nul, i) -> i32;
 ffi c_readlink "libc.so.6" "readlink" (nul, mut, i) -> i64;
@@ -1753,7 +1754,11 @@ func ws_move_reg_no_clobber(dd_len, udir_len, src_cd, dst_cd) {
   if (ws_is_reg_non_symlink(ST_WS_SRC, slen) != 1) { return 0; }
   let dlen = ws_join_cd(ST_WS_DST, ST_WS_UDIR, udir_len, dst_cd);
   if (ws_exists_any(ST_WS_DST, dlen) == 1) { return 0; }
-  return c_rename(@lstate(ST_WS_SRC, slen + 1), @lstate(ST_WS_DST, dlen + 1)) == 0 ? 1 : -1;
+  if (c_renameat2(-100, @lstate(ST_WS_SRC, slen + 1), -100, @lstate(ST_WS_DST, dlen + 1), 1) == 0) {
+    return 1;
+  }
+  if (ws_exists_any(ST_WS_DST, dlen) == 1) { return 0; }
+  return -1;
 }
 
 func ws_move_item_no_clobber(dd_len, udir_len, item_cd) {
@@ -1762,7 +1767,7 @@ func ws_move_item_no_clobber(dd_len, udir_len, item_cd) {
   if (c_access(@lstate(ST_WS_SRC, slen + 1), 0) != 0) { return 0; }
   let dlen = ws_join_cd(ST_WS_DST, ST_WS_UDIR, udir_len, item_cd);
   if (ws_exists_any(ST_WS_DST, dlen) == 1) { return 0; }
-  c_rename(@lstate(ST_WS_SRC, slen + 1), @lstate(ST_WS_DST, dlen + 1));
+  c_renameat2(-100, @lstate(ST_WS_SRC, slen + 1), -100, @lstate(ST_WS_DST, dlen + 1), 1);
   return 0;
 }
 
@@ -1809,7 +1814,7 @@ func ws_migrate_channel_secrets(dd_len, udir_len) {
     }
     let dlen = ws_join_st(ST_WS_DST, ST_WS_SDIR2, sd2, np);
     if (ws_exists_any(ST_WS_DST, dlen) == 1) { continue; }
-    c_rename(@lstate(ST_WS_SRC, slen + 1), @lstate(ST_WS_DST, dlen + 1));
+    c_renameat2(-100, @lstate(ST_WS_SRC, slen + 1), -100, @lstate(ST_WS_DST, dlen + 1), 1);
   }
   c_closedir(dp);
   return 0;
@@ -1922,44 +1927,45 @@ func op_prepare_user_workspace(alen) {
       let db_rc = 0;
       if (has_rsale == 1) {
         db_rc = ws_move_reg_no_clobber(dd_len, udir_len, c_rdb, c_rdb);
-        if (db_rc < 0) {
-          st_zero(ST_TMP_UID, 256);
-          return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
-        }
-        ws_move_reg_no_clobber(dd_len, udir_len, c_rwal, c_rwal);
-        ws_move_reg_no_clobber(dd_len, udir_len, c_rshm, c_rshm);
       } else {
         db_rc = ws_move_reg_no_clobber(dd_len, udir_len, c_odb, c_rdb);
-        if (db_rc < 0) {
-          st_zero(ST_TMP_UID, 256);
-          return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
-        }
-        ws_move_reg_no_clobber(dd_len, udir_len, c_owal, c_rwal);
-        ws_move_reg_no_clobber(dd_len, udir_len, c_oshm, c_rshm);
       }
+      if (db_rc < 0) {
+        st_zero(ST_TMP_UID, 256);
+        return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+      }
+      if (db_rc == 1) {
+        if (has_rsale == 1) {
+          ws_move_reg_no_clobber(dd_len, udir_len, c_rwal, c_rwal);
+          ws_move_reg_no_clobber(dd_len, udir_len, c_rshm, c_rshm);
+        } else {
+          ws_move_reg_no_clobber(dd_len, udir_len, c_owal, c_rwal);
+          ws_move_reg_no_clobber(dd_len, udir_len, c_oshm, c_rshm);
+        }
 
-      // Move allowlisted root user items (skip symlinks, never overwrite existing destination)
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_WA.off << 32) | P_U_WA.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_TG.off << 32) | P_U_TG.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_ZALO.off << 32) | P_U_ZALO.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_CLIENTS.off << 32) | P_U_CLIENTS.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_AUDIT.off << 32) | P_U_AUDIT.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_AIMG.off << 32) | P_U_AIMG.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_AMEDIA.off << 32) | P_U_AMEDIA.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_ASPOOL1.off << 32) | P_U_ASPOOL1.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_ASPOOL2.off << 32) | P_U_ASPOOL2.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_EHTML.off << 32) | P_U_EHTML.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_QR.off << 32) | P_U_QR.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_IMP.off << 32) | P_U_IMP.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_BAK.off << 32) | P_U_BAK.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_THUMBS.off << 32) | P_U_THUMBS.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_EXPORTS.off << 32) | P_U_EXPORTS.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_OCACHE.off << 32) | P_U_OCACHE.len);
-      ws_move_item_no_clobber(dd_len, udir_len, (P_U_ADMINCAT.off << 32) | P_U_ADMINCAT.len);
+        // Move allowlisted root user items (skip symlinks, never overwrite existing destination)
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_WA.off << 32) | P_U_WA.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_TG.off << 32) | P_U_TG.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ZALO.off << 32) | P_U_ZALO.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_CLIENTS.off << 32) | P_U_CLIENTS.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_AUDIT.off << 32) | P_U_AUDIT.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_AIMG.off << 32) | P_U_AIMG.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_AMEDIA.off << 32) | P_U_AMEDIA.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ASPOOL1.off << 32) | P_U_ASPOOL1.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ASPOOL2.off << 32) | P_U_ASPOOL2.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_EHTML.off << 32) | P_U_EHTML.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_QR.off << 32) | P_U_QR.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_IMP.off << 32) | P_U_IMP.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_BAK.off << 32) | P_U_BAK.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_THUMBS.off << 32) | P_U_THUMBS.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_EXPORTS.off << 32) | P_U_EXPORTS.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_OCACHE.off << 32) | P_U_OCACHE.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ADMINCAT.off << 32) | P_U_ADMINCAT.len);
 
-      // Move channel secrets into <userDir>/secrets/ (0700), keeping license_session* at root
-      ws_migrate_channel_secrets(dd_len, udir_len);
-      if (db_rc == 1) { migrated = 1; }
+        // Move channel secrets into <userDir>/secrets/ (0700), keeping license_session* at root
+        ws_migrate_channel_secrets(dd_len, udir_len);
+        migrated = 1;
+      }
     }
 
     // Write one-time marker atomically (0600) even on fresh installs

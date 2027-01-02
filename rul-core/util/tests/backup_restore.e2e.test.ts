@@ -20,10 +20,10 @@ let n = 0;
 const SLOW_RUNNER_MS = 30_000;
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const mode = (p: string) => statSync(p).mode & 0o777;
-/** Fresh data dir that already holds a seeded rustsale.db (or an empty-schema one). */
+/** Fresh data dir that already holds a seeded rsale.db (or an empty-schema one). */
 function dataDir(seed: boolean | { perConv?: number }): string {
   const d = join(tmp, `d${++n}`); mkdirSync(d, { mode: 0o700 });
-  const db = createSchema(join(d, "rustsale.db"));
+  const db = createSchema(join(d, "rsale.db"));
   if (seed) seedFull(db, typeof seed === "object" ? seed : {});
   db.close();
   return d;
@@ -71,7 +71,7 @@ describe("backup.create", () => {
     expect(r.ok.summary.leads).toBe(1);
     for (const c of CHANNELS) expect(r.ok.summary.channels[c].messages).toBe(3);
     // the live database is only read
-    expect(count(join(d, "rustsale.db"), "SELECT count(*) c FROM zalo_sessions")).toBe(1);
+    expect(count(join(d, "rsale.db"), "SELECT count(*) c FROM zalo_sessions")).toBe(1);
   });
 
   test("SECURITY: no cookie/token/password bytes in the .rsbak or the extracted database; sessions gone; accounts disconnected; CRM kept", async () => {
@@ -107,7 +107,7 @@ describe("backup.create", () => {
 
   test("RS #721: backup.create refuses overwriting source db, sidecars (-wal/-shm), or any existing file", async () => {
     const d = dataDir(true);
-    const dbp = join(d, "rustsale.db");
+    const dbp = join(d, "rsale.db");
     const dbBefore = readFileSync(dbp);
     for (const p of [dbp, `${dbp}-wal`, `${dbp}-shm`]) {
       const r = await once(d, "backup.create", { outputPath: p });
@@ -147,7 +147,7 @@ describe("backup.inspect / backup.restore", () => {
     expect(r2.ok.importedMessages).toBe(0);
     expect(r2.ok.importedAccounts).toBe(0);
     expect(r2.ok.importedAttachments).toBe(0);
-    const db = join(dst, "rustsale.db");
+    const db = join(dst, "rsale.db");
     expect(count(db, "SELECT count(*) c FROM messages")).toBe(12);
     expect(count(db, "SELECT count(*) c FROM message_attachments")).toBe(4);
     expect(count(db, "SELECT count(*) c FROM message_reactions")).toBe(4);
@@ -168,7 +168,7 @@ describe("backup.inspect / backup.restore", () => {
     const src = dataDir(true);
     const bak: string = (await once(src, "backup.create", { outputPath: join(src, "b.rsbak") })).ok.outputPath;
     const dst = dataDir(false);
-    const db = new Database(join(dst, "rustsale.db"));
+    const db = new Database(join(dst, "rsale.db"));
     db.exec("PRAGMA foreign_keys=ON");
     db.query("INSERT INTO channel_accounts(channel,provider_account_key,display_name,enabled,connection_status,created_at,updated_at,self_external_id) VALUES('zalo','zalo-acc-1','Live',1,'connected','2026-12-02T00:00:00Z','2026-12-02T00:00:00Z','zuid-1')").run();
     db.query("INSERT INTO zalo_sessions(imei,user_agent,cookies_json,language,auth_status,zalo_uid,channel_account_id) VALUES('imei-live','UA',?,'vi','ok','zuid-1',1)").run('{"zpw_sek":"LIVE_COOKIE_KEEP"}');
@@ -181,7 +181,7 @@ describe("backup.inspect / backup.restore", () => {
     expect(r1.ok.matchedAccounts).toBeGreaterThanOrEqual(1);
     expect(r1.ok.importedMessages).toBe(12);
     expect(r2.ok.importedMessages).toBe(0);
-    const p = join(dst, "rustsale.db");
+    const p = join(dst, "rsale.db");
     expect(count(p, "SELECT count(*) c FROM channel_accounts")).toBe(4);
     expect(count(p, "SELECT count(*) c FROM channel_accounts WHERE channel='zalo'")).toBe(1);
     expect(count(p, "SELECT count(*) c FROM zalo_sessions WHERE imei='imei-live' AND cookies_json LIKE '%LIVE_COOKIE_KEEP%' AND auth_status='ok'")).toBe(1);
@@ -192,13 +192,13 @@ describe("backup.inspect / backup.restore", () => {
   test("RS #428: account matching prioritizes (channel, self_external_id) over (channel, provider_account_key) and falls back cleanly on NULL/empty self_external_id", async () => {
     const src = dataDir(true);
     // Give messenger an empty self_external_id ('') in source so fallback to (channel, provider_account_key) is also verified.
-    const sdb = new Database(join(src, "rustsale.db"));
+    const sdb = new Database(join(src, "rsale.db"));
     sdb.run("UPDATE channel_accounts SET self_external_id='' WHERE channel='messenger'");
     sdb.close();
     const bak: string = (await once(src, "backup.create", { outputPath: join(src, "prio.rsbak") })).ok.outputPath;
 
     const dst = dataDir(false);
-    const db = new Database(join(dst, "rustsale.db"));
+    const db = new Database(join(dst, "rsale.db"));
     db.exec("PRAGMA foreign_keys=ON");
     // Lower-id Zalo account shares provider_account_key ('zalo-acc-1') but has a different self_external_id.
     const zaloKeyOnlyId = Number(
@@ -231,7 +231,7 @@ describe("backup.inspect / backup.restore", () => {
     expect(r2.ok.importedAccounts).toBe(0);
     expect(r2.ok.importedMessages).toBe(0);
 
-    const p = join(dst, "rustsale.db");
+    const p = join(dst, "rsale.db");
     const check = new Database(p, { readonly: true });
     const zaloConv = check.query("SELECT channel_account_id FROM channel_conversations WHERE external_thread_id='thread-zalo'").get() as any;
     const msgConv = check.query("SELECT channel_account_id FROM channel_conversations WHERE external_thread_id='thread-messenger'").get() as any;
@@ -269,7 +269,7 @@ describe("backup.inspect / backup.restore", () => {
       await w.stop();
       expect(r.err).toBeUndefined();
       expect(r.ok.importedMessages).toBe(12);
-      expect(count(join(dst, "rustsale.db"), "SELECT count(*) c FROM messages")).toBe(12);
+      expect(count(join(dst, "rsale.db"), "SELECT count(*) c FROM messages")).toBe(12);
       expect(readdirSync(roDir).sort()).toEqual(["old.db"]);
     } finally { chmodSync(roDir, 0o700); }
   });
@@ -277,7 +277,7 @@ describe("backup.inspect / backup.restore", () => {
   test("RS #426: backup & restore preserves is_pinned, pinned_at, is_muted, muted_until, is_manual_unread; old .db/.rsbak missing the 5 columns restores cleanly with defaults", async () => {
     // Part A: New DB with pin, mute, manual_unread -> backup .rsbak -> restore into fresh DB -> exact state preserved!
     const src = dataDir(true);
-    const sdb = new Database(join(src, "rustsale.db"));
+    const sdb = new Database(join(src, "rsale.db"));
     sdb.run(
       "UPDATE channel_conversations SET is_pinned=1, pinned_at='2026-12-17T08:00:00.000Z', is_muted=1, muted_until='2099-01-01T00:00:00.000Z', is_manual_unread=1 WHERE external_thread_id='thread-zalo'",
     );
@@ -292,7 +292,7 @@ describe("backup.inspect / backup.restore", () => {
     expect(r.err).toBeUndefined();
     expect(r.ok.importedConversations).toBe(4);
 
-    const ddb = new Database(join(dst, "rustsale.db"), { readonly: true });
+    const ddb = new Database(join(dst, "rsale.db"), { readonly: true });
     const zRow = ddb.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations WHERE external_thread_id='thread-zalo'").get() as any;
     const wRow = ddb.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations WHERE external_thread_id='thread-whatsapp'").get() as any;
     const mRow = ddb.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations WHERE external_thread_id='thread-messenger'").get() as any;
@@ -316,7 +316,7 @@ describe("backup.inspect / backup.restore", () => {
     // Part B: Old .db AND old .rsbak missing the 5 channel_conversations columns restore with 0 errors and clean defaults!
     const oldDir = join(tmp, `old20-${++n}`);
     mkdirSync(oldDir, { mode: 0o700 });
-    const oldDbPath = join(oldDir, "rustsale.db");
+    const oldDbPath = join(oldDir, "rsale.db");
     const oldDb = createSchema(oldDbPath);
     seedFull(oldDb, { secrets: false });
     oldDb.exec("ALTER TABLE channel_conversations DROP COLUMN is_pinned");
@@ -334,7 +334,7 @@ describe("backup.inspect / backup.restore", () => {
       expect(res.err).toBeUndefined();
       expect(res.ok.importedConversations).toBe(4);
       expect(res.ok.importedMessages).toBe(12);
-      const check = new Database(join(dstOld, "rustsale.db"), { readonly: true });
+      const check = new Database(join(dstOld, "rsale.db"), { readonly: true });
       const rows = check.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations").all() as any[];
       check.close();
       expect(rows).toHaveLength(4);
@@ -348,19 +348,31 @@ describe("backup.inspect / backup.restore", () => {
     const src = dataDir(true);
     const bak: string = (await once(src, "backup.create", { outputPath: join(src, "b.rsbak") })).ok.outputPath;
     const dst = dataDir(false);
-    const before = sha(readFileSync(join(dst, "rustsale.db")));
+    const before = sha(readFileSync(join(dst, "rsale.db")));
     const r = await once(dst, "backup.inspect", { inputPath: bak });
     expect(r.err).toBeUndefined();
-    expect(sha(readFileSync(join(dst, "rustsale.db")))).toBe(before);
+    expect(sha(readFileSync(join(dst, "rsale.db")))).toBe(before);
     expect(readdirSync(dst).filter((f) => f.includes(".pre-restore-"))).toEqual([]);
+
+    // RS #740 B1 regression: dry-run backup.inspect MUST NOT rename legacy rustsale.db on disk
+    const legacyDst = join(tmp, `legacy-inspect-${++n}`);
+    mkdirSync(legacyDst, { mode: 0o700 });
+    createSchema(join(legacyDst, "rustsale.db")).close();
+    const legacyBefore = sha(readFileSync(join(legacyDst, "rustsale.db")));
+    const rLeg = await once(legacyDst, "backup.inspect", { inputPath: bak });
+    expect(rLeg.err).toBeUndefined();
+    expect(existsSync(join(legacyDst, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(legacyDst, "rsale.db"))).toBe(false);
+    expect(sha(readFileSync(join(legacyDst, "rustsale.db")))).toBe(legacyBefore);
+    expect(readdirSync(legacyDst).filter((f) => f.includes(".pre-restore-"))).toEqual([]);
   });
 
   test("same source and target file (also via symlink) fails closed", async () => {
     const d = dataDir(true);
-    const r = await once(d, "backup.restore", { inputPath: join(d, "rustsale.db") });
+    const r = await once(d, "backup.restore", { inputPath: join(d, "rsale.db") });
     expect(r.err?.code).toBe(-103);
     const ln = join(d, "link.db");
-    Bun.spawnSync(["ln", "-s", join(d, "rustsale.db"), ln]);
+    Bun.spawnSync(["ln", "-s", join(d, "rsale.db"), ln]);
     expect((await once(d, "backup.restore", { inputPath: ln })).err?.code).toBe(-103);
     expect(readdirSync(d).filter((f) => f.includes(".pre-restore-"))).toEqual([]);
   });
@@ -376,12 +388,12 @@ describe("hostile inputs", () => {
   }
   async function tryBoth(file: string) {
     const dst = dataDir(false);
-    const before = sha(readFileSync(join(dst, "rustsale.db")));
+    const before = sha(readFileSync(join(dst, "rsale.db")));
     const w = new Worker(bin, dst);
     const i = await w.call("backup.inspect", { inputPath: file });
     const r = await w.call("backup.restore", { inputPath: file });
     await w.stop();
-    expect(sha(readFileSync(join(dst, "rustsale.db")))).toBe(before);
+    expect(sha(readFileSync(join(dst, "rsale.db")))).toBe(before);
     return { i, r };
   }
 
@@ -481,19 +493,19 @@ describe("staging (backup.stage*)", () => {
     expect((await w.call("backup.stageChunk", { stageId: b2.ok.stageId, dataBase64: "@@@not-base64@@@" })).err).toBeDefined();
     expect((await w.call("backup.stageDiscard", { stageId: b2.ok.stageId })).err).toBeUndefined();
     expect((await w.call("backup.stageDiscard", { stagePath: "/etc/passwd" })).err).toBeDefined();
-    expect((await w.call("backup.stageDiscard", { stagePath: join(dst, "backup-spool", "..", "rustsale.db") })).err).toBeDefined();
+    expect((await w.call("backup.stageDiscard", { stagePath: join(dst, "backup-spool", "..", "rsale.db") })).err).toBeDefined();
     await w.stop();
-    expect(existsSync(join(dst, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(dst, "rsale.db"))).toBe(true);
     // regression: a hostile stagePath must never delete anything (sentinel outside the spool survives)
     const w2 = new Worker(bin, dst);
     const sentinel = join(dst, "sentinel.txt"); writeFileSync(sentinel, "keep");
-    for (const sp of [sentinel, join(dst, "backup-spool", "..", "sentinel.txt"), join(dst, "rustsale.db")]) {
+    for (const sp of [sentinel, join(dst, "backup-spool", "..", "sentinel.txt"), join(dst, "rsale.db")]) {
       await w2.call("backup.stageDiscard", { stagePath: sp });
       await w2.call("backup.stageDiscard", {});
     }
     await w2.stop();
     expect(existsSync(sentinel)).toBe(true);
-    expect(existsSync(join(dst, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(dst, "rsale.db"))).toBe(true);
   });
 });
 
@@ -547,12 +559,12 @@ describe("staging survives worker respawn (45s idle-reap) and never collides wit
     const w = new Worker(bin, dst);
     await w.call("worker.info", {}); // boot sweep (import-spool) done; plant the lookalike afterwards
     const imp = join(dst, "import-spool"); mkdirSync(imp, { recursive: true, mode: 0o700 }); writeFileSync(join(imp, `${id}.rsbak`), "keep");
-    const bad = [...keep, outside, join(imp, `${id}.rsbak`), join(spool, "..", "rustsale.db"), join(spool, "sub", `${id}.rsbak`), `${spool}/./${id}.db`, "/etc/passwd", ""];
+    const bad = [...keep, outside, join(imp, `${id}.rsbak`), join(spool, "..", "rsale.db"), join(spool, "sub", `${id}.rsbak`), `${spool}/./${id}.db`, "/etc/passwd", ""];
     for (const sp of bad) {
       const r = await w.call("backup.stageDiscard", sp === "" ? {} : { stagePath: sp });
       expect(r.err).toBeDefined();
     }
-    for (const k of [...keep, outside, join(imp, `${id}.rsbak`), join(dst, "rustsale.db")]) expect(existsSync(k)).toBe(true);
+    for (const k of [...keep, outside, join(imp, `${id}.rsbak`), join(dst, "rsale.db")]) expect(existsSync(k)).toBe(true);
     expect(existsSync(good)).toBe(true);
     expect((await w.call("backup.stageDiscard", { stagePath: good })).err).toBeUndefined();
     expect(existsSync(good)).toBe(false);
@@ -577,23 +589,23 @@ describe("same-second collisions", () => {
     const dst = dataDir(false);
     // pre-occupy every pre-restore name the current second could pick, so the retry path is exercised deterministically
     const t0 = Math.floor(Date.now() / 1000);
-    for (let t = t0 - 2; t <= t0 + 8; t++) writeFileSync(join(dst, `rustsale.db.pre-restore-${t}.bak`), "taken", { mode: 0o600 });
+    for (let t = t0 - 2; t <= t0 + 8; t++) writeFileSync(join(dst, `rsale.db.pre-restore-${t}.bak`), "taken", { mode: 0o600 });
     const r1 = await once(dst, "backup.restore", { inputPath: bak });
     const r2 = await once(dst, "backup.restore", { inputPath: bak });
     expect(r1.err).toBeUndefined(); expect(r2.err).toBeUndefined();
     expect(r1.ok.backupPath).not.toBe(r2.ok.backupPath);
     for (const r of [r1, r2]) { expect(existsSync(r.ok.backupPath)).toBe(true); expect(mode(r.ok.backupPath)).toBe(0o600); }
-    for (let t = t0 - 2; t <= t0 + 8; t++) expect(readFileSync(join(dst, `rustsale.db.pre-restore-${t}.bak`)).toString()).toBe("taken");
+    for (let t = t0 - 2; t <= t0 + 8; t++) expect(readFileSync(join(dst, `rsale.db.pre-restore-${t}.bak`)).toString()).toBe("taken");
   });
 });
 
 describe("streaming / performance", () => {
   test("~45 MB database: backup + restore stream with bounded memory; fixture is deleted afterwards", async () => {
     const d = dataDir(true);
-    const db = new Database(join(d, "rustsale.db"));
+    const db = new Database(join(d, "rsale.db"));
     bulkMessages(db, 45000, 900); // ~45000 x 900 B of incompressible hex text ~= 41 MB of message text
     db.close();
-    const size = statSync(join(d, "rustsale.db")).size;
+    const size = statSync(join(d, "rsale.db")).size;
     expect(size).toBeGreaterThan(38 * 1024 * 1024);
     const w = new Worker(bin, d);
     const t0 = performance.now();
@@ -609,7 +621,7 @@ describe("streaming / performance", () => {
     const t3 = performance.now();
     expect(r.err).toBeUndefined();
     expect(r.ok.importedMessages).toBe(12 + 45000);
-    expect(count(join(dst, "rustsale.db"), "SELECT count(*) c FROM messages")).toBe(12 + 45000);
+    expect(count(join(dst, "rsale.db"), "SELECT count(*) c FROM messages")).toBe(12 + 45000);
     const rss1 = w.peakRssKb(), rss2 = w2.peakRssKb();
     console.log(`rs422 perf: db=${(size / 1048576).toFixed(1)} MiB backup=${((t1 - t0) / 1000).toFixed(2)}s restore=${((t3 - t2) / 1000).toFixed(2)}s peakRSS backup=${(rss1 / 1024).toFixed(1)} MiB restore=${(rss2 / 1024).toFixed(1)} MiB`);
     // streaming: peak RSS stays far below the 45 MB database size x copies (sqlite page cache included)

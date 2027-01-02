@@ -2002,5 +2002,85 @@ while True:
     expect(lstatSync(join(freshDir, "rustsale.db")).isSymbolicLink()).toBe(true);
     expect(readFileSync(extTarget, "utf8")).toBe("do-not-move");
     expect(await wF.close()).toBe(0);
+
+    // 5. B2 WAL integrity regression: existing users/<uid>/rsale.db MUST NOT steal root rustsale.db-wal / -shm / items
+    const walGuardDir = join(tempRoot, "rs740-wal-guard");
+    const wgUserDir = join(walGuardDir, "users", USER_A);
+    mkdirSync(wgUserDir, { recursive: true, mode: 0o700 });
+    const existingDstDb = new Database(join(wgUserDir, "rsale.db"));
+    existingDstDb.exec("CREATE TABLE leads (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO leads (name) VALUES ('Existing Dest Lead');");
+    existingDstDb.close();
+    const rootOldDb = new Database(join(walGuardDir, "rustsale.db"));
+    rootOldDb.exec("CREATE TABLE leads (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO leads (name) VALUES ('Root Legacy Lead');");
+    rootOldDb.close();
+    writeFileSync(join(walGuardDir, "rustsale.db-wal"), Buffer.from("ROOT_WAL_BYTES_DO_NOT_STEAL"));
+    writeFileSync(join(walGuardDir, "rustsale.db-shm"), Buffer.from("ROOT_SHM_BYTES_DO_NOT_STEAL"));
+    mkdirSync(join(walGuardDir, "whatsapp-sessions"), { recursive: true });
+    writeFileSync(join(walGuardDir, "whatsapp-sessions", "root-wa.db"), "root-wa-keep");
+    writeSess(walGuardDir, USER_A, "walguard@example.com");
+    writeFileSync(join(walGuardDir, "secrets", "zalo_root.secret"), "root-zalo-keep", { mode: 0o600 });
+
+    const wWal = new LicenseWorkerHarness(["--data-dir", walGuardDir, "--secret-store", "file"], loopbackEnv);
+    expect((await wWal.call(1, "license.prepareUserWorkspace", { user_id: USER_A })).ok).toEqual({
+      user_id: USER_A,
+      data_dir: wgUserDir,
+      migrated: false,
+    });
+    expect(await wWal.close()).toBe(0);
+
+    // Root DB + WAL + SHM + items + channel secrets remain completely intact
+    expect(existsSync(join(walGuardDir, "rustsale.db"))).toBe(true);
+    expect(readFileSync(join(walGuardDir, "rustsale.db-wal"), "utf8")).toBe("ROOT_WAL_BYTES_DO_NOT_STEAL");
+    expect(readFileSync(join(walGuardDir, "rustsale.db-shm"), "utf8")).toBe("ROOT_SHM_BYTES_DO_NOT_STEAL");
+    expect(readFileSync(join(walGuardDir, "whatsapp-sessions", "root-wa.db"), "utf8")).toBe("root-wa-keep");
+    expect(readFileSync(join(walGuardDir, "secrets", "zalo_root.secret"), "utf8")).toBe("root-zalo-keep");
+    // Destination MUST NOT have stolen -wal/-shm/items/secrets, and its DB stays intact
+    expect(existsSync(join(wgUserDir, "rsale.db-wal"))).toBe(false);
+    expect(existsSync(join(wgUserDir, "rsale.db-shm"))).toBe(false);
+    expect(existsSync(join(wgUserDir, "whatsapp-sessions"))).toBe(false);
+    expect(existsSync(join(wgUserDir, "secrets", "zalo_root.secret"))).toBe(false);
+    const wgCheck = new Database(join(wgUserDir, "rsale.db"), { readonly: true });
+    expect((wgCheck.query("SELECT name FROM leads").all() as Array<{ name: string }>).map((r) => r.name)).toEqual([
+      "Existing Dest Lead",
+    ]);
+    wgCheck.close();
+
+    // 6. N1 CLI/env --data-dir validation: reject UNC paths (\\server\share, //server/share), `..` traversal, and relative paths
+    const badDataDirs = [
+      "\\\\server\\share\\rsale",
+      "//server/share/rsale",
+      "../escape",
+      "..\\escape",
+      "/tmp/rsale/../escape",
+      "C:\\Users\\demo\\..\\escape",
+      "relative/data-dir",
+      "",
+    ];
+    for (const badDd of badDataDirs) {
+      const rFlag = Bun.spawnSync([WORKER_BIN, "--data-dir", badDd, "--secret-store", "env"], {
+        stdin: new Uint8Array(0),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(rFlag.exitCode).toBe(64);
+      expect(rFlag.stderr.toString()).toContain("invalid --data-dir");
+      const rEq = Bun.spawnSync([WORKER_BIN, `--data-dir=${badDd}`, "--secret-store", "env"], {
+        stdin: new Uint8Array(0),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(rEq.exitCode).toBe(64);
+      expect(rEq.stderr.toString()).toContain("invalid --data-dir");
+      if (badDd.length > 0) {
+        const rEnv = Bun.spawnSync([WORKER_BIN, "--secret-store", "env"], {
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", RSALE_DATA_DIR: badDd },
+          stdin: new Uint8Array(0),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(rEnv.exitCode).toBe(64);
+        expect(rEnv.stderr.toString()).toContain("invalid --data-dir");
+      }
+    }
   }, 20000);
 });

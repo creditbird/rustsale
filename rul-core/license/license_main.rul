@@ -49,7 +49,7 @@ import func lic::pop_event 13
 import func lic::shutdown 14
 import func lic::oauth_listen_fd 15
 import func lic::oauth_on_readable 16
-export func license_worker::main 35
+export func license_worker::main 38
 
 ffi 0 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
@@ -57,11 +57,13 @@ ffi 2 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="_exit" params=i64 ret=void worker_safe=true
 
 data seg 0 {
   S_VER = hex "7273616c652d6c6963656e73652d776f726b657220302e312e300a"
   S_HELP = hex "7273616c652d6c6963656e73652d776f726b657220302e312e302028707572652052756c206c6963656e736520776f726b6572290a55736167653a0a20207273616c652d6c6963656e73652d776f726b6572205b2d2d737464696f5d205b2d2d646174612d646972203c6469723e5d205b2d2d7365637265742d73746f7265206b657972696e677c656e767c66696c655d205b2d2d736563726574732d646972203c6469723e5d0a20207273616c652d6c6963656e73652d776f726b6572202d2d76657273696f6e0a"
   S_BAD_SS = hex "7273616c652d6c6963656e73652d776f726b65723a20756e6b6e6f776e202d2d7365637265742d73746f72652028757365206b657972696e672c20656e762c206f722066696c65290a"
+  S_BAD_DD = hex "7273616c652d6c6963656e73652d776f726b65723a20696e76616c6964202d2d646174612d64697220286d75737420626520616e206162736f6c757465206c6f63616c207061746820776974686f757420272e2e27206f7220554e4320707265666978290a"
   F_VER = hex "2d2d76657273696f6e"
   F_V = hex "2d56"
   F_HELP = hex "2d2d68656c70"
@@ -172,841 +174,934 @@ proof 62 rule=func_sig target=30 lo=1 hi=i64 witness=i64
 proof 63 rule=func_sig target=31 lo=1 hi=i64 witness=i64
 proof 64 rule=func_sig target=32 lo=0 hi=0 witness=i64
 proof 65 rule=func_sig target=33 lo=0 hi=0 witness=i64
-proof 66 rule=func_sig target=34 lo=0 hi=0 witness=i64
-proof 67 rule=func_sig target=35 lo=0 hi=0 witness=i64
-proof 68 rule=func_region_effect func=0 slot=2 pre=owned post=owned
-proof 69 rule=func_region_effect func=0 slot=3 pre=owned post=owned
-proof 70 rule=func_region_effect func=0 slot=4 pre=owned post=owned
-proof 71 rule=func_region_effect func=1 slot=3 pre=owned post=owned
-proof 72 rule=func_region_effect func=2 slot=3 pre=owned post=owned
-proof 73 rule=func_region_effect func=3 slot=3 pre=owned post=owned
-proof 74 rule=func_region_effect func=4 slot=2 pre=owned post=owned
-proof 75 rule=func_region_effect func=4 slot=3 pre=owned post=owned
-proof 76 rule=func_region_effect func=4 slot=5 pre=owned post=owned
-proof 77 rule=func_region_effect func=5 slot=2 pre=owned post=owned
-proof 78 rule=func_region_effect func=5 slot=3 pre=owned post=owned
-proof 79 rule=func_region_effect func=5 slot=5 pre=owned post=owned
-proof 80 rule=func_region_effect func=6 slot=19 pre=owned post=owned
-proof 81 rule=func_region_effect func=6 slot=20 pre=owned post=owned
-proof 82 rule=func_region_effect func=6 slot=21 pre=owned post=owned
-proof 83 rule=func_region_effect func=6 slot=22 pre=owned post=owned
-proof 84 rule=func_region_effect func=7 slot=19 pre=owned post=owned
-proof 85 rule=func_region_effect func=7 slot=20 pre=owned post=owned
-proof 86 rule=func_region_effect func=7 slot=21 pre=owned post=owned
-proof 87 rule=func_region_effect func=7 slot=22 pre=owned post=owned
-proof 88 rule=func_region_effect func=8 slot=0 pre=owned post=owned
-proof 89 rule=func_region_effect func=8 slot=1 pre=owned post=owned
-proof 90 rule=func_region_effect func=8 slot=2 pre=owned post=owned
-proof 91 rule=func_region_effect func=8 slot=3 pre=owned post=owned
-proof 92 rule=func_region_effect func=8 slot=4 pre=owned post=owned
-proof 93 rule=func_region_effect func=8 slot=5 pre=owned post=owned
-proof 94 rule=func_region_effect func=8 slot=6 pre=owned post=owned
-proof 95 rule=func_region_effect func=8 slot=7 pre=owned post=owned
-proof 96 rule=func_region_effect func=8 slot=8 pre=owned post=owned
-proof 97 rule=func_region_effect func=8 slot=9 pre=owned post=owned
-proof 98 rule=func_region_effect func=8 slot=10 pre=owned post=owned
-proof 99 rule=func_region_effect func=8 slot=11 pre=owned post=owned
-proof 100 rule=func_region_effect func=8 slot=12 pre=owned post=owned
-proof 101 rule=func_region_effect func=8 slot=13 pre=owned post=owned
-proof 102 rule=func_region_effect func=8 slot=14 pre=owned post=owned
-proof 103 rule=func_region_effect func=8 slot=15 pre=owned post=owned
-proof 104 rule=func_region_effect func=8 slot=16 pre=owned post=owned
-proof 105 rule=func_region_effect func=8 slot=17 pre=owned post=owned
-proof 106 rule=func_region_effect func=8 slot=18 pre=owned post=owned
-proof 107 rule=func_region_effect func=8 slot=19 pre=owned post=owned
-proof 108 rule=func_region_effect func=8 slot=20 pre=owned post=owned
-proof 109 rule=func_region_effect func=8 slot=21 pre=owned post=owned
-proof 110 rule=func_region_effect func=8 slot=22 pre=owned post=owned
-proof 111 rule=func_region_effect func=8 slot=23 pre=owned post=owned
-proof 112 rule=func_region_effect func=8 slot=24 pre=owned post=owned
-proof 113 rule=func_region_effect func=8 slot=25 pre=owned post=owned
-proof 114 rule=func_region_effect func=8 slot=26 pre=owned post=owned
-proof 115 rule=func_region_effect func=9 slot=0 pre=owned post=owned
-proof 116 rule=func_region_effect func=9 slot=1 pre=owned post=owned
-proof 117 rule=func_region_effect func=9 slot=2 pre=owned post=owned
-proof 118 rule=func_region_effect func=9 slot=3 pre=owned post=owned
-proof 119 rule=func_region_effect func=9 slot=4 pre=owned post=owned
-proof 120 rule=func_region_effect func=9 slot=5 pre=owned post=owned
-proof 121 rule=func_region_effect func=9 slot=6 pre=owned post=owned
-proof 122 rule=func_region_effect func=9 slot=7 pre=owned post=owned
-proof 123 rule=func_region_effect func=9 slot=8 pre=owned post=owned
-proof 124 rule=func_region_effect func=9 slot=9 pre=owned post=owned
-proof 125 rule=func_region_effect func=9 slot=10 pre=owned post=owned
-proof 126 rule=func_region_effect func=9 slot=11 pre=owned post=owned
-proof 127 rule=func_region_effect func=9 slot=12 pre=owned post=owned
-proof 128 rule=func_region_effect func=9 slot=13 pre=owned post=owned
-proof 129 rule=func_region_effect func=9 slot=14 pre=owned post=owned
-proof 130 rule=func_region_effect func=9 slot=15 pre=owned post=owned
-proof 131 rule=func_region_effect func=9 slot=16 pre=owned post=owned
-proof 132 rule=func_region_effect func=9 slot=17 pre=owned post=owned
-proof 133 rule=func_region_effect func=9 slot=18 pre=owned post=owned
-proof 134 rule=func_region_effect func=9 slot=19 pre=owned post=owned
-proof 135 rule=func_region_effect func=9 slot=20 pre=owned post=owned
-proof 136 rule=func_region_effect func=9 slot=21 pre=owned post=owned
-proof 137 rule=func_region_effect func=9 slot=22 pre=owned post=owned
-proof 138 rule=func_region_effect func=9 slot=23 pre=owned post=owned
-proof 139 rule=func_region_effect func=9 slot=24 pre=owned post=owned
-proof 140 rule=func_region_effect func=9 slot=25 pre=owned post=owned
-proof 141 rule=func_region_effect func=9 slot=26 pre=owned post=owned
-proof 142 rule=func_region_effect func=10 slot=0 pre=owned post=owned
-proof 143 rule=func_region_effect func=10 slot=1 pre=owned post=owned
-proof 144 rule=func_region_effect func=10 slot=2 pre=owned post=owned
-proof 145 rule=func_region_effect func=10 slot=3 pre=owned post=owned
-proof 146 rule=func_region_effect func=10 slot=4 pre=owned post=owned
-proof 147 rule=func_region_effect func=10 slot=5 pre=owned post=owned
-proof 148 rule=func_region_effect func=10 slot=6 pre=owned post=owned
-proof 149 rule=func_region_effect func=10 slot=7 pre=owned post=owned
-proof 150 rule=func_region_effect func=10 slot=8 pre=owned post=owned
-proof 151 rule=func_region_effect func=10 slot=9 pre=owned post=owned
-proof 152 rule=func_region_effect func=10 slot=10 pre=owned post=owned
-proof 153 rule=func_region_effect func=10 slot=11 pre=owned post=owned
-proof 154 rule=func_region_effect func=10 slot=12 pre=owned post=owned
-proof 155 rule=func_region_effect func=10 slot=13 pre=owned post=owned
-proof 156 rule=func_region_effect func=10 slot=14 pre=owned post=owned
-proof 157 rule=func_region_effect func=10 slot=15 pre=owned post=owned
-proof 158 rule=func_region_effect func=10 slot=16 pre=owned post=owned
-proof 159 rule=func_region_effect func=10 slot=17 pre=owned post=owned
-proof 160 rule=func_region_effect func=10 slot=18 pre=owned post=owned
-proof 161 rule=func_region_effect func=10 slot=19 pre=owned post=owned
-proof 162 rule=func_region_effect func=10 slot=20 pre=owned post=owned
-proof 163 rule=func_region_effect func=10 slot=21 pre=owned post=owned
-proof 164 rule=func_region_effect func=10 slot=22 pre=owned post=owned
-proof 165 rule=func_region_effect func=10 slot=23 pre=owned post=owned
-proof 166 rule=func_region_effect func=10 slot=24 pre=owned post=owned
-proof 167 rule=func_region_effect func=10 slot=25 pre=owned post=owned
-proof 168 rule=func_region_effect func=10 slot=26 pre=owned post=owned
-proof 169 rule=func_region_effect func=11 slot=0 pre=owned post=owned
-proof 170 rule=func_region_effect func=11 slot=1 pre=owned post=owned
-proof 171 rule=func_region_effect func=11 slot=2 pre=owned post=owned
-proof 172 rule=func_region_effect func=11 slot=3 pre=owned post=owned
-proof 173 rule=func_region_effect func=11 slot=4 pre=owned post=owned
-proof 174 rule=func_region_effect func=11 slot=5 pre=owned post=owned
-proof 175 rule=func_region_effect func=11 slot=6 pre=owned post=owned
-proof 176 rule=func_region_effect func=11 slot=7 pre=owned post=owned
-proof 177 rule=func_region_effect func=11 slot=8 pre=owned post=owned
-proof 178 rule=func_region_effect func=11 slot=9 pre=owned post=owned
-proof 179 rule=func_region_effect func=11 slot=10 pre=owned post=owned
-proof 180 rule=func_region_effect func=11 slot=11 pre=owned post=owned
-proof 181 rule=func_region_effect func=11 slot=12 pre=owned post=owned
-proof 182 rule=func_region_effect func=11 slot=13 pre=owned post=owned
-proof 183 rule=func_region_effect func=11 slot=14 pre=owned post=owned
-proof 184 rule=func_region_effect func=11 slot=15 pre=owned post=owned
-proof 185 rule=func_region_effect func=11 slot=16 pre=owned post=owned
-proof 186 rule=func_region_effect func=11 slot=17 pre=owned post=owned
-proof 187 rule=func_region_effect func=11 slot=18 pre=owned post=owned
-proof 188 rule=func_region_effect func=11 slot=19 pre=owned post=owned
-proof 189 rule=func_region_effect func=11 slot=20 pre=owned post=owned
-proof 190 rule=func_region_effect func=11 slot=21 pre=owned post=owned
-proof 191 rule=func_region_effect func=11 slot=22 pre=owned post=owned
-proof 192 rule=func_region_effect func=11 slot=23 pre=owned post=owned
-proof 193 rule=func_region_effect func=11 slot=24 pre=owned post=owned
-proof 194 rule=func_region_effect func=11 slot=25 pre=owned post=owned
-proof 195 rule=func_region_effect func=11 slot=26 pre=owned post=owned
-proof 196 rule=func_region_effect func=12 slot=0 pre=owned post=owned
-proof 197 rule=func_region_effect func=12 slot=1 pre=owned post=owned
-proof 198 rule=func_region_effect func=12 slot=2 pre=owned post=owned
-proof 199 rule=func_region_effect func=12 slot=3 pre=owned post=owned
-proof 200 rule=func_region_effect func=12 slot=4 pre=owned post=owned
-proof 201 rule=func_region_effect func=12 slot=5 pre=owned post=owned
-proof 202 rule=func_region_effect func=12 slot=6 pre=owned post=owned
-proof 203 rule=func_region_effect func=12 slot=7 pre=owned post=owned
-proof 204 rule=func_region_effect func=12 slot=8 pre=owned post=owned
-proof 205 rule=func_region_effect func=12 slot=9 pre=owned post=owned
-proof 206 rule=func_region_effect func=12 slot=10 pre=owned post=owned
-proof 207 rule=func_region_effect func=12 slot=11 pre=owned post=owned
-proof 208 rule=func_region_effect func=12 slot=12 pre=owned post=owned
-proof 209 rule=func_region_effect func=12 slot=13 pre=owned post=owned
-proof 210 rule=func_region_effect func=12 slot=14 pre=owned post=owned
-proof 211 rule=func_region_effect func=12 slot=15 pre=owned post=owned
-proof 212 rule=func_region_effect func=12 slot=16 pre=owned post=owned
-proof 213 rule=func_region_effect func=12 slot=17 pre=owned post=owned
-proof 214 rule=func_region_effect func=12 slot=18 pre=owned post=owned
-proof 215 rule=func_region_effect func=12 slot=19 pre=owned post=owned
-proof 216 rule=func_region_effect func=12 slot=20 pre=owned post=owned
-proof 217 rule=func_region_effect func=12 slot=21 pre=owned post=owned
-proof 218 rule=func_region_effect func=12 slot=22 pre=owned post=owned
-proof 219 rule=func_region_effect func=12 slot=23 pre=owned post=owned
-proof 220 rule=func_region_effect func=12 slot=24 pre=owned post=owned
-proof 221 rule=func_region_effect func=12 slot=25 pre=owned post=owned
-proof 222 rule=func_region_effect func=12 slot=26 pre=owned post=owned
-proof 223 rule=func_region_effect func=13 slot=0 pre=owned post=owned
-proof 224 rule=func_region_effect func=13 slot=1 pre=owned post=owned
-proof 225 rule=func_region_effect func=13 slot=2 pre=owned post=owned
-proof 226 rule=func_region_effect func=13 slot=3 pre=owned post=owned
-proof 227 rule=func_region_effect func=13 slot=4 pre=owned post=owned
-proof 228 rule=func_region_effect func=13 slot=5 pre=owned post=owned
-proof 229 rule=func_region_effect func=13 slot=6 pre=owned post=owned
-proof 230 rule=func_region_effect func=13 slot=7 pre=owned post=owned
-proof 231 rule=func_region_effect func=13 slot=8 pre=owned post=owned
-proof 232 rule=func_region_effect func=13 slot=9 pre=owned post=owned
-proof 233 rule=func_region_effect func=13 slot=10 pre=owned post=owned
-proof 234 rule=func_region_effect func=13 slot=11 pre=owned post=owned
-proof 235 rule=func_region_effect func=13 slot=12 pre=owned post=owned
-proof 236 rule=func_region_effect func=13 slot=13 pre=owned post=owned
-proof 237 rule=func_region_effect func=13 slot=14 pre=owned post=owned
-proof 238 rule=func_region_effect func=13 slot=15 pre=owned post=owned
-proof 239 rule=func_region_effect func=13 slot=16 pre=owned post=owned
-proof 240 rule=func_region_effect func=13 slot=17 pre=owned post=owned
-proof 241 rule=func_region_effect func=13 slot=18 pre=owned post=owned
-proof 242 rule=func_region_effect func=13 slot=19 pre=owned post=owned
-proof 243 rule=func_region_effect func=13 slot=20 pre=owned post=owned
-proof 244 rule=func_region_effect func=13 slot=21 pre=owned post=owned
-proof 245 rule=func_region_effect func=13 slot=22 pre=owned post=owned
-proof 246 rule=func_region_effect func=13 slot=23 pre=owned post=owned
-proof 247 rule=func_region_effect func=13 slot=24 pre=owned post=owned
-proof 248 rule=func_region_effect func=13 slot=25 pre=owned post=owned
-proof 249 rule=func_region_effect func=13 slot=26 pre=owned post=owned
-proof 250 rule=func_region_effect func=14 slot=0 pre=owned post=owned
-proof 251 rule=func_region_effect func=14 slot=1 pre=owned post=owned
-proof 252 rule=func_region_effect func=14 slot=2 pre=owned post=owned
-proof 253 rule=func_region_effect func=14 slot=3 pre=owned post=owned
-proof 254 rule=func_region_effect func=14 slot=4 pre=owned post=owned
-proof 255 rule=func_region_effect func=14 slot=5 pre=owned post=owned
-proof 256 rule=func_region_effect func=14 slot=6 pre=owned post=owned
-proof 257 rule=func_region_effect func=14 slot=7 pre=owned post=owned
-proof 258 rule=func_region_effect func=14 slot=8 pre=owned post=owned
-proof 259 rule=func_region_effect func=14 slot=9 pre=owned post=owned
-proof 260 rule=func_region_effect func=14 slot=10 pre=owned post=owned
-proof 261 rule=func_region_effect func=14 slot=11 pre=owned post=owned
-proof 262 rule=func_region_effect func=14 slot=12 pre=owned post=owned
-proof 263 rule=func_region_effect func=14 slot=13 pre=owned post=owned
-proof 264 rule=func_region_effect func=14 slot=14 pre=owned post=owned
-proof 265 rule=func_region_effect func=14 slot=15 pre=owned post=owned
-proof 266 rule=func_region_effect func=14 slot=16 pre=owned post=owned
-proof 267 rule=func_region_effect func=14 slot=17 pre=owned post=owned
-proof 268 rule=func_region_effect func=14 slot=18 pre=owned post=owned
-proof 269 rule=func_region_effect func=14 slot=19 pre=owned post=owned
-proof 270 rule=func_region_effect func=14 slot=20 pre=owned post=owned
-proof 271 rule=func_region_effect func=14 slot=21 pre=owned post=owned
-proof 272 rule=func_region_effect func=14 slot=22 pre=owned post=owned
-proof 273 rule=func_region_effect func=14 slot=23 pre=owned post=owned
-proof 274 rule=func_region_effect func=14 slot=24 pre=owned post=owned
-proof 275 rule=func_region_effect func=14 slot=25 pre=owned post=owned
-proof 276 rule=func_region_effect func=14 slot=26 pre=owned post=owned
-proof 277 rule=func_region_effect func=15 slot=0 pre=owned post=owned
-proof 278 rule=func_region_effect func=15 slot=1 pre=owned post=owned
-proof 279 rule=func_region_effect func=15 slot=2 pre=owned post=owned
-proof 280 rule=func_region_effect func=15 slot=3 pre=owned post=owned
-proof 281 rule=func_region_effect func=15 slot=4 pre=owned post=owned
-proof 282 rule=func_region_effect func=15 slot=5 pre=owned post=owned
-proof 283 rule=func_region_effect func=15 slot=6 pre=owned post=owned
-proof 284 rule=func_region_effect func=15 slot=7 pre=owned post=owned
-proof 285 rule=func_region_effect func=15 slot=8 pre=owned post=owned
-proof 286 rule=func_region_effect func=15 slot=9 pre=owned post=owned
-proof 287 rule=func_region_effect func=15 slot=10 pre=owned post=owned
-proof 288 rule=func_region_effect func=15 slot=11 pre=owned post=owned
-proof 289 rule=func_region_effect func=15 slot=12 pre=owned post=owned
-proof 290 rule=func_region_effect func=15 slot=13 pre=owned post=owned
-proof 291 rule=func_region_effect func=15 slot=14 pre=owned post=owned
-proof 292 rule=func_region_effect func=15 slot=15 pre=owned post=owned
-proof 293 rule=func_region_effect func=15 slot=16 pre=owned post=owned
-proof 294 rule=func_region_effect func=15 slot=17 pre=owned post=owned
-proof 295 rule=func_region_effect func=15 slot=18 pre=owned post=owned
-proof 296 rule=func_region_effect func=15 slot=19 pre=owned post=owned
-proof 297 rule=func_region_effect func=15 slot=20 pre=owned post=owned
-proof 298 rule=func_region_effect func=15 slot=21 pre=owned post=owned
-proof 299 rule=func_region_effect func=15 slot=22 pre=owned post=owned
-proof 300 rule=func_region_effect func=15 slot=23 pre=owned post=owned
-proof 301 rule=func_region_effect func=15 slot=24 pre=owned post=owned
-proof 302 rule=func_region_effect func=15 slot=25 pre=owned post=owned
-proof 303 rule=func_region_effect func=15 slot=26 pre=owned post=owned
-proof 304 rule=func_region_effect func=16 slot=0 pre=owned post=owned
-proof 305 rule=func_region_effect func=16 slot=1 pre=owned post=owned
-proof 306 rule=func_region_effect func=16 slot=2 pre=owned post=owned
-proof 307 rule=func_region_effect func=16 slot=3 pre=owned post=owned
-proof 308 rule=func_region_effect func=16 slot=4 pre=owned post=owned
-proof 309 rule=func_region_effect func=16 slot=5 pre=owned post=owned
-proof 310 rule=func_region_effect func=16 slot=6 pre=owned post=owned
-proof 311 rule=func_region_effect func=16 slot=7 pre=owned post=owned
-proof 312 rule=func_region_effect func=16 slot=8 pre=owned post=owned
-proof 313 rule=func_region_effect func=16 slot=9 pre=owned post=owned
-proof 314 rule=func_region_effect func=16 slot=10 pre=owned post=owned
-proof 315 rule=func_region_effect func=16 slot=11 pre=owned post=owned
-proof 316 rule=func_region_effect func=16 slot=12 pre=owned post=owned
-proof 317 rule=func_region_effect func=16 slot=13 pre=owned post=owned
-proof 318 rule=func_region_effect func=16 slot=14 pre=owned post=owned
-proof 319 rule=func_region_effect func=16 slot=15 pre=owned post=owned
-proof 320 rule=func_region_effect func=16 slot=16 pre=owned post=owned
-proof 321 rule=func_region_effect func=16 slot=17 pre=owned post=owned
-proof 322 rule=func_region_effect func=16 slot=18 pre=owned post=owned
-proof 323 rule=func_region_effect func=16 slot=19 pre=owned post=owned
-proof 324 rule=func_region_effect func=16 slot=20 pre=owned post=owned
-proof 325 rule=func_region_effect func=16 slot=21 pre=owned post=owned
-proof 326 rule=func_region_effect func=16 slot=22 pre=owned post=owned
-proof 327 rule=func_region_effect func=16 slot=23 pre=owned post=owned
-proof 328 rule=func_region_effect func=16 slot=24 pre=owned post=owned
-proof 329 rule=func_region_effect func=16 slot=25 pre=owned post=owned
-proof 330 rule=func_region_effect func=16 slot=26 pre=owned post=owned
-proof 331 rule=func_region_effect func=17 slot=0 pre=owned post=owned
-proof 332 rule=func_region_effect func=17 slot=1 pre=owned post=owned
-proof 333 rule=func_region_effect func=17 slot=2 pre=owned post=owned
-proof 334 rule=func_region_effect func=17 slot=3 pre=owned post=owned
-proof 335 rule=func_region_effect func=17 slot=4 pre=owned post=owned
-proof 336 rule=func_region_effect func=17 slot=5 pre=owned post=owned
-proof 337 rule=func_region_effect func=17 slot=6 pre=owned post=owned
-proof 338 rule=func_region_effect func=17 slot=7 pre=owned post=owned
-proof 339 rule=func_region_effect func=17 slot=8 pre=owned post=owned
-proof 340 rule=func_region_effect func=17 slot=9 pre=owned post=owned
-proof 341 rule=func_region_effect func=17 slot=10 pre=owned post=owned
-proof 342 rule=func_region_effect func=17 slot=11 pre=owned post=owned
-proof 343 rule=func_region_effect func=17 slot=12 pre=owned post=owned
-proof 344 rule=func_region_effect func=17 slot=13 pre=owned post=owned
-proof 345 rule=func_region_effect func=17 slot=14 pre=owned post=owned
-proof 346 rule=func_region_effect func=17 slot=15 pre=owned post=owned
-proof 347 rule=func_region_effect func=17 slot=16 pre=owned post=owned
-proof 348 rule=func_region_effect func=17 slot=17 pre=owned post=owned
-proof 349 rule=func_region_effect func=17 slot=18 pre=owned post=owned
-proof 350 rule=func_region_effect func=17 slot=19 pre=owned post=owned
-proof 351 rule=func_region_effect func=17 slot=20 pre=owned post=owned
-proof 352 rule=func_region_effect func=17 slot=21 pre=owned post=owned
-proof 353 rule=func_region_effect func=17 slot=22 pre=owned post=owned
-proof 354 rule=func_region_effect func=17 slot=23 pre=owned post=owned
-proof 355 rule=func_region_effect func=17 slot=24 pre=owned post=owned
-proof 356 rule=func_region_effect func=17 slot=25 pre=owned post=owned
-proof 357 rule=func_region_effect func=17 slot=26 pre=owned post=owned
-proof 358 rule=func_region_effect func=17 slot=27 pre=owned post=owned
-proof 359 rule=func_region_effect func=17 slot=28 pre=owned post=owned
-proof 360 rule=func_region_effect func=17 slot=29 pre=owned post=owned
-proof 361 rule=func_region_effect func=18 slot=0 pre=owned post=owned
-proof 362 rule=func_region_effect func=18 slot=1 pre=owned post=owned
-proof 363 rule=func_region_effect func=18 slot=2 pre=owned post=owned
-proof 364 rule=func_region_effect func=18 slot=3 pre=owned post=owned
-proof 365 rule=func_region_effect func=18 slot=4 pre=owned post=owned
-proof 366 rule=func_region_effect func=18 slot=5 pre=owned post=owned
-proof 367 rule=func_region_effect func=18 slot=6 pre=owned post=owned
-proof 368 rule=func_region_effect func=18 slot=7 pre=owned post=owned
-proof 369 rule=func_region_effect func=18 slot=8 pre=owned post=owned
-proof 370 rule=func_region_effect func=18 slot=9 pre=owned post=owned
-proof 371 rule=func_region_effect func=18 slot=10 pre=owned post=owned
-proof 372 rule=func_region_effect func=18 slot=11 pre=owned post=owned
-proof 373 rule=func_region_effect func=18 slot=12 pre=owned post=owned
-proof 374 rule=func_region_effect func=18 slot=13 pre=owned post=owned
-proof 375 rule=func_region_effect func=18 slot=14 pre=owned post=owned
-proof 376 rule=func_region_effect func=18 slot=15 pre=owned post=owned
-proof 377 rule=func_region_effect func=18 slot=16 pre=owned post=owned
-proof 378 rule=func_region_effect func=18 slot=17 pre=owned post=owned
-proof 379 rule=func_region_effect func=18 slot=18 pre=owned post=owned
-proof 380 rule=func_region_effect func=18 slot=19 pre=owned post=owned
-proof 381 rule=func_region_effect func=18 slot=20 pre=owned post=owned
-proof 382 rule=func_region_effect func=18 slot=21 pre=owned post=owned
-proof 383 rule=func_region_effect func=18 slot=22 pre=owned post=owned
-proof 384 rule=func_region_effect func=18 slot=23 pre=owned post=owned
-proof 385 rule=func_region_effect func=18 slot=24 pre=owned post=owned
-proof 386 rule=func_region_effect func=18 slot=25 pre=owned post=owned
-proof 387 rule=func_region_effect func=18 slot=26 pre=owned post=owned
-proof 388 rule=func_region_effect func=18 slot=27 pre=owned post=owned
-proof 389 rule=func_region_effect func=18 slot=28 pre=owned post=owned
-proof 390 rule=func_region_effect func=18 slot=29 pre=owned post=owned
-proof 391 rule=func_region_effect func=19 slot=0 pre=owned post=owned
-proof 392 rule=func_region_effect func=19 slot=1 pre=owned post=owned
-proof 393 rule=func_region_effect func=19 slot=2 pre=owned post=owned
-proof 394 rule=func_region_effect func=19 slot=3 pre=owned post=owned
-proof 395 rule=func_region_effect func=19 slot=4 pre=owned post=owned
-proof 396 rule=func_region_effect func=19 slot=5 pre=owned post=owned
-proof 397 rule=func_region_effect func=19 slot=6 pre=owned post=owned
-proof 398 rule=func_region_effect func=19 slot=7 pre=owned post=owned
-proof 399 rule=func_region_effect func=19 slot=8 pre=owned post=owned
-proof 400 rule=func_region_effect func=19 slot=9 pre=owned post=owned
-proof 401 rule=func_region_effect func=19 slot=10 pre=owned post=owned
-proof 402 rule=func_region_effect func=19 slot=11 pre=owned post=owned
-proof 403 rule=func_region_effect func=19 slot=12 pre=owned post=owned
-proof 404 rule=func_region_effect func=19 slot=13 pre=owned post=owned
-proof 405 rule=func_region_effect func=19 slot=14 pre=owned post=owned
-proof 406 rule=func_region_effect func=19 slot=15 pre=owned post=owned
-proof 407 rule=func_region_effect func=19 slot=16 pre=owned post=owned
-proof 408 rule=func_region_effect func=19 slot=17 pre=owned post=owned
-proof 409 rule=func_region_effect func=19 slot=18 pre=owned post=owned
-proof 410 rule=func_region_effect func=19 slot=19 pre=owned post=owned
-proof 411 rule=func_region_effect func=19 slot=20 pre=owned post=owned
-proof 412 rule=func_region_effect func=19 slot=21 pre=owned post=owned
-proof 413 rule=func_region_effect func=19 slot=22 pre=owned post=owned
-proof 414 rule=func_region_effect func=19 slot=23 pre=owned post=owned
-proof 415 rule=func_region_effect func=19 slot=24 pre=owned post=owned
-proof 416 rule=func_region_effect func=19 slot=25 pre=owned post=owned
-proof 417 rule=func_region_effect func=19 slot=26 pre=owned post=owned
-proof 418 rule=func_region_effect func=19 slot=27 pre=owned post=owned
-proof 419 rule=func_region_effect func=19 slot=28 pre=owned post=owned
-proof 420 rule=func_region_effect func=19 slot=29 pre=owned post=owned
-proof 421 rule=func_region_effect func=20 slot=0 pre=owned post=owned
-proof 422 rule=func_region_effect func=20 slot=1 pre=owned post=owned
-proof 423 rule=func_region_effect func=20 slot=2 pre=owned post=owned
-proof 424 rule=func_region_effect func=20 slot=3 pre=owned post=owned
-proof 425 rule=func_region_effect func=20 slot=4 pre=owned post=owned
-proof 426 rule=func_region_effect func=20 slot=5 pre=owned post=owned
-proof 427 rule=func_region_effect func=20 slot=6 pre=owned post=owned
-proof 428 rule=func_region_effect func=20 slot=7 pre=owned post=owned
-proof 429 rule=func_region_effect func=20 slot=8 pre=owned post=owned
-proof 430 rule=func_region_effect func=20 slot=9 pre=owned post=owned
-proof 431 rule=func_region_effect func=20 slot=10 pre=owned post=owned
-proof 432 rule=func_region_effect func=20 slot=11 pre=owned post=owned
-proof 433 rule=func_region_effect func=20 slot=12 pre=owned post=owned
-proof 434 rule=func_region_effect func=20 slot=13 pre=owned post=owned
-proof 435 rule=func_region_effect func=20 slot=14 pre=owned post=owned
-proof 436 rule=func_region_effect func=20 slot=15 pre=owned post=owned
-proof 437 rule=func_region_effect func=20 slot=16 pre=owned post=owned
-proof 438 rule=func_region_effect func=20 slot=17 pre=owned post=owned
-proof 439 rule=func_region_effect func=20 slot=18 pre=owned post=owned
-proof 440 rule=func_region_effect func=20 slot=19 pre=owned post=owned
-proof 441 rule=func_region_effect func=20 slot=20 pre=owned post=owned
-proof 442 rule=func_region_effect func=20 slot=21 pre=owned post=owned
-proof 443 rule=func_region_effect func=20 slot=22 pre=owned post=owned
-proof 444 rule=func_region_effect func=20 slot=23 pre=owned post=owned
-proof 445 rule=func_region_effect func=20 slot=24 pre=owned post=owned
-proof 446 rule=func_region_effect func=20 slot=25 pre=owned post=owned
-proof 447 rule=func_region_effect func=20 slot=26 pre=owned post=owned
-proof 448 rule=func_region_effect func=20 slot=27 pre=owned post=owned
-proof 449 rule=func_region_effect func=20 slot=28 pre=owned post=owned
-proof 450 rule=func_region_effect func=20 slot=29 pre=owned post=owned
-proof 451 rule=func_region_effect func=21 slot=0 pre=owned post=owned
-proof 452 rule=func_region_effect func=21 slot=1 pre=owned post=owned
-proof 453 rule=func_region_effect func=21 slot=2 pre=owned post=owned
-proof 454 rule=func_region_effect func=21 slot=3 pre=owned post=owned
-proof 455 rule=func_region_effect func=21 slot=4 pre=owned post=owned
-proof 456 rule=func_region_effect func=21 slot=5 pre=owned post=owned
-proof 457 rule=func_region_effect func=21 slot=6 pre=owned post=owned
-proof 458 rule=func_region_effect func=21 slot=7 pre=owned post=owned
-proof 459 rule=func_region_effect func=21 slot=8 pre=owned post=owned
-proof 460 rule=func_region_effect func=21 slot=9 pre=owned post=owned
-proof 461 rule=func_region_effect func=21 slot=10 pre=owned post=owned
-proof 462 rule=func_region_effect func=21 slot=11 pre=owned post=owned
-proof 463 rule=func_region_effect func=21 slot=12 pre=owned post=owned
-proof 464 rule=func_region_effect func=21 slot=13 pre=owned post=owned
-proof 465 rule=func_region_effect func=21 slot=14 pre=owned post=owned
-proof 466 rule=func_region_effect func=21 slot=15 pre=owned post=owned
-proof 467 rule=func_region_effect func=21 slot=16 pre=owned post=owned
-proof 468 rule=func_region_effect func=21 slot=17 pre=owned post=owned
-proof 469 rule=func_region_effect func=21 slot=18 pre=owned post=owned
-proof 470 rule=func_region_effect func=21 slot=19 pre=owned post=owned
-proof 471 rule=func_region_effect func=21 slot=20 pre=owned post=owned
-proof 472 rule=func_region_effect func=21 slot=21 pre=owned post=owned
-proof 473 rule=func_region_effect func=21 slot=22 pre=owned post=owned
-proof 474 rule=func_region_effect func=21 slot=23 pre=owned post=owned
-proof 475 rule=func_region_effect func=21 slot=24 pre=owned post=owned
-proof 476 rule=func_region_effect func=21 slot=25 pre=owned post=owned
-proof 477 rule=func_region_effect func=21 slot=26 pre=owned post=owned
-proof 478 rule=func_region_effect func=21 slot=27 pre=owned post=owned
-proof 479 rule=func_region_effect func=21 slot=28 pre=owned post=owned
-proof 480 rule=func_region_effect func=21 slot=29 pre=owned post=owned
-proof 481 rule=func_region_effect func=22 slot=0 pre=owned post=owned
-proof 482 rule=func_region_effect func=22 slot=1 pre=owned post=owned
-proof 483 rule=func_region_effect func=22 slot=2 pre=owned post=owned
-proof 484 rule=func_region_effect func=22 slot=3 pre=owned post=owned
-proof 485 rule=func_region_effect func=22 slot=4 pre=owned post=owned
-proof 486 rule=func_region_effect func=22 slot=5 pre=owned post=owned
-proof 487 rule=func_region_effect func=22 slot=6 pre=owned post=owned
-proof 488 rule=func_region_effect func=22 slot=7 pre=owned post=owned
-proof 489 rule=func_region_effect func=22 slot=8 pre=owned post=owned
-proof 490 rule=func_region_effect func=22 slot=9 pre=owned post=owned
-proof 491 rule=func_region_effect func=22 slot=10 pre=owned post=owned
-proof 492 rule=func_region_effect func=22 slot=11 pre=owned post=owned
-proof 493 rule=func_region_effect func=22 slot=12 pre=owned post=owned
-proof 494 rule=func_region_effect func=22 slot=13 pre=owned post=owned
-proof 495 rule=func_region_effect func=22 slot=14 pre=owned post=owned
-proof 496 rule=func_region_effect func=22 slot=15 pre=owned post=owned
-proof 497 rule=func_region_effect func=22 slot=16 pre=owned post=owned
-proof 498 rule=func_region_effect func=22 slot=17 pre=owned post=owned
-proof 499 rule=func_region_effect func=22 slot=18 pre=owned post=owned
-proof 500 rule=func_region_effect func=22 slot=19 pre=owned post=owned
-proof 501 rule=func_region_effect func=22 slot=20 pre=owned post=owned
-proof 502 rule=func_region_effect func=22 slot=21 pre=owned post=owned
-proof 503 rule=func_region_effect func=22 slot=22 pre=owned post=owned
-proof 504 rule=func_region_effect func=22 slot=23 pre=owned post=owned
-proof 505 rule=func_region_effect func=22 slot=24 pre=owned post=owned
-proof 506 rule=func_region_effect func=22 slot=25 pre=owned post=owned
-proof 507 rule=func_region_effect func=22 slot=26 pre=owned post=owned
-proof 508 rule=func_region_effect func=22 slot=27 pre=owned post=owned
-proof 509 rule=func_region_effect func=22 slot=28 pre=owned post=owned
-proof 510 rule=func_region_effect func=22 slot=29 pre=owned post=owned
-proof 511 rule=func_region_effect func=23 slot=0 pre=owned post=owned
-proof 512 rule=func_region_effect func=23 slot=1 pre=owned post=owned
-proof 513 rule=func_region_effect func=23 slot=2 pre=owned post=owned
-proof 514 rule=func_region_effect func=23 slot=3 pre=owned post=owned
-proof 515 rule=func_region_effect func=23 slot=4 pre=owned post=owned
-proof 516 rule=func_region_effect func=23 slot=5 pre=owned post=owned
-proof 517 rule=func_region_effect func=23 slot=6 pre=owned post=owned
-proof 518 rule=func_region_effect func=23 slot=7 pre=owned post=owned
-proof 519 rule=func_region_effect func=23 slot=8 pre=owned post=owned
-proof 520 rule=func_region_effect func=23 slot=9 pre=owned post=owned
-proof 521 rule=func_region_effect func=23 slot=10 pre=owned post=owned
-proof 522 rule=func_region_effect func=23 slot=11 pre=owned post=owned
-proof 523 rule=func_region_effect func=23 slot=12 pre=owned post=owned
-proof 524 rule=func_region_effect func=23 slot=13 pre=owned post=owned
-proof 525 rule=func_region_effect func=23 slot=14 pre=owned post=owned
-proof 526 rule=func_region_effect func=23 slot=15 pre=owned post=owned
-proof 527 rule=func_region_effect func=23 slot=16 pre=owned post=owned
-proof 528 rule=func_region_effect func=23 slot=17 pre=owned post=owned
-proof 529 rule=func_region_effect func=23 slot=18 pre=owned post=owned
-proof 530 rule=func_region_effect func=23 slot=19 pre=owned post=owned
-proof 531 rule=func_region_effect func=23 slot=20 pre=owned post=owned
-proof 532 rule=func_region_effect func=23 slot=21 pre=owned post=owned
-proof 533 rule=func_region_effect func=23 slot=22 pre=owned post=owned
-proof 534 rule=func_region_effect func=23 slot=23 pre=owned post=owned
-proof 535 rule=func_region_effect func=23 slot=24 pre=owned post=owned
-proof 536 rule=func_region_effect func=23 slot=25 pre=owned post=owned
-proof 537 rule=func_region_effect func=23 slot=26 pre=owned post=owned
-proof 538 rule=func_region_effect func=23 slot=27 pre=owned post=owned
-proof 539 rule=func_region_effect func=23 slot=28 pre=owned post=owned
-proof 540 rule=func_region_effect func=23 slot=29 pre=owned post=owned
-proof 541 rule=func_region_effect func=24 slot=0 pre=owned post=owned
-proof 542 rule=func_region_effect func=24 slot=1 pre=owned post=owned
-proof 543 rule=func_region_effect func=24 slot=2 pre=owned post=owned
-proof 544 rule=func_region_effect func=24 slot=3 pre=owned post=owned
-proof 545 rule=func_region_effect func=24 slot=4 pre=owned post=owned
-proof 546 rule=func_region_effect func=24 slot=5 pre=owned post=owned
-proof 547 rule=func_region_effect func=24 slot=6 pre=owned post=owned
-proof 548 rule=func_region_effect func=24 slot=7 pre=owned post=owned
-proof 549 rule=func_region_effect func=24 slot=8 pre=owned post=owned
-proof 550 rule=func_region_effect func=24 slot=9 pre=owned post=owned
-proof 551 rule=func_region_effect func=24 slot=10 pre=owned post=owned
-proof 552 rule=func_region_effect func=24 slot=11 pre=owned post=owned
-proof 553 rule=func_region_effect func=24 slot=12 pre=owned post=owned
-proof 554 rule=func_region_effect func=24 slot=13 pre=owned post=owned
-proof 555 rule=func_region_effect func=24 slot=14 pre=owned post=owned
-proof 556 rule=func_region_effect func=24 slot=15 pre=owned post=owned
-proof 557 rule=func_region_effect func=24 slot=16 pre=owned post=owned
-proof 558 rule=func_region_effect func=24 slot=17 pre=owned post=owned
-proof 559 rule=func_region_effect func=24 slot=18 pre=owned post=owned
-proof 560 rule=func_region_effect func=24 slot=19 pre=owned post=owned
-proof 561 rule=func_region_effect func=24 slot=20 pre=owned post=owned
-proof 562 rule=func_region_effect func=24 slot=21 pre=owned post=owned
-proof 563 rule=func_region_effect func=24 slot=22 pre=owned post=owned
-proof 564 rule=func_region_effect func=24 slot=23 pre=owned post=owned
-proof 565 rule=func_region_effect func=24 slot=24 pre=owned post=owned
-proof 566 rule=func_region_effect func=24 slot=25 pre=owned post=owned
-proof 567 rule=func_region_effect func=24 slot=26 pre=owned post=owned
-proof 568 rule=func_region_effect func=24 slot=27 pre=owned post=owned
-proof 569 rule=func_region_effect func=24 slot=28 pre=owned post=owned
-proof 570 rule=func_region_effect func=24 slot=29 pre=owned post=owned
-proof 571 rule=func_region_effect func=25 slot=0 pre=owned post=owned
-proof 572 rule=func_region_effect func=25 slot=1 pre=owned post=owned
-proof 573 rule=func_region_effect func=25 slot=2 pre=owned post=owned
-proof 574 rule=func_region_effect func=25 slot=3 pre=owned post=owned
-proof 575 rule=func_region_effect func=25 slot=4 pre=owned post=owned
-proof 576 rule=func_region_effect func=25 slot=5 pre=owned post=owned
-proof 577 rule=func_region_effect func=25 slot=6 pre=owned post=owned
-proof 578 rule=func_region_effect func=25 slot=7 pre=owned post=owned
-proof 579 rule=func_region_effect func=25 slot=8 pre=owned post=owned
-proof 580 rule=func_region_effect func=25 slot=9 pre=owned post=owned
-proof 581 rule=func_region_effect func=25 slot=10 pre=owned post=owned
-proof 582 rule=func_region_effect func=25 slot=11 pre=owned post=owned
-proof 583 rule=func_region_effect func=25 slot=12 pre=owned post=owned
-proof 584 rule=func_region_effect func=25 slot=13 pre=owned post=owned
-proof 585 rule=func_region_effect func=25 slot=14 pre=owned post=owned
-proof 586 rule=func_region_effect func=25 slot=15 pre=owned post=owned
-proof 587 rule=func_region_effect func=25 slot=16 pre=owned post=owned
-proof 588 rule=func_region_effect func=25 slot=17 pre=owned post=owned
-proof 589 rule=func_region_effect func=25 slot=18 pre=owned post=owned
-proof 590 rule=func_region_effect func=25 slot=19 pre=owned post=owned
-proof 591 rule=func_region_effect func=25 slot=20 pre=owned post=owned
-proof 592 rule=func_region_effect func=25 slot=21 pre=owned post=owned
-proof 593 rule=func_region_effect func=25 slot=22 pre=owned post=owned
-proof 594 rule=func_region_effect func=25 slot=23 pre=owned post=owned
-proof 595 rule=func_region_effect func=25 slot=24 pre=owned post=owned
-proof 596 rule=func_region_effect func=25 slot=25 pre=owned post=owned
-proof 597 rule=func_region_effect func=25 slot=26 pre=owned post=owned
-proof 598 rule=func_region_effect func=25 slot=27 pre=owned post=owned
-proof 599 rule=func_region_effect func=25 slot=28 pre=owned post=owned
-proof 600 rule=func_region_effect func=25 slot=29 pre=owned post=owned
-proof 601 rule=func_region_effect func=26 slot=0 pre=owned post=owned
-proof 602 rule=func_region_effect func=26 slot=1 pre=owned post=owned
-proof 603 rule=func_region_effect func=26 slot=2 pre=owned post=owned
-proof 604 rule=func_region_effect func=26 slot=3 pre=owned post=owned
-proof 605 rule=func_region_effect func=26 slot=4 pre=owned post=owned
-proof 606 rule=func_region_effect func=26 slot=5 pre=owned post=owned
-proof 607 rule=func_region_effect func=26 slot=6 pre=owned post=owned
-proof 608 rule=func_region_effect func=26 slot=7 pre=owned post=owned
-proof 609 rule=func_region_effect func=26 slot=8 pre=owned post=owned
-proof 610 rule=func_region_effect func=26 slot=9 pre=owned post=owned
-proof 611 rule=func_region_effect func=26 slot=10 pre=owned post=owned
-proof 612 rule=func_region_effect func=26 slot=11 pre=owned post=owned
-proof 613 rule=func_region_effect func=26 slot=12 pre=owned post=owned
-proof 614 rule=func_region_effect func=26 slot=13 pre=owned post=owned
-proof 615 rule=func_region_effect func=26 slot=14 pre=owned post=owned
-proof 616 rule=func_region_effect func=26 slot=15 pre=owned post=owned
-proof 617 rule=func_region_effect func=26 slot=16 pre=owned post=owned
-proof 618 rule=func_region_effect func=26 slot=17 pre=owned post=owned
-proof 619 rule=func_region_effect func=26 slot=18 pre=owned post=owned
-proof 620 rule=func_region_effect func=26 slot=19 pre=owned post=owned
-proof 621 rule=func_region_effect func=26 slot=20 pre=owned post=owned
-proof 622 rule=func_region_effect func=26 slot=21 pre=owned post=owned
-proof 623 rule=func_region_effect func=26 slot=22 pre=owned post=owned
-proof 624 rule=func_region_effect func=26 slot=23 pre=owned post=owned
-proof 625 rule=func_region_effect func=26 slot=24 pre=owned post=owned
-proof 626 rule=func_region_effect func=26 slot=25 pre=owned post=owned
-proof 627 rule=func_region_effect func=26 slot=26 pre=owned post=owned
-proof 628 rule=func_region_effect func=26 slot=27 pre=owned post=owned
-proof 629 rule=func_region_effect func=26 slot=28 pre=owned post=owned
-proof 630 rule=func_region_effect func=26 slot=29 pre=owned post=owned
-proof 631 rule=func_region_effect func=27 slot=0 pre=owned post=owned
-proof 632 rule=func_region_effect func=27 slot=1 pre=owned post=owned
-proof 633 rule=func_region_effect func=27 slot=2 pre=owned post=owned
-proof 634 rule=func_region_effect func=27 slot=3 pre=owned post=owned
-proof 635 rule=func_region_effect func=27 slot=4 pre=owned post=owned
-proof 636 rule=func_region_effect func=27 slot=5 pre=owned post=owned
-proof 637 rule=func_region_effect func=27 slot=6 pre=owned post=owned
-proof 638 rule=func_region_effect func=27 slot=7 pre=owned post=owned
-proof 639 rule=func_region_effect func=27 slot=8 pre=owned post=owned
-proof 640 rule=func_region_effect func=27 slot=9 pre=owned post=owned
-proof 641 rule=func_region_effect func=27 slot=10 pre=owned post=owned
-proof 642 rule=func_region_effect func=27 slot=11 pre=owned post=owned
-proof 643 rule=func_region_effect func=27 slot=12 pre=owned post=owned
-proof 644 rule=func_region_effect func=27 slot=13 pre=owned post=owned
-proof 645 rule=func_region_effect func=27 slot=14 pre=owned post=owned
-proof 646 rule=func_region_effect func=27 slot=15 pre=owned post=owned
-proof 647 rule=func_region_effect func=27 slot=16 pre=owned post=owned
-proof 648 rule=func_region_effect func=27 slot=17 pre=owned post=owned
-proof 649 rule=func_region_effect func=27 slot=18 pre=owned post=owned
-proof 650 rule=func_region_effect func=27 slot=19 pre=owned post=owned
-proof 651 rule=func_region_effect func=27 slot=20 pre=owned post=owned
-proof 652 rule=func_region_effect func=27 slot=21 pre=owned post=owned
-proof 653 rule=func_region_effect func=27 slot=22 pre=owned post=owned
-proof 654 rule=func_region_effect func=27 slot=23 pre=owned post=owned
-proof 655 rule=func_region_effect func=27 slot=24 pre=owned post=owned
-proof 656 rule=func_region_effect func=27 slot=25 pre=owned post=owned
-proof 657 rule=func_region_effect func=27 slot=26 pre=owned post=owned
-proof 658 rule=func_region_effect func=27 slot=27 pre=owned post=owned
-proof 659 rule=func_region_effect func=27 slot=28 pre=owned post=owned
-proof 660 rule=func_region_effect func=27 slot=29 pre=owned post=owned
-proof 661 rule=func_region_effect func=28 slot=0 pre=owned post=owned
-proof 662 rule=func_region_effect func=28 slot=1 pre=owned post=owned
-proof 663 rule=func_region_effect func=28 slot=2 pre=owned post=owned
-proof 664 rule=func_region_effect func=28 slot=3 pre=owned post=owned
-proof 665 rule=func_region_effect func=28 slot=4 pre=owned post=owned
-proof 666 rule=func_region_effect func=28 slot=5 pre=owned post=owned
-proof 667 rule=func_region_effect func=28 slot=6 pre=owned post=owned
-proof 668 rule=func_region_effect func=28 slot=7 pre=owned post=owned
-proof 669 rule=func_region_effect func=28 slot=8 pre=owned post=owned
-proof 670 rule=func_region_effect func=28 slot=9 pre=owned post=owned
-proof 671 rule=func_region_effect func=28 slot=10 pre=owned post=owned
-proof 672 rule=func_region_effect func=28 slot=11 pre=owned post=owned
-proof 673 rule=func_region_effect func=28 slot=12 pre=owned post=owned
-proof 674 rule=func_region_effect func=28 slot=13 pre=owned post=owned
-proof 675 rule=func_region_effect func=28 slot=14 pre=owned post=owned
-proof 676 rule=func_region_effect func=28 slot=15 pre=owned post=owned
-proof 677 rule=func_region_effect func=28 slot=16 pre=owned post=owned
-proof 678 rule=func_region_effect func=28 slot=17 pre=owned post=owned
-proof 679 rule=func_region_effect func=28 slot=18 pre=owned post=owned
-proof 680 rule=func_region_effect func=28 slot=19 pre=owned post=owned
-proof 681 rule=func_region_effect func=28 slot=20 pre=owned post=owned
-proof 682 rule=func_region_effect func=28 slot=21 pre=owned post=owned
-proof 683 rule=func_region_effect func=28 slot=22 pre=owned post=owned
-proof 684 rule=func_region_effect func=28 slot=23 pre=owned post=owned
-proof 685 rule=func_region_effect func=28 slot=24 pre=owned post=owned
-proof 686 rule=func_region_effect func=28 slot=25 pre=owned post=owned
-proof 687 rule=func_region_effect func=28 slot=26 pre=owned post=owned
-proof 688 rule=func_region_effect func=28 slot=27 pre=owned post=owned
-proof 689 rule=func_region_effect func=28 slot=28 pre=owned post=owned
-proof 690 rule=func_region_effect func=28 slot=29 pre=owned post=owned
-proof 691 rule=func_region_effect func=29 slot=0 pre=owned post=owned
-proof 692 rule=func_region_effect func=29 slot=1 pre=owned post=owned
-proof 693 rule=func_region_effect func=29 slot=2 pre=owned post=owned
-proof 694 rule=func_region_effect func=29 slot=3 pre=owned post=owned
-proof 695 rule=func_region_effect func=29 slot=4 pre=owned post=owned
-proof 696 rule=func_region_effect func=29 slot=5 pre=owned post=owned
-proof 697 rule=func_region_effect func=29 slot=6 pre=owned post=owned
-proof 698 rule=func_region_effect func=29 slot=7 pre=owned post=owned
-proof 699 rule=func_region_effect func=29 slot=8 pre=owned post=owned
-proof 700 rule=func_region_effect func=29 slot=9 pre=owned post=owned
-proof 701 rule=func_region_effect func=29 slot=10 pre=owned post=owned
-proof 702 rule=func_region_effect func=29 slot=11 pre=owned post=owned
-proof 703 rule=func_region_effect func=29 slot=12 pre=owned post=owned
-proof 704 rule=func_region_effect func=29 slot=13 pre=owned post=owned
-proof 705 rule=func_region_effect func=29 slot=14 pre=owned post=owned
-proof 706 rule=func_region_effect func=29 slot=15 pre=owned post=owned
-proof 707 rule=func_region_effect func=29 slot=16 pre=owned post=owned
-proof 708 rule=func_region_effect func=29 slot=17 pre=owned post=owned
-proof 709 rule=func_region_effect func=29 slot=18 pre=owned post=owned
-proof 710 rule=func_region_effect func=29 slot=19 pre=owned post=owned
-proof 711 rule=func_region_effect func=29 slot=20 pre=owned post=owned
-proof 712 rule=func_region_effect func=29 slot=21 pre=owned post=owned
-proof 713 rule=func_region_effect func=29 slot=22 pre=owned post=owned
-proof 714 rule=func_region_effect func=29 slot=23 pre=owned post=owned
-proof 715 rule=func_region_effect func=29 slot=24 pre=owned post=owned
-proof 716 rule=func_region_effect func=29 slot=25 pre=owned post=owned
-proof 717 rule=func_region_effect func=29 slot=26 pre=owned post=owned
-proof 718 rule=func_region_effect func=29 slot=27 pre=owned post=owned
-proof 719 rule=func_region_effect func=29 slot=28 pre=owned post=owned
-proof 720 rule=func_region_effect func=29 slot=29 pre=owned post=owned
-proof 721 rule=func_region_effect func=30 slot=0 pre=owned post=owned
-proof 722 rule=func_region_effect func=30 slot=1 pre=owned post=owned
-proof 723 rule=func_region_effect func=30 slot=2 pre=owned post=owned
-proof 724 rule=func_region_effect func=30 slot=3 pre=owned post=owned
-proof 725 rule=func_region_effect func=30 slot=4 pre=owned post=owned
-proof 726 rule=func_region_effect func=30 slot=5 pre=owned post=owned
-proof 727 rule=func_region_effect func=30 slot=6 pre=owned post=owned
-proof 728 rule=func_region_effect func=30 slot=7 pre=owned post=owned
-proof 729 rule=func_region_effect func=30 slot=8 pre=owned post=owned
-proof 730 rule=func_region_effect func=30 slot=9 pre=owned post=owned
-proof 731 rule=func_region_effect func=30 slot=10 pre=owned post=owned
-proof 732 rule=func_region_effect func=30 slot=11 pre=owned post=owned
-proof 733 rule=func_region_effect func=30 slot=12 pre=owned post=owned
-proof 734 rule=func_region_effect func=30 slot=13 pre=owned post=owned
-proof 735 rule=func_region_effect func=30 slot=14 pre=owned post=owned
-proof 736 rule=func_region_effect func=30 slot=15 pre=owned post=owned
-proof 737 rule=func_region_effect func=30 slot=16 pre=owned post=owned
-proof 738 rule=func_region_effect func=30 slot=17 pre=owned post=owned
-proof 739 rule=func_region_effect func=30 slot=18 pre=owned post=owned
-proof 740 rule=func_region_effect func=30 slot=19 pre=owned post=owned
-proof 741 rule=func_region_effect func=30 slot=20 pre=owned post=owned
-proof 742 rule=func_region_effect func=30 slot=21 pre=owned post=owned
-proof 743 rule=func_region_effect func=30 slot=22 pre=owned post=owned
-proof 744 rule=func_region_effect func=30 slot=23 pre=owned post=owned
-proof 745 rule=func_region_effect func=30 slot=24 pre=owned post=owned
-proof 746 rule=func_region_effect func=30 slot=25 pre=owned post=owned
-proof 747 rule=func_region_effect func=30 slot=26 pre=owned post=owned
-proof 748 rule=func_region_effect func=30 slot=27 pre=owned post=owned
-proof 749 rule=func_region_effect func=30 slot=28 pre=owned post=owned
-proof 750 rule=func_region_effect func=30 slot=29 pre=owned post=owned
-proof 751 rule=func_region_effect func=31 slot=0 pre=owned post=owned
-proof 752 rule=func_region_effect func=31 slot=1 pre=owned post=owned
-proof 753 rule=func_region_effect func=31 slot=2 pre=owned post=owned
-proof 754 rule=func_region_effect func=31 slot=3 pre=owned post=owned
-proof 755 rule=func_region_effect func=31 slot=4 pre=owned post=owned
-proof 756 rule=func_region_effect func=31 slot=5 pre=owned post=owned
-proof 757 rule=func_region_effect func=31 slot=6 pre=owned post=owned
-proof 758 rule=func_region_effect func=31 slot=7 pre=owned post=owned
-proof 759 rule=func_region_effect func=31 slot=8 pre=owned post=owned
-proof 760 rule=func_region_effect func=31 slot=9 pre=owned post=owned
-proof 761 rule=func_region_effect func=31 slot=10 pre=owned post=owned
-proof 762 rule=func_region_effect func=31 slot=11 pre=owned post=owned
-proof 763 rule=func_region_effect func=31 slot=12 pre=owned post=owned
-proof 764 rule=func_region_effect func=31 slot=13 pre=owned post=owned
-proof 765 rule=func_region_effect func=31 slot=14 pre=owned post=owned
-proof 766 rule=func_region_effect func=31 slot=15 pre=owned post=owned
-proof 767 rule=func_region_effect func=31 slot=16 pre=owned post=owned
-proof 768 rule=func_region_effect func=31 slot=17 pre=owned post=owned
-proof 769 rule=func_region_effect func=31 slot=18 pre=owned post=owned
-proof 770 rule=func_region_effect func=31 slot=19 pre=owned post=owned
-proof 771 rule=func_region_effect func=31 slot=20 pre=owned post=owned
-proof 772 rule=func_region_effect func=31 slot=21 pre=owned post=owned
-proof 773 rule=func_region_effect func=31 slot=22 pre=owned post=owned
-proof 774 rule=func_region_effect func=31 slot=23 pre=owned post=owned
-proof 775 rule=func_region_effect func=31 slot=24 pre=owned post=owned
-proof 776 rule=func_region_effect func=31 slot=25 pre=owned post=owned
-proof 777 rule=func_region_effect func=31 slot=26 pre=owned post=owned
-proof 778 rule=func_region_effect func=31 slot=27 pre=owned post=owned
-proof 779 rule=func_region_effect func=31 slot=28 pre=owned post=owned
-proof 780 rule=func_region_effect func=31 slot=29 pre=owned post=owned
-proof 781 rule=func_region_effect func=32 slot=0 pre=owned post=owned
-proof 782 rule=func_region_effect func=32 slot=1 pre=owned post=owned
-proof 783 rule=func_region_effect func=32 slot=2 pre=owned post=owned
-proof 784 rule=func_region_effect func=32 slot=3 pre=owned post=owned
-proof 785 rule=func_region_effect func=32 slot=4 pre=owned post=owned
-proof 786 rule=func_region_effect func=32 slot=5 pre=owned post=owned
-proof 787 rule=func_region_effect func=32 slot=6 pre=owned post=owned
-proof 788 rule=func_region_effect func=32 slot=7 pre=owned post=owned
-proof 789 rule=func_region_effect func=32 slot=8 pre=owned post=owned
-proof 790 rule=func_region_effect func=32 slot=9 pre=owned post=owned
-proof 791 rule=func_region_effect func=32 slot=10 pre=owned post=owned
-proof 792 rule=func_region_effect func=32 slot=11 pre=owned post=owned
-proof 793 rule=func_region_effect func=32 slot=12 pre=owned post=owned
-proof 794 rule=func_region_effect func=32 slot=13 pre=owned post=owned
-proof 795 rule=func_region_effect func=32 slot=14 pre=owned post=owned
-proof 796 rule=func_region_effect func=32 slot=15 pre=owned post=owned
-proof 797 rule=func_region_effect func=32 slot=16 pre=owned post=owned
-proof 798 rule=func_region_effect func=32 slot=17 pre=owned post=owned
-proof 799 rule=func_region_effect func=32 slot=18 pre=owned post=owned
-proof 800 rule=func_region_effect func=32 slot=19 pre=owned post=owned
-proof 801 rule=func_region_effect func=32 slot=20 pre=owned post=owned
-proof 802 rule=func_region_effect func=32 slot=21 pre=owned post=owned
-proof 803 rule=func_region_effect func=32 slot=22 pre=owned post=owned
-proof 804 rule=func_region_effect func=32 slot=23 pre=owned post=owned
-proof 805 rule=func_region_effect func=32 slot=24 pre=owned post=owned
-proof 806 rule=func_region_effect func=32 slot=25 pre=owned post=owned
-proof 807 rule=func_region_effect func=32 slot=26 pre=owned post=owned
-proof 808 rule=func_region_effect func=32 slot=27 pre=owned post=owned
-proof 809 rule=func_region_effect func=32 slot=28 pre=owned post=owned
-proof 810 rule=func_region_effect func=32 slot=29 pre=owned post=owned
-proof 811 rule=func_region_effect func=33 slot=0 pre=owned post=owned
-proof 812 rule=func_region_effect func=33 slot=1 pre=owned post=owned
-proof 813 rule=func_region_effect func=33 slot=2 pre=owned post=owned
-proof 814 rule=func_region_effect func=33 slot=3 pre=owned post=owned
-proof 815 rule=func_region_effect func=33 slot=4 pre=owned post=owned
-proof 816 rule=func_region_effect func=33 slot=5 pre=owned post=owned
-proof 817 rule=func_region_effect func=33 slot=6 pre=owned post=owned
-proof 818 rule=func_region_effect func=33 slot=7 pre=owned post=owned
-proof 819 rule=func_region_effect func=33 slot=8 pre=owned post=owned
-proof 820 rule=func_region_effect func=33 slot=9 pre=owned post=owned
-proof 821 rule=func_region_effect func=33 slot=10 pre=owned post=owned
-proof 822 rule=func_region_effect func=33 slot=11 pre=owned post=owned
-proof 823 rule=func_region_effect func=33 slot=12 pre=owned post=owned
-proof 824 rule=func_region_effect func=33 slot=13 pre=owned post=owned
-proof 825 rule=func_region_effect func=33 slot=14 pre=owned post=owned
-proof 826 rule=func_region_effect func=33 slot=15 pre=owned post=owned
-proof 827 rule=func_region_effect func=33 slot=16 pre=owned post=owned
-proof 828 rule=func_region_effect func=33 slot=17 pre=owned post=owned
-proof 829 rule=func_region_effect func=33 slot=18 pre=owned post=owned
-proof 830 rule=func_region_effect func=33 slot=19 pre=owned post=owned
-proof 831 rule=func_region_effect func=33 slot=20 pre=owned post=owned
-proof 832 rule=func_region_effect func=33 slot=21 pre=owned post=owned
-proof 833 rule=func_region_effect func=33 slot=22 pre=owned post=owned
-proof 834 rule=func_region_effect func=33 slot=23 pre=owned post=owned
-proof 835 rule=func_region_effect func=33 slot=24 pre=owned post=owned
-proof 836 rule=func_region_effect func=33 slot=25 pre=owned post=owned
-proof 837 rule=func_region_effect func=33 slot=26 pre=owned post=owned
-proof 838 rule=func_region_effect func=33 slot=27 pre=owned post=owned
-proof 839 rule=func_region_effect func=33 slot=28 pre=owned post=owned
-proof 840 rule=func_region_effect func=33 slot=29 pre=owned post=owned
-proof 841 rule=func_region_effect func=34 slot=0 pre=owned post=owned
-proof 842 rule=func_region_effect func=34 slot=1 pre=owned post=owned
-proof 843 rule=func_region_effect func=34 slot=2 pre=owned post=owned
-proof 844 rule=func_region_effect func=34 slot=3 pre=owned post=owned
-proof 845 rule=func_region_effect func=34 slot=4 pre=owned post=owned
-proof 846 rule=func_region_effect func=34 slot=5 pre=owned post=owned
-proof 847 rule=func_region_effect func=34 slot=6 pre=owned post=owned
-proof 848 rule=func_region_effect func=34 slot=7 pre=owned post=owned
-proof 849 rule=func_region_effect func=34 slot=8 pre=owned post=owned
-proof 850 rule=func_region_effect func=34 slot=9 pre=owned post=owned
-proof 851 rule=func_region_effect func=34 slot=10 pre=owned post=owned
-proof 852 rule=func_region_effect func=34 slot=11 pre=owned post=owned
-proof 853 rule=func_region_effect func=34 slot=12 pre=owned post=owned
-proof 854 rule=func_region_effect func=34 slot=13 pre=owned post=owned
-proof 855 rule=func_region_effect func=34 slot=14 pre=owned post=owned
-proof 856 rule=func_region_effect func=34 slot=15 pre=owned post=owned
-proof 857 rule=func_region_effect func=34 slot=16 pre=owned post=owned
-proof 858 rule=func_region_effect func=34 slot=17 pre=owned post=owned
-proof 859 rule=func_region_effect func=34 slot=18 pre=owned post=owned
-proof 860 rule=func_region_effect func=34 slot=19 pre=owned post=owned
-proof 861 rule=func_region_effect func=34 slot=20 pre=owned post=owned
-proof 862 rule=func_region_effect func=34 slot=21 pre=owned post=owned
-proof 863 rule=func_region_effect func=34 slot=22 pre=owned post=owned
-proof 864 rule=func_region_effect func=34 slot=23 pre=owned post=owned
-proof 865 rule=func_region_effect func=34 slot=24 pre=owned post=owned
-proof 866 rule=func_region_effect func=34 slot=25 pre=owned post=owned
-proof 867 rule=func_region_effect func=34 slot=26 pre=owned post=owned
-proof 868 rule=func_region_effect func=34 slot=27 pre=owned post=owned
-proof 869 rule=func_region_effect func=34 slot=28 pre=owned post=owned
-proof 870 rule=func_region_effect func=34 slot=29 pre=owned post=owned
-proof 871 rule=func_region_effect func=35 slot=0 pre=owned post=owned
-proof 872 rule=func_region_effect func=35 slot=1 pre=owned post=owned
-proof 873 rule=func_region_effect func=35 slot=2 pre=owned post=owned
-proof 874 rule=func_region_effect func=35 slot=3 pre=owned post=owned
-proof 875 rule=func_region_effect func=35 slot=4 pre=owned post=owned
-proof 876 rule=func_region_effect func=35 slot=5 pre=owned post=owned
-proof 877 rule=func_region_effect func=35 slot=6 pre=owned post=owned
-proof 878 rule=func_region_effect func=35 slot=7 pre=owned post=owned
-proof 879 rule=func_region_effect func=35 slot=8 pre=owned post=owned
-proof 880 rule=func_region_effect func=35 slot=9 pre=owned post=owned
-proof 881 rule=func_region_effect func=35 slot=10 pre=owned post=owned
-proof 882 rule=func_region_effect func=35 slot=11 pre=owned post=owned
-proof 883 rule=func_region_effect func=35 slot=12 pre=owned post=owned
-proof 884 rule=func_region_effect func=35 slot=13 pre=owned post=owned
-proof 885 rule=func_region_effect func=35 slot=14 pre=owned post=owned
-proof 886 rule=func_region_effect func=35 slot=15 pre=owned post=owned
-proof 887 rule=func_region_effect func=35 slot=16 pre=owned post=owned
-proof 888 rule=func_region_effect func=35 slot=17 pre=owned post=owned
-proof 889 rule=func_region_effect func=35 slot=18 pre=owned post=owned
-proof 890 rule=func_region_effect func=35 slot=19 pre=owned post=owned
-proof 891 rule=func_region_effect func=35 slot=20 pre=owned post=owned
-proof 892 rule=func_region_effect func=35 slot=21 pre=owned post=owned
-proof 893 rule=func_region_effect func=35 slot=22 pre=owned post=owned
-proof 894 rule=func_region_effect func=35 slot=23 pre=owned post=owned
-proof 895 rule=func_region_effect func=35 slot=24 pre=owned post=owned
-proof 896 rule=func_region_effect func=35 slot=25 pre=owned post=owned
-proof 897 rule=func_region_effect func=35 slot=26 pre=owned post=owned
-proof 898 rule=func_region_effect func=35 slot=27 pre=owned post=owned
-proof 899 rule=func_region_effect func=35 slot=28 pre=owned post=owned
-proof 900 rule=func_region_effect func=35 slot=29 pre=owned post=owned
+proof 66 rule=func_sig target=34 lo=2 hi=i64,i64 witness=i64
+proof 67 rule=func_sig target=35 lo=2 hi=i64,i64 witness=i64
+proof 68 rule=func_sig target=36 lo=0 hi=0 witness=i64
+proof 69 rule=func_sig target=37 lo=0 hi=0 witness=i64
+proof 70 rule=func_sig target=38 lo=0 hi=0 witness=i64
+proof 71 rule=func_region_effect func=0 slot=2 pre=owned post=owned
+proof 72 rule=func_region_effect func=0 slot=3 pre=owned post=owned
+proof 73 rule=func_region_effect func=0 slot=4 pre=owned post=owned
+proof 74 rule=func_region_effect func=1 slot=3 pre=owned post=owned
+proof 75 rule=func_region_effect func=2 slot=3 pre=owned post=owned
+proof 76 rule=func_region_effect func=3 slot=3 pre=owned post=owned
+proof 77 rule=func_region_effect func=4 slot=2 pre=owned post=owned
+proof 78 rule=func_region_effect func=4 slot=3 pre=owned post=owned
+proof 79 rule=func_region_effect func=4 slot=5 pre=owned post=owned
+proof 80 rule=func_region_effect func=5 slot=2 pre=owned post=owned
+proof 81 rule=func_region_effect func=5 slot=3 pre=owned post=owned
+proof 82 rule=func_region_effect func=5 slot=5 pre=owned post=owned
+proof 83 rule=func_region_effect func=6 slot=19 pre=owned post=owned
+proof 84 rule=func_region_effect func=6 slot=20 pre=owned post=owned
+proof 85 rule=func_region_effect func=6 slot=21 pre=owned post=owned
+proof 86 rule=func_region_effect func=6 slot=22 pre=owned post=owned
+proof 87 rule=func_region_effect func=7 slot=19 pre=owned post=owned
+proof 88 rule=func_region_effect func=7 slot=20 pre=owned post=owned
+proof 89 rule=func_region_effect func=7 slot=21 pre=owned post=owned
+proof 90 rule=func_region_effect func=7 slot=22 pre=owned post=owned
+proof 91 rule=func_region_effect func=8 slot=0 pre=owned post=owned
+proof 92 rule=func_region_effect func=8 slot=1 pre=owned post=owned
+proof 93 rule=func_region_effect func=8 slot=2 pre=owned post=owned
+proof 94 rule=func_region_effect func=8 slot=3 pre=owned post=owned
+proof 95 rule=func_region_effect func=8 slot=4 pre=owned post=owned
+proof 96 rule=func_region_effect func=8 slot=5 pre=owned post=owned
+proof 97 rule=func_region_effect func=8 slot=6 pre=owned post=owned
+proof 98 rule=func_region_effect func=8 slot=7 pre=owned post=owned
+proof 99 rule=func_region_effect func=8 slot=8 pre=owned post=owned
+proof 100 rule=func_region_effect func=8 slot=9 pre=owned post=owned
+proof 101 rule=func_region_effect func=8 slot=10 pre=owned post=owned
+proof 102 rule=func_region_effect func=8 slot=11 pre=owned post=owned
+proof 103 rule=func_region_effect func=8 slot=12 pre=owned post=owned
+proof 104 rule=func_region_effect func=8 slot=13 pre=owned post=owned
+proof 105 rule=func_region_effect func=8 slot=14 pre=owned post=owned
+proof 106 rule=func_region_effect func=8 slot=15 pre=owned post=owned
+proof 107 rule=func_region_effect func=8 slot=16 pre=owned post=owned
+proof 108 rule=func_region_effect func=8 slot=17 pre=owned post=owned
+proof 109 rule=func_region_effect func=8 slot=18 pre=owned post=owned
+proof 110 rule=func_region_effect func=8 slot=19 pre=owned post=owned
+proof 111 rule=func_region_effect func=8 slot=20 pre=owned post=owned
+proof 112 rule=func_region_effect func=8 slot=21 pre=owned post=owned
+proof 113 rule=func_region_effect func=8 slot=22 pre=owned post=owned
+proof 114 rule=func_region_effect func=8 slot=23 pre=owned post=owned
+proof 115 rule=func_region_effect func=8 slot=24 pre=owned post=owned
+proof 116 rule=func_region_effect func=8 slot=25 pre=owned post=owned
+proof 117 rule=func_region_effect func=8 slot=26 pre=owned post=owned
+proof 118 rule=func_region_effect func=9 slot=0 pre=owned post=owned
+proof 119 rule=func_region_effect func=9 slot=1 pre=owned post=owned
+proof 120 rule=func_region_effect func=9 slot=2 pre=owned post=owned
+proof 121 rule=func_region_effect func=9 slot=3 pre=owned post=owned
+proof 122 rule=func_region_effect func=9 slot=4 pre=owned post=owned
+proof 123 rule=func_region_effect func=9 slot=5 pre=owned post=owned
+proof 124 rule=func_region_effect func=9 slot=6 pre=owned post=owned
+proof 125 rule=func_region_effect func=9 slot=7 pre=owned post=owned
+proof 126 rule=func_region_effect func=9 slot=8 pre=owned post=owned
+proof 127 rule=func_region_effect func=9 slot=9 pre=owned post=owned
+proof 128 rule=func_region_effect func=9 slot=10 pre=owned post=owned
+proof 129 rule=func_region_effect func=9 slot=11 pre=owned post=owned
+proof 130 rule=func_region_effect func=9 slot=12 pre=owned post=owned
+proof 131 rule=func_region_effect func=9 slot=13 pre=owned post=owned
+proof 132 rule=func_region_effect func=9 slot=14 pre=owned post=owned
+proof 133 rule=func_region_effect func=9 slot=15 pre=owned post=owned
+proof 134 rule=func_region_effect func=9 slot=16 pre=owned post=owned
+proof 135 rule=func_region_effect func=9 slot=17 pre=owned post=owned
+proof 136 rule=func_region_effect func=9 slot=18 pre=owned post=owned
+proof 137 rule=func_region_effect func=9 slot=19 pre=owned post=owned
+proof 138 rule=func_region_effect func=9 slot=20 pre=owned post=owned
+proof 139 rule=func_region_effect func=9 slot=21 pre=owned post=owned
+proof 140 rule=func_region_effect func=9 slot=22 pre=owned post=owned
+proof 141 rule=func_region_effect func=9 slot=23 pre=owned post=owned
+proof 142 rule=func_region_effect func=9 slot=24 pre=owned post=owned
+proof 143 rule=func_region_effect func=9 slot=25 pre=owned post=owned
+proof 144 rule=func_region_effect func=9 slot=26 pre=owned post=owned
+proof 145 rule=func_region_effect func=10 slot=0 pre=owned post=owned
+proof 146 rule=func_region_effect func=10 slot=1 pre=owned post=owned
+proof 147 rule=func_region_effect func=10 slot=2 pre=owned post=owned
+proof 148 rule=func_region_effect func=10 slot=3 pre=owned post=owned
+proof 149 rule=func_region_effect func=10 slot=4 pre=owned post=owned
+proof 150 rule=func_region_effect func=10 slot=5 pre=owned post=owned
+proof 151 rule=func_region_effect func=10 slot=6 pre=owned post=owned
+proof 152 rule=func_region_effect func=10 slot=7 pre=owned post=owned
+proof 153 rule=func_region_effect func=10 slot=8 pre=owned post=owned
+proof 154 rule=func_region_effect func=10 slot=9 pre=owned post=owned
+proof 155 rule=func_region_effect func=10 slot=10 pre=owned post=owned
+proof 156 rule=func_region_effect func=10 slot=11 pre=owned post=owned
+proof 157 rule=func_region_effect func=10 slot=12 pre=owned post=owned
+proof 158 rule=func_region_effect func=10 slot=13 pre=owned post=owned
+proof 159 rule=func_region_effect func=10 slot=14 pre=owned post=owned
+proof 160 rule=func_region_effect func=10 slot=15 pre=owned post=owned
+proof 161 rule=func_region_effect func=10 slot=16 pre=owned post=owned
+proof 162 rule=func_region_effect func=10 slot=17 pre=owned post=owned
+proof 163 rule=func_region_effect func=10 slot=18 pre=owned post=owned
+proof 164 rule=func_region_effect func=10 slot=19 pre=owned post=owned
+proof 165 rule=func_region_effect func=10 slot=20 pre=owned post=owned
+proof 166 rule=func_region_effect func=10 slot=21 pre=owned post=owned
+proof 167 rule=func_region_effect func=10 slot=22 pre=owned post=owned
+proof 168 rule=func_region_effect func=10 slot=23 pre=owned post=owned
+proof 169 rule=func_region_effect func=10 slot=24 pre=owned post=owned
+proof 170 rule=func_region_effect func=10 slot=25 pre=owned post=owned
+proof 171 rule=func_region_effect func=10 slot=26 pre=owned post=owned
+proof 172 rule=func_region_effect func=11 slot=0 pre=owned post=owned
+proof 173 rule=func_region_effect func=11 slot=1 pre=owned post=owned
+proof 174 rule=func_region_effect func=11 slot=2 pre=owned post=owned
+proof 175 rule=func_region_effect func=11 slot=3 pre=owned post=owned
+proof 176 rule=func_region_effect func=11 slot=4 pre=owned post=owned
+proof 177 rule=func_region_effect func=11 slot=5 pre=owned post=owned
+proof 178 rule=func_region_effect func=11 slot=6 pre=owned post=owned
+proof 179 rule=func_region_effect func=11 slot=7 pre=owned post=owned
+proof 180 rule=func_region_effect func=11 slot=8 pre=owned post=owned
+proof 181 rule=func_region_effect func=11 slot=9 pre=owned post=owned
+proof 182 rule=func_region_effect func=11 slot=10 pre=owned post=owned
+proof 183 rule=func_region_effect func=11 slot=11 pre=owned post=owned
+proof 184 rule=func_region_effect func=11 slot=12 pre=owned post=owned
+proof 185 rule=func_region_effect func=11 slot=13 pre=owned post=owned
+proof 186 rule=func_region_effect func=11 slot=14 pre=owned post=owned
+proof 187 rule=func_region_effect func=11 slot=15 pre=owned post=owned
+proof 188 rule=func_region_effect func=11 slot=16 pre=owned post=owned
+proof 189 rule=func_region_effect func=11 slot=17 pre=owned post=owned
+proof 190 rule=func_region_effect func=11 slot=18 pre=owned post=owned
+proof 191 rule=func_region_effect func=11 slot=19 pre=owned post=owned
+proof 192 rule=func_region_effect func=11 slot=20 pre=owned post=owned
+proof 193 rule=func_region_effect func=11 slot=21 pre=owned post=owned
+proof 194 rule=func_region_effect func=11 slot=22 pre=owned post=owned
+proof 195 rule=func_region_effect func=11 slot=23 pre=owned post=owned
+proof 196 rule=func_region_effect func=11 slot=24 pre=owned post=owned
+proof 197 rule=func_region_effect func=11 slot=25 pre=owned post=owned
+proof 198 rule=func_region_effect func=11 slot=26 pre=owned post=owned
+proof 199 rule=func_region_effect func=12 slot=0 pre=owned post=owned
+proof 200 rule=func_region_effect func=12 slot=1 pre=owned post=owned
+proof 201 rule=func_region_effect func=12 slot=2 pre=owned post=owned
+proof 202 rule=func_region_effect func=12 slot=3 pre=owned post=owned
+proof 203 rule=func_region_effect func=12 slot=4 pre=owned post=owned
+proof 204 rule=func_region_effect func=12 slot=5 pre=owned post=owned
+proof 205 rule=func_region_effect func=12 slot=6 pre=owned post=owned
+proof 206 rule=func_region_effect func=12 slot=7 pre=owned post=owned
+proof 207 rule=func_region_effect func=12 slot=8 pre=owned post=owned
+proof 208 rule=func_region_effect func=12 slot=9 pre=owned post=owned
+proof 209 rule=func_region_effect func=12 slot=10 pre=owned post=owned
+proof 210 rule=func_region_effect func=12 slot=11 pre=owned post=owned
+proof 211 rule=func_region_effect func=12 slot=12 pre=owned post=owned
+proof 212 rule=func_region_effect func=12 slot=13 pre=owned post=owned
+proof 213 rule=func_region_effect func=12 slot=14 pre=owned post=owned
+proof 214 rule=func_region_effect func=12 slot=15 pre=owned post=owned
+proof 215 rule=func_region_effect func=12 slot=16 pre=owned post=owned
+proof 216 rule=func_region_effect func=12 slot=17 pre=owned post=owned
+proof 217 rule=func_region_effect func=12 slot=18 pre=owned post=owned
+proof 218 rule=func_region_effect func=12 slot=19 pre=owned post=owned
+proof 219 rule=func_region_effect func=12 slot=20 pre=owned post=owned
+proof 220 rule=func_region_effect func=12 slot=21 pre=owned post=owned
+proof 221 rule=func_region_effect func=12 slot=22 pre=owned post=owned
+proof 222 rule=func_region_effect func=12 slot=23 pre=owned post=owned
+proof 223 rule=func_region_effect func=12 slot=24 pre=owned post=owned
+proof 224 rule=func_region_effect func=12 slot=25 pre=owned post=owned
+proof 225 rule=func_region_effect func=12 slot=26 pre=owned post=owned
+proof 226 rule=func_region_effect func=13 slot=0 pre=owned post=owned
+proof 227 rule=func_region_effect func=13 slot=1 pre=owned post=owned
+proof 228 rule=func_region_effect func=13 slot=2 pre=owned post=owned
+proof 229 rule=func_region_effect func=13 slot=3 pre=owned post=owned
+proof 230 rule=func_region_effect func=13 slot=4 pre=owned post=owned
+proof 231 rule=func_region_effect func=13 slot=5 pre=owned post=owned
+proof 232 rule=func_region_effect func=13 slot=6 pre=owned post=owned
+proof 233 rule=func_region_effect func=13 slot=7 pre=owned post=owned
+proof 234 rule=func_region_effect func=13 slot=8 pre=owned post=owned
+proof 235 rule=func_region_effect func=13 slot=9 pre=owned post=owned
+proof 236 rule=func_region_effect func=13 slot=10 pre=owned post=owned
+proof 237 rule=func_region_effect func=13 slot=11 pre=owned post=owned
+proof 238 rule=func_region_effect func=13 slot=12 pre=owned post=owned
+proof 239 rule=func_region_effect func=13 slot=13 pre=owned post=owned
+proof 240 rule=func_region_effect func=13 slot=14 pre=owned post=owned
+proof 241 rule=func_region_effect func=13 slot=15 pre=owned post=owned
+proof 242 rule=func_region_effect func=13 slot=16 pre=owned post=owned
+proof 243 rule=func_region_effect func=13 slot=17 pre=owned post=owned
+proof 244 rule=func_region_effect func=13 slot=18 pre=owned post=owned
+proof 245 rule=func_region_effect func=13 slot=19 pre=owned post=owned
+proof 246 rule=func_region_effect func=13 slot=20 pre=owned post=owned
+proof 247 rule=func_region_effect func=13 slot=21 pre=owned post=owned
+proof 248 rule=func_region_effect func=13 slot=22 pre=owned post=owned
+proof 249 rule=func_region_effect func=13 slot=23 pre=owned post=owned
+proof 250 rule=func_region_effect func=13 slot=24 pre=owned post=owned
+proof 251 rule=func_region_effect func=13 slot=25 pre=owned post=owned
+proof 252 rule=func_region_effect func=13 slot=26 pre=owned post=owned
+proof 253 rule=func_region_effect func=14 slot=0 pre=owned post=owned
+proof 254 rule=func_region_effect func=14 slot=1 pre=owned post=owned
+proof 255 rule=func_region_effect func=14 slot=2 pre=owned post=owned
+proof 256 rule=func_region_effect func=14 slot=3 pre=owned post=owned
+proof 257 rule=func_region_effect func=14 slot=4 pre=owned post=owned
+proof 258 rule=func_region_effect func=14 slot=5 pre=owned post=owned
+proof 259 rule=func_region_effect func=14 slot=6 pre=owned post=owned
+proof 260 rule=func_region_effect func=14 slot=7 pre=owned post=owned
+proof 261 rule=func_region_effect func=14 slot=8 pre=owned post=owned
+proof 262 rule=func_region_effect func=14 slot=9 pre=owned post=owned
+proof 263 rule=func_region_effect func=14 slot=10 pre=owned post=owned
+proof 264 rule=func_region_effect func=14 slot=11 pre=owned post=owned
+proof 265 rule=func_region_effect func=14 slot=12 pre=owned post=owned
+proof 266 rule=func_region_effect func=14 slot=13 pre=owned post=owned
+proof 267 rule=func_region_effect func=14 slot=14 pre=owned post=owned
+proof 268 rule=func_region_effect func=14 slot=15 pre=owned post=owned
+proof 269 rule=func_region_effect func=14 slot=16 pre=owned post=owned
+proof 270 rule=func_region_effect func=14 slot=17 pre=owned post=owned
+proof 271 rule=func_region_effect func=14 slot=18 pre=owned post=owned
+proof 272 rule=func_region_effect func=14 slot=19 pre=owned post=owned
+proof 273 rule=func_region_effect func=14 slot=20 pre=owned post=owned
+proof 274 rule=func_region_effect func=14 slot=21 pre=owned post=owned
+proof 275 rule=func_region_effect func=14 slot=22 pre=owned post=owned
+proof 276 rule=func_region_effect func=14 slot=23 pre=owned post=owned
+proof 277 rule=func_region_effect func=14 slot=24 pre=owned post=owned
+proof 278 rule=func_region_effect func=14 slot=25 pre=owned post=owned
+proof 279 rule=func_region_effect func=14 slot=26 pre=owned post=owned
+proof 280 rule=func_region_effect func=15 slot=0 pre=owned post=owned
+proof 281 rule=func_region_effect func=15 slot=1 pre=owned post=owned
+proof 282 rule=func_region_effect func=15 slot=2 pre=owned post=owned
+proof 283 rule=func_region_effect func=15 slot=3 pre=owned post=owned
+proof 284 rule=func_region_effect func=15 slot=4 pre=owned post=owned
+proof 285 rule=func_region_effect func=15 slot=5 pre=owned post=owned
+proof 286 rule=func_region_effect func=15 slot=6 pre=owned post=owned
+proof 287 rule=func_region_effect func=15 slot=7 pre=owned post=owned
+proof 288 rule=func_region_effect func=15 slot=8 pre=owned post=owned
+proof 289 rule=func_region_effect func=15 slot=9 pre=owned post=owned
+proof 290 rule=func_region_effect func=15 slot=10 pre=owned post=owned
+proof 291 rule=func_region_effect func=15 slot=11 pre=owned post=owned
+proof 292 rule=func_region_effect func=15 slot=12 pre=owned post=owned
+proof 293 rule=func_region_effect func=15 slot=13 pre=owned post=owned
+proof 294 rule=func_region_effect func=15 slot=14 pre=owned post=owned
+proof 295 rule=func_region_effect func=15 slot=15 pre=owned post=owned
+proof 296 rule=func_region_effect func=15 slot=16 pre=owned post=owned
+proof 297 rule=func_region_effect func=15 slot=17 pre=owned post=owned
+proof 298 rule=func_region_effect func=15 slot=18 pre=owned post=owned
+proof 299 rule=func_region_effect func=15 slot=19 pre=owned post=owned
+proof 300 rule=func_region_effect func=15 slot=20 pre=owned post=owned
+proof 301 rule=func_region_effect func=15 slot=21 pre=owned post=owned
+proof 302 rule=func_region_effect func=15 slot=22 pre=owned post=owned
+proof 303 rule=func_region_effect func=15 slot=23 pre=owned post=owned
+proof 304 rule=func_region_effect func=15 slot=24 pre=owned post=owned
+proof 305 rule=func_region_effect func=15 slot=25 pre=owned post=owned
+proof 306 rule=func_region_effect func=15 slot=26 pre=owned post=owned
+proof 307 rule=func_region_effect func=16 slot=0 pre=owned post=owned
+proof 308 rule=func_region_effect func=16 slot=1 pre=owned post=owned
+proof 309 rule=func_region_effect func=16 slot=2 pre=owned post=owned
+proof 310 rule=func_region_effect func=16 slot=3 pre=owned post=owned
+proof 311 rule=func_region_effect func=16 slot=4 pre=owned post=owned
+proof 312 rule=func_region_effect func=16 slot=5 pre=owned post=owned
+proof 313 rule=func_region_effect func=16 slot=6 pre=owned post=owned
+proof 314 rule=func_region_effect func=16 slot=7 pre=owned post=owned
+proof 315 rule=func_region_effect func=16 slot=8 pre=owned post=owned
+proof 316 rule=func_region_effect func=16 slot=9 pre=owned post=owned
+proof 317 rule=func_region_effect func=16 slot=10 pre=owned post=owned
+proof 318 rule=func_region_effect func=16 slot=11 pre=owned post=owned
+proof 319 rule=func_region_effect func=16 slot=12 pre=owned post=owned
+proof 320 rule=func_region_effect func=16 slot=13 pre=owned post=owned
+proof 321 rule=func_region_effect func=16 slot=14 pre=owned post=owned
+proof 322 rule=func_region_effect func=16 slot=15 pre=owned post=owned
+proof 323 rule=func_region_effect func=16 slot=16 pre=owned post=owned
+proof 324 rule=func_region_effect func=16 slot=17 pre=owned post=owned
+proof 325 rule=func_region_effect func=16 slot=18 pre=owned post=owned
+proof 326 rule=func_region_effect func=16 slot=19 pre=owned post=owned
+proof 327 rule=func_region_effect func=16 slot=20 pre=owned post=owned
+proof 328 rule=func_region_effect func=16 slot=21 pre=owned post=owned
+proof 329 rule=func_region_effect func=16 slot=22 pre=owned post=owned
+proof 330 rule=func_region_effect func=16 slot=23 pre=owned post=owned
+proof 331 rule=func_region_effect func=16 slot=24 pre=owned post=owned
+proof 332 rule=func_region_effect func=16 slot=25 pre=owned post=owned
+proof 333 rule=func_region_effect func=16 slot=26 pre=owned post=owned
+proof 334 rule=func_region_effect func=17 slot=0 pre=owned post=owned
+proof 335 rule=func_region_effect func=17 slot=1 pre=owned post=owned
+proof 336 rule=func_region_effect func=17 slot=2 pre=owned post=owned
+proof 337 rule=func_region_effect func=17 slot=3 pre=owned post=owned
+proof 338 rule=func_region_effect func=17 slot=4 pre=owned post=owned
+proof 339 rule=func_region_effect func=17 slot=5 pre=owned post=owned
+proof 340 rule=func_region_effect func=17 slot=6 pre=owned post=owned
+proof 341 rule=func_region_effect func=17 slot=7 pre=owned post=owned
+proof 342 rule=func_region_effect func=17 slot=8 pre=owned post=owned
+proof 343 rule=func_region_effect func=17 slot=9 pre=owned post=owned
+proof 344 rule=func_region_effect func=17 slot=10 pre=owned post=owned
+proof 345 rule=func_region_effect func=17 slot=11 pre=owned post=owned
+proof 346 rule=func_region_effect func=17 slot=12 pre=owned post=owned
+proof 347 rule=func_region_effect func=17 slot=13 pre=owned post=owned
+proof 348 rule=func_region_effect func=17 slot=14 pre=owned post=owned
+proof 349 rule=func_region_effect func=17 slot=15 pre=owned post=owned
+proof 350 rule=func_region_effect func=17 slot=16 pre=owned post=owned
+proof 351 rule=func_region_effect func=17 slot=17 pre=owned post=owned
+proof 352 rule=func_region_effect func=17 slot=18 pre=owned post=owned
+proof 353 rule=func_region_effect func=17 slot=19 pre=owned post=owned
+proof 354 rule=func_region_effect func=17 slot=20 pre=owned post=owned
+proof 355 rule=func_region_effect func=17 slot=21 pre=owned post=owned
+proof 356 rule=func_region_effect func=17 slot=22 pre=owned post=owned
+proof 357 rule=func_region_effect func=17 slot=23 pre=owned post=owned
+proof 358 rule=func_region_effect func=17 slot=24 pre=owned post=owned
+proof 359 rule=func_region_effect func=17 slot=25 pre=owned post=owned
+proof 360 rule=func_region_effect func=17 slot=26 pre=owned post=owned
+proof 361 rule=func_region_effect func=17 slot=27 pre=owned post=owned
+proof 362 rule=func_region_effect func=17 slot=28 pre=owned post=owned
+proof 363 rule=func_region_effect func=17 slot=29 pre=owned post=owned
+proof 364 rule=func_region_effect func=18 slot=0 pre=owned post=owned
+proof 365 rule=func_region_effect func=18 slot=1 pre=owned post=owned
+proof 366 rule=func_region_effect func=18 slot=2 pre=owned post=owned
+proof 367 rule=func_region_effect func=18 slot=3 pre=owned post=owned
+proof 368 rule=func_region_effect func=18 slot=4 pre=owned post=owned
+proof 369 rule=func_region_effect func=18 slot=5 pre=owned post=owned
+proof 370 rule=func_region_effect func=18 slot=6 pre=owned post=owned
+proof 371 rule=func_region_effect func=18 slot=7 pre=owned post=owned
+proof 372 rule=func_region_effect func=18 slot=8 pre=owned post=owned
+proof 373 rule=func_region_effect func=18 slot=9 pre=owned post=owned
+proof 374 rule=func_region_effect func=18 slot=10 pre=owned post=owned
+proof 375 rule=func_region_effect func=18 slot=11 pre=owned post=owned
+proof 376 rule=func_region_effect func=18 slot=12 pre=owned post=owned
+proof 377 rule=func_region_effect func=18 slot=13 pre=owned post=owned
+proof 378 rule=func_region_effect func=18 slot=14 pre=owned post=owned
+proof 379 rule=func_region_effect func=18 slot=15 pre=owned post=owned
+proof 380 rule=func_region_effect func=18 slot=16 pre=owned post=owned
+proof 381 rule=func_region_effect func=18 slot=17 pre=owned post=owned
+proof 382 rule=func_region_effect func=18 slot=18 pre=owned post=owned
+proof 383 rule=func_region_effect func=18 slot=19 pre=owned post=owned
+proof 384 rule=func_region_effect func=18 slot=20 pre=owned post=owned
+proof 385 rule=func_region_effect func=18 slot=21 pre=owned post=owned
+proof 386 rule=func_region_effect func=18 slot=22 pre=owned post=owned
+proof 387 rule=func_region_effect func=18 slot=23 pre=owned post=owned
+proof 388 rule=func_region_effect func=18 slot=24 pre=owned post=owned
+proof 389 rule=func_region_effect func=18 slot=25 pre=owned post=owned
+proof 390 rule=func_region_effect func=18 slot=26 pre=owned post=owned
+proof 391 rule=func_region_effect func=18 slot=27 pre=owned post=owned
+proof 392 rule=func_region_effect func=18 slot=28 pre=owned post=owned
+proof 393 rule=func_region_effect func=18 slot=29 pre=owned post=owned
+proof 394 rule=func_region_effect func=19 slot=0 pre=owned post=owned
+proof 395 rule=func_region_effect func=19 slot=1 pre=owned post=owned
+proof 396 rule=func_region_effect func=19 slot=2 pre=owned post=owned
+proof 397 rule=func_region_effect func=19 slot=3 pre=owned post=owned
+proof 398 rule=func_region_effect func=19 slot=4 pre=owned post=owned
+proof 399 rule=func_region_effect func=19 slot=5 pre=owned post=owned
+proof 400 rule=func_region_effect func=19 slot=6 pre=owned post=owned
+proof 401 rule=func_region_effect func=19 slot=7 pre=owned post=owned
+proof 402 rule=func_region_effect func=19 slot=8 pre=owned post=owned
+proof 403 rule=func_region_effect func=19 slot=9 pre=owned post=owned
+proof 404 rule=func_region_effect func=19 slot=10 pre=owned post=owned
+proof 405 rule=func_region_effect func=19 slot=11 pre=owned post=owned
+proof 406 rule=func_region_effect func=19 slot=12 pre=owned post=owned
+proof 407 rule=func_region_effect func=19 slot=13 pre=owned post=owned
+proof 408 rule=func_region_effect func=19 slot=14 pre=owned post=owned
+proof 409 rule=func_region_effect func=19 slot=15 pre=owned post=owned
+proof 410 rule=func_region_effect func=19 slot=16 pre=owned post=owned
+proof 411 rule=func_region_effect func=19 slot=17 pre=owned post=owned
+proof 412 rule=func_region_effect func=19 slot=18 pre=owned post=owned
+proof 413 rule=func_region_effect func=19 slot=19 pre=owned post=owned
+proof 414 rule=func_region_effect func=19 slot=20 pre=owned post=owned
+proof 415 rule=func_region_effect func=19 slot=21 pre=owned post=owned
+proof 416 rule=func_region_effect func=19 slot=22 pre=owned post=owned
+proof 417 rule=func_region_effect func=19 slot=23 pre=owned post=owned
+proof 418 rule=func_region_effect func=19 slot=24 pre=owned post=owned
+proof 419 rule=func_region_effect func=19 slot=25 pre=owned post=owned
+proof 420 rule=func_region_effect func=19 slot=26 pre=owned post=owned
+proof 421 rule=func_region_effect func=19 slot=27 pre=owned post=owned
+proof 422 rule=func_region_effect func=19 slot=28 pre=owned post=owned
+proof 423 rule=func_region_effect func=19 slot=29 pre=owned post=owned
+proof 424 rule=func_region_effect func=20 slot=0 pre=owned post=owned
+proof 425 rule=func_region_effect func=20 slot=1 pre=owned post=owned
+proof 426 rule=func_region_effect func=20 slot=2 pre=owned post=owned
+proof 427 rule=func_region_effect func=20 slot=3 pre=owned post=owned
+proof 428 rule=func_region_effect func=20 slot=4 pre=owned post=owned
+proof 429 rule=func_region_effect func=20 slot=5 pre=owned post=owned
+proof 430 rule=func_region_effect func=20 slot=6 pre=owned post=owned
+proof 431 rule=func_region_effect func=20 slot=7 pre=owned post=owned
+proof 432 rule=func_region_effect func=20 slot=8 pre=owned post=owned
+proof 433 rule=func_region_effect func=20 slot=9 pre=owned post=owned
+proof 434 rule=func_region_effect func=20 slot=10 pre=owned post=owned
+proof 435 rule=func_region_effect func=20 slot=11 pre=owned post=owned
+proof 436 rule=func_region_effect func=20 slot=12 pre=owned post=owned
+proof 437 rule=func_region_effect func=20 slot=13 pre=owned post=owned
+proof 438 rule=func_region_effect func=20 slot=14 pre=owned post=owned
+proof 439 rule=func_region_effect func=20 slot=15 pre=owned post=owned
+proof 440 rule=func_region_effect func=20 slot=16 pre=owned post=owned
+proof 441 rule=func_region_effect func=20 slot=17 pre=owned post=owned
+proof 442 rule=func_region_effect func=20 slot=18 pre=owned post=owned
+proof 443 rule=func_region_effect func=20 slot=19 pre=owned post=owned
+proof 444 rule=func_region_effect func=20 slot=20 pre=owned post=owned
+proof 445 rule=func_region_effect func=20 slot=21 pre=owned post=owned
+proof 446 rule=func_region_effect func=20 slot=22 pre=owned post=owned
+proof 447 rule=func_region_effect func=20 slot=23 pre=owned post=owned
+proof 448 rule=func_region_effect func=20 slot=24 pre=owned post=owned
+proof 449 rule=func_region_effect func=20 slot=25 pre=owned post=owned
+proof 450 rule=func_region_effect func=20 slot=26 pre=owned post=owned
+proof 451 rule=func_region_effect func=20 slot=27 pre=owned post=owned
+proof 452 rule=func_region_effect func=20 slot=28 pre=owned post=owned
+proof 453 rule=func_region_effect func=20 slot=29 pre=owned post=owned
+proof 454 rule=func_region_effect func=21 slot=0 pre=owned post=owned
+proof 455 rule=func_region_effect func=21 slot=1 pre=owned post=owned
+proof 456 rule=func_region_effect func=21 slot=2 pre=owned post=owned
+proof 457 rule=func_region_effect func=21 slot=3 pre=owned post=owned
+proof 458 rule=func_region_effect func=21 slot=4 pre=owned post=owned
+proof 459 rule=func_region_effect func=21 slot=5 pre=owned post=owned
+proof 460 rule=func_region_effect func=21 slot=6 pre=owned post=owned
+proof 461 rule=func_region_effect func=21 slot=7 pre=owned post=owned
+proof 462 rule=func_region_effect func=21 slot=8 pre=owned post=owned
+proof 463 rule=func_region_effect func=21 slot=9 pre=owned post=owned
+proof 464 rule=func_region_effect func=21 slot=10 pre=owned post=owned
+proof 465 rule=func_region_effect func=21 slot=11 pre=owned post=owned
+proof 466 rule=func_region_effect func=21 slot=12 pre=owned post=owned
+proof 467 rule=func_region_effect func=21 slot=13 pre=owned post=owned
+proof 468 rule=func_region_effect func=21 slot=14 pre=owned post=owned
+proof 469 rule=func_region_effect func=21 slot=15 pre=owned post=owned
+proof 470 rule=func_region_effect func=21 slot=16 pre=owned post=owned
+proof 471 rule=func_region_effect func=21 slot=17 pre=owned post=owned
+proof 472 rule=func_region_effect func=21 slot=18 pre=owned post=owned
+proof 473 rule=func_region_effect func=21 slot=19 pre=owned post=owned
+proof 474 rule=func_region_effect func=21 slot=20 pre=owned post=owned
+proof 475 rule=func_region_effect func=21 slot=21 pre=owned post=owned
+proof 476 rule=func_region_effect func=21 slot=22 pre=owned post=owned
+proof 477 rule=func_region_effect func=21 slot=23 pre=owned post=owned
+proof 478 rule=func_region_effect func=21 slot=24 pre=owned post=owned
+proof 479 rule=func_region_effect func=21 slot=25 pre=owned post=owned
+proof 480 rule=func_region_effect func=21 slot=26 pre=owned post=owned
+proof 481 rule=func_region_effect func=21 slot=27 pre=owned post=owned
+proof 482 rule=func_region_effect func=21 slot=28 pre=owned post=owned
+proof 483 rule=func_region_effect func=21 slot=29 pre=owned post=owned
+proof 484 rule=func_region_effect func=22 slot=0 pre=owned post=owned
+proof 485 rule=func_region_effect func=22 slot=1 pre=owned post=owned
+proof 486 rule=func_region_effect func=22 slot=2 pre=owned post=owned
+proof 487 rule=func_region_effect func=22 slot=3 pre=owned post=owned
+proof 488 rule=func_region_effect func=22 slot=4 pre=owned post=owned
+proof 489 rule=func_region_effect func=22 slot=5 pre=owned post=owned
+proof 490 rule=func_region_effect func=22 slot=6 pre=owned post=owned
+proof 491 rule=func_region_effect func=22 slot=7 pre=owned post=owned
+proof 492 rule=func_region_effect func=22 slot=8 pre=owned post=owned
+proof 493 rule=func_region_effect func=22 slot=9 pre=owned post=owned
+proof 494 rule=func_region_effect func=22 slot=10 pre=owned post=owned
+proof 495 rule=func_region_effect func=22 slot=11 pre=owned post=owned
+proof 496 rule=func_region_effect func=22 slot=12 pre=owned post=owned
+proof 497 rule=func_region_effect func=22 slot=13 pre=owned post=owned
+proof 498 rule=func_region_effect func=22 slot=14 pre=owned post=owned
+proof 499 rule=func_region_effect func=22 slot=15 pre=owned post=owned
+proof 500 rule=func_region_effect func=22 slot=16 pre=owned post=owned
+proof 501 rule=func_region_effect func=22 slot=17 pre=owned post=owned
+proof 502 rule=func_region_effect func=22 slot=18 pre=owned post=owned
+proof 503 rule=func_region_effect func=22 slot=19 pre=owned post=owned
+proof 504 rule=func_region_effect func=22 slot=20 pre=owned post=owned
+proof 505 rule=func_region_effect func=22 slot=21 pre=owned post=owned
+proof 506 rule=func_region_effect func=22 slot=22 pre=owned post=owned
+proof 507 rule=func_region_effect func=22 slot=23 pre=owned post=owned
+proof 508 rule=func_region_effect func=22 slot=24 pre=owned post=owned
+proof 509 rule=func_region_effect func=22 slot=25 pre=owned post=owned
+proof 510 rule=func_region_effect func=22 slot=26 pre=owned post=owned
+proof 511 rule=func_region_effect func=22 slot=27 pre=owned post=owned
+proof 512 rule=func_region_effect func=22 slot=28 pre=owned post=owned
+proof 513 rule=func_region_effect func=22 slot=29 pre=owned post=owned
+proof 514 rule=func_region_effect func=23 slot=0 pre=owned post=owned
+proof 515 rule=func_region_effect func=23 slot=1 pre=owned post=owned
+proof 516 rule=func_region_effect func=23 slot=2 pre=owned post=owned
+proof 517 rule=func_region_effect func=23 slot=3 pre=owned post=owned
+proof 518 rule=func_region_effect func=23 slot=4 pre=owned post=owned
+proof 519 rule=func_region_effect func=23 slot=5 pre=owned post=owned
+proof 520 rule=func_region_effect func=23 slot=6 pre=owned post=owned
+proof 521 rule=func_region_effect func=23 slot=7 pre=owned post=owned
+proof 522 rule=func_region_effect func=23 slot=8 pre=owned post=owned
+proof 523 rule=func_region_effect func=23 slot=9 pre=owned post=owned
+proof 524 rule=func_region_effect func=23 slot=10 pre=owned post=owned
+proof 525 rule=func_region_effect func=23 slot=11 pre=owned post=owned
+proof 526 rule=func_region_effect func=23 slot=12 pre=owned post=owned
+proof 527 rule=func_region_effect func=23 slot=13 pre=owned post=owned
+proof 528 rule=func_region_effect func=23 slot=14 pre=owned post=owned
+proof 529 rule=func_region_effect func=23 slot=15 pre=owned post=owned
+proof 530 rule=func_region_effect func=23 slot=16 pre=owned post=owned
+proof 531 rule=func_region_effect func=23 slot=17 pre=owned post=owned
+proof 532 rule=func_region_effect func=23 slot=18 pre=owned post=owned
+proof 533 rule=func_region_effect func=23 slot=19 pre=owned post=owned
+proof 534 rule=func_region_effect func=23 slot=20 pre=owned post=owned
+proof 535 rule=func_region_effect func=23 slot=21 pre=owned post=owned
+proof 536 rule=func_region_effect func=23 slot=22 pre=owned post=owned
+proof 537 rule=func_region_effect func=23 slot=23 pre=owned post=owned
+proof 538 rule=func_region_effect func=23 slot=24 pre=owned post=owned
+proof 539 rule=func_region_effect func=23 slot=25 pre=owned post=owned
+proof 540 rule=func_region_effect func=23 slot=26 pre=owned post=owned
+proof 541 rule=func_region_effect func=23 slot=27 pre=owned post=owned
+proof 542 rule=func_region_effect func=23 slot=28 pre=owned post=owned
+proof 543 rule=func_region_effect func=23 slot=29 pre=owned post=owned
+proof 544 rule=func_region_effect func=24 slot=0 pre=owned post=owned
+proof 545 rule=func_region_effect func=24 slot=1 pre=owned post=owned
+proof 546 rule=func_region_effect func=24 slot=2 pre=owned post=owned
+proof 547 rule=func_region_effect func=24 slot=3 pre=owned post=owned
+proof 548 rule=func_region_effect func=24 slot=4 pre=owned post=owned
+proof 549 rule=func_region_effect func=24 slot=5 pre=owned post=owned
+proof 550 rule=func_region_effect func=24 slot=6 pre=owned post=owned
+proof 551 rule=func_region_effect func=24 slot=7 pre=owned post=owned
+proof 552 rule=func_region_effect func=24 slot=8 pre=owned post=owned
+proof 553 rule=func_region_effect func=24 slot=9 pre=owned post=owned
+proof 554 rule=func_region_effect func=24 slot=10 pre=owned post=owned
+proof 555 rule=func_region_effect func=24 slot=11 pre=owned post=owned
+proof 556 rule=func_region_effect func=24 slot=12 pre=owned post=owned
+proof 557 rule=func_region_effect func=24 slot=13 pre=owned post=owned
+proof 558 rule=func_region_effect func=24 slot=14 pre=owned post=owned
+proof 559 rule=func_region_effect func=24 slot=15 pre=owned post=owned
+proof 560 rule=func_region_effect func=24 slot=16 pre=owned post=owned
+proof 561 rule=func_region_effect func=24 slot=17 pre=owned post=owned
+proof 562 rule=func_region_effect func=24 slot=18 pre=owned post=owned
+proof 563 rule=func_region_effect func=24 slot=19 pre=owned post=owned
+proof 564 rule=func_region_effect func=24 slot=20 pre=owned post=owned
+proof 565 rule=func_region_effect func=24 slot=21 pre=owned post=owned
+proof 566 rule=func_region_effect func=24 slot=22 pre=owned post=owned
+proof 567 rule=func_region_effect func=24 slot=23 pre=owned post=owned
+proof 568 rule=func_region_effect func=24 slot=24 pre=owned post=owned
+proof 569 rule=func_region_effect func=24 slot=25 pre=owned post=owned
+proof 570 rule=func_region_effect func=24 slot=26 pre=owned post=owned
+proof 571 rule=func_region_effect func=24 slot=27 pre=owned post=owned
+proof 572 rule=func_region_effect func=24 slot=28 pre=owned post=owned
+proof 573 rule=func_region_effect func=24 slot=29 pre=owned post=owned
+proof 574 rule=func_region_effect func=25 slot=0 pre=owned post=owned
+proof 575 rule=func_region_effect func=25 slot=1 pre=owned post=owned
+proof 576 rule=func_region_effect func=25 slot=2 pre=owned post=owned
+proof 577 rule=func_region_effect func=25 slot=3 pre=owned post=owned
+proof 578 rule=func_region_effect func=25 slot=4 pre=owned post=owned
+proof 579 rule=func_region_effect func=25 slot=5 pre=owned post=owned
+proof 580 rule=func_region_effect func=25 slot=6 pre=owned post=owned
+proof 581 rule=func_region_effect func=25 slot=7 pre=owned post=owned
+proof 582 rule=func_region_effect func=25 slot=8 pre=owned post=owned
+proof 583 rule=func_region_effect func=25 slot=9 pre=owned post=owned
+proof 584 rule=func_region_effect func=25 slot=10 pre=owned post=owned
+proof 585 rule=func_region_effect func=25 slot=11 pre=owned post=owned
+proof 586 rule=func_region_effect func=25 slot=12 pre=owned post=owned
+proof 587 rule=func_region_effect func=25 slot=13 pre=owned post=owned
+proof 588 rule=func_region_effect func=25 slot=14 pre=owned post=owned
+proof 589 rule=func_region_effect func=25 slot=15 pre=owned post=owned
+proof 590 rule=func_region_effect func=25 slot=16 pre=owned post=owned
+proof 591 rule=func_region_effect func=25 slot=17 pre=owned post=owned
+proof 592 rule=func_region_effect func=25 slot=18 pre=owned post=owned
+proof 593 rule=func_region_effect func=25 slot=19 pre=owned post=owned
+proof 594 rule=func_region_effect func=25 slot=20 pre=owned post=owned
+proof 595 rule=func_region_effect func=25 slot=21 pre=owned post=owned
+proof 596 rule=func_region_effect func=25 slot=22 pre=owned post=owned
+proof 597 rule=func_region_effect func=25 slot=23 pre=owned post=owned
+proof 598 rule=func_region_effect func=25 slot=24 pre=owned post=owned
+proof 599 rule=func_region_effect func=25 slot=25 pre=owned post=owned
+proof 600 rule=func_region_effect func=25 slot=26 pre=owned post=owned
+proof 601 rule=func_region_effect func=25 slot=27 pre=owned post=owned
+proof 602 rule=func_region_effect func=25 slot=28 pre=owned post=owned
+proof 603 rule=func_region_effect func=25 slot=29 pre=owned post=owned
+proof 604 rule=func_region_effect func=26 slot=0 pre=owned post=owned
+proof 605 rule=func_region_effect func=26 slot=1 pre=owned post=owned
+proof 606 rule=func_region_effect func=26 slot=2 pre=owned post=owned
+proof 607 rule=func_region_effect func=26 slot=3 pre=owned post=owned
+proof 608 rule=func_region_effect func=26 slot=4 pre=owned post=owned
+proof 609 rule=func_region_effect func=26 slot=5 pre=owned post=owned
+proof 610 rule=func_region_effect func=26 slot=6 pre=owned post=owned
+proof 611 rule=func_region_effect func=26 slot=7 pre=owned post=owned
+proof 612 rule=func_region_effect func=26 slot=8 pre=owned post=owned
+proof 613 rule=func_region_effect func=26 slot=9 pre=owned post=owned
+proof 614 rule=func_region_effect func=26 slot=10 pre=owned post=owned
+proof 615 rule=func_region_effect func=26 slot=11 pre=owned post=owned
+proof 616 rule=func_region_effect func=26 slot=12 pre=owned post=owned
+proof 617 rule=func_region_effect func=26 slot=13 pre=owned post=owned
+proof 618 rule=func_region_effect func=26 slot=14 pre=owned post=owned
+proof 619 rule=func_region_effect func=26 slot=15 pre=owned post=owned
+proof 620 rule=func_region_effect func=26 slot=16 pre=owned post=owned
+proof 621 rule=func_region_effect func=26 slot=17 pre=owned post=owned
+proof 622 rule=func_region_effect func=26 slot=18 pre=owned post=owned
+proof 623 rule=func_region_effect func=26 slot=19 pre=owned post=owned
+proof 624 rule=func_region_effect func=26 slot=20 pre=owned post=owned
+proof 625 rule=func_region_effect func=26 slot=21 pre=owned post=owned
+proof 626 rule=func_region_effect func=26 slot=22 pre=owned post=owned
+proof 627 rule=func_region_effect func=26 slot=23 pre=owned post=owned
+proof 628 rule=func_region_effect func=26 slot=24 pre=owned post=owned
+proof 629 rule=func_region_effect func=26 slot=25 pre=owned post=owned
+proof 630 rule=func_region_effect func=26 slot=26 pre=owned post=owned
+proof 631 rule=func_region_effect func=26 slot=27 pre=owned post=owned
+proof 632 rule=func_region_effect func=26 slot=28 pre=owned post=owned
+proof 633 rule=func_region_effect func=26 slot=29 pre=owned post=owned
+proof 634 rule=func_region_effect func=27 slot=0 pre=owned post=owned
+proof 635 rule=func_region_effect func=27 slot=1 pre=owned post=owned
+proof 636 rule=func_region_effect func=27 slot=2 pre=owned post=owned
+proof 637 rule=func_region_effect func=27 slot=3 pre=owned post=owned
+proof 638 rule=func_region_effect func=27 slot=4 pre=owned post=owned
+proof 639 rule=func_region_effect func=27 slot=5 pre=owned post=owned
+proof 640 rule=func_region_effect func=27 slot=6 pre=owned post=owned
+proof 641 rule=func_region_effect func=27 slot=7 pre=owned post=owned
+proof 642 rule=func_region_effect func=27 slot=8 pre=owned post=owned
+proof 643 rule=func_region_effect func=27 slot=9 pre=owned post=owned
+proof 644 rule=func_region_effect func=27 slot=10 pre=owned post=owned
+proof 645 rule=func_region_effect func=27 slot=11 pre=owned post=owned
+proof 646 rule=func_region_effect func=27 slot=12 pre=owned post=owned
+proof 647 rule=func_region_effect func=27 slot=13 pre=owned post=owned
+proof 648 rule=func_region_effect func=27 slot=14 pre=owned post=owned
+proof 649 rule=func_region_effect func=27 slot=15 pre=owned post=owned
+proof 650 rule=func_region_effect func=27 slot=16 pre=owned post=owned
+proof 651 rule=func_region_effect func=27 slot=17 pre=owned post=owned
+proof 652 rule=func_region_effect func=27 slot=18 pre=owned post=owned
+proof 653 rule=func_region_effect func=27 slot=19 pre=owned post=owned
+proof 654 rule=func_region_effect func=27 slot=20 pre=owned post=owned
+proof 655 rule=func_region_effect func=27 slot=21 pre=owned post=owned
+proof 656 rule=func_region_effect func=27 slot=22 pre=owned post=owned
+proof 657 rule=func_region_effect func=27 slot=23 pre=owned post=owned
+proof 658 rule=func_region_effect func=27 slot=24 pre=owned post=owned
+proof 659 rule=func_region_effect func=27 slot=25 pre=owned post=owned
+proof 660 rule=func_region_effect func=27 slot=26 pre=owned post=owned
+proof 661 rule=func_region_effect func=27 slot=27 pre=owned post=owned
+proof 662 rule=func_region_effect func=27 slot=28 pre=owned post=owned
+proof 663 rule=func_region_effect func=27 slot=29 pre=owned post=owned
+proof 664 rule=func_region_effect func=28 slot=0 pre=owned post=owned
+proof 665 rule=func_region_effect func=28 slot=1 pre=owned post=owned
+proof 666 rule=func_region_effect func=28 slot=2 pre=owned post=owned
+proof 667 rule=func_region_effect func=28 slot=3 pre=owned post=owned
+proof 668 rule=func_region_effect func=28 slot=4 pre=owned post=owned
+proof 669 rule=func_region_effect func=28 slot=5 pre=owned post=owned
+proof 670 rule=func_region_effect func=28 slot=6 pre=owned post=owned
+proof 671 rule=func_region_effect func=28 slot=7 pre=owned post=owned
+proof 672 rule=func_region_effect func=28 slot=8 pre=owned post=owned
+proof 673 rule=func_region_effect func=28 slot=9 pre=owned post=owned
+proof 674 rule=func_region_effect func=28 slot=10 pre=owned post=owned
+proof 675 rule=func_region_effect func=28 slot=11 pre=owned post=owned
+proof 676 rule=func_region_effect func=28 slot=12 pre=owned post=owned
+proof 677 rule=func_region_effect func=28 slot=13 pre=owned post=owned
+proof 678 rule=func_region_effect func=28 slot=14 pre=owned post=owned
+proof 679 rule=func_region_effect func=28 slot=15 pre=owned post=owned
+proof 680 rule=func_region_effect func=28 slot=16 pre=owned post=owned
+proof 681 rule=func_region_effect func=28 slot=17 pre=owned post=owned
+proof 682 rule=func_region_effect func=28 slot=18 pre=owned post=owned
+proof 683 rule=func_region_effect func=28 slot=19 pre=owned post=owned
+proof 684 rule=func_region_effect func=28 slot=20 pre=owned post=owned
+proof 685 rule=func_region_effect func=28 slot=21 pre=owned post=owned
+proof 686 rule=func_region_effect func=28 slot=22 pre=owned post=owned
+proof 687 rule=func_region_effect func=28 slot=23 pre=owned post=owned
+proof 688 rule=func_region_effect func=28 slot=24 pre=owned post=owned
+proof 689 rule=func_region_effect func=28 slot=25 pre=owned post=owned
+proof 690 rule=func_region_effect func=28 slot=26 pre=owned post=owned
+proof 691 rule=func_region_effect func=28 slot=27 pre=owned post=owned
+proof 692 rule=func_region_effect func=28 slot=28 pre=owned post=owned
+proof 693 rule=func_region_effect func=28 slot=29 pre=owned post=owned
+proof 694 rule=func_region_effect func=29 slot=0 pre=owned post=owned
+proof 695 rule=func_region_effect func=29 slot=1 pre=owned post=owned
+proof 696 rule=func_region_effect func=29 slot=2 pre=owned post=owned
+proof 697 rule=func_region_effect func=29 slot=3 pre=owned post=owned
+proof 698 rule=func_region_effect func=29 slot=4 pre=owned post=owned
+proof 699 rule=func_region_effect func=29 slot=5 pre=owned post=owned
+proof 700 rule=func_region_effect func=29 slot=6 pre=owned post=owned
+proof 701 rule=func_region_effect func=29 slot=7 pre=owned post=owned
+proof 702 rule=func_region_effect func=29 slot=8 pre=owned post=owned
+proof 703 rule=func_region_effect func=29 slot=9 pre=owned post=owned
+proof 704 rule=func_region_effect func=29 slot=10 pre=owned post=owned
+proof 705 rule=func_region_effect func=29 slot=11 pre=owned post=owned
+proof 706 rule=func_region_effect func=29 slot=12 pre=owned post=owned
+proof 707 rule=func_region_effect func=29 slot=13 pre=owned post=owned
+proof 708 rule=func_region_effect func=29 slot=14 pre=owned post=owned
+proof 709 rule=func_region_effect func=29 slot=15 pre=owned post=owned
+proof 710 rule=func_region_effect func=29 slot=16 pre=owned post=owned
+proof 711 rule=func_region_effect func=29 slot=17 pre=owned post=owned
+proof 712 rule=func_region_effect func=29 slot=18 pre=owned post=owned
+proof 713 rule=func_region_effect func=29 slot=19 pre=owned post=owned
+proof 714 rule=func_region_effect func=29 slot=20 pre=owned post=owned
+proof 715 rule=func_region_effect func=29 slot=21 pre=owned post=owned
+proof 716 rule=func_region_effect func=29 slot=22 pre=owned post=owned
+proof 717 rule=func_region_effect func=29 slot=23 pre=owned post=owned
+proof 718 rule=func_region_effect func=29 slot=24 pre=owned post=owned
+proof 719 rule=func_region_effect func=29 slot=25 pre=owned post=owned
+proof 720 rule=func_region_effect func=29 slot=26 pre=owned post=owned
+proof 721 rule=func_region_effect func=29 slot=27 pre=owned post=owned
+proof 722 rule=func_region_effect func=29 slot=28 pre=owned post=owned
+proof 723 rule=func_region_effect func=29 slot=29 pre=owned post=owned
+proof 724 rule=func_region_effect func=30 slot=0 pre=owned post=owned
+proof 725 rule=func_region_effect func=30 slot=1 pre=owned post=owned
+proof 726 rule=func_region_effect func=30 slot=2 pre=owned post=owned
+proof 727 rule=func_region_effect func=30 slot=3 pre=owned post=owned
+proof 728 rule=func_region_effect func=30 slot=4 pre=owned post=owned
+proof 729 rule=func_region_effect func=30 slot=5 pre=owned post=owned
+proof 730 rule=func_region_effect func=30 slot=6 pre=owned post=owned
+proof 731 rule=func_region_effect func=30 slot=7 pre=owned post=owned
+proof 732 rule=func_region_effect func=30 slot=8 pre=owned post=owned
+proof 733 rule=func_region_effect func=30 slot=9 pre=owned post=owned
+proof 734 rule=func_region_effect func=30 slot=10 pre=owned post=owned
+proof 735 rule=func_region_effect func=30 slot=11 pre=owned post=owned
+proof 736 rule=func_region_effect func=30 slot=12 pre=owned post=owned
+proof 737 rule=func_region_effect func=30 slot=13 pre=owned post=owned
+proof 738 rule=func_region_effect func=30 slot=14 pre=owned post=owned
+proof 739 rule=func_region_effect func=30 slot=15 pre=owned post=owned
+proof 740 rule=func_region_effect func=30 slot=16 pre=owned post=owned
+proof 741 rule=func_region_effect func=30 slot=17 pre=owned post=owned
+proof 742 rule=func_region_effect func=30 slot=18 pre=owned post=owned
+proof 743 rule=func_region_effect func=30 slot=19 pre=owned post=owned
+proof 744 rule=func_region_effect func=30 slot=20 pre=owned post=owned
+proof 745 rule=func_region_effect func=30 slot=21 pre=owned post=owned
+proof 746 rule=func_region_effect func=30 slot=22 pre=owned post=owned
+proof 747 rule=func_region_effect func=30 slot=23 pre=owned post=owned
+proof 748 rule=func_region_effect func=30 slot=24 pre=owned post=owned
+proof 749 rule=func_region_effect func=30 slot=25 pre=owned post=owned
+proof 750 rule=func_region_effect func=30 slot=26 pre=owned post=owned
+proof 751 rule=func_region_effect func=30 slot=27 pre=owned post=owned
+proof 752 rule=func_region_effect func=30 slot=28 pre=owned post=owned
+proof 753 rule=func_region_effect func=30 slot=29 pre=owned post=owned
+proof 754 rule=func_region_effect func=31 slot=0 pre=owned post=owned
+proof 755 rule=func_region_effect func=31 slot=1 pre=owned post=owned
+proof 756 rule=func_region_effect func=31 slot=2 pre=owned post=owned
+proof 757 rule=func_region_effect func=31 slot=3 pre=owned post=owned
+proof 758 rule=func_region_effect func=31 slot=4 pre=owned post=owned
+proof 759 rule=func_region_effect func=31 slot=5 pre=owned post=owned
+proof 760 rule=func_region_effect func=31 slot=6 pre=owned post=owned
+proof 761 rule=func_region_effect func=31 slot=7 pre=owned post=owned
+proof 762 rule=func_region_effect func=31 slot=8 pre=owned post=owned
+proof 763 rule=func_region_effect func=31 slot=9 pre=owned post=owned
+proof 764 rule=func_region_effect func=31 slot=10 pre=owned post=owned
+proof 765 rule=func_region_effect func=31 slot=11 pre=owned post=owned
+proof 766 rule=func_region_effect func=31 slot=12 pre=owned post=owned
+proof 767 rule=func_region_effect func=31 slot=13 pre=owned post=owned
+proof 768 rule=func_region_effect func=31 slot=14 pre=owned post=owned
+proof 769 rule=func_region_effect func=31 slot=15 pre=owned post=owned
+proof 770 rule=func_region_effect func=31 slot=16 pre=owned post=owned
+proof 771 rule=func_region_effect func=31 slot=17 pre=owned post=owned
+proof 772 rule=func_region_effect func=31 slot=18 pre=owned post=owned
+proof 773 rule=func_region_effect func=31 slot=19 pre=owned post=owned
+proof 774 rule=func_region_effect func=31 slot=20 pre=owned post=owned
+proof 775 rule=func_region_effect func=31 slot=21 pre=owned post=owned
+proof 776 rule=func_region_effect func=31 slot=22 pre=owned post=owned
+proof 777 rule=func_region_effect func=31 slot=23 pre=owned post=owned
+proof 778 rule=func_region_effect func=31 slot=24 pre=owned post=owned
+proof 779 rule=func_region_effect func=31 slot=25 pre=owned post=owned
+proof 780 rule=func_region_effect func=31 slot=26 pre=owned post=owned
+proof 781 rule=func_region_effect func=31 slot=27 pre=owned post=owned
+proof 782 rule=func_region_effect func=31 slot=28 pre=owned post=owned
+proof 783 rule=func_region_effect func=31 slot=29 pre=owned post=owned
+proof 784 rule=func_region_effect func=32 slot=0 pre=owned post=owned
+proof 785 rule=func_region_effect func=32 slot=1 pre=owned post=owned
+proof 786 rule=func_region_effect func=32 slot=2 pre=owned post=owned
+proof 787 rule=func_region_effect func=32 slot=3 pre=owned post=owned
+proof 788 rule=func_region_effect func=32 slot=4 pre=owned post=owned
+proof 789 rule=func_region_effect func=32 slot=5 pre=owned post=owned
+proof 790 rule=func_region_effect func=32 slot=6 pre=owned post=owned
+proof 791 rule=func_region_effect func=32 slot=7 pre=owned post=owned
+proof 792 rule=func_region_effect func=32 slot=8 pre=owned post=owned
+proof 793 rule=func_region_effect func=32 slot=9 pre=owned post=owned
+proof 794 rule=func_region_effect func=32 slot=10 pre=owned post=owned
+proof 795 rule=func_region_effect func=32 slot=11 pre=owned post=owned
+proof 796 rule=func_region_effect func=32 slot=12 pre=owned post=owned
+proof 797 rule=func_region_effect func=32 slot=13 pre=owned post=owned
+proof 798 rule=func_region_effect func=32 slot=14 pre=owned post=owned
+proof 799 rule=func_region_effect func=32 slot=15 pre=owned post=owned
+proof 800 rule=func_region_effect func=32 slot=16 pre=owned post=owned
+proof 801 rule=func_region_effect func=32 slot=17 pre=owned post=owned
+proof 802 rule=func_region_effect func=32 slot=18 pre=owned post=owned
+proof 803 rule=func_region_effect func=32 slot=19 pre=owned post=owned
+proof 804 rule=func_region_effect func=32 slot=20 pre=owned post=owned
+proof 805 rule=func_region_effect func=32 slot=21 pre=owned post=owned
+proof 806 rule=func_region_effect func=32 slot=22 pre=owned post=owned
+proof 807 rule=func_region_effect func=32 slot=23 pre=owned post=owned
+proof 808 rule=func_region_effect func=32 slot=24 pre=owned post=owned
+proof 809 rule=func_region_effect func=32 slot=25 pre=owned post=owned
+proof 810 rule=func_region_effect func=32 slot=26 pre=owned post=owned
+proof 811 rule=func_region_effect func=32 slot=27 pre=owned post=owned
+proof 812 rule=func_region_effect func=32 slot=28 pre=owned post=owned
+proof 813 rule=func_region_effect func=32 slot=29 pre=owned post=owned
+proof 814 rule=func_region_effect func=33 slot=0 pre=owned post=owned
+proof 815 rule=func_region_effect func=33 slot=1 pre=owned post=owned
+proof 816 rule=func_region_effect func=33 slot=2 pre=owned post=owned
+proof 817 rule=func_region_effect func=33 slot=3 pre=owned post=owned
+proof 818 rule=func_region_effect func=33 slot=4 pre=owned post=owned
+proof 819 rule=func_region_effect func=33 slot=5 pre=owned post=owned
+proof 820 rule=func_region_effect func=33 slot=6 pre=owned post=owned
+proof 821 rule=func_region_effect func=33 slot=7 pre=owned post=owned
+proof 822 rule=func_region_effect func=33 slot=8 pre=owned post=owned
+proof 823 rule=func_region_effect func=33 slot=9 pre=owned post=owned
+proof 824 rule=func_region_effect func=33 slot=10 pre=owned post=owned
+proof 825 rule=func_region_effect func=33 slot=11 pre=owned post=owned
+proof 826 rule=func_region_effect func=33 slot=12 pre=owned post=owned
+proof 827 rule=func_region_effect func=33 slot=13 pre=owned post=owned
+proof 828 rule=func_region_effect func=33 slot=14 pre=owned post=owned
+proof 829 rule=func_region_effect func=33 slot=15 pre=owned post=owned
+proof 830 rule=func_region_effect func=33 slot=16 pre=owned post=owned
+proof 831 rule=func_region_effect func=33 slot=17 pre=owned post=owned
+proof 832 rule=func_region_effect func=33 slot=18 pre=owned post=owned
+proof 833 rule=func_region_effect func=33 slot=19 pre=owned post=owned
+proof 834 rule=func_region_effect func=33 slot=20 pre=owned post=owned
+proof 835 rule=func_region_effect func=33 slot=21 pre=owned post=owned
+proof 836 rule=func_region_effect func=33 slot=22 pre=owned post=owned
+proof 837 rule=func_region_effect func=33 slot=23 pre=owned post=owned
+proof 838 rule=func_region_effect func=33 slot=24 pre=owned post=owned
+proof 839 rule=func_region_effect func=33 slot=25 pre=owned post=owned
+proof 840 rule=func_region_effect func=33 slot=26 pre=owned post=owned
+proof 841 rule=func_region_effect func=33 slot=27 pre=owned post=owned
+proof 842 rule=func_region_effect func=33 slot=28 pre=owned post=owned
+proof 843 rule=func_region_effect func=33 slot=29 pre=owned post=owned
+proof 844 rule=func_region_effect func=34 slot=0 pre=owned post=owned
+proof 845 rule=func_region_effect func=34 slot=1 pre=owned post=owned
+proof 846 rule=func_region_effect func=34 slot=2 pre=owned post=owned
+proof 847 rule=func_region_effect func=34 slot=3 pre=owned post=owned
+proof 848 rule=func_region_effect func=34 slot=4 pre=owned post=owned
+proof 849 rule=func_region_effect func=34 slot=5 pre=owned post=owned
+proof 850 rule=func_region_effect func=34 slot=6 pre=owned post=owned
+proof 851 rule=func_region_effect func=34 slot=7 pre=owned post=owned
+proof 852 rule=func_region_effect func=34 slot=8 pre=owned post=owned
+proof 853 rule=func_region_effect func=34 slot=9 pre=owned post=owned
+proof 854 rule=func_region_effect func=34 slot=10 pre=owned post=owned
+proof 855 rule=func_region_effect func=34 slot=11 pre=owned post=owned
+proof 856 rule=func_region_effect func=34 slot=12 pre=owned post=owned
+proof 857 rule=func_region_effect func=34 slot=13 pre=owned post=owned
+proof 858 rule=func_region_effect func=34 slot=14 pre=owned post=owned
+proof 859 rule=func_region_effect func=34 slot=15 pre=owned post=owned
+proof 860 rule=func_region_effect func=34 slot=16 pre=owned post=owned
+proof 861 rule=func_region_effect func=34 slot=17 pre=owned post=owned
+proof 862 rule=func_region_effect func=34 slot=18 pre=owned post=owned
+proof 863 rule=func_region_effect func=34 slot=19 pre=owned post=owned
+proof 864 rule=func_region_effect func=34 slot=20 pre=owned post=owned
+proof 865 rule=func_region_effect func=34 slot=21 pre=owned post=owned
+proof 866 rule=func_region_effect func=34 slot=22 pre=owned post=owned
+proof 867 rule=func_region_effect func=34 slot=23 pre=owned post=owned
+proof 868 rule=func_region_effect func=34 slot=24 pre=owned post=owned
+proof 869 rule=func_region_effect func=34 slot=25 pre=owned post=owned
+proof 870 rule=func_region_effect func=34 slot=26 pre=owned post=owned
+proof 871 rule=func_region_effect func=34 slot=27 pre=owned post=owned
+proof 872 rule=func_region_effect func=34 slot=28 pre=owned post=owned
+proof 873 rule=func_region_effect func=34 slot=29 pre=owned post=owned
+proof 874 rule=func_region_effect func=35 slot=0 pre=owned post=owned
+proof 875 rule=func_region_effect func=35 slot=1 pre=owned post=owned
+proof 876 rule=func_region_effect func=35 slot=2 pre=owned post=owned
+proof 877 rule=func_region_effect func=35 slot=3 pre=owned post=owned
+proof 878 rule=func_region_effect func=35 slot=4 pre=owned post=owned
+proof 879 rule=func_region_effect func=35 slot=5 pre=owned post=owned
+proof 880 rule=func_region_effect func=35 slot=6 pre=owned post=owned
+proof 881 rule=func_region_effect func=35 slot=7 pre=owned post=owned
+proof 882 rule=func_region_effect func=35 slot=8 pre=owned post=owned
+proof 883 rule=func_region_effect func=35 slot=9 pre=owned post=owned
+proof 884 rule=func_region_effect func=35 slot=10 pre=owned post=owned
+proof 885 rule=func_region_effect func=35 slot=11 pre=owned post=owned
+proof 886 rule=func_region_effect func=35 slot=12 pre=owned post=owned
+proof 887 rule=func_region_effect func=35 slot=13 pre=owned post=owned
+proof 888 rule=func_region_effect func=35 slot=14 pre=owned post=owned
+proof 889 rule=func_region_effect func=35 slot=15 pre=owned post=owned
+proof 890 rule=func_region_effect func=35 slot=16 pre=owned post=owned
+proof 891 rule=func_region_effect func=35 slot=17 pre=owned post=owned
+proof 892 rule=func_region_effect func=35 slot=18 pre=owned post=owned
+proof 893 rule=func_region_effect func=35 slot=19 pre=owned post=owned
+proof 894 rule=func_region_effect func=35 slot=20 pre=owned post=owned
+proof 895 rule=func_region_effect func=35 slot=21 pre=owned post=owned
+proof 896 rule=func_region_effect func=35 slot=22 pre=owned post=owned
+proof 897 rule=func_region_effect func=35 slot=23 pre=owned post=owned
+proof 898 rule=func_region_effect func=35 slot=24 pre=owned post=owned
+proof 899 rule=func_region_effect func=35 slot=25 pre=owned post=owned
+proof 900 rule=func_region_effect func=35 slot=26 pre=owned post=owned
+proof 901 rule=func_region_effect func=35 slot=27 pre=owned post=owned
+proof 902 rule=func_region_effect func=35 slot=28 pre=owned post=owned
+proof 903 rule=func_region_effect func=35 slot=29 pre=owned post=owned
+proof 904 rule=func_region_effect func=36 slot=0 pre=owned post=owned
+proof 905 rule=func_region_effect func=36 slot=1 pre=owned post=owned
+proof 906 rule=func_region_effect func=36 slot=2 pre=owned post=owned
+proof 907 rule=func_region_effect func=36 slot=3 pre=owned post=owned
+proof 908 rule=func_region_effect func=36 slot=4 pre=owned post=owned
+proof 909 rule=func_region_effect func=36 slot=5 pre=owned post=owned
+proof 910 rule=func_region_effect func=36 slot=6 pre=owned post=owned
+proof 911 rule=func_region_effect func=36 slot=7 pre=owned post=owned
+proof 912 rule=func_region_effect func=36 slot=8 pre=owned post=owned
+proof 913 rule=func_region_effect func=36 slot=9 pre=owned post=owned
+proof 914 rule=func_region_effect func=36 slot=10 pre=owned post=owned
+proof 915 rule=func_region_effect func=36 slot=11 pre=owned post=owned
+proof 916 rule=func_region_effect func=36 slot=12 pre=owned post=owned
+proof 917 rule=func_region_effect func=36 slot=13 pre=owned post=owned
+proof 918 rule=func_region_effect func=36 slot=14 pre=owned post=owned
+proof 919 rule=func_region_effect func=36 slot=15 pre=owned post=owned
+proof 920 rule=func_region_effect func=36 slot=16 pre=owned post=owned
+proof 921 rule=func_region_effect func=36 slot=17 pre=owned post=owned
+proof 922 rule=func_region_effect func=36 slot=18 pre=owned post=owned
+proof 923 rule=func_region_effect func=36 slot=19 pre=owned post=owned
+proof 924 rule=func_region_effect func=36 slot=20 pre=owned post=owned
+proof 925 rule=func_region_effect func=36 slot=21 pre=owned post=owned
+proof 926 rule=func_region_effect func=36 slot=22 pre=owned post=owned
+proof 927 rule=func_region_effect func=36 slot=23 pre=owned post=owned
+proof 928 rule=func_region_effect func=36 slot=24 pre=owned post=owned
+proof 929 rule=func_region_effect func=36 slot=25 pre=owned post=owned
+proof 930 rule=func_region_effect func=36 slot=26 pre=owned post=owned
+proof 931 rule=func_region_effect func=36 slot=27 pre=owned post=owned
+proof 932 rule=func_region_effect func=36 slot=28 pre=owned post=owned
+proof 933 rule=func_region_effect func=36 slot=29 pre=owned post=owned
+proof 934 rule=func_region_effect func=37 slot=0 pre=owned post=owned
+proof 935 rule=func_region_effect func=37 slot=1 pre=owned post=owned
+proof 936 rule=func_region_effect func=37 slot=2 pre=owned post=owned
+proof 937 rule=func_region_effect func=37 slot=3 pre=owned post=owned
+proof 938 rule=func_region_effect func=37 slot=4 pre=owned post=owned
+proof 939 rule=func_region_effect func=37 slot=5 pre=owned post=owned
+proof 940 rule=func_region_effect func=37 slot=6 pre=owned post=owned
+proof 941 rule=func_region_effect func=37 slot=7 pre=owned post=owned
+proof 942 rule=func_region_effect func=37 slot=8 pre=owned post=owned
+proof 943 rule=func_region_effect func=37 slot=9 pre=owned post=owned
+proof 944 rule=func_region_effect func=37 slot=10 pre=owned post=owned
+proof 945 rule=func_region_effect func=37 slot=11 pre=owned post=owned
+proof 946 rule=func_region_effect func=37 slot=12 pre=owned post=owned
+proof 947 rule=func_region_effect func=37 slot=13 pre=owned post=owned
+proof 948 rule=func_region_effect func=37 slot=14 pre=owned post=owned
+proof 949 rule=func_region_effect func=37 slot=15 pre=owned post=owned
+proof 950 rule=func_region_effect func=37 slot=16 pre=owned post=owned
+proof 951 rule=func_region_effect func=37 slot=17 pre=owned post=owned
+proof 952 rule=func_region_effect func=37 slot=18 pre=owned post=owned
+proof 953 rule=func_region_effect func=37 slot=19 pre=owned post=owned
+proof 954 rule=func_region_effect func=37 slot=20 pre=owned post=owned
+proof 955 rule=func_region_effect func=37 slot=21 pre=owned post=owned
+proof 956 rule=func_region_effect func=37 slot=22 pre=owned post=owned
+proof 957 rule=func_region_effect func=37 slot=23 pre=owned post=owned
+proof 958 rule=func_region_effect func=37 slot=24 pre=owned post=owned
+proof 959 rule=func_region_effect func=37 slot=25 pre=owned post=owned
+proof 960 rule=func_region_effect func=37 slot=26 pre=owned post=owned
+proof 961 rule=func_region_effect func=37 slot=27 pre=owned post=owned
+proof 962 rule=func_region_effect func=37 slot=28 pre=owned post=owned
+proof 963 rule=func_region_effect func=37 slot=29 pre=owned post=owned
+proof 964 rule=func_region_effect func=38 slot=0 pre=owned post=owned
+proof 965 rule=func_region_effect func=38 slot=1 pre=owned post=owned
+proof 966 rule=func_region_effect func=38 slot=2 pre=owned post=owned
+proof 967 rule=func_region_effect func=38 slot=3 pre=owned post=owned
+proof 968 rule=func_region_effect func=38 slot=4 pre=owned post=owned
+proof 969 rule=func_region_effect func=38 slot=5 pre=owned post=owned
+proof 970 rule=func_region_effect func=38 slot=6 pre=owned post=owned
+proof 971 rule=func_region_effect func=38 slot=7 pre=owned post=owned
+proof 972 rule=func_region_effect func=38 slot=8 pre=owned post=owned
+proof 973 rule=func_region_effect func=38 slot=9 pre=owned post=owned
+proof 974 rule=func_region_effect func=38 slot=10 pre=owned post=owned
+proof 975 rule=func_region_effect func=38 slot=11 pre=owned post=owned
+proof 976 rule=func_region_effect func=38 slot=12 pre=owned post=owned
+proof 977 rule=func_region_effect func=38 slot=13 pre=owned post=owned
+proof 978 rule=func_region_effect func=38 slot=14 pre=owned post=owned
+proof 979 rule=func_region_effect func=38 slot=15 pre=owned post=owned
+proof 980 rule=func_region_effect func=38 slot=16 pre=owned post=owned
+proof 981 rule=func_region_effect func=38 slot=17 pre=owned post=owned
+proof 982 rule=func_region_effect func=38 slot=18 pre=owned post=owned
+proof 983 rule=func_region_effect func=38 slot=19 pre=owned post=owned
+proof 984 rule=func_region_effect func=38 slot=20 pre=owned post=owned
+proof 985 rule=func_region_effect func=38 slot=21 pre=owned post=owned
+proof 986 rule=func_region_effect func=38 slot=22 pre=owned post=owned
+proof 987 rule=func_region_effect func=38 slot=23 pre=owned post=owned
+proof 988 rule=func_region_effect func=38 slot=24 pre=owned post=owned
+proof 989 rule=func_region_effect func=38 slot=25 pre=owned post=owned
+proof 990 rule=func_region_effect func=38 slot=26 pre=owned post=owned
+proof 991 rule=func_region_effect func=38 slot=27 pre=owned post=owned
+proof 992 rule=func_region_effect func=38 slot=28 pre=owned post=owned
+proof 993 rule=func_region_effect func=38 slot=29 pre=owned post=owned
 
 # func 17: mono_ms
 $fn_17 = Func 17
@@ -1898,188 +1993,490 @@ End 0
 $fn_32 = Func 32
 $f32_1 = Call 19(0, S_BAD_SS.off, S_BAD_SS.len)
 $f32_2 = Call 18(2, 0, S_BAD_SS.len)
-SysExit 64
+$f32_3 = ConstI64 i64x1 const_i64=64
+$f32_4 = FfiCall i64x1 a=6 b=$f32_3 c=none d=none
 Return 0
 End 0
 
-# func 33: parse_cli_and_env
+# func 33: fail_bad_dd
 $fn_33 = Func 33
+$f33_1 = Call 19(0, S_BAD_DD.off, S_BAD_DD.len)
+$f33_2 = Call 18(2, 0, S_BAD_DD.len)
+$f33_3 = ConstI64 i64x1 const_i64=64
+$f33_4 = FfiCall i64x1 a=6 b=$f33_3 c=none d=none
+Return 0
+End 0
+
+# func 34: has_dotdot_in
+$fn_34 = Func 34
+local %off_0 = 0
+local %ln_1 = 1
+local %i_2_0 = 2
+local %t_3_1 = 3
+local %t_4_2 = 4
+local %t_5_3 = 5
+local %t_6_4 = 6
+local %bef_7_5 = 7
+local %t_8_6 = 8
+local %t_9_7 = 9
+local %t_10_8 = 10
+local %aft_11_9 = 11
+%i_2_0 = 0
+Block
+Loop proof=0
+$f34_1 = Add %i_2_0 1
+$f34_2 = CmpLt $f34_1 %ln_1
+$f34_3 = MaskNot $f34_2
+BrIf $f34_3 1
+Block
+%t_3_1 = 0
+$f34_4 = Add %off_0 %i_2_0
+$f34_5 = RegionLoad u8x1 27 $f34_4
+$f34_6 = Cast $f34_5
+$f34_7 = CmpEq $f34_6 46
+If $f34_7
+$f34_8 = Add %off_0 %i_2_0
+$f34_9 = Add $f34_8 1
+$f34_10 = RegionLoad u8x1 27 $f34_9
+$f34_11 = Cast $f34_10
+$f34_12 = CmpEq $f34_11 46
+If $f34_12
+%t_3_1 = 1
+End
+End
+$f34_13 = CmpEq %t_3_1 1
+If $f34_13
+%t_4_2 = 0
+%t_5_3 = 0
+$f34_14 = CmpEq %i_2_0 0
+If $f34_14
+%t_5_3 = 1
+Else
+$f34_15 = Add %off_0 %i_2_0
+$f34_16 = Sub $f34_15 1
+$f34_17 = RegionLoad u8x1 27 $f34_16
+$f34_18 = Cast $f34_17
+$f34_19 = CmpEq $f34_18 47
+If $f34_19
+%t_5_3 = 1
+End
+End
+$f34_20 = CmpEq %t_5_3 1
+If $f34_20
+%t_4_2 = 1
+Else
+$f34_21 = Add %off_0 %i_2_0
+$f34_22 = Sub $f34_21 1
+$f34_23 = RegionLoad u8x1 27 $f34_22
+$f34_24 = Cast $f34_23
+$f34_25 = CmpEq $f34_24 92
+If $f34_25
+%t_4_2 = 1
+End
+End
+$f34_26 = CmpEq %t_4_2 1
+%t_6_4 = 0
+If $f34_26
+%t_6_4 = 1
+End
+%bef_7_5 = %t_6_4
+%t_8_6 = 0
+%t_9_7 = 0
+$f34_27 = Add %i_2_0 2
+$f34_29 = CmpLt $f34_27 %ln_1
+$f34_28 = MaskNot $f34_29
+If $f34_28
+%t_9_7 = 1
+Else
+$f34_30 = Add %off_0 %i_2_0
+$f34_31 = Add $f34_30 2
+$f34_32 = RegionLoad u8x1 27 $f34_31
+$f34_33 = Cast $f34_32
+$f34_34 = CmpEq $f34_33 47
+If $f34_34
+%t_9_7 = 1
+End
+End
+$f34_35 = CmpEq %t_9_7 1
+If $f34_35
+%t_8_6 = 1
+Else
+$f34_36 = Add %off_0 %i_2_0
+$f34_37 = Add $f34_36 2
+$f34_38 = RegionLoad u8x1 27 $f34_37
+$f34_39 = Cast $f34_38
+$f34_40 = CmpEq $f34_39 92
+If $f34_40
+%t_8_6 = 1
+End
+End
+$f34_41 = CmpEq %t_8_6 1
+%t_10_8 = 0
+If $f34_41
+%t_10_8 = 1
+End
+%aft_11_9 = %t_10_8
+$f34_42 = CmpEq %bef_7_5 0
+$f34_43 = MaskNot $f34_42
+$f34_44 = CmpEq %aft_11_9 0
+$f34_45 = MaskNot $f34_44
+$f34_46 = MaskAnd $f34_43 $f34_45
+If $f34_46
+Return 1
+End
+End
+%i_2_0 = Add %i_2_0 1
+End
+Br 0
+End
+End
+Return 0
+End 0
+
+# func 35: is_valid_data_dir_in
+$fn_35 = Func 35
+local %off_0 = 0
+local %ln_1 = 1
+local %t_2_0 = 2
+local %t_3_1 = 3
+local %t_4_2 = 4
+local %t_5_3 = 5
+local %c0_6_4 = 6
+local %t_7_5 = 7
+local %is_drv_8_6 = 8
+local %t_9_7 = 9
+local %t_10_8 = 10
+local %t_11_9 = 11
+$f35_2 = CmpGt %ln_1 0
+$f35_1 = MaskNot $f35_2
+$f35_3 = CmpGt %ln_1 3800
+$f35_4 = MaskOr $f35_1 $f35_3
+If $f35_4
+Return 0
+End
+%t_2_0 = 0
+%t_3_1 = 0
+$f35_6 = CmpLt %ln_1 2
+$f35_5 = MaskNot $f35_6
+If $f35_5
+$f35_7 = RegionLoad u8x1 27 %off_0
+$f35_8 = Cast $f35_7
+$f35_9 = CmpEq $f35_8 92
+If $f35_9
+%t_3_1 = 1
+End
+End
+$f35_10 = CmpEq %t_3_1 1
+If $f35_10
+$f35_11 = Add %off_0 1
+$f35_12 = RegionLoad u8x1 27 $f35_11
+$f35_13 = Cast $f35_12
+$f35_14 = CmpEq $f35_13 92
+If $f35_14
+%t_2_0 = 1
+End
+End
+$f35_15 = CmpEq %t_2_0 1
+If $f35_15
+Return 0
+End
+%t_4_2 = 0
+%t_5_3 = 0
+$f35_17 = CmpLt %ln_1 2
+$f35_16 = MaskNot $f35_17
+If $f35_16
+$f35_18 = RegionLoad u8x1 27 %off_0
+$f35_19 = Cast $f35_18
+$f35_20 = CmpEq $f35_19 47
+If $f35_20
+%t_5_3 = 1
+End
+End
+$f35_21 = CmpEq %t_5_3 1
+If $f35_21
+$f35_22 = Add %off_0 1
+$f35_23 = RegionLoad u8x1 27 $f35_22
+$f35_24 = Cast $f35_23
+$f35_25 = CmpEq $f35_24 47
+If $f35_25
+%t_4_2 = 1
+End
+End
+$f35_26 = CmpEq %t_4_2 1
+If $f35_26
+Return 0
+End
+$f35_27 = Call 34(%off_0, %ln_1)
+$f35_28 = CmpEq $f35_27 1
+If $f35_28
+Return 0
+End
+$f35_29 = RegionLoad u8x1 27 %off_0
+$f35_30 = Cast $f35_29
+$f35_31 = CmpEq $f35_30 47
+If $f35_31
+Return 1
+End
+$f35_33 = CmpLt %ln_1 3
+$f35_32 = MaskNot $f35_33
+If $f35_32
+$f35_34 = RegionLoad u8x1 27 %off_0
+$f35_35 = Cast $f35_34
+%c0_6_4 = $f35_35
+$f35_37 = CmpLt %c0_6_4 65
+$f35_36 = MaskNot $f35_37
+$f35_39 = CmpGt %c0_6_4 90
+$f35_38 = MaskNot $f35_39
+$f35_40 = MaskAnd $f35_36 $f35_38
+$f35_42 = CmpLt %c0_6_4 97
+$f35_41 = MaskNot $f35_42
+$f35_44 = CmpGt %c0_6_4 122
+$f35_43 = MaskNot $f35_44
+$f35_45 = MaskAnd $f35_41 $f35_43
+$f35_46 = MaskOr $f35_40 $f35_45
+%t_7_5 = 0
+If $f35_46
+%t_7_5 = 1
+End
+%is_drv_8_6 = %t_7_5
+%t_9_7 = 0
+%t_10_8 = 0
+$f35_47 = CmpEq %is_drv_8_6 0
+$f35_48 = MaskNot $f35_47
+If $f35_48
+$f35_49 = Add %off_0 1
+$f35_50 = RegionLoad u8x1 27 $f35_49
+$f35_51 = Cast $f35_50
+$f35_52 = CmpEq $f35_51 58
+If $f35_52
+%t_10_8 = 1
+End
+End
+$f35_53 = CmpEq %t_10_8 1
+If $f35_53
+%t_11_9 = 0
+$f35_54 = Add %off_0 2
+$f35_55 = RegionLoad u8x1 27 $f35_54
+$f35_56 = Cast $f35_55
+$f35_57 = CmpEq $f35_56 47
+If $f35_57
+%t_11_9 = 1
+Else
+$f35_58 = Add %off_0 2
+$f35_59 = RegionLoad u8x1 27 $f35_58
+$f35_60 = Cast $f35_59
+$f35_61 = CmpEq $f35_60 92
+If $f35_61
+%t_11_9 = 1
+End
+End
+$f35_62 = CmpEq %t_11_9 1
+If $f35_62
+%t_9_7 = 1
+End
+End
+$f35_63 = CmpEq %t_9_7 1
+If $f35_63
+Return 1
+End
+End
+Return 0
+End 0
+
+# func 36: parse_cli_and_env
+$fn_36 = Func 36
 local %argc_0_0 = 0
 local %ai_1_1 = 1
 local %al_2_2 = 2
 local %t_3_3 = 3
 local %t_4_4 = 4
 local %vl_5_5 = 5
-local %k_6_6 = 6
-local %vl_5_7 = 5
-local %b_6_8 = 6
-local %vl_5_9 = 5
-local %b_6_10 = 6
-local %vl_5_11 = 5
-local %k_6_12 = 6
-local %n_2_13 = 2
+local %vl_5_6 = 5
+local %k_6_7 = 6
+local %vl_5_8 = 5
+local %b_6_9 = 6
+local %vl_5_10 = 5
+local %b_6_11 = 6
+local %vl_5_12 = 5
+local %k_6_13 = 6
 local %n_2_14 = 2
-local %b_3_15 = 3
-local %n_2_16 = 2
-local %dl_3_17 = 3
-local %sep_4_18 = 4
-local %si_5_19 = 5
-local %t_6_20 = 6
-local %t_7_21 = 7
-local %t_8_22 = 8
-local %k_8_23 = 8
-local %pos_9_24 = 9
-local %t_10_25 = 10
-local %t_11_26 = 11
-$f33_1 = SysArgc
-%argc_0_0 = $f33_1
+local %n_2_15 = 2
+local %b_3_16 = 3
+local %n_2_17 = 2
+local %dl_3_18 = 3
+local %sep_4_19 = 4
+local %si_5_20 = 5
+local %t_6_21 = 6
+local %t_7_22 = 7
+local %t_8_23 = 8
+local %k_8_24 = 8
+local %pos_9_25 = 9
+local %t_10_26 = 10
+local %t_11_27 = 11
+$f36_1 = SysArgc
+%argc_0_0 = $f36_1
 %ai_1_1 = 0
 Block
 Loop proof=0
-$f33_2 = CmpLt %ai_1_1 %argc_0_0
-$f33_3 = MaskNot $f33_2
-BrIf $f33_3 1
+$f36_2 = CmpLt %ai_1_1 %argc_0_0
+$f36_3 = MaskNot $f36_2
+BrIf $f36_3 1
 Block
-$f33_4 = SysArgv %ai_1_1 27 1048576 4000
-%al_2_2 = $f33_4
+$f36_4 = SysArgv %ai_1_1 27 1048576 4000
+%al_2_2 = $f36_4
 %t_3_3 = 0
-$f33_5 = Call 22(1048576, %al_2_2, F_VER.off, F_VER.len)
-$f33_6 = CmpEq $f33_5 1
-If $f33_6
+$f36_5 = Call 22(1048576, %al_2_2, F_VER.off, F_VER.len)
+$f36_6 = CmpEq $f36_5 1
+If $f36_6
 %t_3_3 = 1
 Else
-$f33_7 = Call 22(1048576, %al_2_2, F_V.off, F_V.len)
-$f33_8 = CmpEq $f33_7 1
-If $f33_8
+$f36_7 = Call 22(1048576, %al_2_2, F_V.off, F_V.len)
+$f36_8 = CmpEq $f36_7 1
+If $f36_8
 %t_3_3 = 1
 End
 End
-$f33_9 = CmpEq %t_3_3 1
-If $f33_9
-$f33_10 = Call 19(0, S_VER.off, S_VER.len)
-$f33_11 = Call 18(1, 0, S_VER.len)
+$f36_9 = CmpEq %t_3_3 1
+If $f36_9
+$f36_10 = Call 19(0, S_VER.off, S_VER.len)
+$f36_11 = Call 18(1, 0, S_VER.len)
 SysExit 0
 End
 %t_4_4 = 0
-$f33_12 = Call 22(1048576, %al_2_2, F_HELP.off, F_HELP.len)
-$f33_13 = CmpEq $f33_12 1
-If $f33_13
+$f36_12 = Call 22(1048576, %al_2_2, F_HELP.off, F_HELP.len)
+$f36_13 = CmpEq $f36_12 1
+If $f36_13
 %t_4_4 = 1
 Else
-$f33_14 = Call 22(1048576, %al_2_2, F_H.off, F_H.len)
-$f33_15 = CmpEq $f33_14 1
-If $f33_15
+$f36_14 = Call 22(1048576, %al_2_2, F_H.off, F_H.len)
+$f36_15 = CmpEq $f36_14 1
+If $f36_15
 %t_4_4 = 1
 End
 End
-$f33_16 = CmpEq %t_4_4 1
-If $f33_16
-$f33_17 = Call 19(0, S_HELP.off, S_HELP.len)
-$f33_18 = Call 18(1, 0, S_HELP.len)
+$f36_16 = CmpEq %t_4_4 1
+If $f36_16
+$f36_17 = Call 19(0, S_HELP.off, S_HELP.len)
+$f36_18 = Call 18(1, 0, S_HELP.len)
 SysExit 0
 End
-$f33_19 = Call 22(1048576, %al_2_2, F_DD.off, F_DD.len)
-$f33_20 = CmpEq $f33_19 1
-If $f33_20
+$f36_19 = Call 22(1048576, %al_2_2, F_DD.off, F_DD.len)
+$f36_20 = CmpEq $f36_19 1
+If $f36_20
 %ai_1_1 = Add %ai_1_1 1
-$f33_21 = CmpLt %ai_1_1 %argc_0_0
-If $f33_21
-$f33_22 = SysArgv %ai_1_1 27 1052672 4000
-_ = RegionStore i64x1 29 3 $f33_22
+$f36_22 = CmpLt %ai_1_1 %argc_0_0
+$f36_21 = MaskNot $f36_22
+If $f36_21
+$f36_23 = Call 33()
 End
-Else
-$f33_23 = Call 23(1048576, %al_2_2, F_DD_EQ.off, F_DD_EQ.len)
-$f33_24 = CmpEq $f33_23 1
-If $f33_24
-$f33_25 = Sub %al_2_2 F_DD_EQ.len
-%vl_5_5 = $f33_25
-%k_6_6 = 0
-Block
-Loop proof=0
-$f33_26 = CmpLt %k_6_6 %vl_5_5
-$f33_27 = MaskNot $f33_26
-BrIf $f33_27 1
-Block
-$f33_28 = Add 1052672 %k_6_6
-$f33_29 = Add 1048576 F_DD_EQ.len
-$f33_30 = Add $f33_29 %k_6_6
-$f33_31 = RegionLoad u8x1 27 $f33_30
-$f33_32 = Cast $f33_31
-$f33_33 = Cast u8x1 $f33_32
-_ = RegionStore u8x1 27 $f33_28 $f33_33
-%k_6_6 = Add %k_6_6 1
-End
-Br 0
-End
+$f36_24 = SysArgv %ai_1_1 27 1052672 4000
+%vl_5_5 = $f36_24
+$f36_25 = Call 35(1052672, %vl_5_5)
+$f36_27 = CmpEq $f36_25 1
+$f36_26 = MaskNot $f36_27
+If $f36_26
+$f36_28 = Call 33()
 End
 _ = RegionStore i64x1 29 3 %vl_5_5
 Else
-$f33_34 = Call 22(1048576, %al_2_2, F_SS.off, F_SS.len)
-$f33_35 = CmpEq $f33_34 1
-If $f33_35
-%ai_1_1 = Add %ai_1_1 1
-$f33_36 = CmpLt %ai_1_1 %argc_0_0
-If $f33_36
-$f33_37 = SysArgv %ai_1_1 27 1060864 128
-%vl_5_7 = $f33_37
-$f33_38 = Call 25(1060864, %vl_5_7)
-%b_6_8 = $f33_38
-$f33_39 = CmpLt %b_6_8 0
-If $f33_39
-$f33_40 = Call 32()
-End
-_ = RegionStore i64x1 29 5 %b_6_8
-End
-Else
-$f33_41 = Call 23(1048576, %al_2_2, F_SS_EQ.off, F_SS_EQ.len)
-$f33_42 = CmpEq $f33_41 1
-If $f33_42
-$f33_43 = Sub %al_2_2 F_SS_EQ.len
-%vl_5_9 = $f33_43
-$f33_44 = Add 1048576 F_SS_EQ.len
-$f33_45 = Call 25($f33_44, %vl_5_9)
-%b_6_10 = $f33_45
-$f33_46 = CmpLt %b_6_10 0
-If $f33_46
-$f33_47 = Call 32()
-End
-_ = RegionStore i64x1 29 5 %b_6_10
-Else
-$f33_48 = Call 22(1048576, %al_2_2, F_SD.off, F_SD.len)
-$f33_49 = CmpEq $f33_48 1
-If $f33_49
-%ai_1_1 = Add %ai_1_1 1
-$f33_50 = CmpLt %ai_1_1 %argc_0_0
-If $f33_50
-$f33_51 = SysArgv %ai_1_1 27 1056768 4000
-_ = RegionStore i64x1 29 4 $f33_51
-End
-Else
-$f33_52 = Call 23(1048576, %al_2_2, F_SD_EQ.off, F_SD_EQ.len)
-$f33_53 = CmpEq $f33_52 1
-If $f33_53
-$f33_54 = Sub %al_2_2 F_SD_EQ.len
-%vl_5_11 = $f33_54
-%k_6_12 = 0
+$f36_29 = Call 23(1048576, %al_2_2, F_DD_EQ.off, F_DD_EQ.len)
+$f36_30 = CmpEq $f36_29 1
+If $f36_30
+$f36_31 = Sub %al_2_2 F_DD_EQ.len
+%vl_5_6 = $f36_31
+%k_6_7 = 0
 Block
 Loop proof=0
-$f33_55 = CmpLt %k_6_12 %vl_5_11
-$f33_56 = MaskNot $f33_55
-BrIf $f33_56 1
+$f36_32 = CmpLt %k_6_7 %vl_5_6
+$f36_33 = MaskNot $f36_32
+BrIf $f36_33 1
 Block
-$f33_57 = Add 1056768 %k_6_12
-$f33_58 = Add 1048576 F_SD_EQ.len
-$f33_59 = Add $f33_58 %k_6_12
-$f33_60 = RegionLoad u8x1 27 $f33_59
-$f33_61 = Cast $f33_60
-$f33_62 = Cast u8x1 $f33_61
-_ = RegionStore u8x1 27 $f33_57 $f33_62
-%k_6_12 = Add %k_6_12 1
+$f36_34 = Add 1052672 %k_6_7
+$f36_35 = Add 1048576 F_DD_EQ.len
+$f36_36 = Add $f36_35 %k_6_7
+$f36_37 = RegionLoad u8x1 27 $f36_36
+$f36_38 = Cast $f36_37
+$f36_39 = Cast u8x1 $f36_38
+_ = RegionStore u8x1 27 $f36_34 $f36_39
+%k_6_7 = Add %k_6_7 1
 End
 Br 0
 End
 End
-_ = RegionStore i64x1 29 4 %vl_5_11
+$f36_40 = Call 35(1052672, %vl_5_6)
+$f36_42 = CmpEq $f36_40 1
+$f36_41 = MaskNot $f36_42
+If $f36_41
+$f36_43 = Call 33()
+End
+_ = RegionStore i64x1 29 3 %vl_5_6
+Else
+$f36_44 = Call 22(1048576, %al_2_2, F_SS.off, F_SS.len)
+$f36_45 = CmpEq $f36_44 1
+If $f36_45
+%ai_1_1 = Add %ai_1_1 1
+$f36_46 = CmpLt %ai_1_1 %argc_0_0
+If $f36_46
+$f36_47 = SysArgv %ai_1_1 27 1060864 128
+%vl_5_8 = $f36_47
+$f36_48 = Call 25(1060864, %vl_5_8)
+%b_6_9 = $f36_48
+$f36_49 = CmpLt %b_6_9 0
+If $f36_49
+$f36_50 = Call 32()
+End
+_ = RegionStore i64x1 29 5 %b_6_9
+End
+Else
+$f36_51 = Call 23(1048576, %al_2_2, F_SS_EQ.off, F_SS_EQ.len)
+$f36_52 = CmpEq $f36_51 1
+If $f36_52
+$f36_53 = Sub %al_2_2 F_SS_EQ.len
+%vl_5_10 = $f36_53
+$f36_54 = Add 1048576 F_SS_EQ.len
+$f36_55 = Call 25($f36_54, %vl_5_10)
+%b_6_11 = $f36_55
+$f36_56 = CmpLt %b_6_11 0
+If $f36_56
+$f36_57 = Call 32()
+End
+_ = RegionStore i64x1 29 5 %b_6_11
+Else
+$f36_58 = Call 22(1048576, %al_2_2, F_SD.off, F_SD.len)
+$f36_59 = CmpEq $f36_58 1
+If $f36_59
+%ai_1_1 = Add %ai_1_1 1
+$f36_60 = CmpLt %ai_1_1 %argc_0_0
+If $f36_60
+$f36_61 = SysArgv %ai_1_1 27 1056768 4000
+_ = RegionStore i64x1 29 4 $f36_61
+End
+Else
+$f36_62 = Call 23(1048576, %al_2_2, F_SD_EQ.off, F_SD_EQ.len)
+$f36_63 = CmpEq $f36_62 1
+If $f36_63
+$f36_64 = Sub %al_2_2 F_SD_EQ.len
+%vl_5_12 = $f36_64
+%k_6_13 = 0
+Block
+Loop proof=0
+$f36_65 = CmpLt %k_6_13 %vl_5_12
+$f36_66 = MaskNot $f36_65
+BrIf $f36_66 1
+Block
+$f36_67 = Add 1056768 %k_6_13
+$f36_68 = Add 1048576 F_SD_EQ.len
+$f36_69 = Add $f36_68 %k_6_13
+$f36_70 = RegionLoad u8x1 27 $f36_69
+$f36_71 = Cast $f36_70
+$f36_72 = Cast u8x1 $f36_71
+_ = RegionStore u8x1 27 $f36_67 $f36_72
+%k_6_13 = Add %k_6_13 1
+End
+Br 0
+End
+End
+_ = RegionStore i64x1 29 4 %vl_5_12
 End
 End
 End
@@ -2091,221 +2488,227 @@ End
 Br 0
 End
 End
-$f33_63 = RegionLoad i64x1 29 3
-$f33_65 = CmpGt $f33_63 0
-$f33_64 = MaskNot $f33_65
-If $f33_64
-$f33_66 = Call 24(E_DD_RS.off, E_DD_RS.len, 1052672, 3900)
-%n_2_13 = $f33_66
-$f33_68 = CmpGt %n_2_13 0
-$f33_67 = MaskNot $f33_68
-If $f33_67
-$f33_69 = Call 24(E_DD_LG.off, E_DD_LG.len, 1052672, 3900)
-%n_2_13 = $f33_69
+$f36_73 = RegionLoad i64x1 29 3
+$f36_75 = CmpGt $f36_73 0
+$f36_74 = MaskNot $f36_75
+If $f36_74
+$f36_76 = Call 24(E_DD_RS.off, E_DD_RS.len, 1052672, 3900)
+%n_2_14 = $f36_76
+$f36_78 = CmpGt %n_2_14 0
+$f36_77 = MaskNot $f36_78
+If $f36_77
+$f36_79 = Call 24(E_DD_LG.off, E_DD_LG.len, 1052672, 3900)
+%n_2_14 = $f36_79
 End
-$f33_70 = CmpGt %n_2_13 0
-If $f33_70
-_ = RegionStore i64x1 29 3 %n_2_13
+$f36_80 = CmpGt %n_2_14 0
+If $f36_80
+$f36_81 = Call 35(1052672, %n_2_14)
+$f36_83 = CmpEq $f36_81 1
+$f36_82 = MaskNot $f36_83
+If $f36_82
+$f36_84 = Call 33()
+End
+_ = RegionStore i64x1 29 3 %n_2_14
 End
 End
-$f33_71 = RegionLoad i64x1 29 5
-$f33_72 = CmpLt $f33_71 0
-If $f33_72
-$f33_73 = Call 24(E_SS_RS.off, E_SS_RS.len, 1060864, 128)
-%n_2_14 = $f33_73
-$f33_75 = CmpGt %n_2_14 0
-$f33_74 = MaskNot $f33_75
-If $f33_74
-$f33_76 = Call 24(E_SS_LG.off, E_SS_LG.len, 1060864, 128)
-%n_2_14 = $f33_76
+$f36_85 = RegionLoad i64x1 29 5
+$f36_86 = CmpLt $f36_85 0
+If $f36_86
+$f36_87 = Call 24(E_SS_RS.off, E_SS_RS.len, 1060864, 128)
+%n_2_15 = $f36_87
+$f36_89 = CmpGt %n_2_15 0
+$f36_88 = MaskNot $f36_89
+If $f36_88
+$f36_90 = Call 24(E_SS_LG.off, E_SS_LG.len, 1060864, 128)
+%n_2_15 = $f36_90
 End
-$f33_77 = CmpGt %n_2_14 0
-If $f33_77
-$f33_78 = Call 25(1060864, %n_2_14)
-%b_3_15 = $f33_78
-$f33_79 = CmpLt %b_3_15 0
-If $f33_79
-$f33_80 = Call 32()
+$f36_91 = CmpGt %n_2_15 0
+If $f36_91
+$f36_92 = Call 25(1060864, %n_2_15)
+%b_3_16 = $f36_92
+$f36_93 = CmpLt %b_3_16 0
+If $f36_93
+$f36_94 = Call 32()
 End
-_ = RegionStore i64x1 29 5 %b_3_15
+_ = RegionStore i64x1 29 5 %b_3_16
 Else
 _ = RegionStore i64x1 29 5 0
 End
 End
-$f33_81 = RegionLoad i64x1 29 4
-$f33_83 = CmpGt $f33_81 0
-$f33_82 = MaskNot $f33_83
-If $f33_82
-$f33_84 = Call 24(E_SD_RS.off, E_SD_RS.len, 1056768, 3900)
-%n_2_16 = $f33_84
-$f33_86 = CmpGt %n_2_16 0
-$f33_85 = MaskNot $f33_86
-If $f33_85
-$f33_87 = Call 24(E_SD_LG.off, E_SD_LG.len, 1056768, 3900)
-%n_2_16 = $f33_87
+$f36_95 = RegionLoad i64x1 29 4
+$f36_97 = CmpGt $f36_95 0
+$f36_96 = MaskNot $f36_97
+If $f36_96
+$f36_98 = Call 24(E_SD_RS.off, E_SD_RS.len, 1056768, 3900)
+%n_2_17 = $f36_98
+$f36_100 = CmpGt %n_2_17 0
+$f36_99 = MaskNot $f36_100
+If $f36_99
+$f36_101 = Call 24(E_SD_LG.off, E_SD_LG.len, 1056768, 3900)
+%n_2_17 = $f36_101
 End
-$f33_88 = CmpGt %n_2_16 0
-If $f33_88
-_ = RegionStore i64x1 29 4 %n_2_16
+$f36_102 = CmpGt %n_2_17 0
+If $f36_102
+_ = RegionStore i64x1 29 4 %n_2_17
 Else
-$f33_89 = RegionLoad i64x1 29 3
-$f33_90 = CmpGt $f33_89 0
-If $f33_90
-$f33_91 = RegionLoad i64x1 29 3
-%dl_3_17 = $f33_91
-%sep_4_18 = 47
-%si_5_19 = 0
+$f36_103 = RegionLoad i64x1 29 3
+$f36_104 = CmpGt $f36_103 0
+If $f36_104
+$f36_105 = RegionLoad i64x1 29 3
+%dl_3_18 = $f36_105
+%sep_4_19 = 47
+%si_5_20 = 0
 Block
 Loop proof=0
-$f33_92 = CmpLt %si_5_19 %dl_3_17
-$f33_93 = MaskNot $f33_92
-BrIf $f33_93 1
+$f36_106 = CmpLt %si_5_20 %dl_3_18
+$f36_107 = MaskNot $f36_106
+BrIf $f36_107 1
 Block
-$f33_94 = Add 1052672 %si_5_19
-$f33_95 = RegionLoad u8x1 27 $f33_94
-$f33_96 = Cast $f33_95
-$f33_97 = CmpEq $f33_96 92
-If $f33_97
-%sep_4_18 = 92
+$f36_108 = Add 1052672 %si_5_20
+$f36_109 = RegionLoad u8x1 27 $f36_108
+$f36_110 = Cast $f36_109
+$f36_111 = CmpEq $f36_110 92
+If $f36_111
+%sep_4_19 = 92
 Br 3
 End
-%si_5_19 = Add %si_5_19 1
+%si_5_20 = Add %si_5_20 1
 End
 Br 0
 End
 End
 Block
 Loop proof=0
-%t_6_20 = 0
-$f33_98 = CmpGt %dl_3_17 1
-If $f33_98
-%t_7_21 = 0
-$f33_99 = Add 1052672 %dl_3_17
-$f33_100 = Sub $f33_99 1
-$f33_101 = RegionLoad u8x1 27 $f33_100
-$f33_102 = Cast $f33_101
-$f33_103 = CmpEq $f33_102 47
-If $f33_103
-%t_7_21 = 1
+%t_6_21 = 0
+$f36_112 = CmpGt %dl_3_18 1
+If $f36_112
+%t_7_22 = 0
+$f36_113 = Add 1052672 %dl_3_18
+$f36_114 = Sub $f36_113 1
+$f36_115 = RegionLoad u8x1 27 $f36_114
+$f36_116 = Cast $f36_115
+$f36_117 = CmpEq $f36_116 47
+If $f36_117
+%t_7_22 = 1
 Else
-$f33_104 = Add 1052672 %dl_3_17
-$f33_105 = Sub $f33_104 1
-$f33_106 = RegionLoad u8x1 27 $f33_105
-$f33_107 = Cast $f33_106
-$f33_108 = CmpEq $f33_107 92
-If $f33_108
-%t_7_21 = 1
+$f36_118 = Add 1052672 %dl_3_18
+$f36_119 = Sub $f36_118 1
+$f36_120 = RegionLoad u8x1 27 $f36_119
+$f36_121 = Cast $f36_120
+$f36_122 = CmpEq $f36_121 92
+If $f36_122
+%t_7_22 = 1
 End
 End
-$f33_109 = CmpEq %t_7_21 1
-If $f33_109
-%t_6_20 = 1
+$f36_123 = CmpEq %t_7_22 1
+If $f36_123
+%t_6_21 = 1
 End
 End
-$f33_110 = CmpEq %t_6_20 1
-$f33_111 = MaskNot $f33_110
-BrIf $f33_111 1
+$f36_124 = CmpEq %t_6_21 1
+$f36_125 = MaskNot $f36_124
+BrIf $f36_125 1
 Block
-%t_8_22 = 0
-$f33_112 = CmpEq %dl_3_17 3
-If $f33_112
-$f33_113 = RegionLoad u8x1 27 1052673
-$f33_114 = Cast $f33_113
-$f33_115 = CmpEq $f33_114 58
-If $f33_115
-%t_8_22 = 1
+%t_8_23 = 0
+$f36_126 = CmpEq %dl_3_18 3
+If $f36_126
+$f36_127 = RegionLoad u8x1 27 1052673
+$f36_128 = Cast $f36_127
+$f36_129 = CmpEq $f36_128 58
+If $f36_129
+%t_8_23 = 1
 End
 End
-$f33_116 = CmpEq %t_8_22 1
-If $f33_116
+$f36_130 = CmpEq %t_8_23 1
+If $f36_130
 Br 3
 End
-%dl_3_17 = Sub %dl_3_17 1
+%dl_3_18 = Sub %dl_3_18 1
 End
 Br 0
 End
 End
-%k_8_23 = 0
+%k_8_24 = 0
 Block
 Loop proof=0
-$f33_117 = CmpLt %k_8_23 %dl_3_17
-$f33_118 = MaskNot $f33_117
-BrIf $f33_118 1
+$f36_131 = CmpLt %k_8_24 %dl_3_18
+$f36_132 = MaskNot $f36_131
+BrIf $f36_132 1
 Block
-$f33_119 = Add 1056768 %k_8_23
-$f33_120 = Add 1052672 %k_8_23
-$f33_121 = RegionLoad u8x1 27 $f33_120
-$f33_122 = Cast $f33_121
-$f33_123 = Cast u8x1 $f33_122
-_ = RegionStore u8x1 27 $f33_119 $f33_123
-%k_8_23 = Add %k_8_23 1
+$f36_133 = Add 1056768 %k_8_24
+$f36_134 = Add 1052672 %k_8_24
+$f36_135 = RegionLoad u8x1 27 $f36_134
+$f36_136 = Cast $f36_135
+$f36_137 = Cast u8x1 $f36_136
+_ = RegionStore u8x1 27 $f36_133 $f36_137
+%k_8_24 = Add %k_8_24 1
 End
 Br 0
 End
 End
-%pos_9_24 = %dl_3_17
-%t_10_25 = 0
-%t_11_26 = 0
-$f33_124 = CmpGt %pos_9_24 0
-If $f33_124
-$f33_125 = Add 1056768 %pos_9_24
-$f33_126 = Sub $f33_125 1
-$f33_127 = RegionLoad u8x1 27 $f33_126
-$f33_128 = Cast $f33_127
-$f33_130 = CmpEq $f33_128 47
-$f33_129 = MaskNot $f33_130
-If $f33_129
-%t_11_26 = 1
+%pos_9_25 = %dl_3_18
+%t_10_26 = 0
+%t_11_27 = 0
+$f36_138 = CmpGt %pos_9_25 0
+If $f36_138
+$f36_139 = Add 1056768 %pos_9_25
+$f36_140 = Sub $f36_139 1
+$f36_141 = RegionLoad u8x1 27 $f36_140
+$f36_142 = Cast $f36_141
+$f36_144 = CmpEq $f36_142 47
+$f36_143 = MaskNot $f36_144
+If $f36_143
+%t_11_27 = 1
 End
 End
-$f33_131 = CmpEq %t_11_26 1
-If $f33_131
-$f33_132 = Add 1056768 %pos_9_24
-$f33_133 = Sub $f33_132 1
-$f33_134 = RegionLoad u8x1 27 $f33_133
-$f33_135 = Cast $f33_134
-$f33_137 = CmpEq $f33_135 92
-$f33_136 = MaskNot $f33_137
-If $f33_136
-%t_10_25 = 1
+$f36_145 = CmpEq %t_11_27 1
+If $f36_145
+$f36_146 = Add 1056768 %pos_9_25
+$f36_147 = Sub $f36_146 1
+$f36_148 = RegionLoad u8x1 27 $f36_147
+$f36_149 = Cast $f36_148
+$f36_151 = CmpEq $f36_149 92
+$f36_150 = MaskNot $f36_151
+If $f36_150
+%t_10_26 = 1
 End
 End
-$f33_138 = CmpEq %t_10_25 1
-If $f33_138
-$f33_139 = Add 1056768 %pos_9_24
-$f33_140 = Cast u8x1 %sep_4_18
-_ = RegionStore u8x1 27 $f33_139 $f33_140
-%pos_9_24 = Add %pos_9_24 1
+$f36_152 = CmpEq %t_10_26 1
+If $f36_152
+$f36_153 = Add 1056768 %pos_9_25
+$f36_154 = Cast u8x1 %sep_4_19
+_ = RegionStore u8x1 27 $f36_153 $f36_154
+%pos_9_25 = Add %pos_9_25 1
 End
-%k_8_23 = 0
+%k_8_24 = 0
 Block
 Loop proof=0
-$f33_141 = CmpLt %k_8_23 S_SECRETS_NAME.len
-$f33_142 = MaskNot $f33_141
-BrIf $f33_142 1
+$f36_155 = CmpLt %k_8_24 S_SECRETS_NAME.len
+$f36_156 = MaskNot $f36_155
+BrIf $f36_156 1
 Block
-$f33_143 = Add 1056768 %pos_9_24
-$f33_144 = Add $f33_143 %k_8_23
-$f33_145 = Add S_SECRETS_NAME.off %k_8_23
-$f33_146 = ConstDataLoad u8x1 0 $f33_145
-$f33_147 = Cast $f33_146
-$f33_148 = Cast u8x1 $f33_147
-_ = RegionStore u8x1 27 $f33_144 $f33_148
-%k_8_23 = Add %k_8_23 1
+$f36_157 = Add 1056768 %pos_9_25
+$f36_158 = Add $f36_157 %k_8_24
+$f36_159 = Add S_SECRETS_NAME.off %k_8_24
+$f36_160 = ConstDataLoad u8x1 0 $f36_159
+$f36_161 = Cast $f36_160
+$f36_162 = Cast u8x1 $f36_161
+_ = RegionStore u8x1 27 $f36_158 $f36_162
+%k_8_24 = Add %k_8_24 1
 End
 Br 0
 End
 End
-$f33_149 = Add %pos_9_24 S_SECRETS_NAME.len
-_ = RegionStore i64x1 29 4 $f33_149
+$f36_163 = Add %pos_9_25 S_SECRETS_NAME.len
+_ = RegionStore i64x1 29 4 $f36_163
 End
 End
 End
 Return 0
 End 0
 
-# func 34: pump_stdin_once
-$fn_34 = Func 34
+# func 37: pump_stdin_once
+$fn_37 = Func 37
 local %fill_0_0 = 0
 local %rem_cap_1_1 = 1
 local %t_2_2 = 2
@@ -2319,58 +2722,58 @@ local %consumed_8_9 = 8
 local %left_9_10 = 9
 local %sh_10_11 = 10
 local %z_11_12 = 11
-$f34_1 = RegionLoad i64x1 29 0
-%fill_0_0 = $f34_1
-$f34_2 = Sub 1048576 %fill_0_0
-%rem_cap_1_1 = $f34_2
-$f34_4 = CmpGt %rem_cap_1_1 0
-$f34_3 = MaskNot $f34_4
-If $f34_3
+$f37_1 = RegionLoad i64x1 29 0
+%fill_0_0 = $f37_1
+$f37_2 = Sub 1048576 %fill_0_0
+%rem_cap_1_1 = $f37_2
+$f37_4 = CmpGt %rem_cap_1_1 0
+$f37_3 = MaskNot $f37_4
+If $f37_3
 Return 0
 End
-$f34_5 = CmpGt %rem_cap_1_1 65536
-If $f34_5
+$f37_5 = CmpGt %rem_cap_1_1 65536
+If $f37_5
 %t_2_2 = 65536
 Else
 %t_2_2 = %rem_cap_1_1
 End
 %rcap_3_3 = %t_2_2
-$f34_6 = ConstI64 i64x1 const_i64=0
-$f34_7 = Add %fill_0_0 0
-$f34_8 = Add %rcap_3_3 0
-$f34_9 = Add %rcap_3_3 0
-$f34_10 = FfiBuf i64x1 a=27 b=ptr_mut c=$f34_7 d=$f34_8
-$f34_11 = FfiCall i64x1 a=0 b=$f34_6 c=$f34_10 d=$f34_9
-%n_4_4 = $f34_11
-$f34_13 = CmpGt %n_4_4 0
-$f34_12 = MaskNot $f34_13
-If $f34_12
+$f37_6 = ConstI64 i64x1 const_i64=0
+$f37_7 = Add %fill_0_0 0
+$f37_8 = Add %rcap_3_3 0
+$f37_9 = Add %rcap_3_3 0
+$f37_10 = FfiBuf i64x1 a=27 b=ptr_mut c=$f37_7 d=$f37_8
+$f37_11 = FfiCall i64x1 a=0 b=$f37_6 c=$f37_10 d=$f37_9
+%n_4_4 = $f37_11
+$f37_13 = CmpGt %n_4_4 0
+$f37_12 = MaskNot $f37_13
+If $f37_12
 _ = RegionStore i64x1 29 1 1
 Return 0
 End
-$f34_14 = Add %fill_0_0 %n_4_4
-_ = RegionStore i64x1 29 0 $f34_14
+$f37_14 = Add %fill_0_0 %n_4_4
+_ = RegionStore i64x1 29 0 $f37_14
 Block
 Loop proof=0
-$f34_15 = CmpEq 1 0
-$f34_16 = MaskNot $f34_15
-$f34_17 = MaskNot $f34_16
-BrIf $f34_17 1
+$f37_15 = CmpEq 1 0
+$f37_16 = MaskNot $f37_15
+$f37_17 = MaskNot $f37_16
+BrIf $f37_17 1
 Block
-$f34_18 = RegionLoad i64x1 29 0
-%cur_fill_5_5 = $f34_18
+$f37_18 = RegionLoad i64x1 29 0
+%cur_fill_5_5 = $f37_18
 %nl_6_6 = -1
 %si_7_7 = 0
 Block
 Loop proof=0
-$f34_19 = CmpLt %si_7_7 %cur_fill_5_5
-$f34_20 = MaskNot $f34_19
-BrIf $f34_20 1
+$f37_19 = CmpLt %si_7_7 %cur_fill_5_5
+$f37_20 = MaskNot $f37_19
+BrIf $f37_20 1
 Block
-$f34_21 = RegionLoad u8x1 27 %si_7_7
-$f34_22 = Cast $f34_21
-$f34_23 = CmpEq $f34_22 10
-If $f34_23
+$f37_21 = RegionLoad u8x1 27 %si_7_7
+$f37_22 = Cast $f37_21
+$f37_23 = CmpEq $f37_22 10
+If $f37_23
 %nl_6_6 = %si_7_7
 Br 3
 End
@@ -2379,63 +2782,63 @@ End
 Br 0
 End
 End
-$f34_24 = CmpLt %nl_6_6 0
-If $f34_24
-$f34_26 = CmpLt %cur_fill_5_5 1048576
-$f34_25 = MaskNot $f34_26
-If $f34_25
-$f34_27 = RegionLoad i64x1 29 2
-$f34_28 = CmpEq $f34_27 0
-If $f34_28
+$f37_24 = CmpLt %nl_6_6 0
+If $f37_24
+$f37_26 = CmpLt %cur_fill_5_5 1048576
+$f37_25 = MaskNot $f37_26
+If $f37_25
+$f37_27 = RegionLoad i64x1 29 2
+$f37_28 = CmpEq $f37_27 0
+If $f37_28
 %i_8_8 = 0
 Block
 Loop proof=0
-$f34_29 = CmpLt %i_8_8 S_NULL.len
-$f34_30 = MaskNot $f34_29
-BrIf $f34_30 1
+$f37_29 = CmpLt %i_8_8 S_NULL.len
+$f37_30 = MaskNot $f37_29
+BrIf $f37_30 1
 Block
-$f34_31 = Add 1080000 %i_8_8
-$f34_32 = Add S_NULL.off %i_8_8
-$f34_33 = ConstDataLoad u8x1 0 $f34_32
-$f34_34 = Cast $f34_33
-$f34_35 = Cast u8x1 $f34_34
-_ = RegionStore u8x1 27 $f34_31 $f34_35
+$f37_31 = Add 1080000 %i_8_8
+$f37_32 = Add S_NULL.off %i_8_8
+$f37_33 = ConstDataLoad u8x1 0 $f37_32
+$f37_34 = Cast $f37_33
+$f37_35 = Cast u8x1 $f37_34
+_ = RegionStore u8x1 27 $f37_31 $f37_35
 %i_8_8 = Add %i_8_8 1
 End
 Br 0
 End
 End
-$f34_36 = Call 26(S_NULL.len, -106, ERR_TOO_LONG.off, ERR_TOO_LONG.len)
+$f37_36 = Call 26(S_NULL.len, -106, ERR_TOO_LONG.off, ERR_TOO_LONG.len)
 _ = RegionStore i64x1 29 2 1
 End
 _ = RegionStore i64x1 29 0 0
 End
 Br 3
 End
-$f34_37 = RegionLoad i64x1 29 2
-$f34_38 = CmpEq $f34_37 1
-If $f34_38
+$f37_37 = RegionLoad i64x1 29 2
+$f37_38 = CmpEq $f37_37 1
+If $f37_38
 _ = RegionStore i64x1 29 2 0
 Else
-$f34_39 = Call 31(%nl_6_6)
+$f37_39 = Call 31(%nl_6_6)
 End
-$f34_40 = Add %nl_6_6 1
-%consumed_8_9 = $f34_40
-$f34_41 = RegionLoad i64x1 29 0
-$f34_42 = Sub $f34_41 %consumed_8_9
-%left_9_10 = $f34_42
+$f37_40 = Add %nl_6_6 1
+%consumed_8_9 = $f37_40
+$f37_41 = RegionLoad i64x1 29 0
+$f37_42 = Sub $f37_41 %consumed_8_9
+%left_9_10 = $f37_42
 %sh_10_11 = 0
 Block
 Loop proof=0
-$f34_43 = CmpLt %sh_10_11 %left_9_10
-$f34_44 = MaskNot $f34_43
-BrIf $f34_44 1
+$f37_43 = CmpLt %sh_10_11 %left_9_10
+$f37_44 = MaskNot $f37_43
+BrIf $f37_44 1
 Block
-$f34_45 = Add %consumed_8_9 %sh_10_11
-$f34_46 = RegionLoad u8x1 27 $f34_45
-$f34_47 = Cast $f34_46
-$f34_48 = Cast u8x1 $f34_47
-_ = RegionStore u8x1 27 %sh_10_11 $f34_48
+$f37_45 = Add %consumed_8_9 %sh_10_11
+$f37_46 = RegionLoad u8x1 27 $f37_45
+$f37_47 = Cast $f37_46
+$f37_48 = Cast u8x1 $f37_47
+_ = RegionStore u8x1 27 %sh_10_11 $f37_48
 %sh_10_11 = Add %sh_10_11 1
 End
 Br 0
@@ -2444,13 +2847,13 @@ End
 %z_11_12 = 0
 Block
 Loop proof=0
-$f34_49 = CmpLt %z_11_12 %consumed_8_9
-$f34_50 = MaskNot $f34_49
-BrIf $f34_50 1
+$f37_49 = CmpLt %z_11_12 %consumed_8_9
+$f37_50 = MaskNot $f37_49
+BrIf $f37_50 1
 Block
-$f34_51 = Add %left_9_10 %z_11_12
-$f34_52 = Cast u8x1 0
-_ = RegionStore u8x1 27 $f34_51 $f34_52
+$f37_51 = Add %left_9_10 %z_11_12
+$f37_52 = Cast u8x1 0
+_ = RegionStore u8x1 27 $f37_51 $f37_52
 %z_11_12 = Add %z_11_12 1
 End
 Br 0
@@ -2464,8 +2867,8 @@ End
 Return 0
 End 0
 
-# func 35: main
-$fn_35 = Func 35
+# func 38: main
+$fn_38 = Func 38
 local %sdir_len_0_0 = 0
 local %i_1_1 = 1
 local %ddir_len_1_2 = 1
@@ -2477,19 +2880,19 @@ local %prc_5_7 = 5
 local %rev0_6_8 = 6
 local %t_7_9 = 7
 local %rev1_8_10 = 8
-$f35_1 = RegionLen 27
-$f35_2 = CmpLt $f35_1 1114112
-If $f35_2
+$f38_1 = RegionLen 27
+$f38_2 = CmpLt $f38_1 1114112
+If $f38_2
 _ = RegionNew u8x1 27 1114112
 End
-$f35_3 = RegionLen 28
-$f35_4 = CmpLt $f35_3 1048576
-If $f35_4
+$f38_3 = RegionLen 28
+$f38_4 = CmpLt $f38_3 1048576
+If $f38_4
 _ = RegionNew u8x1 28 1048576
 End
-$f35_5 = RegionLen 29
-$f35_6 = CmpLt $f35_5 64
-If $f35_6
+$f38_5 = RegionLen 29
+$f38_6 = CmpLt $f38_5 64
+If $f38_6
 _ = RegionNew i64x1 29 64
 End
 _ = RegionStore i64x1 29 0 0
@@ -2498,64 +2901,64 @@ _ = RegionStore i64x1 29 2 0
 _ = RegionStore i64x1 29 3 0
 _ = RegionStore i64x1 29 4 0
 _ = RegionStore i64x1 29 5 -1
-$f35_7 = Call 33()
-$f35_8 = Call 6()
-$f35_9 = RegionLoad i64x1 29 4
-%sdir_len_0_0 = $f35_9
-$f35_10 = CmpGt %sdir_len_0_0 0
-If $f35_10
+$f38_7 = Call 36()
+$f38_8 = Call 6()
+$f38_9 = RegionLoad i64x1 29 4
+%sdir_len_0_0 = $f38_9
+$f38_10 = CmpGt %sdir_len_0_0 0
+If $f38_10
 %i_1_1 = 0
 Block
 Loop proof=0
-$f35_11 = CmpLt %i_1_1 %sdir_len_0_0
-$f35_12 = MaskNot $f35_11
-BrIf $f35_12 1
+$f38_11 = CmpLt %i_1_1 %sdir_len_0_0
+$f38_12 = MaskNot $f38_11
+BrIf $f38_12 1
 Block
-$f35_13 = Add 1056768 %i_1_1
-$f35_14 = RegionLoad u8x1 27 $f35_13
-$f35_15 = Cast $f35_14
-$f35_16 = Cast u8x1 $f35_15
-_ = RegionStore u8x1 19 %i_1_1 $f35_16
+$f38_13 = Add 1056768 %i_1_1
+$f38_14 = RegionLoad u8x1 27 $f38_13
+$f38_15 = Cast $f38_14
+$f38_16 = Cast u8x1 $f38_15
+_ = RegionStore u8x1 19 %i_1_1 $f38_16
 %i_1_1 = Add %i_1_1 1
 End
 Br 0
 End
 End
 End
-$f35_17 = RegionLoad i64x1 29 5
-$f35_18 = Call 7($f35_17, %sdir_len_0_0, 0)
-$f35_19 = Call 8()
-$f35_20 = RegionLoad i64x1 29 3
-%ddir_len_1_2 = $f35_20
-$f35_21 = CmpGt %ddir_len_1_2 0
-If $f35_21
+$f38_17 = RegionLoad i64x1 29 5
+$f38_18 = Call 7($f38_17, %sdir_len_0_0, 0)
+$f38_19 = Call 8()
+$f38_20 = RegionLoad i64x1 29 3
+%ddir_len_1_2 = $f38_20
+$f38_21 = CmpGt %ddir_len_1_2 0
+If $f38_21
 %i_2_3 = 0
 Block
 Loop proof=0
-$f35_22 = CmpLt %i_2_3 %ddir_len_1_2
-$f35_23 = MaskNot $f35_22
-BrIf $f35_23 1
+$f38_22 = CmpLt %i_2_3 %ddir_len_1_2
+$f38_23 = MaskNot $f38_22
+BrIf $f38_23 1
 Block
-$f35_24 = Add 1052672 %i_2_3
-$f35_25 = RegionLoad u8x1 27 $f35_24
-$f35_26 = Cast $f35_25
-$f35_27 = Cast u8x1 $f35_26
-_ = RegionStore u8x1 25 %i_2_3 $f35_27
+$f38_24 = Add 1052672 %i_2_3
+$f38_25 = RegionLoad u8x1 27 $f38_24
+$f38_26 = Cast $f38_25
+$f38_27 = Cast u8x1 $f38_26
+_ = RegionStore u8x1 25 %i_2_3 $f38_27
 %i_2_3 = Add %i_2_3 1
 End
 Br 0
 End
 End
-$f35_28 = Call 9(%ddir_len_1_2)
+$f38_28 = Call 9(%ddir_len_1_2)
 %i_2_3 = 0
 Block
 Loop proof=0
-$f35_29 = CmpLt %i_2_3 %ddir_len_1_2
-$f35_30 = MaskNot $f35_29
-BrIf $f35_30 1
+$f38_29 = CmpLt %i_2_3 %ddir_len_1_2
+$f38_30 = MaskNot $f38_29
+BrIf $f38_30 1
 Block
-$f35_31 = Cast u8x1 0
-_ = RegionStore u8x1 25 %i_2_3 $f35_31
+$f38_31 = Cast u8x1 0
+_ = RegionStore u8x1 25 %i_2_3 $f38_31
 %i_2_3 = Add %i_2_3 1
 End
 Br 0
@@ -2564,84 +2967,84 @@ End
 End
 Block
 Loop proof=0
-$f35_32 = RegionLoad i64x1 29 1
-$f35_33 = CmpEq $f35_32 0
-$f35_34 = MaskNot $f35_33
-BrIf $f35_34 1
+$f38_32 = RegionLoad i64x1 29 1
+$f38_33 = CmpEq $f38_32 0
+$f38_34 = MaskNot $f38_33
+BrIf $f38_34 1
 Block
 _ = RegionStore i64x1 29 8 4294967296
 %nfds_2_4 = 1
-$f35_35 = Call 15()
-%lfd_3_5 = $f35_35
-$f35_37 = CmpLt %lfd_3_5 0
-$f35_36 = MaskNot $f35_37
-If $f35_36
-$f35_38 = BitOr %lfd_3_5 4294967296
-_ = RegionStore i64x1 29 9 $f35_38
+$f38_35 = Call 15()
+%lfd_3_5 = $f38_35
+$f38_37 = CmpLt %lfd_3_5 0
+$f38_36 = MaskNot $f38_37
+If $f38_36
+$f38_38 = BitOr %lfd_3_5 4294967296
+_ = RegionStore i64x1 29 9 $f38_38
 %nfds_2_4 = 2
 End
-$f35_39 = Call 17()
-$f35_40 = Call 12($f35_39)
-%wait_ms_4_6 = $f35_40
-$f35_41 = ConstI64 i64x1 const_i64=8
-$f35_42 = Add %nfds_2_4 0
-$f35_43 = Add %nfds_2_4 0
-$f35_44 = Add %wait_ms_4_6 0
-$f35_45 = FfiBuf i64x1 a=29 b=ptr_mut c=$f35_41 d=$f35_42
-$f35_46 = FfiCall i64x1 a=2 b=$f35_45 c=$f35_43 d=$f35_44
-$f35_47 = Shl $f35_46 32
-$f35_48 = ShrS $f35_47 32
-%prc_5_7 = $f35_48
-$f35_49 = CmpGt %prc_5_7 0
-If $f35_49
-$f35_50 = RegionLoad i64x1 29 8
-$f35_51 = ShrU $f35_50 48
-%rev0_6_8 = $f35_51
-$f35_52 = CmpGt %rev0_6_8 0
-If $f35_52
-$f35_53 = Call 34()
+$f38_39 = Call 17()
+$f38_40 = Call 12($f38_39)
+%wait_ms_4_6 = $f38_40
+$f38_41 = ConstI64 i64x1 const_i64=8
+$f38_42 = Add %nfds_2_4 0
+$f38_43 = Add %nfds_2_4 0
+$f38_44 = Add %wait_ms_4_6 0
+$f38_45 = FfiBuf i64x1 a=29 b=ptr_mut c=$f38_41 d=$f38_42
+$f38_46 = FfiCall i64x1 a=2 b=$f38_45 c=$f38_43 d=$f38_44
+$f38_47 = Shl $f38_46 32
+$f38_48 = ShrS $f38_47 32
+%prc_5_7 = $f38_48
+$f38_49 = CmpGt %prc_5_7 0
+If $f38_49
+$f38_50 = RegionLoad i64x1 29 8
+$f38_51 = ShrU $f38_50 48
+%rev0_6_8 = $f38_51
+$f38_52 = CmpGt %rev0_6_8 0
+If $f38_52
+$f38_53 = Call 37()
 End
 %t_7_9 = 0
-$f35_54 = CmpEq %nfds_2_4 2
-If $f35_54
-$f35_55 = RegionLoad i64x1 29 1
-$f35_56 = CmpEq $f35_55 0
-If $f35_56
+$f38_54 = CmpEq %nfds_2_4 2
+If $f38_54
+$f38_55 = RegionLoad i64x1 29 1
+$f38_56 = CmpEq $f38_55 0
+If $f38_56
 %t_7_9 = 1
 End
 End
-$f35_57 = CmpEq %t_7_9 1
-If $f35_57
-$f35_58 = RegionLoad i64x1 29 9
-$f35_59 = ShrU $f35_58 48
-%rev1_8_10 = $f35_59
-$f35_60 = CmpGt %rev1_8_10 0
-If $f35_60
-$f35_61 = Call 16()
-$f35_62 = CmpGt $f35_61 0
-If $f35_62
-$f35_63 = Call 28()
+$f38_57 = CmpEq %t_7_9 1
+If $f38_57
+$f38_58 = RegionLoad i64x1 29 9
+$f38_59 = ShrU $f38_58 48
+%rev1_8_10 = $f38_59
+$f38_60 = CmpGt %rev1_8_10 0
+If $f38_60
+$f38_61 = Call 16()
+$f38_62 = CmpGt $f38_61 0
+If $f38_62
+$f38_63 = Call 28()
 End
 End
 End
 End
-$f35_64 = RegionLoad i64x1 29 1
-$f35_65 = CmpEq $f35_64 0
-If $f35_65
-$f35_66 = Call 17()
-$f35_67 = Call 11($f35_66)
-$f35_68 = CmpGt $f35_67 0
-If $f35_68
-$f35_69 = Call 28()
+$f38_64 = RegionLoad i64x1 29 1
+$f38_65 = CmpEq $f38_64 0
+If $f38_65
+$f38_66 = Call 17()
+$f38_67 = Call 11($f38_66)
+$f38_68 = CmpGt $f38_67 0
+If $f38_68
+$f38_69 = Call 28()
 End
 End
 End
 Br 0
 End
 End
-$f35_70 = Call 14()
+$f38_70 = Call 14()
 SysExit 0
 Return 0
 End 0
 
-output $fn_35
+output $fn_38

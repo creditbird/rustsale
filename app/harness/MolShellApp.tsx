@@ -27,7 +27,7 @@ const wired = signal("wiring…");
 const pool = new WorkerPool({ readers: 0, timeoutMs: 5000, platform: "linux", spawn: fakeSpawn(() => new FakeWorker(settingsOps(db))) });
 
 const MOL_USER_ID = "00000000-0000-4000-8000-000000000001";
-const MOL_BASE_DIR = "/tmp/rs-mol-ishar-ui-data";
+const MOL_BASE_DIR = "/tmp/rs-mol-ui-data";
 
 // The account gate of the shell talks to the worker: answer it as a signed-in Google account.
 const snapshot = (authenticated: boolean) => ({

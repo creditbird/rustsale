@@ -64,11 +64,13 @@ ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
 ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
+ffi c_exit "libc.so.6" "_exit" (i) -> void;
 
 // CLI output strings
 data S_VER str "rsale-license-worker 0.1.0\n";
 data S_HELP str "rsale-license-worker 0.1.0 (pure Rul license worker)\nUsage:\n  rsale-license-worker [--stdio] [--data-dir <dir>] [--secret-store keyring|env|file] [--secrets-dir <dir>]\n  rsale-license-worker --version\n";
 data S_BAD_SS str "rsale-license-worker: unknown --secret-store (use keyring, env, or file)\n";
+data S_BAD_DD str "rsale-license-worker: invalid --data-dir (must be an absolute local path without '..' or UNC prefix)\n";
 
 // CLI flags
 data F_VER str "--version";
@@ -433,7 +435,44 @@ func handle_line(rlen) {
 func fail_bad_ss() {
   out_ap_cd(0, S_BAD_SS.off, S_BAD_SS.len);
   write_all(2, 0, S_BAD_SS.len);
-  sys_exit(64);
+  c_exit(64);
+  return 0;
+}
+
+func fail_bad_dd() {
+  out_ap_cd(0, S_BAD_DD.off, S_BAD_DD.len);
+  write_all(2, 0, S_BAD_DD.len);
+  c_exit(64);
+  return 0;
+}
+
+func has_dotdot_in(off, ln) {
+  let i = 0;
+  while (i + 1 < ln) {
+    if (lm_in[off + i] == 46 && lm_in[off + i + 1] == 46) {
+      let bef = (i == 0 || lm_in[off + i - 1] == 47 || lm_in[off + i - 1] == 92);
+      let aft = (i + 2 >= ln || lm_in[off + i + 2] == 47 || lm_in[off + i + 2] == 92);
+      if (bef && aft) { return 1; }
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+func is_valid_data_dir_in(off, ln) {
+  if (ln <= 0 || ln > 3800) { return 0; }
+  // Reject UNC paths (\\server\share and //server/share)
+  if (ln >= 2 && lm_in[off] == 92 && lm_in[off + 1] == 92) { return 0; }
+  if (ln >= 2 && lm_in[off] == 47 && lm_in[off + 1] == 47) { return 0; }
+  // Reject any `..` traversal segment (../, ..\, /.., \.., ..)
+  if (has_dotdot_in(off, ln) == 1) { return 0; }
+  // Accept POSIX absolute (/...) or Windows drive-letter (X:\... / X:/...)
+  if (lm_in[off] == 47) { return 1; }
+  if (ln >= 3) {
+    let c0 = lm_in[off];
+    let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);
+    if (is_drv && lm_in[off + 1] == 58 && (lm_in[off + 2] == 47 || lm_in[off + 2] == 92)) { return 1; }
+  }
   return 0;
 }
 
@@ -456,13 +495,15 @@ func parse_cli_and_env() {
     }
     if (eq_in_cd(IN_ARGV, al, F_DD.off, F_DD.len) == 1) {
       ai += 1;
-      if (ai < argc) {
-        lm_meta[LM_DDIR_LEN] = sys_argv(ai, lm_in, IN_DDIR, 4000);
-      }
+      if (ai >= argc) { fail_bad_dd(); }
+      let vl = sys_argv(ai, lm_in, IN_DDIR, 4000);
+      if (is_valid_data_dir_in(IN_DDIR, vl) != 1) { fail_bad_dd(); }
+      lm_meta[LM_DDIR_LEN] = vl;
     } else if (sw_in_cd(IN_ARGV, al, F_DD_EQ.off, F_DD_EQ.len) == 1) {
       let vl = al - F_DD_EQ.len;
       let k = 0;
       while (k < vl) { lm_in[IN_DDIR + k] = lm_in[IN_ARGV + F_DD_EQ.len + k]; k += 1; }
+      if (is_valid_data_dir_in(IN_DDIR, vl) != 1) { fail_bad_dd(); }
       lm_meta[LM_DDIR_LEN] = vl;
     } else if (eq_in_cd(IN_ARGV, al, F_SS.off, F_SS.len) == 1) {
       ai += 1;
@@ -495,7 +536,10 @@ func parse_cli_and_env() {
   if (lm_meta[LM_DDIR_LEN] <= 0) {
     let n = getenv_to_in(E_DD_RS.off, E_DD_RS.len, IN_DDIR, 3900);
     if (n <= 0) { n = getenv_to_in(E_DD_LG.off, E_DD_LG.len, IN_DDIR, 3900); }
-    if (n > 0) { lm_meta[LM_DDIR_LEN] = n; }
+    if (n > 0) {
+      if (is_valid_data_dir_in(IN_DDIR, n) != 1) { fail_bad_dd(); }
+      lm_meta[LM_DDIR_LEN] = n;
+    }
   }
   if (lm_meta[LM_SSTORE] < 0) {
     let n = getenv_to_in(E_SS_RS.off, E_SS_RS.len, IN_SSTORE, 128);

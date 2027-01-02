@@ -104,12 +104,13 @@ ffi 11 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=tru
 ffi 12 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 13 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 14 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64 worker_safe=true
-ffi 15 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
-ffi 16 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64 worker_safe=true
-ffi 17 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
-ffi 18 lib="libc.so.6" sym="opendir" params=ptr_nul ret=i64 worker_safe=true
-ffi 19 lib="libc.so.6" sym="readdir" params=i64 ret=i64 worker_safe=true
-ffi 20 lib="libc.so.6" sym="closedir" params=i64 ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="renameat2" params=i64,ptr_nul,i64,ptr_nul,i64 ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
+ffi 17 lib="libc.so.6" sym="access" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 18 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 19 lib="libc.so.6" sym="opendir" params=ptr_nul ret=i64 worker_safe=true
+ffi 20 lib="libc.so.6" sym="readdir" params=i64 ret=i64 worker_safe=true
+ffi 21 lib="libc.so.6" sym="closedir" params=i64 ret=i64 worker_safe=true
 
 data seg 0 {
   E_BASE_RS = hex "5253414c455f4c4943454e53455f424153455f55524c"
@@ -7434,7 +7435,7 @@ $f105_7 = ConstI64 i64x1 const_i64=16
 RegionLease u8x1 24
 $f105_8 = FfiBuf i64x1 a=24 b=ptr_nul c=$f105_3 d=$f105_4
 $f105_9 = FfiBuf i64x1 a=23 b=ptr_mut c=$f105_5 d=$f105_6
-$f105_10 = FfiCall i64x1 a=17 b=$f105_8 c=$f105_9 d=$f105_7
+$f105_10 = FfiCall i64x1 a=18 b=$f105_8 c=$f105_9 d=$f105_7
 RegionEndLease u8x1 24
 %r_2_0 = $f105_10
 $f105_12 = CmpLt %r_2_0 0
@@ -7465,7 +7466,7 @@ $f106_6 = Add %ln_1 1
 $f106_7 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 24
 $f106_8 = FfiBuf i64x1 a=24 b=ptr_nul c=$f106_5 d=$f106_6
-$f106_9 = FfiCall i64x1 a=16 b=$f106_8 c=$f106_7 d=none
+$f106_9 = FfiCall i64x1 a=17 b=$f106_8 c=$f106_7 d=none
 RegionEndLease u8x1 24
 $f106_10 = Shl $f106_9 32
 $f106_11 = ShrS $f106_10 32
@@ -7495,7 +7496,7 @@ $f107_5 = Add %off_0 0
 $f107_6 = Add %ln_1 1
 RegionLease u8x1 24
 $f107_7 = FfiBuf i64x1 a=24 b=ptr_nul c=$f107_5 d=$f107_6
-$f107_8 = FfiCall i64x1 a=18 b=$f107_7 c=none d=none
+$f107_8 = FfiCall i64x1 a=19 b=$f107_7 c=none d=none
 RegionEndLease u8x1 24
 %dp_2_0 = $f107_8
 $f107_9 = CmpEq %dp_2_0 0
@@ -7503,7 +7504,7 @@ If $f107_9
 Return 0
 End
 $f107_10 = Add %dp_2_0 0
-$f107_11 = FfiCall i64x1 a=20 b=$f107_10 c=none d=none
+$f107_11 = FfiCall i64x1 a=21 b=$f107_10 c=none d=none
 $f107_12 = Shl $f107_11 32
 $f107_13 = ShrS $f107_12 32
 Return 1
@@ -7526,7 +7527,7 @@ $f108_6 = Add %ln_1 1
 $f108_7 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 24
 $f108_8 = FfiBuf i64x1 a=24 b=ptr_nul c=$f108_5 d=$f108_6
-$f108_9 = FfiCall i64x1 a=16 b=$f108_8 c=$f108_7 d=none
+$f108_9 = FfiCall i64x1 a=17 b=$f108_8 c=$f108_7 d=none
 RegionEndLease u8x1 24
 $f108_10 = Shl $f108_9 32
 $f108_11 = ShrS $f108_10 32
@@ -7795,7 +7796,6 @@ local %src_cd_2 = 2
 local %dst_cd_3 = 3
 local %slen_4_0 = 4
 local %dlen_5_1 = 5
-local %t_6_2 = 6
 $f112_1 = Call 109(103424, 91136, %dd_len_0, %src_cd_2)
 %slen_4_0 = $f112_1
 $f112_2 = Call 108(103424, %slen_4_0)
@@ -7811,24 +7811,31 @@ $f112_7 = CmpEq $f112_6 1
 If $f112_7
 Return 0
 End
-$f112_8 = ConstI64 i64x1 const_i64=103424
-$f112_9 = Add %slen_4_0 1
-$f112_10 = ConstI64 i64x1 const_i64=107520
-$f112_11 = Add %dlen_5_1 1
+$f112_8 = ConstI64 i64x1 const_i64=-100
+$f112_9 = ConstI64 i64x1 const_i64=103424
+$f112_10 = Add %slen_4_0 1
+$f112_11 = ConstI64 i64x1 const_i64=-100
+$f112_12 = ConstI64 i64x1 const_i64=107520
+$f112_13 = Add %dlen_5_1 1
+$f112_14 = ConstI64 i64x1 const_i64=1
 RegionLease u8x1 24
-$f112_12 = FfiBuf i64x1 a=24 b=ptr_nul c=$f112_8 d=$f112_9
-$f112_13 = FfiBuf i64x1 a=24 b=ptr_nul c=$f112_10 d=$f112_11
-$f112_14 = FfiCall i64x1 a=14 b=$f112_12 c=$f112_13 d=none
+$f112_15 = FfiBuf i64x1 a=24 b=ptr_nul c=$f112_9 d=$f112_10
+$f112_16 = FfiBuf i64x1 a=24 b=ptr_nul c=$f112_12 d=$f112_13
+_ = CallArg i64x1 proof=1 a=$f112_16 b=$f112_14 c=none
+$f112_17 = FfiCall i64x1 a=15 b=$f112_8 c=$f112_15 d=$f112_11
 RegionEndLease u8x1 24
-$f112_15 = Shl $f112_14 32
-$f112_16 = ShrS $f112_15 32
-$f112_17 = CmpEq $f112_16 0
-If $f112_17
-%t_6_2 = 1
-Else
-%t_6_2 = -1
+$f112_18 = Shl $f112_17 32
+$f112_19 = ShrS $f112_18 32
+$f112_20 = CmpEq $f112_19 0
+If $f112_20
+Return 1
 End
-Return %t_6_2
+$f112_21 = Call 106(107520, %dlen_5_1)
+$f112_22 = CmpEq $f112_21 1
+If $f112_22
+Return 0
+End
+Return -1
 End 0
 
 # func 113: ws_move_item_no_clobber
@@ -7850,7 +7857,7 @@ $f113_5 = Add %slen_3_0 1
 $f113_6 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 24
 $f113_7 = FfiBuf i64x1 a=24 b=ptr_nul c=$f113_4 d=$f113_5
-$f113_8 = FfiCall i64x1 a=16 b=$f113_7 c=$f113_6 d=none
+$f113_8 = FfiCall i64x1 a=17 b=$f113_7 c=$f113_6 d=none
 RegionEndLease u8x1 24
 $f113_9 = Shl $f113_8 32
 $f113_10 = ShrS $f113_9 32
@@ -7866,17 +7873,21 @@ $f113_15 = CmpEq $f113_14 1
 If $f113_15
 Return 0
 End
-$f113_16 = ConstI64 i64x1 const_i64=103424
-$f113_17 = Add %slen_3_0 1
-$f113_18 = ConstI64 i64x1 const_i64=107520
-$f113_19 = Add %dlen_4_1 1
+$f113_16 = ConstI64 i64x1 const_i64=-100
+$f113_17 = ConstI64 i64x1 const_i64=103424
+$f113_18 = Add %slen_3_0 1
+$f113_19 = ConstI64 i64x1 const_i64=-100
+$f113_20 = ConstI64 i64x1 const_i64=107520
+$f113_21 = Add %dlen_4_1 1
+$f113_22 = ConstI64 i64x1 const_i64=1
 RegionLease u8x1 24
-$f113_20 = FfiBuf i64x1 a=24 b=ptr_nul c=$f113_16 d=$f113_17
-$f113_21 = FfiBuf i64x1 a=24 b=ptr_nul c=$f113_18 d=$f113_19
-$f113_22 = FfiCall i64x1 a=14 b=$f113_20 c=$f113_21 d=none
+$f113_23 = FfiBuf i64x1 a=24 b=ptr_nul c=$f113_17 d=$f113_18
+$f113_24 = FfiBuf i64x1 a=24 b=ptr_nul c=$f113_20 d=$f113_21
+_ = CallArg i64x1 proof=1 a=$f113_24 b=$f113_22 c=none
+$f113_25 = FfiCall i64x1 a=15 b=$f113_16 c=$f113_23 d=$f113_19
 RegionEndLease u8x1 24
-$f113_23 = Shl $f113_22 32
-$f113_24 = ShrS $f113_23 32
+$f113_26 = Shl $f113_25 32
+$f113_27 = ShrS $f113_26 32
 Return 0
 End 0
 
@@ -7950,7 +7961,7 @@ $f115_8 = ConstI64 i64x1 const_i64=116736
 $f115_9 = Add %sd1_3_1 1
 RegionLease u8x1 24
 $f115_10 = FfiBuf i64x1 a=24 b=ptr_nul c=$f115_8 d=$f115_9
-$f115_11 = FfiCall i64x1 a=18 b=$f115_10 c=none d=none
+$f115_11 = FfiCall i64x1 a=19 b=$f115_10 c=none d=none
 RegionEndLease u8x1 24
 %dp_5_3 = $f115_11
 $f115_12 = CmpEq %dp_5_3 0
@@ -7966,7 +7977,7 @@ $f115_15 = MaskNot $f115_14
 BrIf $f115_15 1
 Block
 $f115_16 = Add %dp_5_3 0
-$f115_17 = FfiCall i64x1 a=19 b=$f115_16 c=none d=none
+$f115_17 = FfiCall i64x1 a=20 b=$f115_16 c=none d=none
 %de_7_5 = $f115_17
 $f115_18 = CmpEq %de_7_5 0
 If $f115_18
@@ -8063,25 +8074,29 @@ $f115_61 = CmpEq $f115_60 1
 If $f115_61
 Br 1
 End
-$f115_62 = ConstI64 i64x1 const_i64=103424
-$f115_63 = Add %slen_14_12 1
-$f115_64 = ConstI64 i64x1 const_i64=107520
-$f115_65 = Add %dlen_15_13 1
+$f115_62 = ConstI64 i64x1 const_i64=-100
+$f115_63 = ConstI64 i64x1 const_i64=103424
+$f115_64 = Add %slen_14_12 1
+$f115_65 = ConstI64 i64x1 const_i64=-100
+$f115_66 = ConstI64 i64x1 const_i64=107520
+$f115_67 = Add %dlen_15_13 1
+$f115_68 = ConstI64 i64x1 const_i64=1
 RegionLease u8x1 24
-$f115_66 = FfiBuf i64x1 a=24 b=ptr_nul c=$f115_62 d=$f115_63
-$f115_67 = FfiBuf i64x1 a=24 b=ptr_nul c=$f115_64 d=$f115_65
-$f115_68 = FfiCall i64x1 a=14 b=$f115_66 c=$f115_67 d=none
+$f115_69 = FfiBuf i64x1 a=24 b=ptr_nul c=$f115_63 d=$f115_64
+$f115_70 = FfiBuf i64x1 a=24 b=ptr_nul c=$f115_66 d=$f115_67
+_ = CallArg i64x1 proof=1 a=$f115_70 b=$f115_68 c=none
+$f115_71 = FfiCall i64x1 a=15 b=$f115_62 c=$f115_69 d=$f115_65
 RegionEndLease u8x1 24
-$f115_69 = Shl $f115_68 32
-$f115_70 = ShrS $f115_69 32
+$f115_72 = Shl $f115_71 32
+$f115_73 = ShrS $f115_72 32
 End
 Br 0
 End
 End
-$f115_71 = Add %dp_5_3 0
-$f115_72 = FfiCall i64x1 a=20 b=$f115_71 c=none d=none
-$f115_73 = Shl $f115_72 32
-$f115_74 = ShrS $f115_73 32
+$f115_74 = Add %dp_5_3 0
+$f115_75 = FfiCall i64x1 a=21 b=$f115_74 c=none d=none
+$f115_76 = Shl $f115_75 32
+$f115_77 = ShrS $f115_76 32
 Return 0
 End 0
 
@@ -8112,7 +8127,7 @@ $f116_9 = ConstI64 i64x1 const_i64=103424
 $f116_10 = Add %tlen_3_2 1
 RegionLease u8x1 24
 $f116_11 = FfiBuf i64x1 a=24 b=ptr_nul c=$f116_9 d=$f116_10
-$f116_12 = FfiCall i64x1 a=15 b=$f116_11 c=none d=none
+$f116_12 = FfiCall i64x1 a=16 b=$f116_11 c=none d=none
 RegionEndLease u8x1 24
 $f116_13 = Shl $f116_12 32
 $f116_14 = ShrS $f116_13 32
@@ -8181,7 +8196,7 @@ $f116_51 = ConstI64 i64x1 const_i64=103424
 $f116_52 = Add %tlen_3_2 1
 RegionLease u8x1 24
 $f116_53 = FfiBuf i64x1 a=24 b=ptr_nul c=$f116_51 d=$f116_52
-$f116_54 = FfiCall i64x1 a=15 b=$f116_53 c=none d=none
+$f116_54 = FfiCall i64x1 a=16 b=$f116_53 c=none d=none
 RegionEndLease u8x1 24
 $f116_55 = Shl $f116_54 32
 $f116_56 = ShrS $f116_55 32
@@ -8205,7 +8220,7 @@ $f116_68 = ConstI64 i64x1 const_i64=103424
 $f116_69 = Add %tlen_3_2 1
 RegionLease u8x1 24
 $f116_70 = FfiBuf i64x1 a=24 b=ptr_nul c=$f116_68 d=$f116_69
-$f116_71 = FfiCall i64x1 a=15 b=$f116_70 c=none d=none
+$f116_71 = FfiCall i64x1 a=16 b=$f116_70 c=none d=none
 RegionEndLease u8x1 24
 $f116_72 = Shl $f116_71 32
 $f116_73 = ShrS $f116_72 32
@@ -8415,7 +8430,7 @@ $f117_85 = Add %mlen_15_15 1
 $f117_86 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 24
 $f117_87 = FfiBuf i64x1 a=24 b=ptr_nul c=$f117_84 d=$f117_85
-$f117_88 = FfiCall i64x1 a=16 b=$f117_87 c=$f117_86 d=none
+$f117_88 = FfiCall i64x1 a=17 b=$f117_87 c=$f117_86 d=none
 RegionEndLease u8x1 24
 $f117_89 = Shl $f117_88 32
 $f117_90 = ShrS $f117_89 32
@@ -8457,110 +8472,108 @@ $f117_112 = CmpEq %has_rsale_23_23 1
 If $f117_112
 $f117_113 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_rdb_16_16, %c_rdb_16_16)
 %db_rc_26_26 = $f117_113
-$f117_114 = CmpLt %db_rc_26_26 0
-If $f117_114
-$f117_115 = Call 52(496000, 256)
-$f117_116 = Call 69(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len)
-Return $f117_116
-End
-$f117_117 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_rwal_17_17, %c_rwal_17_17)
-$f117_118 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_rshm_18_18, %c_rshm_18_18)
 Else
-$f117_119 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_odb_19_19, %c_rdb_16_16)
-%db_rc_26_26 = $f117_119
-$f117_120 = CmpLt %db_rc_26_26 0
-If $f117_120
-$f117_121 = Call 52(496000, 256)
-$f117_122 = Call 69(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len)
-Return $f117_122
+$f117_114 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_odb_19_19, %c_rdb_16_16)
+%db_rc_26_26 = $f117_114
 End
-$f117_123 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_owal_20_20, %c_rwal_17_17)
-$f117_124 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_oshm_21_21, %c_rshm_18_18)
+$f117_115 = CmpLt %db_rc_26_26 0
+If $f117_115
+$f117_116 = Call 52(496000, 256)
+$f117_117 = Call 69(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len)
+Return $f117_117
 End
-$f117_125 = Shl P_U_WA.off 32
-$f117_126 = BitOr $f117_125 P_U_WA.len
-$f117_127 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_126)
-$f117_128 = Shl P_U_TG.off 32
-$f117_129 = BitOr $f117_128 P_U_TG.len
-$f117_130 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_129)
-$f117_131 = Shl P_U_ZALO.off 32
-$f117_132 = BitOr $f117_131 P_U_ZALO.len
-$f117_133 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_132)
-$f117_134 = Shl P_U_CLIENTS.off 32
-$f117_135 = BitOr $f117_134 P_U_CLIENTS.len
-$f117_136 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_135)
-$f117_137 = Shl P_U_AUDIT.off 32
-$f117_138 = BitOr $f117_137 P_U_AUDIT.len
-$f117_139 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_138)
-$f117_140 = Shl P_U_AIMG.off 32
-$f117_141 = BitOr $f117_140 P_U_AIMG.len
-$f117_142 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_141)
-$f117_143 = Shl P_U_AMEDIA.off 32
-$f117_144 = BitOr $f117_143 P_U_AMEDIA.len
-$f117_145 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_144)
-$f117_146 = Shl P_U_ASPOOL1.off 32
-$f117_147 = BitOr $f117_146 P_U_ASPOOL1.len
-$f117_148 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_147)
-$f117_149 = Shl P_U_ASPOOL2.off 32
-$f117_150 = BitOr $f117_149 P_U_ASPOOL2.len
-$f117_151 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_150)
-$f117_152 = Shl P_U_EHTML.off 32
-$f117_153 = BitOr $f117_152 P_U_EHTML.len
-$f117_154 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_153)
-$f117_155 = Shl P_U_QR.off 32
-$f117_156 = BitOr $f117_155 P_U_QR.len
-$f117_157 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_156)
-$f117_158 = Shl P_U_IMP.off 32
-$f117_159 = BitOr $f117_158 P_U_IMP.len
-$f117_160 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_159)
-$f117_161 = Shl P_U_BAK.off 32
-$f117_162 = BitOr $f117_161 P_U_BAK.len
-$f117_163 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_162)
-$f117_164 = Shl P_U_THUMBS.off 32
-$f117_165 = BitOr $f117_164 P_U_THUMBS.len
-$f117_166 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_165)
-$f117_167 = Shl P_U_EXPORTS.off 32
-$f117_168 = BitOr $f117_167 P_U_EXPORTS.len
-$f117_169 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_168)
-$f117_170 = Shl P_U_OCACHE.off 32
-$f117_171 = BitOr $f117_170 P_U_OCACHE.len
-$f117_172 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_171)
-$f117_173 = Shl P_U_ADMINCAT.off 32
-$f117_174 = BitOr $f117_173 P_U_ADMINCAT.len
-$f117_175 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_174)
-$f117_176 = Call 115(%dd_len_8_8, %udir_len_12_12)
-$f117_177 = CmpEq %db_rc_26_26 1
-If $f117_177
+$f117_118 = CmpEq %db_rc_26_26 1
+If $f117_118
+$f117_119 = CmpEq %has_rsale_23_23 1
+If $f117_119
+$f117_120 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_rwal_17_17, %c_rwal_17_17)
+$f117_121 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_rshm_18_18, %c_rshm_18_18)
+Else
+$f117_122 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_owal_20_20, %c_rwal_17_17)
+$f117_123 = Call 112(%dd_len_8_8, %udir_len_12_12, %c_oshm_21_21, %c_rshm_18_18)
+End
+$f117_124 = Shl P_U_WA.off 32
+$f117_125 = BitOr $f117_124 P_U_WA.len
+$f117_126 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_125)
+$f117_127 = Shl P_U_TG.off 32
+$f117_128 = BitOr $f117_127 P_U_TG.len
+$f117_129 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_128)
+$f117_130 = Shl P_U_ZALO.off 32
+$f117_131 = BitOr $f117_130 P_U_ZALO.len
+$f117_132 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_131)
+$f117_133 = Shl P_U_CLIENTS.off 32
+$f117_134 = BitOr $f117_133 P_U_CLIENTS.len
+$f117_135 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_134)
+$f117_136 = Shl P_U_AUDIT.off 32
+$f117_137 = BitOr $f117_136 P_U_AUDIT.len
+$f117_138 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_137)
+$f117_139 = Shl P_U_AIMG.off 32
+$f117_140 = BitOr $f117_139 P_U_AIMG.len
+$f117_141 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_140)
+$f117_142 = Shl P_U_AMEDIA.off 32
+$f117_143 = BitOr $f117_142 P_U_AMEDIA.len
+$f117_144 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_143)
+$f117_145 = Shl P_U_ASPOOL1.off 32
+$f117_146 = BitOr $f117_145 P_U_ASPOOL1.len
+$f117_147 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_146)
+$f117_148 = Shl P_U_ASPOOL2.off 32
+$f117_149 = BitOr $f117_148 P_U_ASPOOL2.len
+$f117_150 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_149)
+$f117_151 = Shl P_U_EHTML.off 32
+$f117_152 = BitOr $f117_151 P_U_EHTML.len
+$f117_153 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_152)
+$f117_154 = Shl P_U_QR.off 32
+$f117_155 = BitOr $f117_154 P_U_QR.len
+$f117_156 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_155)
+$f117_157 = Shl P_U_IMP.off 32
+$f117_158 = BitOr $f117_157 P_U_IMP.len
+$f117_159 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_158)
+$f117_160 = Shl P_U_BAK.off 32
+$f117_161 = BitOr $f117_160 P_U_BAK.len
+$f117_162 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_161)
+$f117_163 = Shl P_U_THUMBS.off 32
+$f117_164 = BitOr $f117_163 P_U_THUMBS.len
+$f117_165 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_164)
+$f117_166 = Shl P_U_EXPORTS.off 32
+$f117_167 = BitOr $f117_166 P_U_EXPORTS.len
+$f117_168 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_167)
+$f117_169 = Shl P_U_OCACHE.off 32
+$f117_170 = BitOr $f117_169 P_U_OCACHE.len
+$f117_171 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_170)
+$f117_172 = Shl P_U_ADMINCAT.off 32
+$f117_173 = BitOr $f117_172 P_U_ADMINCAT.len
+$f117_174 = Call 113(%dd_len_8_8, %udir_len_12_12, $f117_173)
+$f117_175 = Call 115(%dd_len_8_8, %udir_len_12_12)
 %migrated_13_13 = 1
 End
 End
-$f117_178 = Call 116(%users_len_10_10)
-$f117_180 = CmpEq $f117_178 0
-$f117_179 = MaskNot $f117_180
-If $f117_179
-$f117_181 = Call 52(496000, 256)
-$f117_182 = Call 69(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len)
-Return $f117_182
+$f117_176 = Call 116(%users_len_10_10)
+$f117_178 = CmpEq $f117_176 0
+$f117_177 = MaskNot $f117_178
+If $f117_177
+$f117_179 = Call 52(496000, 256)
+$f117_180 = Call 69(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len)
+Return $f117_180
 End
 End
-$f117_183 = Call 55(524288, F_WS_1.off, F_WS_1.len)
+$f117_181 = Call 55(524288, F_WS_1.off, F_WS_1.len)
+%p_16_27 = $f117_181
+$f117_182 = Call 59(%p_16_27, 496000, 36)
+%p_16_27 = $f117_182
+$f117_183 = Call 55(%p_16_27, F_WS_2.off, F_WS_2.len)
 %p_16_27 = $f117_183
-$f117_184 = Call 59(%p_16_27, 496000, 36)
+$f117_184 = Call 59(%p_16_27, 99328, %udir_len_12_12)
 %p_16_27 = $f117_184
-$f117_185 = Call 55(%p_16_27, F_WS_2.off, F_WS_2.len)
+$f117_185 = Call 55(%p_16_27, F_WS_3.off, F_WS_3.len)
 %p_16_27 = $f117_185
-$f117_186 = Call 59(%p_16_27, 99328, %udir_len_12_12)
+$f117_186 = Call 88(%p_16_27, %migrated_13_13)
 %p_16_27 = $f117_186
-$f117_187 = Call 55(%p_16_27, F_WS_3.off, F_WS_3.len)
-%p_16_27 = $f117_187
-$f117_188 = Call 88(%p_16_27, %migrated_13_13)
-%p_16_27 = $f117_188
-$f117_189 = Cast u8x1 125
-_ = RegionStore u8x1 25 %p_16_27 $f117_189
+$f117_187 = Cast u8x1 125
+_ = RegionStore u8x1 25 %p_16_27 $f117_187
 %p_16_27 = Add %p_16_27 1
-$f117_190 = Call 52(496000, 256)
-$f117_191 = Sub %p_16_27 524288
-%out_len_17_28 = $f117_191
+$f117_188 = Call 52(496000, 256)
+$f117_189 = Sub %p_16_27 524288
+%out_len_17_28 = $f117_189
 _ = RegionStore i64x1 26 70 %out_len_17_28
 Return %out_len_17_28
 End 0
