@@ -146,7 +146,7 @@ app/  (NSH 0.10.1 pure TSX, 0 Rust)
   │                      • rsale-media-worker        Spool, <=320px thumbnails, QR PNG, FB/Email/WA outbox
   │                      • rsale-scraper-worker      Google Maps & catalog scraper + NET-1 SSRF guard
   │                      • rsale-util-worker         HWID, .csv/.xlsx import, SMTP test & email outreach
-  │                      • rsale-license-worker      Secret vault + compile-time baked Supabase billing
+  │                      • rsale-license-worker      Secret vault + compile-time baked Supabase Google Auth
   │                      • rsale-fb-poller           Facebook comment automation poller
   │                      • rsale-campaign-scheduler  Multi-step campaign scheduler
   │
@@ -196,8 +196,8 @@ bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
 
 RSale is dual-licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** and **[CreditBird Commercial Licenses](COMMERCIAL-LICENSE.md)**:
 
-- **Open Source / Self-Build (Free — AGPL-3.0):** Build and run RSale from source for free. Self-builds compiled without official release billing settings (`RUSTSALE_DEV_BUILD=1` for local packaging) automatically run with the startup license gate disabled.
-- **Official Prebuilt Releases (`50,000 VND / year`):** Ready-to-install packages (`.deb`, `.rpm`, Arch `.pkg.tar.zst`) published by CreditBird with automated VietQR activation (self-service; community support via GitHub Issues/Discussions).
+- **Open Source / Self-Build (Free — AGPL-3.0):** Build and run RSale from source for free. Self-builds compiled without official release Supabase auth settings (`RUSTSALE_DEV_BUILD=1` for local packaging) automatically run with the startup sign-in gate disabled.
+- **Official Prebuilt Releases (Free — Google Sign-In):** Ready-to-install packages (`.deb`, `.rpm`, Arch `.pkg.tar.zst`) published by CreditBird are **free** — just sign in with your Google account (community support via GitHub Issues/Discussions).
 - **Commercial / Enterprise License:** Required if you modify RSale for closed-source distribution, white-labeling, or hosted SaaS without AGPL-3.0 source disclosure obligations. See [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md), or contact us at [creditbirdtech.com](https://creditbirdtech.com).
 - **Trademarks:** **RSale** and **CreditBird** names and logos are trademarks of CreditBird Technology Co., Ltd. and are not licensed under AGPL-3.0.
 
