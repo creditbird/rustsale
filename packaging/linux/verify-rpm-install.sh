@@ -36,6 +36,11 @@ for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md
   test -f "$f" && test -s "$f" && test "$(stat -c %a "$f")" = 644
   ls -l "$f"
 done
+# RS #740: packaged Linux nsh/app.json must preserve ~/.local/share/rsale
+if [ -f /opt/rsale/nsh/app.json ]; then
+  grep -qF '"dataDir":"${homeDir}/.local/share/rsale"' /opt/rsale/nsh/app.json \
+    || { echo "FAIL: /opt/rsale/nsh/app.json missing Linux dataDir" >&2; cat /opt/rsale/nsh/app.json >&2; exit 1; }
+fi
 [ "$n" -gt 0 ] || { echo "no ELF found under /opt/rsale" >&2; exit 1; }
 [ "$miss" -eq 0 ]
 

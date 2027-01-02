@@ -129,5 +129,5 @@ podman exec -i \
 
 ## 5. Sao lưu & vệ sinh dung lượng
 
-- Toàn bộ trạng thái nằm trong volume `/data` (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/`, `allowed-images/`, `attachment-spool/`, `thumbs/`). Dùng `podman exec rsale-headless rsale backup --db /data/rustsale.db` để tạo bản sao `.rsbak` an toàn (chế độ chỉ đọc, tự lọc bỏ session/token/mật khẩu, quyền `0600`), hoặc `sqlite3 ... ".backup ..."`.
+- Toàn bộ trạng thái nằm trong volume `/data` (`rsale.db` — tự động di trú từ `rustsale.db` cũ khi nâng cấp, và thư mục tách riêng theo tài khoản Google `users/<user_id>/rsale.db` nếu đăng nhập; cùng `local-api-clients.json`, `audit.jsonl`, `secrets/`, `allowed-images/`, `attachment-spool/`, `thumbs/`). Dùng `podman exec rsale-headless rsale backup --db /data/rsale.db` (hoặc `/data/users/<user_id>/rsale.db`) để tạo bản sao `.rsbak` an toàn (chế độ chỉ đọc, tự lọc bỏ session/token/mật khẩu, quyền `0600`), hoặc `sqlite3 ... ".backup ..."`.
 - Kiểm tra dung lượng đĩa và dọn ảnh cũ sau khi nâng phiên bản: `df -h /` và `podman image prune -f`.

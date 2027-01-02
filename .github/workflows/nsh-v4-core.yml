@@ -443,11 +443,13 @@ jobs:
             exit 1
           fi
           bash packaging/linux/test-launcher-migration.sh 2>&1 | tee "$RUNNER_TEMP/launcher-migration.log"
+          bash packaging/linux/test-stage-data-dir.sh 2>&1 | tee "$RUNNER_TEMP/stage-data-dir.log"
           {
             echo "### RS #536 desktop daemon & launcher E2E"
             echo '```'
             tail -n 25 "$RUNNER_TEMP/daemon-536-tests.log"
             tail -n 15 "$RUNNER_TEMP/launcher-migration.log"
+            tail -n 15 "$RUNNER_TEMP/stage-data-dir.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Run rul-core/wa/tests/ (contract, protocol & daemon integration; fail on silent skip)

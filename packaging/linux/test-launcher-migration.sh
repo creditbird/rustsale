@@ -106,4 +106,18 @@ python3 -c 'import sys; sys.stdout.write("[" + " " * 262200 + "]")' > "$D/com.ru
 run "$H" >/dev/null
 [[ ! -e "$D/rsale/local-api-clients.json" ]] && ok "10 >256 KiB source rejected" || bad "10 accepted oversized source"
 
+# 11. RS #740: atomic migration preserves rsale.db, legacy rustsale.db, and per-user users/<uid>/rsale.db intact.
+H="$T/multi-user"; D="$H/.local/share"
+mkdir -p "$D/rustsale-v4/users/user-sample-01" "$D/rustsale-v4/users/user-sample-02"
+echo "root-rsale-db" > "$D/rustsale-v4/rsale.db"
+echo "legacy-rustsale-db" > "$D/rustsale-v4/rustsale.db"
+echo "u1-db" > "$D/rustsale-v4/users/user-sample-01/rsale.db"
+echo "u2-db" > "$D/rustsale-v4/users/user-sample-02/rsale.db"
+inode_mu="$(stat -c %i "$D/rustsale-v4")"
+[[ "$(run "$H")" == "RAN --smoke" ]] || bad "11 runner not executed"
+[[ -d "$D/rsale" && ! -L "$D/rsale" && "$(stat -c %i "$D/rsale")" == "$inode_mu" && -L "$D/rustsale-v4" && "$(readlink "$D/rustsale-v4")" == "rsale" ]] && ok "11 multi-user dir renamed atomically" || bad "11 atomic rename failed"
+[[ "$(cat "$D/rsale/rsale.db")" == "root-rsale-db" && "$(cat "$D/rsale/rustsale.db")" == "legacy-rustsale-db" && "$(cat "$D/rsale/users/user-sample-01/rsale.db")" == "u1-db" && "$(cat "$D/rsale/users/user-sample-02/rsale.db")" == "u2-db" ]] && ok "11 rsale.db + legacy rustsale.db + users/<uid>/rsale.db intact" || bad "11 multi-user DB files differ"
+run "$H" >/dev/null
+[[ "$(cat "$D/rsale/rsale.db")" == "root-rsale-db" && "$(cat "$D/rsale/users/user-sample-01/rsale.db")" == "u1-db" ]] && ok "11 second launch is a no-op" || bad "11 second launch"
+
 exit "$fail"

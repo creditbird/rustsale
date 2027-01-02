@@ -77,6 +77,120 @@ stage_skill() {
   done
 }
 
+# RS #740: app/nsh.json omits "dataDir" so macOS and Windows use OS defaults, while Linux packages keep
+# ~/.local/share/rsale for 100% compatibility with existing installs and rsale-launcher.sh migration.
+# Idempotently ensures staged nsh/app.json sets "dataDir":"${homeDir}/.local/share/rsale" using python3, jq, or POSIX awk.
+ensure_linux_data_dir() {
+  local app_json="$1"
+  local target_dir='${homeDir}/.local/share/rsale'
+  local tool="${RSALE_JSON_TOOL:-}"
+  local tmp
+  [[ -f "$app_json" ]] || { echo "ensure_linux_data_dir: missing $app_json" >&2; return 1; }
+
+  if [[ -z "$tool" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+      tool="python3"
+    elif command -v jq >/dev/null 2>&1; then
+      tool="jq"
+    else
+      tool="awk"
+    fi
+  fi
+
+  tmp="$(mktemp "$(dirname "$app_json")/.app.json.XXXXXX")"
+  case "$tool" in
+    python3)
+      if ! python3 -I - "$app_json" "$tmp" "$target_dir" <<'PYEOF'
+import json
+import os
+import sys
+
+src, dst, target = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(src, "r", encoding="utf-8") as f:
+    data = json.load(f)
+if not isinstance(data, dict):
+    sys.stderr.write(f"ensure_linux_data_dir: {src} is not a JSON object\n")
+    sys.exit(1)
+cur = data.get("dataDir")
+if isinstance(cur, str) and cur.strip():
+    os.unlink(dst)
+    sys.exit(0)
+data["dataDir"] = target
+with open(dst, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    f.write("\n")
+os.chmod(dst, 0o644)
+os.replace(dst, src)
+PYEOF
+      then
+        rm -f "$tmp"
+        return 1
+      fi
+      ;;
+    jq)
+      if ! jq -e 'type == "object"' "$app_json" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        echo "ensure_linux_data_dir: $app_json is not a valid JSON object" >&2
+        return 1
+      fi
+      if jq -e '(.dataDir | type == "string") and ((.dataDir | gsub("^[[:space:]]+|[[:space:]]+$"; "")) != "")' "$app_json" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        return 0
+      fi
+      if ! jq -c --arg dd "$target_dir" '. + {dataDir: $dd}' "$app_json" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+      fi
+      chmod 0644 "$tmp"
+      mv -f "$tmp" "$app_json"
+      ;;
+    awk)
+      local rc=0
+      awk -v dd="$target_dir" '
+        BEGIN { buf = "" }
+        { buf = buf (NR > 1 ? "\n" : "") $0 }
+        END {
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", buf)
+          if (substr(buf, 1, 1) != "{" || substr(buf, length(buf), 1) != "}") {
+            print "ensure_linux_data_dir: invalid JSON object" > "/dev/stderr"
+            exit 1
+          }
+          if (buf ~ /"dataDir"[[:space:]]*:[[:space:]]*"[^"[:space:]][^"]*"/) {
+            exit 2
+          }
+          if (buf ~ /"dataDir"[[:space:]]*:[[:space:]]*(null|"[[:space:]]*")/) {
+            sub(/"dataDir"[[:space:]]*:[[:space:]]*(null|"[[:space:]]*")/, "\"dataDir\":\"" dd "\"", buf)
+            print buf
+            exit 0
+          }
+          inner = substr(buf, 2, length(buf) - 2)
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", inner)
+          if (inner == "") {
+            print "{\"dataDir\":\"" dd "\"}"
+          } else {
+            sub(/[[:space:]]*\}[[:space:]]*$/, ",\"dataDir\":\"" dd "\"}", buf)
+            print buf
+          }
+        }
+      ' "$app_json" > "$tmp" || rc=$?
+      if [[ "$rc" -eq 2 ]]; then
+        rm -f "$tmp"
+        return 0
+      elif [[ "$rc" -ne 0 ]]; then
+        rm -f "$tmp"
+        return "$rc"
+      fi
+      chmod 0644 "$tmp"
+      mv -f "$tmp" "$app_json"
+      ;;
+    *)
+      rm -f "$tmp"
+      echo "ensure_linux_data_dir: unsupported RSALE_JSON_TOOL=$tool" >&2
+      return 1
+      ;;
+  esac
+}
+
 # Copies the nsh output into $2$INSTALL_DIR and adds the launcher, desktop file and icon.
 stage_tree() {
   local src="$1" root="$2" runner runner_target
@@ -85,6 +199,9 @@ stage_tree() {
   install -d "$root$INSTALL_DIR" "$root/usr/bin" "$root/usr/share/applications" \
     "$root/usr/share/icons/hicolor/512x512/apps"
   cp -a "$src"/. "$root$INSTALL_DIR/"
+  if [[ -f "$root$INSTALL_DIR/nsh/app.json" ]]; then
+    ensure_linux_data_dir "$root$INSTALL_DIR/nsh/app.json"
+  fi
   # The nsh-made .desktop is replaced by ours (it names a path that only exists in the build folder).
   find "$root$INSTALL_DIR" -maxdepth 1 -name '*.desktop' -delete
   runner_target="$INSTALL_DIR/$(basename "$runner")"
