@@ -273,7 +273,7 @@ async function makeEnv(over: Partial<Opts> = {}, seedExtra?: (db: Database) => v
   const o: Opts = { ...BASE, ...over };
   const dataDir = mkdtempSync(join(tmpdir(), "rs424-e2e-"));
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const calls: Env["calls"] = [];
   const cipherKey = randomBytes(32);
   let getlgSeen = 0;

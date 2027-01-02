@@ -281,7 +281,7 @@ describe("RS #729 Zalo asyncfile/upload WS cmd=601 fileUrl + extention + zca-js 
     const dataDir = path.join(tmp, subName);
     const spool = path.join(dataDir, "attachments-spool");
     fs.mkdirSync(spool, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
 
     const db = openDb(dbPath);
     for (const stmt of fs.readFileSync(LEGACY_SCHEMA, "utf8").split("-- @@")) {

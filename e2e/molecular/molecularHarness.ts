@@ -115,12 +115,12 @@ export interface RealStack {
   call(key: string, ...args: unknown[]): Promise<unknown>;
   /** Engine events (`google-maps-scrape-job-event`, `catalog-progress`, …) as `[name, payload]`. */
   events: Array<[string, unknown]>;
-  /** Raw `rustsale.db` path inside the sandbox (for direct SQL checks). */
+  /** Raw `rsale.db` path inside the sandbox (for direct SQL checks). */
   dbPath: string;
   stop(): Promise<void>;
 }
 
-/** Starts the real worker pool (+ `rustsale.db`) and the real engine in `dir`. */
+/** Starts the real worker pool (+ `rsale.db`) and the real engine in `dir`. */
 export async function startRealStack(dir: string, opts: { catalog?: boolean; env?: Record<string, string>; workerCommand?: string } = {}): Promise<RealStack> {
   assertSandbox(dir);
   installNshShim();
@@ -144,7 +144,7 @@ export async function startRealStack(dir: string, opts: { catalog?: boolean; env
   if (engine.state !== "running") throw new Error(`the real engine did not become ready (${engine.state})`);
   const pool = new WorkerPool({ spawn, command: opts.workerCommand ?? process.env.RUSTSALE_WORKER_BIN ?? WORKER_PROGRAM, platform: "linux" });
   await pool.ready();
-  const db = await pool.openDb("rustsale.db");
+  const db = await pool.openDb("rsale.db");
   const catalog = opts.catalog === false ? null : await pool.openDb("administrative-catalog/catalog.db").catch(() => null);
   const worker = { call: (op: string, args?: Record<string, unknown>) => pool.call(op, { ...(args ?? {}), h: db.h }) };
   const catalogWorker = catalog === null ? worker : { call: (op: string, args?: Record<string, unknown>) => pool.call(op, { ...(args ?? {}), h: catalog.h }) };
@@ -165,7 +165,7 @@ export async function startRealStack(dir: string, opts: { catalog?: boolean; env
   return {
     dir,
     events,
-    dbPath: `${dir}/rustsale.db`,
+    dbPath: `${dir}/rsale.db`,
     call: (key, ...args) => {
       const h = handlers[key];
       if (h === undefined) return Promise.reject(new Error(`no handler for ${key}`));

@@ -940,9 +940,9 @@ Records keep the v3 snake_case names and error text (`google_maps_jobs::reposito
 `administrative_catalog::repository`). The TSX probes are all-or-nothing per group, so this PR stays
 behind the engine slice for the same two groups.
 
-**Two database files.** `google_maps_scrape_*` lives in `rustsale.db`; `administrative_catalog_*` lives in
+**Two database files.** `google_maps_scrape_*` lives in `rsale.db` (per-user `users/<user_id>/rsale.db` on desktop across Linux/macOS/Windows); `administrative_catalog_*` lives in
 `administrative-catalog/catalog.db` (as in v3). The ops do not `ATTACH`: the caller opens each file with
-`db.open` and passes the matching handle as `h` (`googleMaps.*` the `rustsale.db` handle,
+`db.open` and passes the matching handle as `h` (`googleMaps.*` the `rsale.db` handle,
 `googleMapsMore.*` the `catalog.db` handle). `workerWire.ts` needs a second `DbRef` for the catalog.
 
 | Op | Request (besides `h`) | `ok` |

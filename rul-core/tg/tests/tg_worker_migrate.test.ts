@@ -1,6 +1,6 @@
 /**
  * RS #499 M4: `telegram.migrateDb` of rsale-tg-worker (tgw_mig.wl) - widens the `channel IN (...)` CHECK of channel_accounts,
- * channel_identities, conversation_deltas, contact_suppression_list so that rustsale.db accepts 'telegram'.
+ * channel_identities, conversation_deltas, contact_suppression_list so that rsale.db accepts 'telegram'.
  * Owner conditions 2026-12-20: backup first (VACUUM INTO, 0600), one transaction, integrity/quick check, run once, only add
  * 'telegram', tested on a READ-ONLY COPY of the real DB (never the real one, and only when RSALE_REAL_DB is set), zlib dependency in packages.
  *
@@ -31,14 +31,14 @@ afterAll(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
 
 const mode = (p: string) => fs.statSync(p).mode & 0o777;
 const newDir = () => fs.mkdtempSync(path.join(TMP, "d-"));
-const bakFiles = (d: string) => fs.readdirSync(d).filter((f) => /^rustsale\.db\.pre-telegram-\d+\.bak$/.test(f));
+const bakFiles = (d: string) => fs.readdirSync(d).filter((f) => /^rsale\.db\.pre-telegram-\d+\.bak$/.test(f));
 const schemaSql = (db: Database) => Object.fromEntries((db.query("SELECT name, sql FROM sqlite_schema WHERE type='table'").all() as any[]).map((r) => [r.name, r.sql as string]));
 const counts = (db: Database) => Object.fromEntries(TABLES.filter((t) => db.query("SELECT 1 FROM sqlite_schema WHERE name=?").get(t)).map((t) => [t, (db.query(`SELECT COUNT(*) c FROM ${t}`).get() as any).c]));
 const sha = (p: string) => Bun.hash(fs.readFileSync(p)).toString();
 
 /** DB built from the repo's legacy_schema.sql (statements separated by "-- @@"), with a few rows. */
 function legacyDb(dir: string) {
-  const db = new Database(path.join(dir, "rustsale.db"));
+  const db = new Database(path.join(dir, "rsale.db"));
   db.exec("PRAGMA journal_mode=WAL");
   for (const st of fs.readFileSync(path.join(REPO, "rul-core/db/legacy_schema.sql"), "utf8").split("-- @@")) if (st.trim()) db.exec(st);
   const now = "2026-12-20T00:00:00Z";
@@ -108,12 +108,12 @@ describe("telegram.migrateDb", () => {
     const dir = newDir();
     await worker(dir, async (call) => {
       expect((await call("telegram.migrateDb")).ok).toEqual({ status: "no-db" });
-      expect(fs.existsSync(path.join(dir, "rustsale.db"))).toBe(false);
-      const e = new Database(path.join(dir, "rustsale.db")); e.exec("CREATE TABLE x (a INTEGER)"); e.close();
+      expect(fs.existsSync(path.join(dir, "rsale.db"))).toBe(false);
+      const e = new Database(path.join(dir, "rsale.db")); e.exec("CREATE TABLE x (a INTEGER)"); e.close();
       const r = await call("telegram.migrateDb");
       expect(r.err).toBeDefined(); expect(JSON.stringify(r.err)).toMatch(/lược đồ/);
       expect(bakFiles(dir).length).toBe(0);
-      const db = new Database(path.join(dir, "rustsale.db"), { readonly: true });
+      const db = new Database(path.join(dir, "rsale.db"), { readonly: true });
       expect(Object.keys(schemaSql(db))).toEqual(["x"]); db.close();
     });
   });
@@ -139,20 +139,20 @@ describe("telegram.migrateDb", () => {
     db.exec("CREATE TABLE zz(a,b); CREATE INDEX zzi ON zz(a); INSERT INTO zz VALUES (1,10),(2,20),(3,30)");
     db.close();
     // bun:sqlite runs defensive (sqlite_schema is read-only): python's sqlite3 module does the writable_schema edit that corrupts the index
-    const py = spawnSync("python3", ["-I", "-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA writable_schema=ON'); c.execute(\"UPDATE sqlite_schema SET sql='CREATE INDEX zzi ON zz(b)' WHERE name='zzi'\"); c.commit(); c.close()", path.join(dir, "rustsale.db")], { encoding: "utf8" });
+    const py = spawnSync("python3", ["-I", "-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA writable_schema=ON'); c.execute(\"UPDATE sqlite_schema SET sql='CREATE INDEX zzi ON zz(b)' WHERE name='zzi'\"); c.commit(); c.close()", path.join(dir, "rsale.db")], { encoding: "utf8" });
     expect(py.status, py.stderr).toBe(0);
-    const app = new Database(path.join(dir, "rustsale.db"));      // the RSale app: keeps its connection open the whole time
+    const app = new Database(path.join(dir, "rsale.db"));      // the RSale app: keeps its connection open the whole time
     app.exec("PRAGMA journal_mode=WAL"); app.exec("INSERT INTO zz VALUES (4,40)");
     expect((app.query("PRAGMA integrity_check").get() as any).integrity_check).not.toBe("ok");
-    const ino = fs.statSync(path.join(dir, "rustsale.db")).ino; const before = schemaSql(app);
+    const ino = fs.statSync(path.join(dir, "rsale.db")).ino; const before = schemaSql(app);
     await worker(dir, async (call) => {
       const r = await call("telegram.migrateDb");
       expect(r.err).toBeDefined(); expect(JSON.stringify(r.err)).toMatch(/toàn vẹn/);
     });
     expect(bakFiles(dir).length).toBe(0);
-    expect(fs.statSync(path.join(dir, "rustsale.db")).ino).toBe(ino);
+    expect(fs.statSync(path.join(dir, "rsale.db")).ino).toBe(ino);
     app.exec("INSERT INTO zz VALUES (5,50)");                         // after the failed migration
-    const fresh = new Database(path.join(dir, "rustsale.db"), { readonly: true });
+    const fresh = new Database(path.join(dir, "rsale.db"), { readonly: true });
     expect((fresh.query("SELECT COUNT(*) c FROM zz").get() as any).c).toBe(5);   // a new connection sees every write
     expect(schemaSql(fresh)).toEqual(before);
     fresh.close(); app.close();
@@ -161,7 +161,7 @@ describe("telegram.migrateDb", () => {
   test("N1: BEGIN IMMEDIATE busy (another writer holds the lock): error, DB unchanged, no .bak left behind; a retry then succeeds", async () => {
     const dir = newDir(); const db = legacyDb(dir);
     const before = schemaSql(db);
-    const holder = new Database(path.join(dir, "rustsale.db"));
+    const holder = new Database(path.join(dir, "rsale.db"));
     holder.exec("BEGIN IMMEDIATE");
     await worker(dir, async (call) => {
       const r = await call("telegram.migrateDb");
@@ -211,9 +211,9 @@ describe("telegram.migrateDb", () => {
   if (realDb && fs.existsSync(realDb)) {
     test("read-only copy of the real DB: integrity ok, row counts equal, telegram row insertable", async () => {
       const dir = newDir();
-      const cp = spawnSync("sqlite3", ["-readonly", realDb, `.backup '${path.join(dir, "rustsale.db")}'`], { encoding: "utf8", timeout: 120000 });
+      const cp = spawnSync("sqlite3", ["-readonly", realDb, `.backup '${path.join(dir, "rsale.db")}'`], { encoding: "utf8", timeout: 120000 });
       expect(cp.status, cp.stderr).toBe(0);
-      const db = new Database(path.join(dir, "rustsale.db"));
+      const db = new Database(path.join(dir, "rsale.db"));
       const before = schemaSql(db); const c0 = counts(db);
       expect((db.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");
       let status = "";

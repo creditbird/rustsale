@@ -89,7 +89,7 @@ function freshDir(name: string): string {
 
 /** The test's own reader. It waits like the workers do: a live owner looks at its job row and may hold the file. */
 function openDb(dataDir: string): Database {
-  const db = new Database(join(dataDir, "rustsale.db"));
+  const db = new Database(join(dataDir, "rsale.db"));
   db.run("PRAGMA busy_timeout=5000");
   return db;
 }
@@ -261,7 +261,7 @@ describe("RS #646 one live owner per Maps database", () => {
 /** A finished job with one result whose email step failed: what "retry email" acts on. */
 async function finishedJobWithFailedEmail(w: Worker, dir: string): Promise<string> {
   const id = await newJob(w, "cafe");
-  const db = new Database(join(dir, "rustsale.db"));
+  const db = new Database(join(dir, "rsale.db"));
   db.query("UPDATE google_maps_scrape_jobs SET status='completed' WHERE id=?").run(id);
   db.query("UPDATE google_maps_scrape_units SET status='done' WHERE job_id=?").run(id);
   db.query(
@@ -298,7 +298,7 @@ describe("RS #652 pause and cancel from the other worker", () => {
       // The owner lets the database go only once its child is stopped.
       expect(await until(async () => (await other.call("googleMaps.resumeJob", { jobId: next })).err === undefined)).toBe(true);
       expect(row(dir, job).status).toBe(status);
-      const db = new Database(join(dir, "rustsale.db"));
+      const db = new Database(join(dir, "rsale.db"));
       const busy = db.query("SELECT COUNT(*) AS n FROM google_maps_scrape_units WHERE job_id=? AND status='running'").get(job) as { n: number };
       db.close();
       expect(busy.n).toBe(0);

@@ -53,7 +53,7 @@ function buildBin(script: string, outDir: string): string {
 }
 
 function createBaseDb(dataDir: string): Database {
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const db = new Database(dbPath, { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
@@ -519,7 +519,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       expect(syncRes.ok.fetchedMessages).toBe(7);
       expect(syncRes.ok.backfilledMessages).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
 
       // --- Assert Mail 1 (Binance/MSO + Zero-XSS + Date + List-Unsubscribe + authSummary) ---
       const m1 = db.query("SELECT text_content, content_json, provider_timestamp FROM messages WHERE provider_message_id = '<binance-1@binance.com>'").get() as any;
@@ -739,7 +739,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       const accId = saved.ok.channelAccountId;
 
       // Seed DB to look like a v1 account that already synced UID 101 (with broken v1 text & wrong timestamp & no htmlVersion)
-      const rwDb = new Database(join(dataDir, "rustsale.db"));
+      const rwDb = new Database(join(dataDir, "rsale.db"));
       rwDb.exec(`
         UPDATE email_accounts SET last_uidvalidity = ${imap.uidValidity}, last_uid = 102 WHERE channel_account_id = ${accId};
         INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at)
@@ -756,7 +756,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       expect(autoRes.ok.backfilledMessages).toBe(1); // Msg 901 updated in-place!
       expect(autoRes.ok.fetchedMessages).toBe(1); // UID 102 newly ingested
 
-      const check1 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const check1 = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const m901 = check1.query("SELECT id, text_content, content_json, provider_timestamp FROM messages WHERE id = 901").get() as any;
       expect(m901.text_content).toBe("Backfilled clean body");
       expect(m901.provider_timestamp).toBe("2023-09-20T08:00:00.000Z");
@@ -775,7 +775,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       check1.close();
 
       // 2b. Simulate another legacy row on UID 102 (downgrade its content_json to v1) and run explicit backfillHtml:true TWICE!
-      const rw2 = new Database(join(dataDir, "rustsale.db"));
+      const rw2 = new Database(join(dataDir, "rsale.db"));
       rw2.exec(`UPDATE messages SET content_json = '{"subject":"Legacy HTML Backfill #2"}', text_content = 'old v1' WHERE provider_message_id = '<bf-msg-2@vendor.test>';`);
       rw2.close();
 
@@ -789,7 +789,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       expect(bfPass2.ok.backfilledMessages).toBe(0);
       expect(bfPass2.ok.fetchedMessages).toBe(0);
 
-      const check2 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const check2 = new Database(join(dataDir, "rsale.db"), { readonly: true });
       expect((check2.query("SELECT COUNT(*) AS c FROM messages").get() as any).c).toBe(2); // 0 duplicate messages!
       expect((check2.query("SELECT COUNT(*) AS c FROM message_attachments WHERE message_id = 901").get() as any).c).toBe(1); // 0 duplicate attachments!
       const m102 = check2.query("SELECT text_content, content_json FROM messages WHERE provider_message_id = '<bf-msg-2@vendor.test>'").get() as any;
@@ -819,7 +819,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
         );
       }
       // Advance DB cursor to 3200 so only backfillLimit controls the window
-      const rw3 = new Database(join(dataDir, "rustsale.db"));
+      const rw3 = new Database(join(dataDir, "rsale.db"));
       rw3.exec(`UPDATE email_accounts SET last_uid = 3200 WHERE channel_account_id = ${accId};`);
       rw3.close();
 
@@ -841,7 +841,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
     // Initialize canonical schema via rsale-rul-worker
     const w0 = new NdjsonClient(workerBin, [], {}, dataDir);
     try {
-      const o = await w0.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const o = await w0.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(o.ok?.h).toBeGreaterThan(0);
       await w0.call("db.close", { h: o.ok.h });
     } finally {
@@ -872,7 +872,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
     utimesSync(join(htmlDir, liveName), oldTime, oldTime);
     utimesSync(join(htmlDir, orphanOldName), oldTime, oldTime);
 
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     db.exec(`
       INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
       VALUES (1, 'email', 'email:gc@rsale.test', 'GC Acc', 1, 'connected', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
@@ -1146,7 +1146,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       expect(saved.err).toBeUndefined();
       // one sync fetches a bounded chunk of mails (and may run beside a background sync), so sync until all are stored
       const stored = () => {
-        const probe = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const probe = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const n = (probe.query("SELECT count(*) AS n FROM messages WHERE provider_message_id LIKE '<r2-%'").get() as any).n;
         probe.close();
         return n as number;
@@ -1157,7 +1157,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       }
       expect(stored()).toBe(payloads.length);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const forbidden = [
         "<script", "window.pwn", "onerror", "onload", "onclick", "<form", "<meta", "http-equiv", "javascript:", "vbscript:",
         "data:image/svg+xml", "position:fixed", "position: fixed", "position:absolute", "position: absolute", "@import",
@@ -1273,7 +1273,7 @@ describe("RS #580: Enterprise Email MIME v2, HTML Spool, Zero-XSS Sanitizer, cid
       });
       expect(saved.err).toBeUndefined();
       const stored = () => {
-        const probe = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const probe = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const n = (probe.query("SELECT count(*) AS n FROM messages WHERE text_content LIKE '%KEEP_602%'").get() as any).n;
         probe.close();
         return n as number;

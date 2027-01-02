@@ -435,7 +435,7 @@ describe("RS #572 Wave 4: WhatsApp Per-Account Proxy (SOCKS5/HTTP CONNECT + SSRF
     const rOpen = Bun.spawnSync([rulWorkerBin], {
       cwd: dataDir,
       stdin: new TextEncoder().encode(
-        JSON.stringify({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } }) + "\n",
+        JSON.stringify({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } }) + "\n",
       ),
     });
     const openJson = JSON.parse(rOpen.stdout.toString().trim().split("\n")[0]!);
@@ -475,7 +475,7 @@ describe("RS #572 Wave 4: WhatsApp Per-Account Proxy (SOCKS5/HTTP CONNECT + SSRF
       await wProc.stdin.flush();
       return await readLine();
     };
-    const ro = await sendRpc({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+    const ro = await sendRpc({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } });
     const h = ro.ok.h;
     const rc1 = await sendRpc({
       id: 2,

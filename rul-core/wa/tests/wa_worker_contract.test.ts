@@ -248,7 +248,7 @@ function seedLegacyWhatsappFixture(opts: {
   ensureSidecars?: boolean;
 }): LegacyFixture {
   const dataDir = makeTempDir("rsv4-wa-b1-");
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const sessionsDir = join(dataDir, "whatsapp-sessions");
   mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
 
@@ -728,7 +728,7 @@ afterAll(() => {
 describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", () => {
   test("legacy_schema.sql initializes exact 58 CRM tables, 69 indexes, and 4 triggers in /tmp", () => {
     const dir = makeTempDir("rsv4-wa-schema-self-");
-    const db = initFullCrmDb(join(dir, "rustsale.db"));
+    const db = initFullCrmDb(join(dir, "rsale.db"));
     try {
       const tables = listUserTables(db);
       const indexes = listExplicitIndexes(db);
@@ -797,7 +797,7 @@ describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", (
 describe("1. NDJSON transport: ping, engine.info, blank lines & clean EOF", () => {
   liveTest("ping responds fast with pong for int/string/null ids, CRLF, and blank lines", async () => {
     const dataDir = makeTempDir("rsv4-wa-ping-");
-    initFullCrmDb(join(dataDir, "rustsale.db")).close();
+    initFullCrmDb(join(dataDir, "rsale.db")).close();
 
     const w = new WaWorkerClient(resolvedWorkerBin, ["--data-dir", dataDir]);
 
@@ -823,7 +823,7 @@ describe("1. NDJSON transport: ping, engine.info, blank lines & clean EOF", () =
 
   liveTest("engine.info returns name=rsale-wa-worker, version string, protocol=1 as single-line NDJSON", async () => {
     const dataDir = makeTempDir("rsv4-wa-info-");
-    initFullCrmDb(join(dataDir, "rustsale.db")).close();
+    initFullCrmDb(join(dataDir, "rsale.db")).close();
 
     const w = new WaWorkerClient(resolvedWorkerBin, ["--data-dir", dataDir]);
 
@@ -846,7 +846,7 @@ describe("1. NDJSON transport: ping, engine.info, blank lines & clean EOF", () =
 
   liveTest("accepts RUSTSALE_DATA_DIR environment fallback when --data-dir is omitted", async () => {
     const dataDir = makeTempDir("rsv4-wa-envdir-");
-    initFullCrmDb(join(dataDir, "rustsale.db")).close();
+    initFullCrmDb(join(dataDir, "rsale.db")).close();
 
     const w = new WaWorkerClient(
       resolvedWorkerBin,
@@ -903,7 +903,7 @@ describe("2. Gate 0 B1: legacy session DB v0/v1 migration & 58-table CRM preserv
         expect(existsSync(fx.sessionWalPath)).toBe(false);
         expect(existsSync(fx.sessionShmPath)).toBe(false);
 
-        // 2. Inspect rustsale.db state
+        // 2. Inspect rsale.db state
         const db = openSqlite(fx.dbPath, { readonly: true });
         try {
           // channel_accounts: disconnected, enabled=1 preserved, exact Vietnamese last_error
@@ -1011,7 +1011,7 @@ describe("3. Gate 0 B3 & B8: capabilities_json boot patch & concurrent SQLite WA
     "patches empty/'{}' WA capabilities_json without creating extra tables while a second SQLite connection holds WAL/write lock",
     async () => {
       const dataDir = makeTempDir("rsv4-wa-b3-b8-");
-      const dbPath = join(dataDir, "rustsale.db");
+      const dbPath = join(dataDir, "rsale.db");
       const now = "2026-12-16T10:30:00Z";
 
       const seedDb = initFullCrmDb(dbPath);
@@ -1137,7 +1137,7 @@ describe("3. Gate 0 B3 & B8: capabilities_json boot patch & concurrent SQLite WA
 describe("4. 5 WhatsApp ops & protocol/domain error boundaries (-100..-109, -300..-327)", () => {
   liveTest("handles invalid JSON (-100), bad id (-107), unknown op (-104), and oversized line (-100) without crashing", async () => {
     const dataDir = makeTempDir("rsv4-wa-proto-err-");
-    initFullCrmDb(join(dataDir, "rustsale.db")).close();
+    initFullCrmDb(join(dataDir, "rsale.db")).close();
 
     const w = new WaWorkerClient(resolvedWorkerBin, ["--data-dir", dataDir]);
 
@@ -1456,7 +1456,7 @@ describe("5. Exclusive lockfile & exit codes (0, 64, 74, 75, 78)", () => {
 
   liveTest("exclusive engine.lock contention exits 75 and releases cleanly on exit 0", async () => {
     const dataDir = makeTempDir("rsv4-wa-lock-");
-    initFullCrmDb(join(dataDir, "rustsale.db")).close();
+    initFullCrmDb(join(dataDir, "rsale.db")).close();
 
     // Process 1 acquires lock and serves ping
     const w1 = new WaWorkerClient(resolvedWorkerBin, ["--data-dir", dataDir]);

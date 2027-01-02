@@ -1,5 +1,5 @@
 /**
- * RS #465: live WhatsApp stanzas on a LID-addressed account (current phones) -> rustsale.db.
+ * RS #465: live WhatsApp stanzas on a LID-addressed account (current phones) -> rsale.db.
  *   (1) 1:1 from `<lid>@lid` + sender_pn  -> ONE conversation keyed by the phone JID (same as HistorySync), never by the LID
  *   (2) the user's own phone sends in a 1:1 (`from` = own LID, `recipient` = contact) -> outbound message in the contact's conversation,
  *       the push name of the stanza (our own name) never renames the contact

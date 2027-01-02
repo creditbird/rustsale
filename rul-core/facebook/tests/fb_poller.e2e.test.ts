@@ -259,7 +259,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
       writeFileSync(secretFile, keyB64 + "\n", { mode: 0o600 });
       chmodSync(secretFile, 0o600);
 
-      const db = initFacebookDb(join(dataDir, "rustsale.db"));
+      const db = initFacebookDb(join(dataDir, "rsale.db"));
       db.run("INSERT INTO channel_accounts (id, channel, display_name) VALUES (42, 'facebook', 'Shop Vault')");
       db.run(
         `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
@@ -329,7 +329,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
       expect(JSON.parse(rEnvBad.stdout.trim()).ok.failed).toBe(1);
 
       // 5. AAD row-swap (ciphertext sealed for account 42 / page_vault_1 placed in page_vault_2) MUST FAIL GCM auth
-      const db2 = new Database(join(dataDir, "rustsale.db"));
+      const db2 = new Database(join(dataDir, "rsale.db"));
       db2.run("INSERT INTO channel_accounts (id, channel, display_name) VALUES (43, 'facebook', 'Swapped')");
       db2.run(
         `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
@@ -357,7 +357,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
       const rawSealed = Buffer.from(sealed, "base64");
       rawSealed[rawSealed.length - 1] ^= 0xff;
       const tampered = rawSealed.toString("base64");
-      const db3 = new Database(join(dataDir, "rustsale.db"));
+      const db3 = new Database(join(dataDir, "rsale.db"));
       db3.run("UPDATE facebook_page_tokens SET access_token_encrypted = ? WHERE page_id = 'page_vault_1'", [tampered]);
       db3.close();
       const rTamper = await runPoller(
@@ -493,7 +493,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
 
     try {
       const dataDir = mkdtempSync(join(tmpRoot, "e2e-full-"));
-      const db = initFacebookDb(join(dataDir, "rustsale.db"));
+      const db = initFacebookDb(join(dataDir, "rsale.db"));
       db.run("INSERT INTO channel_accounts (id, channel, display_name) VALUES (10, 'facebook', 'Shop E2E')");
       db.run(
         `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
@@ -569,7 +569,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
       expect(s1.failed).toBe(3);        // c_all_400 (400), c_regex_503 (503), c_timeout (timeout)
 
       // Inspect SQLite logs row by row!
-      const checkDb = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const checkDb = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const rows = checkDb.query("SELECT * FROM facebook_comment_logs ORDER BY id ASC").all() as Record<string, any>[];
       checkDb.close();
       const byId = Object.fromEntries(rows.map((r) => [r.comment_id, r]));
@@ -673,7 +673,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
 
     try {
       const dataDir = mkdtempSync(join(tmpRoot, "exp190-"));
-      const db = initFacebookDb(join(dataDir, "rustsale.db"));
+      const db = initFacebookDb(join(dataDir, "rsale.db"));
       db.run("INSERT INTO channel_accounts (id, channel, display_name) VALUES (20, 'facebook', 'Expired Shop')");
       db.run(
         `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
@@ -696,7 +696,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
         cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: keyB64 }),
       );
       expect(r.exitCode).toBe(0);
-      const checkDb = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const checkDb = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const row = checkDb.query("SELECT token_status FROM facebook_page_tokens WHERE page_id = ?").get(pageId) as { token_status: string };
       checkDb.close();
       expect(row.token_status).toBe("expired");
@@ -731,7 +731,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
 
     try {
       const dataDir = mkdtempSync(join(tmpRoot, "sec401-"));
-      const db = initFacebookDb(join(dataDir, "rustsale.db"));
+      const db = initFacebookDb(join(dataDir, "rsale.db"));
       db.run("INSERT INTO channel_accounts (id, channel, display_name) VALUES (21, 'facebook', 'S401'), (22, 'facebook', 'SReDoS')");
       db.run(
         `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
@@ -760,7 +760,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
       const stats = JSON.parse(r.stdout.trim()).ok;
       expect(stats.matched).toBe(0); // >256-byte regex pattern must NOT match
 
-      const checkDb = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const checkDb = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const r401 = checkDb.query("SELECT token_status FROM facebook_page_tokens WHERE page_id = ?").get(page1) as { token_status: string };
       const rRedos = checkDb.query("SELECT token_status FROM facebook_page_tokens WHERE page_id = ?").get(page2) as { token_status: string };
       checkDb.close();
@@ -788,7 +788,7 @@ describe("rsale-fb-poller pure-Rul E2E (#356)", () => {
     });
 
     const dataDir = mkdtempSync(join(tmpRoot, "loop-fd-"));
-    const db = initFacebookDb(join(dataDir, "rustsale.db"));
+    const db = initFacebookDb(join(dataDir, "rsale.db"));
     db.run("INSERT INTO channel_accounts (id, channel, display_name) VALUES (30, 'facebook', 'Loop Shop')");
     db.run(
       `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)

@@ -54,7 +54,7 @@ let certBuf: Buffer;
 let keyBuf: Buffer;
 
 function createBaseDb(dataDir: string): Database {
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const db = new Database(dbPath, { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
@@ -884,7 +884,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(listJson).not.toContain("SECRET_REFRESH_TOKEN_1");
 
       // 7. Zero plaintext tokens in DB file, secrets files, stdout, stderr!
-      const dbRaw = readFileSync(join(dataDir, "rustsale.db")).toString("latin1");
+      const dbRaw = readFileSync(join(dataDir, "rsale.db")).toString("latin1");
       expect(dbRaw).not.toContain("SECRET_ACCESS_TOKEN_1");
       expect(dbRaw).not.toContain("SECRET_REFRESH_TOKEN_1");
       const secFiles = readdirSync(secDir);
@@ -974,7 +974,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       const accId = ev.data.channelAccountId;
 
       // 2. Point account's SMTP/IMAP to local mock TLS servers AND configure per-account HTTP CONNECT proxy
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       db.run(
         `UPDATE email_accounts SET smtp_host='127.0.0.1', smtp_port=?, smtp_security='starttls',
          imap_host='127.0.0.1', imap_port=?, imap_security='tls', imap_enabled=1 WHERE channel_account_id=?`,
@@ -1012,7 +1012,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       await w.waitForEvent((e) => e.event === "email-oauth-status" && e.data?.attemptId === st2.ok.attemptId);
 
       // Re-point host/port (upsert reset to Gmail preset) and prepare refreshed token on server
-      const db2 = new Database(join(dataDir, "rustsale.db"));
+      const db2 = new Database(join(dataDir, "rsale.db"));
       db2.run(
         `UPDATE email_accounts SET smtp_host='127.0.0.1', smtp_port=?, smtp_security='starttls',
          imap_host='127.0.0.1', imap_port=?, imap_security='tls', imap_enabled=1 WHERE channel_account_id=?`,
@@ -1041,7 +1041,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       await fetch(`${st3.ok.redirectUri}?code=c3&state=${state3}`);
       await w.waitForEvent((e) => e.event === "email-oauth-status" && e.data?.attemptId === st3.ok.attemptId);
 
-      const db3 = new Database(join(dataDir, "rustsale.db"));
+      const db3 = new Database(join(dataDir, "rsale.db"));
       db3.run(
         `UPDATE email_accounts SET smtp_host='127.0.0.1', smtp_port=?, smtp_security='starttls',
          imap_host='127.0.0.1', imap_port=?, imap_security='tls', imap_enabled=1 WHERE channel_account_id=?`,
@@ -1054,7 +1054,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(tcFail.err).toBeDefined();
       expect(tcFail.err.message).toContain("hết hạn");
 
-      const dbChk = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbChk = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const hRow = dbChk.query("SELECT health_json FROM channel_accounts WHERE id = ?").get(accId) as {
         health_json: string;
       };
@@ -1142,7 +1142,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       const accC = await saveAcc("c@sender.test", "passC", smtpC.port);
 
       // Seed sticky conversation: Lead 2 already talked to Account B (via channel_identities + conversation_participants)
-      const dbS = new Database(join(dataDir, "rustsale.db"));
+      const dbS = new Database(join(dataDir, "rsale.db"));
       dbS.run(
         `INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at)
          VALUES (901, ?, 't-binh', 'email_thread', 'Bình', 'active', '2026-12-23T07:00:00Z', '2026-12-23T07:00:00Z', '2026-12-23T07:00:00Z')`,
@@ -1182,7 +1182,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
 
       // 3. Restart worker & verify account_daily_counters persists + enforces daily_limit=1 on Account A!
       await w.close();
-      const dbCap = new Database(join(dataDir, "rustsale.db"));
+      const dbCap = new Database(join(dataDir, "rsale.db"));
       const cntA = dbCap
         .query("SELECT outbound_count FROM account_daily_counters WHERE channel_account_id = ?")
         .get(accA) as { outbound_count: number };
@@ -1223,7 +1223,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(cbEv.data.channelAccountId).toBe(accC);
       expect(cbEv.data.replyCode).toBe(421);
 
-      const dbH = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbH = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const chC = dbH.query("SELECT health_json FROM channel_accounts WHERE id = ?").get(accC) as {
         health_json: string;
       };
@@ -1272,7 +1272,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       });
       expect(saved.err).toBeUndefined();
       const accId = saved.ok.id;
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       db.run(`UPDATE channel_accounts SET proxy_url=? WHERE id=?`, [
         `http://pxuser:pxpass@127.0.0.1:${proxySrv.port}`,
         accId,
@@ -1352,17 +1352,17 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(accId).toBeGreaterThan(0);
 
       // 3. Assert DB stores ONLY masked proxy_url and ZERO plaintext bytes in DB + WAL
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       const row = db.query("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(accId) as {
         proxy_url: string;
       };
       expect(row.proxy_url).toBe(`socks5://***@127.0.0.1:${socksSrv.port}`);
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 
-      const dbBytes = readFileSync(join(dataDir, "rustsale.db")).toString("latin1");
+      const dbBytes = readFileSync(join(dataDir, "rsale.db")).toString("latin1");
       expect(dbBytes).not.toContain(PXY_PASS);
       expect(dbBytes).not.toContain(PXY_USER);
-      const walPath = join(dataDir, "rustsale.db-wal");
+      const walPath = join(dataDir, "rsale.db-wal");
       if (existsSync(walPath)) {
         const walBytes = readFileSync(walPath).toString("latin1");
         expect(walBytes).not.toContain(PXY_PASS);
@@ -1462,7 +1462,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       const acc421 = r2.ok.channelAccountId as number;
 
       // 1. Quiet Hours "00:00"-"23:59" localtime MUST defer outreach (0 sent, stoppedSafe=true)
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       db.run(
         `UPDATE channel_accounts SET rate_policy_json = '{"dailyCap":50,"quietHoursStart":"00:00","quietHoursEnd":"23:59"}' WHERE id = ?`,
         [accOk],
@@ -1481,7 +1481,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(smtpOk.captured.length).toBe(0);
 
       // 2. Expired cooldown_until ("2020-01-01T00:00:00.000Z") MUST auto-recover, deliver & clean health_json!
-      const db2 = new Database(join(dataDir, "rustsale.db"));
+      const db2 = new Database(join(dataDir, "rsale.db"));
       db2.run(
         `UPDATE channel_accounts
          SET rate_policy_json = '{}',
@@ -1502,7 +1502,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(recRun.ok.totalSent).toBe(1);
       expect(smtpOk.captured.length).toBe(1);
 
-      const dbChk1 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbChk1 = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const cleanRow = dbChk1
         .query("SELECT health_json, connection_status, last_error FROM channel_accounts WHERE id = ?")
         .get(accOk) as { health_json: string; connection_status: string; last_error: string | null };
@@ -1522,7 +1522,7 @@ describe("RS #572 Wave 4: Email OAuth2 PKCE S256, XOAUTH2, Proxy & Multi-Account
       expect(tripRun.ok.totalSent).toBe(0);
       expect(tripRun.ok.circuitBrokenAccountIds).toContain(acc421);
 
-      const dbChk2 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbChk2 = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const tripRow = dbChk2
         .query("SELECT health_json FROM channel_accounts WHERE id = ?")
         .get(acc421) as { health_json: string };

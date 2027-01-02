@@ -150,7 +150,7 @@ describe("RS #727 media_spool streaming + per-channel caps + asDocument", () => 
   const workDir = mkdtempSync(join(tmpdir(), "rsale-727-media-"));
   const binDir = join(workDir, "bin");
   const dataDir = join(workDir, "data");
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const spoolIn = join(dataDir, "attachment-spool");
   const spoolOut = join(dataDir, "attachments-spool");
 

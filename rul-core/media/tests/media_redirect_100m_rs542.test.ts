@@ -315,7 +315,7 @@ describe("RS #542 rsale-media-worker: HTTP redirects, per-hop SSRF, 100 MiB stre
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     port = (server.address() as { port: number }).port;
 
-    db = new Database(join(dataDir, "rustsale.db"));
+    db = new Database(join(dataDir, "rsale.db"));
     db.exec("PRAGMA busy_timeout = 5000;");
     db.exec(`
       CREATE TABLE message_attachments (

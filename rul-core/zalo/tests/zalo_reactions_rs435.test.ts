@@ -451,7 +451,7 @@ async function startEnv(o: EnvOpts): Promise<Env> {
   cleanup.push(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   chmodSync(dataDir, 0o700);
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const nowIso = "2026-12-17T10:00:00.000Z";
   const db = openDb(dbPath);
   applySchema(db);

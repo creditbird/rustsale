@@ -31,7 +31,7 @@ let emailBin = "";
 let coreBin = "";
 
 function createBaseDb(dataDir: string): Database {
-  const db = new Database(join(dataDir, "rustsale.db"), { create: true });
+  const db = new Database(join(dataDir, "rsale.db"), { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
     if (part.trim()) db.exec(part);
@@ -407,7 +407,7 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
       const deadline = Date.now() + 10000;
       let finalLastUid = 0;
       while (Date.now() < deadline) {
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const row = db.query("SELECT last_uid FROM email_accounts WHERE channel_account_id = ?").get(accId) as any;
         db.close();
         finalLastUid = row?.last_uid ?? 0;
@@ -416,13 +416,13 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
       }
       expect(finalLastUid).toBe(100 + totalMails);
 
-      const dbCheck = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbCheck = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const msgCount = (dbCheck.query("SELECT COUNT(*) AS c FROM messages").get() as any).c;
       dbCheck.close();
       expect(msgCount).toBe(totalMails);
 
       // Now downgrade 60 messages to legacy v1 (no htmlVersion:2) and run chunked HTML v2 backfill!
-      const dbRw = new Database(join(dataDir, "rustsale.db"));
+      const dbRw = new Database(join(dataDir, "rsale.db"));
       dbRw.run(
         `UPDATE messages SET content_json = '{"subject":"legacy","from":"a@b.test","to":"inbox@rsale.test"}' WHERE id IN (SELECT id FROM messages ORDER BY id DESC LIMIT 60)`,
       );
@@ -462,7 +462,7 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
       const bfDeadline = Date.now() + 10000;
       let upgradedAll = false;
       while (Date.now() < bfDeadline) {
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const rem = (
           db.query(`SELECT COUNT(*) AS c FROM messages WHERE content_json NOT LIKE '%"htmlVersion":2%'`).get() as any
         ).c;
@@ -521,7 +521,7 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
       const waitMid = Date.now() + 6000;
       let midUid = 0;
       while (Date.now() < waitMid) {
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const r = db.query("SELECT last_uid FROM email_accounts WHERE channel_account_id = ?").get(accId) as any;
         db.close();
         midUid = r?.last_uid ?? 0;
@@ -539,7 +539,7 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
     }
 
     // Read checkpointed cursor from SQLite right after SIGKILL
-    const dbMid = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    const dbMid = new Database(join(dataDir, "rsale.db"), { readonly: true });
     const rowMid = dbMid
       .query("SELECT last_uidvalidity, last_uid FROM email_accounts WHERE channel_account_id = ?")
       .get(accId) as any;
@@ -560,7 +560,7 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
       const deadline = Date.now() + 10000;
       let finalDbUid = 0;
       while (Date.now() < deadline) {
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const r = db.query("SELECT last_uid FROM email_accounts WHERE channel_account_id = ?").get(accId) as any;
         db.close();
         finalDbUid = Number(r?.last_uid ?? 0);
@@ -578,7 +578,7 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
       expect(imap.searchCommands.some((c) => c.includes(`UID ${checkpointUid + 1}:*`))).toBe(true);
 
       // Verify exact total message count in DB (0 duplicates, 0 lost messages)
-      const dbEnd = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbEnd = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const msgCnt = (dbEnd.query("SELECT COUNT(*) AS c FROM messages").get() as any).c;
       dbEnd.close();
       expect(msgCnt).toBe(totalMails);
@@ -594,12 +594,12 @@ describe("RS #591: Non-blocking Chunked IMAP Sync, Cursor Checkpoint & directCha
 
     const worker = new NdjsonClient(coreBin, [], {}, dataDir);
     try {
-      const opened = await worker.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const opened = await worker.call("db.open", { path: "rsale.db", mode: "rw" });
       expect(opened.err).toBeUndefined();
       const h = opened.ok.h;
 
       // Seed enabled accounts for all 4 supported channels + 1 disabled account
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       db.run("PRAGMA ignore_check_constraints = ON");
       const now = "2026-12-23T10:00:00.000Z";
       const rows = [

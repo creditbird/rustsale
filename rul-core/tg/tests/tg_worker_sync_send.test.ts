@@ -93,7 +93,7 @@ const M = {
 };
 
 function createLegacyDb(dir: string): string {
-  const dbPath = path.join(dir, "rustsale.db");
+  const dbPath = path.join(dir, "rsale.db");
   const db = new Database(dbPath);
   for (const stmt of SCHEMA_SQL.split("-- @@")) {
     const s = stmt.trim();
@@ -933,7 +933,7 @@ describe("rsale-tg-worker M4 full backend (sync, outbox, media, flood, reconnect
 
     // 1. rsale-rul-worker: directChatAccounts returns Telegram account; contactTimeline filters channels:["telegram"]
     await runRpc(rulWorkerBin, [], dir, async (call) => {
-      const openR = await call("db.open", { path: "rustsale.db", mode: "rw" });
+      const openR = await call("db.open", { path: "rsale.db", mode: "rw" });
       expect(openR.err, JSON.stringify(openR)).toBeUndefined();
       const h = openR.ok.h;
 

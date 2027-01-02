@@ -152,7 +152,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const psidFallback = "550000103";
     const dataDir = join(tmpRoot, "happy");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const seedTs = "2026-12-10T00:00:00Z";
 
     seedMessengerPage(db, masterKey, 101, pageId, pageToken, "Shop Avatar");
@@ -351,7 +351,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const pageId = "202001122";
     const dataDir = join(tmpRoot, "ttl_skip");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
 
     seedMessengerPage(db, masterKey, 202, pageId, pageToken, "Shop TTL");
 
@@ -450,7 +450,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const pageId = "303001122";
     const dataDir = join(tmpRoot, "batch_limit");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const seedTs = "2026-12-10T00:00:00Z";
 
     seedMessengerPage(db, masterKey, 303, pageId, pageToken, "Shop Batch");
@@ -540,7 +540,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const pageId = "404001122";
     const dataDir = join(tmpRoot, "negative_cases");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const seedTs = "2026-12-10T00:00:00Z";
 
     seedMessengerPage(db, masterKey, 404, pageId, pageToken, "Shop Negative");
@@ -732,7 +732,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const token401 = "EAA_AVATAR_EXP401_SECRET_506";
     const dataDir = join(tmpRoot, "security_breakers");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const seedTs = "2026-12-10T00:00:00Z";
 
     // Page 505: 1 malicious traversal PSID + 5 PSIDs that all return 429
@@ -833,7 +833,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const pageId = "606001122";
     const dataDir = join(tmpRoot, "timeout_edges");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const seedTs = "2026-12-10T00:00:00Z";
 
     seedMessengerPage(db, masterKey, 606, pageId, pageToken, "Page Edge");
@@ -931,7 +931,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
       const pageId = "707001122";
       const dataDir = join(tmpRoot, "hanging_server");
       mkdirSync(dataDir, { recursive: true });
-      const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+      const db = initFullMessengerDb(join(dataDir, "rsale.db"));
       const seedTs = "2026-12-10T00:00:00Z";
 
       seedMessengerPage(db, masterKey, 707, pageId, pageToken, "Page Hang");
@@ -1061,7 +1061,7 @@ describe("rsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     const pageId = "808001122";
     const dataDir = join(tmpRoot, "streak_reset");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const seedTs = "2026-12-10T00:00:00Z";
 
     seedMessengerPage(db, masterKey, 808, pageId, pageToken, "Page Streak Reset");

@@ -251,7 +251,7 @@ describe("RS #727 Zalo streaming 64 KiB MD5, 25 MiB chunked upload, --as-documen
     const dataDir = path.join(tmp, "data");
     const spool = path.join(dataDir, "attachments-spool");
     fs.mkdirSync(spool, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
 
     const db = openDb(dbPath);
     for (const stmt of fs.readFileSync(LEGACY_SCHEMA, "utf8").split("-- @@")) {
@@ -472,7 +472,7 @@ describe("RS #727 Zalo streaming 64 KiB MD5, 25 MiB chunked upload, --as-documen
     const dataDir = path.join(tmp, "data-doc-schema");
     const spool = path.join(dataDir, "attachments-spool");
     fs.mkdirSync(spool, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
 
     const db = openDb(dbPath);
     for (const stmt of fs.readFileSync(LEGACY_SCHEMA, "utf8").split("-- @@")) {

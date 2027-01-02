@@ -435,10 +435,10 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
       const initWorker = new RealRulWorker(BINS.worker, DATA_DIR, sandboxEnv(BOOT_SANDBOX), trackedPids);
       const pingRes = await initWorker.call("ping");
       expect(pingRes.ok).toBe("pong");
-      const openRes = await initWorker.call("db.open", { path: "rustsale.db", mode: "rw" });
+      const openRes = await initWorker.call("db.open", { path: "rsale.db", mode: "rw" });
       initWorker.h = openRes.ok.h;
 
-      const db = new Database(join(DATA_DIR, "rustsale.db"));
+      const db = new Database(join(DATA_DIR, "rsale.db"));
       db.run(`INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status, created_at, updated_at)
               VALUES (1, 'zalo', 'zalo_acc_1', 'Zalo OA Phase3', 'connected', '2026-12-14T01:00:00Z', '2026-12-14T01:00:00Z')`);
       db.run(`INSERT INTO channel_identities (id, channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at)
@@ -473,7 +473,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         currency: "VND",
       });
 
-      const db2 = new Database(join(DATA_DIR, "rustsale.db"));
+      const db2 = new Database(join(DATA_DIR, "rsale.db"));
       db2.run(`INSERT INTO ai_action_proposals (id, lead_id, conversation_id, platform, proposed_content, reasoning, status, created_at)
                VALUES (1, 1, 42, 'zalo', 'Xác nhận đã nhận ảnh seal', 'ack_seal', 'PENDING', '2026-12-14T01:31:00Z'),
                       (2, 1, 42, 'zalo', 'Gửi báo giá cước tháng 12', 'quote_dec', 'PENDING', '2026-12-14T01:32:00Z'),
@@ -691,7 +691,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
             return Response.json({ ok: true, result: wr.ok });
           }
           case "daemon.readAttachment": {
-            const rdb = new Database(join(DATA_DIR, "rustsale.db"), { readonly: true });
+            const rdb = new Database(join(DATA_DIR, "rsale.db"), { readonly: true });
             const row = rdb
               .query("SELECT mime_type, local_path FROM message_attachments WHERE id = ?")
               .get(a.attachment_id) as { mime_type: string; local_path: string } | null;
@@ -715,7 +715,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
             return Response.json({ ok: true, result: wr.ok });
           }
           case "daemon.sendMessage": {
-            const wdb = new Database(join(DATA_DIR, "rustsale.db"));
+            const wdb = new Database(join(DATA_DIR, "rsale.db"));
             const ins = wdb.run(
               `INSERT INTO messages (conversation_id, direction, content_type, text_content, reply_to_message_id, ingested_at, sent_at, status)
                VALUES (?, 'outbound', 'text', ?, ?, '2026-12-14T02:00:00Z', '2026-12-14T02:00:00Z', 'queued')`,

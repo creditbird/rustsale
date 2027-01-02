@@ -215,11 +215,11 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rsale-fb-poller -> rsale-r
 
     const dataDir = join(tmpRoot, "run-initial-sync");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
-    // 1. Initialize rustsale.db through the REAL rsale-rul-worker `db.open` (exact production schema & WAL).
+    // 1. Initialize rsale.db through the REAL rsale-rul-worker `db.open` (exact production schema & WAL).
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     expect(dbHandle).toBeGreaterThan(0);
 
     const db = new Database(dbPath);

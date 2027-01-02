@@ -248,10 +248,10 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
     const pageId = "page_437_ca1";
     const dataDir = join(tmpRoot, "ca1");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     const db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const seedTs = "2026-12-18T02:00:00Z";
@@ -406,10 +406,10 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
     const pageId = "page_437_ca2";
     const dataDir = join(tmpRoot, "ca2");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     const db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const seedTs = "2026-12-18T02:00:00Z";
@@ -621,10 +621,10 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
     const pageId = "page_437_ca3";
     const dataDir = join(tmpRoot, "ca3");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     const db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const seedTs = "2026-12-18T02:00:00Z";
@@ -780,10 +780,10 @@ describe("RS #437: FB Messenger profile enrichment + conversation-invalidated 2-
     const pageId = "page_437_ca4";
     const dataDir = join(tmpRoot, "ca4");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     const db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const seedTs = "2026-12-18T02:00:00Z";

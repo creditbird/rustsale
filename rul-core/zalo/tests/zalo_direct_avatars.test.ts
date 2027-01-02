@@ -409,7 +409,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
   test("(a) fetches missing 1:1 Zalo avatars via getUserInfo, prefers fullAvt/avatar/avt, fills blank display_name, isolates account/channel", async () => {
     const caseDir = join(workDir, "case-a");
     mkdirSync(caseDir, { recursive: true, mode: 0o700 });
-    const dbPath = join(caseDir, "rustsale.db");
+    const dbPath = join(caseDir, "rsale.db");
     const ts = "2026-12-16T00:00:00Z";
     seedBaseDb(
       dbPath,
@@ -518,7 +518,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
   test("(b) skips contacts with existing avatar_url or recent profile_synced_at (<24h), retries stale (>24h) rows", async () => {
     const caseDir = join(workDir, "case-b");
     mkdirSync(caseDir, { recursive: true, mode: 0o700 });
-    const dbPath = join(caseDir, "rustsale.db");
+    const dbPath = join(caseDir, "rsale.db");
     const ts = "2026-12-16T00:00:00Z";
     seedBaseDb(
       dbPath,
@@ -579,7 +579,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
     // Part 1: 15 missing contacts -> strictly capped at 10 UIDs in a single request, no immediate 2nd batch
     const caseDir1 = join(workDir, "case-c-cap");
     mkdirSync(caseDir1, { recursive: true, mode: 0o700 });
-    const dbPath1 = join(caseDir1, "rustsale.db");
+    const dbPath1 = join(caseDir1, "rsale.db");
     const ts = "2026-12-16T00:00:00Z";
     const rowsSql = Array.from({ length: 15 }, (_, idx) => {
       const uid = `cap_${String(idx + 1).padStart(2, "0")}`;
@@ -632,7 +632,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
     for (const mode of ["http429", "http500", "emptyJson"] as const) {
       const caseDir2 = join(workDir, `case-c-${mode}`);
       mkdirSync(caseDir2, { recursive: true, mode: 0o700 });
-      const dbPath2 = join(caseDir2, "rustsale.db");
+      const dbPath2 = join(caseDir2, "rsale.db");
       seedBaseDb(
         dbPath2,
         `
@@ -723,7 +723,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
   test("(d) blocks unsafe URLs (javascript:, file://, data:, http://, credential-in-URL, blank) with negative cache, and falls back to safe field", async () => {
     const caseDir = join(workDir, "case-d");
     mkdirSync(caseDir, { recursive: true, mode: 0o700 });
-    const dbPath = join(caseDir, "rustsale.db");
+    const dbPath = join(caseDir, "rsale.db");
     const ts = "2026-12-16T00:00:00Z";
     seedBaseDb(
       dbPath,
@@ -810,7 +810,7 @@ describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_u
   test("(e) live inbound 1:1 WS message from brand-new sender triggers background avatar sync and enriches next delta", async () => {
     const caseDir = join(workDir, "case-e-ws-live");
     mkdirSync(caseDir, { recursive: true, mode: 0o700 });
-    const dbPath = join(caseDir, "rustsale.db");
+    const dbPath = join(caseDir, "rsale.db");
     seedBaseDb(dbPath, "");
 
     const mock = startMockZalo(() =>

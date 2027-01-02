@@ -179,7 +179,7 @@ const M_GET_DIALOGS = 0xa0f4cb4f;
 const M_GET_STATE = 0xedd4882a;
 
 function createLegacyDb(dir: string) {
-  const db = new Database(path.join(dir, "rustsale.db"));
+  const db = new Database(path.join(dir, "rsale.db"));
   for (const stmt of SCHEMA_SQL.split("-- @@")) {
     const s = stmt.trim();
     if (s) db.exec(s);

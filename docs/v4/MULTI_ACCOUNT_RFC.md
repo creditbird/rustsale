@@ -272,7 +272,7 @@ CREATE TABLE account_daily_counters (
 1. **Giới hạn `<= 64 region_decl` của Rul v1.3.1 trong `rsale-daemon`:**
    - *Rủi ro:* Thêm bảng quản lý nhiều slot có thể làm tăng số region nếu thiết kế rời rạc.
    - *Phòng ngừa:* Dồn toàn bộ metadata pool (32 slot × struct cố định) vào chung 1 region `dch.meta` (hiện `rsale-daemon` mới dùng `38/64` regions, rất dư dả).
-2. **SQLite WAL write contention khi nhiều worker cùng ghi `rustsale.db`:**
+2. **SQLite WAL write contention khi nhiều worker cùng ghi `rsale.db`:**
    - *Phòng ngừa:* Tất cả worker đều đã bật `journal_mode=WAL` + `busy_timeout=5000` + `BEGIN IMMEDIATE` ngắn (< 20ms). Bổ sung jitter 100–300ms cho chu kỳ poll outbox giữa các worker để tránh thức dậy cùng lúc.
 3. **Zalo đá phiên khi login nhiều acc trên cùng IP hoặc mở trùng Web/PC:**
    - *Phòng ngừa:* Mỗi tài khoản Zalo sinh `imei` và `user_agent` riêng ổn định, cảnh báo người dùng nếu đăng nhập > 3 acc cùng IP không có proxy, và hỗ trợ gắn Proxy per-account ở Wave 4.
