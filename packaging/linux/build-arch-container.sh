@@ -25,6 +25,8 @@ git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
 generate_build_config --out "$WORK/src/app/stores/buildConfig.generated.ts"
 export_supabase_env
 cp -a "$NSH_HOME" "$WORK/nsh"
+# Drop host-compiled ~/.nsh/builds so the container compiles nsh-rul against Arch's own glibc/GTK4.
+rm -rf "$WORK/nsh/builds"
 mkdir -p "$WORK/worker" "$WORK/p3" "$WORK/sidecar"
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }

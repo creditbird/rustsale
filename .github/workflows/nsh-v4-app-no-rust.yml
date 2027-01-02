@@ -174,7 +174,7 @@ jobs:
   app:
     name: app (rul + nsh only)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -209,6 +209,10 @@ jobs:
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
             ~/.cargo/registry
@@ -216,9 +220,9 @@ jobs:
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
           restore-keys: |
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
-      - name: System deps (nsh TUI host only; no compiler toolchain)
+      - name: System deps (nsh host + external nshm nsh-rul build deps)
         if: steps.mode.outputs.run == 'true'
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
       - name: Install nsh
         if: steps.mode.outputs.run == 'true'
         run: |
@@ -289,7 +293,7 @@ jobs:
   conformance:
     name: worker conformance & client-tests (rul + nsh only, lifecycle)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -306,6 +310,10 @@ jobs:
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
             ~/.cargo/registry
@@ -314,8 +322,8 @@ jobs:
           restore-keys: |
             nsh-conformance-${{ runner.os }}-${{ env.NSH_VERSION }}-
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
-      - name: System deps (nsh TUI host only; no compiler toolchain)
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
+      - name: System deps (nsh TUI host + external nshm nsh-rul build deps)
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then

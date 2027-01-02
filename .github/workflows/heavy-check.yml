@@ -153,6 +153,10 @@ jobs:
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
             ~/.cargo/registry
@@ -167,7 +171,7 @@ jobs:
           set -euo pipefail
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
             tmp="$(mktemp -d)"
             curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
@@ -392,6 +396,10 @@ jobs:
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
             ~/.cargo/registry
@@ -495,6 +503,10 @@ jobs:
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
             ~/.cargo/registry
@@ -502,6 +514,8 @@ jobs:
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
           restore-keys: |
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: System deps (nsh host + external nshm nsh-rul build deps)
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail
@@ -598,14 +612,28 @@ jobs:
             libgstreamer1.0-0 gstreamer1.0-plugins-base \
             libxkbcommon0 libwayland-client0 libx11-6 \
             mesa-vulkan-drivers libgl1-mesa-dri fonts-dejavu-core
-      - name: nsh cache
+      # RS #742: Rust stable (>= 1.97) is installed ONLY so `nsh` can compile & link external `nshm`
+      # `rul-lang/nsh-rul@v0.1.0` into ~/.nsh/builds; repo remains strictly 0 Rust files.
+      - name: Rust stable toolchain (>= 1.97, for external nshm nsh-rul@v0.1.0 link only)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: nsh & nshm build cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.nsh
+            !~/.nsh/target/*/deps
+            !~/.nsh/target/*/build
+            !~/.nsh/target/*/incremental
+            !~/.nsh/target/*/.fingerprint
             ~/.local/bin/nsh
             ~/.cache/nsh
-          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
+          restore-keys: |
+            nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: System deps (nsh host + external nshm nsh-rul build deps)
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail

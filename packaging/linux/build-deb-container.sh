@@ -32,6 +32,8 @@ git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
 generate_build_config --out "$WORK/src/app/stores/buildConfig.generated.ts"
 export_supabase_env
 cp -a "$NSH_HOME" "$WORK/nsh"
+# Drop host-compiled ~/.nsh/builds so the container compiles nsh-rul against the target distro's own glibc/GTK4.
+rm -rf "$WORK/nsh/builds"
 # The compiled sidecar (bun --compile, no distro libraries linked beyond glibc) is built once on the host and copied next to
 # the runner inside the container: default_sidecar_path() looks for <runner dir>/cloak-runtime (issue #111).
 # The Rul worker (RS-V4 #188), when RUSTSALE_WORKER points at a built rsale-rul-worker: it is copied next to the

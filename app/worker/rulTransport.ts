@@ -768,9 +768,15 @@ export class RulWorkerLane implements WorkerLaneLike {
       if (task.op === "db.open") {
         if (msg.err === undefined && "ok" in msg) {
           const okRec = msg.ok as { h?: unknown } | null;
-          if (typeof okRec?.h !== "number" || resp.outDbPtr === 0n) {
+          if (
+            typeof okRec?.h !== "number" ||
+            !Number.isSafeInteger(okRec.h) ||
+            okRec.h <= 0 ||
+            resp.outDbPtr === 0n
+          ) {
             if (resp.outDbPtr !== 0n) {
-              await this.safeCloseLeakedPtr(mod, typeof okRec?.h === "number" ? okRec.h : 0, resp.outDbPtr);
+              const rawH = typeof okRec?.h === "number" && Number.isSafeInteger(okRec.h) ? okRec.h : 0;
+              await this.safeCloseLeakedPtr(mod, rawH, resp.outDbPtr);
             }
             throw new WorkerError("BAD_REPLY", "db.open returned invalid handle or null db_ptr", true);
           }
@@ -779,7 +785,22 @@ export class RulWorkerLane implements WorkerLaneLike {
             await this.safeCloseLeakedPtr(mod, okRec.h, resp.outDbPtr);
             return;
           }
-          this.ptrByWorkerH.set(okRec.h, resp.outDbPtr);
+          let assignedH = okRec.h;
+          if (this.ptrByWorkerH.has(assignedH)) {
+            // Guard against 20-bit nonce collision when multiple DBs (e.g. rsale.db + catalog.db) are open on one lane:
+            // rsale_worker_rlfx.rul hydrates Region 10 from any handle with nonce >= 1 and gen >= 1.
+            const baseNonce = Math.max(1, Number((BigInt(assignedH) >> 33n) & 0xfffffn));
+            let gen = 2;
+            do {
+              assignedH = Number((BigInt(baseNonce) << 33n) | (BigInt(gen) << 4n));
+              gen += 1;
+            } while (this.ptrByWorkerH.has(assignedH));
+          }
+          this.ptrByWorkerH.set(assignedH, resp.outDbPtr);
+          if (assignedH !== okRec.h) {
+            this.finish(task, null, { ...okRec, h: assignedH });
+            return;
+          }
         } else if (resp.outDbPtr !== 0n) {
           await this.safeCloseLeakedPtr(mod, 0, resp.outDbPtr);
         }
@@ -826,10 +847,14 @@ export class RulWorkerLane implements WorkerLaneLike {
     if (dbPtr === 0n || !mod.isOpen) return;
     try {
       const id = this.nextId++;
+      // rsale_worker_rlfx.rul requires db_handle_h > 0 with non-zero nonce (bits 33..52) to hydrate Region 10.
+      // When workerH <= 0 (e.g. malformed db.open reply carrying a non-zero sqlite3*), synthesize a valid
+      // slot-0 / gen-1 / nonce-1 handle (0x200000010 = 8589934608) so op_db_close still closes dbPtr cleanly.
+      const effectiveH = workerH > 0 ? workerH : 8589934608;
       const reqBytes = encodeRwf1({
-        dbHandleH: workerH,
+        dbHandleH: effectiveH,
         dbPtr,
-        json: JSON.stringify({ id, op: "db.close", args: { h: workerH } }),
+        json: JSON.stringify({ id, op: "db.close", args: { h: effectiveH } }),
       });
       await mod.callBytesAsync(RUL_CALL_SYMBOL, reqBytes, OUT_CAPACITY_SMALL);
     } catch {

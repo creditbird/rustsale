@@ -1109,3 +1109,43 @@ test("WorkerPool defaults to in-process nsh-rul transport, calls openRulModule w
   expect(fake.openPtrs.size).toBe(0);
   expect(fake.closedPtrs.length).toBe(1);
 });
+
+test("multi-DB handle collision on one lane remaps to a distinct valid RLFX handle with 0 sqlite3* leak", async () => {
+  const fixedH = Number((1n << 33n) | (1n << 4n)); // slot=0, gen=1, nonce=1 (simulated 20-bit nonce collision)
+  let nextPtr = 0x3333_0000_0000_0001n;
+  const closedPtrs: bigint[] = [];
+  const seenQueryPtrs: bigint[] = [];
+
+  const fake = createFakeRulModule({
+    handle(frame) {
+      const { id, op } = frame.msg;
+      if (op === "ping") return encodeRwr1({ payload: JSON.stringify({ id, ok: true }) });
+      if (op === "db.open") {
+        const ptr = nextPtr++;
+        return encodeRwr1({ outDbPtr: ptr, payload: JSON.stringify({ id, ok: { h: fixedH } }) });
+      }
+      if (op === "db.close") {
+        closedPtrs.push(frame.dbPtr);
+        return encodeRwr1({ outDbPtr: 0n, payload: JSON.stringify({ id, ok: { closed: true } }) });
+      }
+      seenQueryPtrs.push(frame.dbPtr);
+      return encodeRwr1({ outDbPtr: frame.dbPtr, payload: JSON.stringify({ id, ok: { ptr: frame.dbPtr.toString(16) } }) });
+    },
+  });
+
+  const pool = new WorkerPool({ readers: 0, cwd: "/tmp/rs-742-multidb", rulModule: fake.mod });
+  try {
+    await pool.ready();
+    const db1 = await pool.openDb("rsale.db");
+    const db2 = await pool.openDb("administrative-catalog/catalog.db");
+    const r1 = await pool.call<{ ptr: string }>("leads.owners", { h: db1.h });
+    const r2 = await pool.call<{ ptr: string }>("leads.owners", { h: db2.h });
+    expect(r1.ptr).toBe("3333000000000001");
+    expect(r2.ptr).toBe("3333000000000002");
+    expect(seenQueryPtrs).toEqual([0x3333_0000_0000_0001n, 0x3333_0000_0000_0002n]);
+  } finally {
+    await pool.close();
+  }
+  // Both distinct sqlite3* handles must have been closed cleanly on pool.close()
+  expect(closedPtrs.sort()).toEqual([0x3333_0000_0000_0001n, 0x3333_0000_0000_0002n]);
+});
