@@ -390,7 +390,10 @@ describe("RS #563 (Epic #561 P1): SQLite PRAGMA sync, deltas/raw_payload prune, 
       stderr: "pipe",
     });
     expect(cres.exitCode).toBe(0);
-    const cdb2 = new Database(cDbPath, { readonly: true });
+    const cMigratedPath = join(cDir, "rsale.db");
+    expect(existsSync(cMigratedPath)).toBe(true);
+    expect(existsSync(cDbPath)).toBe(false);
+    const cdb2 = new Database(cMigratedPath, { readonly: true });
     expect((cdb2.query("PRAGMA journal_mode;").get() as any).journal_mode).toBe("wal");
     cdb2.close();
 

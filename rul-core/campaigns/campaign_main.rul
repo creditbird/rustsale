@@ -148,17 +148,6 @@ $7p = CmpEq $6 47
 If $7p
 %2 = 1
 End
-$v_ge2 = CmpGt $0 1
-If $v_ge2
-$v_c0b = CmpEq $6 92
-$v_b1 = RegionLoad u8x1 1 1
-$v_i1 = Cast $v_b1
-$v_c1b = CmpEq $v_i1 92
-$v_u = MaskAnd $v_c0b $v_c1b
-If $v_u
-%2 = 1
-End
-End
 $v_ge3 = CmpGt $0 2
 If $v_ge3
 $v_up1 = CmpGt $6 64

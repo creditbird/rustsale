@@ -378,7 +378,7 @@ describe("RS #571 Wave 3: rsale-daemon email worker supervision, routing, scopes
       const port = await waitForPort(stderrPath);
 
       // 1. Verify email_accounts table created idempotently with RFC §3 schema
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const cols = db.query("PRAGMA table_info(email_accounts)").all() as Array<{ name: string }>;
       db.close();
       const colNames = cols.map((c) => c.name);
@@ -487,7 +487,7 @@ describe("RS #571 Wave 3: rsale-daemon email worker supervision, routing, scopes
     }
 
     const now = new Date().toISOString();
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     db.run(
       `INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, label, color_tag, is_default, enabled, connection_status, created_at, updated_at)
        VALUES (11, 'email', 'email:sales@acme.test', 'Sales Mail', 'Sales Mail', 'blue', 1, 1, 'connected', ?, ?),

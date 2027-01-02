@@ -59,7 +59,7 @@ function readAll(leadId: number, extra: string[] = []) {
 }
 
 function seed() {
-  const db = new Database(join(dataDir, "rustsale.db"));
+  const db = new Database(join(dataDir, "rsale.db"));
   db.run("PRAGMA busy_timeout = 10000");
   const now = "2026-08-10T00:00:00.000Z";
   const insert = (sql: string, args: unknown[]) => {

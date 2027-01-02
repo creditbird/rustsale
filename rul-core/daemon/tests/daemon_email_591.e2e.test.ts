@@ -40,7 +40,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function createBaseDb(dataDir: string): Database {
-  const db = new Database(join(dataDir, "rustsale.db"), { create: true });
+  const db = new Database(join(dataDir, "rsale.db"), { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
     if (part.trim()) db.exec(part);
@@ -432,7 +432,7 @@ describe("RS #591: rsale-daemon Non-Blocking Email Sync Latency & Fast-Op Timeou
       const deadline = Date.now() + 10000;
       let finalUid = 0;
       while (Date.now() < deadline) {
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const r = db.query("SELECT last_uid FROM email_accounts WHERE channel_account_id = ?").get(accId) as any;
         db.close();
         finalUid = Number(r?.last_uid ?? 0);

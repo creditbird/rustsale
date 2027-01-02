@@ -151,10 +151,9 @@ func join(dst, bn, d, dn) {
   return tot;
 }
 
-// Check if path at mem[o..o+n) is absolute (POSIX /... or Windows X:\... / X:/... / \\...).
+// Check if path at mem[o..o+n) is absolute (POSIX /... or Windows X:\... / X:/...; UNC \\... rejected).
 func is_abs_path(o, n) {
   if (n >= 1 && mem[o] == 47) { return 1; }
-  if (n >= 2 && mem[o] == 92 && mem[o + 1] == 92) { return 1; }
   if (n >= 3) {
     let c0 = mem[o];
     let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);

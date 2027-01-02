@@ -1089,11 +1089,17 @@ describe("rsale-webhook-worker E2E", () => {
       await wNc.stop();
     }
 
-    // 4. Reject backslash traversal `..\` in --data-dir
+    // 4. Reject backslash traversal `..\` and UNC `\\server\share` in --data-dir
     const bad = Bun.spawnSync([workerBin, "--data-dir", `${ddNc}\\..\\escape`, "--stdio"], {
       stdout: "pipe",
       stderr: "pipe",
     });
     expect(bad.exitCode).toBe(2);
+
+    const unc = Bun.spawnSync([workerBin, "--data-dir", "\\\\server\\share", "--stdio"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(unc.exitCode).toBe(2);
   });
 });

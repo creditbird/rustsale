@@ -1044,17 +1044,6 @@ $157p = CmpEq $156 47
 If $157p
 %8 = 1
 End
-$fb_ge2 = CmpGt %7 1
-If $fb_ge2
-$fb_c0b = CmpEq $156 92
-$fb_b1 = RegionLoad u8x1 32 8193
-$fb_i1 = Cast $fb_b1
-$fb_c1b = CmpEq $fb_i1 92
-$fb_unc = MaskAnd $fb_c0b $fb_c1b
-If $fb_unc
-%8 = 1
-End
-End
 $fb_ge3 = CmpGt %7 2
 If $fb_ge3
 $fb_up1 = CmpGt $156 64

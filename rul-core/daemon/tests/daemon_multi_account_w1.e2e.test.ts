@@ -304,15 +304,15 @@ process.exit(0);
 }
 
 function initBaseDb(workerBin: string, tgBin: string, dir: string): string {
-  const dbPath = join(dir, "rustsale.db");
+  const dbPath = join(dir, "rsale.db");
   const w = Bun.spawnSync([workerBin], {
     cwd: dir,
     stdin: new TextEncoder().encode(
-      JSON.stringify({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } }) + "\n",
+      JSON.stringify({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } }) + "\n",
     ),
   });
   if (!existsSync(dbPath)) {
-    throw new Error(`failed to initialize base rustsale.db: ${w.stderr.toString()}`);
+    throw new Error(`failed to initialize base rsale.db: ${w.stderr.toString()}`);
   }
   const m = Bun.spawnSync([tgBin, `--data-dir=${dir}`], {
     cwd: dir,

@@ -166,7 +166,7 @@ async function launchDaemon(opts: {
 }
 
 function seedDb(dataDir: string): void {
-  const db = new Database(join(dataDir, "rustsale.db"));
+  const db = new Database(join(dataDir, "rsale.db"));
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS channel_accounts (
@@ -705,7 +705,7 @@ describe("RS #727 daemon.sendFile + Security Gate + Per-Channel Caps + Audit + /
       });
     }
     // Verify UTF-8 filename preserved cleanly in SQLite message_attachments
-    const dbCheck = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    const dbCheck = new Database(join(dataDir, "rsale.db"), { readonly: true });
     const utf8Row = dbCheck
       .query("SELECT file_name FROM message_attachments WHERE file_name = ?1 LIMIT 1")
       .get("báo-cáo-2026.pdf") as any;

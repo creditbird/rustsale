@@ -455,7 +455,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(d.stderrText()).not.toContain("lock");
 
       // Seed DB with WA + Zalo conversations (worker already initialized schema)
-      const { waConvId, zaloConvId } = seedConversationsDb(join(dir, "rustsale.db"));
+      const { waConvId, zaloConvId } = seedConversationsDb(join(dir, "rsale.db"));
 
       // Run real rsale-mcp over stdio pointing at the desktop daemon's HTTP endpoint!
       const mcp = new NdjsonProc([mcpBin, "--api-url", baseUrl], {
@@ -1196,7 +1196,7 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
       expect(zaloInfo.name).toBe("rsale-zalo-worker");
 
       // Seed DB & prove concurrent HTTP /healthz + /v1/rpc daemon.markRead pushes conversation-invalidated into onCoreEvent
-      const { zaloConvId } = seedConversationsDb(join(dir, "rustsale.db"));
+      const { zaloConvId } = seedConversationsDb(join(dir, "rsale.db"));
       const baseUrl = `http://127.0.0.1:${info.httpPort}`;
       const hz = await fetch(`${baseUrl}/healthz`);
       expect(hz.status).toBe(200);
@@ -1373,13 +1373,13 @@ describe("RS #536: Unified Single-Owner rsale-daemon + zalo-worker.lock + client
 
   test("10. Lazy WA cold-boot (#392/#394) & independent TG auto-start regression (else-if fix)", async () => {
     const seedAccount = (dir: string, channel: "whatsapp" | "telegram", enabled: 0 | 1, key: string) => {
-      // Ensure schema exists first by opening rustsale.db with a quick worker db.open if missing
-      const dbPath = join(dir, "rustsale.db");
+      // Ensure schema exists first by opening rsale.db with a quick worker db.open if missing
+      const dbPath = join(dir, "rsale.db");
       if (!existsSync(dbPath)) {
         const w = Bun.spawnSync([workerBin], {
           cwd: dir,
           stdin: new TextEncoder().encode(
-            JSON.stringify({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } }) + "\n",
+            JSON.stringify({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } }) + "\n",
           ),
         });
         if (w.exitCode !== 0 && !existsSync(dbPath)) {

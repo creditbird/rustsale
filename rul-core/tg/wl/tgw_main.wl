@@ -128,7 +128,6 @@ func join(dst, bn, d, dn) {
 }
 func is_abs_path(o, n) {
   if (n >= 1 && mem[o] == 47) { return 1; }
-  if (n >= 2 && mem[o] == 92 && mem[o + 1] == 92) { return 1; }
   if (n >= 3) {
     let c0 = mem[o];
     let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);

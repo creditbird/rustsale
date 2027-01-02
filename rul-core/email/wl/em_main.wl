@@ -158,7 +158,6 @@ func has_dotdot(off, len) {
 
 func is_abs_path(off, len) {
   if (len >= 1 && mem[off] == 47) { return 1; }
-  if (len >= 2 && mem[off] == 92 && mem[off + 1] == 92) { return 1; }
   if (len >= 3) {
     let c0 = mem[off];
     let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);

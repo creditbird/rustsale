@@ -609,8 +609,11 @@ describe("RS-V4 #355 · Pure-Rul rsale-campaign-scheduler", () => {
     expect((checkCur.query("SELECT name FROM leads WHERE id = 1").get() as { name: string }).name).toBe("CurrentRsaleLead");
     checkCur.close();
 
-    // 4. Reject backslash traversal `..\` in --data-dir
+    // 4. Reject backslash traversal `..\` and UNC `\\server\share` in --data-dir
     const rTrav = runSched(["--data-dir", `${dirNoClobber}\\..\\escape`, "--claim"]);
     expect(rTrav.code).toBe(2);
+
+    const rUnc = runSched(["--data-dir", "\\\\server\\share", "--claim"]);
+    expect(rUnc.code).toBe(2);
   });
 });

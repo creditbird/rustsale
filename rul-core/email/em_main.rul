@@ -3478,14 +3478,12 @@ $fn_45 = Func 45
 local %off_0 = 0
 local %len_1 = 1
 local %t_2_0 = 2
-local %t_3_1 = 3
+local %c0_3_1 = 3
 local %t_4_2 = 4
-local %c0_5_3 = 5
+local %is_drv_5_3 = 5
 local %t_6_4 = 6
-local %is_drv_7_5 = 7
+local %t_7_5 = 7
 local %t_8_6 = 8
-local %t_9_7 = 9
-local %t_10_8 = 10
 %t_2_0 = 0
 $f45_2 = CmpLt %len_1 1
 $f45_1 = MaskNot $f45_2
@@ -3501,92 +3499,66 @@ $f45_6 = CmpEq %t_2_0 1
 If $f45_6
 Return 1
 End
-%t_3_1 = 0
-%t_4_2 = 0
-$f45_8 = CmpLt %len_1 2
+$f45_8 = CmpLt %len_1 3
 $f45_7 = MaskNot $f45_8
 If $f45_7
 $f45_9 = RegionLoad u8x1 0 %off_0
 $f45_10 = Cast $f45_9
-$f45_11 = CmpEq $f45_10 92
-If $f45_11
+%c0_3_1 = $f45_10
+$f45_12 = CmpLt %c0_3_1 65
+$f45_11 = MaskNot $f45_12
+$f45_14 = CmpGt %c0_3_1 90
+$f45_13 = MaskNot $f45_14
+$f45_15 = MaskAnd $f45_11 $f45_13
+$f45_17 = CmpLt %c0_3_1 97
+$f45_16 = MaskNot $f45_17
+$f45_19 = CmpGt %c0_3_1 122
+$f45_18 = MaskNot $f45_19
+$f45_20 = MaskAnd $f45_16 $f45_18
+$f45_21 = MaskOr $f45_15 $f45_20
+%t_4_2 = 0
+If $f45_21
 %t_4_2 = 1
 End
-End
-$f45_12 = CmpEq %t_4_2 1
-If $f45_12
-$f45_13 = Add %off_0 1
-$f45_14 = RegionLoad u8x1 0 $f45_13
-$f45_15 = Cast $f45_14
-$f45_16 = CmpEq $f45_15 92
-If $f45_16
-%t_3_1 = 1
-End
-End
-$f45_17 = CmpEq %t_3_1 1
-If $f45_17
-Return 1
-End
-$f45_19 = CmpLt %len_1 3
-$f45_18 = MaskNot $f45_19
-If $f45_18
-$f45_20 = RegionLoad u8x1 0 %off_0
-$f45_21 = Cast $f45_20
-%c0_5_3 = $f45_21
-$f45_23 = CmpLt %c0_5_3 65
-$f45_22 = MaskNot $f45_23
-$f45_25 = CmpGt %c0_5_3 90
-$f45_24 = MaskNot $f45_25
-$f45_26 = MaskAnd $f45_22 $f45_24
-$f45_28 = CmpLt %c0_5_3 97
-$f45_27 = MaskNot $f45_28
-$f45_30 = CmpGt %c0_5_3 122
-$f45_29 = MaskNot $f45_30
-$f45_31 = MaskAnd $f45_27 $f45_29
-$f45_32 = MaskOr $f45_26 $f45_31
+%is_drv_5_3 = %t_4_2
 %t_6_4 = 0
-If $f45_32
-%t_6_4 = 1
+%t_7_5 = 0
+$f45_22 = CmpEq %is_drv_5_3 0
+$f45_23 = MaskNot $f45_22
+If $f45_23
+$f45_24 = Add %off_0 1
+$f45_25 = RegionLoad u8x1 0 $f45_24
+$f45_26 = Cast $f45_25
+$f45_27 = CmpEq $f45_26 58
+If $f45_27
+%t_7_5 = 1
 End
-%is_drv_7_5 = %t_6_4
+End
+$f45_28 = CmpEq %t_7_5 1
+If $f45_28
 %t_8_6 = 0
-%t_9_7 = 0
-$f45_33 = CmpEq %is_drv_7_5 0
-$f45_34 = MaskNot $f45_33
-If $f45_34
-$f45_35 = Add %off_0 1
-$f45_36 = RegionLoad u8x1 0 $f45_35
-$f45_37 = Cast $f45_36
-$f45_38 = CmpEq $f45_37 58
-If $f45_38
-%t_9_7 = 1
-End
-End
-$f45_39 = CmpEq %t_9_7 1
-If $f45_39
-%t_10_8 = 0
-$f45_40 = Add %off_0 2
-$f45_41 = RegionLoad u8x1 0 $f45_40
-$f45_42 = Cast $f45_41
-$f45_43 = CmpEq $f45_42 47
-If $f45_43
-%t_10_8 = 1
+$f45_29 = Add %off_0 2
+$f45_30 = RegionLoad u8x1 0 $f45_29
+$f45_31 = Cast $f45_30
+$f45_32 = CmpEq $f45_31 47
+If $f45_32
+%t_8_6 = 1
 Else
-$f45_44 = Add %off_0 2
-$f45_45 = RegionLoad u8x1 0 $f45_44
-$f45_46 = Cast $f45_45
-$f45_47 = CmpEq $f45_46 92
-If $f45_47
-%t_10_8 = 1
-End
-End
-$f45_48 = CmpEq %t_10_8 1
-If $f45_48
+$f45_33 = Add %off_0 2
+$f45_34 = RegionLoad u8x1 0 $f45_33
+$f45_35 = Cast $f45_34
+$f45_36 = CmpEq $f45_35 92
+If $f45_36
 %t_8_6 = 1
 End
 End
-$f45_49 = CmpEq %t_8_6 1
-If $f45_49
+$f45_37 = CmpEq %t_8_6 1
+If $f45_37
+%t_6_4 = 1
+End
+End
+$f45_38 = CmpEq %t_6_4 1
+If $f45_38
 Return 1
 End
 End
