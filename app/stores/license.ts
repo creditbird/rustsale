@@ -26,6 +26,10 @@ export {
 export type {
   DeviceVerificationResult,
   HardwareInfo,
+  LicenseCancelGoogleSignInReply,
+  LicenseGoogleAuthEvent,
+  LicenseGoogleAuthStatus,
+  LicenseGoogleSignInReply,
   LicenseTab,
   LicenseUser,
   PaymentTransaction,
@@ -54,11 +58,15 @@ export const licensePlans = store.plans;
 export const licenseSelectedPlan = store.selectedPlan;
 export const licenseTransaction = store.transaction;
 export const licensePolling = store.polling;
+export const licenseGoogleAuthPending = store.googleAuthPending;
+export const licenseGoogleAuthUrl = store.googleAuthUrl;
 export const licenseCopiedHwid = signal(false);
 export const licenseCopiedMemo = signal(false);
+export const licenseCopiedGoogleUrl = signal(false);
 
 let copiedHwidTimer: ReturnType<typeof setTimeout> | null = null;
 let copiedMemoTimer: ReturnType<typeof setTimeout> | null = null;
+let copiedGoogleUrlTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Loads the cached status (`license.status`, read-only); the hardware ID arrives with it. */
 export async function loadHardwareInfo() {
@@ -97,6 +105,16 @@ export function closeLicenseModal(): void {
 /** Signs in (`license.signIn`): the password goes to the engine and is not kept. */
 export function signInLicense(email: string, password: string): Promise<void> {
   return store.signIn(email, password);
+}
+
+/** Starts loopback Google OAuth PKCE sign-in (`license.signInWithGoogle`). */
+export function signInLicenseWithGoogle(): Promise<void> {
+  return store.signInWithGoogle();
+}
+
+/** Cancels a pending loopback Google OAuth sign-in (`license.cancelGoogleSignIn`). */
+export function cancelGoogleLicenseSignIn(): Promise<void> {
+  return store.cancelGoogleSignIn();
 }
 
 /** Registers an account (`license.register`). Returns true when the engine accepted it. */
@@ -138,7 +156,7 @@ export function createLicensePayment(): Promise<void> {
 async function copyText(
   text: string,
   flag: typeof licenseCopiedHwid,
-  timer: "hwid" | "memo",
+  timer: "hwid" | "memo" | "googleUrl",
   done: string,
   failed: string,
 ): Promise<void> {
@@ -146,15 +164,18 @@ async function copyText(
     await Clipboard.writeText(text);
     flag.set(true);
     notify(done, "success");
-    const current = timer === "hwid" ? copiedHwidTimer : copiedMemoTimer;
+    const current =
+      timer === "hwid" ? copiedHwidTimer : timer === "memo" ? copiedMemoTimer : copiedGoogleUrlTimer;
     if (current !== null) clearTimeout(current);
     const next = setTimeout(() => {
       flag.set(false);
       if (timer === "hwid") copiedHwidTimer = null;
-      else copiedMemoTimer = null;
+      else if (timer === "memo") copiedMemoTimer = null;
+      else copiedGoogleUrlTimer = null;
     }, 2000);
     if (timer === "hwid") copiedHwidTimer = next;
-    else copiedMemoTimer = next;
+    else if (timer === "memo") copiedMemoTimer = next;
+    else copiedGoogleUrlTimer = next;
   } catch {
     notify(failed, "danger");
   }
@@ -178,6 +199,19 @@ export async function copyPaymentMemo(orderCode: number): Promise<void> {
   );
 }
 
+/** Copies the sanitized Google OAuth authorize URL to the system clipboard for manual browser launch. */
+export async function copyGoogleAuthUrl(): Promise<void> {
+  const url = licenseGoogleAuthUrl();
+  if (!url) return;
+  await copyText(
+    url,
+    licenseCopiedGoogleUrl,
+    "googleUrl",
+    "Đã sao chép liên kết đăng nhập Google",
+    "Không sao chép được liên kết đăng nhập Google",
+  );
+}
+
 /** Releases the engine subscription and the copy-flash timers when the shell unmounts. */
 export function cleanupLicenseTimers(): void {
   store.dispose();
@@ -188,5 +222,9 @@ export function cleanupLicenseTimers(): void {
   if (copiedMemoTimer !== null) {
     clearTimeout(copiedMemoTimer);
     copiedMemoTimer = null;
+  }
+  if (copiedGoogleUrlTimer !== null) {
+    clearTimeout(copiedGoogleUrlTimer);
+    copiedGoogleUrlTimer = null;
   }
 }

@@ -299,6 +299,82 @@ test("license never idles while the payment poll runs and rests once polling is 
   }
 });
 
+test("license never idles while Google OAuth PKCE is pending and rests after completion, cancel, timeout, or error", async () => {
+  try {
+    // 1. Every terminal `license-google-auth` status releases `oauthPending` and re-arms the 45 s idle window.
+    for (const status of ["completed", "canceled", "timeout", "error"]) {
+      const r = rig("license", (msg) => {
+        if (msg.op === "license.signInWithGoogle") {
+          return {
+            pending: true,
+            auth_url: "https://auth.rsale.test/auth/v1/authorize?provider=google",
+            redirect_to: "http://127.0.0.1:43123/callback",
+            expires_in_ms: 180_000,
+          };
+        }
+        return { ok: true };
+      });
+      await callRulSidecar("license", "license.signInWithGoogle", {});
+      expect(r.client().isBusy()).toBe(true);
+      r.clock.advance(IDLE * 4);
+      await flush();
+      expect(r.client().state).toBe("running");
+
+      r.children[0].event("license-google-auth", { status });
+      expect(r.client().isBusy()).toBe(false);
+      r.clock.advance(IDLE - 1);
+      expect(r.client().state).toBe("running");
+      r.clock.advance(1);
+      await flush();
+      expect(r.client().state).toBe("stopped");
+      await stopRulSidecar("license");
+    }
+
+    // 2. Explicit cancel, signOut, and password signIn replies also clear `oauthPending`.
+    for (const stopOp of ["license.cancelGoogleSignIn", "license.signOut", "license.signIn"]) {
+      const r = rig("license", (msg) => {
+        if (msg.op === "license.signInWithGoogle") {
+          return { pending: true, auth_url: "https://auth.rsale.test/auth/v1/authorize?provider=google" };
+        }
+        if (msg.op === "license.cancelGoogleSignIn") return { canceled: true };
+        return { ok: true };
+      });
+      await callRulSidecar("license", "license.signInWithGoogle", {});
+      expect(r.client().isBusy()).toBe(true);
+      await callRulSidecar("license", stopOp, {});
+      expect(r.client().isBusy()).toBe(false);
+      r.clock.advance(IDLE);
+      await flush();
+      expect(r.client().state).toBe("stopped");
+      await stopRulSidecar("license");
+    }
+
+    // 3. Payment polling and Google OAuth compose independently via OR; signOut clears both.
+    const r3 = rig("license", (msg) => {
+      if (msg.op === "license.createPayment") return { transaction: null, polling: true };
+      if (msg.op === "license.signInWithGoogle") return { pending: true, auth_url: "https://auth.rsale.test/authorize" };
+      if (msg.op === "license.cancelGoogleSignIn") return { canceled: true };
+      return { ok: true };
+    });
+    await callRulSidecar("license", "license.createPayment", {});
+    await callRulSidecar("license", "license.signInWithGoogle", {});
+    expect(r3.client().isBusy()).toBe(true);
+    await callRulSidecar("license", "license.cancelGoogleSignIn", {});
+    // Payment poll is still running, so the worker stays busy.
+    expect(r3.client().isBusy()).toBe(true);
+    r3.clock.advance(IDLE * 2);
+    await flush();
+    expect(r3.client().state).toBe("running");
+    await callRulSidecar("license", "license.signOut", {});
+    expect(r3.client().isBusy()).toBe(false);
+    r3.clock.advance(IDLE);
+    await flush();
+    expect(r3.client().state).toBe("stopped");
+  } finally {
+    await done();
+  }
+});
+
 test("a call that lands while the sidecar is stopping (idle reap) respawns it and succeeds", async () => {
   try {
     const r = rig("media", (msg) => ({ echo: msg.op }), true);

@@ -15,6 +15,7 @@ import {
   createLicenseEngineStore,
   extractLicenseErrorCode,
   formatLicenseEngineError,
+  sanitizeGoogleAuthUrl,
   scrubLegacyLicenseSession,
   type EngineCaller,
   type EngineEventHandler,
@@ -144,9 +145,9 @@ function createRig(
   return { store, calls, emit, listeners, fakeStorage };
 }
 
-// ---- 1. 10-op wire contract ----
+// ---- 1. 12-op wire contract ----
 
-test("exposes all 10 license.* engine ops matching PR #305 read/effect split", async () => {
+test("exposes all 12 license.* engine ops matching read/effect split", async () => {
   expect(LICENSE_ENGINE_READ_OPS).toEqual([
     "license.status",
     "license.plans",
@@ -155,13 +156,15 @@ test("exposes all 10 license.* engine ops matching PR #305 read/effect split", a
   expect(LICENSE_ENGINE_EFFECT_OPS).toEqual([
     "license.refresh",
     "license.signIn",
+    "license.signInWithGoogle",
+    "license.cancelGoogleSignIn",
     "license.register",
     "license.signOut",
     "license.revokeDevice",
     "license.createPayment",
     "license.stopPaymentPolling",
   ]);
-  expect(LICENSE_ENGINE_OPS).toHaveLength(10);
+  expect(LICENSE_ENGINE_OPS).toHaveLength(12);
 
   const calls: RecordedCall[] = [];
   const client = createLicenseEngineClient(async (op, args) => {
@@ -180,6 +183,15 @@ test("exposes all 10 license.* engine ops matching PR #305 read/effect split", a
               ? { allowed: false, reason: "unauthenticated" }
               : { allowed: true, reason: "existing_device", plan_id: "pro", max_devices: 3 },
         });
+      case "license.signInWithGoogle":
+        return {
+          pending: true,
+          auth_url: "https://auth.rsale.test/auth/v1/authorize?provider=google",
+          redirect_to: "http://127.0.0.1:43123/callback",
+          expires_in_ms: 180000,
+        };
+      case "license.cancelGoogleSignIn":
+        return { canceled: true };
       case "license.plans":
         return { plans: [...DEFAULT_LICENSE_PLANS], fallback: false };
       case "license.paymentStatus":
@@ -201,6 +213,8 @@ test("exposes all 10 license.* engine ops matching PR #305 read/effect split", a
   await client.paymentStatus();
   await client.paymentStatus(123456789);
   await client.signIn("demo@rustsale.test", "pw-123");
+  await client.signInWithGoogle();
+  await client.cancelGoogleSignIn();
   await client.register("new@rustsale.test", "pw-456");
   await client.signOut();
   await client.revokeDevice(DEVICE_1.id);
@@ -215,6 +229,8 @@ test("exposes all 10 license.* engine ops matching PR #305 read/effect split", a
     { op: "license.paymentStatus", args: {} },
     { op: "license.paymentStatus", args: { order_code: 123456789 } },
     { op: "license.signIn", args: { email: "demo@rustsale.test", password: "pw-123" } },
+    { op: "license.signInWithGoogle", args: {} },
+    { op: "license.cancelGoogleSignIn", args: {} },
     { op: "license.register", args: { email: "new@rustsale.test", password: "pw-456" } },
     { op: "license.signOut", args: {} },
     { op: "license.revokeDevice", args: { device_id: DEVICE_1.id } },
@@ -797,6 +813,10 @@ test("maps every stable engine error code to localized Vietnamese copy", () => {
     [{ code: LICENSE_ERROR_CODES.DEVICE_NOT_FOUND }, "LICENSE_DEVICE_NOT_FOUND"],
     [{ code: LICENSE_ERROR_CODES.PAYMENT_FAILED }, "LICENSE_PAYMENT_FAILED"],
     [{ code: LICENSE_ERROR_CODES.SECRET_STORE_ERROR }, "LICENSE_SECRET_STORE_ERROR"],
+    ["LICENSE_OAUTH_DENIED", "LICENSE_OAUTH_DENIED"],
+    ["LICENSE_OAUTH_TIMEOUT", "LICENSE_OAUTH_TIMEOUT"],
+    ["LICENSE_OAUTH_EXCHANGE_FAILED", "LICENSE_OAUTH_EXCHANGE_FAILED"],
+    ["LICENSE_OAUTH_INVALID_CALLBACK", "LICENSE_OAUTH_INVALID_CALLBACK"],
     [{ code: LICENSE_ERROR_CODES.BUSY }, "ENGINE_BUSY"],
     [{ code: LICENSE_ERROR_CODES.INVALID_REQUEST }, "INVALID_REQUEST"],
     [{ code: LICENSE_ERROR_CODES.UNSUPPORTED_OP }, "UNSUPPORTED_OP"],
@@ -898,4 +918,228 @@ test("UI errors never leak passwords, access_token, refresh_token, JWTs, or API 
   assertNoSecrets(rig.store.error());
   expect(rig.store.error()).toBe(LICENSE_ERROR_MESSAGES.LICENSE_UNAUTHENTICATED);
   expect(rig.store.tab()).toBe("auth");
+});
+
+// ---- 8. Google OAuth PKCE flow, fail-closed URL sanitization, events & lifecycle cancellation ----
+
+test("sanitizeGoogleAuthUrl allows only https and loopback http URLs and rejects unsafe schemes", () => {
+  expect(
+    sanitizeGoogleAuthUrl("https://auth.rsale.test/auth/v1/authorize?provider=google&login_hint=user@rsale.test"),
+  ).toBe("https://auth.rsale.test/auth/v1/authorize?provider=google&login_hint=user@rsale.test");
+  expect(sanitizeGoogleAuthUrl("http://127.0.0.1:54321/auth/v1/authorize?provider=google")).toBe(
+    "http://127.0.0.1:54321/auth/v1/authorize?provider=google",
+  );
+  expect(sanitizeGoogleAuthUrl("http://localhost:8000/callback")).toBe("http://localhost:8000/callback");
+  expect(sanitizeGoogleAuthUrl("http://127.0.0.1/callback")).toBe("http://127.0.0.1/callback");
+
+  for (const unsafe of [
+    "javascript:alert(1)",
+    "JAVASCRIPT:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+    "http://example.com/authorize",
+    "http://127.0.0.1.evil.test/authorize",
+    "http://localhost.evil.test/authorize",
+    "http://127.0.0.1@evil.test/authorize",
+    "https://",
+    "https://auth.rsale.test/a b",
+    "https://auth.rsale.test/\nInjected",
+    "",
+    "   ",
+    null,
+    undefined,
+    42,
+  ]) {
+    expect(sanitizeGoogleAuthUrl(unsafe)).toBeNull();
+  }
+});
+
+test("Google OAuth sign-in activates event subscription, handles completion, syncs devices and switches tab", async () => {
+  const verifiedSnap = makeSnapshot({
+    configured: true,
+    verified: true,
+    user: { id: "user-g", email: "google-demo@rsale.test" },
+    verification: {
+      allowed: true,
+      reason: "device_registered",
+      device_id: DEVICE_1.id,
+      plan_id: "pro",
+      expires_at: "2027-06-01T00:00:00Z",
+      max_devices: 3,
+      current_devices: 2,
+    },
+    devices: [DEVICE_1, DEVICE_2],
+  });
+
+  const rig = createRig((op) => {
+    if (op === "license.signInWithGoogle") {
+      return {
+        pending: true,
+        auth_url: "https://auth.rsale.test/auth/v1/authorize?provider=google&code_challenge=xyz",
+        redirect_to: "http://127.0.0.1:43123/callback",
+        expires_in_ms: 180000,
+      };
+    }
+    if (op === "license.status") return verifiedSnap;
+    throw new Error(`unexpected op ${op}`);
+  });
+
+  rig.store.tab.set("auth");
+  rig.store.error.set("stale error");
+  rig.store.success.set("stale success");
+
+  // Do not pre-call activate(): signInWithGoogle() must activate and subscribe automatically.
+  await rig.store.signInWithGoogle();
+  expect(rig.listeners.size).toBe(1);
+  expect(rig.store.googleAuthPending()).toBe(true);
+  expect(rig.store.googleAuthUrl()).toBe(
+    "https://auth.rsale.test/auth/v1/authorize?provider=google&code_challenge=xyz",
+  );
+  expect(rig.store.error()).toBeNull();
+  expect(rig.store.success()).toBeNull();
+
+  // Backend emits license-changed followed immediately by license-google-auth completed.
+  rig.emit(LICENSE_EVENTS.CHANGED, {
+    configured: true,
+    verified: true,
+    reason: "device_registered",
+    user: { id: "user-g", email: "google-demo@rsale.test" },
+    plan_id: "pro",
+    expires_at: "2027-06-01T00:00:00Z",
+    max_devices: 3,
+    current_devices: 2,
+  });
+  rig.emit(LICENSE_EVENTS.GOOGLE_AUTH, { status: "completed" });
+  await Promise.resolve();
+  await Promise.resolve();
+
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.googleAuthUrl()).toBeNull();
+  expect(rig.store.verified()).toBe(true);
+  expect(rig.store.preventClose()).toBe(false);
+  expect(rig.store.tab()).toBe("status");
+  expect(rig.store.error()).toBeNull();
+  expect(rig.store.success()).toBe("Đăng nhập bằng Google thành công!");
+  expect(rig.store.devices()).toHaveLength(2);
+  expect(rig.calls.map((c) => c.op)).toEqual(["license.signInWithGoogle", "license.status"]);
+});
+
+test("Google OAuth handles canceled, timeout, typed error codes, unsafe auth_url, and fail-closed unknown errors", async () => {
+  const rig = createRig((op) => {
+    if (op === "license.signInWithGoogle") {
+      return {
+        pending: true,
+        auth_url: "javascript:alert(1)",
+        redirect_to: "http://127.0.0.1:43123/callback",
+        expires_in_ms: 180000,
+      };
+    }
+    if (op === "license.cancelGoogleSignIn") return { canceled: true };
+    throw new Error(`unexpected op ${op}`);
+  });
+
+  // Unsafe URL is stripped to null while pending remains true.
+  await rig.store.signInWithGoogle();
+  expect(rig.store.googleAuthPending()).toBe(true);
+  expect(rig.store.googleAuthUrl()).toBeNull();
+
+  // Canceled event clears pending without setting an error.
+  rig.emit(LICENSE_EVENTS.GOOGLE_AUTH, { status: "canceled" });
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.error()).toBeNull();
+
+  // Timeout event maps to LICENSE_OAUTH_TIMEOUT.
+  await rig.store.signInWithGoogle();
+  rig.emit(LICENSE_EVENTS.GOOGLE_AUTH, { status: "timeout", code: "LICENSE_OAUTH_TIMEOUT" });
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.error()).toBe(LICENSE_ERROR_MESSAGES.LICENSE_OAUTH_TIMEOUT);
+
+  // Known OAuth error codes map to their static Vietnamese messages.
+  for (const code of [
+    "LICENSE_OAUTH_DENIED",
+    "LICENSE_OAUTH_INVALID_CALLBACK",
+    "LICENSE_OAUTH_EXCHANGE_FAILED",
+  ] as const) {
+    await rig.store.signInWithGoogle();
+    rig.emit(LICENSE_EVENTS.GOOGLE_AUTH, { status: "error", code });
+    expect(rig.store.googleAuthPending()).toBe(false);
+    expect(rig.store.error()).toBe(LICENSE_ERROR_MESSAGES[code]);
+  }
+
+  // Unknown/leaky error string never echoes into UI banner (fail-closed).
+  await rig.store.signInWithGoogle();
+  rig.emit(LICENSE_EVENTS.GOOGLE_AUTH, {
+    status: "error",
+    code: "access_token=secret_jwt_12345 raw upstream dump",
+  });
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.error()).toBe("Đăng nhập bằng Google thất bại. Vui lòng thử lại.");
+  expect(rig.store.error()).not.toContain("secret_jwt_12345");
+});
+
+test("closeModal (when dismissible), signOut, and password signIn cancel a pending Google OAuth flow", async () => {
+  const rig = createRig((op) => {
+    if (op === "license.signInWithGoogle") {
+      return { pending: true, auth_url: "https://auth.rsale.test/authorize" };
+    }
+    if (op === "license.cancelGoogleSignIn") return { canceled: true };
+    if (op === "license.stopPaymentPolling") return { stopped: true };
+    if (op === "license.signOut") return makeSnapshot();
+    if (op === "license.signIn") {
+      return makeSnapshot({
+        verified: true,
+        user: { id: "user-1", email: "demo@rustsale.test" },
+        verification: { allowed: true, reason: "existing_device", plan_id: "pro", max_devices: 3 },
+      });
+    }
+    throw new Error(`unexpected op ${op}`);
+  });
+
+  // 1. closeModal blocked by preventClose does NOT cancel pending Google OAuth.
+  rig.store.modalOpen.set(true);
+  rig.store.preventClose.set(true);
+  await rig.store.signInWithGoogle();
+  rig.store.closeModal();
+  await Promise.resolve();
+  expect(rig.store.modalOpen()).toBe(true);
+  expect(rig.store.googleAuthPending()).toBe(true);
+  expect(rig.calls.filter((c) => c.op === "license.cancelGoogleSignIn")).toHaveLength(0);
+
+  // 2. closeModal when dismissible cancels pending Google OAuth.
+  rig.store.preventClose.set(false);
+  rig.store.closeModal();
+  await Promise.resolve();
+  expect(rig.store.modalOpen()).toBe(false);
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.googleAuthUrl()).toBeNull();
+  expect(rig.calls.filter((c) => c.op === "license.cancelGoogleSignIn")).toHaveLength(1);
+
+  // 3. signOut cancels pending Google OAuth.
+  await rig.store.signInWithGoogle();
+  expect(rig.store.googleAuthPending()).toBe(true);
+  await rig.store.signOut();
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.calls.filter((c) => c.op === "license.cancelGoogleSignIn")).toHaveLength(2);
+
+  // 4. Starting password signIn cancels pending Google OAuth.
+  await rig.store.signInWithGoogle();
+  expect(rig.store.googleAuthPending()).toBe(true);
+  await rig.store.signIn("demo@rustsale.test", "secret123");
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.verified()).toBe(true);
+  expect(rig.calls.filter((c) => c.op === "license.cancelGoogleSignIn")).toHaveLength(3);
+});
+
+test("signInWithGoogle maps -230 UNCONFIGURED error cleanly", async () => {
+  const rig = createRig((op) => {
+    if (op === "license.signInWithGoogle") {
+      throw Object.assign(new Error("unconfigured"), { code: LICENSE_ERROR_CODES.UNCONFIGURED });
+    }
+    throw new Error(`unexpected op ${op}`);
+  });
+
+  await rig.store.signInWithGoogle();
+  expect(rig.store.googleAuthPending()).toBe(false);
+  expect(rig.store.googleAuthUrl()).toBeNull();
+  expect(rig.store.error()).toBe(LICENSE_ERROR_MESSAGES.LICENSE_UNCONFIGURED);
 });

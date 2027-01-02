@@ -1,18 +1,23 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Badge, Button, CARD, FOCUS, IconButton, Input, Modal, Tabs } from "../ui";
+import { Badge, Button, CARD, FOCUS, Icon, IconButton, Input, Modal, Tabs } from "../ui";
 import {
+  cancelGoogleLicenseSignIn,
   closeLicenseModal,
+  copyGoogleAuthUrl,
   copyLicenseHwid,
   copyPaymentMemo,
   createLicensePayment,
   formatLicenseDate,
   formatVnd,
   licenseConfigured,
+  licenseCopiedGoogleUrl,
   licenseCopiedHwid,
   licenseCopiedMemo,
   licenseDevices,
   licenseError,
+  licenseGoogleAuthPending,
+  licenseGoogleAuthUrl,
   licenseHwInfo,
   licenseLoading,
   licenseModalOpen,
@@ -32,6 +37,7 @@ import {
   revokeLicenseDevice,
   selectLicensePlan,
   signInLicense,
+  signInLicenseWithGoogle,
   transferMemoFor,
   type LicenseTab,
 } from "../stores/license";
@@ -501,6 +507,60 @@ export function LicenseModal() {
                     <Text class="text-[13px] font-semibold text-ink">
                       {isRegisterMode() ? "Đăng ký tài khoản mới" : "Đăng nhập tài khoản"}
                     </Text>
+
+                    <Button
+                      testID="license-auth-google"
+                      variant="secondary"
+                      icon="mail"
+                      label="Đăng nhập bằng Google (Gmail)"
+                      disabled={!licenseConfigured() || licenseLoading() || licenseGoogleAuthPending()}
+                      onPress={() => { void signInLicenseWithGoogle(); }}
+                    />
+
+                    <If when={licenseGoogleAuthPending()}>
+                      <View
+                        testID="license-google-pending"
+                        class="gap-2.5 rounded-[8px] border border-edge bg-inset p-3"
+                      >
+                        <View class="flex-row items-start gap-2">
+                          <Icon name="clock" class="tint-ink-secondary" />
+                          <View class="min-w-0 flex-1 gap-0.5">
+                            <Text class="text-xs font-semibold text-ink">
+                              Đang chờ xác nhận từ trình duyệt…
+                            </Text>
+                            <Text class="text-xs text-ink-secondary">
+                              Hoàn tất đăng nhập Google trong cửa sổ trình duyệt vừa mở, hoặc sao chép liên kết nếu trình duyệt không tự bật.
+                            </Text>
+                          </View>
+                        </View>
+                        <View class="flex-row items-center justify-end gap-2">
+                          <If when={licenseGoogleAuthUrl() !== null}>
+                            <Button
+                              testID="license-google-copy-url"
+                              size="sm"
+                              variant="secondary"
+                              icon={licenseCopiedGoogleUrl() ? "check" : "copy"}
+                              label={licenseCopiedGoogleUrl() ? "Đã sao chép liên kết" : "Sao chép liên kết"}
+                              onPress={() => { void copyGoogleAuthUrl(); }}
+                            />
+                          </If>
+                          <Button
+                            testID="license-google-cancel"
+                            size="sm"
+                            variant="ghost"
+                            label="Huỷ"
+                            onPress={() => { void cancelGoogleLicenseSignIn(); }}
+                          />
+                        </View>
+                      </View>
+                    </If>
+
+                    <View class="flex-row items-center gap-3 py-0.5">
+                      <View class="flex-1 border-t-[0.5px] border-edge" />
+                      <Text class="text-xs text-ink-tertiary">hoặc</Text>
+                      <View class="flex-1 border-t-[0.5px] border-edge" />
+                    </View>
+
                     <View class="gap-1">
                       <Text class="text-xs text-ink-secondary">Email</Text>
                       <Input

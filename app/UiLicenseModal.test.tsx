@@ -174,3 +174,88 @@ test("license format helpers format VND, dates, memo and initials safely", () =>
   expect(licenseInitials("admin@example.com")).toBe("AD");
   expect(licenseInitials(null)).toBe("RS");
 });
+
+test("Google OAuth sign-in shows pending state, unlocks gate on completion, syncs devices and switches to status", async () => {
+  const app = await open("./harness/LicenseHarness.tsx", {
+    storage: { license_harness_google_mode: "complete" },
+  });
+  await app.setViewport(1280, 800);
+
+  await app.waitFor("id:license-auth-google");
+  await app.press("id:license-auth-google");
+
+  // Completion emits license-changed + license-google-auth completed, unlocking the modal and switching to status.
+  await app.waitFor("id:license-status-valid");
+  await app.waitFor("id:license-close");
+  expect(opsOf(app)).toContain("license.signInWithGoogle");
+  expect(app.shows("id:license-google-pending")).toBe(false);
+  expect(app.shows("id:license-gate-banner")).toBe(false);
+  expect(has(app, "Đăng nhập bằng Google thành công!")).toBe(true);
+
+  // Synced devices are available in the Devices tab after completion's loadStatus().
+  await app.press("id:license-tab-devices");
+  await app.waitFor("id:license-device-dev-current");
+  expect(app.shows("id:license-device-dev-old")).toBe(true);
+});
+
+test("Google OAuth waiting state supports copying the auth link and canceling cleanly", async () => {
+  const app = await open("./harness/LicenseHarness.tsx", {
+    storage: { license_harness_google_mode: "pending" },
+  });
+  await app.setViewport(1280, 800);
+
+  await app.waitFor("id:license-auth-google");
+  await app.press("id:license-auth-google");
+  await app.waitFor("id:license-google-pending");
+  await app.waitFor("id:license-google-copy-url");
+  await app.waitFor("id:license-google-cancel");
+  expect(has(app, "Đang chờ xác nhận từ trình duyệt…")).toBe(true);
+
+  await app.press("id:license-google-copy-url");
+  await app.waitUntil(
+    () => app.clipboard() === "https://auth.rsale.test/auth/v1/authorize?provider=google&code_challenge=pkce-demo",
+  );
+  expect(app.clipboard()).toBe(
+    "https://auth.rsale.test/auth/v1/authorize?provider=google&code_challenge=pkce-demo",
+  );
+
+  await app.press("id:license-google-cancel");
+  await app.waitUntil(() => !app.shows("id:license-google-pending"));
+  expect(opsOf(app)).toContain("license.cancelGoogleSignIn");
+  expect(app.shows("id:license-error")).toBe(false);
+});
+
+test("Google OAuth surfaces static Vietnamese errors on denied callback and timeout", async () => {
+  const deniedApp = await open("./harness/LicenseHarness.tsx", {
+    storage: { license_harness_google_mode: "error_denied" },
+  });
+  await deniedApp.setViewport(1280, 800);
+  await deniedApp.waitFor("id:license-auth-google");
+  await deniedApp.press("id:license-auth-google");
+  await deniedApp.waitFor("id:license-error");
+  expect(has(deniedApp, "Đăng nhập Google bị huỷ hoặc từ chối quyền truy cập.")).toBe(true);
+  expect(deniedApp.shows("id:license-google-pending")).toBe(false);
+
+  const timeoutApp = await open("./harness/LicenseHarness.tsx", {
+    storage: { license_harness_google_mode: "timeout" },
+  });
+  await timeoutApp.setViewport(1280, 800);
+  await timeoutApp.waitFor("id:license-auth-google");
+  await timeoutApp.press("id:license-auth-google");
+  await timeoutApp.waitFor("id:license-error");
+  expect(has(timeoutApp, "Hết thời gian chờ xác nhận đăng nhập Google. Vui lòng thử lại.")).toBe(true);
+  expect(timeoutApp.shows("id:license-google-pending")).toBe(false);
+});
+
+test("Google OAuth fail-closed sanitizer hides copy-link button when auth_url uses an unsafe scheme", async () => {
+  const app = await open("./harness/LicenseHarness.tsx", {
+    storage: { license_harness_google_mode: "unsafe_url" },
+  });
+  await app.setViewport(1280, 800);
+
+  await app.waitFor("id:license-auth-google");
+  await app.press("id:license-auth-google");
+  await app.waitFor("id:license-google-pending");
+  await app.waitFor("id:license-google-cancel");
+  expect(app.shows("id:license-google-copy-url")).toBe(false);
+});

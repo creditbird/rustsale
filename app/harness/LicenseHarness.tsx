@@ -4,9 +4,13 @@
 // assert that nothing but engine ops ran (no `fetch`, no stored session).
 import { mount, signal, Storage, Text, View } from "nsh";
 import { LicenseModal } from "../components/LicenseModal";
+import { emitCoreEvent } from "../stores/coreEvents";
 import { useEngineCaller } from "../stores/engineOps";
 import { openLicenseModal, runStartupLicenseGate } from "../stores/license";
 import { Button } from "../ui";
+
+const GOOGLE_AUTH_URL = "https://auth.rsale.test/auth/v1/authorize?provider=google&code_challenge=pkce-demo";
+const GOOGLE_REDIRECT_TO = "http://127.0.0.1:43123/callback";
 
 const HW = { hardware_id: "HWID-AAAA-BBBB-CCCC-DDDD", hostname: "workstation-01", os_info: "linux (x86_64)" };
 const PLANS = [
@@ -26,12 +30,23 @@ const device = (id: string, name: string, hardware: string) => ({
 
 const log = signal<string[]>([]);
 let signedIn = false;
+let userEmail = "demo@rustsale.test";
 let scenarioLoaded = false;
 let connectionError = false;
 let remainingErrorRefreshes = 0;
+let googleMode = "pending";
+let googlePending = false;
+let googleTimer: ReturnType<typeof setTimeout> | null = null;
 let devices = [device("dev-current", HW.hostname, HW.hardware_id), device("dev-old", "Laptop cũ", "HWID-OLD-DEVICE-9999")];
 let tx: Record<string, unknown> | null = null;
 let polling = false;
+
+function clearGoogleTimer() {
+  if (googleTimer !== null) {
+    clearTimeout(googleTimer);
+    googleTimer = null;
+  }
+}
 
 async function ensureScenario() {
   if (scenarioLoaded) return;
@@ -42,13 +57,17 @@ async function ensureScenario() {
     connectionError = true;
     remainingErrorRefreshes = parsed;
   }
+  const mode = await Storage.getItem("license_harness_google_mode");
+  if (mode !== null && mode.trim() !== "") {
+    googleMode = mode.trim();
+  }
 }
 
 const snapshot = () => ({
   configured: true,
   verified: signedIn,
   hardware: HW,
-  user: signedIn ? { id: "user-1", email: "demo@rustsale.test" } : null,
+  user: signedIn ? { id: "user-1", email: userEmail } : null,
   verification: connectionError
     ? { allowed: false, reason: "error" }
     : signedIn
@@ -78,10 +97,72 @@ useEngineCaller(async (op, args) => {
     case "license.plans":
       return { plans: PLANS, fallback: false };
     case "license.signIn":
+      clearGoogleTimer();
+      googlePending = false;
       signedIn = args?.password === "secret123";
+      userEmail = typeof args?.email === "string" && args.email.trim() !== "" ? args.email.trim() : "demo@rustsale.test";
       if (!signedIn) throw Object.assign(new Error("invalid login"), { code: -120 });
       return snapshot();
+    case "license.signInWithGoogle": {
+      clearGoogleTimer();
+      if (googleMode === "unconfigured_error") {
+        throw Object.assign(new Error("LICENSE_UNCONFIGURED"), { code: -230 });
+      }
+      googlePending = true;
+      const authUrl = googleMode === "unsafe_url" ? "javascript:alert(1)" : GOOGLE_AUTH_URL;
+      if (googleMode === "complete") {
+        googleTimer = setTimeout(() => {
+          googleTimer = null;
+          if (!googlePending) return;
+          googlePending = false;
+          signedIn = true;
+          userEmail = "google-demo@rsale.test";
+          emitCoreEvent("license-changed", {
+            configured: true,
+            verified: true,
+            reason: "existing_device",
+            user: { id: "user-1", email: userEmail },
+            plan_id: "pro",
+            expires_at: "2027-01-15T00:00:00Z",
+            max_devices: 3,
+            current_devices: devices.length,
+          });
+          emitCoreEvent("license-google-auth", { status: "completed" });
+        }, 40);
+      } else if (googleMode === "error_denied") {
+        googleTimer = setTimeout(() => {
+          googleTimer = null;
+          if (!googlePending) return;
+          googlePending = false;
+          emitCoreEvent("license-google-auth", { status: "error", code: "LICENSE_OAUTH_DENIED" });
+        }, 40);
+      } else if (googleMode === "timeout") {
+        googleTimer = setTimeout(() => {
+          googleTimer = null;
+          if (!googlePending) return;
+          googlePending = false;
+          emitCoreEvent("license-google-auth", { status: "timeout", code: "LICENSE_OAUTH_TIMEOUT" });
+        }, 40);
+      }
+      return {
+        pending: true,
+        auth_url: authUrl,
+        redirect_to: GOOGLE_REDIRECT_TO,
+        expires_in_ms: 180000,
+      };
+    }
+    case "license.cancelGoogleSignIn": {
+      clearGoogleTimer();
+      const wasPending = googlePending;
+      googlePending = false;
+      if (wasPending) {
+        emitCoreEvent("license-google-auth", { status: "canceled" });
+      }
+      return { canceled: wasPending };
+    }
     case "license.signOut":
+      clearGoogleTimer();
+      googlePending = false;
       signedIn = false;
       return snapshot();
     case "license.register":
