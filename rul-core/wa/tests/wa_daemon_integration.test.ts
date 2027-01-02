@@ -156,7 +156,7 @@ function seedDaemonWorkspace(opts: { withLegacyV1WaAccount?: boolean } = {}): Se
   const dataDir = join(rootDir, "data");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const db = initFullCrmDb(dbPath);
 
   const clientsFile = join(dataDir, "local-api-clients.json");
@@ -435,7 +435,7 @@ afterAll(() => {
 // ===========================================================================
 
 describe("wa_daemon_integration: offline workspace & legacy v1 fixture self-checks", () => {
-  test("seeds 58-table rustsale.db, SHA-256 local-api-clients.json, and legacy v1 WA session DB in /tmp", () => {
+  test("seeds 58-table rsale.db, SHA-256 local-api-clients.json, and legacy v1 WA session DB in /tmp", () => {
     const ws = seedDaemonWorkspace({ withLegacyV1WaAccount: true });
     expect(existsSync(ws.dbPath)).toBe(true);
     expect(existsSync(ws.clientsFile)).toBe(true);

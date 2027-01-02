@@ -60,8 +60,8 @@ In **Headless Server Mode** (§6), Layer 1 is omitted completely: `rsale-daemon`
 
 ### 3.1 Isolated Data Directory
 
-- **Desktop:** `app/nsh.json` pins `"id": "com.rsale.crm"`, `"singleInstance": true`, and `"dataDir": "${homeDir}/.local/share/rsale"`. SQLite WAL files (`rustsale.db`, `administrative-catalog/catalog.db`), spools (`attachment-spool/`, `attachments-spool/`, `import-spool/`, `qr-spool/`, `exports/`, `open-cache/`, `thumbs/`), and vault state never collide with legacy v3 data paths.
-- **Headless / Server:** Data location comes from `--data-dir` / `RSALE_DATA_DIR` (fallback `RUSTSALE_DATA_DIR`; container default `/data`, host volume `~/.local/share/rustsale-headless`), enforced to mode `0700` with `0600` state files (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/*`).
+- **Desktop (Linux / macOS / Windows):** `app/nsh.json` pins `"id": "com.rsale.crm"`, `"singleInstance": true`, and stores per-user state under `<baseDataDir>/users/<user_id>/` (Linux `~/.local/share/rsale`, macOS `~/Library/Application Support/rsale`, Windows `%LOCALAPPDATA%\rsale`, supporting both `/` and `\` path separators). SQLite WAL files (`users/<user_id>/rsale.db`, `administrative-catalog/catalog.db`), spools (`attachment-spool/`, `attachments-spool/`, `import-spool/`, `qr-spool/`, `exports/`, `open-cache/`, `thumbs/`), and vault state are isolated per user and automatically migrate legacy `rustsale.db` → `rsale.db` atomically without overwriting existing `rsale.db` or following symlinks.
+- **Headless / Server:** Data location comes from `--data-dir` / `RSALE_DATA_DIR` (fallback `RUSTSALE_DATA_DIR`; container default `/data`, host volume `~/.local/share/rustsale-headless`), enforced to mode `0700` with `0600` state files (`rsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/*`).
 
 ### 3.2 Process & Capability Boundaries
 

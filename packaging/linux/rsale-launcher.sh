@@ -16,7 +16,7 @@ export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
 
 rsale_migrate_data_dir() {
-  # The GUI (nsh.json dataDir) always uses $HOME/.local/share/rsale and ignores XDG_DATA_HOME / *_DATA_DIR, so the
+  # The Linux GUI (packaged nsh/app.json dataDir) always uses $HOME/.local/share/rsale and ignores XDG_DATA_HOME / *_DATA_DIR, so the
   # migration must target that same place regardless of those variables (otherwise the GUI opens an empty dir).
   base="${HOME:-}/.local/share"
   [ -n "${HOME:-}" ] && [ -d "$base" ] || return 0

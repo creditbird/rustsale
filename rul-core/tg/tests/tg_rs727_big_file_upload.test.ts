@@ -104,7 +104,7 @@ const M = {
 };
 
 function createLegacyDb(dir: string): string {
-  const dbPath = path.join(dir, "rustsale.db");
+  const dbPath = path.join(dir, "rsale.db");
   const db = new Database(dbPath);
   for (const stmt of SCHEMA_SQL.split("-- @@")) {
     const s = stmt.trim();

@@ -110,7 +110,7 @@ describe("rsale-cli leads import: parallel runs on a real daemon (RS #457 B1)", 
       const j = JSON.parse(r.out);
       expect(j.ok).toBe(true);
     }
-    const db = new Database(join(DATA, "rustsale.db"), { readonly: true });
+    const db = new Database(join(DATA, "rsale.db"), { readonly: true });
     const rows = db.query("SELECT name, phone FROM leads WHERE name LIKE 'Par%' ORDER BY name").all() as { name: string; phone: string }[];
     db.close();
     const want = [1, 2, 3, 4].flatMap((n) => ["A", "B", "C"].map((l) => `Par${n}${l}`));

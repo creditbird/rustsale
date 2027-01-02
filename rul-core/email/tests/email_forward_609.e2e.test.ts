@@ -53,7 +53,7 @@ let tmpRoot = "";
 let emailBin = "";
 
 function createBaseDb(dataDir: string): Database {
-  const db = new Database(join(dataDir, "rustsale.db"), { create: true });
+  const db = new Database(join(dataDir, "rsale.db"), { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
     if (part.trim()) db.exec(part);
@@ -541,7 +541,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       expect(hub.mailboxes.get("orig@test.local")!.msgs.length).toBe(0);
 
       // Verify content_json persisted disableThreading: true
-      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const roDb = new Database(join(dd, "rsale.db"), { readonly: true });
       const rowNew = roDb
         .query("SELECT content_json FROM messages WHERE id = ?")
         .get(fwdNew.ok.id) as { content_json: string };
@@ -625,7 +625,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
 
       // 1e. Verify outbox retry survival: re-queue an existing disableThreading message as `retry_wait`,
       // trigger pump via another send, confirm retried SMTP ALSO has 0 In-Reply-To / 0 References / no `Re: `!
-      const rwDb = new Database(join(dd, "rustsale.db"));
+      const rwDb = new Database(join(dd, "rsale.db"));
       rwDb.query(
         `UPDATE message_outbox_jobs SET status = 'retry_wait', next_attempt_at = '2020-01-01T00:00:00.000Z'
          WHERE message_id = ?`,
@@ -725,7 +725,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       const file1Sha = createHash("sha256").update(file1Bytes).digest("hex");
       writeFileSync(join(dd, "attachments-spool", "fwd-one.pdf"), file1Bytes);
 
-      const rwDb = new Database(join(dd, "rustsale.db"));
+      const rwDb = new Database(join(dd, "rsale.db"));
       rwDb.query(
         `INSERT INTO conversation_staged_attachments
          (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
@@ -757,7 +757,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       );
       const bobMsg1Id: number = ev1.data.messageId;
 
-      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const roDb = new Database(join(dd, "rsale.db"), { readonly: true });
       const bobMsg1 = roDb
         .query("SELECT text_content FROM messages WHERE id = ?")
         .get(bobMsg1Id) as { text_content: string };
@@ -795,7 +795,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       writeFileSync(join(dd, "attachments-spool", "img-b.png"), binPng);
       writeFileSync(join(dd, "attachments-spool", "sheet-c.csv"), csvBytes);
 
-      const rwDb2 = new Database(join(dd, "rustsale.db"));
+      const rwDb2 = new Database(join(dd, "rsale.db"));
       rwDb2.query(
         `INSERT INTO conversation_staged_attachments
          (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
@@ -918,7 +918,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
         })
       ).ok.conversationId as number;
 
-      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const roDb = new Database(join(dd, "rsale.db"), { readonly: true });
       const countMsgsAndJobs = () => ({
         msgs: (roDb.query("SELECT COUNT(*) c FROM messages").get() as { c: number }).c,
         jobs: (roDb.query("SELECT COUNT(*) c FROM message_outbox_jobs").get() as { c: number }).c,
@@ -960,7 +960,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       // --- 4b. DB fail-closed: nonexistent / already claimed / cross-conversation IDOR ---
       writeFileSync(join(dd, "attachments-spool", "valid-a.txt"), "Valid file A");
       writeFileSync(join(dd, "attachments-spool", "valid-b.txt"), "Valid file B");
-      const rwDb = new Database(join(dd, "rustsale.db"));
+      const rwDb = new Database(join(dd, "rsale.db"));
       rwDb.query(
         `INSERT INTO conversation_staged_attachments
          (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
@@ -1002,7 +1002,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       writeFileSync(join(dd, "attachments-spool", "good-1.txt"), "Good 1");
       writeFileSync(join(dd, "attachments-spool", "good-3.txt"), "Good 3");
 
-      const rwDb2 = new Database(join(dd, "rustsale.db"));
+      const rwDb2 = new Database(join(dd, "rsale.db"));
       rwDb2.query(
         `INSERT INTO conversation_staged_attachments
          (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
@@ -1040,7 +1040,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
       const tenMiB = Buffer.alloc(10 * 1024 * 1024, 0x41);
       writeFileSync(join(dd, "attachments-spool", "big-1.bin"), tenMiB);
       writeFileSync(join(dd, "attachments-spool", "big-2.bin"), tenMiB);
-      const rwDb3 = new Database(join(dd, "rustsale.db"));
+      const rwDb3 = new Database(join(dd, "rsale.db"));
       rwDb3.query(
         `INSERT INTO conversation_staged_attachments
          (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
@@ -1062,7 +1062,7 @@ describe("RS #609: disableThreading & multi-attachment (0..16) forward flow", ()
 
       // --- 4e. MIME header injection scrubbing in mime_type & file_name ---
       writeFileSync(join(dd, "attachments-spool", "hdr-inj.pdf"), "Clean PDF body");
-      const rwDb4 = new Database(join(dd, "rustsale.db"));
+      const rwDb4 = new Database(join(dd, "rsale.db"));
       rwDb4.query(
         `INSERT INTO conversation_staged_attachments
          (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)

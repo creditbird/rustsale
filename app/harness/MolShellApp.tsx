@@ -26,23 +26,30 @@ const wired = signal("wiring…");
 
 const pool = new WorkerPool({ readers: 0, timeoutMs: 5000, platform: "linux", spawn: fakeSpawn(() => new FakeWorker(settingsOps(db))) });
 
+const MOL_USER_ID = "00000000-0000-4000-8000-000000000001";
+const MOL_BASE_DIR = "/tmp/rs-mol-ui-data";
+
 // The account gate of the shell talks to the worker: answer it as a signed-in Google account.
 const snapshot = (authenticated: boolean) => ({
   configured: true,
   authenticated,
   verified: authenticated,
-  user: authenticated ? { id: "user-1", email: "mol@rustsale.test" } : null,
+  user: authenticated ? { id: MOL_USER_ID, email: "mol@rustsale.test" } : null,
   verification: authenticated
     ? { allowed: true, reason: "authenticated" }
     : { allowed: false, reason: "unauthenticated" },
 });
 let signedIn = true;
 useDesktopDaemonCaller(storageDaemonCaller(db));
-useEngineCaller(async (op) => {
+useEngineCaller(async (op, args) => {
   switch (op) {
     case "license.status":
     case "license.refresh":
       return snapshot(signedIn);
+    case "license.prepareUserWorkspace": {
+      const uid = typeof args?.user_id === "string" ? args.user_id : MOL_USER_ID;
+      return { user_id: uid, data_dir: `${MOL_BASE_DIR}/users/${uid}`, migrated: false };
+    }
     case "license.signOut":
       signedIn = false;
       return snapshot(false);
@@ -52,14 +59,14 @@ useEngineCaller(async (op) => {
 });
 
 configureCoreRuntime({
-  readProcessDataDir: () => "/tmp/rs-mol-ishar-ui-data",
+  readProcessDataDir: () => MOL_BASE_DIR,
   isWorkerEnabled: () => true,
   startEngine: () => undefined,
   stopEngine: async () => undefined,
   disconnectWorker: () => disconnectWorker({ stop: async () => undefined }),
   connectWorker: async () => {
     await pool.ready();
-    const core = await pool.openDb("rustsale.db");
+    const core = await pool.openDb("rsale.db");
     const w = await connectWorker({ start: async () => ({ pool, db: core }) as never });
     wired.set(`wired ${w.keys.length} keys`);
   },

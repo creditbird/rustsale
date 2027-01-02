@@ -2,7 +2,7 @@
  * RS-V4 #354 — Tier 4 (molecular state machine) E2E against the REAL `rsale-rul-worker` and `rsale-engine`.
  *
  * Every transition is driven through the app's own handlers (`scraperHandlers`, `campaignHandlers`,
- * `facebookHandlers`, `aiHandlers`, `engineHandlers`) and checked in the real `rustsale.db`: the status column,
+ * `facebookHandlers`, `aiHandlers`, `engineHandlers`) and checked in the real `rsale.db`: the status column,
  * `version`/`event_sequence` counters and the refusal (`CoreError("conflict")`) of every illegal event.
  * The coordinator under test is the app's real `startScraperQueue`, fed with the engine's real events.
  *

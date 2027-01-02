@@ -17,7 +17,7 @@ const WH_ST_MAX   = 8192;
 
 // ---------------- wh.mem offsets (within 2 MiB initial) ----------------
 const M_DATA_DIR   = 0x000000; // 4 KiB: --data-dir (NUL-terminated)
-const M_DB_PATH    = 0x001000; // 4 KiB: <data_dir>/rustsale.db
+const M_DB_PATH    = 0x001000; // 4 KiB: <data_dir>/rsale.db
 const M_AUDIT_PATH = 0x002000; // 4 KiB: <data_dir>/audit.jsonl
 const M_CA_FILE    = 0x003000; // 4 KiB: RSALE_WEBHOOK_CA_FILE (optional)
 const M_ARGV       = 0x004000; // 4 KiB: argv scratch
@@ -117,6 +117,7 @@ const AUX_STR    = 0x0200; // 4096 B
 const AUX_IPBIN  = 0x1200; // 32 B
 const AUX_SIGSET = 0x1220; // 128 B
 const AUX_TPOLL  = 0x12A0; // 16 B (non-blocking webhooks.test pollfd; isolated from AUX_POLL)
+const AUX_STAT   = 0x1300; // 256 B (struct statx scratch for atomic legacy DB migration)
 
 // ---------------- wh.st indices (0..8191) ----------------
 const ST_INIT          = 0;

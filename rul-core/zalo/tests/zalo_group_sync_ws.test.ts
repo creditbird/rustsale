@@ -165,7 +165,7 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
 
   beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), "rs422-gsync-a-"));
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -442,7 +442,7 @@ describe("WS ingest audit (501/521/self_listen/510/511)", () => {
   test("self_listen + 501 + 521 + 510/511 history arrays are fully ingested (direction, thread, identity, last_message_at, deltas)", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "rs422-gsync-b-"));
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
     const seed = openDb(dbPath);
     applySchema(seed);
     seed.exec(

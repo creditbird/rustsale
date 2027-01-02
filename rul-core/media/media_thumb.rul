@@ -501,7 +501,9 @@ $11 = CmpEq $10 0
 If $11
 Return 1
 End
-$12 = CmpEq $10 47
+$12f = CmpEq $10 47
+$12b = CmpEq $10 92
+$12 = MaskOr $12f $12b
 $13 = Add %2 3
 $14 = CmpGt $13 %1
 $15 = MaskNot $14
@@ -528,7 +530,9 @@ $30 = Add %2 3
 $31 = Add %0 $30
 $32 = RegionLoad u8x1 23 $31
 $33 = Cast $32
-$34 = CmpEq $33 47
+$34f = CmpEq $33 47
+$34b = CmpEq $33 92
+$34 = MaskOr $34f $34b
 If $34
 Return 1
 End

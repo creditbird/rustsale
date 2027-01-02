@@ -516,7 +516,7 @@ describe("RS #479 A1: app-state sync (wa-worker thật + mock edge)", () => {
       } finally {
         prep.close();
       }
-      const { h } = await rwCall("db.open", { path: "rustsale.db", mode: "ro" });
+      const { h } = await rwCall("db.open", { path: "rsale.db", mode: "ro" });
       const titles = async (archived: 0 | 1) =>
         ((await rwCall("conversations.inboxPage", { h, offset: 0, limit: 50, archived })) as any[]).map((r) => r.title as string).sort();
 

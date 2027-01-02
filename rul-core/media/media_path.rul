@@ -1412,10 +1412,12 @@ local %t_3_1 = 3
 local %t_4_2 = 4
 local %t_5_3 = 5
 local %t_6_4 = 6
-local %b_7_5 = 7
-local %t_8_6 = 8
+local %t_7_5 = 7
+local %b_8_6 = 8
 local %t_9_7 = 9
-local %a_10_8 = 10
+local %t_10_8 = 10
+local %t_11_9 = 11
+local %a_12_10 = 12
 $f15_2 = CmpGt %len_1 0
 $f15_1 = MaskNot $f15_2
 $f15_3 = CmpGt %len_1 3900
@@ -1464,9 +1466,10 @@ End
 $f15_23 = CmpEq %t_3_1 1
 If $f15_23
 %t_5_3 = 0
+%t_6_4 = 0
 $f15_24 = CmpEq %i_2_0 0
 If $f15_24
-%t_5_3 = 1
+%t_6_4 = 1
 Else
 $f15_25 = Add %off_0 %i_2_0
 $f15_26 = Sub $f15_25 1
@@ -1474,43 +1477,70 @@ $f15_27 = RegionLoad u8x1 2 $f15_26
 $f15_28 = Cast $f15_27
 $f15_29 = CmpEq $f15_28 47
 If $f15_29
+%t_6_4 = 1
+End
+End
+$f15_30 = CmpEq %t_6_4 1
+If $f15_30
+%t_5_3 = 1
+Else
+$f15_31 = Add %off_0 %i_2_0
+$f15_32 = Sub $f15_31 1
+$f15_33 = RegionLoad u8x1 2 $f15_32
+$f15_34 = Cast $f15_33
+$f15_35 = CmpEq $f15_34 92
+If $f15_35
 %t_5_3 = 1
 End
 End
-$f15_30 = CmpEq %t_5_3 1
-%t_6_4 = 0
-If $f15_30
-%t_6_4 = 1
+$f15_36 = CmpEq %t_5_3 1
+%t_7_5 = 0
+If $f15_36
+%t_7_5 = 1
 End
-%b_7_5 = %t_6_4
-%t_8_6 = 0
-$f15_31 = Add %i_2_0 2
-$f15_33 = CmpLt $f15_31 %len_1
-$f15_32 = MaskNot $f15_33
-If $f15_32
-%t_8_6 = 1
-Else
-$f15_34 = Add %off_0 %i_2_0
-$f15_35 = Add $f15_34 2
-$f15_36 = RegionLoad u8x1 2 $f15_35
-$f15_37 = Cast $f15_36
-$f15_38 = CmpEq $f15_37 47
-If $f15_38
-%t_8_6 = 1
-End
-End
-$f15_39 = CmpEq %t_8_6 1
+%b_8_6 = %t_7_5
 %t_9_7 = 0
-If $f15_39
+%t_10_8 = 0
+$f15_37 = Add %i_2_0 2
+$f15_39 = CmpLt $f15_37 %len_1
+$f15_38 = MaskNot $f15_39
+If $f15_38
+%t_10_8 = 1
+Else
+$f15_40 = Add %off_0 %i_2_0
+$f15_41 = Add $f15_40 2
+$f15_42 = RegionLoad u8x1 2 $f15_41
+$f15_43 = Cast $f15_42
+$f15_44 = CmpEq $f15_43 47
+If $f15_44
+%t_10_8 = 1
+End
+End
+$f15_45 = CmpEq %t_10_8 1
+If $f15_45
+%t_9_7 = 1
+Else
+$f15_46 = Add %off_0 %i_2_0
+$f15_47 = Add $f15_46 2
+$f15_48 = RegionLoad u8x1 2 $f15_47
+$f15_49 = Cast $f15_48
+$f15_50 = CmpEq $f15_49 92
+If $f15_50
 %t_9_7 = 1
 End
-%a_10_8 = %t_9_7
-$f15_40 = CmpEq %b_7_5 0
-$f15_41 = MaskNot $f15_40
-$f15_42 = CmpEq %a_10_8 0
-$f15_43 = MaskNot $f15_42
-$f15_44 = MaskAnd $f15_41 $f15_43
-If $f15_44
+End
+$f15_51 = CmpEq %t_9_7 1
+%t_11_9 = 0
+If $f15_51
+%t_11_9 = 1
+End
+%a_12_10 = %t_11_9
+$f15_52 = CmpEq %b_8_6 0
+$f15_53 = MaskNot $f15_52
+$f15_54 = CmpEq %a_12_10 0
+$f15_55 = MaskNot $f15_54
+$f15_56 = MaskAnd $f15_53 $f15_55
+If $f15_56
 Return 1
 End
 End

@@ -120,7 +120,7 @@ function freshDir(name: string, places: object[]): string {
 }
 
 function query(dir: string, sql: string, ...args: string[]): any[] {
-  const db = new Database(join(dir, "rustsale.db"));
+  const db = new Database(join(dir, "rsale.db"));
   db.run("PRAGMA busy_timeout=5000");
   const rows = db.query(sql).all(...args);
   db.close();

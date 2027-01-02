@@ -310,7 +310,7 @@ func sup_path_has_dotdot(o, n) {
   return 0;
 }
 
-// ---- record processing (tg_api wire records -> rustsale.db) ----
+// ---- record processing (tg_api wire records -> rsale.db) ----
 func sup_rec_peer(r) {
   let did = ld64le(r + 16);
   let hash = ld64le(r + 24);

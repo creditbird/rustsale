@@ -380,7 +380,7 @@ describe("outbound Media CDN over HTTPS (tls.rul) + DNS hostname", () => {
     await runCase({ name: "p12-passwd", cdnHost: "localhost", serverCert: "edge", expectUploads: false, expectErr: PATH_ERR, attach: () => "/etc/passwd" });
   }, T);
 
-  test("P1-2: <spool>/../rustsale.db (dot-dot escape to the CRM database) is rejected", async () => {
+  test("P1-2: <spool>/../rsale.db (dot-dot escape to the CRM database) is rejected", async () => {
     if (skip()) return;
     await runCase({
       name: "p12-dotdot",
@@ -388,7 +388,7 @@ describe("outbound Media CDN over HTTPS (tls.rul) + DNS hostname", () => {
       serverCert: "edge",
       expectUploads: false,
       expectErr: PATH_ERR,
-      attach: ({ spool }) => `${spool}/../rustsale.db`,
+      attach: ({ spool }) => `${spool}/../rsale.db`,
     });
   }, T);
 

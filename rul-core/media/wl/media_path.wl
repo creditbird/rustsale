@@ -363,8 +363,8 @@ func w_has_bad_path(off, len) {
   while (i < len) {
     if (mwrk[off + i] == 0) { return 1; }
     if (mwrk[off + i] == 46 && i + 1 < len && mwrk[off + i + 1] == 46) {
-      let b = (i == 0 || mwrk[off + i - 1] == 47);
-      let a = (i + 2 >= len || mwrk[off + i + 2] == 47);
+      let b = (i == 0 || mwrk[off + i - 1] == 47 || mwrk[off + i - 1] == 92);
+      let a = (i + 2 >= len || mwrk[off + i + 2] == 47 || mwrk[off + i + 2] == 92);
       if (b && a) { return 1; }
     }
     i += 1;

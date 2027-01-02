@@ -216,7 +216,7 @@ ffi 22 lib="libcrypto.so.3" sym="EVP_DecryptUpdate" params=i64,ptr_mut,ptr_mut,p
 ffi 23 lib="libcrypto.so.3" sym="EVP_DecryptFinal_ex" params=i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
 
 data seg 0 {
-  K_DB_SUF = "/rustsale.db"
+  K_DB_SUF = "/rsale.db"
   K_HEX_LO = "0123456789abcdef"
   K_U00 = hex "5c753030"
   K_NULL = "null"
@@ -2149,6 +2149,7 @@ local %strat_n = 16
 local %first_id = 17
 local %cur_id = 18
 local %pick = 19
+local %sk = 20
 %sid_n = 0
 %tid_n = 0
 %lids_n = 0
@@ -2353,13 +2354,27 @@ Loop proof=0
   Br 0
 End
 End
-%i = 0
+%sk = 0
+$f65_gt0 = CmpGt $f65_ld_50 0
+If $f65_gt0
+  $f65_lm1 = Sub $f65_ld_50 1
+  $f65_lb = RegionLoad u8x1 20 $f65_lm1
+  $f65_li = Cast i64x1 $f65_lb
+  $f65_lf = CmpEq $f65_li 47
+  $f65_lbk = CmpEq $f65_li 92
+  $f65_lsep = MaskOr $f65_lf $f65_lbk
+  If $f65_lsep
+    %sk = 1
+  End
+End
+%i = %sk
 Block
 Loop proof=0
   $f65_t_54 = CmpLt %i K_DB_SUF.len
   $f65_t_55 = MaskNot $f65_t_54
   BrIf $f65_t_55 1
-  $f65_t_56 = Add $f65_ld_50 %i
+  $f65_t_56a = Sub %i %sk
+  $f65_t_56 = Add $f65_ld_50 $f65_t_56a
   $f65_t_57 = Add K_DB_SUF.off %i
   $f65_db_58 = ConstDataLoad u8x1 0 $f65_t_57
   _ = RegionStore u8x1 16 $f65_t_56 $f65_db_58
@@ -2367,7 +2382,8 @@ Loop proof=0
   Br 0
 End
 End
-$f65_t_59 = Add $f65_ld_50 K_DB_SUF.len
+$f65_len_sk = Sub K_DB_SUF.len %sk
+$f65_t_59 = Add $f65_ld_50 $f65_len_sk
 $f65_cr_60 = Call sqlitx::open($f65_t_59)
 $f65_t_61 = CmpEq $f65_cr_60 0
 $f65_t_62 = MaskNot $f65_t_61

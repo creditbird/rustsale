@@ -1,10 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1819,4 +1823,264 @@ while True:
       }
     }
   }, 25000);
+
+  test("RS #740: license.prepareUserWorkspace fail-closed validation, one-time legacy migration, User B empty workspace, and cross-platform OAuth browser fallbacks", async () => {
+    const USER_A = "11111111-2222-4333-8444-555555555555";
+    const USER_B = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const loopbackEnv = {
+      RSALE_SUPABASE_URL: "http://127.0.0.1:19999",
+      RSALE_SUPABASE_ANON_KEY: "test_loopback_anon_key",
+      RSALE_OAUTH_NO_BROWSER: "1",
+    };
+    const writeSess = (dir: string, uid: string, email: string) => {
+      const sdir = join(dir, "secrets");
+      mkdirSync(sdir, { recursive: true, mode: 0o700 });
+      chmodSync(sdir, 0o700);
+      const sp = join(sdir, "license_session.secret");
+      writeFileSync(
+        sp,
+        JSON.stringify({
+          access_token: `tok_${uid}`,
+          refresh_token: `rt_${uid}`,
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id: uid, email },
+        }),
+        { mode: 0o600 },
+      );
+      chmodSync(sp, 0o600);
+    };
+
+    // 1. Cross-platform OAuth browser fallback commands in binary (xdg-open -> open -> explorer.exe)
+    const binBytes = readFileSync(WORKER_BIN);
+    expect(binBytes.includes(Buffer.from("xdg-open"))).toBe(true);
+    expect(binBytes.includes(Buffer.from("open"))).toBe(true);
+    expect(binBytes.includes(Buffer.from("explorer.exe"))).toBe(true);
+
+    // 2. Validation: invalid UUIDs -> -100 INVALID_USER_ID; unauthenticated / mismatch -> -231; symlink -> -100 INVALID_USER_WORKSPACE
+    const valDir = join(tempRoot, "rs740-val");
+    mkdirSync(valDir, { recursive: true, mode: 0o700 });
+    const wUnauth = new LicenseWorkerHarness(["--data-dir", valDir, "--secret-store", "file"], loopbackEnv);
+    let seq = 1;
+    for (const bad of [
+      "",
+      "not-a-uuid",
+      USER_B.toUpperCase(),
+      "11111111-2222-4333-8444-55555555555g",
+      "11111111_2222-4333-8444-555555555555",
+      "../11111-2222-4333-8444-555555555555",
+      "11111111/2222-4333-8444-555555555555",
+      "11111111\\2222-4333-8444-555555555555",
+      "11111111:2222-4333-8444-555555555555",
+      "11111111-2222-4333-8444-55555555555 ",
+      `${USER_A}0`,
+    ]) {
+      expect((await wUnauth.call(seq++, "license.prepareUserWorkspace", { user_id: bad })).err).toEqual({
+        code: -100,
+        message: "INVALID_USER_ID",
+      });
+    }
+    expect((await wUnauth.call(seq++, "license.prepareUserWorkspace", {})).err).toEqual({
+      code: -100,
+      message: "INVALID_USER_ID",
+    });
+    expect((await wUnauth.call(seq++, "license.prepareUserWorkspace", { user_id: USER_A })).err).toEqual({
+      code: -231,
+      message: "LICENSE_UNAUTHENTICATED",
+    });
+    expect(await wUnauth.close()).toBe(0);
+
+    writeSess(valDir, USER_A, "a@example.com");
+    const wAuth = new LicenseWorkerHarness(["--data-dir", valDir, "--secret-store", "file"], loopbackEnv);
+    expect((await wAuth.call(1, "license.prepareUserWorkspace", { user_id: USER_B })).err).toEqual({
+      code: -231,
+      message: "LICENSE_UNAUTHENTICATED",
+    });
+    const outside = join(tempRoot, "rs740-outside");
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(valDir, "users"));
+    expect((await wAuth.call(2, "license.prepareUserWorkspace", { user_id: USER_A })).err).toEqual({
+      code: -100,
+      message: "INVALID_USER_WORKSPACE",
+    });
+    rmSync(join(valDir, "users"));
+    mkdirSync(join(valDir, "users"), { recursive: true, mode: 0o700 });
+    symlinkSync(outside, join(valDir, "users", USER_A));
+    expect((await wAuth.call(3, "license.prepareUserWorkspace", { user_id: USER_A })).err).toEqual({
+      code: -100,
+      message: "INVALID_USER_WORKSPACE",
+    });
+    rmSync(join(valDir, "users", USER_A));
+    symlinkSync(join(outside, "fake-marker"), join(valDir, "users", ".legacy-migrated"));
+    expect((await wAuth.call(4, "license.prepareUserWorkspace", { user_id: USER_A })).err).toEqual({
+      code: -100,
+      message: "INVALID_USER_WORKSPACE",
+    });
+    expect(await wAuth.close()).toBe(0);
+
+    // 3. One-time legacy migration: User A inherits DB + sessions + channel secrets; root license_session & logs stay; User B gets empty workspace
+    const migDir = join(tempRoot, "rs740-mig");
+    mkdirSync(migDir, { recursive: true, mode: 0o700 });
+    const ldb = new Database(join(migDir, "rustsale.db"));
+    ldb.exec("CREATE TABLE leads (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO leads (name) VALUES ('Customer 1'), ('Customer 2');");
+    ldb.close();
+    writeFileSync(join(migDir, "rustsale.db-wal"), Buffer.from(""));
+    writeFileSync(join(migDir, "rustsale.db-shm"), Buffer.from(""));
+    writeSess(migDir, USER_A, "user-a@example.com");
+    writeFileSync(join(migDir, "secrets", "license_session.bak"), "keep-at-root", { mode: 0o600 });
+    writeFileSync(join(migDir, "secrets", "zalo_1.secret"), "zalo-secret-data", { mode: 0o600 });
+    mkdirSync(join(migDir, "whatsapp-sessions"), { recursive: true });
+    writeFileSync(join(migDir, "whatsapp-sessions", "wa1.db"), "wa-sess");
+    mkdirSync(join(migDir, "logs"), { recursive: true });
+    writeFileSync(join(migDir, "logs", "app.log"), "daemon log\n");
+    writeFileSync(join(migDir, "storage.json"), '{"theme":"dark"}');
+
+    const wA = new LicenseWorkerHarness(["--data-dir", migDir, "--secret-store", "file"], loopbackEnv);
+    const userADir = join(migDir, "users", USER_A);
+    expect((await wA.call(1, "license.prepareUserWorkspace", { user_id: USER_A })).ok).toEqual({
+      user_id: USER_A,
+      data_dir: userADir,
+      migrated: true,
+    });
+    expect(statSync(join(migDir, "users")).mode & 0o777).toBe(0o700);
+    expect(statSync(userADir).mode & 0o777).toBe(0o700);
+    expect(statSync(join(migDir, "users", ".legacy-migrated")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(userADir, "secrets")).mode & 0o777).toBe(0o700);
+    expect(existsSync(join(migDir, "rustsale.db"))).toBe(false);
+    expect(existsSync(join(userADir, "rsale.db"))).toBe(true);
+    expect(existsSync(join(userADir, "rsale.db-wal"))).toBe(true);
+    expect(existsSync(join(userADir, "rsale.db-shm"))).toBe(true);
+    rmSync(join(userADir, "rsale.db-wal"));
+    rmSync(join(userADir, "rsale.db-shm"));
+    const mdb = new Database(join(userADir, "rsale.db"), { readonly: true });
+    expect((mdb.query("SELECT name FROM leads ORDER BY id").all() as Array<{ name: string }>).map((r) => r.name)).toEqual([
+      "Customer 1",
+      "Customer 2",
+    ]);
+    mdb.close();
+    expect(readFileSync(join(userADir, "secrets", "zalo_1.secret"), "utf8")).toBe("zalo-secret-data");
+    expect(readFileSync(join(userADir, "whatsapp-sessions", "wa1.db"), "utf8")).toBe("wa-sess");
+    expect(existsSync(join(migDir, "secrets", "license_session.secret"))).toBe(true);
+    expect(existsSync(join(migDir, "secrets", "license_session.bak"))).toBe(true);
+    expect(existsSync(join(userADir, "secrets", "license_session.secret"))).toBe(false);
+    expect(readFileSync(join(migDir, "logs", "app.log"), "utf8")).toBe("daemon log\n");
+    expect(readFileSync(join(migDir, "storage.json"), "utf8")).toBe('{"theme":"dark"}');
+
+    // Idempotent second call -> migrated: false
+    expect((await wA.call(2, "license.prepareUserWorkspace", { user_id: USER_A })).ok).toEqual({
+      user_id: USER_A,
+      data_dir: userADir,
+      migrated: false,
+    });
+    expect(await wA.close()).toBe(0);
+
+    // User B signs in -> empty workspace, migrated: false
+    writeSess(migDir, USER_B, "user-b@example.com");
+    const wB = new LicenseWorkerHarness(["--data-dir", migDir, "--secret-store", "file"], loopbackEnv);
+    const userBDir = join(migDir, "users", USER_B);
+    expect((await wB.call(1, "license.prepareUserWorkspace", { user_id: USER_B })).ok).toEqual({
+      user_id: USER_B,
+      data_dir: userBDir,
+      migrated: false,
+    });
+    expect(readdirSync(userBDir)).toEqual([]);
+    expect(await wB.close()).toBe(0);
+
+    // 4. Fresh install writes marker and ignores symlink rustsale.db
+    const freshDir = join(tempRoot, "rs740-fresh");
+    mkdirSync(freshDir, { recursive: true, mode: 0o700 });
+    const extTarget = join(tempRoot, "rs740-ext.db");
+    writeFileSync(extTarget, "do-not-move");
+    symlinkSync(extTarget, join(freshDir, "rustsale.db"));
+    writeSess(freshDir, USER_A, "fresh@example.com");
+    const wF = new LicenseWorkerHarness(["--data-dir", freshDir, "--secret-store", "file"], loopbackEnv);
+    expect((await wF.call(1, "license.prepareUserWorkspace", { user_id: USER_A })).ok).toEqual({
+      user_id: USER_A,
+      data_dir: join(freshDir, "users", USER_A),
+      migrated: false,
+    });
+    expect(existsSync(join(freshDir, "users", ".legacy-migrated"))).toBe(true);
+    expect(lstatSync(join(freshDir, "rustsale.db")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(extTarget, "utf8")).toBe("do-not-move");
+    expect(await wF.close()).toBe(0);
+
+    // 5. B2 WAL integrity regression: existing users/<uid>/rsale.db MUST NOT steal root rustsale.db-wal / -shm / items
+    const walGuardDir = join(tempRoot, "rs740-wal-guard");
+    const wgUserDir = join(walGuardDir, "users", USER_A);
+    mkdirSync(wgUserDir, { recursive: true, mode: 0o700 });
+    const existingDstDb = new Database(join(wgUserDir, "rsale.db"));
+    existingDstDb.exec("CREATE TABLE leads (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO leads (name) VALUES ('Existing Dest Lead');");
+    existingDstDb.close();
+    const rootOldDb = new Database(join(walGuardDir, "rustsale.db"));
+    rootOldDb.exec("CREATE TABLE leads (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO leads (name) VALUES ('Root Legacy Lead');");
+    rootOldDb.close();
+    writeFileSync(join(walGuardDir, "rustsale.db-wal"), Buffer.from("ROOT_WAL_BYTES_DO_NOT_STEAL"));
+    writeFileSync(join(walGuardDir, "rustsale.db-shm"), Buffer.from("ROOT_SHM_BYTES_DO_NOT_STEAL"));
+    mkdirSync(join(walGuardDir, "whatsapp-sessions"), { recursive: true });
+    writeFileSync(join(walGuardDir, "whatsapp-sessions", "root-wa.db"), "root-wa-keep");
+    writeSess(walGuardDir, USER_A, "walguard@example.com");
+    writeFileSync(join(walGuardDir, "secrets", "zalo_root.secret"), "root-zalo-keep", { mode: 0o600 });
+
+    const wWal = new LicenseWorkerHarness(["--data-dir", walGuardDir, "--secret-store", "file"], loopbackEnv);
+    expect((await wWal.call(1, "license.prepareUserWorkspace", { user_id: USER_A })).ok).toEqual({
+      user_id: USER_A,
+      data_dir: wgUserDir,
+      migrated: false,
+    });
+    expect(await wWal.close()).toBe(0);
+
+    // Root DB + WAL + SHM + items + channel secrets remain completely intact
+    expect(existsSync(join(walGuardDir, "rustsale.db"))).toBe(true);
+    expect(readFileSync(join(walGuardDir, "rustsale.db-wal"), "utf8")).toBe("ROOT_WAL_BYTES_DO_NOT_STEAL");
+    expect(readFileSync(join(walGuardDir, "rustsale.db-shm"), "utf8")).toBe("ROOT_SHM_BYTES_DO_NOT_STEAL");
+    expect(readFileSync(join(walGuardDir, "whatsapp-sessions", "root-wa.db"), "utf8")).toBe("root-wa-keep");
+    expect(readFileSync(join(walGuardDir, "secrets", "zalo_root.secret"), "utf8")).toBe("root-zalo-keep");
+    // Destination MUST NOT have stolen -wal/-shm/items/secrets, and its DB stays intact
+    expect(existsSync(join(wgUserDir, "rsale.db-wal"))).toBe(false);
+    expect(existsSync(join(wgUserDir, "rsale.db-shm"))).toBe(false);
+    expect(existsSync(join(wgUserDir, "whatsapp-sessions"))).toBe(false);
+    expect(existsSync(join(wgUserDir, "secrets", "zalo_root.secret"))).toBe(false);
+    const wgCheck = new Database(join(wgUserDir, "rsale.db"), { readonly: true });
+    expect((wgCheck.query("SELECT name FROM leads").all() as Array<{ name: string }>).map((r) => r.name)).toEqual([
+      "Existing Dest Lead",
+    ]);
+    wgCheck.close();
+
+    // 6. N1 CLI/env --data-dir validation: reject UNC paths (\\server\share, //server/share), `..` traversal, and relative paths
+    const badDataDirs = [
+      "\\\\server\\share\\rsale",
+      "//server/share/rsale",
+      "../escape",
+      "..\\escape",
+      "/tmp/rsale/../escape",
+      "C:\\Users\\demo\\..\\escape",
+      "relative/data-dir",
+      "",
+    ];
+    for (const badDd of badDataDirs) {
+      const rFlag = Bun.spawnSync([WORKER_BIN, "--data-dir", badDd, "--secret-store", "env"], {
+        stdin: new Uint8Array(0),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(rFlag.exitCode).toBe(64);
+      expect(rFlag.stderr.toString()).toContain("invalid --data-dir");
+      const rEq = Bun.spawnSync([WORKER_BIN, `--data-dir=${badDd}`, "--secret-store", "env"], {
+        stdin: new Uint8Array(0),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(rEq.exitCode).toBe(64);
+      expect(rEq.stderr.toString()).toContain("invalid --data-dir");
+      if (badDd.length > 0) {
+        const rEnv = Bun.spawnSync([WORKER_BIN, "--secret-store", "env"], {
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", RSALE_DATA_DIR: badDd },
+          stdin: new Uint8Array(0),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(rEnv.exitCode).toBe(64);
+        expect(rEnv.stderr.toString()).toContain("invalid --data-dir");
+      }
+    }
+  }, 20000);
 });

@@ -1,4 +1,4 @@
-import { Image, Scroll, cleanup, computed, Text, View } from "nsh";
+import { Image, Scroll, cleanup, computed, effect, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Icon, IconButton, ROW, Toast, Tooltip, type IconName } from "./ui";
 import brandLogo from "./assets/tray-icon.png";
@@ -7,7 +7,7 @@ import { LicenseModal } from "./components/LicenseModal";
 import { NAV, NAV_GROUPS, route, type RouteId } from "./stores/nav";
 import { badgeText, inboxUnreadTotal, loadUiPrefs, setSidebarCollapsed, sidebarCollapsed } from "./stores/uiPrefs";
 import { Conversations } from "./stores/coreBridge";
-import { startCore } from "./stores/core";
+import { startCore, syncUserWorkspace } from "./stores/core";
 import { subscribeCoreEvents } from "./stores/coreEventSource";
 import { navLabel, t } from "./stores/i18n";
 import {
@@ -18,6 +18,7 @@ import {
 import {
   cleanupLicenseTimers,
   licenseConfigured,
+  licenseGateSettled,
   licenseUser,
   licenseVerified,
   openLicenseModal,
@@ -27,6 +28,7 @@ import { realShellDeps, startShellDesktop } from "./stores/shellDesktop";
 import { startScraperQueue } from "./stores/scraperQueue";
 import { startFacebookCommentPoller } from "./stores/facebookPoller";
 import { startUnifiedCampaignScheduler } from "./stores/unifiedCampaignScheduler";
+import { workspaceEpoch, workspaceError, workspaceReady } from "./stores/userWorkspace";
 import { LeadsScreen } from "./screens/LeadsScreen";
 import { ConversationScreen } from "./screens/ConversationScreen";
 import { TemplatesScreen } from "./screens/TemplatesScreen";
@@ -140,56 +142,71 @@ export function Shell() {
     void checkForAppUpdate({ silent: true, openOnAvailable: false });
   }, 30_000);
 
-  // The tray, the close button, a second launch and the incoming-message notifications (RS #335).
-  const stopDesktop = startShellDesktop(realShellDeps());
-
-  // The scraper queue (RS #354): a finished job pulls the oldest queued one, whichever screen is open.
-  const stopScraperQueue = startScraperQueue();
-
-  // The Facebook Comment Automation poller (RS #356): polls every 30s with single-flight guard.
-  const stopFacebookPoller = startFacebookCommentPoller();
-
-  // The Unified Multi-Step Campaign Scheduler (RS #355): claims & dispatches due steps every 10s.
-  const stopCampaignScheduler = startUnifiedCampaignScheduler();
+  // Capture desktop window handle inside component body (`currentWindow()` requires a component owner).
+  const shellDesktopDeps = realShellDeps();
 
   cleanup(() => {
     clearTimeout(updateTimer);
     cleanupLicenseTimers();
-    stopDesktop();
-    stopScraperQueue();
-    stopFacebookPoller();
-    stopCampaignScheduler();
   });
 
-  // Startup license gate (runs only when a license server is configured).
+  // Startup account gate: determines unconfigured local mode vs Google-authenticated per-user workspace (`RS #740`).
   void runStartupLicenseGate();
 
-  // RS #494: the saved sidebar/wallpaper preferences, and the unread total of the Hội thoại badge (one cheap
-  // `inboxCounts` read, debounced after every core event; the open Hội thoại screen feeds the same signal).
-  void loadUiPrefs();
-  let unreadTimer: ReturnType<typeof setTimeout> | null = null;
-  let unreadSeq = 0;
-  const refreshUnread = async () => {
-    const seq = ++unreadSeq;
-    try {
-      await startCore();
-      const next = (await Conversations.inboxCounts()) as { unread?: number } | null;
-      if (seq === unreadSeq && typeof next?.unread === "number") inboxUnreadTotal.set(next.unread);
-    } catch {
-      /* the badge is decoration */
-    }
-  };
-  const scheduleUnread = () => {
-    if (unreadTimer !== null) clearTimeout(unreadTimer);
-    unreadTimer = setTimeout(() => { unreadTimer = null; void refreshUnread(); }, 600);
-  };
-  scheduleUnread();
-  const stopUnreadEvents = subscribeCoreEvents(() => scheduleUnread());
-  cleanup(() => {
-    if (unreadTimer !== null) clearTimeout(unreadTimer);
-    unreadSeq += 1;
-    stopUnreadEvents();
+  // Reconcile auth state with the active per-user workspace (`<baseDataDir>/users/<user_id>/`).
+  effect(() => {
+    const gateSettled = licenseGateSettled();
+    const configured = licenseConfigured();
+    const verified = licenseVerified();
+    const user = licenseUser();
+    void syncUserWorkspace({ gateSettled, configured, verified, user });
   });
+
+  // RS #740: start desktop shell hydration, scraper queue, Facebook poller, unified campaign scheduler, and
+  // unread badge ONLY when the active workspace is ready (never while auth-gated); stop & recreate cleanly on epoch bump.
+  effect(() => {
+    const ready = workspaceReady();
+    const epoch = workspaceEpoch();
+    if (!ready) return;
+    void epoch;
+
+    const stopDesktop = startShellDesktop(shellDesktopDeps);
+    const stopScraperQueue = startScraperQueue();
+    const stopFacebookPoller = startFacebookCommentPoller();
+    const stopCampaignScheduler = startUnifiedCampaignScheduler();
+
+    let unreadTimer: ReturnType<typeof setTimeout> | null = null;
+    let unreadSeq = 0;
+    const refreshUnread = async () => {
+      const seq = ++unreadSeq;
+      try {
+        await startCore();
+        const next = (await Conversations.inboxCounts()) as { unread?: number } | null;
+        if (seq === unreadSeq && typeof next?.unread === "number") inboxUnreadTotal.set(next.unread);
+      } catch {
+        /* the badge is decoration */
+      }
+    };
+    const scheduleUnread = () => {
+      if (unreadTimer !== null) clearTimeout(unreadTimer);
+      unreadTimer = setTimeout(() => { unreadTimer = null; void refreshUnread(); }, 600);
+    };
+    scheduleUnread();
+    const stopUnreadEvents = subscribeCoreEvents(() => scheduleUnread());
+
+    return () => {
+      stopDesktop();
+      stopScraperQueue();
+      stopFacebookPoller();
+      stopCampaignScheduler();
+      if (unreadTimer !== null) clearTimeout(unreadTimer);
+      unreadSeq += 1;
+      stopUnreadEvents();
+    };
+  });
+
+  // RS #494: load saved sidebar/wallpaper preferences.
+  void loadUiPrefs();
   const unreadBadge = computed(() => inboxUnreadTotal());
 
   return (
@@ -279,7 +296,21 @@ export function Shell() {
         </View>
       </View>
 
-      <View class="min-w-0 min-h-0 flex-1">{pick(route())}</View>
+      <View class="min-w-0 min-h-0 flex-1">
+        <If when={workspaceReady()}>
+          <Each of={[workspaceEpoch()]} key={(ep) => ep}>
+            {() => <View class="min-w-0 min-h-0 flex-1">{pick(route())}</View>}
+          </Each>
+        </If>
+        <If when={!workspaceReady() && workspaceError() !== null}>
+          <View testID="workspace-error-banner" class="flex-1 items-center justify-center p-6">
+            <View class="max-w-md gap-2 rounded-[10px] border border-danger/30 bg-danger/10 p-4">
+              <Text class="text-sm font-semibold text-danger">Không thể mở không gian làm việc</Text>
+              <Text class="text-xs text-ink-secondary">{workspaceError() ?? ""}</Text>
+            </View>
+          </View>
+        </If>
+      </View>
       <UpdateModal />
       <LicenseModal />
       <Toast />

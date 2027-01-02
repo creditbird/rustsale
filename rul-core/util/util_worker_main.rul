@@ -122,6 +122,8 @@ ffi 2 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 3 lib="libc.so.6" sym="getcwd" params=ptr_mut,i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="statx" params=i64,ptr_nul,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="renameat2" params=i64,ptr_nul,i64,ptr_nul,i64 ret=i64 worker_safe=true
 
 data seg 0 {
   K_VER_OUT = hex "7273616c652d7574696c2d776f726b657220302e312e300a"
@@ -170,7 +172,12 @@ data seg 0 {
   K_KEY_SPATH = "stagePath"
   K_KEY_B64 = "dataBase64"
   K_KEY_TOT = "totalBytes"
-  K_SUF_DB = "/rustsale.db"
+  K_SUF_DB = "/rsale.db"
+  K_SUF_DB_OLD = "/rustsale.db"
+  K_SUF_WAL = "/rsale.db-wal"
+  K_SUF_WAL_OLD = "/rustsale.db-wal"
+  K_SUF_SHM = "/rsale.db-shm"
+  K_SUF_SHM_OLD = "/rustsale.db-shm"
   K_RESP_ID = hex "7b226964223a"
   K_RESP_OK = hex "2c226f6b223a"
   K_RESP_PONG = hex "2c226f6b223a22706f6e67227d0a"
@@ -282,6 +289,9 @@ proof auto rule=func_sig target=35 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=36 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=37 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=38 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=42 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=44 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=39 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=40 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=41 lo=1 hi=i64 witness=i64
@@ -325,6 +335,9 @@ func_region_effect func=35 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,
 func_region_effect func=36 slots=6,7,9,47 pre=owned post=owned
 func_region_effect func=37 slots=6,7,9,44,46,47,48,49 pre=owned post=owned
 func_region_effect func=38 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52 pre=owned post=owned
+func_region_effect func=42 slot=44 pre=owned post=owned
+func_region_effect func=43 slots=44,45 pre=owned post=owned
+func_region_effect func=44 slots=44,45 pre=owned post=owned
 func_region_effect func=39 slots=51,52 pre=owned post=owned
 func_region_effect func=40 slots=51 pre=owned post=owned
 func_region_effect func=41 slots=6,7,9,51,52 pre=owned post=owned
@@ -985,6 +998,8 @@ End
 $f32_cr_105 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_EXEC.off, K_OP_EXEC.len)
 $f32_t_106 = CmpEq $f32_cr_105 1
 If $f32_t_106
+  $f32_mdd1 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
+  _ = Call 44($f32_mdd1)
   $f32_cr_107 = Call imp::execute(%aidx)
   $f32_t_108 = CmpLt $f32_cr_107 0
   If $f32_t_108
@@ -1027,6 +1042,8 @@ End
 $f32_cr_123 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_OUTR.off, K_OP_OUTR.len)
 $f32_t_124 = CmpEq $f32_cr_123 1
 If $f32_t_124
+  $f32_mdd2 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
+  _ = Call 44($f32_mdd2)
   $f32_cr_125 = Call smtpo::send_email_outreach(%aidx)
   $f32_t_126 = CmpLt $f32_cr_125 0
   If $f32_t_126
@@ -1641,9 +1658,19 @@ Loop proof=0
   $f34_t_65 = Add IN_DATA_DIR $f34_t_64
   $f34_ld_66 = RegionLoad u8x1 44 $f34_t_65
   $f34_u8i_67 = Cast i64x1 $f34_ld_66
-  $f34_t_68 = CmpEq $f34_u8i_67 47
+  $f34_t_68f = CmpEq $f34_u8i_67 47
+  $f34_t_68b = CmpEq $f34_u8i_67 92
+  $f34_t_68 = MaskOr $f34_t_68f $f34_t_68b
   $f34_t_69 = MaskNot $f34_t_68
   BrIf $f34_t_69 1
+  $f34_is3 = CmpEq %dlen 3
+  If $f34_is3
+    $f34_b1o = Add IN_DATA_DIR 1
+    $f34_b1 = RegionLoad u8x1 44 $f34_b1o
+    $f34_i1 = Cast i64x1 $f34_b1
+    $f34_col = CmpEq $f34_i1 58
+    BrIf $f34_col 2
+  End
   %dlen = Sub %dlen 1
   Br 0
 End
@@ -1743,6 +1770,154 @@ Loop proof=0
 End
 End
 SysExit 0
+End 0
+
+# func 42: join_dd_uw(dd_len, dst_off, seg_off, seg_len) -> total_len (NUL-terminated in reg 44, avoids // or \/)
+Func 42
+%4 = 0
+Block
+Loop proof=0
+  $ju0 = LocalGet 4
+  $ju1 = CmpLt $ju0 %0
+  $ju2 = MaskNot $ju1
+  BrIf $ju2 1
+  $ju_src = Add IN_DATA_DIR $ju0
+  $ju3 = RegionLoad u8x1 44 $ju_src
+  $ju4 = Add %1 $ju0
+  _ = RegionStore u8x1 44 $ju4 $ju3
+  %4 = Add $ju0 1
+  Br 0
+End
+End
+%5 = 0
+$ju_gt0 = CmpGt %0 0
+$ju_sgt = CmpGt %3 0
+$ju_both = MaskAnd $ju_gt0 $ju_sgt
+If $ju_both
+  $ju_s0 = ConstDataLoad u8x1 0 %2
+  $ju_s0i = Cast i64x1 $ju_s0
+  $ju_issl = CmpEq $ju_s0i 47
+  If $ju_issl
+    $ju_lm1 = Sub %0 1
+    $ju_lo = Add IN_DATA_DIR $ju_lm1
+    $ju_lb = RegionLoad u8x1 44 $ju_lo
+    $ju_li = Cast i64x1 $ju_lb
+    $ju_lf = CmpEq $ju_li 47
+    $ju_lbk = CmpEq $ju_li 92
+    $ju_lsep = MaskOr $ju_lf $ju_lbk
+    If $ju_lsep
+      %5 = 1
+    End
+  End
+End
+%6 = %5
+Block
+Loop proof=0
+  $ju5 = LocalGet 6
+  $ju6 = CmpLt $ju5 %3
+  $ju7 = MaskNot $ju6
+  BrIf $ju7 1
+  $ju8 = Add %2 $ju5
+  $ju9 = ConstDataLoad u8x1 0 $ju8
+  $ju10 = Sub $ju5 %5
+  $ju11 = Add %0 $ju10
+  $ju12 = Add %1 $ju11
+  _ = RegionStore u8x1 44 $ju12 $ju9
+  %6 = Add $ju5 1
+  Br 0
+End
+End
+$ju13 = Sub %3 %5
+$ju14 = Add %0 $ju13
+$ju15 = Add %1 $ju14
+$ju16 = Cast u8x1 0
+_ = RegionStore u8x1 44 $ju15 $ju16
+End $ju14
+
+# func 43: migrate_one_uw(old_len at reg44@1060000, new_len at reg44@1064096; statx in reg45@0) -> 1 migrated, 0 skipped
+Func 43
+$mu_cwd = ConstI64 -100
+$mu_nf = ConstI64 256
+$mu_mask = ConstI64 1
+$mu_o0 = ConstI64 1060000
+$mu_n0 = ConstI64 1064096
+$mu_ol1 = Add %0 1
+$mu_nl1 = Add %1 1
+$mu_z0 = ConstI64 0
+$mu_s256 = ConstI64 256
+RegionLease u8x1 44
+$mu_pn = FfiBuf 44 ptr_nul $mu_n0 $mu_nl1
+$mu_sb1 = FfiBuf 45 ptr_mut $mu_z0 $mu_s256
+CallArg proof=1 a=$mu_mask b=$mu_sb1 c=none
+$mu_rc1 = FfiCall 6 $mu_cwd $mu_pn $mu_nf
+RegionEndLease u8x1 44
+$mu_r1s = Shl $mu_rc1 32
+$mu_r1 = ShrS $mu_r1s 32
+$mu_ex = CmpEq $mu_r1 0
+If $mu_ex
+  Return 0
+End
+RegionLease u8x1 44
+$mu_po = FfiBuf 44 ptr_nul $mu_o0 $mu_ol1
+$mu_sb2 = FfiBuf 45 ptr_mut $mu_z0 $mu_s256
+CallArg proof=1 a=$mu_mask b=$mu_sb2 c=none
+$mu_rc2 = FfiCall 6 $mu_cwd $mu_po $mu_nf
+RegionEndLease u8x1 44
+$mu_r2s = Shl $mu_rc2 32
+$mu_r2 = ShrS $mu_r2s 32
+$mu_oex = CmpEq $mu_r2 0
+$mu_ono = MaskNot $mu_oex
+If $mu_ono
+  Return 0
+End
+$mu_b28 = RegionLoad u8x1 45 28
+$mu_i28 = Cast i64x1 $mu_b28
+$mu_b29 = RegionLoad u8x1 45 29
+$mu_i29 = Cast i64x1 $mu_b29
+$mu_hi = Shl $mu_i29 8
+$mu_md = BitOr $mu_i28 $mu_hi
+$mu_ft = BitAnd $mu_md 61440
+$mu_reg = CmpEq $mu_ft 32768
+$mu_nreg = MaskNot $mu_reg
+If $mu_nreg
+  Return 0
+End
+$mu_fl = ConstI64 1
+RegionLease u8x1 44
+$mu_po2 = FfiBuf 44 ptr_nul $mu_o0 $mu_ol1
+$mu_pn2 = FfiBuf 44 ptr_nul $mu_n0 $mu_nl1
+CallArg proof=1 a=$mu_pn2 b=$mu_fl c=none
+$mu_rc3 = FfiCall 7 $mu_cwd $mu_po2 $mu_cwd
+RegionEndLease u8x1 44
+$mu_r3s = Shl $mu_rc3 32
+$mu_r3 = ShrS $mu_r3s 32
+$mu_rok = CmpEq $mu_r3 0
+If $mu_rok
+  Return 1
+End
+End 0
+
+# func 44: migrate_legacy_db_uw(dd_len) -> 0
+Func 44
+$mg_pos = CmpGt %0 0
+$mg_cap = CmpLt %0 3900
+$mg_ok = MaskAnd $mg_pos $mg_cap
+$mg_no = MaskNot $mg_ok
+If $mg_no
+  Return 0
+End
+$mg_ol = Call 42(%0, 1060000, K_SUF_DB_OLD.off, K_SUF_DB_OLD.len)
+$mg_nl = Call 42(%0, 1064096, K_SUF_DB.off, K_SUF_DB.len)
+$mg_mv = Call 43($mg_ol, $mg_nl)
+$mg_mok = CmpEq $mg_mv 1
+If $mg_mok
+  $mg_owl = Call 42(%0, 1060000, K_SUF_WAL_OLD.off, K_SUF_WAL_OLD.len)
+  $mg_nwl = Call 42(%0, 1064096, K_SUF_WAL.off, K_SUF_WAL.len)
+  _ = Call 43($mg_owl, $mg_nwl)
+  $mg_osl = Call 42(%0, 1060000, K_SUF_SHM_OLD.off, K_SUF_SHM_OLD.len)
+  $mg_nsl = Call 42(%0, 1064096, K_SUF_SHM.off, K_SUF_SHM.len)
+  _ = Call 43($mg_osl, $mg_nsl)
+End
 End 0
 
 output $fn_entry

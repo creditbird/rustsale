@@ -69,7 +69,7 @@ const rpcCore: WorkerCore = {
     },
     closeDb: async () => undefined,
   },
-  db: { h: 7, path: "rustsale.db" },
+  db: { h: 7, path: "rsale.db" },
 } as unknown as WorkerCore;
 
 const wiredSummary = signal("unwired");

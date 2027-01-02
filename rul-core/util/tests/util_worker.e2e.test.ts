@@ -199,7 +199,7 @@ function buildSampleMultiSheetXlsx(): Buffer {
 // SQLite schema helper matching crates/rustsale-core/src/db.rs
 // ---------------------------------------------------------------------------
 function initTestDb(dataDir: string): Database {
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const db = new Database(dbPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -1227,7 +1227,7 @@ describe("RS-V4 #380 M2: templates.testSmtpConnection & campaigns.sendEmailOutre
       expect(mock.mails[0]!.data).toContain("Gửi từ vault!");
       // Zero vaultPass leak in stdout or DB
       for (const raw of rawLines) expect(raw).not.toContain(vaultPass);
-      expect(readFileSync(join(dd, "rustsale.db")).includes(Buffer.from(vaultPass))).toBe(false);
+      expect(readFileSync(join(dd, "rsale.db")).includes(Buffer.from(vaultPass))).toBe(false);
     } finally {
       await mock.close();
       db.close();
@@ -1351,7 +1351,7 @@ describe("RS #438: system.openDetached (real binary, fake xdg-open)", () => {
     writeFileSync(join(dd, "exports", `Giấy đề nghị "bồi thường" it's.pdf`), "x");
     writeFileSync(join(dd, "exports", "data.bin"), "x");
     writeFileSync(join(dd, "exports", "data.dat"), "x");
-    writeFileSync(join(dd, "rustsale.db"), "x");
+    writeFileSync(join(dd, "rsale.db"), "x");
     writeFileSync(join(dd, "exports-evil", "a.pdf"), "x");
   });
 
@@ -1503,7 +1503,7 @@ describe("RS #438: system.openDetached (real binary, fake xdg-open)", () => {
       expect(await code({ kind: "folder", target: "/etc", dataDir: "/" })).toBe(-120);
 
       // -121 containment
-      expect(await code({ kind: "file", target: join(dd, "rustsale.db") })).toBe(-121);
+      expect(await code({ kind: "file", target: join(dd, "rsale.db") })).toBe(-121);
       expect(await code({ kind: "file", target: join(dd, "exports-evil", "a.pdf") })).toBe(-121);
       expect(await code({ kind: "file", target: "/etc/passwd" })).toBe(-121);
       expect(await code({ kind: "file", target: join(dd, "exports", "missing.pdf") })).toBe(-121);

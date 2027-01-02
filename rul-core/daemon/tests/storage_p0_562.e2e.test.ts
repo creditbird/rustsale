@@ -275,7 +275,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
     mkdirSync(spool, { recursive: true, mode: 0o700 });
     mkdirSync(outsideDir, { recursive: true, mode: 0o700 });
 
-    const db = initStorageSchema(join(dataDir, "rustsale.db"));
+    const db = initStorageSchema(join(dataDir, "rsale.db"));
     db.query("INSERT INTO message_attachments (local_path, remote_url) VALUES (?, ?)").run(
       "attachments-spool/keep-rel.jpg",
       "https://example.com/1",
@@ -369,11 +369,11 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
         RUSTSALE_DATA_DIR: dataDir,
         RSALE_DATA_DIR: dataDir,
       }, dataDir);
-      const openRep = await rulWorker.call("db.open", { path: "rustsale.db" });
+      const openRep = await rulWorker.call("db.open", { path: "rsale.db" });
       expect(openRep.err).toBeUndefined();
       const dbHandle = openRep.ok.h as number;
 
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       const nowIso = "2026-12-22T10:00:00Z";
       db.query(
         "INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) VALUES (1, 'zalo', 'acc-1', 'Zalo 1', 1, 'connected', ?, ?)",
@@ -430,7 +430,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
       expect(shaFiles).toHaveLength(1);
 
       // SQLite stores relative paths attachments-spool/<sha256>.png
-      const dbCheck = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbCheck = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const r101 = dbCheck.query("SELECT local_path FROM message_attachments WHERE id = 101").get() as { local_path: string };
       const r102 = dbCheck.query("SELECT local_path FROM message_attachments WHERE id = 102").get() as { local_path: string };
       dbCheck.close();
@@ -457,7 +457,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
       const victim = join(outsideDir, "victim-dedup.txt");
       writeFileSync(victim, "DO_NOT_OVERWRITE_DEDUP");
       symlinkSync(victim, expectedAbs);
-      const dbReset = new Database(join(dataDir, "rustsale.db"));
+      const dbReset = new Database(join(dataDir, "rsale.db"));
       dbReset.query("UPDATE message_attachments SET local_path = NULL WHERE id = 101").run();
       dbReset.close();
       const dSym = await mediaWorker.call("conversationNetwork.downloadAttachment", { attachmentId: 101 });
@@ -487,7 +487,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
     });
 
     try {
-      const db = initStorageSchema(join(dataDir, "rustsale.db"));
+      const db = initStorageSchema(join(dataDir, "rsale.db"));
       // 11 files x 8192 B = 90112 B; cap = "  66000 \n" (tests N3 whitespace trim!) -> must evict 3 evictable files
       // (24576 B) to drop to 65536 B <= 66000 B while preserving all 7 non-evictable files + 1 newest file.
       db.query("INSERT INTO app_metadata (key, value) VALUES ('storage.media_cache_limit_bytes', '  66000 \n')").run();
@@ -569,7 +569,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
       expect(existsSync(join(spool, "f-keep-newest.bin"))).toBe(true);
 
       // SQLite local_path updated to NULL ONLY for evicted rows (204, 205, 211)
-      const dbAfter = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbAfter = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const lp = (id: number) =>
         (dbAfter.query("SELECT local_path FROM message_attachments WHERE id = ?").get(id) as { local_path: string | null }).local_path;
       expect(lp(204)).toBeNull();
@@ -614,7 +614,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
     mkdirSync(profiles, { recursive: true, mode: 0o700 });
     mkdirSync(outsideDir, { recursive: true, mode: 0o700 });
 
-    const db = initStorageSchema(join(dataDir, "rustsale.db"));
+    const db = initStorageSchema(join(dataDir, "rsale.db"));
     const jobs: Array<[string, string]> = [
       ["job-running", "running"],
       ["job-paused", "paused"],
@@ -705,7 +705,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
     mkdirSync(logsDir, { recursive: true, mode: 0o700 });
     mkdirSync(outsideDir, { recursive: true, mode: 0o700 });
 
-    const db = initStorageSchema(join(dataDir, "rustsale.db"));
+    const db = initStorageSchema(join(dataDir, "rsale.db"));
     db.close();
 
     // 5a. thumbs/: 515 regular files (i=1 oldest .. i=515 newest) + 1 symlink to outside
@@ -738,7 +738,7 @@ describe("RS #562 (Epic #561 P0): Storage GC, SHA-256 Dedup, Relative Paths, LRU
     // 5d. *.pre-*.bak at <dataDir>/ root (7d TTL, keep <7d)
     const bakOld = join(dataDir, "rustsale.db.pre-20261201.bak");
     const bakNew = join(dataDir, "rustsale.db.pre-20261221.bak");
-    const dbMain = join(dataDir, "rustsale.db");
+    const dbMain = join(dataDir, "rsale.db");
     writeFileSync(bakOld, "old-bak");
     setAgeSec(bakOld, 8 * 86400);
     writeFileSync(bakNew, "new-bak");

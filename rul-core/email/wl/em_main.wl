@@ -70,6 +70,8 @@ ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_exit "libc.so.6" "_exit" (i) -> void;
 ffi c_prctl "libc.so.6" "prctl" (i, i, i, i, i) -> i64;
+ffi c_statx "libc.so.6" "statx" (i, nul, i, i, mut) -> i32;
+ffi c_renameat2 "libc.so.6" "renameat2" (i, nul, i, nul, i) -> i32;
 
 data F_DD str "--data-dir";
 data F_SS str "--secret-store";
@@ -94,7 +96,12 @@ data V_ENV str "env";
 data V_FILE str "file";
 data N_LOCKS str "/locks";
 data N_LOCK_FILE str "/locks/email-worker.lock";
-data N_DB str "/rustsale.db";
+data N_DB str "/rsale.db";
+data N_DB_OLD str "/rustsale.db";
+data N_DB_WAL str "/rsale.db-wal";
+data N_DB_OLD_WAL str "/rustsale.db-wal";
+data N_DB_SHM str "/rsale.db-shm";
+data N_DB_OLD_SHM str "/rustsale.db-shm";
 data N_SECRETS str "/secrets";
 data N_SPOOL str "/attachments-spool";
 data N_HTML_SPOOL str "/email-html-spool";
@@ -140,8 +147,8 @@ func has_dotdot(off, len) {
   let i = 0;
   while (i + 1 < len) {
     if (mem[off + i] == 46 && mem[off + i + 1] == 46) {
-      let bef = (i == 0 || mem[off + i - 1] == 47);
-      let aft = (i + 2 >= len || mem[off + i + 2] == 47);
+      let bef = (i == 0 || mem[off + i - 1] == 47 || mem[off + i - 1] == 92);
+      let aft = (i + 2 >= len || mem[off + i + 2] == 47 || mem[off + i + 2] == 92);
       if (bef && aft) { return 1; }
     }
     i += 1;
@@ -149,11 +156,50 @@ func has_dotdot(off, len) {
   return 0;
 }
 
+func is_abs_path(off, len) {
+  if (len >= 1 && mem[off] == 47) { return 1; }
+  if (len >= 3) {
+    let c0 = mem[off];
+    let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);
+    if (is_drv && mem[off + 1] == 58 && (mem[off + 2] == 47 || mem[off + 2] == 92)) { return 1; }
+  }
+  return 0;
+}
+
 func join_dd(dst, dd_len, coff, clen) {
   m_cpy(dst, M_DATA_DIR, dd_len);
-  m_ap_cd(dst + dd_len, coff, clen);
-  mem[dst + dd_len + clen] = 0;
-  return dd_len + clen;
+  let skip = 0;
+  if (dd_len > 0 && clen > 0 && cd[coff] == 47) {
+    let last = mem[M_DATA_DIR + dd_len - 1];
+    if (last == 47 || last == 92) { skip = 1; }
+  }
+  m_ap_cd(dst + dd_len, coff + skip, clen - skip);
+  let tot = dd_len + clen - skip;
+  mem[dst + tot] = 0;
+  return tot;
+}
+
+func migrate_one(ol, nl) {
+  if (c_statx(-100, @mem(M_TMP2, nl + 1), 256, 1, @aux(AUX_STAT, 256)) == 0) { return 0; }
+  if (c_statx(-100, @mem(M_TMP1, ol + 1), 256, 1, @aux(AUX_STAT, 256)) != 0) { return 0; }
+  let mode = (aux[AUX_STAT + 28] | (aux[AUX_STAT + 29] << 8)) & 61440;
+  if (mode != 32768) { return 0; }
+  if (c_renameat2(-100, @mem(M_TMP1, ol + 1), -100, @mem(M_TMP2, nl + 1), 1) == 0) { return 1; }
+  return 0;
+}
+
+func migrate_legacy_db(dd_len) {
+  let ol = join_dd(M_TMP1, dd_len, N_DB_OLD.off, N_DB_OLD.len);
+  let nl = join_dd(M_TMP2, dd_len, N_DB.off, N_DB.len);
+  if (migrate_one(ol, nl) == 1) {
+    ol = join_dd(M_TMP1, dd_len, N_DB_OLD_WAL.off, N_DB_OLD_WAL.len);
+    nl = join_dd(M_TMP2, dd_len, N_DB_WAL.off, N_DB_WAL.len);
+    migrate_one(ol, nl);
+    ol = join_dd(M_TMP1, dd_len, N_DB_OLD_SHM.off, N_DB_OLD_SHM.len);
+    nl = join_dd(M_TMP2, dd_len, N_DB_SHM.off, N_DB_SHM.len);
+    migrate_one(ol, nl);
+  }
+  return 0;
 }
 
 func ensure_subdir(dd_len, coff, clen) {
@@ -215,8 +261,11 @@ func parse_args() {
   // Env fallbacks
   if (dd_len < 0) { dd_len = read_env_into(ENV_DD_RS.off, ENV_DD_RS.len, M_DATA_DIR, 3900); }
   if (dd_len < 0) { dd_len = read_env_into(ENV_DD.off, ENV_DD.len, M_DATA_DIR, 3900); }
-  if (dd_len <= 0 || mem[M_DATA_DIR] != 47) { die(64, L_USAGE.off, L_USAGE.len); }
-  while (dd_len > 1 && mem[M_DATA_DIR + dd_len - 1] == 47) { dd_len -= 1; }
+  if (dd_len <= 0 || is_abs_path(M_DATA_DIR, dd_len) == 0) { die(64, L_USAGE.off, L_USAGE.len); }
+  while (dd_len > 1 && (mem[M_DATA_DIR + dd_len - 1] == 47 || mem[M_DATA_DIR + dd_len - 1] == 92)) {
+    if (dd_len == 3 && mem[M_DATA_DIR + 1] == 58) { break; }
+    dd_len -= 1;
+  }
   mem[M_DATA_DIR + dd_len] = 0;
 
   if (ss_val < 0) {
@@ -233,7 +282,10 @@ func parse_args() {
   if (sd_len < 0) { sd_len = read_env_into(ENV_SD_RS.off, ENV_SD_RS.len, M_SECRETS_DIR, 3900); }
   if (sd_len < 0) { sd_len = read_env_into(ENV_SD.off, ENV_SD.len, M_SECRETS_DIR, 3900); }
   if (sd_len <= 0) { sd_len = join_dd(M_SECRETS_DIR, dd_len, N_SECRETS.off, N_SECRETS.len); }
-  while (sd_len > 1 && mem[M_SECRETS_DIR + sd_len - 1] == 47) { sd_len -= 1; }
+  while (sd_len > 1 && (mem[M_SECRETS_DIR + sd_len - 1] == 47 || mem[M_SECRETS_DIR + sd_len - 1] == 92)) {
+    if (sd_len == 3 && mem[M_SECRETS_DIR + 1] == 58) { break; }
+    sd_len -= 1;
+  }
   mem[M_SECRETS_DIR + sd_len] = 0;
 
   // Optional CA file env for TLS verification (RSALE_EMAIL_CA_FILE -> RSALE_SMTP_CA_FILE -> RUSTSALE_SMTP_CA_FILE)
@@ -324,6 +376,7 @@ export func main() {
     c_mkdir(@mem(M_SECRETS_DIR, st[ST_SDIR_LEN] + 1), 0x1C0);
     c_chmod(@mem(M_SECRETS_DIR, st[ST_SDIR_LEN] + 1), 0x1C0);
   }
+  migrate_legacy_db(dd);
   st[ST_DB_LEN] = join_dd(M_DB_PATH, dd, N_DB.off, N_DB.len);
   st[ST_SPOOL_LEN] = join_dd(M_SPOOL_DIR, dd, N_SPOOL.off, N_SPOOL.len);
 

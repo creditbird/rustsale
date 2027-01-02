@@ -288,7 +288,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
   test("1. Full E2E: double-wrapped AES, auto-backfill with old checkpoints, service #17 reactions (7 emojis), outbound dedup + phone self-listen, call/sticker, WS receipts & sweep, 2-end rsale-rul-worker readback", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "rs426-e2e-full-"));
     chmodSync(dataDir, 0o700);
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     // Seed temp DB: connected Zalo account + session + PRE-EXISTING sync checkpoints + 0 groups!
     const db = openDb(dbPath);
@@ -1008,7 +1008,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
   test("2. Legacy 0.1.0-20 DB self-healing on zdb::open_db + zw diag 4 0 when backfill gets 0 groups", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "rs426-e2e-heal-"));
     chmodSync(dataDir, 0o700);
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const db = openDb(dbPath);
     applySchema(db);

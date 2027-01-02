@@ -57,6 +57,8 @@ ffi 19 lib="libc.so.6" sym="_exit" params=i64 ret=void worker_safe=true
 data seg 0 {
   E_NO_BRW = hex "5253414c455f4f415554485f4e4f5f42524f57534552"
   P_XDG = hex "7864672d6f70656e"
+  P_OPEN = hex "6f70656e"
+  P_EXPLORER = hex "6578706c6f7265722e657865"
   P_DEVNULL = hex "2f6465762f6e756c6c"
   P_HEX_UP = hex "30313233343536373839414243444546"
   P_HEX_LO = hex "30313233343536373839616263646566"
@@ -1622,97 +1624,137 @@ $f29_8 = Call 8(539424, P_DEVNULL.off, P_DEVNULL.len)
 $f29_9 = Add 539424 P_DEVNULL.len
 $f29_10 = Cast u8x1 0
 _ = RegionStore u8x1 10 $f29_9 $f29_10
-$f29_11 = FfiCall i64x1 a=15 b=none c=none d=none
-$f29_12 = Shl $f29_11 32
-$f29_13 = ShrS $f29_12 32
-%pid_3_0 = $f29_13
-$f29_14 = CmpLt %pid_3_0 0
-If $f29_14
+$f29_11 = Call 8(539456, P_OPEN.off, P_OPEN.len)
+$f29_12 = Add 539456 P_OPEN.len
+$f29_13 = Cast u8x1 0
+_ = RegionStore u8x1 10 $f29_12 $f29_13
+$f29_14 = Call 8(539488, P_EXPLORER.off, P_EXPLORER.len)
+$f29_15 = Add 539488 P_EXPLORER.len
+$f29_16 = Cast u8x1 0
+_ = RegionStore u8x1 10 $f29_15 $f29_16
+$f29_17 = FfiCall i64x1 a=15 b=none c=none d=none
+$f29_18 = Shl $f29_17 32
+$f29_19 = ShrS $f29_18 32
+%pid_3_0 = $f29_19
+$f29_20 = CmpLt %pid_3_0 0
+If $f29_20
 Return -1
 End
-$f29_15 = CmpEq %pid_3_0 0
-If $f29_15
-$f29_16 = FfiCall i64x1 a=15 b=none c=none d=none
-$f29_17 = Shl $f29_16 32
-$f29_18 = ShrS $f29_17 32
-%pid2_4_1 = $f29_18
-$f29_19 = CmpEq %pid2_4_1 0
-If $f29_19
-$f29_21 = CmpLt %lfd_2 0
-$f29_20 = MaskNot $f29_21
-If $f29_20
-$f29_22 = Add %lfd_2 0
-$f29_23 = FfiCall i64x1 a=4 b=$f29_22 c=none d=none
-$f29_24 = Shl $f29_23 32
-$f29_25 = ShrS $f29_24 32
+$f29_21 = CmpEq %pid_3_0 0
+If $f29_21
+$f29_22 = FfiCall i64x1 a=15 b=none c=none d=none
+$f29_23 = Shl $f29_22 32
+$f29_24 = ShrS $f29_23 32
+%pid2_4_1 = $f29_24
+$f29_25 = CmpEq %pid2_4_1 0
+If $f29_25
+$f29_27 = CmpLt %lfd_2 0
+$f29_26 = MaskNot $f29_27
+If $f29_26
+$f29_28 = Add %lfd_2 0
+$f29_29 = FfiCall i64x1 a=4 b=$f29_28 c=none d=none
+$f29_30 = Shl $f29_29 32
+$f29_31 = ShrS $f29_30 32
 End
-$f29_26 = ConstI64 i64x1 const_i64=539424
-$f29_27 = Add P_DEVNULL.len 1
-$f29_28 = ConstI64 i64x1 const_i64=2
-$f29_29 = ConstI64 i64x1 const_i64=0
+$f29_32 = ConstI64 i64x1 const_i64=539424
+$f29_33 = Add P_DEVNULL.len 1
+$f29_34 = ConstI64 i64x1 const_i64=2
+$f29_35 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 10
-$f29_30 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_26 d=$f29_27
-$f29_31 = FfiCall i64x1 a=3 b=$f29_30 c=$f29_28 d=$f29_29
+$f29_36 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_32 d=$f29_33
+$f29_37 = FfiCall i64x1 a=3 b=$f29_36 c=$f29_34 d=$f29_35
 RegionEndLease u8x1 10
-$f29_32 = Shl $f29_31 32
-$f29_33 = ShrS $f29_32 32
-%nfd_5_2 = $f29_33
-$f29_35 = CmpLt %nfd_5_2 0
-$f29_34 = MaskNot $f29_35
-If $f29_34
-$f29_36 = Add %nfd_5_2 0
-$f29_37 = ConstI64 i64x1 const_i64=0
-$f29_38 = FfiCall i64x1 a=16 b=$f29_36 c=$f29_37 d=none
-$f29_39 = Shl $f29_38 32
-$f29_40 = ShrS $f29_39 32
-$f29_41 = Add %nfd_5_2 0
-$f29_42 = ConstI64 i64x1 const_i64=1
-$f29_43 = FfiCall i64x1 a=16 b=$f29_41 c=$f29_42 d=none
-$f29_44 = Shl $f29_43 32
-$f29_45 = ShrS $f29_44 32
-$f29_46 = Add %nfd_5_2 0
-$f29_47 = ConstI64 i64x1 const_i64=2
-$f29_48 = FfiCall i64x1 a=16 b=$f29_46 c=$f29_47 d=none
-$f29_49 = Shl $f29_48 32
-$f29_50 = ShrS $f29_49 32
-$f29_51 = CmpGt %nfd_5_2 2
-If $f29_51
+$f29_38 = Shl $f29_37 32
+$f29_39 = ShrS $f29_38 32
+%nfd_5_2 = $f29_39
+$f29_41 = CmpLt %nfd_5_2 0
+$f29_40 = MaskNot $f29_41
+If $f29_40
+$f29_42 = Add %nfd_5_2 0
+$f29_43 = ConstI64 i64x1 const_i64=0
+$f29_44 = FfiCall i64x1 a=16 b=$f29_42 c=$f29_43 d=none
+$f29_45 = Shl $f29_44 32
+$f29_46 = ShrS $f29_45 32
+$f29_47 = Add %nfd_5_2 0
+$f29_48 = ConstI64 i64x1 const_i64=1
+$f29_49 = FfiCall i64x1 a=16 b=$f29_47 c=$f29_48 d=none
+$f29_50 = Shl $f29_49 32
+$f29_51 = ShrS $f29_50 32
 $f29_52 = Add %nfd_5_2 0
-$f29_53 = FfiCall i64x1 a=4 b=$f29_52 c=none d=none
-$f29_54 = Shl $f29_53 32
-$f29_55 = ShrS $f29_54 32
+$f29_53 = ConstI64 i64x1 const_i64=2
+$f29_54 = FfiCall i64x1 a=16 b=$f29_52 c=$f29_53 d=none
+$f29_55 = Shl $f29_54 32
+$f29_56 = ShrS $f29_55 32
+$f29_57 = CmpGt %nfd_5_2 2
+If $f29_57
+$f29_58 = Add %nfd_5_2 0
+$f29_59 = FfiCall i64x1 a=4 b=$f29_58 c=none d=none
+$f29_60 = Shl $f29_59 32
+$f29_61 = ShrS $f29_60 32
 End
 End
-$f29_56 = ConstI64 i64x1 const_i64=539392
-$f29_57 = Add P_XDG.len 1
-$f29_58 = ConstI64 i64x1 const_i64=539392
-$f29_59 = Add P_XDG.len 1
-$f29_60 = Add %url_off_0 0
-$f29_61 = Add %url_len_1 1
-$f29_62 = ConstI64 i64x1 const_i64=0
+$f29_62 = ConstI64 i64x1 const_i64=539392
+$f29_63 = Add P_XDG.len 1
+$f29_64 = ConstI64 i64x1 const_i64=539392
+$f29_65 = Add P_XDG.len 1
+$f29_66 = Add %url_off_0 0
+$f29_67 = Add %url_len_1 1
+$f29_68 = ConstI64 i64x1 const_i64=0
 RegionLease u8x1 10
-$f29_63 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_56 d=$f29_57
-$f29_64 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_58 d=$f29_59
-$f29_65 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_60 d=$f29_61
-_ = CallArg i64x1 proof=1 a=$f29_62 b=none c=none
-$f29_66 = FfiCall i64x1 a=17 b=$f29_63 c=$f29_64 d=$f29_65
+$f29_69 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_62 d=$f29_63
+$f29_70 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_64 d=$f29_65
+$f29_71 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_66 d=$f29_67
+_ = CallArg i64x1 proof=1 a=$f29_68 b=none c=none
+$f29_72 = FfiCall i64x1 a=17 b=$f29_69 c=$f29_70 d=$f29_71
 RegionEndLease u8x1 10
-$f29_67 = Shl $f29_66 32
-$f29_68 = ShrS $f29_67 32
-$f29_69 = ConstI64 i64x1 const_i64=127
-$f29_70 = FfiCall i64x1 a=19 b=$f29_69 c=none d=none
+$f29_73 = Shl $f29_72 32
+$f29_74 = ShrS $f29_73 32
+$f29_75 = ConstI64 i64x1 const_i64=539456
+$f29_76 = Add P_OPEN.len 1
+$f29_77 = ConstI64 i64x1 const_i64=539456
+$f29_78 = Add P_OPEN.len 1
+$f29_79 = Add %url_off_0 0
+$f29_80 = Add %url_len_1 1
+$f29_81 = ConstI64 i64x1 const_i64=0
+RegionLease u8x1 10
+$f29_82 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_75 d=$f29_76
+$f29_83 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_77 d=$f29_78
+$f29_84 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_79 d=$f29_80
+_ = CallArg i64x1 proof=1 a=$f29_81 b=none c=none
+$f29_85 = FfiCall i64x1 a=17 b=$f29_82 c=$f29_83 d=$f29_84
+RegionEndLease u8x1 10
+$f29_86 = Shl $f29_85 32
+$f29_87 = ShrS $f29_86 32
+$f29_88 = ConstI64 i64x1 const_i64=539488
+$f29_89 = Add P_EXPLORER.len 1
+$f29_90 = ConstI64 i64x1 const_i64=539488
+$f29_91 = Add P_EXPLORER.len 1
+$f29_92 = Add %url_off_0 0
+$f29_93 = Add %url_len_1 1
+$f29_94 = ConstI64 i64x1 const_i64=0
+RegionLease u8x1 10
+$f29_95 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_88 d=$f29_89
+$f29_96 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_90 d=$f29_91
+$f29_97 = FfiBuf i64x1 a=10 b=ptr_nul c=$f29_92 d=$f29_93
+_ = CallArg i64x1 proof=1 a=$f29_94 b=none c=none
+$f29_98 = FfiCall i64x1 a=17 b=$f29_95 c=$f29_96 d=$f29_97
+RegionEndLease u8x1 10
+$f29_99 = Shl $f29_98 32
+$f29_100 = ShrS $f29_99 32
+$f29_101 = ConstI64 i64x1 const_i64=127
+$f29_102 = FfiCall i64x1 a=19 b=$f29_101 c=none d=none
 End
-$f29_71 = ConstI64 i64x1 const_i64=0
-$f29_72 = FfiCall i64x1 a=19 b=$f29_71 c=none d=none
+$f29_103 = ConstI64 i64x1 const_i64=0
+$f29_104 = FfiCall i64x1 a=19 b=$f29_103 c=none d=none
 End
-$f29_73 = Add %pid_3_0 0
-$f29_74 = ConstI64 i64x1 const_i64=541440
-$f29_75 = ConstI64 i64x1 const_i64=8
-$f29_76 = ConstI64 i64x1 const_i64=0
-$f29_77 = FfiBuf i64x1 a=10 b=ptr_mut c=$f29_74 d=$f29_75
-$f29_78 = FfiCall i64x1 a=18 b=$f29_73 c=$f29_77 d=$f29_76
-$f29_79 = Shl $f29_78 32
-$f29_80 = ShrS $f29_79 32
+$f29_105 = Add %pid_3_0 0
+$f29_106 = ConstI64 i64x1 const_i64=541440
+$f29_107 = ConstI64 i64x1 const_i64=8
+$f29_108 = ConstI64 i64x1 const_i64=0
+$f29_109 = FfiBuf i64x1 a=10 b=ptr_mut c=$f29_106 d=$f29_107
+$f29_110 = FfiCall i64x1 a=18 b=$f29_105 c=$f29_109 d=$f29_108
+$f29_111 = Shl $f29_110 32
+$f29_112 = ShrS $f29_111 32
 Return 0
 End 0
 

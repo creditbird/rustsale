@@ -12,7 +12,7 @@
   * `tgw_mig` — `telegram.migrateDb` safe 6-rule schema migration.
 * Build: `scripts/v4/build-rul-tg-worker.sh [OUT_DIR]` (default `~/.cache/rsale/tg-worker/rsale-tg-worker`).
 * Daemon / CLI / MCP:
-  * `rsale-daemon` slot 7 routes `telegram.*`, `conversationNetwork.*Telegram*`, `conversationNetwork.telegramAccounts`, and Telegram `conversationNetwork.downloadAttachment` to `rsale-tg-worker`; auto-starts on boot when an enabled Telegram account exists in `rustsale.db`; exposes `accounts.telegram` in `daemon.status`.
+  * `rsale-daemon` slot 7 routes `telegram.*`, `conversationNetwork.*Telegram*`, `conversationNetwork.telegramAccounts`, and Telegram `conversationNetwork.downloadAttachment` to `rsale-tg-worker`; auto-starts on boot when an enabled Telegram account exists in `rsale.db`; exposes `accounts.telegram` in `daemon.status`.
   * `rsale-cli`: `auth telegram-qr`, `auth disconnect-telegram --account-id <N>`, `auth telegram-accounts`, `auth telegram-sync`, `auth telegram-status`, plus existing `inbox`, `chat send/send-image/download-attachment`, etc.
   * `rsale-mcp`: all 10 tools (`inbox_unread`, `read_timeline`, `read_attachment`, `mark_read`, `send_message`, `send_image`, etc.) work transparently on Telegram conversations.
 * Tests (mock Telegram DC, fake api_id/api_hash, no network): `bun test rul-core/tg/tests/`.
@@ -45,7 +45,7 @@ session files are AES-IGE+HMAC, `0600` (+ `.key` `0600`), under `<data>/telegram
 
 ## Schema migration (`telegram.migrateDb`, `wl/tgw_mig.wl`)
 
-`rustsale.db` has `CHECK (channel IN (...))` without `'telegram'` on four tables (channel_accounts, channel_identities,
+`rsale.db` has `CHECK (channel IN (...))` without `'telegram'` on four tables (channel_accounts, channel_identities,
 conversation_deltas, contact_suppression_list) and SQLite cannot ALTER a CHECK. The op widens only that list, using the documented
 `PRAGMA writable_schema` procedure, and refuses to run unless all of this holds (owner decision 2026-12-20):
 
@@ -56,9 +56,9 @@ conversation_deltas, contact_suppression_list) and SQLite cannot ALTER a CHECK. 
    unchanged), `schema_version` + 1, `writable_schema` off, `app_metadata.telegram_channel_check_v1 = 1`, `COMMIT`.
 3. Afterwards `PRAGMA integrity_check` and `quick_check` must both be `ok`, else the schema edit is undone IN PLACE on the same
    connection (the exact inverse `REPLACE` in one `BEGIN IMMEDIATE` transaction) and a Vietnamese error is returned; the `.bak` is kept.
-   The DB file is never unlinked or renamed: the RSale app keeps `rustsale.db` open, and swapping the inode would silently lose its later writes.
+   The DB file is never unlinked or renamed: the RSale app keeps `rsale.db` open, and swapping the inode would silently lose its later writes.
 4. Idempotent: when all four tables already list `'telegram'` nothing is touched and no backup is made.
-5. Never creates a DB or a table; a missing `rustsale.db` answers `no-db`.
+5. Never creates a DB or a table; a missing `rsale.db` answers `no-db`.
 
 The worker links `libsqlite3` through the `sqlite_stmt` stdlib module, which also needs zlib: .deb/.pkg/.rpm packages must declare
 `zlib1g` / `zlib` as a dependency. Tests: `tests/tg_worker_migrate.test.ts` (legacy schema, no-DB / missing-tables, backup failure,

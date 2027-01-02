@@ -1,7 +1,7 @@
 module tgw_db_bridge;
 cap STDIO|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 
-// RS #499 M4: stdout + rustsale.db bridge of the pure-Rul Telegram worker (rsale-tg-worker).
+// RS #499 M4: stdout + rsale.db bridge of the pure-Rul Telegram worker (rsale-tg-worker).
 // Owns all SQLite access for Telegram accounts, checkpoints/peer hashes, inbound sync (tgw_ingest.wl), and outbox (tgw_outdb.wl).
 // NEVER creates permanent tables (schema is owned by rsale-rul-worker; CHECK widening is handled by tgw_mig.wl).
 region mem "tgm.mem" 0 u8 67108864 import;
@@ -110,7 +110,7 @@ export func fs_unlink(off, len) {
   return c_unlink(@mem(off, len + 1)) == 0 ? 0 : -1;
 }
 
-// ---- SQLite connection lifecycle (never creates rustsale.db) ----
+// ---- SQLite connection lifecycle (never creates rsale.db) ----
 export func db_open() {
   if (ld64le(ST_DBOPEN) != 0) { return 0; }
   let n = ld64le(ST_DBLEN);

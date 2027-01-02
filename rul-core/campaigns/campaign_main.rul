@@ -143,7 +143,35 @@ Return 0
 End
 $5 = RegionLoad u8x1 1 0
 $6 = Cast $5
-$7 = CmpEq $6 47
+%2 = 0
+$7p = CmpEq $6 47
+If $7p
+%2 = 1
+End
+$v_ge3 = CmpGt $0 2
+If $v_ge3
+$v_up1 = CmpGt $6 64
+$v_up2 = CmpLt $6 91
+$v_up = MaskAnd $v_up1 $v_up2
+$v_lo1 = CmpGt $6 96
+$v_lo2 = CmpLt $6 123
+$v_lo = MaskAnd $v_lo1 $v_lo2
+$v_al = MaskOr $v_up $v_lo
+$v_b1d = RegionLoad u8x1 1 1
+$v_i1d = Cast $v_b1d
+$v_col = CmpEq $v_i1d 58
+$v_b2d = RegionLoad u8x1 1 2
+$v_i2d = Cast $v_b2d
+$v_s2f = CmpEq $v_i2d 47
+$v_s2b = CmpEq $v_i2d 92
+$v_s2 = MaskOr $v_s2f $v_s2b
+$v_d1 = MaskAnd $v_al $v_col
+$v_d2 = MaskAnd $v_d1 $v_s2
+If $v_d2
+%2 = 1
+End
+End
+$7 = CmpEq %2 1
 $8 = MaskNot $7
 If $8
 Return 0
@@ -450,16 +478,30 @@ End
 Br 0
 End
 End
+Block
+Loop
 $86 = CmpGt %0 1
-If $86
+$86n = MaskNot $86
+BrIf $86n 1
 $87 = ConstI64 0
 $88 = Sub %0 1
 $89 = Add $87 $88
 $90 = RegionLoad u8x1 1 $89
 $91 = Cast $90
-$92 = CmpEq $91 47
-If $92
+$92f = CmpEq $91 47
+$92b = CmpEq $91 92
+$92 = MaskOr $92f $92b
+$92n = MaskNot $92
+BrIf $92n 1
+$92_is3 = CmpEq %0 3
+If $92_is3
+$92_c1 = RegionLoad u8x1 1 1
+$92_i1 = Cast $92_c1
+$92_col = CmpEq $92_i1 58
+BrIf $92_col 2
+End
 %0 = Sub %0 1
+Br 0
 End
 End
 $93 = Call 7(%0)

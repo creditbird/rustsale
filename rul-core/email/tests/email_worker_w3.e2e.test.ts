@@ -51,7 +51,7 @@ let certBuf: Buffer;
 let keyBuf: Buffer;
 
 function createBaseDb(dataDir: string): Database {
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const db = new Database(dbPath, { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
@@ -908,7 +908,7 @@ describe("RS #571 Wave 3: 2-Mailbox TLS E2E, MIME, Threading, Vault & VmRSS", ()
       const conv1Id: number = sd.ok.conversationId;
 
       // Stage attachment in conversation_staged_attachments (standard RSale v4 attachment flow, relative path!)
-      const rwDb = new Database(join(dd, "rustsale.db"));
+      const rwDb = new Database(join(dd, "rsale.db"));
       rwDb.query(
         `INSERT INTO conversation_staged_attachments (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
          VALUES ('sa-1', ?, 'staged-pdf-1', 'file', 'application/pdf', 'bao-gia.pdf', ?, ?, 'staged', '2027-01-01T00:00:00Z', '2026-12-23T00:00:00Z')`,
@@ -944,7 +944,7 @@ describe("RS #571 Wave 3: 2-Mailbox TLS E2E, MIME, Threading, Vault & VmRSS", ()
       expect(hub.mailboxes.get("cc@test.local")!.msgs.length).toBe(1);
 
       // Verify Mailbox 2 DB state: decoded Vietnamese UTF-8 subject, body + signature, SHA-256 dedup relative attachment path
-      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const roDb = new Database(join(dd, "rsale.db"), { readonly: true });
       const conv2Row = roDb.query("SELECT kind, title FROM channel_conversations WHERE id = ?").get(conv2Id) as any;
       expect(conv2Row.kind).toBe("email_thread");
       expect(conv2Row.title).toBe(subjVi);
@@ -1083,7 +1083,7 @@ describe("RS #571 Wave 3: 2-Mailbox TLS E2E, MIME, Threading, Vault & VmRSS", ()
       expect((roDb.query("SELECT COUNT(*) c FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = ?").get(acc1Id) as any).c).toBe(msgCountBefore);
 
       // Zero plaintext passwords anywhere in DB or worker stdout/stderr!
-      const rawDb = readFileSync(join(dd, "rustsale.db"));
+      const rawDb = readFileSync(join(dd, "rsale.db"));
       for (const secret of [PASS1, PASS2, HOSTILE_PASS, hostileB64, hostileP1]) {
         expect(rawDb.includes(Buffer.from(secret))).toBe(false);
         expect(w.rawStderr).not.toContain(secret);
@@ -1137,7 +1137,7 @@ describe("RS #571 Wave 3: Legacy Migration & rsale-rul-worker Compat", () => {
     expect(l2.ok[0].channelAccountId).toBe(caId);
 
     // Verify DB & secret files
-    const checkDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+    const checkDb = new Database(join(dd, "rsale.db"), { readonly: true });
     const smtpRow = checkDb.query("SELECT password FROM smtp_servers WHERE from_email = 'old@legacy.local'").get() as any;
     expect(smtpRow.password).toBe("");
     const eaRow = checkDb.query("SELECT channel_account_id, secret_ref FROM email_accounts").get() as any;
@@ -1148,13 +1148,13 @@ describe("RS #571 Wave 3: Legacy Migration & rsale-rul-worker Compat", () => {
     // 0600 secret files, 0 plaintext in DB or secret files
     expect(statSync(join(dd, "secrets", `email_acc_${caId}.secret`)).mode & 0o777).toBe(0o600);
     expect(statSync(join(dd, "secrets", "email_vault_key.secret")).mode & 0o777).toBe(0o600);
-    expect(readFileSync(join(dd, "rustsale.db")).includes(Buffer.from(LEGACY_PW))).toBe(false);
+    expect(readFileSync(join(dd, "rsale.db")).includes(Buffer.from(LEGACY_PW))).toBe(false);
     expect(readFileSync(join(dd, "secrets", `email_acc_${caId}.secret`)).includes(Buffer.from(LEGACY_PW))).toBe(false);
   });
 
   test("rsale-rul-worker creates email_accounts DDL and conversations.directChatAccounts includes enabled email accounts", async () => {
     const dd = mkdtempSync(join(tmpRoot, "core-compat-"));
-    const dbPath = join(dd, "rustsale.db");
+    const dbPath = join(dd, "rsale.db");
 
     const proc = Bun.spawn([coreBin], { cwd: dd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
@@ -1177,7 +1177,7 @@ describe("RS #571 Wave 3: Legacy Migration & rsale-rul-worker Compat", () => {
     };
 
     try {
-      const opened = await callCore(1, "db.open", { path: "rustsale.db" });
+      const opened = await callCore(1, "db.open", { path: "rsale.db" });
       expect(opened.err).toBeUndefined();
 
       // Verify email_accounts table exists immediately after db.open
@@ -1469,7 +1469,7 @@ describe("RS #571 QA R1 Regression Tests (B1-B4 & N2)", () => {
       });
       const failAccId: number = sFail.ok.channelAccountId;
 
-      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const roDb = new Database(join(dd, "rsale.db"), { readonly: true });
       const countRows = () => ({
         convs: (roDb.query("SELECT COUNT(*) c FROM channel_conversations").get() as any).c as number,
         msgs: (roDb.query("SELECT COUNT(*) c FROM messages").get() as any).c as number,
@@ -1571,7 +1571,7 @@ describe("RS #571 QA R1 Regression Tests (B1-B4 & N2)", () => {
       writeFileSync(outsideFile, "TOP SECRET OUTSIDE SPOOL");
       symlinkSync(outsideFile, join(dd, "attachments-spool", "evil-symlink.txt"));
 
-      const rwDb = new Database(join(dd, "rustsale.db"));
+      const rwDb = new Database(join(dd, "rsale.db"));
       rwDb.query(
         `INSERT INTO conversation_staged_attachments (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
          VALUES ('sa-sym', ?, 'staged-sym', 'file', 'text/plain', 'evil.txt', 24, 'attachments-spool/evil-symlink.txt', 'staged', '2027-01-01T00:00:00Z', '2026-12-23T00:00:00Z'),
@@ -1679,7 +1679,7 @@ describe("RS #571 QA R1 Regression Tests (B1-B4 & N2)", () => {
       expect(syncB4.err).toBeUndefined();
       expect(syncB4.ok.fetchedMessages).toBe(3);
 
-      const roDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const roDb = new Database(join(dd, "rsale.db"), { readonly: true });
       for (const mid of ["<b4-raw-26m@big.test>", "<b4-qp-26m@big.test>", "<b4-b64-26m@big.test>"]) {
         const mRow = roDb.query("SELECT id, text_content FROM messages WHERE provider_message_id = ?").get(mid) as any;
         expect(mRow).toBeTruthy();

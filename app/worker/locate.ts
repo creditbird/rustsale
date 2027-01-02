@@ -15,29 +15,95 @@ export const WORKER_FILE = "rsale-rul-worker";
  */
 export const WORKER_PROGRAM = "/opt/rsale/rsale-rul-worker";
 
-/** `/x`, `C:\x` and `C:/x`; a bare name or a relative path (resolved through PATH or the cwd) is not. */
+/** Optional env-map override keys for test/dev harnesses (non-test app code never reads `process.env`). */
+export const WORKER_ENV = "RSALE_WORKER_BIN";
+const LEGACY_WORKER_ENV = "RUSTSALE_WORKER_BIN";
+
+/** `/x`, `C:\x` and `C:/x`; a bare name, relative path, or control char is not. */
 export function isAbsolutePath(path: string): boolean {
+  if (typeof path !== "string" || path === "" || /[\u0000-\u001f\u007f]/u.test(path)) return false;
   return path.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(path);
+}
+
+/** Appends `.exe` on `platform === "windows"` when not already present (case-insensitive). */
+export function binaryFileName(baseName: string, platform: string): string {
+  if (platform === "windows" && !baseName.toLowerCase().endsWith(".exe")) {
+    return `${baseName}.exe`;
+  }
+  return baseName;
+}
+
+/**
+ * Normalizes an absolute binary override for the target OS: on Windows, appends `.exe` when the final
+ * path segment equals `baseName` without `.exe` (supporting both `C:\...\rsale-x` and `C:/.../rsale-x`).
+ */
+export function normalizeBinaryCommand(command: string, baseName: string, platform: string): string {
+  if (platform !== "windows") return command;
+  const slash = Math.max(command.lastIndexOf("/"), command.lastIndexOf("\\"));
+  const base = slash >= 0 ? command.slice(slash + 1) : command;
+  if (base.toLowerCase() === baseName.toLowerCase() && !base.toLowerCase().endsWith(".exe")) {
+    return `${command}.exe`;
+  }
+  return command;
+}
+
+/**
+ * Builds an absolute binary path under `installDir` for any desktop platform
+ * (Linux `/opt/rsale/<bin>`, macOS `/Applications/RSale.app/Contents/MacOS/<bin>`, Windows `C:\...\<bin>.exe`).
+ */
+export function packagedBinaryPath(installDir: string, baseName: string, platform: string): string {
+  if (!isAbsolutePath(installDir)) {
+    throw new WorkerError(
+      "SPAWN_FAILED",
+      `the install directory "${installDir}" is not an absolute path`,
+      false,
+    );
+  }
+  const cleanDir = installDir.replace(/[/\\]+$/u, "");
+  const sep = platform === "windows" && /^[A-Za-z]:\\/u.test(installDir) ? "\\" : "/";
+  return `${cleanDir}${sep}${binaryFileName(baseName, platform)}`;
+}
+
+/** Picks the first non-empty env override from an explicit env map (`RSALE_*` first, legacy `RUSTSALE_*` fallback). */
+export function pickEnvBinary(
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  ...keys: string[]
+): string | undefined {
+  if (env === undefined) return undefined;
+  for (const key of keys) {
+    const val = env[key]?.trim();
+    if (val !== undefined && val !== "") return val;
+  }
+  return undefined;
 }
 
 /**
  * The command a pool starts: the caller's own (tests and development builds pass the path of a worker they built,
- * which must be absolute), or the worker of the installed package. Throws `SPAWN_FAILED` for a bare or relative
- * command and for a platform the package has no worker for.
+ * which must be absolute), optional env override (`RSALE_WORKER_BIN` / legacy `RUSTSALE_WORKER_BIN`), or the worker
+ * of the installed package. Throws `SPAWN_FAILED` for a bare or relative command and for a platform without a default.
  */
-export function resolveWorkerCommand(command: string | undefined, platform: string): string {
-  if (command !== undefined) {
-    if (!isAbsolutePath(command)) {
+export function resolveWorkerCommand(
+  command: string | undefined,
+  platform: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): string {
+  const chosen = command ?? pickEnvBinary(env, WORKER_ENV, LEGACY_WORKER_ENV);
+  if (chosen !== undefined) {
+    if (!isAbsolutePath(chosen)) {
       throw new WorkerError(
         "SPAWN_FAILED",
-        `the worker command "${command}" is not an absolute path; the app does not look workers up in PATH`,
+        `the worker command "${chosen}" is not an absolute path; the app does not look workers up in PATH`,
         false,
       );
     }
-    return command;
+    return normalizeBinaryCommand(chosen, WORKER_FILE, platform);
   }
   if (platform !== "linux") {
-    throw new WorkerError("SPAWN_FAILED", `no packaged ${WORKER_FILE} for ${platform}: pass the absolute path of one`, false);
+    throw new WorkerError(
+      "SPAWN_FAILED",
+      `no packaged ${binaryFileName(WORKER_FILE, platform)} for ${platform}: pass the absolute path of one`,
+      false,
+    );
   }
   return WORKER_PROGRAM;
 }

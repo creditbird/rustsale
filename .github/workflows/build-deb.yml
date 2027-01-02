@@ -231,6 +231,10 @@ jobs:
             grep -q "MALLOC_TRIM_THRESHOLD_" /usr/bin/rsale
             grep -q "exec /opt/rsale/RSale" /usr/bin/rsale
             test "$(readlink /usr/bin/rustsale-v4)" = rsale
+            # RS #740: packaged Linux nsh/app.json must set dataDir to ${homeDir}/.local/share/rsale
+            if [ -f /opt/rsale/nsh/app.json ]; then
+              python3 -I -c 'import json; d = json.load(open("/opt/rsale/nsh/app.json")); assert d.get("dataDir") == "${homeDir}/.local/share/rsale", d'
+            fi
             # RS #484: the package is rsale, replaces rustsale-v4; no other rustsale-* names in /usr/bin
             test "$(dpkg-query -W -f="\${Provides}" rsale)" = rustsale-v4
             ! ls /usr/bin | grep -E "^rustsale-" | grep -vxE "rustsale-(v4|cli|mcp)"
@@ -671,6 +675,10 @@ jobs:
             grep -q "MALLOC_TRIM_THRESHOLD_" /usr/bin/rsale
             grep -q "exec /opt/rsale/RSale" /usr/bin/rsale
             test "$(readlink /usr/bin/rustsale-v4)" = rsale
+            # RS #740: packaged Linux nsh/app.json must set dataDir to ${homeDir}/.local/share/rsale
+            if [ -f /opt/rsale/nsh/app.json ]; then
+              python3 -I -c 'import json; d = json.load(open("/opt/rsale/nsh/app.json")); assert d.get("dataDir") == "${homeDir}/.local/share/rsale", d'
+            fi
             pacman -Qi rsale | grep -E "^(Provides|Conflicts With|Replaces) *: *rustsale-v4"
             if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
               test -x /opt/rsale/rsale-daemon

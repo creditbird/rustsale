@@ -216,11 +216,23 @@ done
 # Enforce strict 0700 permissions on DATA_DIR and 0600 on sensitive state files when writable.
 mkdir -p "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/attachments-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions"
 chmod 0700 "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" "$DATA_DIR/attachments-spool" "$DATA_DIR/thumbs" "$DATA_DIR/telegram-sessions" 2>/dev/null || true
-for f in "$DATA_DIR/rustsale.db" "$DATA_DIR/local-api-clients.json" "$DATA_DIR/audit.jsonl"; do
+for f in "$DATA_DIR/rsale.db" "$DATA_DIR/rustsale.db" "$DATA_DIR/local-api-clients.json" "$DATA_DIR/audit.jsonl"; do
   if [[ -f "$f" ]]; then
     chmod 0600 "$f" 2>/dev/null || true
   fi
 done
+if [[ -d "$DATA_DIR/users" ]]; then
+  chmod 0700 "$DATA_DIR/users" 2>/dev/null || true
+  for udir in "$DATA_DIR/users"/*; do
+    [[ -d "$udir" && ! -L "$udir" ]] || continue
+    chmod 0700 "$udir" 2>/dev/null || true
+    for udb in "$udir/rsale.db" "$udir/rustsale.db"; do
+      if [[ -f "$udb" && ! -L "$udb" ]]; then
+        chmod 0600 "$udb" 2>/dev/null || true
+      fi
+    done
+  done
+fi
 if [[ -d "$DATA_DIR/secrets" ]]; then
   chmod 0700 "$DATA_DIR/secrets" 2>/dev/null || true
 fi

@@ -1,7 +1,6 @@
 {
   "name": "RSale",
   "id": "com.rsale.crm",
-  "dataDir": "${homeDir}/.local/share/rsale",
   "version": "0.1.0",
   "build": 1,
   "theme": "theme.json",
@@ -151,13 +150,15 @@
         "${dataDir}/import-spool",
         "${dataDir}/open-cache",
         "${dataDir}/qr-spool",
-        "${dataDir}/thumbs"
+        "${dataDir}/thumbs",
+        "${dataDir}/users"
       ],
       "write": [
         "${dataDir}/attachment-spool",
         "${dataDir}/exports",
         "${dataDir}/import-spool",
-        "${dataDir}/open-cache"
+        "${dataDir}/open-cache",
+        "${dataDir}/users"
       ]
     },
     "process": {

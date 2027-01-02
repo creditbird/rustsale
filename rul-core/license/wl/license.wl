@@ -100,6 +100,17 @@ ffi c_close "libc.so.6" "close" (i) -> i32;
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
 ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
+ffi c_open "libc.so.6" "open" (nul, i, i) -> i32;
+ffi c_chmod "libc.so.6" "chmod" (nul, i) -> i32;
+ffi c_mkdir "libc.so.6" "mkdir" (nul, i) -> i32;
+ffi c_rename "libc.so.6" "rename" (nul, nul) -> i32;
+ffi c_renameat2 "libc.so.6" "renameat2" (i, nul, i, nul, i) -> i32;
+ffi c_unlink "libc.so.6" "unlink" (nul) -> i32;
+ffi c_access "libc.so.6" "access" (nul, i) -> i32;
+ffi c_readlink "libc.so.6" "readlink" (nul, mut, i) -> i64;
+ffi c_opendir "libc.so.6" "opendir" (nul) -> i64;
+ffi c_readdir "libc.so.6" "readdir" (i) -> i64;
+ffi c_closedir "libc.so.6" "closedir" (i) -> i32;
 
 // Environment variable names (RSALE_* prioritized, RUSTSALE_* backward-compatible fallback)
 data E_BASE_RS str "RSALE_LICENSE_BASE_URL";
@@ -184,6 +195,43 @@ data F_RT_BODY str "{\"refresh_token\":";
 // Error messages
 data ERR_STATUS_RO str "license.status is read-only; call license.refresh for server verification";
 data ERR_UNSUP str "unsupported op";
+data ERR_INVALID_UID str "INVALID_USER_ID";
+data ERR_UNAUTHED str "LICENSE_UNAUTHENTICATED";
+data ERR_INVALID_WS str "INVALID_USER_WORKSPACE";
+
+// RS #740: Per-user workspace preparation & one-time legacy migration literals
+data K_USER_ID str "user_id";
+data F_WS_1 str "{\"user_id\":";
+data F_WS_2 str ",\"data_dir\":";
+data F_WS_3 str ",\"migrated\":";
+data P_USERS str "users";
+data P_MARKER str ".legacy-migrated";
+data P_MARKER_TMP str ".legacy-migrated.tmp";
+data P_RSALE_DB str "rsale.db";
+data P_RSALE_WAL str "rsale.db-wal";
+data P_RSALE_SHM str "rsale.db-shm";
+data P_OLD_DB str "rustsale.db";
+data P_OLD_WAL str "rustsale.db-wal";
+data P_OLD_SHM str "rustsale.db-shm";
+data P_SECRETS str "secrets";
+data P_LIC_SESS_PFX str "license_session";
+data P_U_WA str "whatsapp-sessions";
+data P_U_TG str "telegram-sessions";
+data P_U_ZALO str "zalo";
+data P_U_CLIENTS str "local-api-clients.json";
+data P_U_AUDIT str "audit.jsonl";
+data P_U_AIMG str "allowed-images";
+data P_U_AMEDIA str "allowed-media";
+data P_U_ASPOOL1 str "attachment-spool";
+data P_U_ASPOOL2 str "attachments-spool";
+data P_U_EHTML str "email-html-spool";
+data P_U_QR str "qr-spool";
+data P_U_IMP str "import-spool";
+data P_U_BAK str "backup-spool";
+data P_U_THUMBS str "thumbs";
+data P_U_EXPORTS str "exports";
+data P_U_OCACHE str "open-cache";
+data P_U_ADMINCAT str "administrative-catalog";
 
 // lic.cfg offsets (32768 B; CFG_URL/CFG_HTTP_PATH/CFG_HTTP_BODY shared with lic_oauth.wl)
 const CFG_URL = 0;          // 2048 B
@@ -205,6 +253,15 @@ const ST_RT = 73728;        // 16384 B
 const ST_UID = 90112;       // 256 B
 const ST_EMAIL = 90368;     // 512 B
 const ST_REASON = 90880;    // 128 B
+const ST_DDIR = 91136;      // 4096 B (baseDataDir)
+const ST_WS_USERS = 95232;  // 4096 B (<baseDataDir>/users)
+const ST_WS_UDIR = 99328;   // 4096 B (<baseDataDir>/users/<uuid>)
+const ST_WS_SRC = 103424;   // 4096 B (migration src path)
+const ST_WS_DST = 107520;   // 4096 B (migration dst path)
+const ST_WS_TMP = 111616;   // 4096 B (marker/readlink/dirent scratch)
+const ST_WS_DNAME = 115712; // 1024 B (dirent name copy)
+const ST_WS_SDIR1 = 116736; // 4096 B (<baseDataDir>/secrets)
+const ST_WS_SDIR2 = 120832; // 4096 B (<userDir>/secrets)
 const ST_LAST_EV = 241088;  // 8192 B
 const ST_EV_Q0 = 249280;    // 65536 B
 const ST_EV_Q1 = 314816;    // 65536 B
@@ -253,6 +310,8 @@ const M_OUT_LEN = 70;
 const M_ERR_CODE = 71;
 const M_HTTP_STATUS = 72;
 const M_HTTP_BLEN = 73;
+const M_DDIR_LEN = 140;
+const M_DDIR_SEP = 141;
 
 // OAuth shared meta indices (written by lic_oauth.wl)
 const OA_EXCH_PLEN = 169;
@@ -1595,6 +1654,367 @@ func op_sign_out() {
   return write_snapshot_to_io();
 }
 
+// ---------------- RS #740: Per-user workspace preparation & one-time legacy migration ----------------
+
+func ws_is_canonical_uuid_st(off, ln) {
+  if (ln != 36) { return 0; }
+  let i = 0;
+  while (i < 36) {
+    let c = lstate[off + i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (c != 45) { return 0; }
+    } else {
+      let is_dig = c >= 48 && c <= 57;
+      let is_lohex = c >= 97 && c <= 102;
+      if (!is_dig && !is_lohex) { return 0; }
+    }
+    i += 1;
+  }
+  return 1;
+}
+
+func ws_is_symlink(off, ln) {
+  lstate[off + ln] = 0;
+  let r = c_readlink(@lstate(off, ln + 1), @lcfg(CFG_ENV_NAME, 16), 16);
+  return r >= 0 ? 1 : 0;
+}
+
+func ws_exists_any(off, ln) {
+  if (ws_is_symlink(off, ln) == 1) { return 1; }
+  lstate[off + ln] = 0;
+  return c_access(@lstate(off, ln + 1), 0) == 0 ? 1 : 0;
+}
+
+func ws_is_dir_non_symlink(off, ln) {
+  if (ws_is_symlink(off, ln) == 1) { return 0; }
+  lstate[off + ln] = 0;
+  let dp = c_opendir(@lstate(off, ln + 1));
+  if (dp == 0) { return 0; }
+  c_closedir(dp);
+  return 1;
+}
+
+func ws_is_reg_non_symlink(off, ln) {
+  if (ws_is_symlink(off, ln) == 1) { return 0; }
+  lstate[off + ln] = 0;
+  if (c_access(@lstate(off, ln + 1), 0) != 0) { return 0; }
+  if (ws_is_dir_non_symlink(off, ln) == 1) { return 0; }
+  return 1;
+}
+
+func ws_join_cd(dst, base_off, base_len, coff_len) {
+  let coff = (coff_len >> 32) & 4294967295;
+  let clen = coff_len & 4294967295;
+  let sep = lmeta[M_DDIR_SEP];
+  let i = 0;
+  while (i < base_len) { lstate[dst + i] = lstate[base_off + i]; i += 1; }
+  let p = dst + base_len;
+  if (base_len > 0 && lstate[p - 1] != 47 && lstate[p - 1] != 92) {
+    lstate[p] = sep;
+    p += 1;
+  }
+  i = 0;
+  while (i < clen) { lstate[p + i] = cd[coff + i]; i += 1; }
+  p += clen;
+  lstate[p] = 0;
+  return p - dst;
+}
+
+func ws_join_st(dst, base_off, base_len, name_off_len) {
+  let noff = (name_off_len >> 32) & 4294967295;
+  let nlen = name_off_len & 4294967295;
+  let sep = lmeta[M_DDIR_SEP];
+  let i = 0;
+  while (i < base_len) { lstate[dst + i] = lstate[base_off + i]; i += 1; }
+  let p = dst + base_len;
+  if (base_len > 0 && lstate[p - 1] != 47 && lstate[p - 1] != 92) {
+    lstate[p] = sep;
+    p += 1;
+  }
+  i = 0;
+  while (i < nlen) { lstate[p + i] = lstate[noff + i]; i += 1; }
+  p += nlen;
+  lstate[p] = 0;
+  return p - dst;
+}
+
+func ws_ensure_dir_0700(off, ln) {
+  if (ws_is_symlink(off, ln) == 1) { return -1; }
+  if (ws_exists_any(off, ln) == 1) {
+    return ws_is_dir_non_symlink(off, ln) == 1 ? 0 : -1;
+  }
+  lstate[off + ln] = 0;
+  c_mkdir(@lstate(off, ln + 1), 448);
+  c_chmod(@lstate(off, ln + 1), 448);
+  return ws_is_dir_non_symlink(off, ln) == 1 ? 0 : -1;
+}
+
+func ws_move_reg_no_clobber(dd_len, udir_len, src_cd, dst_cd) {
+  let slen = ws_join_cd(ST_WS_SRC, ST_DDIR, dd_len, src_cd);
+  if (ws_is_reg_non_symlink(ST_WS_SRC, slen) != 1) { return 0; }
+  let dlen = ws_join_cd(ST_WS_DST, ST_WS_UDIR, udir_len, dst_cd);
+  if (ws_exists_any(ST_WS_DST, dlen) == 1) { return 0; }
+  if (c_renameat2(-100, @lstate(ST_WS_SRC, slen + 1), -100, @lstate(ST_WS_DST, dlen + 1), 1) == 0) {
+    return 1;
+  }
+  if (ws_exists_any(ST_WS_DST, dlen) == 1) { return 0; }
+  return -1;
+}
+
+func ws_move_item_no_clobber(dd_len, udir_len, item_cd) {
+  let slen = ws_join_cd(ST_WS_SRC, ST_DDIR, dd_len, item_cd);
+  if (ws_is_symlink(ST_WS_SRC, slen) == 1) { return 0; }
+  if (c_access(@lstate(ST_WS_SRC, slen + 1), 0) != 0) { return 0; }
+  let dlen = ws_join_cd(ST_WS_DST, ST_WS_UDIR, udir_len, item_cd);
+  if (ws_exists_any(ST_WS_DST, dlen) == 1) { return 0; }
+  c_renameat2(-100, @lstate(ST_WS_SRC, slen + 1), -100, @lstate(ST_WS_DST, dlen + 1), 1);
+  return 0;
+}
+
+func ws_starts_with_lic_sess(off, ln) {
+  if (ln < P_LIC_SESS_PFX.len) { return 0; }
+  let i = 0;
+  while (i < P_LIC_SESS_PFX.len) {
+    if (lstate[off + i] != cd[P_LIC_SESS_PFX.off + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
+func ws_migrate_channel_secrets(dd_len, udir_len) {
+  let c_sec = (P_SECRETS.off << 32) | P_SECRETS.len;
+  let sd1 = ws_join_cd(ST_WS_SDIR1, ST_DDIR, dd_len, c_sec);
+  if (ws_is_dir_non_symlink(ST_WS_SDIR1, sd1) != 1) { return 0; }
+
+  let sd2 = ws_join_cd(ST_WS_SDIR2, ST_WS_UDIR, udir_len, c_sec);
+  let dp = c_opendir(@lstate(ST_WS_SDIR1, sd1 + 1));
+  if (dp == 0) { return 0; }
+
+  let made_dst = 0;
+  while (1) {
+    let de = c_readdir(dp);
+    if (de == 0) { break; }
+    let nptr = de + 19;
+    let nlen = c_strlen(nptr);
+    if (nlen <= 0 || nlen >= 512) { continue; }
+    c_memcpy(@lstate(ST_WS_DNAME, nlen), nptr, nlen);
+    lstate[ST_WS_DNAME + nlen] = 0;
+    // Skip "." and ".."
+    if (nlen == 1 && lstate[ST_WS_DNAME] == 46) { continue; }
+    if (nlen == 2 && lstate[ST_WS_DNAME] == 46 && lstate[ST_WS_DNAME + 1] == 46) { continue; }
+    // STRICTLY keep license_session* at root secrets/
+    if (ws_starts_with_lic_sess(ST_WS_DNAME, nlen) == 1) { continue; }
+
+    let np = (ST_WS_DNAME << 32) | nlen;
+    let slen = ws_join_st(ST_WS_SRC, ST_WS_SDIR1, sd1, np);
+    if (ws_is_symlink(ST_WS_SRC, slen) == 1) { continue; }
+    if (made_dst == 0) {
+      if (ws_ensure_dir_0700(ST_WS_SDIR2, sd2) != 0) { break; }
+      made_dst = 1;
+    }
+    let dlen = ws_join_st(ST_WS_DST, ST_WS_SDIR2, sd2, np);
+    if (ws_exists_any(ST_WS_DST, dlen) == 1) { continue; }
+    c_renameat2(-100, @lstate(ST_WS_SRC, slen + 1), -100, @lstate(ST_WS_DST, dlen + 1), 1);
+  }
+  c_closedir(dp);
+  return 0;
+}
+
+func ws_write_marker_atomic(users_len) {
+  let c_tmp = (P_MARKER_TMP.off << 32) | P_MARKER_TMP.len;
+  let c_mk = (P_MARKER.off << 32) | P_MARKER.len;
+  let tlen = ws_join_cd(ST_WS_SRC, ST_WS_USERS, users_len, c_tmp);
+  let mlen = ws_join_cd(ST_WS_DST, ST_WS_USERS, users_len, c_mk);
+  if (ws_is_symlink(ST_WS_SRC, tlen) == 1) {
+    c_unlink(@lstate(ST_WS_SRC, tlen + 1));
+  }
+  let fd = c_open(@lstate(ST_WS_SRC, tlen + 1), 577, 384);
+  if (fd < 0) { return -1; }
+  // Write "<uuid>\n" into marker
+  let i = 0;
+  while (i < 36) { lstate[ST_WS_TMP + i] = lstate[ST_TMP_UID + i]; i += 1; }
+  lstate[ST_WS_TMP + 36] = 10;
+  let w = c_write(fd, @lstate(ST_WS_TMP, 37), 37);
+  c_close(fd);
+  c_chmod(@lstate(ST_WS_SRC, tlen + 1), 384);
+  if (w != 37) {
+    c_unlink(@lstate(ST_WS_SRC, tlen + 1));
+    return -1;
+  }
+  if (c_rename(@lstate(ST_WS_SRC, tlen + 1), @lstate(ST_WS_DST, mlen + 1)) != 0) {
+    c_unlink(@lstate(ST_WS_SRC, tlen + 1));
+    return -1;
+  }
+  return 0;
+}
+
+// Op 6: license.prepareUserWorkspace({ user_id: "<lowercase-uuid>" })
+func op_prepare_user_workspace(alen) {
+  // 1. Parse and strictly validate args.user_id as canonical 36-char lowercase UUID
+  if (alen <= 0 || alen > 65536) {
+    return set_err(-100, ERR_INVALID_UID.off, ERR_INVALID_UID.len);
+  }
+  let i = 0;
+  while (i < alen) { j_src[i] = lio[IO_ARGS + i]; i += 1; }
+  let nc = json::parse(alen);
+  let uid_l = -1;
+  if (nc > 0 && json::node_kind(0) == J_OBJECT) {
+    let k_uid = (K_USER_ID.off << 32) | K_USER_ID.len;
+    uid_l = json_get_str_to_st(0, k_uid, ST_TMP_UID, 250);
+  }
+  jsrc_zero(alen);
+  if (uid_l != 36 || ws_is_canonical_uuid_st(ST_TMP_UID, uid_l) != 1) {
+    st_zero(ST_TMP_UID, 256);
+    return set_err(-100, ERR_INVALID_UID.off, ERR_INVALID_UID.len);
+  }
+
+  // 2. Require authenticated session matching exact ST_UID
+  if (lmeta[M_CONFIGURED] == 1 && lmeta[M_SESS_LOADED] == 0) {
+    load_session_if_needed();
+  }
+  if (lmeta[M_HAS_SESSION] != 1 || st_eq_st(ST_UID, lmeta[M_UID_LEN], ST_TMP_UID, 36) != 1) {
+    st_zero(ST_TMP_UID, 256);
+    return set_err(-231, ERR_UNAUTHED.off, ERR_UNAUTHED.len);
+  }
+
+  // 3. Validate baseDataDir and ensure non-symlink 0700 users/ and users/<user_id>/
+  let dd_len = lmeta[M_DDIR_LEN];
+  if (dd_len <= 0 || dd_len > 3800) {
+    st_zero(ST_TMP_UID, 256);
+    return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+  }
+  if (ws_exists_any(ST_DDIR, dd_len) == 0) {
+    lstate[ST_DDIR + dd_len] = 0;
+    c_mkdir(@lstate(ST_DDIR, dd_len + 1), 448);
+  }
+
+  let c_users = (P_USERS.off << 32) | P_USERS.len;
+  let users_len = ws_join_cd(ST_WS_USERS, ST_DDIR, dd_len, c_users);
+  if (ws_ensure_dir_0700(ST_WS_USERS, users_len) != 0) {
+    st_zero(ST_TMP_UID, 256);
+    return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+  }
+
+  let p_uid = (ST_TMP_UID << 32) | 36;
+  let udir_len = ws_join_st(ST_WS_UDIR, ST_WS_USERS, users_len, p_uid);
+  if (ws_ensure_dir_0700(ST_WS_UDIR, udir_len) != 0) {
+    st_zero(ST_TMP_UID, 256);
+    return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+  }
+
+  // 4. One-time legacy migration guarded by <baseDataDir>/users/.legacy-migrated
+  let migrated = 0;
+  let c_mk = (P_MARKER.off << 32) | P_MARKER.len;
+  let mlen = ws_join_cd(ST_WS_SRC, ST_WS_USERS, users_len, c_mk);
+  if (ws_is_symlink(ST_WS_SRC, mlen) == 1) {
+    st_zero(ST_TMP_UID, 256);
+    return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+  }
+  if (c_access(@lstate(ST_WS_SRC, mlen + 1), 0) != 0) {
+    let c_rdb = (P_RSALE_DB.off << 32) | P_RSALE_DB.len;
+    let c_rwal = (P_RSALE_WAL.off << 32) | P_RSALE_WAL.len;
+    let c_rshm = (P_RSALE_SHM.off << 32) | P_RSALE_SHM.len;
+    let c_odb = (P_OLD_DB.off << 32) | P_OLD_DB.len;
+    let c_owal = (P_OLD_WAL.off << 32) | P_OLD_WAL.len;
+    let c_oshm = (P_OLD_SHM.off << 32) | P_OLD_SHM.len;
+
+    let rl = ws_join_cd(ST_WS_SRC, ST_DDIR, dd_len, c_rdb);
+    let has_rsale = ws_is_reg_non_symlink(ST_WS_SRC, rl);
+    let ol = ws_join_cd(ST_WS_SRC, ST_DDIR, dd_len, c_odb);
+    let has_old = ws_is_reg_non_symlink(ST_WS_SRC, ol);
+
+    if (has_rsale == 1 || has_old == 1) {
+      let db_rc = 0;
+      if (has_rsale == 1) {
+        db_rc = ws_move_reg_no_clobber(dd_len, udir_len, c_rdb, c_rdb);
+      } else {
+        db_rc = ws_move_reg_no_clobber(dd_len, udir_len, c_odb, c_rdb);
+      }
+      if (db_rc < 0) {
+        st_zero(ST_TMP_UID, 256);
+        return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+      }
+      if (db_rc == 1) {
+        if (has_rsale == 1) {
+          ws_move_reg_no_clobber(dd_len, udir_len, c_rwal, c_rwal);
+          ws_move_reg_no_clobber(dd_len, udir_len, c_rshm, c_rshm);
+        } else {
+          ws_move_reg_no_clobber(dd_len, udir_len, c_owal, c_rwal);
+          ws_move_reg_no_clobber(dd_len, udir_len, c_oshm, c_rshm);
+        }
+
+        // Move allowlisted root user items (skip symlinks, never overwrite existing destination)
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_WA.off << 32) | P_U_WA.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_TG.off << 32) | P_U_TG.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ZALO.off << 32) | P_U_ZALO.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_CLIENTS.off << 32) | P_U_CLIENTS.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_AUDIT.off << 32) | P_U_AUDIT.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_AIMG.off << 32) | P_U_AIMG.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_AMEDIA.off << 32) | P_U_AMEDIA.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ASPOOL1.off << 32) | P_U_ASPOOL1.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ASPOOL2.off << 32) | P_U_ASPOOL2.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_EHTML.off << 32) | P_U_EHTML.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_QR.off << 32) | P_U_QR.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_IMP.off << 32) | P_U_IMP.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_BAK.off << 32) | P_U_BAK.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_THUMBS.off << 32) | P_U_THUMBS.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_EXPORTS.off << 32) | P_U_EXPORTS.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_OCACHE.off << 32) | P_U_OCACHE.len);
+        ws_move_item_no_clobber(dd_len, udir_len, (P_U_ADMINCAT.off << 32) | P_U_ADMINCAT.len);
+
+        // Move channel secrets into <userDir>/secrets/ (0700), keeping license_session* at root
+        ws_migrate_channel_secrets(dd_len, udir_len);
+        migrated = 1;
+      }
+    }
+
+    // Write one-time marker atomically (0600) even on fresh installs
+    if (ws_write_marker_atomic(users_len) != 0) {
+      st_zero(ST_TMP_UID, 256);
+      return set_err(-100, ERR_INVALID_WS.off, ERR_INVALID_WS.len);
+    }
+  }
+
+  // 5. Format response: {"user_id":"<uuid>","data_dir":"<userDir>","migrated":true|false}
+  let p = io_ap_cd(IO_RESP, F_WS_1.off, F_WS_1.len);
+  p = io_ap_jstr_st(p, ST_TMP_UID, 36);
+  p = io_ap_cd(p, F_WS_2.off, F_WS_2.len);
+  p = io_ap_jstr_st(p, ST_WS_UDIR, udir_len);
+  p = io_ap_cd(p, F_WS_3.off, F_WS_3.len);
+  p = io_ap_bool(p, migrated);
+  lio[p] = 125; p += 1;
+
+  st_zero(ST_TMP_UID, 256);
+  let out_len = p - IO_RESP;
+  lmeta[M_OUT_LEN] = out_len;
+  return out_len;
+}
+
+export func set_data_dir(dlen) {
+  let ln = dlen;
+  if (ln <= 0 || ln > 3800) {
+    lmeta[M_DDIR_LEN] = 0;
+    lmeta[M_DDIR_SEP] = 47;
+    return 0;
+  }
+  let sep = 47;
+  let i = 0;
+  while (i < ln) {
+    let c = lio[i];
+    lstate[ST_DDIR + i] = c;
+    if (c == 92) { sep = 92; }
+    i += 1;
+  }
+  while (ln > 1 && (lstate[ST_DDIR + ln - 1] == 47 || lstate[ST_DDIR + ln - 1] == 92)) {
+    if (ln == 3 && lstate[ST_DDIR + 1] == 58) { break; }
+    ln -= 1;
+  }
+  lstate[ST_DDIR + ln] = 0;
+  lmeta[M_DDIR_LEN] = ln;
+  lmeta[M_DDIR_SEP] = sep;
+  return ln;
+}
+
 export func init() {
   if (region_len(lcfg) < 32768) { region_new(lcfg, 32768); }
   if (region_len(lstate) < 655360) { region_new(lstate, 655360); }
@@ -1637,6 +2057,8 @@ export func init() {
   lmeta[M_EMAIL_LEN] = 0;
   lmeta[M_LAST_EV_LEN] = 0;
   lmeta[M_EV_QCOUNT] = 0;
+  lmeta[M_DDIR_LEN] = 0;
+  lmeta[M_DDIR_SEP] = 47;
 
   if (cfg_ok == 1) {
     set_ver(0, R_UNAUTH.off, R_UNAUTH.len);
@@ -1659,6 +2081,7 @@ export func dispatch_op(op, alen) {
     if (evl > 0) { queue_event_from_io(IO_EV, evl); }
     return r;
   }
+  if (op == 6) { return op_prepare_user_workspace(alen); }
   return set_err(-104, ERR_UNSUP.off, ERR_UNSUP.len);
 }
 

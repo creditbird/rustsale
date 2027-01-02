@@ -502,8 +502,8 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
 
     expect(await w.close()).toBe(0);
 
-    // Verify SQLite WAL rustsale.db contents & AES-256-GCM decrypt parity with fb_vault.rul
-    const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    // Verify SQLite WAL rsale.db contents & AES-256-GCM decrypt parity with fb_vault.rul
+    const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
     const acc = db
       .query("SELECT id, channel, provider_account_key, display_name, connection_status FROM channel_accounts WHERE provider_account_key = ?")
       .get("100200300") as any;
@@ -555,7 +555,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     const fileKeyRaw = Buffer.from(readFileSync(keyFilePath, "utf8").trim(), "base64");
     expect(fileKeyRaw.length).toBe(32);
 
-    const fdb = new Database(join(fileDataDir, "rustsale.db"), { readonly: true });
+    const fdb = new Database(join(fileDataDir, "rsale.db"), { readonly: true });
     const fAcc = fdb.query("SELECT id FROM channel_accounts WHERE provider_account_key = ?").get("100200300") as any;
     const fTok = fdb.query("SELECT access_token_encrypted FROM facebook_page_tokens WHERE page_id = ?").get("100200300") as any;
     expect(decryptVaultToken(fileKeyRaw, Number(fAcc.id), "100200300", fTok.access_token_encrypted)).toBe(SECRET_PAGE_TOKEN);
@@ -581,7 +581,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     const sm = await wm.call("facebook.saveAccount", { pageRef: dm.ok.pages[0].pageRef });
     expect(sm.ok).toEqual({ ok: true });
     expect(await wm.close()).toBe(0);
-    expect(existsSync(join(manualDir, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(manualDir, "rsale.db"))).toBe(true);
   });
 
   test("NET-1 catalog.loadCountry downloads GeoNames ZIP via zip.rul, emits catalog-progress, writes catalog.db, and blocks SSRF", async () => {
@@ -807,7 +807,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     expect(searchRes.ok.items).toHaveLength(2);
 
     // 8. retryFailedUnits & retryEmailEnrichment
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     db.run("UPDATE google_maps_scrape_units SET status='failed' WHERE job_id=?", [jobId]);
     db.run("UPDATE google_maps_scrape_jobs SET status='partial', failed_units=1 WHERE id=?", [jobId]);
     db.run("UPDATE google_maps_scrape_results SET enrichment_status='failed' WHERE job_id=?", [jobId]);
@@ -820,7 +820,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     // RS #655: the email step really runs now; the job is busy until the sidecar has answered every website.
     const emailDeadline = Date.now() + 5000;
     for (;;) {
-      const probe = new Database(join(dataDir, "rustsale.db"));
+      const probe = new Database(join(dataDir, "rsale.db"));
       probe.run("PRAGMA busy_timeout=5000");
       const state = probe.query("SELECT status FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as { status: string };
       probe.close();
@@ -913,7 +913,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     expect(await w0.close()).toBe(0);
 
     // Seed a crashed 'running' job and 'running' unit (attempt_count=2)
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     db.run(
       `INSERT INTO google_maps_scrape_jobs
        (id,mode,keyword,headless,profile_dir,status,stage,total_units,processed_units,failed_units,
@@ -935,7 +935,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     expect((await w1.call("ping")).ok).toBe("pong");
     expect(await w1.close()).toBe(0);
 
-    const dbCheck = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    const dbCheck = new Database(join(dataDir, "rsale.db"), { readonly: true });
     const jobRow = dbCheck.query("SELECT status, event_sequence, version FROM google_maps_scrape_jobs WHERE id=?").get("job-crashed-1") as any;
     expect(jobRow.status).toBe("interrupted");
     expect(jobRow.event_sequence).toBe(2);
@@ -963,7 +963,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
   });
 
   test("M4 integration contract parity: CLI flags (--data-dir= / no --stdio / --stdio only in RO dir), worker.info, districts deep-scan & conflict phrases", async () => {
-    // 1. --stdio without --data-dir inside a read-only CWD (build-deb.yml smoke check): answers ping/worker.info/scraper.info/engine.info & never writes ./rustsale.db
+    // 1. --stdio without --data-dir inside a read-only CWD (build-deb.yml smoke check): answers ping/worker.info/scraper.info/engine.info & never writes ./rsale.db
     const roDir = join(tmpRoot, "ro-cwd");
     mkdirSync(roDir, { recursive: true });
     chmodSync(roDir, 0o555);
@@ -977,7 +977,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
         expect(info.ok).toEqual({ name: "rsale-scraper-worker", version: "0.1.0", pureRul: true });
       }
       expect(await wStdio.close()).toBe(0);
-      expect(existsSync(join(roDir, "rustsale.db"))).toBe(false);
+      expect(existsSync(join(roDir, "rsale.db"))).toBe(false);
     } finally {
       chmodSync(roDir, 0o755);
     }
@@ -1024,8 +1024,8 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
 
     expect(await wSup.close()).toBe(0);
 
-    // Verify district units persisted in rustsale.db with {"location":"..."} payload
-    const db = new Database(join(supDataDir, "rustsale.db"), { readonly: true });
+    // Verify district units persisted in rsale.db with {"location":"..."} payload
+    const db = new Database(join(supDataDir, "rsale.db"), { readonly: true });
     const units = db
       .query("SELECT unit_key, unit_type, payload_json FROM google_maps_scrape_units WHERE job_id = ? ORDER BY unit_key")
       .all(deepJob.ok.id) as any[];
@@ -1057,7 +1057,7 @@ describe("rsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     const sEq = await wEq.call("facebook.saveAccount", { pageRef: dEq.ok.pages[0].pageRef });
     expect(sEq.ok).toEqual({ ok: true });
     expect(await wEq.close()).toBe(0);
-    expect(existsSync(join(eqDataDir, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(eqDataDir, "rsale.db"))).toBe(true);
     expect(existsSync(join(eqSecDir, "facebook_vault_key.secret"))).toBe(true);
     expect(statSync(join(eqSecDir, "facebook_vault_key.secret")).mode & 0o777).toBe(0o600);
   });
@@ -1123,7 +1123,7 @@ for await (const line of rl) {
       const jobId = created.ok.id as string;
 
       // Verify op_create_job populated GridCell bbox JSON in initial grid unit payload_json
-      const dbInit = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const dbInit = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const initUnit = dbInit.query("SELECT unit_type, payload_json FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
       dbInit.close();
       expect(initUnit.unit_type).toBe("grid_cell");
@@ -1142,7 +1142,7 @@ for await (const line of rl) {
       );
       expect(await w.close()).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const units = db.query("SELECT unit_type, unit_key, payload_json, status FROM google_maps_scrape_units WHERE job_id=? ORDER BY id").all(jobId) as any[];
       const jobRow = db.query("SELECT status, coverage_truncated, businesses_discovered FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
       const results = db.query("SELECT place_id, canonical_url, latitude, longitude, inside_requested_area FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
@@ -1215,7 +1215,7 @@ for await (const line of rl) {
       );
       expect(await w.close()).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const units = db.query("SELECT unit_type, depth, payload_json FROM google_maps_scrape_units WHERE job_id=?").all(jobId) as any[];
       db.close();
 
@@ -1290,7 +1290,7 @@ for await (const line of rl) {
       );
       expect(await w.close()).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const placeRows = db.query("SELECT payload_json FROM google_maps_scrape_units WHERE job_id=? AND unit_type='place' ORDER BY rowid").all(jobId) as any[];
       const resRows = db.query("SELECT name, place_id, latitude, longitude FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
       db.close();
@@ -1342,7 +1342,7 @@ for await (const line of rl) {
       expect(await w0.close()).toBe(0);
 
       // Seed exact 6f424ec novelty scenario: depth=1, consecutive_low_yield_levels=1, existing pending place unit
-      const dbSeed = new Database(join(dataDir, "rustsale.db"));
+      const dbSeed = new Database(join(dataDir, "rsale.db"));
       const cellPayload = JSON.stringify({
         bbox: { lat_min: 10.0, lat_max: 10.1, lng_min: 106.0, lng_max: 106.1 },
         center_lat: 10.05,
@@ -1383,7 +1383,7 @@ for await (const line of rl) {
       );
       expect(await w.close()).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const units = db.query("SELECT id, unit_type FROM google_maps_scrape_units WHERE job_id='job-nov-1' ORDER BY id").all() as any[];
       const jobRow = db.query("SELECT coverage_truncated FROM google_maps_scrape_jobs WHERE id='job-nov-1'").get() as any;
       db.close();
@@ -1436,7 +1436,7 @@ for await (const line of rl) {
       );
       expect(await w.close()).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const placeRows = db.query("SELECT payload_json FROM google_maps_scrape_units WHERE job_id=? AND unit_type='place'").all(jobId) as any[];
       db.close();
       expect(placeRows.map((r) => JSON.parse(r.payload_json).place_url)).toEqual([inBbox]);
@@ -1501,7 +1501,7 @@ for await (const line of rl) {
       );
       expect(await w.close()).toBe(0);
 
-      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const placeUnits = db.query("SELECT unit_key FROM google_maps_scrape_units WHERE job_id=? AND unit_type='place'").all(jobId) as any[];
       const gridUnits = db.query("SELECT id FROM google_maps_scrape_units WHERE job_id=? AND unit_type IN ('grid','grid_cell')").all(jobId) as any[];
       db.close();
@@ -1726,7 +1726,7 @@ for await (const line of rl) {
         expect(existsSync(profileDir)).toBe(false);
 
         // Verify DB job, results, and auto-imported lead
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, processed_units, failed_units, businesses_discovered, leads_created, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
         const results = db.query("SELECT place_id, canonical_url, name, phone, address, website, facebook, zalo, import_status FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
         const leads = db.query("SELECT name, phone, address, owner, status FROM leads").all() as any[];
@@ -1795,7 +1795,7 @@ for await (const line of rl) {
         // RS #562: completed grid job profile_dir is auto-deleted immediately
         expect(existsSync(profileDir)).toBe(false);
 
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, total_units, processed_units, failed_units, businesses_discovered, leads_created FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
         const results = db.query("SELECT place_id, name, phone, website, import_status FROM google_maps_scrape_results WHERE job_id=? ORDER BY place_id").all(jobId) as any[];
         const leads = db.query("SELECT name, phone FROM leads ORDER BY phone").all() as any[];
@@ -1849,7 +1849,7 @@ for await (const line of rl) {
         );
         expect(await w.close()).toBe(0);
 
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, processed_units, failed_units, businesses_discovered, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
         const unitRow = db.query("SELECT status, last_error_kind FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
         const results = db.query("SELECT place_id, name, phone FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
@@ -1899,7 +1899,7 @@ for await (const line of rl) {
         );
         expect(await w.close()).toBe(0);
 
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, action_required, blocked_url, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
         const unitRow = db.query("SELECT status, last_error_kind, last_error_message FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
         db.close();
@@ -1943,7 +1943,7 @@ for await (const line of rl) {
         );
         expect(await w.close()).toBe(0);
 
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, failed_units, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
         const unitRow = db.query("SELECT status, last_error_kind, last_error_message FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
         db.close();
@@ -1990,7 +1990,7 @@ for await (const line of rl) {
         );
         expect(await w.close()).toBe(0);
 
-        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
         const jobRow = db.query("SELECT status, failed_units, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
         const unitRow = db.query("SELECT status, last_error_kind, last_error_message FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
         db.close();

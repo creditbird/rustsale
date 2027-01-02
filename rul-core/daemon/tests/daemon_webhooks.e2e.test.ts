@@ -507,7 +507,7 @@ describe("RS #732 rsale-daemon webhooks control plane", () => {
     const dirOff = join(root, "autoboot-off");
     const logOff = join(root, "autoboot-off.jsonl");
     mkdirSync(dirOff, { recursive: true, mode: 0o700 });
-    const dbOff = new Database(join(dirOff, "rustsale.db"));
+    const dbOff = new Database(join(dirOff, "rsale.db"));
     dbOff.run("CREATE TABLE agent_webhooks (id INTEGER PRIMARY KEY, name TEXT, enabled INTEGER NOT NULL DEFAULT 1)");
     dbOff.run("INSERT INTO agent_webhooks (name, enabled) VALUES ('Disabled Hook', 0)");
     dbOff.close();
@@ -528,7 +528,7 @@ describe("RS #732 rsale-daemon webhooks control plane", () => {
     const dirOn = join(root, "autoboot-on");
     const logOn = join(root, "autoboot-on.jsonl");
     mkdirSync(dirOn, { recursive: true, mode: 0o700 });
-    const dbOn = new Database(join(dirOn, "rustsale.db"));
+    const dbOn = new Database(join(dirOn, "rsale.db"));
     dbOn.run("CREATE TABLE agent_webhooks (id INTEGER PRIMARY KEY, name TEXT, enabled INTEGER NOT NULL DEFAULT 1)");
     dbOn.run("INSERT INTO agent_webhooks (name, enabled) VALUES ('Active Hook', 1)");
     dbOn.close();

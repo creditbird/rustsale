@@ -399,7 +399,7 @@ test("RS #422 Settings: a failed restore shows a friendly retryable error; Huỷ
     "Settings.inspectBackup": (p: unknown) => ({ inputPath: String(p), format: "rsbak", valid: true, createdAt: null, sha256: "s", sizeBytes: 3, summary }),
     "Settings.restoreBackup": () => {
       attempts += 1;
-      if (attempts === 1) throw Object.assign(new Error("sqlite error at /home/secret/rustsale.db"), { code: "internal" });
+      if (attempts === 1) throw Object.assign(new Error("sqlite error at /home/secret/rsale.db"), { code: "internal" });
       return { inputPath: "/data/stage/stg-9.rsbak", format: "rsbak", backupPath: "/b", importedLeads: 0, importedCategories: 0, importedTemplates: 0, matchedAccounts: 0, importedAccounts: 0, importedIdentities: 0, importedConversations: 0, importedMessages: 0, skippedMessages: 5, importedAttachments: 0, importedReactions: 0, channels: summary.channels };
     },
   });

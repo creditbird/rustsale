@@ -1,7 +1,7 @@
 module tgw_mig;
 cap STDIO|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 
-// RS #499 M4: one-shot schema relaxation so that rustsale.db accepts channel = 'telegram'.
+// RS #499 M4: one-shot schema relaxation so that rsale.db accepts channel = 'telegram'.
 // Four tables carry a CHECK (channel IN (...)) without it: channel_accounts, channel_identities, conversation_deltas,
 // contact_suppression_list. SQLite cannot ALTER a CHECK, so this uses the documented writable_schema procedure
 // (https://www.sqlite.org/lang_altertable.html#otheralter): it only WIDENS the CHECK text, the on-disk format and every row stay as they are.

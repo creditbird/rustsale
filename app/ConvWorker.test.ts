@@ -229,7 +229,7 @@ test("through the app wiring a link write goes to the worker and the screen's li
         return op === "conversationActions.unlinkLead" ? 77 : true;
       },
     },
-    db: { h: 7, path: "rustsale.db" },
+    db: { h: 7, path: "rsale.db" },
   } as unknown as WorkerCore;
   await connectWorker({ start: async () => core });
   expect(backendFor("ConversationActions.unlinkLead")).toBe("rul");

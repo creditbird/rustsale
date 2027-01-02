@@ -3,7 +3,7 @@
 // and tg_api workspace starts at WS_API = 0x00B10000 (+0x540000 -> 0x01050000, ~16.3 MiB total, keeping RSS < 20 MiB).
 const L_DATA_DIR = 0x00100000;   // 4096 B: absolute data dir (no trailing slash)
 const L_SESS_DIR = 0x00101000;   // 4096 B: <data>/telegram-sessions
-const L_DB_PATH  = 0x00102000;   // 4096 B: <data>/rustsale.db
+const L_DB_PATH  = 0x00102000;   // 4096 B: <data>/rsale.db
 const L_TMP1     = 0x00103000;   // 4096 B: path scratch
 const L_TMP2     = 0x00104000;   // 4096 B: path scratch
 const L_ENV      = 0x00105000;   // 8192 B: env var + json member scratch
@@ -47,7 +47,7 @@ const UP_MEM_END   = 0x013E0000; // total tgm.mem extent once 512 KiB upload buf
 // ---- shared DB / path / supervisor state words ----
 const ST_DBLEN   = 0x00108108;   // length of the path at L_DB_PATH (0 = none)
 const ST_SQLINIT = 0x00108110;   // 1 once sqlitx::init ran
-const ST_DBOPEN  = 0x00108118;   // 1 while rustsale.db is open in tgw_db_bridge
+const ST_DBOPEN  = 0x00108118;   // 1 while rsale.db is open in tgw_db_bridge
 const ST_MDLEN   = 0x00108120;   // length of <data>/attachments-spool
 const ST_SDLEN   = 0x00108128;   // length of <data>/telegram-sessions
 

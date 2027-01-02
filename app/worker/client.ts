@@ -29,10 +29,19 @@ export interface ChildExit {
   error?: string;
 }
 
-export type SpawnFn = (command: string, args: string[]) => ChildLike;
+export interface SpawnOptions {
+  /** Optional working directory inside an `fs.write` root (e.g. `<baseDataDir>/users/<user_id>`). */
+  cwd?: string;
+}
 
-export const defaultSpawn: SpawnFn = (command, args) =>
-  process.spawn(command, args, { lines: true, stdin: "pipe" }) as unknown as ChildLike;
+export type SpawnFn = (command: string, args: string[], opts?: SpawnOptions) => ChildLike;
+
+export const defaultSpawn: SpawnFn = (command, args, opts) =>
+  process.spawn(command, args, {
+    lines: true,
+    stdin: "pipe",
+    ...(opts?.cwd ? { cwd: opts.cwd } : {}),
+  }) as unknown as ChildLike;
 
 /** Something to cancel a call with. `AbortSignal` fits; NSH may not ship `AbortController`. */
 export interface AbortLike {
@@ -52,6 +61,8 @@ export type WorkerEvent =
 export interface WorkerProcessOptions {
   command: string;
   args: string[];
+  /** Optional working directory forwarded to `process.spawn` (`RS #740` per-user workspace). */
+  cwd?: string;
   timeoutMs: number;
   maxRestarts: number;
   maxQueued: number;
@@ -243,7 +254,10 @@ export class WorkerProcess {
     if (this.closed || this.deadReason !== null) return;
     let child: ChildLike;
     try {
-      child = this.o.spawn(this.o.command, this.o.args);
+      child =
+        this.o.cwd !== undefined
+          ? this.o.spawn(this.o.command, this.o.args, { cwd: this.o.cwd })
+          : this.o.spawn(this.o.command, this.o.args);
     } catch (err) {
       this.child = null;
       this.afterExit(`spawn failed: ${String(err)}`, true);

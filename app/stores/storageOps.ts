@@ -28,7 +28,7 @@ export interface StorageSummary {
   /** Current LRU media cache cap in bytes from app_metadata['storage.media_cache_limit_bytes']. Default 1073741824 (1 GiB). 0 = unlimited. */
   mediaCacheLimitBytes: number;
   categories: {
-    /** rustsale.db + -wal + -shm + administrative-catalog/ + whatsapp-sessions/ + telegram-sessions/ */
+    /** rsale.db + -wal + -shm + administrative-catalog/ + whatsapp-sessions/ + telegram-sessions/ */
     database: StorageCategoryStats;
     /** attachments-spool/ (+ attachment-spool/) */
     media: StorageMediaStats;

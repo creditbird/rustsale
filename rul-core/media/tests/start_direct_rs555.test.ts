@@ -114,7 +114,7 @@ beforeAll(async () => {
     if (b.exitCode !== 0) throw new Error(`build-rul-media-worker failed: ${b.stderr.toString()}`);
     binPath = join(outDir, "rsale-media-worker");
   }
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   Bun.spawnSync(["mkdir", "-p", dataDir]);
   db = new Database(dbPath);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");

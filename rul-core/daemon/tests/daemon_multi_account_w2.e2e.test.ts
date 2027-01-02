@@ -232,11 +232,11 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     // 2. Initialize base SQLite DB + telegram CHECK migration
     const initW = Bun.spawnSync([workerBin], {
       cwd: dataDir,
-      stdin: new TextEncoder().encode(JSON.stringify({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } }) + "\n"),
+      stdin: new TextEncoder().encode(JSON.stringify({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } }) + "\n"),
       stderr: "pipe",
       stdout: "pipe",
     });
-    expect(existsSync(join(dataDir, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(dataDir, "rsale.db"))).toBe(true);
     if (initW.exitCode !== 0 && !initW.stdout.toString().includes('"ok"')) {
       throw new Error(`worker db.open failed: ${initW.stderr.toString()}`);
     }
@@ -292,8 +292,8 @@ describe("RS #570 Wave 2: daemon.inboxUnread, filtered inboxTop, accounts.list -
     const preList = await postRpc(TOK_FULL, { target: "daemon", op: "accounts.list", args: {} });
     expect(preList.status).toBe(200);
 
-    // 5. Seed multi-account fixtures into rustsale.db
-    const db = new Database(join(dataDir, "rustsale.db"));
+    // 5. Seed multi-account fixtures into rsale.db
+    const db = new Database(join(dataDir, "rsale.db"));
     const tsBase = "2026-12-22T10:00:00Z";
 
     // Accounts:

@@ -216,7 +216,7 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
   test("1. round_robin & sticky across zalo, whatsapp, email, telegram + dailyCap/coldDailyCap/quietHours/paused/circuit filters", () => {
     const dir = join(SANDBOX, "t1-rot");
     mkdirSync(dir, { recursive: true });
-    const db = new Database(join(dir, "rustsale.db"));
+    const db = new Database(join(dir, "rsale.db"));
     initSchema(db);
     const now = "2026-01-01T00:00:00Z";
 
@@ -286,7 +286,7 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
     const c1 = runSched(dir, ["--complete", "--execution-id", "1", "--outcome", "SENT", "--account-id", String(zaloClaimed[0].account_id)]);
     expect(c1.ok.status).toBe("SENT");
 
-    const db2 = new Database(join(dir, "rustsale.db"));
+    const db2 = new Database(join(dir, "rsale.db"));
     const cnt1 = db2.query("SELECT outbound_count, cold_outbound_count, failed_count, last_sent_at FROM account_daily_counters WHERE channel_account_id = ?").get(zaloClaimed[0].account_id) as any;
     expect(cnt1.outbound_count).toBe(1);
     expect(cnt1.cold_outbound_count).toBe(1);
@@ -308,7 +308,7 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
 
     // Complete warm sticky send -> cold_outbound_count stays 0!
     runSched(dir, ["--complete", "--execution-id", "20", "--outcome", "SENT", "--account-id", "2"]);
-    const db3 = new Database(join(dir, "rustsale.db"));
+    const db3 = new Database(join(dir, "rsale.db"));
     const cnt2 = db3.query("SELECT outbound_count, cold_outbound_count FROM account_daily_counters WHERE channel_account_id = 2").get() as any;
     expect(cnt2.outbound_count).toBe(1);
     expect(cnt2.cold_outbound_count).toBe(0);
@@ -326,7 +326,7 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
   test("2. Circuit Breaker failover on anti-ban error (122/401/FloodWait) + auto-pause when 0 healthy accounts remain", () => {
     const dir = join(SANDBOX, "t2-cb");
     mkdirSync(dir, { recursive: true });
-    const db = new Database(join(dir, "rustsale.db"));
+    const db = new Database(join(dir, "rsale.db"));
     initSchema(db);
     const now = "2026-01-01T00:00:00Z";
 
@@ -349,7 +349,7 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
     const fail1 = runSched(dir, ["--complete", "--execution-id", "1", "--outcome", "RETRY", "--error-message", "Zalo error 122"]);
     expect(fail1.ok.status).toBe("PENDING");
 
-    const dbCheck = new Database(join(dir, "rustsale.db"), { readonly: true });
+    const dbCheck = new Database(join(dir, "rsale.db"), { readonly: true });
     const h10 = JSON.parse((dbCheck.query("SELECT health_json FROM channel_accounts WHERE id = 10").get() as any).health_json);
     expect(h10.circuit_state).toBe("open");
     expect(h10.reason_code).toBe("zalo_122");
@@ -369,7 +369,7 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
     const fail2 = runSched(dir, ["--complete", "--execution-id", "1", "--outcome", "FAILED", "--error-message", "HTTP 401 logged_out"]);
     expect(fail2.ok.status).toBe("PENDING");
 
-    const dbFinal = new Database(join(dir, "rustsale.db"), { readonly: true });
+    const dbFinal = new Database(join(dir, "rsale.db"), { readonly: true });
     const h11 = JSON.parse((dbFinal.query("SELECT health_json FROM channel_accounts WHERE id = 11").get() as any).health_json);
     expect(h11.circuit_state).toBe("open");
     expect(h11.reason_code).toBe("auth_401");
@@ -380,13 +380,13 @@ describe("RS #572 Wave 4: Unified Campaign Scheduler Rotation + Circuit Breaker"
     dbFinal.close();
 
     // If re-activated while both accounts are still tripped, --claim MUST safely pause campaign again with failed=0!
-    const dbReact = new Database(join(dir, "rustsale.db"));
+    const dbReact = new Database(join(dir, "rsale.db"));
     dbReact.run("UPDATE campaigns SET status = 'ACTIVE' WHERE id = 1");
     dbReact.close();
     const cl3 = runSched(dir, ["--claim", "--limit", "5"]);
     expect(cl3.ok.claimed.length).toBe(0);
     expect(cl3.ok.failed).toBe(0);
-    const dbAfter = new Database(join(dir, "rustsale.db"), { readonly: true });
+    const dbAfter = new Database(join(dir, "rsale.db"), { readonly: true });
     expect((dbAfter.query("SELECT status FROM campaigns WHERE id = 1").get() as any).status).toBe("PAUSED");
     dbAfter.close();
   });

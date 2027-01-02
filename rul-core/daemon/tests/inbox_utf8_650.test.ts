@@ -63,7 +63,7 @@ describe("RS #650 daemon.inboxUnread returns valid UTF-8", () => {
     expect(base).not.toBe("");
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
 
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     const insert = (sql: string, args: (string | number)[]) => Number(db.run(sql, args).lastInsertRowid);
     const account = insert(
       `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)

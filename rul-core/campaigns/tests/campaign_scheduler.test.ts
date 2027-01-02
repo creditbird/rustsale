@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
@@ -184,7 +184,7 @@ function makeCaseDir(name: string): { dir: string; db: Database } {
   const dir = join(SANDBOX, name);
   assertSandbox(dir);
   mkdirSync(dir, { recursive: true });
-  const db = new Database(join(dir, "rustsale.db"));
+  const db = new Database(join(dir, "rsale.db"));
   initSchema(db);
   return { dir, db };
 }
@@ -544,5 +544,76 @@ describe("RS-V4 #355 · Pure-Rul rsale-campaign-scheduler", () => {
       }
     }
     db.close();
+  });
+
+  test("RS #740: atomic legacy rustsale.db (+ -wal/-shm) migration, symlink refusal, no-overwrite, and path hardening", () => {
+    // 1. Atomic legacy migration of regular rustsale.db + -wal + -shm
+    const dirMig = join(SANDBOX, "rs740-legacy-mig");
+    mkdirSync(dirMig, { recursive: true });
+    const legacyDbPath = join(dirMig, "rustsale.db");
+    const newDbPath = join(dirMig, "rsale.db");
+    const legacyDb = new Database(legacyDbPath);
+    initSchema(legacyDb);
+    const oldTs = "2020-01-01T00:00:00Z";
+    legacyDb.run(`INSERT INTO leads (id, name, phone) VALUES (1, 'LegacyLead', '0901')`);
+    legacyDb.run(`INSERT INTO campaigns (id, name, status, created_at, updated_at) VALUES (1, 'LegacyCamp', 'PAUSED', ?, ?)`, [oldTs, oldTs]);
+    legacyDb.close();
+    // Create synthetic regular -wal and -shm companions alongside rustsale.db
+    writeFileSync(`${legacyDbPath}-wal`, Buffer.alloc(0));
+    writeFileSync(`${legacyDbPath}-shm`, Buffer.alloc(0));
+
+    // Pass trailing slash to also verify cross-platform trailing separator stripping
+    const rMig = runSched(["--data-dir", `${dirMig}/`, "--claim"]);
+    expect(rMig.code).toBe(0);
+    expect(JSON.parse(rMig.stdout).ok.claimed).toEqual([]);
+    expect(existsSync(newDbPath)).toBe(true);
+    expect(existsSync(legacyDbPath)).toBe(false);
+    expect(existsSync(`${legacyDbPath}-wal`)).toBe(false);
+    expect(existsSync(`${legacyDbPath}-shm`)).toBe(false);
+    const migratedDb = new Database(newDbPath, { readonly: true });
+    const lead = migratedDb.query("SELECT name FROM leads WHERE id = 1").get() as { name: string };
+    expect(lead.name).toBe("LegacyLead");
+    migratedDb.close();
+
+    // 2. Refuse migration when rustsale.db is a symlink
+    const dirSym = join(SANDBOX, "rs740-symlink-refuse");
+    mkdirSync(dirSym, { recursive: true });
+    const outsideTarget = join(SANDBOX, "rs740-outside-target.db");
+    const outDb = new Database(outsideTarget);
+    initSchema(outDb);
+    outDb.close();
+    symlinkSync(outsideTarget, join(dirSym, "rustsale.db"));
+
+    const rSym = runSched(["--data-dir", dirSym, "--claim"]);
+    expect(rSym.code).toBe(1); // fails because rsale.db does not exist and symlink was refused
+    expect(existsSync(join(dirSym, "rsale.db"))).toBe(false);
+    expect(lstatSync(join(dirSym, "rustsale.db")).isSymbolicLink()).toBe(true);
+    expect(existsSync(outsideTarget)).toBe(true);
+
+    // 3. Never overwrite an existing rsale.db even when rustsale.db also exists
+    const dirNoClobber = join(SANDBOX, "rs740-no-clobber");
+    mkdirSync(dirNoClobber, { recursive: true });
+    const curDb = new Database(join(dirNoClobber, "rsale.db"));
+    initSchema(curDb);
+    curDb.run(`INSERT INTO leads (id, name, phone) VALUES (1, 'CurrentRsaleLead', '0902')`);
+    curDb.close();
+    const staleLegacy = new Database(join(dirNoClobber, "rustsale.db"));
+    initSchema(staleLegacy);
+    staleLegacy.run(`INSERT INTO leads (id, name, phone) VALUES (1, 'StaleLegacyLead', '0903')`);
+    staleLegacy.close();
+
+    const rNoClob = runSched(["--data-dir", dirNoClobber, "--claim"]);
+    expect(rNoClob.code).toBe(0);
+    expect(existsSync(join(dirNoClobber, "rustsale.db"))).toBe(true);
+    const checkCur = new Database(join(dirNoClobber, "rsale.db"), { readonly: true });
+    expect((checkCur.query("SELECT name FROM leads WHERE id = 1").get() as { name: string }).name).toBe("CurrentRsaleLead");
+    checkCur.close();
+
+    // 4. Reject backslash traversal `..\` and UNC `\\server\share` in --data-dir
+    const rTrav = runSched(["--data-dir", `${dirNoClobber}\\..\\escape`, "--claim"]);
+    expect(rTrav.code).toBe(2);
+
+    const rUnc = runSched(["--data-dir", "\\\\server\\share", "--claim"]);
+    expect(rUnc.code).toBe(2);
   });
 });

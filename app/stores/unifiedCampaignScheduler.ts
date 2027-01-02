@@ -14,10 +14,13 @@
  */
 import process from "process";
 import { signal } from "nsh";
+import { currentActiveDataDir } from "./core";
 import { Campaigns } from "./coreBridge";
 import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
 import { callEngine, hasEngineCallerOverride, type EngineCall } from "./engineOps";
+import { isAuthGateBlocked } from "./license";
 import { callMediaWorker, callUtilWorker, hasRulSidecarOverride } from "./rulSidecars";
+import { registerUserMemoryResetter } from "./userWorkspace";
 import { callZaloWorker, hasZaloWorkerCallerOverride, type ZaloWorkerCall } from "./zaloOps";
 import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
 
@@ -148,7 +151,7 @@ export function realUnifiedCampaignSchedulerDeps(): UnifiedCampaignSchedulerDeps
     run: (program, args, options) => process.run(program, args, options) as Promise<SchedulerRunOutput>,
     callEngine: (op, args, opts) => callEngine(op, args, opts),
     hasActiveCampaigns: defaultHasActiveCampaigns,
-    dataDir: () => process.dataDir ?? null,
+    dataDir: () => currentActiveDataDir(),
     emit: emitCoreEvent,
     subscribe: subscribeCoreEvents,
     intervalMs: CAMPAIGN_SCHEDULER_INTERVAL_MS,
@@ -161,6 +164,15 @@ export function realUnifiedCampaignSchedulerDeps(): UnifiedCampaignSchedulerDeps
     clearIntervalFn: (h) => clearInterval(h as ReturnType<typeof setInterval>),
   };
 }
+
+/** Resets transient campaign scheduler RAM state on sign-out / account switch (`RS #740`). */
+export function resetUnifiedCampaignSchedulerState(): void {
+  inFlight = null;
+  bootRecoveryPending = true;
+  runningCampaignTick.set(false);
+}
+
+registerUserMemoryResetter(resetUnifiedCampaignSchedulerState);
 
 /** Tests only: replace subprocess runner / engine caller / timers without spawning real binaries. */
 export function useUnifiedCampaignSchedulerDeps(deps: Partial<UnifiedCampaignSchedulerDeps> | null): void {
@@ -317,6 +329,9 @@ export function classifyDispatchFailure(err: unknown): { outcome: "RETRY" | "FAI
 export async function tickUnifiedCampaignsOnce(
   opts: { silent?: boolean; recoverStaleSeconds?: number; deps?: Partial<UnifiedCampaignSchedulerDeps> } = {},
 ): Promise<CampaignTickResult> {
+  if (isAuthGateBlocked()) {
+    return { ok: true, stats: emptyCampaignStats(), skippedIdle: true };
+  }
   if (inFlight !== null) {
     return inFlight;
   }
@@ -527,7 +542,7 @@ export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSche
   };
 
   const onTick = (): void => {
-    if (stopped || inFlight !== null) return;
+    if (stopped || inFlight !== null || isAuthGateBlocked()) return;
     tickRunning = true;
     void tickUnifiedCampaignsOnce({ silent: true, deps }).then((res) => {
       tickRunning = false;

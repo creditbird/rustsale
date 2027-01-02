@@ -71,7 +71,7 @@ async function wire(seed?: Partial<SettingsDb>): Promise<Rig> {
     }),
   });
   await pool.ready();
-  const core = await pool.openDb("rustsale.db");
+  const core = await pool.openDb("rsale.db");
   enableWorker(true);
   const wired = await connectWorker({ start: async () => ({ pool, db: core }) as never });
   setRouteAllForTests(false); // the point: no stand-in answers a command that the worker did not take

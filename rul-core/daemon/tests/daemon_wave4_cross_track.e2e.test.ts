@@ -554,7 +554,7 @@ describe("RS #572 Wave 4 Cross-Track E2E: daemon + email-worker + cli (Vault Pro
       expect(upd.ok.proxyUrl).toBe(maskedProxy);
 
       // Verify DB has ONLY masked proxy (0 plaintext empass in SQLite!)
-      const db1 = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const db1 = new Database(join(dataDir, "rsale.db"), { readonly: true });
       const rowA = db1.query("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(accA) as { proxy_url: string };
       db1.close();
       expect(rowA.proxy_url).toBe(maskedProxy);
@@ -644,7 +644,7 @@ describe("RS #572 Wave 4 Cross-Track E2E: daemon + email-worker + cli (Vault Pro
       expect(saveB.err).toBeUndefined();
       const accB: number = saveB.ok.id;
 
-      const dbSeed = new Database(join(dataDir, "rustsale.db"));
+      const dbSeed = new Database(join(dataDir, "rsale.db"));
       const now = new Date().toISOString();
       dbSeed.run(
         `INSERT INTO email_templates (id, name, subject, content, created_at) VALUES (91, 'W4 Tpl', 'Hello {{name}}', 'Body for {{name}}', ?)`,

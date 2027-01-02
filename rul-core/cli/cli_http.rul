@@ -288,6 +288,10 @@ data seg 37 "/.local/share"
 data seg 38 "/rsale/cli.token"
 data seg 39 "/rustsale-v4/cli.token"
 data seg 40 "com.rustsale.crm"
+data seg 41 "APPDATA"
+data seg 42 "LOCALAPPDATA"
+data seg 43 "/Library/Application Support"
+data seg 44 "/com.rsale.crm"
 # __ginit
 Func 0
 RegionNew 6 16
@@ -3936,10 +3940,15 @@ End
 SysClose $de_fd
 Return 1
 End 0
-# RS #703: build_dir_out(base_off, base_len, add_local_share, legacy) -> len in cli_http.out[0..len]
+# RS #703 / #740: build_dir_out(base_off, base_len, mode, variant) -> len in cli_http.out[0..len]
+# mode=0: base + (/rsale | /rustsale-v4)
+# mode=1: base + /.local/share + (/rsale | /rustsale-v4)
+# mode=2: base + /Library/Application Support + (variant==2: none | variant==0: /com.rsale.crm | variant==1: /rsale)
+# mode=3: base + (<sep>com.rsale.crm if variant==0 else <sep>rsale), <sep> = '\' if base contains '\' else '/'
 Func 90
 %4 = 0
 %5 = 0
+%6 = 0
 Block
 Loop
 $bd_lt = CmpLt %4 %1
@@ -3947,6 +3956,11 @@ $bd_dn = MaskNot $bd_lt
 BrIf $bd_dn 1
 $bd_s = Add %0 %4
 $bd_b = RegionLoad u8x1 3 $bd_s
+$bd_bi = Cast $bd_b
+$bd_isbs = CmpEq $bd_bi 92
+If $bd_isbs
+%6 = 1
+End
 RegionStore u8x1 3 %5 $bd_b
 %4 = Add %4 1
 %5 = Add %5 1
@@ -3968,6 +3982,103 @@ RegionStore u8x1 3 %5 $bd_b1
 Br 0
 End
 End
+End
+$bd_mac = CmpEq %2 2
+If $bd_mac
+%4 = 0
+Block
+Loop
+$bd_ml = CmpLt %4 28
+$bd_md = MaskNot $bd_ml
+BrIf $bd_md 1
+$bd_mb = ConstDataLoad u8x1 43 %4
+RegionStore u8x1 3 %5 $bd_mb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+$bd_mbase = CmpEq %3 2
+If $bd_mbase
+$bd_mz = Cast u8x1 0
+RegionStore u8x1 3 %5 $bd_mz
+Return %5
+End
+$bd_mcrm = CmpEq %3 0
+If $bd_mcrm
+%4 = 0
+Block
+Loop
+$bd_cl = CmpLt %4 14
+$bd_cd = MaskNot $bd_cl
+BrIf $bd_cd 1
+$bd_cb = ConstDataLoad u8x1 44 %4
+RegionStore u8x1 3 %5 $bd_cb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+Else
+%4 = 0
+Block
+Loop
+$bd_rl = CmpLt %4 6
+$bd_rd = MaskNot $bd_rl
+BrIf $bd_rd 1
+$bd_rb = ConstDataLoad u8x1 38 %4
+RegionStore u8x1 3 %5 $bd_rb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+End
+$bd_mz2 = Cast u8x1 0
+RegionStore u8x1 3 %5 $bd_mz2
+Return %5
+End
+$bd_win = CmpEq %2 3
+If $bd_win
+$bd_wpos = LocalGet 5
+$bd_wcrm = CmpEq %3 0
+If $bd_wcrm
+%4 = 0
+Block
+Loop
+$bd_wl = CmpLt %4 14
+$bd_wd = MaskNot $bd_wl
+BrIf $bd_wd 1
+$bd_wb = ConstDataLoad u8x1 44 %4
+RegionStore u8x1 3 %5 $bd_wb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+Else
+%4 = 0
+Block
+Loop
+$bd_wrl = CmpLt %4 6
+$bd_wrd = MaskNot $bd_wrl
+BrIf $bd_wrd 1
+$bd_wrb = ConstDataLoad u8x1 38 %4
+RegionStore u8x1 3 %5 $bd_wrb
+%4 = Add %4 1
+%5 = Add %5 1
+Br 0
+End
+End
+End
+$bd_usebs = CmpEq %6 1
+If $bd_usebs
+$bd_bsb = Cast u8x1 92
+RegionStore u8x1 3 $bd_wpos $bd_bsb
+End
+$bd_wz = Cast u8x1 0
+RegionStore u8x1 3 %5 $bd_wz
+Return %5
 End
 $bd_lg = CmpEq %3 1
 If $bd_lg
@@ -4003,7 +4114,7 @@ $bd_z = Cast u8x1 0
 RegionStore u8x1 3 %5 $bd_z
 Return %5
 End 0
-# RS #703: resolve_data_dir() -> len in HTTP_S8_VAL, -1 if unresolved, -2 if explicit/resolved dir is empty or invalid
+# RS #703 / #740: resolve_data_dir() -> len in HTTP_S8_VAL, -1 if unresolved, -2 if explicit/resolved dir is empty or invalid
 Func 91
 $rd_z0 = ConstI64 0
 %0 = $rd_z0
@@ -4012,6 +4123,8 @@ $rd_z0 = ConstI64 0
 %3 = $rd_z0
 %4 = $rd_z0
 %5 = $rd_z0
+%6 = $rd_z0
+%7 = $rd_z0
 # 1. Explicit --data-dir flag (empty or invalid -> -2)
 %0 = Call 49(0)
 %1 = Call 11(%0)
@@ -4043,7 +4156,7 @@ Return $rd_m2e
 End
 Return %1
 End
-# 3. Load absolute HOME into out[4096..] (%2) and absolute XDG_DATA_HOME into out[6144..] (%3)
+# 3. Load HOME -> out[4096..](%2), XDG_DATA_HOME -> out[6144..](%3), APPDATA -> out[8192..](%6), LOCALAPPDATA -> out[10240..](%7)
 %0 = 0
 Block
 Loop
@@ -4063,10 +4176,8 @@ $rd_hb = MaskOr $rd_hb1 $rd_hb2
 If $rd_hb
 %2 = 0
 Else
-$rd_h0b = RegionLoad u8x1 0 HTTP_S8_VAL
-$rd_h0 = Cast $rd_h0b
-$rd_habs = CmpEq $rd_h0 47
-$rd_hrel = MaskNot $rd_habs
+$rd_hv = Call 92(%2)
+$rd_hrel = CmpEq $rd_hv 0
 If $rd_hrel
 %2 = 0
 Else
@@ -4105,10 +4216,8 @@ $rd_xb = MaskOr $rd_xb1 $rd_xb2
 If $rd_xb
 %3 = 0
 Else
-$rd_x0b = RegionLoad u8x1 0 HTTP_S8_VAL
-$rd_x0 = Cast $rd_x0b
-$rd_xabs = CmpEq $rd_x0 47
-$rd_xrel = MaskNot $rd_xabs
+$rd_xv = Call 92(%3)
+$rd_xrel = CmpEq $rd_xv 0
 If $rd_xrel
 %3 = 0
 Else
@@ -4128,9 +4237,93 @@ End
 End
 End
 End
+%0 = 0
+Block
+Loop
+$rd_akl = CmpLt %0 7
+$rd_akd = MaskNot $rd_akl
+BrIf $rd_akd 1
+$rd_akb = ConstDataLoad u8x1 41 %0
+RegionStore u8x1 0 %0 $rd_akb
+%0 = Add %0 1
+Br 0
+End
+End
+%6 = Call 12(7)
+$rd_ab1 = CmpLt %6 1
+$rd_ab2 = CmpGt %6 1800
+$rd_ab = MaskOr $rd_ab1 $rd_ab2
+If $rd_ab
+%6 = 0
+Else
+$rd_av = Call 92(%6)
+$rd_arel = CmpEq $rd_av 0
+If $rd_arel
+%6 = 0
+Else
+%0 = 0
+Block
+Loop
+$rd_al = CmpLt %0 %6
+$rd_ad = MaskNot $rd_al
+BrIf $rd_ad 1
+$rd_as = Add %0 HTTP_S8_VAL
+$rd_avb = RegionLoad u8x1 0 $rd_as
+$rd_ado = Add %0 8192
+RegionStore u8x1 3 $rd_ado $rd_avb
+%0 = Add %0 1
+Br 0
+End
+End
+End
+End
+%0 = 0
+Block
+Loop
+$rd_lkl = CmpLt %0 12
+$rd_lkd = MaskNot $rd_lkl
+BrIf $rd_lkd 1
+$rd_lkb = ConstDataLoad u8x1 42 %0
+RegionStore u8x1 0 %0 $rd_lkb
+%0 = Add %0 1
+Br 0
+End
+End
+%7 = Call 12(12)
+$rd_lb1 = CmpLt %7 1
+$rd_lb2 = CmpGt %7 1800
+$rd_lb = MaskOr $rd_lb1 $rd_lb2
+If $rd_lb
+%7 = 0
+Else
+$rd_lv = Call 92(%7)
+$rd_lrel = CmpEq $rd_lv 0
+If $rd_lrel
+%7 = 0
+Else
+%0 = 0
+Block
+Loop
+$rd_ll = CmpLt %0 %7
+$rd_ld = MaskNot $rd_ll
+BrIf $rd_ld 1
+$rd_ls = Add %0 HTTP_S8_VAL
+$rd_lvb = RegionLoad u8x1 0 $rd_ls
+$rd_ldo = Add %0 10240
+RegionStore u8x1 3 $rd_ldo $rd_lvb
+%0 = Add %0 1
+Br 0
+End
+End
+End
+End
 $rd_noh = CmpEq %2 0
 $rd_nox = CmpEq %3 0
-$rd_nob = MaskAnd $rd_noh $rd_nox
+$rd_noa = CmpEq %6 0
+$rd_nol = CmpEq %7 0
+$rd_no1 = MaskAnd $rd_noh $rd_nox
+$rd_no2 = MaskAnd $rd_noa $rd_nol
+$rd_nob = MaskAnd $rd_no1 $rd_no2
 If $rd_nob
 $rd_m1 = Sub 0 1
 Return $rd_m1
@@ -4182,14 +4375,91 @@ If $rd_o4
 %5 = 1
 End
 End
-# 4. Default when none exists: $HOME/.local/share/rsale (else $XDG_DATA_HOME/rsale if HOME unset)
+# Existing dir 5 (macOS): $HOME/Library/Application Support/com.rsale.crm
+$rd_n5 = CmpEq %5 0
+$rd_hh5 = CmpGt %2 0
+$rd_t5 = MaskAnd $rd_n5 $rd_hh5
+If $rd_t5
+%4 = Call 90(4096, %2, 2, 0)
+$rd_e5 = Call 89(%4)
+$rd_o5 = CmpEq $rd_e5 1
+If $rd_o5
+%5 = 1
+End
+End
+# Existing dir 6 (macOS): $HOME/Library/Application Support/rsale
+$rd_n6 = CmpEq %5 0
+$rd_hh6 = CmpGt %2 0
+$rd_t6 = MaskAnd $rd_n6 $rd_hh6
+If $rd_t6
+%4 = Call 90(4096, %2, 2, 1)
+$rd_e6 = Call 89(%4)
+$rd_o6 = CmpEq $rd_e6 1
+If $rd_o6
+%5 = 1
+End
+End
+# Existing dir 7 (Windows): %APPDATA%\com.rsale.crm
+$rd_n7 = CmpEq %5 0
+$rd_ha7 = CmpGt %6 0
+$rd_t7 = MaskAnd $rd_n7 $rd_ha7
+If $rd_t7
+%4 = Call 90(8192, %6, 3, 0)
+$rd_e7 = Call 89(%4)
+$rd_o7 = CmpEq $rd_e7 1
+If $rd_o7
+%5 = 1
+End
+End
+# Existing dir 8 (Windows): %APPDATA%\rsale
+$rd_n8 = CmpEq %5 0
+$rd_ha8 = CmpGt %6 0
+$rd_t8 = MaskAnd $rd_n8 $rd_ha8
+If $rd_t8
+%4 = Call 90(8192, %6, 3, 1)
+$rd_e8 = Call 89(%4)
+$rd_o8 = CmpEq $rd_e8 1
+If $rd_o8
+%5 = 1
+End
+End
+# Existing dir 9 (Windows): %LOCALAPPDATA%\rsale
+$rd_n9 = CmpEq %5 0
+$rd_hl9 = CmpGt %7 0
+$rd_t9 = MaskAnd $rd_n9 $rd_hl9
+If $rd_t9
+%4 = Call 90(10240, %7, 3, 1)
+$rd_e9 = Call 89(%4)
+$rd_o9 = CmpEq $rd_e9 1
+If $rd_o9
+%5 = 1
+End
+End
+# 4. Default when none exists: macOS if $HOME/Library/Application Support exists, else Linux $HOME/.local/share/rsale, else $XDG_DATA_HOME/rsale, else Windows %APPDATA%/com.rsale.crm, else %LOCALAPPDATA%/rsale
 $rd_nf = CmpEq %5 0
 If $rd_nf
 $rd_dh = CmpGt %2 0
 If $rd_dh
-%4 = Call 90(4096, %2, 1, 0)
+%4 = Call 90(4096, %2, 2, 2)
+$rd_emac = Call 89(%4)
+$rd_ismac = CmpEq $rd_emac 1
+If $rd_ismac
+%4 = Call 90(4096, %2, 2, 0)
 Else
+%4 = Call 90(4096, %2, 1, 0)
+End
+Else
+$rd_dx = CmpGt %3 0
+If $rd_dx
 %4 = Call 90(6144, %3, 0, 0)
+Else
+$rd_da = CmpGt %6 0
+If $rd_da
+%4 = Call 90(8192, %6, 3, 0)
+Else
+%4 = Call 90(10240, %7, 3, 1)
+End
+End
 End
 End
 %0 = 0
@@ -4228,7 +4498,41 @@ End
 $vd_b0 = RegionLoad u8x1 0 HTTP_S8_VAL
 $vd_c0 = Cast $vd_b0
 $vd_sl = CmpEq $vd_c0 47
-$vd_nsl = MaskNot $vd_sl
+%5 = 0
+If $vd_sl
+%5 = 1
+End
+$vd_wge3 = CmpLt $vd0 3
+$vd_whas3 = MaskNot $vd_wge3
+If $vd_whas3
+$vd_ua = CmpLt $vd_c0 65
+$vd_ua2 = MaskNot $vd_ua
+$vd_uz = CmpGt $vd_c0 90
+$vd_uz2 = MaskNot $vd_uz
+$vd_up = MaskAnd $vd_ua2 $vd_uz2
+$vd_la = CmpLt $vd_c0 97
+$vd_la2 = MaskNot $vd_la
+$vd_lz = CmpGt $vd_c0 122
+$vd_lz2 = MaskNot $vd_lz
+$vd_lo = MaskAnd $vd_la2 $vd_lz2
+$vd_al = MaskOr $vd_up $vd_lo
+$vd_o1 = Add 1 HTTP_S8_VAL
+$vd_b1 = RegionLoad u8x1 0 $vd_o1
+$vd_c1 = Cast $vd_b1
+$vd_col = CmpEq $vd_c1 58
+$vd_o2 = Add 2 HTTP_S8_VAL
+$vd_b2 = RegionLoad u8x1 0 $vd_o2
+$vd_c2w = Cast $vd_b2
+$vd_wsl = CmpEq $vd_c2w 47
+$vd_wbs = CmpEq $vd_c2w 92
+$vd_wsp = MaskOr $vd_wsl $vd_wbs
+$vd_w12 = MaskAnd $vd_al $vd_col
+$vd_wok = MaskAnd $vd_w12 $vd_wsp
+If $vd_wok
+%5 = 1
+End
+End
+$vd_nsl = CmpEq %5 0
 If $vd_nsl
 Return 0
 End
@@ -4323,7 +4627,9 @@ $vd_o19 = Add $vd_i19 HTTP_S8_VAL
 $vd_b19 = RegionLoad u8x1 0 $vd_o19
 $vd_c19 = Cast $vd_b19
 $vd_is19sl = CmpEq $vd_c19 47
-If $vd_is19sl
+$vd_is19bs = CmpEq $vd_c19 92
+$vd_is19sp = MaskOr $vd_is19sl $vd_is19bs
+If $vd_is19sp
 %4 = 1
 End
 End

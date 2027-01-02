@@ -1,5 +1,5 @@
 # RS-V4 #370 (Epic #366): Pure-Rul Zalo Domain Ops (12 ops, 0 Rust, 2 exported regions).
-# Bridges SQLite rustsale.db (via zdb::get_handle) + zca-rl (via zcaapi::dispatch).
+# Bridges SQLite rsale.db (via zdb::get_handle) + zca-rl (via zcaapi::dispatch).
 # Exports zdom.s8 (zdom.in 8MiB + zdom.out 8MiB), zdom.meta (64 i64), zdom::init, zdom::dispatch_op.
 cap STDIO|FS_READ|FS_WRITE|NET|CLOCK|DIVERGE|FFI
 # RS #449: mirrors the zdb.s8 layout owned by rul-core/zalo/zalo_db_vault.rul (offsets must stay identical)

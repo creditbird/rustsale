@@ -324,7 +324,7 @@ describe("RS-V4 #355 · Real-Binary Molecular E2E (Campaign Scheduler + Daemon +
       expect(b403.error.required_scope).toBe("write:campaigns");
 
       // Seed real production-schema DB tables
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       db.exec("PRAGMA busy_timeout = 5000;");
       const past = "2020-01-01T00:00:00Z";
 
@@ -511,7 +511,7 @@ describe("RS-V4 #355 · Real-Binary Molecular E2E (Campaign Scheduler + Daemon +
       });
 
       const beforeSmtp = smtp.received.length;
-      const db = new Database(join(dataDir, "rustsale.db"));
+      const db = new Database(join(dataDir, "rsale.db"));
       db.exec("PRAGMA busy_timeout = 5000;");
       const oldTs = "2020-01-01T00:00:00Z";
       db.run(

@@ -196,7 +196,7 @@ type Handler = (cmd: number, json: any) => unknown | null;
 async function startRig(opts: { handler: Handler; env?: Record<string, string>; onOpen?: (sock: any, key: Buffer) => void; checkpoint?: string; msgidCheckpoint?: string }) {
   const dataDir = mkdtempSync(join(tmpdir(), "rs474-data-"));
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const seed = openDb(dbPath);
   applySchema(seed);
   seed.exec(

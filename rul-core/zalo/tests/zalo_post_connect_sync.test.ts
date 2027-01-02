@@ -190,7 +190,7 @@ interface Env {
 async function makeEnv(failGroupList = false): Promise<Env> {
   const dataDir = mkdtempSync(join(tmpdir(), "rs422-psync-d-"));
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const calls: Env["calls"] = [];
   const opts = { failGroupList };
   const cipherKey = randomBytes(32);

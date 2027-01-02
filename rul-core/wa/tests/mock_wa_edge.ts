@@ -3730,11 +3730,11 @@ export function openSqlite(dbPath: string, opts?: { readonly?: boolean }): Datab
   return db;
 }
 
-/** Initializes `rustsale.db` from `rul-core/db/legacy_schema.sql` (exact Rul worker schema). */
+/** Initializes `rsale.db` from `rul-core/db/legacy_schema.sql` (exact Rul worker schema). */
 export function initLegacyDb(dataDir: string): string {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dataDir, 0o700);
-  const dbPath = path.join(dataDir, "rustsale.db");
+  const dbPath = path.join(dataDir, "rsale.db");
   const schemaSql = fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8");
   const stmts = schemaSql
     .split(/--\s*@@/)

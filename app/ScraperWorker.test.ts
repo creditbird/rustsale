@@ -209,7 +209,7 @@ test("presetProvinces, countries and countryStatus match W7-rul (#312) single-re
   ]);
 });
 
-test("scraperHandlers separates jobsWorker (rustsale.db), catalogWorker (catalog.db) and staticWorker (no handle)", async () => {
+test("scraperHandlers separates jobsWorker (rsale.db), catalogWorker (catalog.db) and staticWorker (no handle)", async () => {
   const jobs = fake(() => ({ id: "job-1" }));
   const catalog = fake(() => []);
   const statics = fake(() => ({}));

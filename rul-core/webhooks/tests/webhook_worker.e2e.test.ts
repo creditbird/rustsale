@@ -6,12 +6,15 @@ import { Database } from "bun:sqlite";
 import { createHmac } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -305,7 +308,7 @@ describe("rsale-webhook-worker E2E", () => {
 
   test("CRUD, camelCase & snake_case, urlMasked, secret non-disclosure, validation & 64-webhook cap", async () => {
     const dd = makeDataDir();
-    const db = initCrmDb(join(dd, "rustsale.db"));
+    const db = initCrmDb(join(dd, "rsale.db"));
     db.close();
 
     const w = new WebhookWorkerClient(workerBin, dd);
@@ -391,7 +394,7 @@ describe("rsale-webhook-worker E2E", () => {
         client_name: "SPOOFED_SNAKE",
       });
       expect(u1Snake.ok.webhook.clientName).toBe("Demo Client");
-      const checkDb = new Database(join(dd, "rustsale.db"), { readonly: true });
+      const checkDb = new Database(join(dd, "rsale.db"), { readonly: true });
       const dbClientRow = checkDb.query("SELECT client_name FROM agent_webhooks WHERE id = ?").get(wid1) as { client_name: string };
       checkDb.close();
       expect(dbClientRow.client_name).toBe("Demo Client");
@@ -437,7 +440,7 @@ describe("rsale-webhook-worker E2E", () => {
 
   test("SSRF guard blocks private/loopback/link-local/IPv6/scheme/userinfo/obfuscated URLs and 3xx redirects", async () => {
     const dd = makeDataDir();
-    const db = initCrmDb(join(dd, "rustsale.db"));
+    const db = initCrmDb(join(dd, "rsale.db"));
     db.close();
 
     let redirectTargetHits = 0;
@@ -513,7 +516,7 @@ describe("rsale-webhook-worker E2E", () => {
         url: `http://127.0.0.1:${srv.port}/ok`,
       });
       const wid = created.ok.webhook.id;
-      const tdb = new Database(join(dd, "rustsale.db"));
+      const tdb = new Database(join(dd, "rsale.db"));
       tdb.query("UPDATE agent_webhooks SET url = 'https://127.0.0.1:443/tampered' WHERE id = ?").run(wid);
       tdb.close();
       const testBlocked = await w.call("webhooks.test", { id: wid });
@@ -539,7 +542,7 @@ describe("rsale-webhook-worker E2E", () => {
 
   test("cold-start no-replay, outbound/system anti-loop, group & channel/account/conv/sender filters", async () => {
     const dd = makeDataDir();
-    const db = initCrmDb(join(dd, "rustsale.db"));
+    const db = initCrmDb(join(dd, "rsale.db"));
     const ids = seedChannelData(db);
     // Seed historical messages BEFORE worker boots (must NEVER be replayed)
     insertMsg(db, { conversationId: ids.cZaloDirect, senderIdentityId: ids.idZaloPeer, text: "old-1" });
@@ -649,7 +652,7 @@ describe("rsale-webhook-worker E2E", () => {
 
   test("debounce (3 images + 1 text -> 1 POST with attachments & 0 URLs), maxWaitMs, UTF-8 <= 4000 B, HMAC-SHA256, delete cancels pending batch", async () => {
     const dd = makeDataDir();
-    const db = initCrmDb(join(dd, "rustsale.db"));
+    const db = initCrmDb(join(dd, "rsale.db"));
     const ids = seedChannelData(db);
 
     const HMAC_SECRET = "whsec_hmac_verify_demo_key_123";
@@ -836,7 +839,7 @@ describe("rsale-webhook-worker E2E", () => {
 
   test("retry 500/429 vs no-retry 400/404, audit.jsonl hygiene (0600, 0 secret/URL/body), non-blocking RPC, 0 zombie/FD leak & VmRSS < 20 MiB", async () => {
     const dd = makeDataDir();
-    const db = initCrmDb(join(dd, "rustsale.db"));
+    const db = initCrmDb(join(dd, "rsale.db"));
     const ids = seedChannelData(db);
 
     const SECRET_AUDIT = "whsec_audit_must_not_leak_555";
@@ -1020,5 +1023,83 @@ describe("rsale-webhook-worker E2E", () => {
       srv.stop(true);
       db.close();
     }
+  });
+
+  test("RS #740: atomic rustsale.db (+ -wal/-shm) migration, symlink refusal, no-overwrite, and \\..\\ rejection", async () => {
+    // 1. Atomic migration of regular rustsale.db + -wal + -shm on worker boot
+    const ddMig = makeDataDir();
+    const legPath = join(ddMig, "rustsale.db");
+    const newPath = join(ddMig, "rsale.db");
+    const seedDb = initCrmDb(legPath);
+    seedDb.run("INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone) VALUES ('MigLead', '', 'NEW', 0, '', 'Sys', '', '0909')");
+    seedDb.close();
+    writeFileSync(`${legPath}-wal`, Buffer.alloc(0));
+    writeFileSync(`${legPath}-shm`, Buffer.alloc(0));
+
+    const wMig = new WebhookWorkerClient(workerBin, `${ddMig}/`);
+    try {
+      expect((await wMig.call("ping")).ok).toBe("pong");
+      expect(existsSync(newPath)).toBe(true);
+      expect(existsSync(legPath)).toBe(false);
+      expect(existsSync(`${legPath}-wal`)).toBe(false);
+      expect(existsSync(`${legPath}-shm`)).toBe(false);
+      const vdb = new Database(newPath, { readonly: true });
+      const row = vdb.query("SELECT name FROM leads WHERE phone = '0909'").get() as { name: string };
+      expect(row.name).toBe("MigLead");
+      vdb.close();
+    } finally {
+      await wMig.stop();
+    }
+
+    // 2. Refuse migration when rustsale.db is a symlink
+    const ddSym = makeDataDir();
+    const extTarget = join(tmpRoot, "rs740-ext-target.db");
+    const extDb = initCrmDb(extTarget);
+    extDb.close();
+    symlinkSync(extTarget, join(ddSym, "rustsale.db"));
+
+    const wSym = new WebhookWorkerClient(workerBin, ddSym);
+    try {
+      expect((await wSym.call("ping")).ok).toBe("pong");
+      // Symlink must NOT have been migrated or unlinked; target untouched
+      expect(lstatSync(join(ddSym, "rustsale.db")).isSymbolicLink()).toBe(true);
+      expect(existsSync(extTarget)).toBe(true);
+    } finally {
+      await wSym.stop();
+    }
+
+    // 3. Never overwrite existing rsale.db when rustsale.db also exists
+    const ddNc = makeDataDir();
+    const curDb = initCrmDb(join(ddNc, "rsale.db"));
+    curDb.run("INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone) VALUES ('KeepCurrent', '', 'NEW', 0, '', 'Sys', '', '0911')");
+    curDb.close();
+    const oldDb = initCrmDb(join(ddNc, "rustsale.db"));
+    oldDb.run("INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone) VALUES ('OldLegacy', '', 'NEW', 0, '', 'Sys', '', '0911')");
+    oldDb.close();
+
+    const wNc = new WebhookWorkerClient(workerBin, ddNc);
+    try {
+      expect((await wNc.call("ping")).ok).toBe("pong");
+      expect(existsSync(join(ddNc, "rustsale.db"))).toBe(true);
+      const vdb2 = new Database(join(ddNc, "rsale.db"), { readonly: true });
+      const row2 = vdb2.query("SELECT name FROM leads WHERE phone = '0911'").get() as { name: string };
+      expect(row2.name).toBe("KeepCurrent");
+      vdb2.close();
+    } finally {
+      await wNc.stop();
+    }
+
+    // 4. Reject backslash traversal `..\` and UNC `\\server\share` in --data-dir
+    const bad = Bun.spawnSync([workerBin, "--data-dir", `${ddNc}\\..\\escape`, "--stdio"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(bad.exitCode).toBe(2);
+
+    const unc = Bun.spawnSync([workerBin, "--data-dir", "\\\\server\\share", "--stdio"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(unc.exitCode).toBe(2);
   });
 });

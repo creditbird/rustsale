@@ -282,7 +282,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
       { mode: 0o600 },
     );
 
-    // 2. Start real rsale-daemon (which spawns real worker + engine and initializes rustsale.db!)
+    // 2. Start real rsale-daemon (which spawns real worker + engine and initializes rsale.db!)
     daemon = await startDaemon({
       daemonBin,
       dataDir,
@@ -299,8 +299,8 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     const hz = await fetch(`${daemon.baseUrl}/healthz`);
     expect(hz.status).toBe(200);
 
-    // 3. Seed realistic fixtures directly into the temp rustsale.db (conversations, messages, attachment, category, AI proposal)
-    const dbPath = join(dataDir, "rustsale.db");
+    // 3. Seed realistic fixtures directly into the temp rsale.db (conversations, messages, attachment, category, AI proposal)
+    const dbPath = join(dataDir, "rsale.db");
     expect(existsSync(dbPath)).toBe(true);
     const attSpoolDir = join(dataDir, "attachments-spool");
     mkdirSync(attSpoolDir, { recursive: true, mode: 0o700 });
@@ -868,7 +868,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     try {
       // Seed conversation in d2 so stageAttachmentPaths can run on valid PNG
       await fetch(`${d2.baseUrl}/healthz`);
-      const db = new Database(join(contDir, "rustsale.db"));
+      const db = new Database(join(contDir, "rsale.db"));
       const nowIso = "2026-12-14T02:00:00Z";
       db.run(
         `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
@@ -1133,7 +1133,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     expect(lines.some((e) => e.op === "daemon.dealUpsert" && e.status === "ok")).toBe(true);
   });
 
-  test("Child supervisor auto-restarts rsale-rul-worker and re-opens rustsale.db after SIGKILL", async () => {
+  test("Child supervisor auto-restarts rsale-rul-worker and re-opens rsale.db after SIGKILL", async () => {
     // Find child worker PID belonging specifically to our daemon PID
     const pgrep = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rsale-rul-worker"], {
       stdout: "pipe",
@@ -1144,7 +1144,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     process.kill(oldPid, "SIGKILL");
     await Bun.sleep(150);
 
-    // Next RPC must transparently respawn worker + re-open rustsale.db and succeed!
+    // Next RPC must transparently respawn worker + re-open rsale.db and succeed!
     const lp = await postRpc(daemon!.baseUrl, TOK_READ, {
       target: "worker",
       op: "leads.page",
@@ -1298,12 +1298,12 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     const spyScraper = makeSpyWorker("scraper");
     const spyEngine = makeSpyWorker("spy_engine");
 
-    // Clone the migrated production-schema rustsale.db (including WAL state) into an isolated M4 data dir
+    // Clone the migrated production-schema rsale.db (including WAL state) into an isolated M4 data dir
     const m4DataDir = join(tmpRoot, "m4-data");
     mkdirSync(m4DataDir, { recursive: true, mode: 0o700 });
-    const m4DbPath = join(m4DataDir, "rustsale.db");
+    const m4DbPath = join(m4DataDir, "rsale.db");
     {
-      const srcDb = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const srcDb = new Database(join(dataDir, "rsale.db"), { readonly: true });
       srcDb.run(`VACUUM INTO '${m4DbPath.replace(/'/g, "''")}'`);
       srcDb.close();
     }
@@ -1525,7 +1525,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     mkdirSync(m4EnvDataDir, { recursive: true, mode: 0o700 });
     {
       const srcDb = new Database(m4DbPath, { readonly: true });
-      const envDbPath = join(m4EnvDataDir, "rustsale.db");
+      const envDbPath = join(m4EnvDataDir, "rsale.db");
       srcDb.run(`VACUUM INTO '${envDbPath.replace(/'/g, "''")}'`);
       srcDb.close();
     }
@@ -1584,7 +1584,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     mkdirSync(waCliDataDir, { recursive: true, mode: 0o700 });
     {
       const srcDb = new Database(m4DbPath, { readonly: true });
-      const dstPath = join(waCliDataDir, "rustsale.db");
+      const dstPath = join(waCliDataDir, "rsale.db");
       srcDb.run(`VACUUM INTO '${dstPath.replace(/'/g, "''")}'`);
       srcDb.close();
     }
@@ -1616,7 +1616,7 @@ describe("RS-V4 #345 rsale-daemon (100% pure Rul) E2E", () => {
     mkdirSync(waEnvDataDir, { recursive: true, mode: 0o700 });
     {
       const srcDb = new Database(m4DbPath, { readonly: true });
-      const dstPath = join(waEnvDataDir, "rustsale.db");
+      const dstPath = join(waEnvDataDir, "rsale.db");
       srcDb.run(`VACUUM INTO '${dstPath.replace(/'/g, "''")}'`);
       srcDb.close();
     }

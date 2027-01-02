@@ -49,6 +49,7 @@ import json::unescape_str(2) @j_src,j_tape,j_out;
 import sv::init(0) @sv_cfg,sv_name,sv_val,sv_meta;
 import sv::configure(3) @sv_cfg,sv_name,sv_val,sv_meta;
 import lic::init(0) @b64_in,b64_out,j_src,j_tape,j_stk,j_out,tls_slots,tls_cipher,tls_plain,tls_str,httpc_tx,httpc_rx,httpc_body,httpc_scratch,httpc_meta,sha_msg,sha_key,sha_out,sha_st,sv_cfg,sv_name,sv_val,sv_meta,lcfg,lstate,lio,lmeta;
+import lic::set_data_dir(1) @b64_in,b64_out,j_src,j_tape,j_stk,j_out,tls_slots,tls_cipher,tls_plain,tls_str,httpc_tx,httpc_rx,httpc_body,httpc_scratch,httpc_meta,sha_msg,sha_key,sha_out,sha_st,sv_cfg,sv_name,sv_val,sv_meta,lcfg,lstate,lio,lmeta;
 import lic::dispatch_op(2) @b64_in,b64_out,j_src,j_tape,j_stk,j_out,tls_slots,tls_cipher,tls_plain,tls_str,httpc_tx,httpc_rx,httpc_body,httpc_scratch,httpc_meta,sha_msg,sha_key,sha_out,sha_st,sv_cfg,sv_name,sv_val,sv_meta,lcfg,lstate,lio,lmeta;
 import lic::poll_tick(1) @b64_in,b64_out,j_src,j_tape,j_stk,j_out,tls_slots,tls_cipher,tls_plain,tls_str,httpc_tx,httpc_rx,httpc_body,httpc_scratch,httpc_meta,sha_msg,sha_key,sha_out,sha_st,sv_cfg,sv_name,sv_val,sv_meta,lcfg,lstate,lio,lmeta;
 import lic::next_poll_wait_ms(1) @b64_in,b64_out,j_src,j_tape,j_stk,j_out,tls_slots,tls_cipher,tls_plain,tls_str,httpc_tx,httpc_rx,httpc_body,httpc_scratch,httpc_meta,sha_msg,sha_key,sha_out,sha_st,sv_cfg,sv_name,sv_val,sv_meta,lcfg,lstate,lio,lmeta;
@@ -63,11 +64,13 @@ ffi c_poll "libc.so.6" "poll" (mut, i, i) -> i32;
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
 ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
+ffi c_exit "libc.so.6" "_exit" (i) -> void;
 
 // CLI output strings
 data S_VER str "rsale-license-worker 0.1.0\n";
 data S_HELP str "rsale-license-worker 0.1.0 (pure Rul license worker)\nUsage:\n  rsale-license-worker [--stdio] [--data-dir <dir>] [--secret-store keyring|env|file] [--secrets-dir <dir>]\n  rsale-license-worker --version\n";
 data S_BAD_SS str "rsale-license-worker: unknown --secret-store (use keyring, env, or file)\n";
+data S_BAD_DD str "rsale-license-worker: invalid --data-dir (must be an absolute local path without '..' or UNC prefix)\n";
 
 // CLI flags
 data F_VER str "--version";
@@ -93,7 +96,7 @@ data E_SD_LG str "RUSTSALE_SECRETS_DIR";
 data V_KEYRING str "keyring";
 data V_ENV str "env";
 data V_FILE str "file";
-data S_SECRETS str "/secrets";
+data S_SECRETS_NAME str "secrets";
 
 // JSON request keys & literals
 data K_ID str "id";
@@ -101,7 +104,7 @@ data K_OP str "op";
 data K_ARGS str "args";
 data S_NULL str "null";
 
-// System ops + 5 license.* ops
+// System ops + 6 license.* ops
 data OP_PING str "ping";
 data OP_WINFO str "worker.info";
 data OP_EINFO str "engine.info";
@@ -110,6 +113,7 @@ data OP_REFRESH str "license.refresh";
 data OP_SIGNOUT str "license.signOut";
 data OP_GOOGLE_IN str "license.signInWithGoogle";
 data OP_GOOGLE_CANC str "license.cancelGoogleSignIn";
+data OP_PREP_WS str "license.prepareUserWorkspace";
 
 // NDJSON response fragments
 data R_ID_PFX str "{\"id\":";
@@ -394,13 +398,14 @@ func handle_line(rlen) {
     return 0;
   }
 
-  // Dispatch strictly 5 license.* ops
+  // Dispatch strictly 6 license.* ops
   let opc = 0;
   if (eq_in_cd(IN_OP, op_len, OP_STATUS.off, OP_STATUS.len) == 1) { opc = 1; }
   else if (eq_in_cd(IN_OP, op_len, OP_REFRESH.off, OP_REFRESH.len) == 1) { opc = 2; }
   else if (eq_in_cd(IN_OP, op_len, OP_SIGNOUT.off, OP_SIGNOUT.len) == 1) { opc = 3; }
   else if (eq_in_cd(IN_OP, op_len, OP_GOOGLE_IN.off, OP_GOOGLE_IN.len) == 1) { opc = 4; }
   else if (eq_in_cd(IN_OP, op_len, OP_GOOGLE_CANC.off, OP_GOOGLE_CANC.len) == 1) { opc = 5; }
+  else if (eq_in_cd(IN_OP, op_len, OP_PREP_WS.off, OP_PREP_WS.len) == 1) { opc = 6; }
 
   if (opc == 0) {
     i = 0; while (i < alen) { lio[i] = 0; i += 1; }
@@ -430,7 +435,44 @@ func handle_line(rlen) {
 func fail_bad_ss() {
   out_ap_cd(0, S_BAD_SS.off, S_BAD_SS.len);
   write_all(2, 0, S_BAD_SS.len);
-  sys_exit(64);
+  c_exit(64);
+  return 0;
+}
+
+func fail_bad_dd() {
+  out_ap_cd(0, S_BAD_DD.off, S_BAD_DD.len);
+  write_all(2, 0, S_BAD_DD.len);
+  c_exit(64);
+  return 0;
+}
+
+func has_dotdot_in(off, ln) {
+  let i = 0;
+  while (i + 1 < ln) {
+    if (lm_in[off + i] == 46 && lm_in[off + i + 1] == 46) {
+      let bef = (i == 0 || lm_in[off + i - 1] == 47 || lm_in[off + i - 1] == 92);
+      let aft = (i + 2 >= ln || lm_in[off + i + 2] == 47 || lm_in[off + i + 2] == 92);
+      if (bef && aft) { return 1; }
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+func is_valid_data_dir_in(off, ln) {
+  if (ln <= 0 || ln > 3800) { return 0; }
+  // Reject UNC paths (\\server\share and //server/share)
+  if (ln >= 2 && lm_in[off] == 92 && lm_in[off + 1] == 92) { return 0; }
+  if (ln >= 2 && lm_in[off] == 47 && lm_in[off + 1] == 47) { return 0; }
+  // Reject any `..` traversal segment (../, ..\, /.., \.., ..)
+  if (has_dotdot_in(off, ln) == 1) { return 0; }
+  // Accept POSIX absolute (/...) or Windows drive-letter (X:\... / X:/...)
+  if (lm_in[off] == 47) { return 1; }
+  if (ln >= 3) {
+    let c0 = lm_in[off];
+    let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);
+    if (is_drv && lm_in[off + 1] == 58 && (lm_in[off + 2] == 47 || lm_in[off + 2] == 92)) { return 1; }
+  }
   return 0;
 }
 
@@ -453,13 +495,15 @@ func parse_cli_and_env() {
     }
     if (eq_in_cd(IN_ARGV, al, F_DD.off, F_DD.len) == 1) {
       ai += 1;
-      if (ai < argc) {
-        lm_meta[LM_DDIR_LEN] = sys_argv(ai, lm_in, IN_DDIR, 4000);
-      }
+      if (ai >= argc) { fail_bad_dd(); }
+      let vl = sys_argv(ai, lm_in, IN_DDIR, 4000);
+      if (is_valid_data_dir_in(IN_DDIR, vl) != 1) { fail_bad_dd(); }
+      lm_meta[LM_DDIR_LEN] = vl;
     } else if (sw_in_cd(IN_ARGV, al, F_DD_EQ.off, F_DD_EQ.len) == 1) {
       let vl = al - F_DD_EQ.len;
       let k = 0;
       while (k < vl) { lm_in[IN_DDIR + k] = lm_in[IN_ARGV + F_DD_EQ.len + k]; k += 1; }
+      if (is_valid_data_dir_in(IN_DDIR, vl) != 1) { fail_bad_dd(); }
       lm_meta[LM_DDIR_LEN] = vl;
     } else if (eq_in_cd(IN_ARGV, al, F_SS.off, F_SS.len) == 1) {
       ai += 1;
@@ -492,7 +536,10 @@ func parse_cli_and_env() {
   if (lm_meta[LM_DDIR_LEN] <= 0) {
     let n = getenv_to_in(E_DD_RS.off, E_DD_RS.len, IN_DDIR, 3900);
     if (n <= 0) { n = getenv_to_in(E_DD_LG.off, E_DD_LG.len, IN_DDIR, 3900); }
-    if (n > 0) { lm_meta[LM_DDIR_LEN] = n; }
+    if (n > 0) {
+      if (is_valid_data_dir_in(IN_DDIR, n) != 1) { fail_bad_dd(); }
+      lm_meta[LM_DDIR_LEN] = n;
+    }
   }
   if (lm_meta[LM_SSTORE] < 0) {
     let n = getenv_to_in(E_SS_RS.off, E_SS_RS.len, IN_SSTORE, 128);
@@ -512,11 +559,26 @@ func parse_cli_and_env() {
       lm_meta[LM_SDIR_LEN] = n;
     } else if (lm_meta[LM_DDIR_LEN] > 0) {
       let dl = lm_meta[LM_DDIR_LEN];
+      let sep = 47;
+      let si = 0;
+      while (si < dl) {
+        if (lm_in[IN_DDIR + si] == 92) { sep = 92; break; }
+        si += 1;
+      }
+      while (dl > 1 && (lm_in[IN_DDIR + dl - 1] == 47 || lm_in[IN_DDIR + dl - 1] == 92)) {
+        if (dl == 3 && lm_in[IN_DDIR + 1] == 58) { break; }
+        dl -= 1;
+      }
       let k = 0;
       while (k < dl) { lm_in[IN_SDIR + k] = lm_in[IN_DDIR + k]; k += 1; }
+      let pos = dl;
+      if (pos > 0 && lm_in[IN_SDIR + pos - 1] != 47 && lm_in[IN_SDIR + pos - 1] != 92) {
+        lm_in[IN_SDIR + pos] = sep;
+        pos += 1;
+      }
       k = 0;
-      while (k < S_SECRETS.len) { lm_in[IN_SDIR + dl + k] = cd[S_SECRETS.off + k]; k += 1; }
-      lm_meta[LM_SDIR_LEN] = dl + S_SECRETS.len;
+      while (k < S_SECRETS_NAME.len) { lm_in[IN_SDIR + pos + k] = cd[S_SECRETS_NAME.off + k]; k += 1; }
+      lm_meta[LM_SDIR_LEN] = pos + S_SECRETS_NAME.len;
     }
   }
   return 0;
@@ -592,6 +654,14 @@ export func main() {
   }
   sv::configure(lm_meta[LM_SSTORE], sdir_len, 0);
   lic::init();
+  let ddir_len = lm_meta[LM_DDIR_LEN];
+  if (ddir_len > 0) {
+    let i = 0;
+    while (i < ddir_len) { lio[i] = lm_in[IN_DDIR + i]; i += 1; }
+    lic::set_data_dir(ddir_len);
+    i = 0;
+    while (i < ddir_len) { lio[i] = 0; i += 1; }
+  }
 
   while (lm_meta[LM_EOF] == 0) {
     lm_meta[LM_POLLFD0] = 4294967296; // fd=0, events=POLLIN (1 << 32)

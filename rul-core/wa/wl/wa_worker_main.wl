@@ -58,6 +58,8 @@ ffi c_readdir "libc.so.6" "readdir" (i) -> i64;
 ffi c_closedir "libc.so.6" "closedir" (i) -> i32;
 ffi c_unlink "libc.so.6" "unlink" (nul) -> i32;
 ffi c_kill "libc.so.6" "kill" (i, i) -> i32;
+ffi c_statx "libc.so.6" "statx" (i, nul, i, i, mut) -> i32;
+ffi c_renameat2 "libc.so.6" "renameat2" (i, nul, i, nul, i) -> i32;
 // SysExit clamps to 0..=63 (ISA trap codes are 70..76), so the engine-compatible codes 64/74/75/78 need libc _exit.
 ffi c_exit "libc.so.6" "_exit" (i) -> i64;
 
@@ -84,7 +86,12 @@ data N_LOGS str "/logs";
 data N_SPOOL str "/attachments-spool";
 data N_ENC_PFX str ".wa-enc-";
 data N_ENC_SFX str ".tmp";
-data N_DB str "/rustsale.db";
+data N_DB str "/rsale.db";
+data N_DB_OLD str "/rustsale.db";
+data N_DB_WAL str "/rsale.db-wal";
+data N_DB_OLD_WAL str "/rustsale.db-wal";
+data N_DB_SHM str "/rsale.db-shm";
+data N_DB_OLD_SHM str "/rustsale.db-shm";
 data N_LEGACY str "com.rustsale.crm";
 data N_LEGACY_V4 str "com.rustsale.crm.v4";
 data N_DOTDOT str "..";
@@ -129,13 +136,55 @@ func die(code, d, dn) {
   return code;
 }
 
-// path + literal suffix -> NUL-terminated at dst; returns total length.
+// path + literal suffix -> NUL-terminated at dst; returns total length. Avoids // or \/ when base ends with / or \.
 func join(dst, bn, d, dn) {
   cpy(dst, L_DATA_DIR, bn);
-  let i = 0;
-  while (i < dn) { mem[dst + bn + i] = cd[d + i]; i += 1; }
-  mem[dst + bn + dn] = 0;
-  return bn + dn;
+  let skip = 0;
+  if (bn > 0 && dn > 0 && cd[d] == 47) {
+    let last = mem[L_DATA_DIR + bn - 1];
+    if (last == 47 || last == 92) { skip = 1; }
+  }
+  let i = skip;
+  while (i < dn) { mem[dst + bn + i - skip] = cd[d + i]; i += 1; }
+  let tot = bn + dn - skip;
+  mem[dst + tot] = 0;
+  return tot;
+}
+
+// Check if path at mem[o..o+n) is absolute (POSIX /... or Windows X:\... / X:/...; UNC \\... rejected).
+func is_abs_path(o, n) {
+  if (n >= 1 && mem[o] == 47) { return 1; }
+  if (n >= 3) {
+    let c0 = mem[o];
+    let is_drv = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122);
+    if (is_drv && mem[o + 1] == 58 && (mem[o + 2] == 47 || mem[o + 2] == 92)) { return 1; }
+  }
+  return 0;
+}
+
+// Atomic no-clobber migration of one regular file (old at L_TMP1[0..ol], new at L_TMP2[0..nl]).
+// Refuses symlinks (statx AT_SYMLINK_NOFOLLOW + S_IFREG) and never overwrites existing target.
+func migrate_one(ol, nl) {
+  if (i32s(c_statx(-100, @mem(L_TMP2, nl + 1), 256, 1, @aux(0, 256))) == 0) { return 0; }
+  if (i32s(c_statx(-100, @mem(L_TMP1, ol + 1), 256, 1, @aux(0, 256))) != 0) { return 0; }
+  let mode = (aux[28] | (aux[29] << 8)) & 61440;
+  if (mode != 32768) { return 0; }
+  if (i32s(c_renameat2(-100, @mem(L_TMP1, ol + 1), -100, @mem(L_TMP2, nl + 1), 1)) == 0) { return 1; }
+  return 0;
+}
+
+func migrate_legacy_db(dd) {
+  let ol = join(L_TMP1, dd, N_DB_OLD.off, N_DB_OLD.len);
+  let nl = join(L_TMP2, dd, N_DB.off, N_DB.len);
+  if (migrate_one(ol, nl) == 1) {
+    ol = join(L_TMP1, dd, N_DB_OLD_WAL.off, N_DB_OLD_WAL.len);
+    nl = join(L_TMP2, dd, N_DB_WAL.off, N_DB_WAL.len);
+    migrate_one(ol, nl);
+    ol = join(L_TMP1, dd, N_DB_OLD_SHM.off, N_DB_OLD_SHM.len);
+    nl = join(L_TMP2, dd, N_DB_SHM.off, N_DB_SHM.len);
+    migrate_one(ol, nl);
+  }
+  return 0;
 }
 
 // substring search of literal in mem[o..o+n). Returns index or -1.
@@ -150,13 +199,13 @@ func find_lit(o, n, d, dn) {
   return -1;
 }
 
-// ".." as a whole path component.
+// ".." as a whole path component (handles both / and \).
 func has_dotdot(o, n) {
   let i = 0;
   while (i + 1 < n) {
     if (mem[o + i] == 46 && mem[o + i + 1] == 46) {
-      let before = i == 0 || mem[o + i - 1] == 47;
-      let after = i + 2 >= n || mem[o + i + 2] == 47;
+      let before = i == 0 || mem[o + i - 1] == 47 || mem[o + i - 1] == 92;
+      let after = i + 2 >= n || mem[o + i + 2] == 47 || mem[o + i + 2] == 92;
       if (before && after) { return 1; }
     }
     i += 1;
@@ -275,8 +324,11 @@ func parse_args() {
     }
   }
   if (dd <= 0) { die(64, L_USAGE.off, L_USAGE.len); }
-  if (mem[L_DATA_DIR] != 47) { die(64, L_USAGE.off, L_USAGE.len); }
-  while (dd > 1 && mem[L_DATA_DIR + dd - 1] == 47) { dd -= 1; }
+  if (!is_abs_path(L_DATA_DIR, dd)) { die(64, L_USAGE.off, L_USAGE.len); }
+  while (dd > 1 && (mem[L_DATA_DIR + dd - 1] == 47 || mem[L_DATA_DIR + dd - 1] == 92)) {
+    if (dd == 3 && mem[L_DATA_DIR + 1] == 58) { break; }
+    dd -= 1;
+  }
   return dd;
 }
 
@@ -425,6 +477,7 @@ export func main() {
   ensure_dir(dd, N_SESS.off, N_SESS.len);
   ensure_dir(dd, N_SPOOL.off, N_SPOOL.len);
   clean_orphan_wa_enc(dd);
+  migrate_legacy_db(dd);
   let sd = join(L_SESS_DIR, dd, N_SESS.off, N_SESS.len);
   let dbl = join(L_DB_PATH, dd, N_DB.off, N_DB.len);
   mem[L_DATA_DIR + dd] = 0;
@@ -432,7 +485,7 @@ export func main() {
   if (wa_db_bridge::set_paths(dd, sd, dbl, 0) < 0) { die(78, L_BADDIR.off, L_BADDIR.len); }
   wa_domain_ops::init();
 
-  // boot: only when rustsale.db already exists and not in --login-only mode
+  // boot: only when rsale.db already exists and not in --login-only mode
   if (login_only == 0 && wa_db_bridge::fs_exists(L_DB_PATH, dbl)) {
     if (wa_db_bridge::patch_capabilities() < 0) { elog(L_BOOT.off, L_BOOT.len); }
     if (wa_db_bridge::boot_check_sessions() < 0) { elog(L_BOOT.off, L_BOOT.len); }

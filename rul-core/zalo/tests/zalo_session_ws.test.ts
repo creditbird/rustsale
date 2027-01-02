@@ -479,7 +479,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(await w.close()).toBe(0);
     }
 
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
     expect(fs.existsSync(dbPath)).toBe(true);
     expect(fs.statSync(dataDir).mode & 0o777).toBe(0o700);
     expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
@@ -671,7 +671,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       expect(w.rawStderr()).not.toContain(cookieVal);
 
       // SQLite persistence
-      const db = openReadOnly(path.join(dataDir, "rustsale.db"));
+      const db = openReadOnly(path.join(dataDir, "rsale.db"));
       const acc = db.query("SELECT id, provider_account_key, display_name, connection_status, self_external_id FROM channel_accounts").get() as any;
       expect(acc.connection_status).toBe("connected");
       expect(acc.self_external_id).toBe("90001");
@@ -759,7 +759,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("4. zalo.verifySession (valid + expired) and zalo.deleteSession update SQLite accurately", async () => {
     const dataDir = path.join(workTmpDir, "case4-data");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
     const seedDb = openDb(dbPath);
     seedDb.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
@@ -840,7 +840,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("5. Startup auto-WSS, 1-1/group/mention/quote/media/reaction/undo ingest, 3003/1006 rotation, 3000 stop & zalo.reconnect", async () => {
     const dataDir = path.join(workTmpDir, "case5-data");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
     const seedDb = openDb(dbPath);
     seedDb.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
@@ -1007,12 +1007,12 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     }
   });
 
-  test("6. O_NOFOLLOW symlink refusal on rustsale.db", async () => {
+  test("6. O_NOFOLLOW symlink refusal on rsale.db", async () => {
     const symDir = path.join(workTmpDir, "case6-sym");
     fs.mkdirSync(symDir, { recursive: true, mode: 0o700 });
     const targetFile = path.join(workTmpDir, "target_untouched.db");
     fs.writeFileSync(targetFile, "DO_NOT_TOUCH");
-    fs.symlinkSync(targetFile, path.join(symDir, "rustsale.db"));
+    fs.symlinkSync(targetFile, path.join(symDir, "rsale.db"));
 
     const wSym = spawnWorker(["--stdio", "--data-dir", symDir]);
     try {
@@ -1027,7 +1027,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("7. Catch-up sync on startup, auto-reconnect & zalo.reconnect: checkpoints, multi-page pagination (max 5), 610/611 reactions & idempotency", async () => {
     const dataDir = path.join(workTmpDir, "case7-catchup");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
     const seedDb = openDb(dbPath);
     seedDb.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
@@ -1454,7 +1454,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       );
       expect(delta2.data.message.textContent).toBe("Plain fallback msg");
 
-      const db = openReadOnly(path.join(dataDir, "rustsale.db"));
+      const db = openReadOnly(path.join(dataDir, "rsale.db"));
       const cp = db.query("SELECT last_action_id FROM zalo_sync_checkpoints WHERE stream='user_msgid'").get() as any;
       expect(cp.last_action_id).toBe("5002");
       db.close();
@@ -1468,7 +1468,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   test("10. RS #401 M2: conversation-message-delta carries senderAvatarUrl (stored avatar, else null - never an empty string)", async () => {
     const dataDir = path.join(workTmpDir, "case10-sender-avatar");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
     const seedDb = openDb(dbPath);
     seedDb.exec("PRAGMA foreign_keys=OFF;");
     for (const stmt of fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8").split("-- @@").map((x) => x.trim()).filter(Boolean)) {
@@ -1586,7 +1586,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     ).map((r) => r.name);
     refDb.close();
 
-    // Part A: Fresh empty dataDir -> rsale-zalo-worker FIRST (creates rustsale.db), THEN rsale-rul-worker db.open
+    // Part A: Fresh empty dataDir -> rsale-zalo-worker FIRST (creates rsale.db), THEN rsale-rul-worker db.open
     const emptyDir = path.join(workTmpDir, "b1_empty_dir");
     fs.mkdirSync(emptyDir, { recursive: true, mode: 0o700 });
 
@@ -1594,14 +1594,14 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     try {
       zw.send({ id: 1, op: "ping" });
       expect(await zw.waitFor((m) => m.id === 1)).toEqual({ id: 1, ok: "pong" });
-      expect(fs.existsSync(path.join(emptyDir, "rustsale.db"))).toBe(true);
+      expect(fs.existsSync(path.join(emptyDir, "rsale.db"))).toBe(true);
     } finally {
       await zw.close();
     }
 
     const rw = spawnBinary(rulWorkerBin, [], {}, emptyDir);
     try {
-      rw.send({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+      rw.send({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } });
       const openRes = await rw.waitFor((m) => m.id === 1);
       expect(openRes.err).toBeUndefined();
       expect(typeof openRes.ok?.h).toBe("number");
@@ -1610,7 +1610,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
       await rw.close();
     }
 
-    const dbA = openReadOnly(path.join(emptyDir, "rustsale.db"));
+    const dbA = openReadOnly(path.join(emptyDir, "rsale.db"));
     try {
       const actualTables = new Set(
         (dbA.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map(
@@ -1638,7 +1638,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
     // Part B: Pre-existing old 0.1.0-10 partial DB (missing 14 columns across 3 tables, no leads table) -> rul-worker self-heals!
     const partialDir = path.join(workTmpDir, "b1_old_partial_dir");
     fs.mkdirSync(partialDir, { recursive: true, mode: 0o700 });
-    const partialDbPath = path.join(partialDir, "rustsale.db");
+    const partialDbPath = path.join(partialDir, "rsale.db");
     const seedOld = openDb(partialDbPath);
     seedOld.exec(`
       CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
@@ -1650,7 +1650,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
 
     const rwPartial = spawnBinary(rulWorkerBin, [], {}, partialDir);
     try {
-      rwPartial.send({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+      rwPartial.send({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } });
       const openPartialRes = await rwPartial.waitFor((m) => m.id === 1);
       expect(openPartialRes.err).toBeUndefined();
       expect(typeof openPartialRes.ok?.h).toBe("number");
@@ -1687,7 +1687,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-B4 
   const rs415Dir = (name: string) => {
     const dataDir = path.join(workTmpDir, name);
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    return { dataDir, dbPath: path.join(dataDir, "rustsale.db") };
+    return { dataDir, dbPath: path.join(dataDir, "rsale.db") };
   };
 
   test("11. RS #415 A1: boot with a valid cookie saves the rotated Set-Cookie, marks valid + connected", async () => {

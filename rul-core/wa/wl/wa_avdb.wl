@@ -1,4 +1,4 @@
-// RS #403: rustsale.db side of the WhatsApp profile-picture fetcher (textually included at the end of wa_db_bridge).
+// RS #403: rsale.db side of the WhatsApp profile-picture fetcher (textually included at the end of wa_db_bridge).
 // Candidates = channel_identities (whatsapp, namespace 'phone', digits only) and group channel_conversations whose avatar_url is
 // empty. Identities carry their cooldown in the DB (profile_synced_at 24 h TTL + next_profile_retry_at); groups use the worker's
 // in-memory ring. Every value is bound; no JID / URL byte is ever interpolated into SQL text.

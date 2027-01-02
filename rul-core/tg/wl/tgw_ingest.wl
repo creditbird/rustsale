@@ -1,4 +1,4 @@
-// RS #499 M4: Telegram inbound/peer/dialog/delete/read-receipt/reaction persistence into rustsale.db
+// RS #499 M4: Telegram inbound/peer/dialog/delete/read-receipt/reaction persistence into rsale.db
 // (textually included into tgw_db.wl). All message-derived values travel through bound parameters into TEMP table `tg_in`;
 // zero SQL string interpolation. Never creates permanent tables.
 

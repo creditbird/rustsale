@@ -463,7 +463,7 @@ describe("rsale-media-worker pure-Rul E2E", () => {
     smtpServer = await startMockSmtpServer();
 
     // Seed SQLite WAL DB
-    db = initTestDb(join(dataDir, "rustsale.db"));
+    db = initTestDb(join(dataDir, "rsale.db"));
     // Account 1: WhatsApp connected
     db.run(
       "INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, self_external_id, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA Main', 'me-wa-1', 1, 'connected')",
@@ -1560,7 +1560,7 @@ exec cat "$D/${tool}.payload"
       chmodSync(join(mockDir, t), 0o755);
     }
     resetClip();
-    db = initTestDb(join(dataDir, "rustsale.db"));
+    db = initTestDb(join(dataDir, "rsale.db"));
     db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
     db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
     worker = new MediaWorkerHarness(
@@ -1749,7 +1749,7 @@ describe("rsale-media-worker startup sweep keeps fresh spool files (#451)", () =
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     mkdirSync(spool(), { recursive: true, mode: 0o700 });
     mkdirSync(join(dataDir, "qr-spool"), { recursive: true, mode: 0o700 });
-    db = initTestDb(join(dataDir, "rustsale.db"));
+    db = initTestDb(join(dataDir, "rsale.db"));
     db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
     db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
 

@@ -235,7 +235,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
     expect(existsSync(binPath)).toBe(true);
 
     dataDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-data-"));
-    dbPath = join(dataDir, "rustsale.db");
+    dbPath = join(dataDir, "rsale.db");
 
     // Start real encrypted loopback Zalo HTTP + WS mock server
     server = Bun.serve({
@@ -1322,7 +1322,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
 
   test("13. Gate B minimal-DB schema auto-migration parity (boot on minimal tables + friend request)", async () => {
     const miniDir = mkdtempSync(join(tmpdir(), "rsv4-gateb-mini-"));
-    const miniDb = openDb(join(miniDir, "rustsale.db"));
+    const miniDb = openDb(join(miniDir, "rsale.db"));
     miniDb.exec(`
       CREATE TABLE channel_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1363,7 +1363,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       const p = await miniWorker.rpc("ping");
       expect(p.reply.ok).toBe("pong");
       // Verify auto-created zalo_sessions & migrated columns exist!
-      const checkDb = openReadOnly(join(miniDir, "rustsale.db"));
+      const checkDb = openReadOnly(join(miniDir, "rsale.db"));
       const cols = checkDb.prepare("PRAGMA table_info(channel_accounts)").all() as Array<{ name: string }>;
       expect(cols.map((c) => c.name)).toContain("avatar_url");
       expect(cols.map((c) => c.name)).toContain("self_external_id");
@@ -1406,7 +1406,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       expect(lines[0]).toEqual({ id: "eq-1", ok: "pong" });
       // -312 not_found proves SQLite DB was opened cleanly (NOT -314 sqlite database handle unavailable!)
       expect(lines[1].err?.code).toBe(-312);
-      expect(existsSync(join(eqDir, "rustsale.db"))).toBe(true);
+      expect(existsSync(join(eqDir, "rsale.db"))).toBe(true);
     } finally {
       rmSync(eqDir, { recursive: true, force: true });
     }
@@ -1436,7 +1436,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       const lines = out.trim().split("\n").map((l) => JSON.parse(l));
       expect(lines[0]).toEqual({ id: "env-1", ok: "pong" });
       expect(lines[1].err?.code).toBe(-312);
-      expect(existsSync(join(envDir, "rustsale.db"))).toBe(true);
+      expect(existsSync(join(envDir, "rsale.db"))).toBe(true);
     } finally {
       rmSync(envDir, { recursive: true, force: true });
     }
@@ -1444,7 +1444,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
 
   test("15. GB-B4: offline/seeded outbox queueing when enabled=1 & connected, strict -301 when disabled or disconnected", async () => {
     const qDir = mkdtempSync(join(tmpdir(), "rsv4-gbb4-queue-"));
-    const qDb = openDb(join(qDir, "rustsale.db"));
+    const qDb = openDb(join(qDir, "rsale.db"));
     applyConvSchema(qDb);
     const now = "2026-12-15T00:00:00Z";
     const imgPath = join(qDir, "seal.png");
@@ -1522,7 +1522,7 @@ describe("rsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/
       expect(rDisc.reply.err?.code).toBe(-301);
 
       // Verify SQLite persisted rows + message_attachments + claimed stage
-      const vDb = openReadOnly(join(qDir, "rustsale.db"));
+      const vDb = openReadOnly(join(qDir, "rsale.db"));
       const queuedMsgs = vDb
         .prepare("SELECT direction, content_type, text_content, status, sent_at FROM messages WHERE conversation_id=42 AND direction='outbound' ORDER BY id")
         .all() as any[];

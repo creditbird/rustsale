@@ -289,7 +289,7 @@ function startMock(onProfiles: ProfileHandler, friends: object[] = [], extra?: (
 }
 
 function seedDb(dataDir: string, extraSql = ""): string {
-  const dbPath = join(dataDir, "rustsale.db");
+  const dbPath = join(dataDir, "rsale.db");
   const db = openDb(dbPath);
   db.exec("PRAGMA foreign_keys=OFF;");
   for (const stmt of readFileSync(LEGACY_SCHEMA, "utf8").split("-- @@")) {

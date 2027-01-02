@@ -250,6 +250,8 @@ data seg 0 {
   K_E0 = "unknown error"
   K_MANN = "manifest.json"
   K_DBNN = "database.sqlite"
+  K_DBNN_RS = "rsale.db"
+  K_DBNN_OLD = "rustsale.db"
   Q_WANT = "CREATE TEMP TABLE bk_want(tbl TEXT NOT NULL, col TEXT NOT NULL, dflt TEXT); INSERT INTO bk_want VALUES ('leads','id',NULL),('leads','name',''''''),('leads','company',''''''),('leads','status',''''''),('leads','value','0.0'),('leads','last_activity',''''''),('leads','owner',''''''),('leads','email',''''''),('leads','phone',''''''),('leads','about',NULL),('leads','address',NULL),('leads','has_zalo',NULL),('leads','zalo_reached','0'),('leads','zalo_uid',NULL),('leads','zalo_status',NULL),('leads','relationship_status',NULL),('leads','last_lookup_attempt',NULL),('leads','currency','''VND'''),('leads','leadgen_id',NULL),('leads','custom_fields_json','''{}'''),('categories','id',NULL),('categories','name',''''''),('lead_categories','lead_id',NULL),('lead_categories','category_id',NULL),('template_folders','id',NULL),('template_folders','name',''''''),('template_folders','color',NULL),('template_folders','created_at',''''''),('template_folders','updated_at',''''''),('templates','id',NULL),('templates','folder_id',NULL),('templates','name',''''''),('templates','channel',''''''),('templates','stage',NULL),('templates','subject',NULL),('templates','content',''''''),('templates','media_url',NULL),('templates','ai_prompt',NULL),('templates','tags_json',NULL),('templates','usage_count','0'),('templates','last_used_at',NULL),('templates','created_at',''''''),('templates','updated_at',''''''),('outreach_templates','id',NULL),('outreach_templates','name',''''''),('outreach_templates','content',''''''),('outreach_templates','image_url',NULL),('outreach_templates','created_at',''''''),('email_templates','id',NULL),('email_templates','name',''''''),('email_templates','subject',''''''),('email_templates','content',''''''),('email_templates','created_at',''''''),('conversation_quick_templates','id',NULL),('conversation_quick_templates','shortcut',''''''),('conversation_quick_templates','title',''''''),('conversation_quick_templates','body_text',''''''),('conversation_quick_templates','category',NULL),('conversation_quick_templates','is_active','1'),('conversation_quick_templates','usage_count','0'),('conversation_quick_templates','last_used_at',NULL),('conversation_quick_templates','created_at',''''''),('conversation_quick_templates','updated_at',''''''),('deals','id',NULL),('deals','lead_id',NULL),('deals','title',''''''),('deals','value','0.0'),('deals','stage',''''''),('deals','created_at',''''''),('deals','currency','''VND'''),('activities','id',NULL),('activities','lead_id',NULL),('activities','activity_type',''''''),('activities','content',''''''),('activities','created_at',''''''),('activities','performed_by',''''''),('channel_accounts','id',NULL),('channel_accounts','channel',''''''),('channel_accounts','provider_account_key',''''''),('channel_accounts','display_name',NULL),('channel_accounts','avatar_url',NULL),('channel_accounts','capabilities_json','''{}'''),('channel_accounts','created_at',''''''),('channel_accounts','updated_at',''''''),('channel_accounts','self_external_id',NULL),('channel_identities','id',NULL),('channel_identities','lead_id',NULL),('channel_identities','channel',''''''),('channel_identities','channel_account_id',NULL),('channel_identities','identity_namespace',''''''),('channel_identities','external_id',''''''),('channel_identities','normalized_address',NULL),('channel_identities','display_name',NULL),('channel_identities','avatar_url',NULL),('channel_identities','profile_synced_at',NULL),('channel_identities','profile_sync_error',NULL),('channel_identities','profile_sync_attempts','0'),('channel_identities','next_profile_retry_at',NULL),('channel_identities','link_source','''unlinked'''),('channel_identities','link_confidence',NULL),('channel_identities','verified_at',NULL),('channel_identities','created_at',''''''),('channel_identities','updated_at',''''''),('channel_conversations','id',NULL),('channel_conversations','channel_account_id',NULL),('channel_conversations','external_thread_id',''''''),('channel_conversations','kind','''direct'''),('channel_conversations','title',NULL),('channel_conversations','avatar_url',NULL),('channel_conversations','status','''active'''),('channel_conversations','last_message_at',NULL),('channel_conversations','last_synced_at',NULL),('channel_conversations','is_pinned','0'),('channel_conversations','pinned_at',NULL),('channel_conversations','is_muted','0'),('channel_conversations','muted_until',NULL),('channel_conversations','is_manual_unread','0'),('channel_conversations','created_at',''''''),('channel_conversations','updated_at',''''''),('conversation_participants','conversation_id',NULL),('conversation_participants','identity_id',NULL),('conversation_participants','participant_role','''member'''),('conversation_participants','joined_at',NULL),('conversation_participants','left_at',NULL),('messages','id',NULL),('messages','conversation_id',NULL),('messages','sender_identity_id',NULL),('messages','direction','''inbound'''),('messages','provider_message_id',NULL),('messages','provider_client_message_id',NULL),('messages','local_request_id',NULL),('messages','content_type','''text'''),('messages','text_content',NULL),('messages','content_json','''{}'''),('messages','raw_payload_json',NULL),('messages','provider_timestamp',NULL),('messages','ingested_at',''''''),('messages','sent_at',NULL),('messages','edited_at',NULL),('messages','removed_at',NULL),('messages','status','''received'''),('messages','error_code',NULL),('messages','error_message',NULL),('messages','reply_to_message_id',NULL),('messages','reply_sender_identity_id',NULL),('message_attachments','id',NULL),('message_attachments','message_id',NULL),('message_attachments','provider_attachment_id',NULL),('message_attachments','attachment_type','''file'''),('message_attachments','file_name',NULL),('message_attachments','mime_type',NULL),('message_attachments','size_bytes',NULL),('message_attachments','remote_url',NULL),('message_attachments','local_path',NULL),('message_attachments','thumbnail_url',NULL),('message_attachments','metadata_json','''{}'''),('message_attachments','created_at',''''''),('message_reactions','message_id',NULL),('message_reactions','actor_external_id',''''''),('message_reactions','reaction',''''''),('message_reactions','count','1'),('message_reactions','reacted_at',NULL),('message_reactions','removed_at',NULL),('agent_webhooks','id',NULL),('agent_webhooks','name',''''''),('agent_webhooks','client_name',''''''),('agent_webhooks','enabled','1'),('agent_webhooks','url',''''''),('agent_webhooks','signing_secret',NULL),('agent_webhooks','channels_json','''[]'''),('agent_webhooks','account_ids_json','''[]'''),('agent_webhooks','include_groups','0'),('agent_webhooks','conversation_ids_json','''[]'''),('agent_webhooks','sender_external_ids_json','''[]'''),('agent_webhooks','project_code',''''''),('agent_webhooks','debounce_ms','8000'),('agent_webhooks','max_wait_ms','30000'),('agent_webhooks','min_message_id','0'),('agent_webhooks','last_status',NULL),('agent_webhooks','last_http_code',NULL),('agent_webhooks','last_error_code',NULL),('agent_webhooks','last_delivered_at',NULL),('agent_webhooks','failure_count','0'),('agent_webhooks','created_at',''''''),('agent_webhooks','updated_at','''''');"
   Q_VIEWS = "SELECT 'CREATE TEMP VIEW s_' || w.tbl || ' AS SELECT ' || group_concat(CASE WHEN ex.n IS NOT NULL AND ti.name IS NOT NULL THEN 't.' || w.col || ' AS ' || w.col ELSE COALESCE(w.dflt,'NULL') || ' AS ' || w.col END, ',') || CASE WHEN ex.n IS NOT NULL THEN ' FROM src.' || w.tbl || ' t;' ELSE ' FROM (SELECT 1) t WHERE 0;' END FROM bk_want w LEFT JOIN (SELECT name AS n FROM src.sqlite_master WHERE type='table') ex ON ex.n=w.tbl LEFT JOIN pragma_table_info(w.tbl,'src') ti ON ti.name=w.col GROUP BY w.tbl;"
   Q_MAN = "SELECT json_object('format','rsale-backup','schema_version',1,'created_at',strftime('%Y-%m-%dT%H:%M:%SZ','now'),'database_sha256',?1,'database_size_bytes',CAST(?2 AS INTEGER),'sanitized',json('true'),'summary',json_object('leads',(SELECT COUNT(*) FROM s_leads),'categories',(SELECT COUNT(*) FROM s_categories),'templates',(SELECT COUNT(*) FROM s_templates)+(SELECT COUNT(*) FROM s_outreach_templates)+(SELECT COUNT(*) FROM s_email_templates)+(SELECT COUNT(*) FROM s_conversation_quick_templates),'totalConversations',(SELECT COUNT(*) FROM s_channel_conversations),'totalMessages',(SELECT COUNT(*) FROM s_messages),'channels',json_object('zalo',json_object('conversations',(SELECT COUNT(*) FROM s_channel_conversations c JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='zalo'),'messages',(SELECT COUNT(*) FROM s_messages m JOIN s_channel_conversations c ON c.id=m.conversation_id JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='zalo')),'whatsapp',json_object('conversations',(SELECT COUNT(*) FROM s_channel_conversations c JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='whatsapp'),'messages',(SELECT COUNT(*) FROM s_messages m JOIN s_channel_conversations c ON c.id=m.conversation_id JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='whatsapp')),'messenger',json_object('conversations',(SELECT COUNT(*) FROM s_channel_conversations c JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='messenger'),'messages',(SELECT COUNT(*) FROM s_messages m JOIN s_channel_conversations c ON c.id=m.conversation_id JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='messenger')),'email',json_object('conversations',(SELECT COUNT(*) FROM s_channel_conversations c JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='email'),'messages',(SELECT COUNT(*) FROM s_messages m JOIN s_channel_conversations c ON c.id=m.conversation_id JOIN s_channel_accounts a ON a.id=c.channel_account_id WHERE a.channel='email')))));"
@@ -307,9 +309,27 @@ data seg 0 {
   K_E_RDD = "RUSTSALE_DATA_DIR"
   K_E_XDG = "XDG_DATA_HOME"
   K_E_HOME = "HOME"
-  K_P_DB = "/rustsale.db"
-  K_P_XDG = "/rsale/rustsale.db"
-  K_P_HOME = "/.local/share/rsale/rustsale.db"
+  K_E_APPDATA = "APPDATA"
+  K_E_LOCALAPPDATA = "LOCALAPPDATA"
+  K_P_DB = "/rsale.db"
+  K_P_DB_WIN = "\\rsale.db"
+  K_P_XDG = "/rsale/rsale.db"
+  K_P_XDG_DIR = "/rsale"
+  K_P_XDG_V4 = "/rustsale-v4/rsale.db"
+  K_P_XDG_V4_DIR = "/rustsale-v4"
+  K_P_HOME = "/.local/share/rsale/rsale.db"
+  K_P_HOME_DIR = "/.local/share/rsale"
+  K_P_HOME_V4 = "/.local/share/rustsale-v4/rsale.db"
+  K_P_HOME_V4_DIR = "/.local/share/rustsale-v4"
+  K_P_MAC_BASE = "/Library/Application Support"
+  K_P_MAC_CRM_DIR = "/Library/Application Support/com.rsale.crm"
+  K_P_MAC_CRM = "/Library/Application Support/com.rsale.crm/rsale.db"
+  K_P_MAC_RS_DIR = "/Library/Application Support/rsale"
+  K_P_MAC_RS = "/Library/Application Support/rsale/rsale.db"
+  K_P_WIN_CRM_DIR = "\\com.rsale.crm"
+  K_P_WIN_CRM = "\\com.rsale.crm\\rsale.db"
+  K_P_WIN_RS_DIR = "\\rsale"
+  K_P_WIN_RS = "\\rsale\\rsale.db"
   K_CLI_ERR = "error: "
   K_U1 = hex "6572726f723a206d697373696e6720726571756972656420666c6167202d2d696e707574203c66696c653e0a"
   K_U2 = hex "6572726f723a2063616e6e6f74207265736f6c7665207468652064656661756c7420646174616261736520706174683b2070617373202d2d6462203c706174683e0a"
@@ -469,6 +489,8 @@ proof auto rule=func_sig target=140 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=141 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=142 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=143 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=144 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=145 lo=3 hi=i64,i64,i64 witness=i64
 
 func_region_effect func=0 slots=0,1,3 pre=owned post=owned
 func_region_effect func=1 slots=0 pre=owned post=owned
@@ -614,6 +636,8 @@ func_region_effect func=140 slots=4,7 pre=owned post=owned
 func_region_effect func=141 slots=0,1,2,3,4,5,6 pre=owned post=owned
 func_region_effect func=142 slots=4 pre=owned post=owned
 func_region_effect func=143 slots=0,1,2,3,4,5,6 pre=owned post=owned
+func_region_effect func=144 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
+func_region_effect func=145 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 
 # func 13: c_open (poff in bk.io, flags = O_RDONLY(0) or O_WRONLY(1) only — never O_CREAT)
 $fn_13 = Func 13
@@ -1481,7 +1505,9 @@ Block
     $f47_t6 = RegionLoad u8x1 4 $f47_t5
     $f47_t7 = Cast i64x1 $f47_t6
     $f47_t8 = CmpEq $f47_t7 47
-    If $f47_t8
+    $f47_t8b = CmpEq $f47_t7 92
+    $f47_t8s = MaskOr $f47_t8 $f47_t8b
+    If $f47_t8s
       $f47_t9 = CmpEq %i 0
       If $f47_t9
         Return 1
@@ -3139,6 +3165,16 @@ Block
     If $f78_t152
       %which = 1
     End
+    $f78_rs1 = Call 77($f78_t150, K_DBNN_RS.off, K_DBNN_RS.len, %nlen)
+    $f78_rs2 = CmpEq $f78_rs1 1
+    If $f78_rs2
+      %which = 1
+    End
+    $f78_old1 = Call 77($f78_t150, K_DBNN_OLD.off, K_DBNN_OLD.len, %nlen)
+    $f78_old2 = CmpEq $f78_old1 1
+    If $f78_old2
+      %which = 1
+    End
     $f78_t153 = CmpLt %which 0
     If $f78_t153
       $f78_t154 = Add 108 0
@@ -4539,7 +4575,9 @@ Block
     $f100_t6 = RegionLoad u8x1 4 $f100_t5
     $f100_t7 = Cast i64x1 $f100_t6
     $f100_t8 = CmpEq $f100_t7 47
-    If $f100_t8
+    $f100_t8b = CmpEq $f100_t7 92
+    $f100_t8s = MaskOr $f100_t8 $f100_t8b
+    If $f100_t8s
       $f100_t9 = Add %off %i
       Return $f100_t9
     End
@@ -4631,6 +4669,7 @@ If $f102_t4
   $f102_t6 = Sub 0 $f102_t5
   Return $f102_t6
 End
+$f102_mig = Call 144()
 $f102_t7 = Call 58(8192)
 $f102_t8 = CmpEq $f102_t7 0
 If $f102_t8
@@ -5575,6 +5614,7 @@ If $f113_t20
   $f113_t21 = Call 16(%fd)
   Return %fmt
 End
+$f113_mig = Call 144()
 $f113_t22 = Call 58(8192)
 $f113_t23 = CmpEq $f113_t22 0
 If $f113_t23
@@ -7024,19 +7064,112 @@ If $f135_t5
   $f135_t6 = Call 43(8192)
   Return $f135_t6
 End
-$f135_t7 = Call 134(K_E_XDG.off, K_E_XDG.len, K_P_XDG.off, K_P_XDG.len)
-%n = $f135_t7
-$f135_t8 = CmpGt %n 0
-If $f135_t8
-  $f135_t9 = Call 43(8192)
-  Return $f135_t9
+$f135_xd1 = Call 134(K_E_XDG.off, K_E_XDG.len, K_P_XDG_DIR.off, K_P_XDG_DIR.len)
+$f135_xd1_ok = CmpGt $f135_xd1 0
+If $f135_xd1_ok
+  $f135_xd1_ex = Call 140(8192)
+  $f135_xd1_is = CmpEq $f135_xd1_ex 1
+  If $f135_xd1_is
+    _ = Call 134(K_E_XDG.off, K_E_XDG.len, K_P_XDG.off, K_P_XDG.len)
+    $f135_xd1_r = Call 43(8192)
+    Return $f135_xd1_r
+  End
+  _ = Call 134(K_E_XDG.off, K_E_XDG.len, K_P_XDG_V4_DIR.off, K_P_XDG_V4_DIR.len)
+  $f135_xd2_ex = Call 140(8192)
+  $f135_xd2_is = CmpEq $f135_xd2_ex 1
+  If $f135_xd2_is
+    _ = Call 134(K_E_XDG.off, K_E_XDG.len, K_P_XDG_V4.off, K_P_XDG_V4.len)
+    $f135_xd2_r = Call 43(8192)
+    Return $f135_xd2_r
+  End
+  _ = Call 134(K_E_XDG.off, K_E_XDG.len, K_P_XDG.off, K_P_XDG.len)
+  $f135_xd3_r = Call 43(8192)
+  Return $f135_xd3_r
 End
-$f135_t10 = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_HOME.off, K_P_HOME.len)
-%n = $f135_t10
-$f135_t11 = CmpGt %n 0
-If $f135_t11
-  $f135_t12 = Call 43(8192)
-  Return $f135_t12
+$f135_hm1 = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_HOME_DIR.off, K_P_HOME_DIR.len)
+$f135_hm1_ok = CmpGt $f135_hm1 0
+If $f135_hm1_ok
+  $f135_hm1_ex = Call 140(8192)
+  $f135_hm1_is = CmpEq $f135_hm1_ex 1
+  If $f135_hm1_is
+    _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_HOME.off, K_P_HOME.len)
+    $f135_hm1_r = Call 43(8192)
+    Return $f135_hm1_r
+  End
+  _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_HOME_V4_DIR.off, K_P_HOME_V4_DIR.len)
+  $f135_hm2_ex = Call 140(8192)
+  $f135_hm2_is = CmpEq $f135_hm2_ex 1
+  If $f135_hm2_is
+    _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_HOME_V4.off, K_P_HOME_V4.len)
+    $f135_hm2_r = Call 43(8192)
+    Return $f135_hm2_r
+  End
+  _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_MAC_BASE.off, K_P_MAC_BASE.len)
+  $f135_mac_ex = Call 140(8192)
+  $f135_mac_is = CmpEq $f135_mac_ex 1
+  If $f135_mac_is
+    _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_MAC_CRM_DIR.off, K_P_MAC_CRM_DIR.len)
+    $f135_mc_ex = Call 140(8192)
+    $f135_mc_is = CmpEq $f135_mc_ex 1
+    If $f135_mc_is
+      _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_MAC_CRM.off, K_P_MAC_CRM.len)
+      $f135_mc_r = Call 43(8192)
+      Return $f135_mc_r
+    End
+    _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_MAC_RS_DIR.off, K_P_MAC_RS_DIR.len)
+    $f135_mr_ex = Call 140(8192)
+    $f135_mr_is = CmpEq $f135_mr_ex 1
+    If $f135_mr_is
+      _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_MAC_RS.off, K_P_MAC_RS.len)
+      $f135_mr_r = Call 43(8192)
+      Return $f135_mr_r
+    End
+    _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_MAC_CRM.off, K_P_MAC_CRM.len)
+    $f135_md_r = Call 43(8192)
+    Return $f135_md_r
+  End
+  _ = Call 134(K_E_HOME.off, K_E_HOME.len, K_P_HOME.off, K_P_HOME.len)
+  $f135_hm3_r = Call 43(8192)
+  Return $f135_hm3_r
+End
+$f135_ap1 = Call 134(K_E_APPDATA.off, K_E_APPDATA.len, K_P_WIN_CRM_DIR.off, K_P_WIN_CRM_DIR.len)
+$f135_ap1_ok = CmpGt $f135_ap1 0
+If $f135_ap1_ok
+  $f135_ap1_ex = Call 140(8192)
+  $f135_ap1_is = CmpEq $f135_ap1_ex 1
+  If $f135_ap1_is
+    _ = Call 134(K_E_APPDATA.off, K_E_APPDATA.len, K_P_WIN_CRM.off, K_P_WIN_CRM.len)
+    $f135_ap1_r = Call 43(8192)
+    Return $f135_ap1_r
+  End
+  _ = Call 134(K_E_APPDATA.off, K_E_APPDATA.len, K_P_WIN_RS_DIR.off, K_P_WIN_RS_DIR.len)
+  $f135_ap2_ex = Call 140(8192)
+  $f135_ap2_is = CmpEq $f135_ap2_ex 1
+  If $f135_ap2_is
+    _ = Call 134(K_E_APPDATA.off, K_E_APPDATA.len, K_P_WIN_RS.off, K_P_WIN_RS.len)
+    $f135_ap2_r = Call 43(8192)
+    Return $f135_ap2_r
+  End
+  $f135_la1 = Call 134(K_E_LOCALAPPDATA.off, K_E_LOCALAPPDATA.len, K_P_WIN_RS_DIR.off, K_P_WIN_RS_DIR.len)
+  $f135_la1_ok = CmpGt $f135_la1 0
+  If $f135_la1_ok
+    $f135_la1_ex = Call 140(8192)
+    $f135_la1_is = CmpEq $f135_la1_ex 1
+    If $f135_la1_is
+      _ = Call 134(K_E_LOCALAPPDATA.off, K_E_LOCALAPPDATA.len, K_P_WIN_RS.off, K_P_WIN_RS.len)
+      $f135_la1_r = Call 43(8192)
+      Return $f135_la1_r
+    End
+  End
+  _ = Call 134(K_E_APPDATA.off, K_E_APPDATA.len, K_P_WIN_CRM.off, K_P_WIN_CRM.len)
+  $f135_ap3_r = Call 43(8192)
+  Return $f135_ap3_r
+End
+$f135_la2 = Call 134(K_E_LOCALAPPDATA.off, K_E_LOCALAPPDATA.len, K_P_WIN_RS.off, K_P_WIN_RS.len)
+$f135_la2_ok = CmpGt $f135_la2 0
+If $f135_la2_ok
+  $f135_la2_r = Call 43(8192)
+  Return $f135_la2_r
 End
 $f135_t13 = Add 8192 0
 $f135_t14 = Add 0 0
@@ -7591,6 +7724,151 @@ If $f143_po1
       Return 1
     End
   End
+End
+Return 0
+End 0
+
+# func 144: migrate_legacy_db_io (if IO_DB at 8192 ends with rsale.db, atomically migrate regular rustsale.db (+ -wal/-shm) -> rsale.db without clobbering)
+$fn_144 = Func 144
+local %boff = 0
+local %blen = 1
+local %dlen = 2
+local %i = 3
+local %moved = 4
+%boff = 0
+%blen = 0
+%dlen = 0
+%i = 0
+%moved = 0
+$f144_b = Call 100(8192)
+%boff = $f144_b
+$f144_bl = Call 43(%boff)
+%blen = $f144_bl
+$f144_eq8 = CmpEq %blen K_DBNN_RS.len
+$f144_ne8 = MaskNot $f144_eq8
+If $f144_ne8
+  Return 0
+End
+%i = 0
+Block
+  Loop proof=0
+    $f144_lt = CmpLt %i K_DBNN_RS.len
+    $f144_dn = MaskNot $f144_lt
+    BrIf $f144_dn 1
+    $f144_pi = Add %boff %i
+    $f144_pb = RegionLoad u8x1 4 $f144_pi
+    $f144_pbi = Cast i64x1 $f144_pb
+    $f144_ci = Add K_DBNN_RS.off %i
+    $f144_cb = ConstDataLoad u8x1 0 $f144_ci
+    $f144_cbi = Cast i64x1 $f144_cb
+    $f144_m = CmpEq $f144_pbi $f144_cbi
+    $f144_nm = MaskNot $f144_m
+    If $f144_nm
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%dlen = Sub %boff 8192
+$f144_mv = Call 145(%dlen, 0, 0)
+%moved = $f144_mv
+$f144_mok = CmpEq %moved 1
+If $f144_mok
+  _ = Call 145(%dlen, K_WALSFX.off, K_WALSFX.len)
+  _ = Call 145(%dlen, K_SHMSFX.off, K_SHMSFX.len)
+End
+Return %moved
+End 0
+
+# func 145: migrate_reg_pair_io (dir_len, suf_off, suf_len) -> 1 renamed | 0 skipped
+$fn_145 = Func 145
+local %dlen = 0
+local %soff = 1
+local %slen = 2
+local %i = 3
+local %len = 4
+%i = 0
+%len = 0
+$f145_oob = CmpGt %dlen 4060
+If $f145_oob
+  Return 0
+End
+# dst at 53248 = IO_DB[0..dlen] + "rsale.db" + suf
+%i = 0
+Block
+  Loop proof=0
+    $f145_lt1 = CmpLt %i %dlen
+    $f145_dn1 = MaskNot $f145_lt1
+    BrIf $f145_dn1 1
+    $f145_s1 = Add 8192 %i
+    $f145_b1 = RegionLoad u8x1 4 $f145_s1
+    $f145_d1 = Add 53248 %i
+    _ = RegionStore u8x1 4 $f145_d1 $f145_b1
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f145_z1 = Add 53248 %dlen
+$f145_zc = Cast u8x1 0
+_ = RegionStore u8x1 4 $f145_z1 $f145_zc
+_ = Call 45(53248, K_DBNN_RS.off, K_DBNN_RS.len)
+$f145_hs = CmpGt %slen 0
+If $f145_hs
+  _ = Call 45(53248, %soff, %slen)
+End
+# Never overwrite existing dst (including broken symlinks)
+$f145_dex = Call 140(53248)
+$f145_d1e = CmpEq $f145_dex 1
+If $f145_d1e
+  Return 0
+End
+# src at 57344 = IO_DB[0..dlen] + "rustsale.db" + suf
+%i = 0
+Block
+  Loop proof=0
+    $f145_lt2 = CmpLt %i %dlen
+    $f145_dn2 = MaskNot $f145_lt2
+    BrIf $f145_dn2 1
+    $f145_s2 = Add 8192 %i
+    $f145_b2 = RegionLoad u8x1 4 $f145_s2
+    $f145_d2 = Add 57344 %i
+    _ = RegionStore u8x1 4 $f145_d2 $f145_b2
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f145_z2 = Add 57344 %dlen
+_ = RegionStore u8x1 4 $f145_z2 $f145_zc
+_ = Call 45(57344, K_DBNN_OLD.off, K_DBNN_OLD.len)
+If $f145_hs
+  _ = Call 45(57344, %soff, %slen)
+End
+# Require src exists and is a regular file (S_IFREG == 0x8000, reject symlinks/dirs)
+$f145_sl = Call 43(57344)
+%len = $f145_sl
+$f145_cwd = ConstI64 -100
+$f145_nf = ConstI64 256
+$f145_st = ConstI64 56
+$f145_po = ConstI64 57344
+CallArg a=$f145_po b=%len c=$f145_nf
+$f145_src = SysStat $f145_cwd 4 7 $f145_st
+$f145_sok = CmpEq $f145_src 0
+$f145_sno = MaskNot $f145_sok
+If $f145_sno
+  Return 0
+End
+$f145_md = RegionLoad i64x1 7 57
+$f145_ft = BitAnd $f145_md 61440
+$f145_reg = CmpEq $f145_ft 32768
+$f145_nreg = MaskNot $f145_reg
+If $f145_nreg
+  Return 0
+End
+$f145_ren = Call 28(57344, 53248)
+$f145_rok = CmpEq $f145_ren 0
+If $f145_rok
+  Return 1
 End
 Return 0
 End 0

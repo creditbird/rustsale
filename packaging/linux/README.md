@@ -68,8 +68,8 @@ sudo pacman -U --ask 4 rsale-0.1.0-71-x86_64.pkg.tar.zst
 
 - Tested in a clean `archlinux:latest` (20/12/2026, RS #489): `rustsale-v4 0.1.0-36` installed, then `pacman -U --ask 4 --noconfirm rsale-*.pkg.tar.zst` removes `rustsale-v4`, pulls `openssl-3` and installs `rsale`; without `--ask 4` the conflict question defaults to No and the transaction stops.
 - Close RSale first, or reopen it after the install: a running app keeps using the old binaries until it is restarted.
-- Back up `~/.local/share/rustsale-v4/rustsale.db` (`sqlite3 <db> ".backup '<copy>'"`, then `PRAGMA integrity_check`) before installing.
-- Environment variables `RUSTSALE_*` and the database name `rustsale.db` keep their names.
+- Back up `~/.local/share/rsale/rsale.db` (or legacy `~/.local/share/rustsale-v4/rustsale.db` and any per-user `~/.local/share/rsale/users/<user_id>/rsale.db` via `sqlite3 <db> ".backup '<copy>'"`, then `PRAGMA integrity_check`) before installing.
+- Environment variables prefer `RSALE_*` (with `RUSTSALE_*` kept as backward-compatible fallback). The database is named `rsale.db` (legacy `rustsale.db` is migrated automatically on startup), and Google-authenticated accounts isolate local data under `~/.local/share/rsale/users/<user_id>/`. Linux packages inject `"dataDir":"${homeDir}/.local/share/rsale"` into `/opt/rsale/nsh/app.json` at staging time so Linux keeps `~/.local/share/rsale` while `app/nsh.json` uses OS defaults on macOS and Windows.
 
 A runner is only installable on a distro at least as new as the machine that built it, so the `.deb` is built inside the target distro
 (issue #57):

@@ -5,7 +5,7 @@
  * in PATH. TSX never reads `process.env` (`check-env-reads.ts`), so `RUSTSALE_WA_WORKER_BIN` (and the legacy
  * `RUSTSALE_ENGINE_BIN`) are honoured by the daemon and the e2e harness, which hand the app an absolute `command`.
  */
-import { isAbsolutePath } from "../worker/locate";
+import { binaryFileName, isAbsolutePath, normalizeBinaryCommand, pickEnvBinary } from "../worker/locate";
 
 /** The file name of the WhatsApp worker, as `nsh package` and the .deb install it. */
 export const ENGINE_FILE = "rsale-wa-worker";
@@ -16,6 +16,10 @@ export const ENGINE_FILE = "rsale-wa-worker";
  * command string exactly).
  */
 export const ENGINE_PROGRAM = "/opt/rsale/rsale-wa-worker";
+
+export const ENGINE_ENV = "RSALE_WA_WORKER_BIN";
+const LEGACY_ENGINE_ENV = "RUSTSALE_WA_WORKER_BIN";
+const LEGACY_RUST_ENGINE_ENV = "RUSTSALE_ENGINE_BIN";
 
 /** Why the worker cannot start. `retry: false` means starting again cannot help (a missing or unusable file). */
 export class EngineError extends Error {
@@ -29,16 +33,21 @@ export class EngineError extends Error {
   }
 }
 
-/** The caller's own absolute command (tests, development builds), or the worker of the installed package. */
-export function resolveEngineCommand(command: string | undefined, platform: string): string {
-  if (command !== undefined) {
-    if (!isAbsolutePath(command)) {
-      throw new EngineError("SPAWN_FAILED", `the worker command "${command}" is not an absolute path; the app does not look engines up in PATH`, false);
+/** The caller's own absolute command (tests, development builds), optional env map override, or the packaged Linux worker. */
+export function resolveEngineCommand(
+  command: string | undefined,
+  platform: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): string {
+  const chosen = command ?? pickEnvBinary(env, ENGINE_ENV, LEGACY_ENGINE_ENV, LEGACY_RUST_ENGINE_ENV);
+  if (chosen !== undefined) {
+    if (!isAbsolutePath(chosen)) {
+      throw new EngineError("SPAWN_FAILED", `the worker command "${chosen}" is not an absolute path; the app does not look engines up in PATH`, false);
     }
-    return command;
+    return normalizeBinaryCommand(chosen, ENGINE_FILE, platform);
   }
   if (platform !== "linux") {
-    throw new EngineError("SPAWN_FAILED", `no packaged ${ENGINE_FILE} for ${platform}: pass the absolute path of one`, false);
+    throw new EngineError("SPAWN_FAILED", `no packaged ${binaryFileName(ENGINE_FILE, platform)} for ${platform}: pass the absolute path of one`, false);
   }
   return ENGINE_PROGRAM;
 }

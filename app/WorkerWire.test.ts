@@ -72,7 +72,7 @@ function fakeCore(
         closed.push(db);
       },
     },
-    db: { h: 7, path: "rustsale.db" },
+    db: { h: 7, path: "rsale.db" },
   } as unknown as WorkerCore;
   return { core, calls, opened, closed };
 }
@@ -647,7 +647,7 @@ test("with the ops present the Facebook data commands go to the worker, and the 
   }
 });
 
-// ---- W7 (#181): scraper data side (jobs on rustsale.db + catalog on administrative-catalog/catalog.db) ----
+// ---- W7 (#181): scraper data side (jobs on rsale.db + catalog on administrative-catalog/catalog.db) ----
 
 test("the W7 scraper job probe keeps only the 4 job commands native on -104 or schema error", async () => {
   await fresh();
@@ -708,7 +708,7 @@ test("the W7 scraper catalog opens a second DbRef for administrative-catalog/cat
   expect(wired2.notes.join(" ")).toContain(`open ${CATALOG_DB_PATH}`);
 });
 
-test("W7 routes jobs to rustsale.db (h:7), catalog queries to catalog.db (h:11), static ops with no handle, and engine scraper ops to EngineClient", async () => {
+test("W7 routes jobs to rsale.db (h:7), catalog queries to catalog.db (h:11), static ops with no handle, and engine scraper ops to EngineClient", async () => {
   await fresh();
   const engineCalls: Array<{ op: string; args: Record<string, unknown> | undefined }> = [];
   const { core, calls, opened } = fakeCore();

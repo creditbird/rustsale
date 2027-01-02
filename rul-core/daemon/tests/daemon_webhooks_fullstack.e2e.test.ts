@@ -81,7 +81,7 @@ async function waitFor<T>(fn: () => Promise<T | null | undefined> | T | null | u
 
 beforeAll(async () => {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  seedSchema(join(dataDir, "rustsale.db"));
+  seedSchema(join(dataDir, "rsale.db"));
   writeFileSync(
     join(dataDir, "local-api-clients.json"),
     JSON.stringify([
@@ -248,7 +248,7 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
 
   test("3. Debounces 3 inbound images + 1 text into 1 signed POST; drops outbound & group; no cold-start replay", async () => {
     received.length = 0;
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     db.exec(`
       INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
         VALUES (100, 501, 10, 'outbound', 'text', 'Agent own reply must never trigger webhook', '2026-12-28T15:00:00Z', '2026-12-28T15:00:00Z', 'sent');
@@ -317,7 +317,7 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
     expect(uSnake.status).toBe(200);
     expect(uSnake.json.result.webhook.clientName).toBe("full-agent");
 
-    const dbChk = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    const dbChk = new Database(join(dataDir, "rsale.db"), { readonly: true });
     const cRow = dbChk.query("SELECT client_name FROM agent_webhooks WHERE id = ?").get(webhookId) as { client_name: string };
     dbChk.close();
     expect(cRow.client_name).toBe("full-agent");
@@ -383,7 +383,7 @@ describe("RS #732 Full-Stack Integration (daemon + webhook-worker + cli + mcp)",
     expect(zombies).toEqual([]);
 
     // Trigger an inbound message so slow delivery runs in background
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     db.exec(`
       INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status)
         VALUES (120, 501, 10, 'inbound', 'text', 'Trigger slow delivery', '2026-12-28T15:01:00Z', '2026-12-28T15:01:00Z', 'received');

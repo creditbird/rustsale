@@ -85,7 +85,7 @@ function makeWsEncryptedPayload(encryptType: number, keyBytes: Buffer, obj: unkn
 
 function initDb(dataDir: string): string {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const dbPath = path.join(dataDir, "rustsale.db");
+  const dbPath = path.join(dataDir, "rsale.db");
   const db = openDb(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = OFF;");

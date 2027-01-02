@@ -16,9 +16,9 @@
  * `${dataDir}/attachments-spool`, when `deleteConversation` moves to the worker or the native core goes away.
  * Never throws: the answer says what happened.
  */
-import { isAbsolute, normalize, relative } from "path";
 import fsPromises from "fs/promises";
 import type { CrmWorker } from "./crmWorker";
+import { isPathStrictlyInside } from "./userWorkspace";
 
 /** Paths per round; equal to the worker's cap (`SPOOL_BATCH` in `rul-core/conversations/src/db/spool.rs`). */
 export const SPOOL_BATCH = 200;
@@ -52,19 +52,9 @@ function codeOf(e: unknown): unknown {
   return e !== null && typeof e === "object" ? (e as { code?: unknown }).code : undefined;
 }
 
-/** nsh types `path.relative` as `unknown`; same guard as `gapShims.ts`. */
-function isRelativeFn(value: unknown): value is (from: string, to: string) => string {
-  return typeof value === "function";
-}
-
-/** Whether `path` is a file strictly inside `root` (absolute, no NUL, no `..` segment). */
+/** Whether `path` is a file strictly inside `root` (absolute, no NUL, no `..` segment; POSIX + Windows). */
 export function insideSpool(path: string, root: string): boolean {
-  if (path.includes("\0") || !isAbsolute(path)) return false;
-  if (path.split(/[/\\]/).includes("..")) return false;
-  // Without `path.relative` nothing is provably inside: never unlink.
-  if (!isRelativeFn(relative)) return false;
-  const rel = relative(normalize(root), normalize(path));
-  return rel !== "" && rel !== ".." && !/^\.\.[/\\]/.test(rel) && !isAbsolute(rel);
+  return isPathStrictlyInside(path, root);
 }
 
 interface Pending {

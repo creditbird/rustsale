@@ -287,7 +287,7 @@ describe("RS #599 MCP", () => {
       channel_account_id: acc,
     });
 
-    const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+    const db = new Database(join(dataDir, "rsale.db"), { readonly: true });
     const rows = db.query("SELECT text_content AS text, content_json AS json FROM messages ORDER BY id").all() as any[];
     db.close();
     const sent = rows.map((r) => ({ text: r.text, ...JSON.parse(r.json) }));
@@ -320,7 +320,7 @@ describe("RS #599 MCP", () => {
 
   // Alice QA on PR #605, B4: chats that are not linked to a lead must be listed without any filter.
   test("inbox_list without filters includes every unread chat, linked to a lead or not", async () => {
-    const db = new Database(join(dataDir, "rustsale.db"));
+    const db = new Database(join(dataDir, "rsale.db"));
     const acc = (db.query("SELECT id FROM channel_accounts ORDER BY id LIMIT 1").get() as any).id;
     const ids: number[] = [];
     for (let i = 0; i < 4; i++) {

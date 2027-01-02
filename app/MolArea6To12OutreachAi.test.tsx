@@ -83,7 +83,7 @@ function makeFakeWorkerCore(
       openDb: async (path: string): Promise<DbRef> => ({ h: nextH++, path }),
       closeDb: async () => undefined,
     },
-    db: { h: 1, path: "rustsale.db" },
+    db: { h: 1, path: "rsale.db" },
   } as unknown as WorkerCore;
   return { core, calls };
 }

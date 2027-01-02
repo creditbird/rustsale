@@ -34,6 +34,9 @@ export type RulSidecarFactory = (opts: RulSidecarClientOptions) => RulSidecarCli
 export const RUL_SIDECAR_READY_WAIT_MS = 15_000;
 const READY_STEP_MS = 50;
 
+/** User-scoped pure-Rul sidecars that follow the active user workspace and stop on sign-out / user switch. */
+export const USER_RUL_SIDECAR_KINDS = ["util", "scraper", "media"] as const;
+
 interface SidecarSlot {
   readonly state: ReturnType<typeof signal<RulSidecarState>>;
   readonly restarts: ReturnType<typeof signal<number>>;
@@ -64,11 +67,23 @@ const slots: Record<RulSidecarKind, SidecarSlot> = {
   scraper: makeSlot(),
   media: makeSlot(),
 };
-let defaultDataDir: string | null = null;
+let defaultUserDataDir: string | null = null;
+let licenseRootDataDir: string | null = null;
 
-/** Sets the fallback data directory used when a pure-Rul sidecar lazily starts on first op (#392). */
+/**
+ * Sets the active user data directory for user-scoped pure-Rul sidecars (`util`, `scraper`, `media`).
+ * Never redirects `rsale-license-worker`, which stays pinned to the root `<baseDataDir>` (`RS #740`).
+ */
 export function setRulSidecarDataDir(dir: string | null): void {
-  defaultDataDir = dir !== null && dir.trim() !== "" ? dir.trim() : null;
+  defaultUserDataDir = dir !== null && dir.trim() !== "" ? dir.trim() : null;
+}
+
+/**
+ * Pins the root data directory used by `rsale-license-worker` (tests and root baseDir sync from `core.ts`).
+ * Always points to `<baseDataDir>`, never to `<baseDataDir>/users/<user_id>`.
+ */
+export function setLicenseSidecarDataDir(dir: string | null): void {
+  licenseRootDataDir = dir !== null && dir.trim() !== "" ? dir.trim() : null;
 }
 
 /** Reactive status signals for each pure-Rul sidecar. */
@@ -131,7 +146,17 @@ export function rulSidecarClient(
 ): RulSidecarClient {
   const s = slots[kind];
   if (s.client !== null) return s.client;
-  const dataDir = opts.dataDir ?? defaultDataDir ?? process.dataDir;
+  const hostDataDir =
+    typeof process.dataDir === "string" && process.dataDir.trim() !== "" ? process.dataDir : null;
+  const dataDir =
+    kind === "license"
+      ? (opts.dataDir ??
+          licenseRootDataDir ??
+          hostDataDir ??
+          (defaultUserDataDir !== null && !/[/\\]users[/\\][0-9a-f-]{36}$/iu.test(defaultUserDataDir)
+            ? defaultUserDataDir
+            : null))
+      : (opts.dataDir ?? defaultUserDataDir ?? hostDataDir);
   if (dataDir === null || dataDir === undefined) {
     throw new Error(`this host has no data directory, so the ${kind} worker cannot start`);
   }
@@ -186,6 +211,11 @@ export function startAllRulSidecars(opts: { dataDir?: string } = {}): void {
   for (const kind of RUL_SIDECAR_KINDS) {
     startRulSidecar(kind, opts);
   }
+}
+
+/** Stops ONLY user-scoped pure-Rul sidecars (`util`, `scraper`, `media`), keeping `rsale-license-worker` alive (`RS #740`). */
+export async function stopUserRulSidecars(): Promise<void> {
+  await Promise.all(USER_RUL_SIDECAR_KINDS.map((kind) => stopRulSidecar(kind).catch(() => undefined)));
 }
 
 /** Stops all 4 pure-Rul sidecars cleanly. */

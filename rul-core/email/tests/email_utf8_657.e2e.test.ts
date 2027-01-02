@@ -17,7 +17,7 @@ let tmpRoot = "";
 let emailBin = "";
 
 function createBaseDb(dataDir: string): Database {
-  const db = new Database(join(dataDir, "rustsale.db"), { create: true });
+  const db = new Database(join(dataDir, "rsale.db"), { create: true });
   const sql = readFileSync(LEGACY_SCHEMA, "utf8");
   for (const part of sql.split(/^-- @@.*$/m)) {
     if (part.trim()) db.exec(part);
@@ -409,7 +409,7 @@ async function ingest(mails: Buffer[]) {
     });
     expect(saved.err).toBeUndefined();
     await w.call("email.syncNow", {}, 30000);
-    const db = new Database(join(dd, "rustsale.db"), { readonly: true });
+    const db = new Database(join(dd, "rsale.db"), { readonly: true });
     const count = () => (db.query("SELECT COUNT(*) AS n FROM messages").get() as any).n as number;
     const deadline = Date.now() + 40000;
     while (count() < mails.length && Date.now() < deadline) await Bun.sleep(100);

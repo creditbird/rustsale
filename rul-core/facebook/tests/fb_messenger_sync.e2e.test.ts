@@ -182,7 +182,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const customerPsid = "7700112233";
     const dataDir = join(tmpRoot, "backfill");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     db.query(
@@ -465,7 +465,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "8800112233";
     const dataDir = join(tmpRoot, "legacy_compat");
     mkdirSync(dataDir, { recursive: true });
-    const db = initMinimalLegacyDb(join(dataDir, "rustsale.db"));
+    const db = initMinimalLegacyDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     db.query(
@@ -547,7 +547,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "7711223344";
     const dataDir = join(tmpRoot, "checkpoint");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     db.query(
@@ -723,7 +723,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "6611223344";
     const dataDir = join(tmpRoot, "pagination");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     db.query(
@@ -860,7 +860,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "5511223344";
     const dataDir = join(tmpRoot, "ssrf");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     db.query(
@@ -1004,7 +1004,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const tokenDisabled = "EAA_SECRET_DISABLED_NEVER_CALLED";
     const dataDir = join(tmpRoot, "errors");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     // Account 51: returns HTTP 401
@@ -1161,7 +1161,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "4411223344";
     const dataDir = join(tmpRoot, "edge_cases");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-16T00:00:00Z";
 
     db.query(
@@ -1314,7 +1314,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "4351001001";
     const dataDir = join(tmpRoot, "rs435_rx_removal");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-18T01:00:00Z";
 
     db.query(
@@ -1614,7 +1614,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "4352002002";
     const dataDir = join(tmpRoot, "rs435_rx_guards");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-18T01:00:00Z";
 
     db.query(
@@ -1878,7 +1878,7 @@ describe("rsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
     const pageId = "4353003003";
     const dataDir = join(tmpRoot, "rs435_rx_b1_reg");
     mkdirSync(dataDir, { recursive: true });
-    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const db = initFullMessengerDb(join(dataDir, "rsale.db"));
     const now = "2026-12-18T01:00:00Z";
 
     db.query(

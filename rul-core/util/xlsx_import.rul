@@ -223,7 +223,7 @@ ffi 18 lib="libc.so.6" sym="gmtime_r" params=ptr_ro,ptr_mut ret=i64 worker_safe=
 
 data seg 0 {
   K_SPOOL_SUF = "/import-spool"
-  K_DB_SUF = "/rustsale.db"
+  K_DB_SUF = "/rsale.db"
   K_HEX_LO = "0123456789abcdef"
   K_U00 = hex "5c753030"
   K_FILE_PATH = "file_path"
@@ -5403,6 +5403,7 @@ local %dup_id = 19
 local %do_ins = 20
 local %pct_c = 21
 local %pos = 22
+local %sk = 23
 %opt = 0
 %fp_idx = 0
 %sn_idx = 0
@@ -5785,13 +5786,27 @@ Loop proof=0
   Br 0
 End
 End
-%i = 0
+%sk = 0
+$f88_gt0 = CmpGt $f88_ld_162 0
+If $f88_gt0
+  $f88_lm1 = Sub $f88_ld_162 1
+  $f88_lb = RegionLoad u8x1 18 $f88_lm1
+  $f88_li = Cast i64x1 $f88_lb
+  $f88_lf = CmpEq $f88_li 47
+  $f88_lbk = CmpEq $f88_li 92
+  $f88_lsep = MaskOr $f88_lf $f88_lbk
+  If $f88_lsep
+    %sk = 1
+  End
+End
+%i = %sk
 Block
 Loop proof=0
   $f88_t_166 = CmpLt %i K_DB_SUF.len
   $f88_t_167 = MaskNot $f88_t_166
   BrIf $f88_t_167 1
-  $f88_t_168 = Add $f88_ld_162 %i
+  $f88_t_168a = Sub %i %sk
+  $f88_t_168 = Add $f88_ld_162 $f88_t_168a
   $f88_t_169 = Add K_DB_SUF.off %i
   $f88_db_170 = ConstDataLoad u8x1 0 $f88_t_169
   _ = RegionStore u8x1 15 $f88_t_168 $f88_db_170
@@ -5799,7 +5814,8 @@ Loop proof=0
   Br 0
 End
 End
-$f88_t_171 = Add $f88_ld_162 K_DB_SUF.len
+$f88_len_sk = Sub K_DB_SUF.len %sk
+$f88_t_171 = Add $f88_ld_162 $f88_len_sk
 $f88_cr_172 = Call sqlitx::open($f88_t_171)
 $f88_t_173 = CmpEq $f88_cr_172 0
 $f88_t_174 = MaskNot $f88_t_173

@@ -62,7 +62,7 @@ const SQLITE_OK   = 0;
 const SQLITE_ROW  = 100;
 const SQLITE_OPEN_RW = 2;
 
-data S_DB_SFX   str "/rustsale.db";
+data S_DB_SFX   str "/rsale.db";
 data S_ENV      str "RSALE_EMAIL_SITE_TIMEOUT_MS";
 
 data Q_BEGIN    str "BEGIN IMMEDIATE;";
@@ -160,9 +160,14 @@ func db_open(busy_ms) {
   let n = sstate[3];
   if (n <= 0 || n > 3800) { return 0; }
   cpy_from_sbuf(P_DB, 0, n);
-  let i = 0;
-  while (i < S_DB_SFX.len) { buf[P_DB + n + i] = cd[S_DB_SFX.off + i]; i += 1; }
-  let len = n + S_DB_SFX.len;
+  let skip = 0;
+  if (n > 0 && S_DB_SFX.len > 0 && cd[S_DB_SFX.off] == 47) {
+    let last = buf[P_DB + n - 1];
+    if (last == 47 || last == 92) { skip = 1; }
+  }
+  let i = skip;
+  while (i < S_DB_SFX.len) { buf[P_DB + n + i - skip] = cd[S_DB_SFX.off + i]; i += 1; }
+  let len = n + S_DB_SFX.len - skip;
   buf[P_DB + len] = 0;
   a_zero(A_DBPTR);
   let rc = sq_open(@buf(P_DB, len + 1), @aux(A_DBPTR, 8), SQLITE_OPEN_RW, @null);

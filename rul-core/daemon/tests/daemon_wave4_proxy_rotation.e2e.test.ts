@@ -428,10 +428,10 @@ for await (const chunk of Bun.stdin.stream()) {
 }
 
 function initDb(workerBin: string, dir: string): string {
-  const dbPath = join(dir, "rustsale.db");
+  const dbPath = join(dir, "rsale.db");
   const r = Bun.spawnSync([workerBin], {
     cwd: dir,
-    stdin: new TextEncoder().encode(JSON.stringify({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } }) + "\n"),
+    stdin: new TextEncoder().encode(JSON.stringify({ id: 1, op: "db.open", args: { path: "rsale.db", mode: "rw" } }) + "\n"),
   });
   if (!existsSync(dbPath)) throw new Error(`db.open failed: ${r.stderr.toString()}`);
   return dbPath;

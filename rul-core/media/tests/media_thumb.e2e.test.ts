@@ -617,7 +617,7 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     for (const sub of ["attachments-spool", "attachment-spool", "open-cache", "exports"]) {
       mkdirSync(join(dataDir, sub), { recursive: true, mode: 0o700 });
     }
-    db = initDb(join(dataDir, "rustsale.db"));
+    db = initDb(join(dataDir, "rsale.db"));
 
     // Seed 4 channels (Zalo, WhatsApp, Facebook Messenger, Email) with real-DB-shape rows (thumbnail_url == remote_url)
     const base = `http://127.0.0.1:${mediaServer.port}`;
@@ -714,7 +714,7 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     const coldData = join(workDir, "cold-data");
     mkdirSync(join(coldData, "attachments-spool"), { recursive: true, mode: 0o700 });
     mkdirSync(join(coldData, "attachment-spool"), { recursive: true, mode: 0o700 });
-    const coldDb = initDb(join(coldData, "rustsale.db"));
+    const coldDb = initDb(join(coldData, "rsale.db"));
     coldDb.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name) VALUES (1, 'whatsapp', 'wa-1', 'WA')");
     coldDb.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, title) VALUES (10, 1, 'wa-t', 'WA Lead')");
 
@@ -974,7 +974,7 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     expect((rFallback.ok as ThumbOk).cached).toBe(true);
 
     const rNoFallback = await worker.call("conversationNetwork.attachmentThumbnail", {
-      localPath: join(dataDir, "attachments-spool", "..", "rustsale.db"),
+      localPath: join(dataDir, "attachments-spool", "..", "rsale.db"),
       url: `${base}/zalo/photo.jpg`,
     });
     expect(rNoFallback.err?.code).toBe(-311);
@@ -1015,11 +1015,11 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     // 1. Path traversal & outside allowed roots -> -311 (even if nonexistent!)
     for (const badPath of [
       join(dataDir, "attachments-spool", "..", "..", "outside-secret.jpg"),
-      join(dataDir, "open-cache", "..", "rustsale.db"),
+      join(dataDir, "open-cache", "..", "rsale.db"),
       outsideImg,
       "/etc/passwd",
       "relative/path.jpg",
-      join(dataDir, "rustsale.db"),
+      join(dataDir, "rsale.db"),
       join(dataDir, "secret-subdir", "nonexistent.jpg"),
     ]) {
       const r = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: badPath });
@@ -1058,7 +1058,7 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     // 4. Symlink planted as <dataDir>/thumbs itself -> -311
     const symData = join(workDir, "sym-thumbs-data");
     mkdirSync(join(symData, "exports"), { recursive: true, mode: 0o700 });
-    initDb(join(symData, "rustsale.db")).close();
+    initDb(join(symData, "rsale.db")).close();
     const evilDir = join(workDir, "evil-thumbs-target");
     mkdirSync(evilDir, { recursive: true });
     symlinkSync(evilDir, join(symData, "thumbs"));
@@ -1367,7 +1367,7 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     const lruDir = join(workDir, "lru-files-data");
     mkdirSync(join(lruDir, "exports"), { recursive: true, mode: 0o700 });
     mkdirSync(join(lruDir, "thumbs"), { recursive: true, mode: 0o700 });
-    initDb(join(lruDir, "rustsale.db")).close();
+    initDb(join(lruDir, "rsale.db")).close();
 
     const pKeep = join(lruDir, "exports", "keep-touched.jpg");
     const pNew = join(lruDir, "exports", "trigger-new.jpg");
@@ -1420,7 +1420,7 @@ describe("rsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     const lruBytesDir = join(workDir, "lru-bytes-data");
     mkdirSync(join(lruBytesDir, "exports"), { recursive: true, mode: 0o700 });
     mkdirSync(join(lruBytesDir, "thumbs"), { recursive: true, mode: 0o700 });
-    initDb(join(lruBytesDir, "rustsale.db")).close();
+    initDb(join(lruBytesDir, "rsale.db")).close();
 
     const pTrigger = join(lruBytesDir, "exports", "trigger.jpg");
     writeFileSync(pTrigger, readFileSync(fx.small120), { mode: 0o600 });

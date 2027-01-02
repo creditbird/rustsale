@@ -69,7 +69,7 @@ const edgeEnv = (port: number, key: Buffer, salt: Buffer) => ({
 });
 
 function createDb(dir: string): string {
-  const dbPath = path.join(dir, "rustsale.db");
+  const dbPath = path.join(dir, "rsale.db");
   const db = new Database(dbPath);
   for (const stmt of SCHEMA_SQL.split("-- @@")) {
     const s = stmt.trim();

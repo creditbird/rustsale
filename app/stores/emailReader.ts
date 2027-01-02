@@ -911,10 +911,15 @@ export function isSenderImagesAllowed(senderEmail: string | null | undefined): b
   return norm !== "" && allowedImageSenders().has(norm);
 }
 
-/** Tests only: resets module-level sender image whitelist state. */
-export function resetAllowedImageSendersForTests(): void {
+/** Clears in-memory sender image whitelist cache (sign-out / user switch, RS #740). */
+export function resetEmailReaderState(): void {
   allowedSendersLoaded = false;
   allowedImageSenders.set(new Set());
+}
+
+/** Tests only: resets module-level sender image whitelist state. */
+export function resetAllowedImageSendersForTests(): void {
+  resetEmailReaderState();
 }
 
 // =============================================================================

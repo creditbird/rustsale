@@ -3,7 +3,7 @@
  * Same security rule as `app/worker/locate.ts` and `app/telegram/locate.ts`: shipped in the package
  * and started by its exact absolute path, never looked up in PATH.
  */
-import { isAbsolutePath } from "../worker/locate";
+import { binaryFileName, isAbsolutePath, normalizeBinaryCommand, pickEnvBinary } from "../worker/locate";
 
 /** The file name of the daemon binary, as installed in `/opt/rsale/`. */
 export const DAEMON_FILE = "rsale-daemon";
@@ -14,7 +14,8 @@ export const DAEMON_FILE = "rsale-daemon";
  */
 export const DAEMON_PROGRAM = "/opt/rsale/rsale-daemon";
 
-/** Optional env-map override key for test/dev harnesses (non-test app code never reads `process.env`). */
+/** Optional env-map override keys for test/dev harnesses (non-test app code never reads `process.env`). */
+export const RSALE_DAEMON_ENV = "RSALE_DAEMON_BIN";
 export const DAEMON_ENV = "RUSTSALE_DAEMON_BIN";
 
 /** Exact spec literal so `check-capabilities.ts` statically verifies `/opt/rsale/rsale-daemon`. */
@@ -46,8 +47,7 @@ export function resolveDaemonCommand(
   platform = "linux",
   env?: Readonly<Record<string, string | undefined>>,
 ): string {
-  const envVal = env?.[DAEMON_ENV]?.trim();
-  const chosen = command ?? (envVal !== undefined && envVal !== "" ? envVal : undefined);
+  const chosen = command ?? pickEnvBinary(env, RSALE_DAEMON_ENV, DAEMON_ENV);
   if (chosen !== undefined) {
     if (!isAbsolutePath(chosen)) {
       throw new DaemonError(
@@ -56,12 +56,12 @@ export function resolveDaemonCommand(
         false,
       );
     }
-    return chosen;
+    return normalizeBinaryCommand(chosen, DAEMON_FILE, platform);
   }
   if (platform !== "linux") {
     throw new DaemonError(
       "SPAWN_FAILED",
-      `no packaged ${DAEMON_FILE} for ${platform}: pass the absolute path of one`,
+      `no packaged ${binaryFileName(DAEMON_FILE, platform)} for ${platform}: pass the absolute path of one`,
       false,
     );
   }

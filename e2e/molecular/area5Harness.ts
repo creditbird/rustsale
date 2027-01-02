@@ -246,7 +246,7 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
     throw new Error(`rsale-engine failed to enter running state (${engine.state})`);
   }
 
-  // Trigger a core op on engine first so `CoreHost` runs all conversation SQLite migrations on `<dir>/rustsale.db`!
+  // Trigger a core op on engine first so `CoreHost` runs all conversation SQLite migrations on `<dir>/rsale.db`!
   await engine.call("license.status", {});
   await engine
     .call("conversationNetwork.startDirect", {
@@ -264,7 +264,7 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
     timeoutMs: 15_000,
   });
   await pool.ready();
-  const mainDb = await pool.openDb("rustsale.db");
+  const mainDb = await pool.openDb("rsale.db");
 
   // RS-V4 #370: start real `rsale-zalo-worker` when installed (9th binary) so Zalo ops & Zalo outbox route to it.
   let zaloWorker: ZaloWorkerClient | null = null;
@@ -309,7 +309,7 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
 
   return {
     dir,
-    dbPath: join(dir, "rustsale.db"),
+    dbPath: join(dir, "rsale.db"),
     wiredKeys: wired.keys,
     wiredNotes: wired.notes,
     events,

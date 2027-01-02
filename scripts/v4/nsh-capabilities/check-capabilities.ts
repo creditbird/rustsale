@@ -63,8 +63,20 @@ export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.fac
  * `attachments-spool` / `qr-spool`, or a sub folder is a widening, whatever else the code does.
  */
 export const DATA_ROOT = "${dataDir}";
-export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/attachment-spool`, `${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`, `${DATA_ROOT}/open-cache`];
-export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/email-html-spool`, `${DATA_ROOT}/qr-spool`, `${DATA_ROOT}/thumbs`];
+export const ALLOWED_FS_WRITE: readonly string[] = [
+  `${DATA_ROOT}/attachment-spool`,
+  `${DATA_ROOT}/exports`,
+  `${DATA_ROOT}/import-spool`,
+  `${DATA_ROOT}/open-cache`,
+  `${DATA_ROOT}/users`,
+];
+export const ALLOWED_FS_READ: readonly string[] = [
+  ...ALLOWED_FS_WRITE,
+  `${DATA_ROOT}/attachments-spool`,
+  `${DATA_ROOT}/email-html-spool`,
+  `${DATA_ROOT}/qr-spool`,
+  `${DATA_ROOT}/thumbs`,
+];
 
 /**
  * The only variable names `capabilities.process.env` may list (NSH 0.8 `modules/standard-modules#processes`: a child
@@ -182,6 +194,35 @@ export function usages(appDir: string): Usage[] {
 
 /** `Host.start(` with nothing, or a literal `undefined`/`null`/`void 0` (the core then picks its own folder), before the closing paren. */
 const HOST_START_WITHOUT_FOLDER = /\bHost\s*\.\s*start\s*\(\s*(?:(?:undefined|null|void\s+0)\s*)?,?\s*\)/u;
+
+const FS_IMPORT_RE = /from\s+["'](node:)?fs(\/promises)?["']/u;
+const FS_CALL_RE = /\b(?:readFile|writeFile|unlink|rename|mkdir|readdir|rmdir|stat|lstat|exists|readlink)\s*\(/u;
+const FORBIDDEN_FS_TARGET_RE =
+  /(?:["'`][^"'`]*(?:rsale\.db|rustsale\.db|\.db(?:-(?:wal|shm))?(?=$|[^a-zA-Z0-9_])|-wal\b|-shm\b|license_session|(?:^|[/\\])secrets(?=$|[/\\"'`]))[^"'`]*["'`])/iu;
+
+/**
+ * RS #740 static guard: because `${dataDir}/users` is granted in `capabilities.fs` so per-user spools and
+ * `rsale-rul-worker` cwd work inside `<dataDir>/users/<user_id>/`, TSX code MUST NEVER use `fs/promises`
+ * to touch SQLite database files (`.db`, `rsale.db`, `rustsale.db`, `-wal`, `-shm`) or secret files
+ * (`secrets`, `license_session`). Returns one problem per offending non-test line.
+ */
+export function fsForbiddenAccessProblems(appDir: string): Problem[] {
+  const problems: Problem[] = [];
+  for (const file of walk(appDir)) {
+    const lines = stripComments(readFileSync(join(appDir, file), "utf8"));
+    const importsFs = lines.some((l) => FS_IMPORT_RE.test(l));
+    lines.forEach((text, i) => {
+      if (!FORBIDDEN_FS_TARGET_RE.test(text)) return;
+      if (importsFs || FS_CALL_RE.test(text)) {
+        problems.push({
+          where: `${file}:${i + 1}`,
+          rule: "forbidden `fs/promises` access to database or secret path (`.db`, `rsale.db`, `rustsale.db`, `-wal`, `-shm`, `secrets`, `license_session`); database and secret I/O belong strictly in Rul workers (`RS #740`)",
+        });
+      }
+    });
+  }
+  return problems;
+}
 
 /**
  * The core must start on the NSH data folder: a `Host.start(` call in app code with no argument lets the core pick its
@@ -451,7 +492,11 @@ export function check(
 if (import.meta.main) {
   const appDir = resolve(process.argv[2] ?? join(import.meta.dir, "..", "..", "..", "app"));
   const manifest = JSON.parse(readFileSync(join(appDir, "nsh.json"), "utf8")) as Manifest;
-  const problems = [...check(manifest, usages(appDir)), ...hostStartProblems(appDir)];
+  const problems = [
+    ...check(manifest, usages(appDir)),
+    ...hostStartProblems(appDir),
+    ...fsForbiddenAccessProblems(appDir),
+  ];
   if (problems.length === 0) {
     console.log(`ok: app/nsh.json grants match the APIs the app uses (${relative(process.cwd(), appDir) || "."})`);
   } else {

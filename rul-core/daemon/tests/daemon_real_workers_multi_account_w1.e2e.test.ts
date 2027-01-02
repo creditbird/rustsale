@@ -636,7 +636,7 @@ describe("RS #569 Wave 1 Full-Stack Real-Workers Multi-Account E2E (1 rsale-daem
   test("All 5 Wave 1 gates with 2 real Zalo + 2 real WA + 2 real TG workers in 1 rsale-daemon", async () => {
     const dataDir = path.join(tmpRoot, "data");
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const dbPath = path.join(dataDir, "rustsale.db");
+    const dbPath = path.join(dataDir, "rsale.db");
 
     // Seed baseline DB schema + Zalo acc #1 (WA #1/#2, TG #1/#2, Zalo #2 will be added via ephemeral --login-only!)
     {

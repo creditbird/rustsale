@@ -1,11 +1,11 @@
-// RS #479 phase 2 (A1): rustsale.db side of the WhatsApp app-state sync (textually included at the end of wa_db_bridge).
+// RS #479 phase 2 (A1): rsale.db side of the WhatsApp app-state sync (textually included at the end of wa_db_bridge).
 // Three small tables are created lazily (CREATE TABLE IF NOT EXISTS, the same precedent as whatsapp_pushnames in wa_ingest.wl):
 //   whatsapp_appstate_state(channel_account_id, collection, version, hash)         version + LTHash (128 B as hex text) of a collection
 //   whatsapp_appstate_macs(channel_account_id, collection, index_mac, value_mac)   index MAC -> value MAC of the last SET (hex text)
 //   whatsapp_appstate_owner(channel_account_id, owner)                             A2 (N1 of PR #518): the phone number the state belongs to
 // The state is purged when the account is logged out / disconnected (db_logged_out, db_disconnect_account) and when the account id is linked to
 // another number (db_ax_owner): a LTHash / MAC map of the old phone must never be matched against the new phone's patches.
-// They live in rustsale.db (not in the session DB) so that the version, the hash, the MAC map and the CRM changes of one patch commit in ONE
+// They live in rsale.db (not in the session DB) so that the version, the hash, the MAC map and the CRM changes of one patch commit in ONE
 // transaction: a patch that fails any check is rolled back as a whole and nothing of it is applied. The vendored session store has no such map.
 // There is no blob bind in sqlitx, so every binary value is stored as lowercase hex text. Every value is bound; no JID / name byte is ever
 // interpolated into SQL text.

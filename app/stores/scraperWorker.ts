@@ -9,7 +9,7 @@
  * with the legacy positional arguments and answers, so the screens do not change.
  *
  * Two database files (`rul-core-db.md` §15):
- * - `SCRAPER_JOB_KEYS` (3 commands: `listJobs`, `getJob`, `deleteJob`) run against `rustsale.db`
+ * - `SCRAPER_JOB_KEYS` (3 commands: `listJobs`, `getJob`, `deleteJob`) run against `rsale.db`
  *   (`jobsWorker`).
  * - `SCRAPER_CATALOG_KEYS` (5 commands: `presetProvinces`, `countries`, `countryStatus`, `areas`,
  *   `searchAreas`) use a second `DbRef` opened on `administrative-catalog/catalog.db`
@@ -39,7 +39,7 @@ import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { readAllPages, readBoundedPages } from "./pagedWorker";
 
 /**
- * The 4 `GoogleMaps.*` job commands answered by the worker on `rustsale.db` once its probe passes.
+ * The 4 `GoogleMaps.*` job commands answered by the worker on `rsale.db` once its probe passes.
  * `GoogleMaps.pauseQueuedJob` (#354) is a pure DB transition `queued -> paused`: a queued job has no runner to stop.
  */
 export const SCRAPER_JOB_KEYS: readonly string[] = [
@@ -104,7 +104,7 @@ export function scraperHandlers(
     return cap === undefined ? readAllPages(catalogCall, op, base) : readBoundedPages(catalogCall, op, base, cap);
   };
   return {
-    // GoogleMaps (4 job commands on rustsale.db)
+    // GoogleMaps (4 job commands on rsale.db)
     "GoogleMaps.listJobs": () => readAllPages(jobsCall, "googleMaps.listJobs", {}),
     "GoogleMaps.getJob": ([jobId]) => jobsCall("googleMaps.getJob", { job_id: jobId }),
     "GoogleMaps.deleteJob": ([jobId]) => jobsCall("googleMaps.deleteJob", { job_id: jobId }),

@@ -148,14 +148,14 @@ async function seedFullStorageFixture(workerBin: string, dataDir: string) {
   // Open via rsale-rul-worker RW so canonical schema + FTS5 + triggers + auto_vacuum are created cleanly
   const wk = new StdioNdjsonClient(workerBin, [], {}, dataDir);
   try {
-    const open = await wk.call("db.open", { path: "rustsale.db", mode: "rw" });
+    const open = await wk.call("db.open", { path: "rsale.db", mode: "rw" });
     expect(open.ok?.h).toBeGreaterThan(0);
     await wk.call("db.close", { h: open.ok.h });
   } finally {
     await wk.stop();
   }
 
-  const db = new Database(join(dataDir, "rustsale.db"));
+  const db = new Database(join(dataDir, "rsale.db"));
   db.exec(`
     INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
     VALUES (1, 'zalo', 'zalo-acc-1', 'Zalo Acc', 0, 'disconnected', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
@@ -566,7 +566,7 @@ describe("RS #564 (Epic #561 P2): SQLite FTS5 & storage.* RPCs (Desktop NDJSON +
       expect(cDef.ok.summary.breakdown.oldLogsBytes).toBe(0);
       // Hard safety invariants: protected files & symlink target MUST still exist!
       expect(existsSync(secretTarget)).toBe(true);
-      expect(existsSync(join(dir, "rustsale.db"))).toBe(true);
+      expect(existsSync(join(dir, "rsale.db"))).toBe(true);
       expect(existsSync(join(dir, "administrative-catalog", "catalog.db"))).toBe(true);
       expect(existsSync(join(dir, "whatsapp-sessions", "creds.json"))).toBe(true);
       expect(existsSync(join(dir, "telegram-sessions", "session.dat"))).toBe(true);
@@ -608,7 +608,7 @@ describe("RS #564 (Epic #561 P2): SQLite FTS5 & storage.* RPCs (Desktop NDJSON +
       expect(existsSync(join(dir, "attachments-spool", "staged_keep.png"))).toBe(true);
 
       // Verify DB local_path was nullified BEFORE unlink and limit persisted in app_metadata
-      const checkDb = new Database(join(dir, "rustsale.db"), { readonly: true });
+      const checkDb = new Database(join(dir, "rsale.db"), { readonly: true });
       const row1 = checkDb.query("SELECT local_path FROM message_attachments WHERE id = 1").get() as any;
       expect(row1.local_path).toBeNull();
       const limRow = checkDb.query("SELECT value FROM app_metadata WHERE key = 'storage.media_cache_limit_bytes'").get() as any;
@@ -758,7 +758,7 @@ describe("RS #564 (Epic #561 P2): SQLite FTS5 & storage.* RPCs (Desktop NDJSON +
   test("4. Alice N1: startup_db_maint prunes deltas & raw_payload_json BEFORE one-time auto_vacuum=INCREMENTAL VACUUM on boot #1", async () => {
     const dir = join(tmpRoot, "t4-alice-n1");
     mkdirSync(dir, { recursive: true });
-    const dbPath = join(dir, "rustsale.db");
+    const dbPath = join(dir, "rsale.db");
 
     // Create a DB with auto_vacuum = 0 (NONE), bloated old deltas & raw_payload_json
     const db = new Database(dbPath);

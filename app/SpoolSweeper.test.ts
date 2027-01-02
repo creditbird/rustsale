@@ -57,8 +57,8 @@ test("insideSpool accepts files strictly inside the spool and nothing else", () 
   expect(insideSpool(`${ROOT}/a/b.png`, ROOT)).toBe(true);
   expect(insideSpool(`${ROOT}/b.png`, ROOT)).toBe(true);
   expect(insideSpool(ROOT, ROOT)).toBe(false);
-  expect(insideSpool(`${ROOT}/../rustsale.db`, ROOT)).toBe(false);
-  expect(insideSpool("/data/rustsale/rustsale.db", ROOT)).toBe(false);
+  expect(insideSpool(`${ROOT}/../rsale.db`, ROOT)).toBe(false);
+  expect(insideSpool("/data/rustsale/rsale.db", ROOT)).toBe(false);
   expect(insideSpool(`${ROOT}-evil/x`, ROOT)).toBe(false);
   expect(insideSpool("attachments-spool/x", ROOT)).toBe(false);
   expect(insideSpool(`${ROOT}/a\0b`, ROOT)).toBe(false);
@@ -82,8 +82,8 @@ test("a queue of 450 files is drained in batches of 200: every file unlinked, ev
 
 test("a shared file, a path outside the spool and a blank path keep their files but lose their rows", async () => {
   const shared = `${ROOT}/shared.png`;
-  const outside = "/data/rustsale/rustsale.db";
-  const dotdot = `${ROOT}/../rustsale.db`;
+  const outside = "/data/rustsale/rsale.db";
+  const dotdot = `${ROOT}/../rsale.db`;
   const queue = [shared, outside, dotdot, "  ", `${ROOT}/gone.png`, `${ROOT}/ok.png`];
   const files = new Set([shared, outside, `${ROOT}/ok.png`]);
   const { worker } = fakeWorker(queue, new Set([shared]));

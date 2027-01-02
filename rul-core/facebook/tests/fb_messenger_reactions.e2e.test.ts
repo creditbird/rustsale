@@ -211,10 +211,10 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rsale-fb-poller -> rsale-ru
     const pageId = "page_rx_432";
     const dataDir = join(tmpRoot, "run-rx-main");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     const db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const now = "2026-12-18T01:00:00Z";
@@ -507,7 +507,7 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rsale-fb-poller -> rsale-ru
     const pageId = "page_fallback_400";
     const dataDir = join(tmpRoot, "run-fallback-400");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     // Minimal legacy DB WITHOUT message_reactions table (verifies ensure_schema creates it cleanly)
     const db = new Database(dbPath);
@@ -632,10 +632,10 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rsale-fb-poller -> rsale-ru
     const pageId = "page_rx_435";
     const dataDir = join(tmpRoot, "run-rx-435-2end");
     mkdirSync(dataDir, { recursive: true });
-    const dbPath = join(dataDir, "rustsale.db");
+    const dbPath = join(dataDir, "rsale.db");
 
     const worker = new RulWorkerClient(workerBin, dataDir);
-    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const dbHandle: number = (await worker.call("db.open", { path: "rsale.db", mode: "rw" })).h;
     const db = new Database(dbPath);
     db.exec("PRAGMA busy_timeout = 5000;");
     const now = "2026-12-18T01:00:00Z";

@@ -467,7 +467,7 @@ test("workerWire cold outbox fallback resolves Zalo vs WhatsApp via local Rul SQ
       openDb: async (path: string): Promise<DbRef> => ({ h: 2, path }),
       closeDb: async () => undefined,
     },
-    db: { h: 1, path: "rustsale.db" },
+    db: { h: 1, path: "rsale.db" },
   } as unknown as WorkerCore;
 
   try {

@@ -60,7 +60,7 @@ func sup_spath() {
 func sess_open() {
   let n = sup_spath();
   if (n <= 0) { return -1; }
-  wa_db_bridge::db_close();   // sqlitx has ONE connection: release rustsale.db before opening the session db
+  wa_db_bridge::db_close();   // sqlitx has ONE connection: release rsale.db before opening the session db
   return wa_store::store_open(sp_mk(SPATH, n), 0) < 0 ? -2 : 0;
 }
 
@@ -291,7 +291,7 @@ func sup_go_online(now) {
   return 1;
 }
 
-// Picks the newest eligible account from rustsale.db, loads its keys and goes online.
+// Picks the newest eligible account from rsale.db, loads its keys and goes online.
 func sup_boot(now) {
   st64le(SUP_WANT, 0);
   if (!wa_db_bridge::fs_exists(L_DB_PATH, ld64le(ST_DB_LEN))) { return 0; }

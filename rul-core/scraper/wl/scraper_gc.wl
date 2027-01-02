@@ -23,6 +23,7 @@ ffi c_readdir   "libc.so.6" "readdir"   (i)                 -> i64;
 ffi c_closedir  "libc.so.6" "closedir"  (i)                 -> i32;
 ffi c_strlen    "libc.so.6" "strlen"    (i)                 -> i64;
 ffi c_memcpy    "libc.so.6" "memcpy"    (mut, i, i)         -> i64;
+ffi c_renameat2 "libc.so.6" "renameat2" (i, nul, i, nul, i) -> i32;
 
 // SQLite3 FFI (aligned strictly with stdlib/sqlite_stmt.rul!)
 ffi sq_open     "libsqlite3.so.0" "sqlite3_open_v2"      (nul, mut, i, ro)      -> i32;
@@ -47,7 +48,7 @@ const ST_SA_OVF   = 24;
 
 // Scratch areas in buf
 const P_DD        = 4096;    // <dataDir>
-const P_DB        = 8192;    // <dataDir>/rustsale.db
+const P_DB        = 8192;    // <dataDir>/rsale.db
 const P_SQL       = 12288;
 const P_BIND      = 16384;
 const P_NAME      = 20480;
@@ -81,7 +82,12 @@ const SQLITE_ROW  = 100;
 const SQLITE_DONE = 101;
 const SQLITE_OPEN_RO = 1;
 
-data S_DB_SFX     str "/rustsale.db";
+data S_DB_SFX     str "/rsale.db";
+data S_DB_OLD     str "/rustsale.db";
+data S_DB_WAL     str "/rsale.db-wal";
+data S_DB_OLD_WAL str "/rustsale.db-wal";
+data S_DB_SHM     str "/rsale.db-shm";
+data S_DB_OLD_SHM str "/rustsale.db-shm";
 data S_DIR_GMAPS  str "google-maps-profiles";
 data S_GMAPS_SEG  str "google-maps-profiles/";
 data T_GMAPS      str "google_maps_scrape_jobs";
@@ -258,12 +264,45 @@ func sa_has(off, len) {
 
 // ---------------- SQLite RO helpers ----------------
 
+func join_dd_buf(dst, dd_len, soff, slen) {
+  cpy_from_sbuf(dst, 0, dd_len);
+  let skip = 0;
+  if (dd_len > 0 && slen > 0 && cd[soff] == 47) {
+    let last = buf[dst + dd_len - 1];
+    if (last == 47 || last == 92) { skip = 1; }
+  }
+  let i = skip;
+  while (i < slen) { buf[dst + dd_len + i - skip] = cd[soff + i]; i += 1; }
+  let tot = dd_len + slen - skip;
+  buf[dst + tot] = 0;
+  return tot;
+}
+
+func migrate_one_db(ol, nl) {
+  if (c_statx(AT_FDCWD, @buf(P_NAME2, nl + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) == 0) { return 0; }
+  if (c_statx(AT_FDCWD, @buf(P_NAME, ol + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) { return 0; }
+  if ((a_ld16(A_STATX + 28) & S_IFMT) != S_IFREG) { return 0; }
+  if (c_renameat2(AT_FDCWD, @buf(P_NAME, ol + 1), AT_FDCWD, @buf(P_NAME2, nl + 1), 1) == 0) { return 1; }
+  return 0;
+}
+
+func migrate_legacy_db(dd_len) {
+  let ol = join_dd_buf(P_NAME, dd_len, S_DB_OLD.off, S_DB_OLD.len);
+  let nl = join_dd_buf(P_NAME2, dd_len, S_DB_SFX.off, S_DB_SFX.len);
+  if (migrate_one_db(ol, nl) == 1) {
+    ol = join_dd_buf(P_NAME, dd_len, S_DB_OLD_WAL.off, S_DB_OLD_WAL.len);
+    nl = join_dd_buf(P_NAME2, dd_len, S_DB_WAL.off, S_DB_WAL.len);
+    migrate_one_db(ol, nl);
+    ol = join_dd_buf(P_NAME, dd_len, S_DB_OLD_SHM.off, S_DB_OLD_SHM.len);
+    nl = join_dd_buf(P_NAME2, dd_len, S_DB_SHM.off, S_DB_SHM.len);
+    migrate_one_db(ol, nl);
+  }
+  return 0;
+}
+
 func db_open_ro(dd_len) {
-  cpy_from_sbuf(P_DB, 0, dd_len);
-  let i = 0;
-  while (i < S_DB_SFX.len) { buf[P_DB + dd_len + i] = cd[S_DB_SFX.off + i]; i += 1; }
-  let dblen = dd_len + S_DB_SFX.len;
-  buf[P_DB + dblen] = 0;
+  migrate_legacy_db(dd_len);
+  let dblen = join_dd_buf(P_DB, dd_len, S_DB_SFX.off, S_DB_SFX.len);
   if (c_statx(AT_FDCWD, @buf(P_DB, dblen + 1), AT_NOFOLLOW, STATX_MASK, @aux(A_STATX, 256)) != 0) {
     return 0;
   }
@@ -389,6 +428,7 @@ export func gc_orphan_profiles() {
   if (b_ld64(ST_INIT) == 0) { init(); }
   let dd_len = sstate[3];
   if (dd_len <= 1 || dd_len > 3800) { return 0; }
+  migrate_legacy_db(dd_len);
   cpy_from_sbuf(P_DD, 0, dd_len);
 
   let dd_fd = c_open(@buf(P_DD, dd_len + 1), O_DIR_NF, 0);

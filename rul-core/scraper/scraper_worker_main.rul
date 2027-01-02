@@ -2556,6 +2556,40 @@ Block
     Br 0
   End
 End
+# Strip trailing / or \ from --data-dir (preserving / and X:\)
+Block
+  Loop proof=0
+    $f27_tlg = LocalGet i64x1 a=1 b=0
+    $f27_tc1 = ConstI64 i64x1 const_i64=1
+    $f27_tcmp = CmpGt maskx1 $f27_tlg $f27_tc1
+    $f27_tn1 = MaskNot maskx1 $f27_tcmp
+    BrIf $f27_tn1 1
+    $f27_tc_base = ConstI64 i64x1 const_i64=1069056
+    $f27_tsub = Sub i64x1 $f27_tlg $f27_tc1
+    $f27_tidx = Add i64x1 $f27_tc_base $f27_tsub
+    $f27_tb = RegionLoad u8x1 33 $f27_tidx
+    $f27_ti = Cast i64x1 $f27_tb
+    $f27_tr_c47 = ConstI64 i64x1 const_i64=47
+    $f27_tr_c92 = ConstI64 i64x1 const_i64=92
+    $f27_ef = CmpEq maskx1 $f27_ti $f27_tr_c47
+    $f27_eb = CmpEq maskx1 $f27_ti $f27_tr_c92
+    $f27_es = MaskOr maskx1 $f27_ef $f27_eb
+    $f27_tn2 = MaskNot maskx1 $f27_es
+    BrIf $f27_tn2 1
+    $f27_tr_c3 = ConstI64 i64x1 const_i64=3
+    $f27_is3 = CmpEq maskx1 $f27_tlg $f27_tr_c3
+    If $f27_is3
+      $f27_tr_c1069057 = ConstI64 i64x1 const_i64=1069057
+      $f27_db1 = RegionLoad u8x1 33 $f27_tr_c1069057
+      $f27_di1 = Cast i64x1 $f27_db1
+      $f27_tr_c58 = ConstI64 i64x1 const_i64=58
+      $f27_iscol = CmpEq maskx1 $f27_di1 $f27_tr_c58
+      BrIf $f27_iscol 2
+    End
+    _ = LocalSet i64x1 a=1 b=$f27_tsub
+    Br 0
+  End
+End
 $f27_c386 = ConstI64 i64x1 const_i64=0
 _ = LocalSet i64x1 a=5 b=$f27_c386
 Block
