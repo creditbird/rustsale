@@ -1,17 +1,21 @@
 /**
- * RS-V4 #166 (P2-1): a pool of `rsale-rul-worker` processes with read/write routing.
+ * RS-V4 #166 (P2-1) & RS #742: a pool of Rul workers with read/write routing.
  *
- * One writer process takes every write (SQLite allows one writer; WAL lets readers run beside it).
- * `readers` read-only processes take reads, least-busy first; the writer takes reads when no reader is alive.
- * Database handles are per process, so callers get a logical handle (`DbRef.h`) that the pool maps to each
- * worker's own handle, reopening it lazily after a restart.
+ * Transport modes:
+ *   - Default (`"in-process"`): calls `librsale_worker.{so,dylib,dll}` directly in-process via
+ *     `nsh-rul` (`RLFX` v1 `RWF1`/`RWR1` over `RulModule.callBytesAsync`), with one serialized `writer`
+ *     actor (`rw`) and lazy/configured `readerN` actors (`ro`) running concurrently off the UI thread.
+ *   - Legacy / fake-child compatibility (`"process"` or when `opts.spawn` is supplied): spawns
+ *     `rsale-rul-worker` child processes speaking NDJSON over stdio (`WorkerProcess`).
  *
- * A worker that uses up `maxRestarts` is dead for the pool's lifetime (a `dead` event). Reads then go to the
- * remaining workers; a dead writer is not revived, so writes fail with WORKER_DEAD / SPAWN_FAILED until the app
- * closes the pool and starts a new one (`stopWorkerCore()` then `startWorkerCore()`).
+ * One writer takes every write (SQLite allows one writer; WAL lets readers run beside it).
+ * `readers` read-only lanes take reads, least-busy first; the writer takes reads when no reader is alive.
+ * Database handles are per lane, so callers get a logical handle (`DbRef.h`) that the pool maps to each
+ * lane's own handle, reopening it lazily after a restart.
  *
- * API contract: issue #166 (pinned comment). Protocol: docs/v4/WORKER_PROTOCOL.md.
+ * API contract: issue #166 (pinned comment), RS #742. Protocol: docs/v4/WORKER_PROTOCOL.md.
  */
+import process from "process";
 import {
   type AbortLike,
   type ChildLike,
@@ -22,8 +26,20 @@ import {
   defaultSpawn,
 } from "./client";
 import { WorkerError, utf8Length } from "./errors";
-import { resolveWorkerCommand, spawnFailureMessage } from "./locate";
-import process from "process";
+import {
+  WORKER_LIB_PROGRAM,
+  resolveWorkerCommand,
+  resolveWorkerLibPath,
+  spawnFailureMessage,
+} from "./locate";
+import {
+  type OpenRulModuleFn,
+  type RulLaneOptions,
+  type RulModuleLike,
+  RulWorkerLane,
+  SharedRulRuntime,
+  type WorkerLaneLike,
+} from "./rulTransport";
 
 /** Wraps a spawn so a failed start says which file is missing (#241) instead of a bare OS error. */
 function withSpawnMessage(spawn: SpawnFn): SpawnFn {
@@ -40,6 +56,7 @@ export type { AbortLike, ChildLike, SpawnFn };
 export type PoolEvent = WorkerEvent;
 
 export type Lane = "read" | "write";
+export type WorkerTransport = "in-process" | "process";
 
 /** Ops with no side effects. Anything not listed (including unknown ops) is a write. */
 export const READ_OPS: ReadonlySet<string> = new Set([
@@ -235,34 +252,55 @@ export interface CallOptions {
 
 export interface PoolOptions {
   /**
-   * Absolute path of the worker. Default: the worker of the installed package (`WORKER_PROGRAM`, which
-   * `capabilities.process.execute` lists). A bare or relative name is refused, so PATH is never searched (#241).
+   * Transport backend (`RS #742`):
+   *   - `"in-process"` (default when `spawn` is not supplied): calls `librsale_worker.{so,dylib,dll}` via `nsh-rul`.
+   *   - `"process"` (auto-selected when `spawn` is supplied): spawns `rsale-rul-worker` over stdio NDJSON.
+   */
+  transport?: WorkerTransport;
+  /**
+   * Absolute path of the in-process shared library (`librsale_worker.{so,dylib,dll}`).
+   * Default on Linux: `/opt/rsale/librsale_worker.so`. Bare or relative paths are refused.
+   */
+  libPath?: string;
+  /** Tests only: inject an already-opened fake/real `RulModuleLike`. */
+  rulModule?: RulModuleLike;
+  /** Tests only: custom `RulModule.open` factory for in-process mode. */
+  openRulModule?: OpenRulModuleFn;
+  /** Tests only: override `process.dataDir` reader for `baseDir` fallback tests. */
+  readDataDir?: () => string | undefined;
+  /**
+   * Legacy `transport: "process"` only: absolute path of the worker binary.
+   * A bare or relative name is refused, so PATH is never searched (#241).
    */
   command?: string;
-  /** The OS name (`process.platform`), for choosing the packaged worker. Default: the running OS. */
+  /** The OS name (`process.platform`), for choosing the packaged worker/library. Default: the running OS. */
   platform?: string;
   args?: string[];
-  /** Optional working directory for `rsale-rul-worker` (`RS #740` per-user workspace). */
+  /**
+   * Optional workspace base directory (`RS #740` per-user isolation):
+   *   - in-process mode: sent in `RWF1` `base_dir` on `db.open` (defaults to `process.dataDir`; never calls `chdir()`);
+   *   - process mode: forwarded to `process.spawn(..., { cwd })`.
+   */
   cwd?: string;
   /**
-   * Read-only workers next to the single writer. Default 0 (1 writer process at boot; when omitted, lazily
+   * Read-only workers/lanes next to the single writer. Default 0 (1 writer at boot; when omitted, lazily
    * scales up to at most 1 reader `reader1` only on concurrent read contention while the writer is busy).
    */
   readers?: number;
   /**
-   * Idle timeout (ms) before a lazily-spawned reader (`opts.readers === undefined`) closes itself to free RAM/threads.
+   * Idle timeout (ms) before a lazily-created reader (`opts.readers === undefined`) closes itself to free RAM/handles.
    * Default 15 000 ms. Ignored when `opts.readers` is explicitly passed; 0 disables idle reaping.
    */
   lazyReaderIdleMs?: number;
   /** Default per-call timeout. Default 30 000 ms. */
   timeoutMs?: number;
-  /** Restarts in a row per worker without a good reply before it is marked dead. Default 3. */
+  /** Process transport only: restarts in a row per worker without a good reply before it is marked dead. Default 3. */
   maxRestarts?: number;
-  /** Calls per worker that may wait while its stdin is full. Default 1024. */
+  /** Calls per lane/worker that may wait in queue. Default 1024. */
   maxQueued?: number;
-  /** Bytes of request lines per worker that may wait while its stdin is full. Default 16 MiB. */
+  /** Bytes of request payloads per lane/worker that may wait in queue. Default 16 MiB. */
   maxQueuedBytes?: number;
-  /** Tests only: a fake child process. */
+  /** Tests only: a fake child process (automatically selects `transport: "process"` unless `transport` is set). */
   spawn?: SpawnFn;
   onEvent?: (e: PoolEvent) => void;
 }
@@ -333,46 +371,88 @@ function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 export class WorkerPool {
-  private readonly writer: WorkerProcess;
-  private readonly readerList: WorkerProcess[];
-  private readonly baseOpts: WorkerProcessOptions;
+  readonly transport: WorkerTransport;
+  private readonly writer: WorkerLaneLike;
+  private readonly readerList: WorkerLaneLike[];
+  private readonly processOpts: WorkerProcessOptions | null;
+  private readonly rulRuntime: SharedRulRuntime | null;
+  private readonly rulLaneOpts: RulLaneOptions | null;
   private readonly maxLazyReaders: number;
   private readonly lazyReaderIdleMs: number;
   private readonly timeoutMs: number;
   private readonly dbs = new Map<number, string>();
-  /** Per worker: logical h → that process's handle. */
-  private readonly handles = new Map<WorkerProcess, Map<number, Mapped>>();
-  private readonly lazyReaderPending = new Map<WorkerProcess, number>();
-  private readonly lazyReaderIdleTimers = new Map<WorkerProcess, ReturnType<typeof setTimeout>>();
+  /** Per lane: logical h → that lane's worker handle. */
+  private readonly handles = new Map<WorkerLaneLike, Map<number, Mapped>>();
+  private readonly lazyReaderPending = new Map<WorkerLaneLike, number>();
+  private readonly lazyReaderIdleTimers = new Map<WorkerLaneLike, ReturnType<typeof setTimeout>>();
+  private readonly closingLanes = new Set<Promise<void>>();
   private writerPending = 0;
   private nextH = 1;
   private closed = false;
 
   constructor(opts: PoolOptions = {}) {
-    const base: WorkerProcessOptions = {
-      command: resolveWorkerCommand(opts.command, opts.platform ?? process.platform),
-      args: opts.args ?? [],
-      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-      timeoutMs: opts.timeoutMs ?? 30_000,
-      maxRestarts: opts.maxRestarts ?? 3,
-      maxQueued: opts.maxQueued ?? 1024,
-      maxQueuedBytes: opts.maxQueuedBytes ?? 16 * 1024 * 1024,
-      spawn: withSpawnMessage(opts.spawn ?? defaultSpawn),
-      onEvent: opts.onEvent,
-    };
-    this.baseOpts = base;
-    this.timeoutMs = base.timeoutMs;
+    const platform = opts.platform ?? process.platform;
+    const transport: WorkerTransport =
+      opts.transport ?? (opts.spawn !== undefined ? "process" : "in-process");
+    this.transport = transport;
+    this.timeoutMs = opts.timeoutMs ?? 30_000;
     const explicitReaders = opts.readers !== undefined;
     const readers = explicitReaders ? Math.max(0, Math.floor(opts.readers ?? 0)) : 0;
     this.maxLazyReaders = explicitReaders ? 0 : 1;
     this.lazyReaderIdleMs = explicitReaders ? 0 : (opts.lazyReaderIdleMs ?? DEFAULT_LAZY_READER_IDLE_MS);
-    this.writer = new WorkerProcess("writer", base);
-    this.readerList = [];
-    for (let i = 0; i < readers; i++) this.readerList.push(new WorkerProcess(`reader${i + 1}`, base));
+
+    if (transport === "process") {
+      const base: WorkerProcessOptions = {
+        command: resolveWorkerCommand(opts.command, platform),
+        args: opts.args ?? [],
+        ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+        timeoutMs: this.timeoutMs,
+        maxRestarts: opts.maxRestarts ?? 3,
+        maxQueued: opts.maxQueued ?? 1024,
+        maxQueuedBytes: opts.maxQueuedBytes ?? 16 * 1024 * 1024,
+        spawn: withSpawnMessage(opts.spawn ?? defaultSpawn),
+        onEvent: opts.onEvent,
+      };
+      this.processOpts = base;
+      this.rulRuntime = null;
+      this.rulLaneOpts = null;
+      this.writer = new WorkerProcess("writer", base);
+      this.readerList = [];
+      for (let i = 0; i < readers; i++) this.readerList.push(new WorkerProcess(`reader${i + 1}`, base));
+    } else {
+      const libPath =
+        opts.rulModule !== undefined && opts.libPath === undefined
+          ? WORKER_LIB_PROGRAM
+          : resolveWorkerLibPath(opts.libPath, platform);
+      const runtime = new SharedRulRuntime({
+        libPath,
+        cwd: opts.cwd,
+        rulModule: opts.rulModule,
+        openRulModule: opts.openRulModule,
+        readDataDir: opts.readDataDir,
+      });
+      const laneOpts: RulLaneOptions = {
+        timeoutMs: this.timeoutMs,
+        maxQueued: opts.maxQueued ?? 1024,
+        maxQueuedBytes: opts.maxQueuedBytes ?? 16 * 1024 * 1024,
+        isReadOp: (op) => laneOf(op) === "read",
+        isKeyedWriteOp: (op) => KEYED_OPS.has(op),
+        onEvent: opts.onEvent,
+      };
+      this.processOpts = null;
+      this.rulRuntime = runtime;
+      this.rulLaneOpts = laneOpts;
+      this.writer = new RulWorkerLane("writer", runtime, laneOpts);
+      this.readerList = [];
+      for (let i = 0; i < readers; i++) {
+        this.readerList.push(new RulWorkerLane(`reader${i + 1}`, runtime, laneOpts));
+      }
+    }
+
     for (const w of this.all()) this.handles.set(w, new Map());
   }
 
-  /** Pings every worker; resolves once all answer. Rejects if one cannot start. */
+  /** Pings every worker/lane; resolves once all answer. Rejects if one cannot start. */
   async ready(): Promise<void> {
     await Promise.all(this.all().map((w) => w.call("ping")));
   }
@@ -417,7 +497,7 @@ export class WorkerPool {
     // Workers a read already failed on: a retry prefers another one. `crashes` counts the ones that died with the
     // read in flight; a read that crashed any worker never goes to the writer (RS-V4 #237 B1), so one bad row
     // cannot take the write path down with it.
-    const tried = new Set<WorkerProcess>();
+    const tried = new Set<WorkerLaneLike>();
     let crashes = 0;
     const attempts = retrySafe ? MAX_READ_ATTEMPTS : MAX_ATTEMPTS;
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -495,7 +575,7 @@ export class WorkerPool {
     }
   }
 
-  /** Forgets the handle and closes it on every worker that opened it. Errors from closing are ignored. */
+  /** Forgets the handle and closes it on every worker/lane that opened it. Errors from closing are ignored. */
   async closeDb(db: DbRef): Promise<void> {
     if (!this.dbs.delete(db.h)) return;
     const closing: Promise<unknown>[] = [];
@@ -511,7 +591,10 @@ export class WorkerPool {
     await Promise.all(closing);
   }
 
-  /** Ends stdin of every worker; calls still waiting get WORKER_CLOSED. */
+  /**
+   * Closes every worker/lane; calls still waiting get WORKER_CLOSED.
+   * In `"in-process"` mode, waits for every in-flight call and `db.close` before calling `RulModule.close()`.
+   */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -519,7 +602,14 @@ export class WorkerPool {
     this.lazyReaderIdleTimers.clear();
     this.lazyReaderPending.clear();
     this.dbs.clear();
-    await Promise.all(this.all().map((w) => w.close()));
+    try {
+      await Promise.all([
+        ...this.all().map((w) => w.close()),
+        ...this.closingLanes,
+      ]);
+    } finally {
+      this.rulRuntime?.close();
+    }
   }
 
   stats(): PoolStats {
@@ -538,20 +628,30 @@ export class WorkerPool {
     };
   }
 
-  /** Tests only: kill one worker ("writer", "reader1", …) as if it crashed. */
+  /** Tests only: kill one worker ("writer", "reader1", …) as if it crashed (no-op in in-process mode). */
   _kill(name: string): void {
     for (const w of this.all()) if (w.name === name) w.kill();
   }
 
-  private all(): WorkerProcess[] {
+  private all(): WorkerLaneLike[] {
     return [this.writer, ...this.readerList];
   }
 
-  private isLazyReader(w: WorkerProcess): boolean {
+  private createReader(name: string): WorkerLaneLike {
+    if (this.transport === "process" && this.processOpts !== null) {
+      return new WorkerProcess(name, this.processOpts);
+    }
+    if (this.rulRuntime !== null && this.rulLaneOpts !== null) {
+      return new RulWorkerLane(name, this.rulRuntime, this.rulLaneOpts);
+    }
+    throw new WorkerError("WORKER_CLOSED", "worker pool misconfigured", false);
+  }
+
+  private isLazyReader(w: WorkerLaneLike): boolean {
     return this.maxLazyReaders > 0 && w !== this.writer;
   }
 
-  private clearIdleTimer(w: WorkerProcess): void {
+  private clearIdleTimer(w: WorkerLaneLike): void {
     const timer = this.lazyReaderIdleTimers.get(w);
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -559,7 +659,7 @@ export class WorkerPool {
     }
   }
 
-  private scheduleIdleReap(w: WorkerProcess): void {
+  private scheduleIdleReap(w: WorkerLaneLike): void {
     if (this.closed || !this.isLazyReader(w)) return;
     if (!(this.lazyReaderIdleMs > 0) || !Number.isFinite(this.lazyReaderIdleMs)) return;
     if (!this.readerList.includes(w)) return;
@@ -573,7 +673,9 @@ export class WorkerPool {
       this.readerList.splice(idx, 1);
       this.handles.delete(w);
       this.lazyReaderPending.delete(w);
-      void w.close().catch(() => undefined);
+      const closing = w.close().catch(() => undefined);
+      this.closingLanes.add(closing);
+      void closing.finally(() => this.closingLanes.delete(closing));
     }, this.lazyReaderIdleMs);
     this.lazyReaderIdleTimers.set(w, timer);
   }
@@ -586,14 +688,14 @@ export class WorkerPool {
    * reader was tried. With `noWriter` (the read already crashed a worker) it never picks the writer: null means
    * no reader is left, and the caller gives up with the error it has.
    */
-  private pick(lane: Lane, tried: ReadonlySet<WorkerProcess> = new Set(), noWriter = false): WorkerProcess | null {
+  private pick(lane: Lane, tried: ReadonlySet<WorkerLaneLike> = new Set(), noWriter = false): WorkerLaneLike | null {
     if (lane === "read") {
       if (
         !this.closed &&
         this.readerList.length < this.maxLazyReaders &&
         (this.writer.inFlight > 0 || this.writerPending > 0)
       ) {
-        const reader = new WorkerProcess(`reader${this.readerList.length + 1}`, this.baseOpts);
+        const reader = this.createReader(`reader${this.readerList.length + 1}`);
         this.readerList.push(reader);
         this.handles.set(reader, new Map());
       }
@@ -606,9 +708,9 @@ export class WorkerPool {
   }
 
   /** The running reader with the fewest calls in flight, else a restarting one, else null. Dead ones never. */
-  private pickReader(readers: readonly WorkerProcess[]): WorkerProcess | null {
-    let running: WorkerProcess | null = null;
-    let restarting: WorkerProcess | null = null;
+  private pickReader(readers: readonly WorkerLaneLike[]): WorkerLaneLike | null {
+    let running: WorkerLaneLike | null = null;
+    let restarting: WorkerLaneLike | null = null;
     for (const r of readers) {
       if (r.dead) continue;
       if (r.pid === null) {
@@ -630,11 +732,11 @@ export class WorkerPool {
   }
 
   /**
-   * This worker's handle for logical `h`, opening it on this process generation if needed. The open is shared by
+   * This worker/lane's handle for logical `h`, opening it on this generation if needed. The open is shared by
    * every caller on that generation, so it takes no caller's signal or deadline: it runs under the pool's default
    * timeout, and each caller waits for it only up to its own deadline (`withDeadline`).
    */
-  private handleOn(w: WorkerProcess, logical: number, generation: number): Promise<number> {
+  private handleOn(w: WorkerLaneLike, logical: number, generation: number): Promise<number> {
     const m = this.handles.get(w);
     const path = this.dbs.get(logical);
     if (m === undefined || path === undefined) {

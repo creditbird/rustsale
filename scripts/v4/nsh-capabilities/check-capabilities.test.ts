@@ -36,17 +36,16 @@ describe("app/nsh.json grants (Ishar B1)", () => {
     expect(check(noOpen, used).some((p) => p.rule.includes("explorer.exe"))).toBe(true);
   });
 
-  test("the worker the app spawns is found in app/worker and must be in process.execute", () => {
+  test("RS #742: app/nsh.json no longer grants /opt/rsale/rsale-rul-worker (in-process nsh-rul replaces child spawn)", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const used = usages(REAL_APP);
     const worker = used.filter((x) => x.need === "process" && x.program === "/opt/rsale/rsale-rul-worker");
-    expect(worker.length).toBeGreaterThan(0);
-    expect(worker.every((x) => x.file.startsWith("worker/"))).toBe(true);
-    expect(manifest.capabilities.process.execute).toContain("/opt/rsale/rsale-rul-worker");
-    const noWorker = structuredClone(manifest);
-    noWorker.capabilities.process.execute = noWorker.capabilities.process.execute.filter((e: string) => e !== "/opt/rsale/rsale-rul-worker");
-    const problems = check(noWorker, used);
-    expect(problems.some((p) => p.rule.includes("/opt/rsale/rsale-rul-worker") && p.where.startsWith("worker/"))).toBe(true);
+    expect(worker).toEqual([]);
+    expect(manifest.capabilities.process.execute).not.toContain("/opt/rsale/rsale-rul-worker");
+    const withLegacyWorker = structuredClone(manifest);
+    withLegacyWorker.capabilities.process.execute.push("/opt/rsale/rsale-rul-worker");
+    const problems = check(withLegacyWorker, used);
+    expect(problems.some((p) => p.rule.includes("/opt/rsale/rsale-rul-worker") && p.rule.includes("no code runs"))).toBe(true);
   });
 });
 
@@ -421,12 +420,11 @@ describe("check()", () => {
     expect(mixed.some((r) => r.includes("lists rsale-rul-worker, which no code runs"))).toBe(true);
   });
 
-  test("the real app starts the worker by absolute path only (no PATH lookup in app/worker)", () => {
+  test("RS #742: the real app does not spawn rsale-rul-worker and never grants it in process.execute", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const workers = usages(REAL_APP).filter((x) => x.need === "process" && x.program?.endsWith("rsale-rul-worker"));
-    expect(workers.length).toBeGreaterThan(0);
-    expect(workers.every((x) => x.program?.startsWith("/"))).toBe(true);
-    expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rsale-rul-worker"))).toEqual(["/opt/rsale/rsale-rul-worker"]);
+    expect(workers).toEqual([]);
+    expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rsale-rul-worker"))).toEqual([]);
   });
 
   test("RS #536: rsale-daemon must use its absolute install path and never resolve through PATH", () => {

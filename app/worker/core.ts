@@ -1,8 +1,8 @@
 /**
- * RS-V4 #166 (P2-1): the app-wide worker pool, the stand-in for the native `Host.start()` in `app/core.ts`.
+ * RS-V4 #166 (P2-1) & RS #742: the app-wide worker pool (defaulting to in-process `nsh-rul` `RLFX` v1
+ * `librsale_worker.{so,dylib,dll}`), the stand-in for the native `Host.start()` in `app/core.ts`.
  *
- * Moving `startCore()` and its callers onto it happens per wave behind `RUL_PARITY` / `RUL_HANDLERS`
- * (docs/v4/phase2-tsx-migration-plan.md); this file only owns the pool's lifetime.
+ * This file only owns the pool's lifetime.
  */
 import { type DbRef, type PoolOptions, WorkerPool } from "./pool";
 
@@ -13,12 +13,12 @@ export interface WorkerCore {
 
 export interface WorkerCoreOptions {
   /**
-   * The app database, relative to the worker's working directory (`process.dataDir` or per-user
+   * The app database, relative to the workspace base directory (`process.dataDir` or per-user
    * `<baseDataDir>/users/<user_id>`): `db.open` refuses absolute paths and `..`
    * (docs/v4/WORKER_PROTOCOL.md §1). Example: `"rsale.db"`.
    */
   dbPath: string;
-  /** Optional working directory forwarded to `WorkerPool` (`RS #740` per-user workspace). */
+  /** Optional base directory forwarded to `WorkerPool` (`RS #740` per-user workspace; sent via `RWF1` `base_dir` in-process). */
   cwd?: string;
   pool?: PoolOptions;
 }
@@ -27,7 +27,7 @@ let current: WorkerCore | null = null;
 let starting: Promise<WorkerCore> | null = null;
 
 /**
- * Starts the pool, waits for every worker to answer, and opens the app database. Calling it again returns the
+ * Starts the pool, waits for every worker/lane to answer, and opens the app database. Calling it again returns the
  * same core (the options of later calls are ignored). If the start fails, the pool is closed and a later call
  * tries again.
  */
