@@ -1,0 +1,421 @@
+# RS #742: Thin RLFX v1 C-ABI shared library entrypoint for librsale_worker.{so,dylib,dll}.
+# Links with json_tape.rul + rsale_worker.rul via `rul link --shared` and `rul build --shared`.
+# ZERO CAP_STDIO, ZERO SysExit, ZERO SysRead, ZERO SysWrite, ZERO mutable global state.
+# Fixed ABI contract: RWF1 request frame (32B header + base_dir + json) -> RWR1 response frame (24B header + json).
+cap 0x418
+import region worker.in 0
+import region worker.out 1
+import region json.src 2
+import region json.tape 3
+import region json.stack 4
+import region json.out 5
+import region worker.st 6
+import region worker.lb 7
+import region worker.wb 8
+import region worker.state 9
+import region worker.handles 10
+import region worker.basedir 11
+import func worker::init_buffers 0
+import func worker::handle 1
+import func worker::close_raw_db 2
+
+c_export 0 func=7 sym="rsale_worker_abi_version" params=void ret=i64
+c_export 1 func=8 sym="rsale_worker_call" params=buf_ro(12),buf_mut(13) ret=i64
+
+proof 1 rule=region_decl target=0 lo=0 hi=1000000 witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=1000000 witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
+proof 4 rule=region_decl target=3 lo=0 hi=4194304 witness=i64:plain
+proof 5 rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
+proof 6 rule=region_decl target=5 lo=0 hi=4194304 witness=u8:plain
+proof 7 rule=region_decl target=6 lo=0 hi=64 witness=i64:plain
+proof 8 rule=region_decl target=7 lo=0 hi=1048576 witness=u8:plain
+proof 9 rule=region_decl target=8 lo=0 hi=1048576 witness=u8:plain
+proof 10 rule=region_decl target=9 lo=0 hi=16 witness=i64:plain
+proof 11 rule=region_decl target=10 lo=0 hi=40 witness=i64:plain
+proof 12 rule=region_decl target=11 lo=0 hi=4096 witness=u8:plain
+proof 13 rule=region_decl target=12 lo=0 hi=4194304 witness=u8:plain
+proof 14 rule=region_decl target=13 lo=0 hi=67108864 witness=u8:plain
+proof 15 rule=loop_bound target=0 lo=0 hi=1000000 witness=0
+proof 16 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
+proof 17 rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
+proof 18 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 19 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 20 rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof 21 rule=func_sig target=5 lo=3 hi=i64,i64,i64 witness=i64
+proof 22 rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof 23 rule=func_sig target=7 lo=0 hi=0 witness=i64
+proof 24 rule=func_sig target=8 lo=0 hi=0 witness=i64
+func_region_effect func=0 slots=1,7..=11 pre=owned post=owned
+func_region_effect func=1 slots=0..=11 pre=owned post=owned
+func_region_effect func=2 slot=none pre=owned post=owned
+func_region_effect func=3 slot=12 pre=leased post=leased
+func_region_effect func=4 slot=12 pre=leased post=leased
+func_region_effect func=5 slot=13 pre=owned post=owned
+func_region_effect func=6 slot=13 pre=owned post=owned
+func_region_effect func=7 slot=none pre=owned post=owned
+func_region_effect func=8 slot=12 pre=leased post=leased
+func_region_effect func=8 slots=0..=11,13 pre=owned post=owned
+
+data seg 0 "{\"id\":null,\"err\":{\"code\":-100,\"message\":\"bad RWF1 frame\"}}"
+
+# func 3: rd_u32_le(1) (off) -> u32 in i64 from in_slot (region 12)
+Func 3
+$off = LocalGet 0
+$b0_u8 = RegionLoad u8x1 12 $off
+$b0 = Cast $b0_u8
+$o1 = Add $off 1
+$b1_u8 = RegionLoad u8x1 12 $o1
+$b1 = Cast $b1_u8
+$s1 = Shl $b1 8
+$v1 = BitOr $b0 $s1
+$o2 = Add $off 2
+$b2_u8 = RegionLoad u8x1 12 $o2
+$b2 = Cast $b2_u8
+$s2 = Shl $b2 16
+$v2 = BitOr $v1 $s2
+$o3 = Add $off 3
+$b3_u8 = RegionLoad u8x1 12 $o3
+$b3 = Cast $b3_u8
+$s3 = Shl $b3 24
+$v3 = BitOr $v2 $s3
+End $v3
+
+# func 4: rd_i64_le(1) (off) -> i64 from in_slot (region 12)
+Func 4
+$off = LocalGet 0
+$b0_u8 = RegionLoad u8x1 12 $off
+$b0 = Cast $b0_u8
+$o1 = Add $off 1
+$b1_u8 = RegionLoad u8x1 12 $o1
+$b1 = Cast $b1_u8
+$s1 = Shl $b1 8
+$v1 = BitOr $b0 $s1
+$o2 = Add $off 2
+$b2_u8 = RegionLoad u8x1 12 $o2
+$b2 = Cast $b2_u8
+$s2 = Shl $b2 16
+$v2 = BitOr $v1 $s2
+$o3 = Add $off 3
+$b3_u8 = RegionLoad u8x1 12 $o3
+$b3 = Cast $b3_u8
+$s3 = Shl $b3 24
+$v3 = BitOr $v2 $s3
+$o4 = Add $off 4
+$b4_u8 = RegionLoad u8x1 12 $o4
+$b4 = Cast $b4_u8
+$s4 = Shl $b4 32
+$v4 = BitOr $v3 $s4
+$o5 = Add $off 5
+$b5_u8 = RegionLoad u8x1 12 $o5
+$b5 = Cast $b5_u8
+$s5 = Shl $b5 40
+$v5 = BitOr $v4 $s5
+$o6 = Add $off 6
+$b6_u8 = RegionLoad u8x1 12 $o6
+$b6 = Cast $b6_u8
+$s6 = Shl $b6 48
+$v6 = BitOr $v5 $s6
+$o7 = Add $off 7
+$b7_u8 = RegionLoad u8x1 12 $o7
+$b7 = Cast $b7_u8
+$s7 = Shl $b7 56
+$v7 = BitOr $v6 $s7
+End $v7
+
+# func 5: wr_rwr1_hdr(3) (resp_flags, out_db_ptr, full_json_len) -> 0
+# Writes 24-byte RWR1 header into out_slot (region 13) [0..24]
+Func 5
+$rf = LocalGet 0
+$ptr = LocalGet 1
+$flen = LocalGet 2
+# [0..4]: magic "RWR1" = 0x31525752 LE -> 'R'(82), 'W'(87), 'R'(82), '1'(49)
+$m0 = Cast u8x1 82
+$m1 = Cast u8x1 87
+$m2 = Cast u8x1 82
+$m3 = Cast u8x1 49
+RegionStore u8x1 13 0 $m0
+RegionStore u8x1 13 1 $m1
+RegionStore u8x1 13 2 $m2
+RegionStore u8x1 13 3 $m3
+# [4..8]: resp_flags (u32 LE)
+$rf0_i = BitAnd $rf 255
+$rf0 = Cast u8x1 $rf0_i
+$rf1_s = ShrU $rf 8
+$rf1_i = BitAnd $rf1_s 255
+$rf1 = Cast u8x1 $rf1_i
+$rf2_s = ShrU $rf 16
+$rf2_i = BitAnd $rf2_s 255
+$rf2 = Cast u8x1 $rf2_i
+$rf3_s = ShrU $rf 24
+$rf3_i = BitAnd $rf3_s 255
+$rf3 = Cast u8x1 $rf3_i
+RegionStore u8x1 13 4 $rf0
+RegionStore u8x1 13 5 $rf1
+RegionStore u8x1 13 6 $rf2
+RegionStore u8x1 13 7 $rf3
+# [8..16]: out_db_ptr (i64 LE)
+$p0_i = BitAnd $ptr 255
+$p0 = Cast u8x1 $p0_i
+$p1_s = ShrU $ptr 8
+$p1_i = BitAnd $p1_s 255
+$p1 = Cast u8x1 $p1_i
+$p2_s = ShrU $ptr 16
+$p2_i = BitAnd $p2_s 255
+$p2 = Cast u8x1 $p2_i
+$p3_s = ShrU $ptr 24
+$p3_i = BitAnd $p3_s 255
+$p3 = Cast u8x1 $p3_i
+$p4_s = ShrU $ptr 32
+$p4_i = BitAnd $p4_s 255
+$p4 = Cast u8x1 $p4_i
+$p5_s = ShrU $ptr 40
+$p5_i = BitAnd $p5_s 255
+$p5 = Cast u8x1 $p5_i
+$p6_s = ShrU $ptr 48
+$p6_i = BitAnd $p6_s 255
+$p6 = Cast u8x1 $p6_i
+$p7_s = ShrU $ptr 56
+$p7_i = BitAnd $p7_s 255
+$p7 = Cast u8x1 $p7_i
+RegionStore u8x1 13 8 $p0
+RegionStore u8x1 13 9 $p1
+RegionStore u8x1 13 10 $p2
+RegionStore u8x1 13 11 $p3
+RegionStore u8x1 13 12 $p4
+RegionStore u8x1 13 13 $p5
+RegionStore u8x1 13 14 $p6
+RegionStore u8x1 13 15 $p7
+# [16..20]: full_json_len (u32 LE)
+$l0_i = BitAnd $flen 255
+$l0 = Cast u8x1 $l0_i
+$l1_s = ShrU $flen 8
+$l1_i = BitAnd $l1_s 255
+$l1 = Cast u8x1 $l1_i
+$l2_s = ShrU $flen 16
+$l2_i = BitAnd $l2_s 255
+$l2 = Cast u8x1 $l2_i
+$l3_s = ShrU $flen 24
+$l3_i = BitAnd $l3_s 255
+$l3 = Cast u8x1 $l3_i
+RegionStore u8x1 13 16 $l0
+RegionStore u8x1 13 17 $l1
+RegionStore u8x1 13 18 $l2
+RegionStore u8x1 13 19 $l3
+# [20..24]: reserved = 0
+$z = Cast u8x1 0
+RegionStore u8x1 13 20 $z
+RegionStore u8x1 13 21 $z
+RegionStore u8x1 13 22 $z
+RegionStore u8x1 13 23 $z
+End 0
+
+# func 6: wr_frame_err(1) (out_cap) -> written_bytes (24 or 82)
+# Writes RWR1 FRAME_ERROR (resp_flags=2) with bad RWF1 frame JSON when out_cap >= 82.
+Func 6
+$ocap = LocalGet 0
+$need = ConstI64 82
+$fits = CmpLt $ocap $need
+$fits_ok = MaskNot $fits
+If $fits_ok
+Call 5(2, 0, 58)
+%1 = 0
+Block
+Loop proof=15
+$lt = CmpLt %1 58
+$dn = MaskNot $lt
+BrIf $dn 1
+$b = ConstDataLoad u8x1 0 %1
+$dst = Add 24 %1
+RegionStore u8x1 13 $dst $b
+%1 = Add %1 1
+Br 0
+End
+End
+Return 82
+End
+Call 5(2, 0, 0)
+End 24
+
+# func 7: rsale_worker_abi_version() -> 1
+Func 7
+End 1
+
+# func 8: rsale_worker_call(buf_ro(12), buf_mut(13)) -> written_bytes
+$f8 = Func 8
+$out_cap = RegionLen 13
+$cap_lt24 = CmpLt $out_cap 24
+If $cap_lt24
+Return 0
+End
+$in_len = RegionLen 12
+$in_lt32 = CmpLt $in_len 32
+If $in_lt32
+$r0 = Call 6($out_cap)
+Return $r0
+End
+# Parse RWF1 32-byte header
+$magic = Call 3(0)
+$magic_ok = CmpEq $magic 826693458
+$magic_bad = MaskNot $magic_ok
+If $magic_bad
+$r1 = Call 6($out_cap)
+Return $r1
+End
+$flags = Call 3(4)
+$bad_bits = BitAnd $flags -2
+$flags_ok = CmpEq $bad_bits 0
+$flags_bad = MaskNot $flags_ok
+If $flags_bad
+$r2 = Call 6($out_cap)
+Return $r2
+End
+$db_h = Call 4(8)
+$db_ptr = Call 4(16)
+$bd_len = Call 3(24)
+$json_len = Call 3(28)
+$bd_over = CmpGt $bd_len 4096
+If $bd_over
+$r3 = Call 6($out_cap)
+Return $r3
+End
+$has_bd_flag = BitAnd $flags 1
+$no_bd_flag = CmpEq $has_bd_flag 0
+$bd_nz = CmpGt $bd_len 0
+$bd_flag_mismatch = MaskAnd $no_bd_flag $bd_nz
+If $bd_flag_mismatch
+$r4 = Call 6($out_cap)
+Return $r4
+End
+$j_zero = CmpEq $json_len 0
+$j_over = CmpGt $json_len 524288
+$j_bad = MaskOr $j_zero $j_over
+If $j_bad
+$r5 = Call 6($out_cap)
+Return $r5
+End
+$hdr_bd = Add 32 $bd_len
+$exp_len = Add $hdr_bd $json_len
+$len_ok = CmpEq $exp_len $in_len
+$len_bad = MaskNot $len_ok
+If $len_bad
+$r6 = Call 6($out_cap)
+Return $r6
+End
+# Pre-validate handle nonce before allocating buffers
+$ptr_z = CmpEq $db_ptr 0
+$ptr_nz = MaskNot $ptr_z
+$h_pos = CmpGt $db_h 0
+$load_h = MaskAnd $ptr_nz $h_pos
+If $load_h
+$chk_nonce = ShrU $db_h 33
+$nonce_z = CmpEq $chk_nonce 0
+If $nonce_z
+$r7 = Call 6($out_cap)
+Return $r7
+End
+End
+# Allocate per-call worker regions (no global mutable state)
+Call 0($json_len, $bd_len)
+RegionStore 9 4 1
+RegionStore 9 5 $bd_len
+RegionStore 9 6 0
+RegionStore 9 7 0
+RegionStore 9 8 $has_bd_flag
+# Copy base_dir into region 11
+%0 = 0
+Block
+Loop proof=15
+$blt = CmpLt %0 $bd_len
+$bdn = MaskNot $blt
+BrIf $bdn 1
+$bsrc = Add 32 %0
+$bb = RegionLoad u8x1 12 $bsrc
+RegionStore u8x1 11 %0 $bb
+%0 = Add %0 1
+Br 0
+End
+End
+# Copy JSON request into LB (region 7)
+%1 = 0
+Block
+Loop proof=15
+$jlt = CmpLt %1 $json_len
+$jdn = MaskNot $jlt
+BrIf $jdn 1
+$jsrc = Add $hdr_bd %1
+$jb = RegionLoad u8x1 12 $jsrc
+RegionStore u8x1 7 %1 $jb
+%1 = Add %1 1
+Br 0
+End
+End
+# Hydrate Region 10 handle table if db_ptr != 0 && db_handle_h > 0
+If $load_h
+$slot = BitAnd $db_h 15
+$gen_s = ShrU $db_h 4
+$gen = BitAnd $gen_s 536870911
+$nonce = ShrU $db_h 33
+RegionStore 10 0 $nonce
+$pslot = Add 8 $slot
+RegionStore 10 $pslot $db_ptr
+$gslot = Add 24 $slot
+RegionStore 10 $gslot $gen
+End
+# Dispatch request through single-source core worker::handle
+Call 1(0, $json_len)
+$wb_len = RegionLoad 9 3
+$opened_ptr = RegionLoad 9 6
+$db_outcome = RegionLoad 9 7
+# Determine out_db_ptr:
+# - db.open succeeded (opened_ptr != 0) -> opened_ptr
+# - db.close succeeded (db_outcome == 1) -> 0
+# - db.open failed (db_outcome == 2) -> 0
+# - all other ops -> preserve in_db_ptr
+%2 = $db_ptr
+$opened_z = CmpEq $opened_ptr 0
+$has_opened = MaskNot $opened_z
+If $has_opened
+%2 = $opened_ptr
+Else
+$is_closed = CmpEq $db_outcome 1
+$is_open_fail = CmpEq $db_outcome 2
+$zero_out = MaskOr $is_closed $is_open_fail
+If $zero_out
+%2 = 0
+End
+End
+# Check output capacity for 24-byte RWR1 header + full_json_len
+$avail = Sub $out_cap 24
+$too_small = CmpGt $wb_len $avail
+If $too_small
+# Leak guard: if this call opened a brand-new sqlite3*, close it before returning BUFFER_TOO_SMALL
+$same_ptr = CmpEq $opened_ptr $db_ptr
+$diff_ptr = MaskNot $same_ptr
+$need_close = MaskAnd $has_opened $diff_ptr
+If $need_close
+Call 2($opened_ptr)
+%2 = 0
+End
+$out_ptr_ts = LocalGet 2
+Call 5(1, $out_ptr_ts, $wb_len)
+Return 24
+End
+$out_ptr_ok = LocalGet 2
+Call 5(0, $out_ptr_ok, $wb_len)
+%3 = 0
+Block
+Loop
+$wlt = CmpLt %3 $wb_len
+$wdn = MaskNot $wlt
+BrIf $wdn 1
+$wb = RegionLoad u8x1 8 %3
+$odst = Add 24 %3
+RegionStore u8x1 13 $odst $wb
+%3 = Add %3 1
+Br 0
+End
+End
+$total_out = Add 24 $wb_len
+End $total_out
+output $f8

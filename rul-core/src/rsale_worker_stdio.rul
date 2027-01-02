@@ -1,0 +1,227 @@
+# RS #742: Thin stdio NDJSON entrypoint for rsale-rul-worker (standalone executable).
+# Links with json_tape.rul + rsale_worker.rul -> rsale-rul-worker[.exe].
+# Preserves 100% compatibility with rsale-daemon, rsale-cli, rsale-mcp, and headless containers.
+cap 0x518
+import region worker.in 0
+import region worker.out 1
+import region json.src 2
+import region json.tape 3
+import region json.stack 4
+import region json.out 5
+import region worker.st 6
+import region worker.lb 7
+import region worker.wb 8
+import region worker.state 9
+import region worker.handles 10
+import region worker.basedir 11
+import func worker::init_buffers 0
+import func worker::copy_lb_lb 1
+import func worker::w_err 2
+import func worker::handle 3
+
+proof 1 rule=region_decl target=0 lo=0 hi=1000000 witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=1000000 witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
+proof 4 rule=region_decl target=3 lo=0 hi=4194304 witness=i64:plain
+proof 5 rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
+proof 6 rule=region_decl target=5 lo=0 hi=4194304 witness=u8:plain
+proof 7 rule=region_decl target=6 lo=0 hi=64 witness=i64:plain
+proof 8 rule=region_decl target=7 lo=0 hi=1048576 witness=u8:plain
+proof 9 rule=region_decl target=8 lo=0 hi=1048576 witness=u8:plain
+proof 10 rule=region_decl target=9 lo=0 hi=16 witness=i64:plain
+proof 11 rule=region_decl target=10 lo=0 hi=40 witness=i64:plain
+proof 12 rule=region_decl target=11 lo=0 hi=4096 witness=u8:plain
+proof 13 rule=loop_bound target=0 lo=0 hi=1000000 witness=0
+proof 14 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
+proof 15 rule=func_sig target=1 lo=3 hi=i64,i64,i64 witness=i64
+proof 16 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 17 rule=func_sig target=3 lo=2 hi=i64,i64 witness=i64
+proof 18 rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof 19 rule=func_sig target=5 lo=0 hi=0 witness=i64
+func_region_effect func=0 slots=1,7..=11 pre=owned post=owned
+func_region_effect func=1 slot=7 pre=owned post=owned
+func_region_effect func=2 slots=8,9 pre=owned post=owned
+func_region_effect func=3 slots=0..=11 pre=owned post=owned
+func_region_effect func=4 slots=8,9 pre=owned post=owned
+func_region_effect func=5 slots=0..=11 pre=owned post=owned
+
+# func 4: w_flush(0) () -> 0; writes WB (region 8) to stdout (exit 3 on a closed pipe)
+Func 4
+$0 = RegionLoad 9 3
+%0 = 0
+Block
+Loop
+$1 = LocalGet 0
+$2 = CmpLt $1 $0
+$3 = MaskNot $2
+BrIf $3 1
+$4 = ConstI64 1
+$5 = Sub $0 $1
+$6 = SysWrite $4 8 $1 $5
+$7 = CmpGt $6 0
+$8 = MaskNot $7
+If $8
+SysExit 3
+End
+%0 = Add %0 $6
+Br 0
+End
+End
+$9 = ConstI64 0
+RegionStore 9 3 $9
+End 0
+
+# func 5: w_main(0) () -> exit; NDJSON stdio read loop
+$f5 = Func 5
+Call 0(1048576, 0)
+Block
+Loop
+$0 = RegionLoad 9 1
+$1 = RegionLoad 9 0
+$2 = CmpGt $0 0
+If $2
+$3 = Sub $1 $0
+Call 1(0, $0, $3)
+RegionStore 9 0 $3
+$4 = ConstI64 0
+RegionStore 9 1 $4
+End
+$5 = RegionLoad 9 0
+$6 = CmpLt $5 1048576
+$7 = MaskNot $6
+If $7
+$8 = RegionLoad 9 2
+$9 = CmpEq $8 0
+If $9
+$10 = RegionLoad 9 3
+$11 = Add $10 0
+$12 = BitAnd 123 255
+$13 = Cast u8x1 $12
+RegionStore u8x1 8 $11 $13
+$14 = Add $10 1
+$15 = BitAnd 34 255
+$16 = Cast u8x1 $15
+RegionStore u8x1 8 $14 $16
+$17 = Add $10 2
+$18 = BitAnd 105 255
+$19 = Cast u8x1 $18
+RegionStore u8x1 8 $17 $19
+$20 = Add $10 3
+$21 = BitAnd 100 255
+$22 = Cast u8x1 $21
+RegionStore u8x1 8 $20 $22
+$23 = Add $10 4
+$24 = BitAnd 34 255
+$25 = Cast u8x1 $24
+RegionStore u8x1 8 $23 $25
+$26 = Add $10 5
+$27 = BitAnd 58 255
+$28 = Cast u8x1 $27
+RegionStore u8x1 8 $26 $28
+$29 = Add $10 6
+$30 = BitAnd 110 255
+$31 = Cast u8x1 $30
+RegionStore u8x1 8 $29 $31
+$32 = Add $10 7
+$33 = BitAnd 117 255
+$34 = Cast u8x1 $33
+RegionStore u8x1 8 $32 $34
+$35 = Add $10 8
+$36 = BitAnd 108 255
+$37 = Cast u8x1 $36
+RegionStore u8x1 8 $35 $37
+$38 = Add $10 9
+$39 = BitAnd 108 255
+$40 = Cast u8x1 $39
+RegionStore u8x1 8 $38 $40
+$41 = Add $10 10
+$42 = BitAnd 44 255
+$43 = Cast u8x1 $42
+RegionStore u8x1 8 $41 $43
+$44 = Add $10 11
+RegionStore 9 3 $44
+Call 2(-106)
+Call 4()
+End
+$45 = ConstI64 1
+RegionStore 9 2 $45
+$46 = ConstI64 0
+RegionStore 9 0 $46
+End
+$47 = RegionLoad 9 0
+$48 = Sub 1048576 $47
+%0 = $48
+$49 = CmpGt $48 65536
+If $49
+%0 = 65536
+End
+$50 = SysRead 0 7 $47 %0
+$51 = CmpEq $50 0
+If $51
+SysExit 0
+End
+$52 = CmpLt $50 0
+If $52
+SysExit 4
+End
+$53 = Add $47 $50
+%1 = $47
+%2 = $53
+Block
+Loop proof=13
+$54 = CmpLt %1 %2
+$55 = MaskNot $54
+BrIf $55 1
+$56 = RegionLoad u8x1 7 %1
+$57 = Cast $56
+$58 = CmpEq $57 10
+If $58
+$59 = RegionLoad 9 2
+$60 = CmpEq $59 0
+$61 = MaskNot $60
+If $61
+$62 = ConstI64 0
+RegionStore 9 2 $62
+Else
+$63 = RegionLoad 9 1
+$64 = LocalGet 1
+$65 = Sub $64 $63
+%3 = $65
+$66 = CmpGt $65 0
+If $66
+$67 = Add $64 -1
+$68 = RegionLoad u8x1 7 $67
+$69 = Cast $68
+$70 = CmpEq $69 13
+If $70
+%3 = Add %3 -1
+End
+End
+$71 = LocalGet 3
+$72 = CmpGt $71 0
+If $72
+Call 3($63, $71)
+Call 4()
+End
+End
+$73 = Add %1 1
+RegionStore 9 1 $73
+End
+%1 = Add %1 1
+Br 0
+End
+End
+RegionStore 9 0 $53
+$74 = RegionLoad 9 2
+$75 = CmpEq $74 0
+$76 = MaskNot $75
+If $76
+$77 = ConstI64 0
+RegionStore 9 0 $77
+RegionStore 9 1 $77
+End
+Br 0
+End
+End
+End 0
+output $f5
