@@ -1,6 +1,7 @@
 /**
- * RS-V4 #166 (P2-1): TSX client for the `rsale-rul-worker` pool. Import from here only.
- * API contract: issue #166 (pinned comment). Protocol: docs/v4/WORKER_PROTOCOL.md.
+ * RS-V4 #166 (P2-1) & RS #742: TSX client for the Rul worker pool (in-process `nsh-rul` default + legacy
+ * child-process compatibility). Import from here only.
+ * API contract: issue #166 (pinned comment), RS #742. Protocol: docs/v4/WORKER_PROTOCOL.md.
  */
 export {
   MAX_REPLY_BYTES,
@@ -11,6 +12,37 @@ export {
   utf8Length,
 } from "./errors";
 export { type ChildExit, type ChildLike, type SpawnFn, type WorkerEvent, defaultSpawn } from "./client";
+export {
+  OUT_CAPACITY_LARGE,
+  OUT_CAPACITY_MAX,
+  OUT_CAPACITY_MEDIUM,
+  OUT_CAPACITY_SMALL,
+  RUL_ABI_VERSION_SYMBOL,
+  RUL_CALL_SYMBOL,
+  RUL_WORKER_ABI_VERSION,
+  RWF1_FLAG_HAS_BASE_DIR,
+  RWF1_HEADER_BYTES,
+  RWF1_MAGIC,
+  RWR1_BUFFER_TOO_SMALL,
+  RWR1_FRAME_ERROR,
+  RWR1_HEADER_BYTES,
+  RWR1_MAGIC,
+  RWR1_OK_COMPLETE,
+  type OpenRulModuleFn,
+  type RulLaneOptions,
+  type RulModuleLike,
+  RulWorkerLane,
+  type Rwf1Request,
+  type Rwr1Response,
+  SharedRulRuntime,
+  type SharedRulRuntimeOptions,
+  type WorkerLaneLike,
+  decodeRwr1,
+  defaultOpenRulModule,
+  encodeRwf1,
+  initialOutCapacity,
+  mapRulError,
+} from "./rulTransport";
 export {
   type AbortLike,
   type CallOptions,
@@ -24,12 +56,32 @@ export {
   type PoolStats,
   READ_OPS,
   type WorkerStats,
+  type WorkerTransport,
   WorkerPool,
   laneOf,
   newIdempotencyKey,
 } from "./pool";
 export { type WorkerCore, type WorkerCoreOptions, startWorkerCore, stopWorkerCore, workerCore } from "./core";
-export { WORKER_FILE, WORKER_PROGRAM, isAbsolutePath, resolveWorkerCommand, spawnFailureMessage } from "./locate";
+export {
+  WORKER_ENV,
+  WORKER_FILE,
+  WORKER_LIB_BASE,
+  WORKER_LIB_ENV,
+  WORKER_LIB_PROGRAM,
+  WORKER_PROGRAM,
+  binaryFileName,
+  isAbsolutePath,
+  libLoadFailureMessage,
+  normalizeBinaryCommand,
+  normalizeLibPath,
+  packagedBinaryPath,
+  packagedLibPath,
+  pickEnvBinary,
+  resolveWorkerCommand,
+  resolveWorkerLibPath,
+  spawnFailureMessage,
+  workerLibFileName,
+} from "./locate";
 export {
   type Caller,
   type CollectOptions,
