@@ -163,6 +163,20 @@ jobs:
             rc_nodir=0; "$bin" --data-dir "$d_em/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
             [ "$rc_nodir" = 78 ]
           fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            if ldd "$media_lib" | grep "not found"; then echo "librsale_media.so has missing libs" >&2; exit 1; fi
+            if ldd "$media_lib" | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs" >&2; exit 1; fi
+            if nm -D "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_media.so unexpectedly references fork" >&2; exit 1; fi
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            if ldd "$util_lib" | grep "not found"; then echo "librsale_util.so has missing libs" >&2; exit 1; fi
+            if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.has.outputs.worker == 'true'
         with:
@@ -222,7 +236,7 @@ jobs:
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: System deps (nsh host + external nshm nsh-rul build deps)
         if: steps.mode.outputs.run == 'true'
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3 libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Install nsh
         if: steps.mode.outputs.run == 'true'
         run: |
@@ -241,7 +255,7 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         if: steps.mode.outputs.run == 'true'
         uses: ./.github/actions/rul-core
-      - name: Build the worker binary and RLFX shared library for this host
+      - name: Build the worker binary and RLFX shared libraries for this host
         if: steps.mode.outputs.run == 'true'
         run: |
           set -euo pipefail
@@ -251,6 +265,16 @@ jobs:
             lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
             test -f "$lib"
             echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib-host" | tail -n 1)"
+            test -f "$media_lib"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib-host" | tail -n 1)"
+            test -f "$util_lib"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.mode.outputs.gate == 'true'
@@ -323,7 +347,7 @@ jobs:
             nsh-conformance-${{ runner.os }}-${{ env.NSH_VERSION }}-
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: System deps (nsh TUI host + external nshm nsh-rul build deps)
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3 libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
@@ -340,13 +364,23 @@ jobs:
           "$HOME/.local/bin/nsh" --version
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build librsale_worker.so for in-process RLFX worker tests (RS #742)
+      - name: Build RLFX shared libraries for in-process worker/media/util tests (RS #742/#743)
         run: |
           set -euo pipefail
           if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
             lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
             test -f "$lib"
             echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib-host" | tail -n 1)"
+            test -f "$media_lib"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib-host" | tail -n 1)"
+            test -f "$util_lib"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - name: Conformance (build worker, nsh check, nsh test --target tui, lifecycle)
         shell: bash

@@ -67,6 +67,53 @@ if [ -e /opt/rsale/librsale_worker.so ]; then
   grep -E 'libsqlite3\.so\.0 =>' <<<"$wl_ldd"
 fi
 
+# RS #743: verify in-process RLFX v1 media shared library /opt/rsale/librsale_media.so when bundled
+# (must NOT be symlinked into /usr/bin, 0 missing libs, 0 forbidden GUI libs, 0 dynamic fork symbols).
+if [ -e /opt/rsale/librsale_media.so ]; then
+  test -f /opt/rsale/librsale_media.so
+  test ! -e /usr/bin/librsale_media.so
+  ml_ldd="$(ldd /opt/rsale/librsale_media.so 2>&1)"
+  if grep -q 'not found' <<<"$ml_ldd"; then
+    echo "MISSING LIBS in /opt/rsale/librsale_media.so:" >&2
+    grep 'not found' <<<"$ml_ldd" >&2
+    exit 1
+  fi
+  if grep -iE 'libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus' <<<"$ml_ldd"; then
+    echo "librsale_media.so unexpectedly links forbidden GUI libs:" >&2
+    printf '%s\n' "$ml_ldd" >&2
+    exit 1
+  fi
+  if (command -v nm >/dev/null 2>&1 && nm -D /opt/rsale/librsale_media.so 2>/dev/null | grep -Eq '\bfork(@|$)') \
+     || (command -v readelf >/dev/null 2>&1 && readelf --dyn-syms -W /opt/rsale/librsale_media.so 2>/dev/null | grep -Eq '\bfork(@|$)'); then
+    echo "librsale_media.so unexpectedly references dynamic symbol fork" >&2
+    exit 1
+  fi
+fi
+
+# RS #743: verify in-process RLFX v1 util shared library /opt/rsale/librsale_util.so when bundled
+# (must NOT be symlinked into /usr/bin, 0 missing libs, 0 GUI/GLib/GDK/X11/Wayland/Qt/DBus libs, links libsqlite3, 0 dynamic fork symbols).
+if [ -e /opt/rsale/librsale_util.so ]; then
+  test -f /opt/rsale/librsale_util.so
+  test ! -e /usr/bin/librsale_util.so
+  ul_ldd="$(ldd /opt/rsale/librsale_util.so 2>&1)"
+  if grep -q 'not found' <<<"$ul_ldd"; then
+    echo "MISSING LIBS in /opt/rsale/librsale_util.so:" >&2
+    grep 'not found' <<<"$ul_ldd" >&2
+    exit 1
+  fi
+  if grep -iE 'libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus' <<<"$ul_ldd"; then
+    echo "librsale_util.so unexpectedly links forbidden GUI/GLib/DBus libs:" >&2
+    printf '%s\n' "$ul_ldd" >&2
+    exit 1
+  fi
+  grep -E 'libsqlite3\.so\.0 =>' <<<"$ul_ldd"
+  if (command -v nm >/dev/null 2>&1 && nm -D /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq '\bfork(@|$)') \
+     || (command -v readelf >/dev/null 2>&1 && readelf --dyn-syms -W /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq '\bfork(@|$)'); then
+    echo "librsale_util.so unexpectedly references dynamic symbol fork" >&2
+    exit 1
+  fi
+fi
+
 # RS #565: verify pure-Rul rsale-kelvot-sync binary, permissions, symlink, shared libs (0 GUI), and CLI smoke.
 test -x /opt/rsale/rsale-kelvot-sync
 test "$(stat -c '%a' /opt/rsale/rsale-kelvot-sync)" = "755"

@@ -30,6 +30,8 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" \
     "$SRC/rsale-rul-worker" \
     "$SRC/librsale_worker.so" \
+    "$SRC/librsale_media.so" \
+    "$SRC/librsale_util.so" \
     "$SRC/rsale-wa-worker" \
     "$SRC/rsale-tg-worker" \
     "$SRC/rsale-email-worker" \

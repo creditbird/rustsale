@@ -14,7 +14,8 @@ url='https://github.com/creditbird/rustsale'
 license=('AGPL-3.0-only')
 # The prebuilt nsh >= v0.10.1 runner (0 Rust) links gtk4 and glibc at load time (WebKitGTK 6.0 is
 # lazy-loaded via dlopen on first WebView use since NSH PR #5650, so it is no longer DT_NEEDED).
-# sqlite/zlib/gdk-pixbuf2: the pure-Rul workers (including in-process RLFX v1 /opt/rsale/librsale_worker.so, RS #742)
+# sqlite/zlib/gdk-pixbuf2: the pure-Rul workers (including in-process RLFX v1 /opt/rsale/librsale_worker.so,
+# /opt/rsale/librsale_media.so, and /opt/rsale/librsale_util.so — RS #742/#743, never symlinked into /usr/bin)
 # and Phase 3/4 Rul binaries link libsqlite3, libz, and libgdk_pixbuf-2.0 (thumbnails; pulls glycin for WebP on Arch).
 # RS #489: those binaries are linked against OpenSSL 3 (NEEDED libssl.so.3 / libcrypto.so.3). Arch's `openssl` is
 # 4.x now (libssl.so.4); the 3.x libraries live in the separate `openssl-3` package. Depend on the sonames the

@@ -61,7 +61,7 @@ env:
   NSH_LINUX_X86_64_SHA256: '2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6'
   NSH_MACOS_ARM64_SHA256: 'cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678'
   DEBIAN_FRONTEND: noninteractive
-  SYS_DEPS: pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+  SYS_DEPS: pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev libgdk-pixbuf-2.0-0 webp-pixbuf-loader
 
 jobs:
   # ---- plan: validate every input before any other job uses it ----
@@ -171,7 +171,7 @@ jobs:
           set -euo pipefail
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3 libgdk-pixbuf-2.0-0 webp-pixbuf-loader
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
             tmp="$(mktemp -d)"
             curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
@@ -190,6 +190,30 @@ jobs:
             lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
             test -f "$lib"
             echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib-host" | tail -n 1)"
+            test -f "$media_lib"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib-host" | tail -n 1)"
+            test -f "$util_lib"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
+          fi
+      - name: Build RLFX shared libraries for media/util flaky-loop (RS #743)
+        if: inputs.package == 'media' || inputs.package == 'util'
+        run: |
+          set -euo pipefail
+          if [ "${LOOP_PACKAGE}" = "media" ] && [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib-loop" | tail -n 1)"
+            test -f "$media_lib"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ "${LOOP_PACKAGE}" = "util" ] && [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib-loop" | tail -n 1)"
+            test -f "$util_lib"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader + python3-pil)
         if: inputs.package == 'media' || inputs.package == 'wa'
@@ -429,18 +453,28 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
       - uses: ./.ci/.github/actions/rul-core
-      - name: Build librsale_worker shared library for target platform (RS #742)
+      - name: Build RLFX shared libraries (worker, media, util) for target platform (RS #742/#743)
         run: |
           set -euo pipefail
+          if [ "$PKG_PLATFORM" = macos ]; then
+            rul_target="aarch64-macos"
+          else
+            rul_target="x86_64"
+          fi
           if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
-            if [ "$PKG_PLATFORM" = macos ]; then
-              rul_target="aarch64-macos"
-            else
-              rul_target="x86_64"
-            fi
             lib="$(RUL_TARGET="$rul_target" scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib" | tail -n 1)"
             test -f "$lib"
             echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET="$rul_target" scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET="$rul_target" scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - name: nsh package
         working-directory: app
@@ -515,7 +549,7 @@ jobs:
           restore-keys: |
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: System deps (nsh host + external nshm nsh-rul build deps)
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3 libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail
@@ -534,7 +568,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
       - uses: ./.ci/.github/actions/rul-core
-      - name: Build worker binary & librsale_worker.so for app-nsh (RS #742)
+      - name: Build worker binary & RLFX shared libraries for app-nsh (RS #742/#743)
         run: |
           set -euo pipefail
           if [ -x scripts/v4/build-rul-worker.sh ]; then
@@ -545,6 +579,16 @@ jobs:
             lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
             test -f "$lib"
             echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib-host" | tail -n 1)"
+            test -f "$media_lib"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib-host" | tail -n 1)"
+            test -f "$util_lib"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -633,7 +677,7 @@ jobs:
           restore-keys: |
             nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: System deps (nsh host + external nshm nsh-rul build deps)
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev libsqlite3-dev sqlite3 libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail

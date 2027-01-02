@@ -100,7 +100,7 @@ jobs:
         run: echo "tag=$(printf '%s' "$BASE" | tr ':/' '--')" >> "$GITHUB_OUTPUT"
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build the Rul worker and RLFX shared library for linux-x86_64 (installed next to the runner by the container script)
+      - name: Build the Rul worker and RLFX shared libraries for linux-x86_64 (installed next to the runner by the container script)
         run: |
           set -euo pipefail
           dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
@@ -119,6 +119,29 @@ jobs:
             if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
             sha256sum "$worker_lib" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "RSALE_WORKER_LIB=$worker_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            if ! ldconfig -p 2>/dev/null | grep -q 'libgdk_pixbuf-2\.0\.so'; then
+              sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
+            fi
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            if ldd "$media_lib" | grep "not found"; then echo "librsale_media.so has missing libs" >&2; exit 1; fi
+            if ldd "$media_lib" | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs" >&2; exit 1; fi
+            if nm -D "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_media.so unexpectedly references fork" >&2; exit 1; fi
+            sha256sum "$media_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            if ldd "$util_lib" | grep "not found"; then echo "librsale_util.so has missing libs" >&2; exit 1; fi
+            if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
+            sha256sum "$util_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
         env:
@@ -231,6 +254,8 @@ jobs:
           has_webhook_worker=0; [ -n "${RSALE_WEBHOOK_WORKER:-${RUSTSALE_WEBHOOK_WORKER:-}}" ] && has_webhook_worker=1
           has_kelvot_sync=0; [ -n "${RSALE_KELVOT_SYNC:-}" ] && has_kelvot_sync=1
           has_worker_lib=0; [ -n "${RSALE_WORKER_LIB:-}" ] && has_worker_lib=1
+          has_media_lib=0; [ -n "${RSALE_MEDIA_LIB:-}" ] && has_media_lib=1
+          has_util_lib=0; [ -n "${RSALE_UTIL_LIB:-}" ] && has_util_lib=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
@@ -244,6 +269,8 @@ jobs:
             -e HAS_P3_WEBHOOK_WORKER="$has_webhook_worker" \
             -e HAS_P3_KELVOT_SYNC="$has_kelvot_sync" \
             -e HAS_WORKER_LIB="$has_worker_lib" \
+            -e HAS_MEDIA_LIB="$has_media_lib" \
+            -e HAS_UTIL_LIB="$has_util_lib" \
             -v "$deb":/tmp/rsale.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -300,6 +327,20 @@ jobs:
               test ! -e /usr/bin/librsale_worker.so
               if ldd /opt/rsale/librsale_worker.so | grep "not found"; then echo "librsale_worker.so has missing libs"; exit 1; fi
               if ldd /opt/rsale/librsale_worker.so | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs"; exit 1; fi
+            fi
+            if [ "${HAS_MEDIA_LIB:-0}" = "1" ]; then
+              test -f /opt/rsale/librsale_media.so
+              test ! -e /usr/bin/librsale_media.so
+              if ldd /opt/rsale/librsale_media.so | grep "not found"; then echo "librsale_media.so has missing libs"; exit 1; fi
+              if ldd /opt/rsale/librsale_media.so | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs"; exit 1; fi
+              if nm -D /opt/rsale/librsale_media.so 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W /opt/rsale/librsale_media.so 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "librsale_media.so unexpectedly references fork"; exit 1; fi
+            fi
+            if [ "${HAS_UTIL_LIB:-0}" = "1" ]; then
+              test -f /opt/rsale/librsale_util.so
+              test ! -e /usr/bin/librsale_util.so
+              if ldd /opt/rsale/librsale_util.so | grep "not found"; then echo "librsale_util.so has missing libs"; exit 1; fi
+              if ldd /opt/rsale/librsale_util.so | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs"; exit 1; fi
+              if nm -D /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "librsale_util.so unexpectedly references fork"; exit 1; fi
             fi
             # RS #598: the agent skill ships at both read-only paths
             for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md; do
@@ -579,7 +620,7 @@ jobs:
           bun-version: 1.3.11
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build the Rul worker and RLFX shared library for linux-x86_64
+      - name: Build the Rul worker and RLFX shared libraries for linux-x86_64
         run: |
           set -euo pipefail
           dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
@@ -598,6 +639,29 @@ jobs:
             if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
             sha256sum "$worker_lib" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "RSALE_WORKER_LIB=$worker_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            if ! ldconfig -p 2>/dev/null | grep -q 'libgdk_pixbuf-2\.0\.so'; then
+              sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
+            fi
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            if ldd "$media_lib" | grep "not found"; then echo "librsale_media.so has missing libs" >&2; exit 1; fi
+            if ldd "$media_lib" | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs" >&2; exit 1; fi
+            if nm -D "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_media.so unexpectedly references fork" >&2; exit 1; fi
+            sha256sum "$media_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            if ldd "$util_lib" | grep "not found"; then echo "librsale_util.so has missing libs" >&2; exit 1; fi
+            if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
+            sha256sum "$util_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
       - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
         env:
@@ -705,6 +769,8 @@ jobs:
           has_webhook_worker=0; [ -n "${RSALE_WEBHOOK_WORKER:-${RUSTSALE_WEBHOOK_WORKER:-}}" ] && has_webhook_worker=1
           has_kelvot_sync=0; [ -n "${RSALE_KELVOT_SYNC:-}" ] && has_kelvot_sync=1
           has_worker_lib=0; [ -n "${RSALE_WORKER_LIB:-}" ] && has_worker_lib=1
+          has_media_lib=0; [ -n "${RSALE_MEDIA_LIB:-}" ] && has_media_lib=1
+          has_util_lib=0; [ -n "${RSALE_UTIL_LIB:-}" ] && has_util_lib=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
@@ -718,6 +784,8 @@ jobs:
             -e HAS_P3_WEBHOOK_WORKER="$has_webhook_worker" \
             -e HAS_P3_KELVOT_SYNC="$has_kelvot_sync" \
             -e HAS_WORKER_LIB="$has_worker_lib" \
+            -e HAS_MEDIA_LIB="$has_media_lib" \
+            -e HAS_UTIL_LIB="$has_util_lib" \
             -v "$pkg":/tmp/rsale.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
@@ -822,6 +890,20 @@ jobs:
               test ! -e /usr/bin/librsale_worker.so
               if ldd /opt/rsale/librsale_worker.so | grep "not found"; then echo "librsale_worker.so has missing libs"; exit 1; fi
               if ldd /opt/rsale/librsale_worker.so | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs"; exit 1; fi
+            fi
+            if [ "${HAS_MEDIA_LIB:-0}" = "1" ]; then
+              test -f /opt/rsale/librsale_media.so
+              test ! -e /usr/bin/librsale_media.so
+              if ldd /opt/rsale/librsale_media.so | grep "not found"; then echo "librsale_media.so has missing libs"; exit 1; fi
+              if ldd /opt/rsale/librsale_media.so | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs"; exit 1; fi
+              if nm -D /opt/rsale/librsale_media.so 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W /opt/rsale/librsale_media.so 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "librsale_media.so unexpectedly references fork"; exit 1; fi
+            fi
+            if [ "${HAS_UTIL_LIB:-0}" = "1" ]; then
+              test -f /opt/rsale/librsale_util.so
+              test ! -e /usr/bin/librsale_util.so
+              if ldd /opt/rsale/librsale_util.so | grep "not found"; then echo "librsale_util.so has missing libs"; exit 1; fi
+              if ldd /opt/rsale/librsale_util.so | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs"; exit 1; fi
+              if nm -D /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "librsale_util.so unexpectedly references fork"; exit 1; fi
             fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rsale-rul-worker)"

@@ -22,7 +22,7 @@ IMG="rustsale-deb-build:$TAG"
 "$CTR" build -q --build-arg "BASE=$BASE" -t "$IMG" -f "$HERE/container/Containerfile.deb" "$HERE/container"
 
 # A clean copy of the committed files (HEAD; the container runs nsh package with Rust >= 1.97 solely to link external nshm nsh-rul@v0.1.0 — 0 Rust in repo)
-# and a copy of nsh's home. All pure-Rul workers (including librsale_worker.so and rsale-wa-worker) are staged on the host.
+# and a copy of nsh's home. All pure-Rul workers (including librsale_worker.so, librsale_media.so, librsale_util.so and rsale-wa-worker) are staged on the host.
 WORK="$(mktemp -d)"; # Files written by the container run as root; on a CI runner fall back to sudo, and never let cleanup change the exit code.
 trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/src" "$OUT"
@@ -59,7 +59,9 @@ mkdir -p "$WORK/sidecar"
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rsale-rul-worker ]; then install -m 0755 /worker/rsale-rul-worker "$APP_DIR/rsale-rul-worker"; fi
-    if [ -f /p3/librsale_worker.so ]; then install -m 0755 /p3/librsale_worker.so "$APP_DIR/librsale_worker.so"; fi
+    for p3lib in librsale_worker.so librsale_media.so librsale_util.so; do
+      if [ -f "/p3/$p3lib" ]; then install -m 0755 "/p3/$p3lib" "$APP_DIR/$p3lib"; fi
+    done
     for p3bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-wa-worker rsale-tg-worker rsale-email-worker rsale-webhook-worker rsale-kelvot-sync; do
       if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
     done
