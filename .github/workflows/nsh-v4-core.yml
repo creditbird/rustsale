@@ -345,6 +345,13 @@ jobs:
           echo "RUSTSALE_DAEMON_BIN=$daemon_bin" >> "$GITHUB_ENV"
           echo "RSALE_WORKER_BIN=$worker_bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_WORKER_BIN=$worker_bin" >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            worker_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/rul-worker-lib" | tail -n 1)"
+            test -f "$worker_lib"
+            if ldd "$worker_lib" | grep "not found"; then echo "librsale_worker.so has missing libs" >&2; exit 1; fi
+            if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
+            echo "RSALE_WORKER_LIB=$worker_lib" >> "$GITHUB_ENV"
+          fi
           if [ -x scripts/v4/build-rul-campaign-scheduler.sh ]; then
             csched_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-campaign-scheduler.sh "$RUNNER_TEMP/campaign-scheduler" | tail -n 1)"
             test -x "$csched_bin"
@@ -542,6 +549,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "RUSTSALE_WORKER_BIN=${RUSTSALE_WORKER_BIN}"
+          echo "RSALE_WORKER_LIB=${RSALE_WORKER_LIB:-<unset>}"
           test -x "${RUSTSALE_WORKER_BIN}"
           NO_COLOR=1 bun test rul-core/worker/tests/ 2>&1 | tee "$RUNNER_TEMP/worker-tests.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/worker-tests.log"; then
@@ -618,11 +626,22 @@ jobs:
           ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Rul core (install rul, stdlib)
         uses: ./.github/actions/rul-core
-      - name: Package the worker for 4 platforms and verify the artefacts
+      - name: Package the worker (binaries + RLFX shared libs) for 4 platforms and verify the artefacts
         run: |
           set -euo pipefail
           scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
           scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+          worker_lib=""
+          if [ -f "$RUNNER_TEMP/worker-pkg/linux-x86_64/librsale_worker.so" ]; then
+            worker_lib="$RUNNER_TEMP/worker-pkg/linux-x86_64/librsale_worker.so"
+          elif [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            worker_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-check" | tail -n 1)"
+          fi
+          if [ -n "$worker_lib" ]; then
+            test -f "$worker_lib"
+            if ldd "$worker_lib" | grep "not found"; then echo "librsale_worker.so has missing libs" >&2; exit 1; fi
+            if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
+          fi
       - name: Build & verify rsale-tg-worker (0 GUI libs, --version, ping, engine.info, exit codes)
         run: |
           set -euo pipefail

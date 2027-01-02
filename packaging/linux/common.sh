@@ -64,6 +64,34 @@ assert_sidecar() {
   fi
 }
 
+# RS #742: validates the in-process RLFX v1 worker shared library (librsale_worker.so):
+# must be a regular ELF shared object (ET_DYN) with 0 missing libs and 0 GUI libs.
+assert_worker_lib() {
+  local f="$1" magic
+  [[ -f "$f" ]] || { echo "refusing to package: missing worker shared library $f" >&2; return 1; }
+  magic="$(head -c 4 "$f" | od -An -c | tr -d ' ')"
+  [[ "$magic" == '177ELF' ]] || { echo "refusing to package: $f is not an ELF binary" >&2; return 1; }
+  if command -v readelf >/dev/null 2>&1; then
+    if ! readelf -h "$f" 2>/dev/null | grep -Eq 'Type:[[:space:]]+DYN\b'; then
+      echo "refusing to package: $f is not an ELF shared object (ET_DYN)" >&2
+      return 1
+    fi
+  fi
+  if command -v ldd >/dev/null 2>&1; then
+    local ldd_out
+    ldd_out="$(ldd "$f" 2>&1 || true)"
+    if grep -q 'not found' <<<"$ldd_out"; then
+      echo "refusing to package: $f has missing shared libraries:" >&2
+      grep 'not found' <<<"$ldd_out" >&2
+      return 1
+    fi
+    if grep -iE 'libgtk-4|libwebkit|libX11' <<<"$ldd_out"; then
+      echo "refusing to package: $f unexpectedly links GUI libraries" >&2
+      return 1
+    fi
+  fi
+}
+
 # RS #598: the agent skill ships read-only with the package, next to the daemon (which serves it at GET /skill.md)
 # and under /usr/share. Single source: skills/rsale/SKILL.md. Nothing is ever written under $HOME.
 stage_skill() {
@@ -222,6 +250,12 @@ stage_tree() {
   if [[ -f "$src/rsale-rul-worker" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rsale-rul-worker"
     ln -s "$INSTALL_DIR/rsale-rul-worker" "$root/usr/bin/rsale-rul-worker"
+  fi
+  # RS #742: in-process RLFX v1 worker shared library sits next to the runner in /opt/rsale/librsale_worker.so
+  # (never symlinked into /usr/bin; rsale-rul-worker above stays for rsale-daemon/rsale-cli/rsale-mcp).
+  if [[ -f "$src/librsale_worker.so" ]]; then
+    assert_worker_lib "$src/librsale_worker.so"
+    chmod 0755 "$root$INSTALL_DIR/librsale_worker.so"
   fi
   # RS-V4 #385: pure-Rul WhatsApp worker (wa-rl, 0 Rust, 0 GTK4/X11) sits next to the runner and links into /usr/bin.
   if [[ -f "$src/rsale-wa-worker" ]]; then
@@ -499,4 +533,29 @@ stage_p3_rul_binaries() {
       rm -rf "$tmp_out"
     fi
   done
+
+  # RS #742: stage in-process RLFX v1 shared library librsale_worker.so next to the runner.
+  # Supports RSALE_WORKER_LIB (silent fallback RUSTSALE_WORKER_LIB) or builds via scripts/v4/build-rul-worker-lib.sh.
+  local worker_lib="${RSALE_WORKER_LIB:-${RUSTSALE_WORKER_LIB:-}}"
+  if [[ -n "$worker_lib" ]]; then
+    [[ -f "$worker_lib" ]] || { echo "RSALE_WORKER_LIB=$worker_lib is not a readable file" >&2; return 1; }
+    assert_worker_lib "$worker_lib"
+    install -m 0755 "$worker_lib" "$dest/librsale_worker.so"
+  elif [[ -x "$REPO/scripts/v4/build-rul-worker-lib.sh" ]]; then
+    command -v "$rul_bin" >/dev/null 2>&1 || { echo "rul not found (needed to run scripts/v4/build-rul-worker-lib.sh; set RUL_BIN or RSALE_WORKER_LIB)" >&2; return 1; }
+    tmp_out="$(mktemp -d)"
+    built="$(RUL_BIN="$rul_bin" RUL_TARGET="${RUL_TARGET:-x86_64}" "$REPO/scripts/v4/build-rul-worker-lib.sh" "$tmp_out" | tail -n 1)"
+    if [[ -n "$built" && -f "$built" ]]; then
+      src_bin="$built"
+    elif [[ -f "$tmp_out/librsale_worker.so" ]]; then
+      src_bin="$tmp_out/librsale_worker.so"
+    else
+      rm -rf "$tmp_out"
+      echo "error: scripts/v4/build-rul-worker-lib.sh did not produce librsale_worker.so in $tmp_out" >&2
+      return 1
+    fi
+    assert_worker_lib "$src_bin"
+    install -m 0755 "$src_bin" "$dest/librsale_worker.so"
+    rm -rf "$tmp_out"
+  fi
 }

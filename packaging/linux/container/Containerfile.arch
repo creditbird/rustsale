@@ -1,6 +1,9 @@
-# Build image for the Arch/CachyOS package (.pkg.tar.zst): Arch's own glibc, OpenSSL, GTK 4 and linker libs (#385: 0 Rust).
+# Build image for the Arch/CachyOS package (.pkg.tar.zst): Arch's own glibc, OpenSSL, GTK 4 and linker libs (#385, #742).
 # Used by build-arch-container.sh; nothing of the repo is copied in. makepkg refuses root, so a `builder` user exists.
+# `rust` (>= 1.97 on rolling Arch) is installed solely so `nsh package` can compile & link the external `nshm`
+# dependency `rul-lang/nsh-rul@v0.1.0` (edition = "2024", rust-version = "1.97"); the RSale repo remains 0 Rust.
 FROM archlinux:latest
-RUN pacman -Syu --noconfirm --needed base-devel git curl pkgconf openssl openssl-3 gtk4 webkitgtk-6.0 gstreamer gst-plugins-base clang cmake sqlite libxkbcommon wayland libx11 zstd \
+RUN pacman -Syu --noconfirm --needed base-devel git curl pkgconf openssl openssl-3 gtk4 webkitgtk-6.0 gstreamer gst-plugins-base clang cmake sqlite libxkbcommon wayland libx11 zstd rust \
+    && rustc --version && cargo --version \
     && pacman -Scc --noconfirm \
     && useradd -m builder

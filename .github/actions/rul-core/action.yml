@@ -1,18 +1,18 @@
 name: Install pinned Rul toolchain
 description: >
-  Installs the pinned Rul v1.3.1 toolchain (sha256-checked release tarball) and fetches
+  Installs the pinned Rul v1.3.6 toolchain (sha256-checked release tarball) and fetches
   the matching Rul stdlib (including stdlib/json_tape.rul), exporting RUL_STDLIB_DIR.
 
 inputs:
   rul-version:
     description: Rul release tag for standalone Rul binaries and stdlib (must match rul-*-sha256)
-    default: 'v1.3.1'
+    default: 'v1.3.6'
   rul-linux-x86_64-sha256:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
-    default: '15f6ce3f3f2b6e740bdae180ece605c683b9cfba8529eb161977ab5aaedd39bf'
+    default: '95db1b738a992aafd4d2881298f4ea63afa5c506f405a28f1ba49192b60f96a4'
   rul-macos-aarch64-sha256:
     description: sha256 of rul-macos-aarch64.tar.gz for rul-version (published beside the release asset)
-    default: 'a6ae36826a3b7ed330a222f4fc166bc3e9e8a618b97378ec27dd23451e534cc6'
+    default: '8110c7629b7e53cd8cadfd989f3512cbd2912c586a5f9f4dd5d13d59ffcb1309'
 
 runs:
   using: composite

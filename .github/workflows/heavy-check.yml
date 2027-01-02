@@ -142,6 +142,25 @@ jobs:
       - uses: ./.ci/.github/actions/rul-core
       - name: Export RUL_BIN
         run: echo "RUL_BIN=$(command -v rul)" >> "$GITHUB_ENV"
+      # RS #742: Rust stable (>= 1.97) is installed ONLY so `nsh` can compile & link external `nshm`
+      # `rul-lang/nsh-rul@v0.1.0` into ~/.nsh/builds; repo remains strictly 0 Rust files.
+      - name: Rust stable toolchain (>= 1.97, for external nshm nsh-rul@v0.1.0 link only)
+        if: inputs.package == 'worker-client-tests' || inputs.package == 'worker-conformance'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: nsh & nshm build cache (for nsh/test suites)
+        if: inputs.package == 'worker-client-tests' || inputs.package == 'worker-conformance'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-conformance-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock', 'rul-core/worker/client-tests/nsh.lock') }}
+          restore-keys: |
+            nsh-conformance-${{ runner.os }}-${{ env.NSH_VERSION }}-
+            nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: System deps & install nsh (sha256 pinned, for nsh/test suites)
         if: inputs.package == 'worker-client-tests' || inputs.package == 'worker-conformance'
         run: |
@@ -149,18 +168,25 @@ jobs:
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev sqlite3
-          tmp="$(mktemp -d)"
-          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
-          echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
-          test -x "$tmp/nsh/bin/nsh"
-          rm -rf "$HOME/.nsh"
-          mkdir -p "$HOME/.local/bin"
-          mv "$tmp/nsh" "$HOME/.nsh"
-          ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
-          rm -rf "$tmp"
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"
+            mkdir -p "$HOME/.local/bin"
+            mv "$tmp/nsh" "$HOME/.nsh"
+            ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
+          if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
+            test -f "$lib"
+            echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
       - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader + python3-pil)
         if: inputs.package == 'media' || inputs.package == 'wa'
         run: |
@@ -357,25 +383,57 @@ jobs:
           path: .ci
           sparse-checkout: .github/actions
           persist-credentials: false
+      # RS #742: Rust stable (>= 1.97) is installed ONLY so `nsh package` can link external `nshm`
+      # `rul-lang/nsh-rul@v0.1.0` into ~/.nsh/builds; repo remains strictly 0 Rust files.
+      - name: Rust stable toolchain (>= 1.97, for external nshm nsh-rul@v0.1.0 link only)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: nsh & nshm build cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
+          restore-keys: |
+            nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: System deps (linux)
         if: inputs.platform == 'linux'
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail
-          if [ "$PKG_PLATFORM" = macos ]; then asset=nsh-macos-arm64.tar.gz; sum="$NSH_MACOS_ARM64_SHA256"
-          else asset=nsh-linux-x86_64.tar.gz; sum="$NSH_LINUX_X86_64_SHA256"; fi
-          tmp="$(mktemp -d)"
-          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/${asset}" -o "$tmp/nsh.tar.gz"
-          echo "${sum}  $tmp/nsh.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
-          test -x "$tmp/nsh/bin/nsh"
-          mkdir -p "$HOME/.local/bin"
-          rm -rf "$HOME/.nsh"; mv "$tmp/nsh" "$HOME/.nsh"
-          ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            if [ "$PKG_PLATFORM" = macos ]; then asset=nsh-macos-arm64.tar.gz; sum="$NSH_MACOS_ARM64_SHA256"
+            else asset=nsh-linux-x86_64.tar.gz; sum="$NSH_LINUX_X86_64_SHA256"; fi
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/${asset}" -o "$tmp/nsh.tar.gz"
+            echo "${sum}  $tmp/nsh.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            mkdir -p "$HOME/.local/bin"
+            rm -rf "$HOME/.nsh"; mv "$tmp/nsh" "$HOME/.nsh"
+            ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
       - uses: ./.ci/.github/actions/rul-core
+      - name: Build librsale_worker shared library for target platform (RS #742)
+        run: |
+          set -euo pipefail
+          if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            if [ "$PKG_PLATFORM" = macos ]; then
+              rul_target="aarch64-macos"
+            else
+              rul_target="x86_64"
+            fi
+            lib="$(RUL_TARGET="$rul_target" scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib" | tail -n 1)"
+            test -f "$lib"
+            echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
       - name: nsh package
         working-directory: app
         run: |
@@ -416,19 +474,34 @@ jobs:
           persist-credentials: false
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Workflow's own helper actions (so the tested ref does not need them)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .ci
+          sparse-checkout: .github/actions
+          persist-credentials: false
       - name: Verify app/ is Rust-free (no "rust" in app/nsh.json)
         run: |
           set -euo pipefail
           python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)' \
             || { echo '::error::app/nsh.json still declares "rust"; app-nsh is Rust-free post-#190'; exit 1; }
-      - name: nsh cache (binary, TypeScript 7, components, fonts)
+      # RS #742: Rust stable (>= 1.97) is installed ONLY so `nsh` can compile & link external `nshm`
+      # `rul-lang/nsh-rul@v0.1.0` into ~/.nsh/builds; repo remains strictly 0 Rust files.
+      - name: Rust stable toolchain (>= 1.97, for external nshm nsh-rul@v0.1.0 link only)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: nsh & nshm build cache (binary, TypeScript 7, components, fonts, nsh-rul builds)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.nsh
             ~/.local/bin/nsh
             ~/.cache/nsh
-          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.lock') }}
+          restore-keys: |
+            nsh-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail
@@ -446,6 +519,19 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
+      - uses: ./.ci/.github/actions/rul-core
+      - name: Build worker binary & librsale_worker.so for app-nsh (RS #742)
+        run: |
+          set -euo pipefail
+          if [ -x scripts/v4/build-rul-worker.sh ]; then
+            exe="$(scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/worker-host" | tail -n 1)"
+            echo "$(dirname "$exe")" >> "$GITHUB_PATH"
+          fi
+          if [ -x scripts/v4/build-rul-worker-lib.sh ]; then
+            lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker-lib.sh "$RUNNER_TEMP/worker-lib-host" | tail -n 1)"
+            test -f "$lib"
+            echo "RSALE_WORKER_LIB=$lib" >> "$GITHUB_ENV"
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.11
