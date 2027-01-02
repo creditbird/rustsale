@@ -65,6 +65,25 @@ ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
 ffi c_memcpy "libc.so.6" "memcpy" (mut, i, i) -> i64;
 ffi c_exit "libc.so.6" "_exit" (i) -> void;
+ffi c_dlsym "libc.so.6" "dlsym" (i, nul) -> i64;
+ffi c_memchr "libc.so.6" "memchr" (mut, i, i) -> i64;
+ffi c_fa_init "libc.so.6" "posix_spawn_file_actions_init" (mut) -> i32;
+ffi c_fa_destroy "libc.so.6" "posix_spawn_file_actions_destroy" (mut) -> i32;
+ffi c_fa_addopen "libc.so.6" "posix_spawn_file_actions_addopen" (mut, i, nul, i, i) -> i32;
+ffi c_fa_addclosefrom "libc.so.6" "posix_spawn_file_actions_addclosefrom_np" (mut, i) -> i32;
+ffi c_attr_init "libc.so.6" "posix_spawnattr_init" (mut) -> i32;
+ffi c_attr_destroy "libc.so.6" "posix_spawnattr_destroy" (mut) -> i32;
+ffi c_attr_setflags "libc.so.6" "posix_spawnattr_setflags" (mut, i) -> i32;
+ffi c_spawnp "libc.so.6" "posix_spawnp" (mut, nul, ro, ro, ro, i) -> i32;
+ffi c_waitpid "libc.so.6" "waitpid" (i, mut, i) -> i32;
+
+// CLI browser launcher strings (posix_spawnp + POSIX_SPAWN_SETSID, 0 fork)
+data E_NO_BRW str "RSALE_OAUTH_NO_BROWSER";
+data P_DEVNULL str "/dev/null";
+data P_ENVIRON str "environ";
+data P_XDG str "xdg-open";
+data P_OPEN str "open";
+data P_EXPLORER str "explorer.exe";
 
 // CLI output strings
 data S_VER str "rsale-license-worker 0.1.0\n";
@@ -140,6 +159,11 @@ const IN_ENV = 1061120;   // 256 B env var name scratch
 const IN_ID = 1080000;    // 256 B raw JSON id
 const IN_OP = 1080256;    // 256 B unescaped op name
 const IN_NUM = 1090000;   // 64 B decimal formatting scratch
+const IN_SPAWN = 1090560; // 8192 B posix_spawnp scratch (strings, argv, pid, envp, url)
+const OUT_SPAWN = 1040000;// 1024 B file_actions/attr/devnull scratch in lm_out (distinct region)
+
+const OA_URL_LEN = 168;
+const ST_URL = 525056;
 
 // lm.meta indices (64 i64)
 const LM_FILL = 0;
@@ -292,6 +316,88 @@ func jsrc_zero(ln) {
   return 0;
 }
 
+func put_u64le_in(off, v) {
+  lm_in[off] = v & 255;
+  lm_in[off + 1] = (v >> 8) & 255;
+  lm_in[off + 2] = (v >> 16) & 255;
+  lm_in[off + 3] = (v >> 24) & 255;
+  lm_in[off + 4] = (v >> 32) & 255;
+  lm_in[off + 5] = (v >> 40) & 255;
+  lm_in[off + 6] = (v >> 48) & 255;
+  lm_in[off + 7] = (v >> 56) & 255;
+  return 0;
+}
+
+func spawn_browser_prog(prog_off, prog_len, url_len) {
+  // Layout in lm_in[IN_SPAWN..]:
+  //   +0: "/dev/null\0" (10B), +16: "environ\0" (8B), +32: prog\0 (32B), +64: argv[3] (24B), +128: url\0 (<=4096B)
+  // Layout in lm_out[OUT_SPAWN..]:
+  //   +0: "/dev/null\0" (10B), +32: pid (4B), +40: envp (8B), +64: file_actions (256B), +320: spawnattr (384B)
+  let i = 0;
+  while (i < P_DEVNULL.len) { lm_in[IN_SPAWN + i] = cd[P_DEVNULL.off + i]; lm_out[OUT_SPAWN + i] = cd[P_DEVNULL.off + i]; i += 1; }
+  lm_in[IN_SPAWN + P_DEVNULL.len] = 0;
+  lm_out[OUT_SPAWN + P_DEVNULL.len] = 0;
+  i = 0;
+  while (i < P_ENVIRON.len) { lm_in[IN_SPAWN + 16 + i] = cd[P_ENVIRON.off + i]; i += 1; }
+  lm_in[IN_SPAWN + 16 + P_ENVIRON.len] = 0;
+  i = 0;
+  while (i < prog_len) { lm_in[IN_SPAWN + 32 + i] = cd[prog_off + i]; i += 1; }
+  lm_in[IN_SPAWN + 32 + prog_len] = 0;
+  i = 0;
+  while (i < url_len) { lm_in[IN_SPAWN + 128 + i] = lstate[ST_URL + i]; i += 1; }
+  lm_in[IN_SPAWN + 128 + url_len] = 0;
+
+  let base = c_memchr(@lm_in(IN_SPAWN, 16), 47, 16);
+  if (base == 0) { return -1; }
+  put_u64le_in(IN_SPAWN + 64, base + 32);
+  put_u64le_in(IN_SPAWN + 72, base + 128);
+  put_u64le_in(IN_SPAWN + 80, 0);
+
+  let envp = 0;
+  let sym = c_dlsym(0, @lm_in(IN_SPAWN + 16, P_ENVIRON.len + 1));
+  if (sym != 0) {
+    c_memcpy(@lm_out(OUT_SPAWN + 40, 8), sym, 8);
+    envp = lm_out[OUT_SPAWN + 40]
+      | (lm_out[OUT_SPAWN + 41] << 8)
+      | (lm_out[OUT_SPAWN + 42] << 16)
+      | (lm_out[OUT_SPAWN + 43] << 24)
+      | (lm_out[OUT_SPAWN + 44] << 32)
+      | (lm_out[OUT_SPAWN + 45] << 40)
+      | (lm_out[OUT_SPAWN + 46] << 48)
+      | (lm_out[OUT_SPAWN + 47] << 56);
+  }
+
+  lm_out[OUT_SPAWN + 32] = 0; lm_out[OUT_SPAWN + 33] = 0; lm_out[OUT_SPAWN + 34] = 0; lm_out[OUT_SPAWN + 35] = 0;
+
+  i = 0; while (i < 640) { lio[i] = 0; i += 1; }
+  if (c_fa_init(@lio(0, 256)) != 0) { return -1; }
+  c_fa_addopen(@lio(0, 256), 0, @lm_in(IN_SPAWN, P_DEVNULL.len + 1), 0, 0);
+  c_fa_addopen(@lio(0, 256), 1, @lm_in(IN_SPAWN, P_DEVNULL.len + 1), 1, 0);
+  c_fa_addopen(@lio(0, 256), 2, @lm_in(IN_SPAWN, P_DEVNULL.len + 1), 1, 0);
+  c_fa_addclosefrom(@lio(0, 256), 3);
+  if (c_attr_init(@lio(256, 384)) != 0) {
+    c_fa_destroy(@lio(0, 256));
+    return -1;
+  }
+  c_attr_setflags(@lio(256, 384), 128); // POSIX_SPAWN_SETSID
+  let rc = c_spawnp(@lm_out(OUT_SPAWN + 32, 4), @lm_in(IN_SPAWN + 32, prog_len + 1), @lio(0, 256), @lio(256, 384), @lm_in(IN_SPAWN + 64, 24), envp);
+  c_attr_destroy(@lio(256, 384));
+  c_fa_destroy(@lio(0, 256));
+  i = 0; while (i < 640) { lio[i] = 0; i += 1; }
+  return rc;
+}
+
+func try_open_browser_cli() {
+  let n = getenv_to_in(E_NO_BRW.off, E_NO_BRW.len, IN_SPAWN, 16);
+  if (n == 1 && lm_in[IN_SPAWN] == 49) { return 0; }
+  let ulen = lmeta[OA_URL_LEN];
+  if (ulen <= 0 || ulen > 4000) { return 0; }
+  if (spawn_browser_prog(P_XDG.off, P_XDG.len, ulen) == 0) { return 0; }
+  if (spawn_browser_prog(P_OPEN.off, P_OPEN.len, ulen) == 0) { return 0; }
+  spawn_browser_prog(P_EXPLORER.off, P_EXPLORER.len, ulen);
+  return 0;
+}
+
 func handle_line(rlen) {
   let ln = rlen;
   if (ln > 0 && lm_in[ln - 1] == 13) { ln -= 1; }
@@ -427,6 +533,9 @@ func handle_line(rlen) {
     p += rc;
     lm_out[p] = 125; lm_out[p + 1] = 10; p += 2;
     write_all(1, 0, p);
+    if (opc == 4) {
+      try_open_browser_cli();
+    }
   }
   flush_events();
   return 0;
@@ -691,6 +800,8 @@ export func main() {
       if (lic::poll_tick(mono_ms()) > 0) {
         flush_events();
       }
+      // Non-blocking reap of any detached browser helper (WNOHANG=1)
+      c_waitpid(-1, @lm_out(OUT_SPAWN + 32, 4), 1);
     }
   }
 

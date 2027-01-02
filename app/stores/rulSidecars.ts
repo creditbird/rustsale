@@ -1,5 +1,5 @@
 /**
- * RS-V4 #380 (M4) & RS #743 (Wave 2): reactive store & RPC routers for the 4 pure-Rul sidecars
+ * RS-V4 #380 (M4), RS #743 (Wave 2), & RS #744 (Wave 3): reactive store & RPC routers for the 4 pure-Rul sidecars
  * (`license`, `util`, `scraper`, `media`).
  *
  * Transport routing order (`callRulSidecar` & `ensureMediaWorkerReady`):
@@ -10,17 +10,18 @@
  *   3. `useEngineCaller` (`hasEngineCallerOverride()` without sidecar overrides) -> fallback `callEngine`
  *      (`ensureMediaWorkerReady` is a no-op).
  *   4. Production default:
- *      - `"media"` & `"util"`: in-process `nsh-rul` (`RLFX` v1 `RulInProcessSidecar` over `librsale_media` /
- *        `librsale_util`, zero `process.spawn` cold start, zero 45 s idle-reap, RS #451 `media.sweepSpools`,
- *        RS #740 per-user `close()` cleanup).
- *      - `"license"` & `"scraper"`: persistent child-process `RulSidecarClient` (scheduled for Wave 3 `#744`).
+ *      - `"media"`, `"util"`, & `"license"`: in-process `nsh-rul` (`RLFX` v1 `RulInProcessSidecar` over
+ *        `librsale_media` / `librsale_util` / `librsale_license`, zero `process.spawn` cold start,
+ *        zero 45 s idle-reap, RS #451 `media.sweepSpools`, RS #740 per-user `close()` cleanup while
+ *        keeping `"license"` pinned to root `<baseDataDir>` across sign-out / user switch).
+ *      - `"scraper"`: persistent child-process `RulSidecarClient`.
  */
 import process from "process";
 import { signal } from "nsh";
 import {
-  IN_PROCESS_SIDECAR_KINDS,
-  type InProcessSidecarKind,
-  isInProcessSidecarKind,
+  IN_PROCESS_RUL_SIDECAR_KINDS,
+  type InProcessRulSidecarKind,
+  isInProcessRulSidecarKind,
 } from "../sidecars/locate";
 import {
   RUL_SIDECAR_KINDS,
@@ -163,11 +164,12 @@ export function useRulSidecarFactory(kind: RulSidecarKind, factory: RulSidecarFa
 }
 
 /**
- * Tests only: inject in-process `nsh-rul` options (`openRulModule`, `rulModule`, `libPath`, `env`, `platform`,
- * `timers`, `reapIntervalMs`, `onCoreEvent`) for `"media"` or `"util"`. Reset by `resetAllRulSidecarOverrides()`.
+ * Tests only: inject in-process `nsh-rul` options (`openRulModule`, `rulModule`, `openUrlFn`, `libPath`, `env`,
+ * `platform`, `timers`, `reapIntervalMs`, `onCoreEvent`) for `"media"`, `"util"`, or `"license"`.
+ * Reset by `resetAllRulSidecarOverrides()`.
  */
 export function useInProcessSidecarOptions(
-  kind: InProcessSidecarKind,
+  kind: InProcessRulSidecarKind,
   opts: Partial<RulInProcessSidecarOptions> | null,
 ): void {
   const s = slots[kind];
@@ -199,7 +201,7 @@ export function resetAllRulSidecarOverrides(): void {
     useRulSidecarCaller(kind, null);
     useRulSidecarFactory(kind, null);
   }
-  for (const kind of IN_PROCESS_SIDECAR_KINDS) {
+  for (const kind of IN_PROCESS_RUL_SIDECAR_KINDS) {
     useInProcessSidecarOptions(kind, null);
   }
 }
@@ -231,9 +233,9 @@ export function rulSidecarClient(
   return c;
 }
 
-/** Returns (or lazily creates) the in-process `RulInProcessSidecar` for `"media"` or `"util"` (`RS #743`). */
+/** Returns (or lazily creates) the in-process `RulInProcessSidecar` for `"media"`, `"util"`, or `"license"` (`RS #743`/`#744`). */
 export function rulInProcessSidecar(
-  kind: InProcessSidecarKind,
+  kind: InProcessRulSidecarKind,
   opts: Partial<Omit<RulInProcessSidecarOptions, "kind">> = {},
 ): RulInProcessSidecar {
   const s = slots[kind];
@@ -271,7 +273,7 @@ export function startRulSidecar(
   opts: Partial<Omit<RulSidecarClientOptions, "kind">> = {},
 ): void {
   const s = slots[kind];
-  if (s.factory === null && isInProcessSidecarKind(kind)) {
+  if (s.factory === null && isInProcessRulSidecarKind(kind)) {
     try {
       const ip = rulInProcessSidecar(kind, opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {});
       void ip.ensureReady().catch((e: unknown) => {
@@ -392,7 +394,8 @@ async function readySidecar(kind: RulSidecarKind): Promise<RulSidecarClient> {
 /**
  * Calls one op on the given pure-Rul sidecar.
  * Priority: `useRulSidecarCaller` -> `useRulSidecarFactory` -> `useEngineCaller` fallback ->
- * in-process `RulInProcessSidecar` for `"media"` & `"util"` (`RS #743`) or `RulSidecarClient` for `"license"` & `"scraper"`.
+ * in-process `RulInProcessSidecar` for `"media"`, `"util"`, & `"license"` (`RS #743`/`#744`)
+ * or `RulSidecarClient` for `"scraper"`.
  */
 export async function callRulSidecar(
   kind: RulSidecarKind,
@@ -407,7 +410,7 @@ export async function callRulSidecar(
     return c.call(op, args, o);
   }
   if (s.inProcessOpts === null && hasEngineCallerOverride()) return callEngine(op, args, o);
-  if (isInProcessSidecarKind(kind)) {
+  if (isInProcessRulSidecarKind(kind)) {
     let ip: RulInProcessSidecar;
     try {
       ip = rulInProcessSidecar(kind);

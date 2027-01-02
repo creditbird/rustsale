@@ -368,6 +368,20 @@ jobs:
             if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
             echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
+          for w3spec in \
+            "campaigns:scripts/v4/build-rul-campaigns-lib.sh:librsale_campaigns.so:RSALE_CAMPAIGNS_LIB" \
+            "fb-poller:scripts/v4/build-rul-fb-poller-lib.sh:librsale_fb_poller.so:RSALE_FB_POLLER_LIB" \
+            "license:scripts/v4/build-rul-license-lib.sh:librsale_license.so:RSALE_LICENSE_LIB"; do
+            IFS=':' read -r w3slug w3script w3name w3env <<< "$w3spec"
+            if [ -x "$w3script" ]; then
+              w3_lib="$(RUL_TARGET=x86_64 "$w3script" "$RUNNER_TEMP/${w3slug}-lib" | tail -n 1)"
+              test -f "$w3_lib"
+              if ldd "$w3_lib" | grep "not found"; then echo "$w3name has missing libs" >&2; exit 1; fi
+              if ldd "$w3_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3name links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+              if nm -D "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "$w3name unexpectedly references fork" >&2; exit 1; fi
+              echo "${w3env}=${w3_lib}" >> "$GITHUB_ENV"
+            fi
+          done
           if [ -x scripts/v4/build-rul-campaign-scheduler.sh ]; then
             csched_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-campaign-scheduler.sh "$RUNNER_TEMP/campaign-scheduler" | tail -n 1)"
             test -x "$csched_bin"
@@ -784,6 +798,19 @@ jobs:
             if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
             if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
           fi
+          for w3spec in \
+            "campaigns:scripts/v4/build-rul-campaigns-lib.sh:librsale_campaigns.so" \
+            "fb-poller:scripts/v4/build-rul-fb-poller-lib.sh:librsale_fb_poller.so" \
+            "license:scripts/v4/build-rul-license-lib.sh:librsale_license.so"; do
+            IFS=':' read -r w3slug w3script w3name <<< "$w3spec"
+            if [ -x "$w3script" ]; then
+              w3_lib="$(RUL_TARGET=x86_64 "$w3script" "$RUNNER_TEMP/${w3slug}-lib" | tail -n 1)"
+              test -f "$w3_lib"
+              if ldd "$w3_lib" | grep "not found"; then echo "$w3name has missing libs" >&2; exit 1; fi
+              if ldd "$w3_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3name links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+              if nm -D "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "$w3name unexpectedly references fork" >&2; exit 1; fi
+            fi
+          done
 
   # RS-V4 #430 (follow-up N1 from #428 / PR #429): fast Ubuntu 24.04 (libsqlite3 3.45.1) gate for
   # backup_restore, util worker, and CLI pure-Rul suites so SQLite 3.45.1 incompatibilities cannot reach master.
@@ -1012,15 +1039,36 @@ jobs:
             echo "RSALE_MCP_BIN=$mcp_bin"
             echo "RUSTSALE_MCP_BIN=$mcp_bin"
           } >> "$GITHUB_ENV"
+          for w3spec in \
+            "campaigns:scripts/v4/build-rul-campaigns-lib.sh:librsale_campaigns.so:RSALE_CAMPAIGNS_LIB" \
+            "license:scripts/v4/build-rul-license-lib.sh:librsale_license.so:RSALE_LICENSE_LIB"; do
+            IFS=':' read -r w3slug w3script w3name w3env <<< "$w3spec"
+            if [ -x "$w3script" ]; then
+              w3_lib="$(RUL_TARGET=x86_64 "$w3script" "$RUNNER_TEMP/${w3slug}-lib" | tail -n 1)"
+              test -f "$w3_lib"
+              if ldd "$w3_lib" | grep "not found"; then echo "$w3name has missing libs" >&2; exit 1; fi
+              if ldd "$w3_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3name links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+              if nm -D "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "$w3name unexpectedly references fork" >&2; exit 1; fi
+              echo "${w3env}=${w3_lib}" >> "$GITHUB_ENV"
+            fi
+          done
       - name: Run auxiliary worker E2E suites (fail on silent skip)
         run: |
           set -euo pipefail
+          echo "RSALE_CAMPAIGNS_LIB=${RSALE_CAMPAIGNS_LIB:-<unset>}"
+          echo "RSALE_LICENSE_LIB=${RSALE_LICENSE_LIB:-<unset>}"
           suites=(
             rul-core/cli/leads_import_parallel.e2e.test.ts
             rul-core/campaigns/tests/campaign_scheduler.test.ts
             rul-core/license/tests/license_worker.e2e.test.ts
             rul-core/mcp/tests/mcp.e2e.test.ts
           )
+          if [ -f rul-core/campaigns/tests/rlfx_shared_744.test.ts ]; then
+            suites+=(rul-core/campaigns/tests/rlfx_shared_744.test.ts)
+          fi
+          if [ -f rul-core/license/tests/rlfx_shared_744.test.ts ]; then
+            suites+=(rul-core/license/tests/rlfx_shared_744.test.ts)
+          fi
           NO_COLOR=1 bun test "${suites[@]}" 2>&1 | tee "$RUNNER_TEMP/aux-workers-e2e.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/aux-workers-e2e.log"; then
             echo "::error::One or more aux-workers-e2e tests were silently skipped in CI" >&2
@@ -1108,7 +1156,7 @@ jobs:
           bun-version: 1.3.11
       - name: Rul core (install rul, stdlib)
         uses: ./.github/actions/rul-core
-      - name: Build rsale-fb-poller and rsale-rul-worker once
+      - name: Build rsale-fb-poller, rsale-rul-worker, and librsale_fb_poller.so once
         run: |
           set -euo pipefail
           fb_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-fb-poller.sh "$RUNNER_TEMP/fb-poller" | tail -n 1)"
@@ -1121,9 +1169,19 @@ jobs:
             echo "RSALE_WORKER_BIN=$worker_bin"
             echo "RUSTSALE_WORKER_BIN=$worker_bin"
           } >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-fb-poller-lib.sh ]; then
+            fb_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-fb-poller-lib.sh "$RUNNER_TEMP/fb-poller-lib" | tail -n 1)"
+            test -f "$fb_lib"
+            if ldd "$fb_lib" | grep "not found"; then echo "librsale_fb_poller.so has missing libs" >&2; exit 1; fi
+            if ldd "$fb_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_fb_poller.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if nm -D "$fb_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$fb_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_fb_poller.so unexpectedly references fork" >&2; exit 1; fi
+            echo "RSALE_FB_POLLER_LIB=$fb_lib" >> "$GITHUB_ENV"
+          fi
       - name: Run rul-core/facebook/tests/ (fail on silent skip)
         run: |
           set -euo pipefail
+          echo "RSALE_FB_POLLER_BIN=${RSALE_FB_POLLER_BIN}"
+          echo "RSALE_FB_POLLER_LIB=${RSALE_FB_POLLER_LIB:-<unset>}"
           NO_COLOR=1 bun test rul-core/facebook/tests/ 2>&1 | tee "$RUNNER_TEMP/facebook-e2e.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/facebook-e2e.log"; then
             echo "::error::One or more facebook-e2e tests were silently skipped in CI" >&2
@@ -1132,6 +1190,9 @@ jobs:
           for f in rul-core/facebook/tests/*.test.ts; do
             grep -Fq "$f" "$RUNNER_TEMP/facebook-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
           done
+          if [ -f rul-core/facebook/tests/rlfx_shared_744.test.ts ]; then
+            grep -Fq "rul-core/facebook/tests/rlfx_shared_744.test.ts" "$RUNNER_TEMP/facebook-e2e.log" || { echo "::error::did not run: rul-core/facebook/tests/rlfx_shared_744.test.ts" >&2; exit 1; }
+          fi
           {
             echo "### rul-core/facebook/tests"
             echo '```'

@@ -202,36 +202,29 @@ test("FacebookHubScreen: fb-poll-comments-now blocks double-click, shows toast, 
   };
   let logsFetchCount = 0;
   let healthFetchCount = 0;
-  const pollerRuns: { program: string; args: string[] }[] = [];
+  const pollerRuns: Array<{ dataDir?: string }> = [];
   let enteredManualRun: () => void = () => undefined;
   const manualRunEntered = new Promise<void>((resolve) => {
     enteredManualRun = resolve;
   });
-  let releaseManualRun: (out: PollerRunOutput) => void = () => undefined;
-  let nextRunResult: PollerRunOutput | null = null;
+  let releaseManualRun: (stats: Record<string, unknown>) => void = () => undefined;
+  let nextPollError: string | null = null;
 
   const app = await openTestApp({
     entry: "./harness/MolFacebookPollerApp.tsx",
-    modules: {
-      process: {
-        "default.run": (program: string, args: string[]) => {
-          if (program === "/opt/rsale/rsale-fb-poller") {
-            pollerRuns.push({ program, args });
-            if (nextRunResult !== null) {
-              const r = nextRunResult;
-              nextRunResult = null;
-              return Promise.resolve(r);
-            }
-            enteredManualRun();
-            return new Promise<PollerRunOutput>((resolve) => {
-              releaseManualRun = resolve;
-            });
-          }
-          return Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "" });
-        },
-      },
-    },
     overrides: {
+      "Engine.fb.pollOnce": (args: { dataDir?: string } = {}) => {
+        pollerRuns.push(args);
+        if (nextPollError !== null) {
+          const msg = nextPollError;
+          nextPollError = null;
+          throw new Error(msg);
+        }
+        enteredManualRun();
+        return new Promise<Record<string, unknown>>((resolve) => {
+          releaseManualRun = resolve;
+        });
+      },
       "Facebook.accounts": () => [{ ...account }],
       "Facebook.scheduledPosts": () => [],
       "Facebook.commentAutomations": () => [
@@ -287,9 +280,9 @@ test("FacebookHubScreen: fb-poll-comments-now blocks double-click, shows toast, 
     expect(app.enabled("id:fb-poll-comments-now")).toBe(false);
     await expect(app.press("id:fb-poll-comments-now")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(pollerRuns.length).toBe(1);
-    expect(pollerRuns[0].args).toEqual(["--data-dir", dir, "--once"]);
+    expect(pollerRuns[0]?.dataDir).toBe(dir);
 
-    // Simulate poller writing a new comment log before exiting 0.
+    // Simulate poller writing a new comment log before completing.
     logs = [
       {
         id: 701,
@@ -311,11 +304,15 @@ test("FacebookHubScreen: fb-poll-comments-now blocks double-click, shows toast, 
     ];
   } finally {
     releaseManualRun({
-      code: 0,
-      signal: null,
-      stdout:
-        '{"ok":{"pages_polled":1,"posts_scanned":1,"comments_seen":1,"matched":1,"liked":1,"public_replied":1,"private_replied":1,"skipped":0,"failed":0}}\n',
-      stderr: "",
+      pages_polled: 1,
+      posts_scanned: 1,
+      comments_seen: 1,
+      matched: 1,
+      liked: 1,
+      public_replied: 1,
+      private_replied: 1,
+      skipped: 0,
+      failed: 0,
     });
   }
   await firstPress;
@@ -328,13 +325,8 @@ test("FacebookHubScreen: fb-poll-comments-now blocks double-click, shows toast, 
   expect(logsFetchCount).toBe(logsBeforeManual + 1);
   expect(healthFetchCount).toBe(healthBeforeManual + 1);
 
-  // Error exit shows danger toast and re-enables button.
-  nextRunResult = {
-    code: 1,
-    signal: null,
-    stdout: "",
-    stderr: "vault key missing",
-  };
+  // Error failure shows danger toast and re-enables button.
+  nextPollError = "vault key missing";
   await app.press("id:fb-poll-comments-now");
   await app.waitUntil(() => has(app, "vault key missing"));
   await app.waitUntil(() => has(app, "Quét bình luận ngay"));

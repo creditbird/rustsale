@@ -30,6 +30,7 @@ const sources = [
   "license/wl/lic_oauth.wl",
   "license/wl/license.wl",
   "license/wl/license_main.wl",
+  "license/wl/license_rlfx.wl",
   "media/wl/media_path.wl",
   "scraper/wl/scraper_gc.wl",
   "scraper/wl/scraper_email.wl",

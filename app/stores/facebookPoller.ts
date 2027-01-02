@@ -1,20 +1,23 @@
 /**
- * RS-V4 #356: Background & on-demand runner for the pure-Rul Facebook Comment Automation poller
- * (`/opt/rsale/rsale-fb-poller`).
+ * RS-V4 #356 & RS #744 (Wave 3): Background & on-demand runner for the pure-Rul Facebook Comment
+ * Automation & Messenger sync poller running in-process via `nsh-rul` (`librsale_fb_poller.{so,dylib,dll}`).
  *
  * - Mounted once in `app/Shell.tsx` via `startFacebookCommentPoller()`, polling every 30 s with a
- *   strict single-flight guard so overlapping ticks or rapid button presses never spawn concurrent pollers.
- * - Runs `/opt/rsale/rsale-fb-poller --data-dir <dataDir> --once` via `process.run`; NSH passes
- *   the 7 desktop-session environment variables in `app/nsh.json` (`capabilities.process.env`) so the
- *   OS keyring works without TSX ever reading `process.env`.
+ *   strict single-flight guard so overlapping ticks or rapid button presses never run concurrent pollers.
+ * - Production invokes `fb.pollOnce` in-process over `RulInProcessSidecar("fb_poller")`, receiving
+ *   `conversation-invalidated` NDJSON events via `RWR1_OK_WITH_EVENTS = 4` (`RS #432`/`#437`) without
+ *   spawning any OS child process.
  * - Emits `facebook-comments-polled` through `emitCoreEvent` when new comments match or errors occur
  *   (or after any manual poll) so `FacebookHubScreen.tsx` refreshes `commentLogs` and `pageHealth`.
+ * - RS #740: cached `RulInProcessSidecar("fb_poller")` closes cleanly whenever `userDataDir` changes or
+ *   `resetFacebookPollerState()` runs on sign-out / user switch.
  */
-import process from "process";
 import { signal } from "nsh";
+import { RulInProcessSidecar, type RulInProcessSidecarOptions } from "../sidecars/rulTransport";
 import { currentActiveDataDir } from "./core";
 import { Facebook } from "./coreBridge";
 import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
+import { callEngine, hasEngineCallerOverride } from "./engineOps";
 import { isAuthGateBlocked } from "./license";
 import { registerUserMemoryResetter } from "./userWorkspace";
 
@@ -25,6 +28,9 @@ export const FB_POLLER_IDLE_INTERVAL_MS = 120_000;
 /** RS #424: the first multi-page history sync of a freshly connected Fanpage needs more than 25 s. */
 const DEFAULT_RUN_TIMEOUT_MS = 45_000;
 const MAX_MESSENGER_UPDATED_IDS = 50;
+/** Legacy install dir kept strictly for `deps.run` unit-test compatibility (never spawned in production). */
+const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
+const LEGACY_FB_POLLER_BIN = `${LEGACY_RSALE_OPT_DIR}/rsale-fb-poller`;
 
 const FB_ACCOUNT_WAKE_EVENTS: ReadonlySet<string> = new Set([
   FB_ACCOUNT_UPDATED_EVENT,
@@ -61,7 +67,10 @@ export interface PollerRunOutput {
 }
 
 export interface FacebookPollerDeps {
-  run: (program: string, args: string[], options: { timeoutMs: number }) => Promise<PollerRunOutput>;
+  /** Tests only: legacy child-process runner mock. Production uses in-process `RulInProcessSidecar("fb_poller")`. */
+  run?: (program: string, args: string[], options: { timeoutMs: number }) => Promise<PollerRunOutput>;
+  /** Tests only: custom options forwarded to in-process `RulInProcessSidecar("fb_poller")`. */
+  inProcessOpts?: Partial<RulInProcessSidecarOptions>;
   hasActiveFacebookPages?: () => Promise<boolean>;
   dataDir: () => string | null;
   emit: (name: string, payload: unknown) => void;
@@ -79,8 +88,62 @@ export const pollingComments = signal(false);
 
 let overrideDeps: Partial<FacebookPollerDeps> | null = null;
 let inFlight: Promise<FacebookPollResult> | null = null;
+let cachedFbPollerSidecar: RulInProcessSidecar | null = null;
+let cachedFbPollerSidecarOpts: Partial<RulInProcessSidecarOptions> | undefined = undefined;
+let activePollInvalidations: ConversationInvalidatedData[] | null = null;
 const activeWakers = new Set<() => void>();
 const activeResetters = new Set<() => void>();
+
+function getFbPollerSidecar(
+  dir: string,
+  inProcessOpts?: Partial<RulInProcessSidecarOptions>,
+): RulInProcessSidecar {
+  if (
+    cachedFbPollerSidecar !== null &&
+    !cachedFbPollerSidecar.isClosed &&
+    cachedFbPollerSidecar.dataDir === dir &&
+    cachedFbPollerSidecarOpts === inProcessOpts
+  ) {
+    return cachedFbPollerSidecar;
+  }
+  if (cachedFbPollerSidecar !== null) {
+    const stale = cachedFbPollerSidecar;
+    cachedFbPollerSidecar = null;
+    cachedFbPollerSidecarOpts = undefined;
+    void stale.close().catch(() => undefined);
+  }
+  const userOnCoreEvent = inProcessOpts?.onCoreEvent;
+  const inst = new RulInProcessSidecar({
+    ...(inProcessOpts ?? {}),
+    kind: "fb_poller",
+    dataDir: dir,
+    onCoreEvent: (name, payload) => {
+      if (name === "conversation-invalidated") {
+        const normalized = normalizeInvalidationEventData(payload);
+        if (
+          normalized !== null &&
+          activePollInvalidations !== null &&
+          activePollInvalidations.length < MAX_MESSENGER_UPDATED_IDS
+        ) {
+          activePollInvalidations.push(normalized);
+        }
+      }
+      userOnCoreEvent?.(name, payload);
+    },
+  });
+  cachedFbPollerSidecar = inst;
+  cachedFbPollerSidecarOpts = inProcessOpts;
+  return inst;
+}
+
+/** Closes the cached in-process `fb_poller` `RulInProcessSidecar` (if open) and waits for teardown. */
+export async function closeFacebookPollerSidecar(): Promise<void> {
+  if (cachedFbPollerSidecar === null) return;
+  const stale = cachedFbPollerSidecar;
+  cachedFbPollerSidecar = null;
+  cachedFbPollerSidecarOpts = undefined;
+  await stale.close().catch(() => undefined);
+}
 
 function emptyPollStats(): FacebookPollStats {
   return {
@@ -127,7 +190,6 @@ async function defaultHasActiveFacebookPages(): Promise<boolean> {
 
 export function realFacebookPollerDeps(): FacebookPollerDeps {
   return {
-    run: (program, args, options) => process.run(program, args, options) as Promise<PollerRunOutput>,
     hasActiveFacebookPages: defaultHasActiveFacebookPages,
     dataDir: () => currentActiveDataDir(),
     emit: emitCoreEvent,
@@ -140,19 +202,23 @@ export function realFacebookPollerDeps(): FacebookPollerDeps {
   };
 }
 
-/** Resets transient Facebook poller RAM state on sign-out / account switch (`RS #740`). */
+/** Resets transient Facebook poller RAM state and closes the in-process sidecar on sign-out / account switch (`RS #740`/`#744`). */
 export function resetFacebookPollerState(): void {
   inFlight = null;
+  activePollInvalidations = null;
   pollingComments.set(false);
+  void closeFacebookPollerSidecar();
 }
 
 registerUserMemoryResetter(resetFacebookPollerState);
 
-/** Tests only: override process runner / timers / dataDir without spawning a real binary. */
+/** Tests only: override runner / inProcessOpts / timers / dataDir without loading a real binary. */
 export function useFacebookPollerDeps(deps: Partial<FacebookPollerDeps> | null): void {
   overrideDeps = deps;
   inFlight = null;
+  activePollInvalidations = null;
   pollingComments.set(false);
+  void closeFacebookPollerSidecar();
 }
 
 /** Wakes any running background Facebook poller immediately (e.g. after connecting a new Fanpage). */
@@ -163,14 +229,19 @@ export function wakeFacebookPoller(): void {
 function resolveDeps(deps?: Partial<FacebookPollerDeps>): FacebookPollerDeps {
   const base = realFacebookPollerDeps();
   const hasCustomRun = deps?.run !== undefined || overrideDeps?.run !== undefined;
+  const hasCustomInProcess = deps?.inProcessOpts !== undefined || overrideDeps?.inProcessOpts !== undefined;
   const explicitGate = deps?.hasActiveFacebookPages ?? overrideDeps?.hasActiveFacebookPages;
   return {
     ...base,
     ...(overrideDeps ?? {}),
     ...(deps ?? {}),
-    // Keep backwards compatibility with tests that mock `run` without supplying `hasActiveFacebookPages`.
+    // Keep backwards compatibility with tests that mock `run` or `inProcessOpts` without supplying `hasActiveFacebookPages`.
     hasActiveFacebookPages:
-      explicitGate !== undefined ? explicitGate : hasCustomRun ? undefined : base.hasActiveFacebookPages,
+      explicitGate !== undefined
+        ? explicitGate
+        : hasCustomRun || hasCustomInProcess
+          ? undefined
+          : base.hasActiveFacebookPages,
   };
 }
 
@@ -206,6 +277,42 @@ function posIntOrNull(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
 }
 
+function normalizeInvalidationEventData(d: unknown): ConversationInvalidatedData | null {
+  if (d === null || typeof d !== "object" || Array.isArray(d)) return null;
+  const r = d as Record<string, unknown>;
+  const conversationId = posIntOrNull(r.conversationId);
+  const reasonText = typeof r.reason === "string" && r.reason.trim() !== "" ? r.reason : "messenger_sync";
+  // RS #437: only a profile enrich may name no conversation (`0` / `null` -> `null`); every other reason needs a positive id.
+  if (conversationId === null && reasonText !== "profile") return null;
+  return {
+    conversationId,
+    leadId: posIntOrNull(r.leadId),
+    channel: typeof r.channel === "string" && r.channel.trim() !== "" ? r.channel : "messenger",
+    reason: reasonText,
+    messageId: posIntOrNull(r.messageId),
+  };
+}
+
+function normalizePollerStats(raw: unknown): FacebookPollStats | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  return {
+    pages_polled: num(o.pages_polled),
+    posts_scanned: num(o.posts_scanned),
+    comments_seen: num(o.comments_seen),
+    matched: num(o.matched),
+    liked: num(o.liked),
+    public_replied: num(o.public_replied),
+    private_replied: num(o.private_replied),
+    skipped: num(o.skipped),
+    failed: num(o.failed),
+    messenger_pages_synced: num(o.messenger_pages_synced),
+    messenger_conversations_checked: num(o.messenger_conversations_checked),
+    messenger_messages_ingested: num(o.messenger_messages_ingested),
+    messenger_updated_conversation_ids: positiveIntIds(o.messenger_updated_conversation_ids),
+  };
+}
+
 /**
  * RS #432 R3: parses the `{"event":"conversation-invalidated","data":{...}}` NDJSON lines `rsale-fb-poller --once`
  * prints before its `{"ok":...}` summary (a reaction on an OLD Messenger message ingests nothing, so only these lines
@@ -221,20 +328,8 @@ export function parseInvalidationEvents(stdout: string): ConversationInvalidated
     try {
       const parsed = JSON.parse(line) as { event?: unknown; data?: unknown };
       if (parsed === null || typeof parsed !== "object" || parsed.event !== "conversation-invalidated") continue;
-      const d = parsed.data;
-      if (d === null || typeof d !== "object" || Array.isArray(d)) continue;
-      const r = d as Record<string, unknown>;
-      const conversationId = posIntOrNull(r.conversationId);
-      const reasonText = typeof r.reason === "string" && r.reason.trim() !== "" ? r.reason : "messenger_sync";
-      // RS #437: only a profile enrich may name no conversation (`0` / `null` -> `null`); every other reason needs a positive id.
-      if (conversationId === null && reasonText !== "profile") continue;
-      out.push({
-        conversationId,
-        leadId: posIntOrNull(r.leadId),
-        channel: typeof r.channel === "string" && r.channel.trim() !== "" ? r.channel : "messenger",
-        reason: reasonText,
-        messageId: posIntOrNull(r.messageId),
-      });
+      const ev = normalizeInvalidationEventData(parsed.data);
+      if (ev !== null) out.push(ev);
     } catch {
       /* ignore non-JSON line */
     }
@@ -242,7 +337,7 @@ export function parseInvalidationEvents(stdout: string): ConversationInvalidated
   return out;
 }
 
-/** Parses the single-line `{"ok": {...}}` JSON summary printed by `rsale-fb-poller --once`. */
+/** Parses the single-line `{"ok": {...}}` JSON summary printed by legacy `rsale-fb-poller --once`. */
 export function parsePollerOutput(stdout: string): FacebookPollStats | null {
   const lines = stdout.trim().split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -251,22 +346,7 @@ export function parsePollerOutput(stdout: string): FacebookPollStats | null {
     try {
       const parsed = JSON.parse(line) as { ok?: unknown };
       if (parsed && typeof parsed === "object" && parsed.ok && typeof parsed.ok === "object") {
-        const o = parsed.ok as Record<string, unknown>;
-        return {
-          pages_polled: num(o.pages_polled),
-          posts_scanned: num(o.posts_scanned),
-          comments_seen: num(o.comments_seen),
-          matched: num(o.matched),
-          liked: num(o.liked),
-          public_replied: num(o.public_replied),
-          private_replied: num(o.private_replied),
-          skipped: num(o.skipped),
-          failed: num(o.failed),
-          messenger_pages_synced: num(o.messenger_pages_synced),
-          messenger_conversations_checked: num(o.messenger_conversations_checked),
-          messenger_messages_ingested: num(o.messenger_messages_ingested),
-          messenger_updated_conversation_ids: positiveIntIds(o.messenger_updated_conversation_ids),
-        };
+        return normalizePollerStats(parsed.ok);
       }
     } catch {
       /* ignore non-JSON line */
@@ -326,7 +406,10 @@ export async function pollFacebookCommentsOnce(
     return inFlight;
   }
   const deps = resolveDeps(opts.deps);
-  const command = deps.command ?? "/opt/rsale/rsale-fb-poller";
+  const customRun = opts.deps?.run ?? overrideDeps?.run;
+  const legacyCommand = deps.command ?? LEGACY_FB_POLLER_BIN;
+  const useEngineMock =
+    customRun === undefined && deps.inProcessOpts === undefined && hasEngineCallerOverride();
   const dir = deps.dataDir();
   if (!dir) {
     const err = "Không xác định được thư mục dữ liệu để quét bình luận Facebook.";
@@ -349,18 +432,40 @@ export async function pollFacebookCommentsOnce(
       }
       for (const reset of activeResetters) reset();
 
-      const out = await deps.run(command, ["--data-dir", dir, "--once"], {
-        timeoutMs: deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
-      });
       const source = opts.silent ? "background" : "manual";
-      if (out.code !== 0) {
-        const msg = (out.stderr || "").trim() || `Tiến trình quét bình luận thoát với mã ${String(out.code ?? out.signal ?? "lỗi")}.`;
-        deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source });
-        return { ok: false, error: msg };
+      const runTimeoutMs = deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
+      let stats: FacebookPollStats | null = null;
+      let invalidationEvents: ConversationInvalidatedData[] = [];
+
+      if (customRun !== undefined) {
+        const out = await customRun(legacyCommand, ["--data-dir", dir, "--once"], {
+          timeoutMs: runTimeoutMs,
+        });
+        if (out.code !== 0) {
+          const msg = (out.stderr || "").trim() || `Tiến trình quét bình luận thoát với mã ${String(out.code ?? out.signal ?? "lỗi")}.`;
+          deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source });
+          return { ok: false, error: msg };
+        }
+        stats = parsePollerOutput(out.stdout);
+        invalidationEvents = parseInvalidationEvents(out.stdout);
+      } else if (useEngineMock) {
+        const rawStats = await callEngine("fb.pollOnce", { dataDir: dir }, { timeoutMs: runTimeoutMs });
+        stats = normalizePollerStats(rawStats);
+      } else {
+        const collected: ConversationInvalidatedData[] = [];
+        activePollInvalidations = collected;
+        try {
+          const sidecar = getFbPollerSidecar(dir, deps.inProcessOpts);
+          const rawStats = await sidecar.call("fb.pollOnce", {}, { timeoutMs: runTimeoutMs });
+          stats = normalizePollerStats(rawStats);
+          invalidationEvents = collected;
+        } finally {
+          activePollInvalidations = null;
+        }
       }
-      const stats = parsePollerOutput(out.stdout);
+
       if (stats === null) {
-        const msg = "Không đọc được kết quả JSON từ tiến trình quét bình luận Facebook.";
+        const msg = "Không đọc được kết quả JSON từ bộ quét bình luận Facebook.";
         deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source });
         return { ok: false, error: msg };
       }
@@ -383,13 +488,13 @@ export async function pollFacebookCommentsOnce(
           invalidated += 1;
         }
       }
-      // RS #432 R3: reaction-only ticks (nothing ingested) are announced by the poller's own event lines.
-      for (const ev of parseInvalidationEvents(out.stdout)) {
+      // RS #432 R3 & RS #744: reaction/profile ticks are announced by `RWR1_OK_WITH_EVENTS = 4` (or legacy NDJSON stdout).
+      for (const ev of invalidationEvents) {
         deps.emit("conversation-invalidated", ev);
         if (ev.conversationId !== null) coveredConversations.add(ev.conversationId);
         invalidated += 1;
       }
-      // An older poller that reports updated conversations but prints no event line still refreshes them.
+      // An older poller that reports updated conversations but emits no event line still refreshes them.
       if (stats.messenger_messages_ingested === 0) {
         for (const conversationId of stats.messenger_updated_conversation_ids) {
           if (coveredConversations.has(conversationId)) continue;
@@ -410,13 +515,14 @@ export async function pollFacebookCommentsOnce(
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const msg = raw.includes("ENOENT")
-        ? "Không tìm thấy tiến trình quét bình luận Facebook (/opt/rsale/rsale-fb-poller)."
-        : `Không thể chạy tiến trình quét bình luận Facebook: ${raw}`;
+        ? "Không tìm thấy thư viện quét bình luận Facebook (librsale_fb_poller)."
+        : raw.trim() || "Không thể chạy bộ quét bình luận Facebook.";
       if (!opts.silent) {
         deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source: "manual" });
       }
       return { ok: false, error: msg };
     } finally {
+      activePollInvalidations = null;
       inFlight = null;
       pollingComments.set(false);
     }

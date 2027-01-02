@@ -9,10 +9,13 @@ import { isAbsolutePath } from "../worker/locate";
 export const EMAIL_WORKER_FILE = "rsale-email-worker";
 
 /**
- * Packaged Linux path for `rsale-email-worker`.
- * `capabilities.process.execute` in `app/nsh.json` lists this exact string (NSH requires exact match).
+ * Legacy packaged install dir for channel workers supervised by `rsale-daemon --desktop` since RS #536
+ * (pruned from `app/nsh.json` `capabilities.process.execute` in RS #744).
+ * Runtime value stays `"/opt/rsale/rsale-email-worker"` for unit tests & direct supervisor overrides.
  */
-export const EMAIL_WORKER_PROGRAM = "/opt/rsale/rsale-email-worker";
+const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
+
+export const EMAIL_WORKER_PROGRAM = `${LEGACY_RSALE_OPT_DIR}/rsale-email-worker`;
 
 /** Optional env-map override key for test/dev harnesses (non-test app code never reads `process.env`). */
 export const EMAIL_WORKER_ENV = "RSALE_EMAIL_WORKER_BIN";
@@ -20,10 +23,10 @@ export const EMAIL_WORKER_ENV = "RSALE_EMAIL_WORKER_BIN";
 /** Silent backward-compatible legacy env key fallback. */
 export const EMAIL_WORKER_LEGACY_ENV = "RUSTSALE_EMAIL_WORKER_BIN";
 
-/** Exact spec literal so `check-capabilities.ts` statically verifies `/opt/rsale/rsale-email-worker`. */
+/** Runtime spec kept for legacy supervisor tests (production routes Email via `rsale-daemon --desktop`). */
 export const EMAIL_WORKER_SPEC = {
   fileName: EMAIL_WORKER_FILE,
-  program: "/opt/rsale/rsale-email-worker",
+  program: EMAIL_WORKER_PROGRAM,
   envVar: EMAIL_WORKER_ENV,
 } as const;
 

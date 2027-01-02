@@ -16,11 +16,14 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
-# Post-#380/#385: license auth and Supabase config live in rsale-license-worker (pure Rul).
+# Post-#380/#385/#744: license auth and Supabase config live in rsale-license-worker and librsale_license.so (pure Rul).
 if [[ -x "$SRC/rsale-license-worker" ]]; then
   assert_supabase_baked "$SRC/rsale-license-worker"
 else
   assert_supabase_baked "$(find_runner "$SRC")"
+fi
+if [[ -f "$SRC/librsale_license.so" ]]; then
+  assert_supabase_baked "$SRC/librsale_license.so"
 fi
 
 RUNNER="$(find_runner "$SRC")"
@@ -32,6 +35,9 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/librsale_worker.so" \
     "$SRC/librsale_media.so" \
     "$SRC/librsale_util.so" \
+    "$SRC/librsale_campaigns.so" \
+    "$SRC/librsale_fb_poller.so" \
+    "$SRC/librsale_license.so" \
     "$SRC/rsale-wa-worker" \
     "$SRC/rsale-tg-worker" \
     "$SRC/rsale-email-worker" \

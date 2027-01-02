@@ -114,6 +114,31 @@ if [ -e /opt/rsale/librsale_util.so ]; then
   fi
 fi
 
+# RS #744: verify in-process RLFX v1 campaigns, fb_poller & license shared libraries when bundled
+# (must NOT be symlinked into /usr/bin, 0 missing libs, 0 GUI/GLib/GDK/X11/Wayland/Qt/Audio/DBus libs, 0 dynamic fork symbols).
+for w3so in librsale_campaigns.so librsale_fb_poller.so librsale_license.so; do
+  if [ -e "/opt/rsale/$w3so" ]; then
+    test -f "/opt/rsale/$w3so"
+    test ! -e "/usr/bin/$w3so"
+    w3_ldd="$(ldd "/opt/rsale/$w3so" 2>&1)"
+    if grep -q 'not found' <<<"$w3_ldd"; then
+      echo "MISSING LIBS in /opt/rsale/$w3so:" >&2
+      grep 'not found' <<<"$w3_ldd" >&2
+      exit 1
+    fi
+    if grep -iE 'libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus' <<<"$w3_ldd"; then
+      echo "$w3so unexpectedly links forbidden GUI/GLib/DBus libs:" >&2
+      printf '%s\n' "$w3_ldd" >&2
+      exit 1
+    fi
+    if (command -v nm >/dev/null 2>&1 && nm -D "/opt/rsale/$w3so" 2>/dev/null | grep -Eq '\bfork(@|$)') \
+       || (command -v readelf >/dev/null 2>&1 && readelf --dyn-syms -W "/opt/rsale/$w3so" 2>/dev/null | grep -Eq '\bfork(@|$)'); then
+      echo "$w3so unexpectedly references dynamic symbol fork" >&2
+      exit 1
+    fi
+  fi
+done
+
 # RS #565: verify pure-Rul rsale-kelvot-sync binary, permissions, symlink, shared libs (0 GUI), and CLI smoke.
 test -x /opt/rsale/rsale-kelvot-sync
 test "$(stat -c '%a' /opt/rsale/rsale-kelvot-sync)" = "755"

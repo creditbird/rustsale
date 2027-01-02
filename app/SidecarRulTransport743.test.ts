@@ -303,7 +303,8 @@ async function cleanupStores(): Promise<void> {
 // ---- 1. Cross-platform locator Linux / macOS / Windows ----
 
 test("RS #743: cross-platform librsale_media & librsale_util locator resolves Linux/macOS/Windows, env priority, and rejects unsafe paths", () => {
-  expect(IN_PROCESS_SIDECAR_KINDS).toEqual(["media", "util"]);
+  expect(IN_PROCESS_SIDECAR_KINDS).toContain("media");
+  expect(IN_PROCESS_SIDECAR_KINDS).toContain("util");
   expect(MEDIA_LIB_BASE).toBe("librsale_media");
   expect(MEDIA_LIB_PROGRAM).toBe("/opt/rsale/librsale_media.so");
   expect(MEDIA_LIB_ENV).toBe("RSALE_MEDIA_LIB");

@@ -95,6 +95,13 @@ export const ALLOWED_PROCESS_ENV: readonly string[] = [
   "XDG_SESSION_TYPE",
 ];
 
+/**
+ * RS #744 (Wave 3): `capabilities.openUrl` is used strictly for cross-platform Google OAuth browser launch
+ * (`nsh.openUrl` in `app/sidecars/rulTransport.ts`, 0 `fork()`). Only `https` and `http` (loopback) schemes
+ * may be granted; `mailto:`, `tel:`, `file:`, `javascript:`, `*`, or boolean `true` are forbidden.
+ */
+export const ALLOWED_OPEN_URL_SCHEMES: readonly string[] = ["https", "http"];
+
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
 const SOURCE = /\.(ts|tsx)$/u;
 /** Tests, the generated module, and the test helpers that stand in for the runtime. */
@@ -480,6 +487,43 @@ export function check(
           where: "nsh.json",
           rule: "`webview.hosts` must be `[]` (inline HTML only; remote page navigation is blocked natively)",
         });
+      }
+    }
+  }
+
+  // 3d. openUrl (RS #744): strictly `{ "schemes": [...] }` within `["https", "http"]`, never boolean `true` or wider schemes.
+  if (has("openUrl")) {
+    const ouCaps = caps.openUrl;
+    if (typeof ouCaps !== "object" || ouCaps === null || Array.isArray(ouCaps)) {
+      problems.push({
+        where: "nsh.json",
+        rule: '`openUrl` must be `{ "schemes": ["https", "http"] }` (narrow scheme list; never boolean `true` or an array)',
+      });
+    } else {
+      const ou = ouCaps as Record<string, unknown>;
+      for (const key of Object.keys(ou)) {
+        if (key !== "schemes") {
+          problems.push({
+            where: "nsh.json",
+            rule: `\`openUrl.${key}\` is forbidden (only \`schemes\` within [${ALLOWED_OPEN_URL_SCHEMES.join(", ")}])`,
+          });
+        }
+      }
+      if (!Array.isArray(ou.schemes) || ou.schemes.length === 0) {
+        problems.push({
+          where: "nsh.json",
+          rule: '`openUrl.schemes` must be a non-empty list within ["https", "http"]',
+        });
+      } else {
+        for (const rawScheme of ou.schemes) {
+          const scheme = typeof rawScheme === "string" ? rawScheme.toLowerCase() : "";
+          if (scheme === "" || !ALLOWED_OPEN_URL_SCHEMES.includes(scheme)) {
+            problems.push({
+              where: "nsh.json",
+              rule: `\`openUrl.schemes\` grants ${String(rawScheme)}, which is outside ALLOWED_OPEN_URL_SCHEMES (${ALLOWED_OPEN_URL_SCHEMES.join(", ")})`,
+            });
+          }
+        }
       }
     }
   }

@@ -140,9 +140,10 @@ class FakeZaloChild implements ChildLike {
 // 1. Capabilities, locate rules, ZaloWorkerClient NDJSON & unsolicited events
 // =============================================================================
 
-test("app/nsh.json whitelists /opt/rsale/rsale-zalo-worker and locate enforces absolute path", () => {
+test("app/nsh.json routes channel workers via rsale-daemon (RS #536/#744) and locate enforces absolute path", () => {
   expect(ZALO_WORKER_PROGRAM).toBe("/opt/rsale/rsale-zalo-worker");
-  expect(nshConfig.capabilities.process.execute).toContain(ZALO_WORKER_PROGRAM);
+  expect(nshConfig.capabilities.process.execute).toContain("/opt/rsale/rsale-daemon");
+  expect(nshConfig.capabilities.process.execute).not.toContain(ZALO_WORKER_PROGRAM);
   expect(resolveZaloWorkerCommand(undefined, "linux")).toBe(ZALO_WORKER_PROGRAM);
   expect(() => resolveZaloWorkerCommand("rsale-zalo-worker", "linux")).toThrow("absolute path");
   expect(() => resolveZaloWorkerCommand(undefined, "darwin")).toThrow("no packaged rsale-zalo-worker");

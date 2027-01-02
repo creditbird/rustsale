@@ -9,19 +9,22 @@ import { binaryFileName, isAbsolutePath, normalizeBinaryCommand, pickEnvBinary }
 export const TELEGRAM_WORKER_FILE = "rsale-tg-worker";
 
 /**
- * Packaged Linux path for `rsale-tg-worker`.
- * `capabilities.process.execute` in `app/nsh.json` lists this exact string (NSH requires exact match).
+ * Legacy packaged install dir for channel workers supervised by `rsale-daemon --desktop` since RS #536
+ * (pruned from `app/nsh.json` `capabilities.process.execute` in RS #744).
+ * Runtime value stays `"/opt/rsale/rsale-tg-worker"` for unit tests & direct supervisor overrides.
  */
-export const TELEGRAM_WORKER_PROGRAM = "/opt/rsale/rsale-tg-worker";
+const LEGACY_RSALE_OPT_DIR = "/opt/rsale";
+
+export const TELEGRAM_WORKER_PROGRAM = `${LEGACY_RSALE_OPT_DIR}/rsale-tg-worker`;
 
 /** Optional env-map override keys for test/dev harnesses (non-test app code never reads `process.env`). */
 export const RSALE_TELEGRAM_WORKER_ENV = "RSALE_TG_WORKER_BIN";
 export const TELEGRAM_WORKER_ENV = "RUSTSALE_TG_WORKER_BIN";
 
-/** Exact spec literal so `check-capabilities.ts` statically verifies `/opt/rsale/rsale-tg-worker`. */
+/** Runtime spec kept for legacy supervisor tests (production routes Telegram via `rsale-daemon --desktop`). */
 export const TELEGRAM_WORKER_SPEC = {
   fileName: TELEGRAM_WORKER_FILE,
-  program: "/opt/rsale/rsale-tg-worker",
+  program: TELEGRAM_WORKER_PROGRAM,
   envVar: TELEGRAM_WORKER_ENV,
 } as const;
 

@@ -1,0 +1,1824 @@
+# RS #744 (Wave 3 Track 1): Section 5d RLFX v1 C-ABI shared library entrypoint for `librsale_fb_poller.{so,dylib,dll}`.
+# Links stdlib (json_tape, tls) + fb_vault + fb_graph_http + fb_automations + fb_messenger_sync + fb_poller_rlfx.
+# ZERO io.rul, ZERO CAP_STDIO, ZERO SysExit/SysRead/SysWrite, ZERO signal/sigprocmask/signalfd, ZERO fork, ZERO chdir.
+# Captures `conversation-invalidated` events (RS #432/#437) into RWR1 payload with resp_flags=4 (0B host stdout).
+# Regions: 39 core + 3 own + 2 caller buffers (42=buf_ro, 43=buf_mut hi=64 MiB) = 44 <= 64.
+# Exports:
+#   - rsale_fb_poller_abi_version() -> 1
+#   - rsale_fb_poller_call(buf_ro, buf_mut) -> written_bytes (RWF1 -> RWR1)
+
+cap NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
+default fg=1 pol=simd
+
+const IN_MAX = 557056
+const OUT_MAX = 524288
+const IN_BASE_DIR = 524288
+const IN_ID = 528384
+const IN_OP = 528640
+const IN_SDIR = 528896
+const IN_GURL = 532992
+const IN_OLD = 537088
+const IN_NEW = 541184
+const IN_STATX = 545280
+const IN_ENV = 545536
+const IN_NUM = 545792
+const IN_STR = 545856
+
+const ST_HAS_BD = 0
+const ST_BD_LEN = 1
+const ST_OUT_LEN = 2
+const ST_RESP_FLAGS = 3
+const ST_ID_LEN = 4
+const ST_OP_LEN = 5
+const ST_STORE = 6
+const ST_SDIR_LEN = 7
+const ST_GURL_LEN = 8
+const ST_TIMEOUT = 9
+const ST_STAT_BUF = 16
+
+const J_NULL = 1
+const J_NUMBER = 4
+const J_STRING = 5
+const J_OBJECT = 7
+
+import region json.src 0
+import region json.tape 1
+import region json.stack 2
+import region json.out 3
+import region tls.slots 4
+import region tls.cipher 5
+import region tls.plain 6
+import region tls.str 7
+import region fbv.in 8
+import region fbv.out 9
+import region fbv.meta 10
+import region fbv.aux 11
+import region fbh.cfg 12
+import region fbh.net 13
+import region fbh.meta 14
+import region fbh.tx 15
+import region fbh.rx 16
+import region fbh.body 17
+import region fbh.arg 18
+import region fba.state 19
+import region fba.sql 20
+import region fba.aux 21
+import region fba.pages 22
+import region fba.pmeta 23
+import region fba.rules 24
+import region fba.rmeta 25
+import region fba.posts 26
+import region fba.postm 27
+import region fba.cmts 28
+import region fba.cmtm 29
+import region fba.work 30
+import region fbms.state 31
+import region fbms.sql 32
+import region fbms.pages 33
+import region fbms.pmeta 34
+import region fbms.work 35
+import region fbms.mpq 36
+import region fbms.mpqm 37
+import region fbms.evbuf 38
+
+export region fbr.in 39
+export region fbr.out 40
+export region fbr.state 41
+
+import func json::init 0
+import func json::parse 1
+import func json::node_kind 2
+import func json::node_off 3
+import func json::node_len 4
+import func json::obj_find_key 5
+import func json::read_i64 6
+import func json::unescape_str 7
+import func json::last_status 8
+import func fbv::init 9
+import func fbh::init 10
+import func fbh::configure_base_url 11
+import func fbh::cleanup 12
+import func fba::init 13
+import func fba::open_db 14
+import func fba::close_db 15
+import func fba::run_cycle 16
+import func fbms::init 17
+import func fbms::run_cycle 18
+
+c_export 0 func=36 sym="rsale_fb_poller_abi_version" params=void ret=i64
+c_export 1 func=37 sym="rsale_fb_poller_call" params=buf_ro(42),buf_mut(43) ret=i64
+
+ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="statx" params=i64,ptr_nul,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="renameat2" params=i64,ptr_nul,i64,ptr_nul,i64 ret=i64 worker_safe=true
+
+proof auto rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
+proof auto rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=3 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=5 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=6 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=7 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=8 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=9 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=10 lo=0 hi=32 witness=i64:plain
+proof auto rule=region_decl target=11 lo=0 hi=64 witness=u8:plain
+proof auto rule=region_decl target=12 lo=0 hi=4096 witness=u8:plain
+proof auto rule=region_decl target=13 lo=0 hi=1024 witness=u8:plain
+proof auto rule=region_decl target=14 lo=0 hi=32 witness=i64:plain
+proof auto rule=region_decl target=15 lo=0 hi=131072 witness=u8:plain
+proof auto rule=region_decl target=16 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=17 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=18 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=19 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=20 lo=0 hi=4096 witness=u8:plain
+proof auto rule=region_decl target=21 lo=0 hi=256 witness=u8:plain
+proof auto rule=region_decl target=22 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=23 lo=0 hi=512 witness=i64:plain
+proof auto rule=region_decl target=24 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=25 lo=0 hi=2048 witness=i64:plain
+proof auto rule=region_decl target=26 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=27 lo=0 hi=512 witness=i64:plain
+proof auto rule=region_decl target=28 lo=0 hi=524288 witness=u8:plain
+proof auto rule=region_decl target=29 lo=0 hi=4096 witness=i64:plain
+proof auto rule=region_decl target=30 lo=0 hi=131072 witness=u8:plain
+proof auto rule=region_decl target=31 lo=0 hi=128 witness=i64:plain
+proof auto rule=region_decl target=32 lo=0 hi=4096 witness=u8:plain
+proof auto rule=region_decl target=33 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=34 lo=0 hi=512 witness=i64:plain
+proof auto rule=region_decl target=35 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=36 lo=0 hi=131072 witness=u8:plain
+proof auto rule=region_decl target=37 lo=0 hi=512 witness=i64:plain
+proof auto rule=region_decl target=38 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=39 lo=0 hi=IN_MAX witness=u8:plain
+proof auto rule=region_decl target=40 lo=0 hi=OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=41 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=42 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=43 lo=0 hi=67108864 witness=u8:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=5 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=10 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=13 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=14 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=15 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=16 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=17 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=18 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=20 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=21 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=22 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=23 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=26 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=27 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=29 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=30 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=31 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=32 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=33 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=34 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=35 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=36 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=37 lo=0 hi=0 witness=i64
+
+func_region_effect func=0 slots=0..=3 pre=owned post=owned
+func_region_effect func=1 slots=0..=2 pre=owned post=owned
+func_region_effect func=2 slot=1 pre=owned post=owned
+func_region_effect func=3 slot=1 pre=owned post=owned
+func_region_effect func=4 slot=1 pre=owned post=owned
+func_region_effect func=5 slots=0,1,3 pre=owned post=owned
+func_region_effect func=6 slots=0,1 pre=owned post=owned
+func_region_effect func=7 slots=0,1,3 pre=owned post=owned
+func_region_effect func=8 slot=1 pre=owned post=owned
+func_region_effect func=9 slots=8..=11 pre=owned post=owned
+func_region_effect func=10 slots=4..=7,12..=18 pre=owned post=owned
+func_region_effect func=11 slots=12,14,18 pre=owned post=owned
+func_region_effect func=12 slots=4,14 pre=owned post=owned
+func_region_effect func=13 slots=19..=30 pre=owned post=owned
+func_region_effect func=14 slots=19,20,30 pre=owned post=owned
+func_region_effect func=15 slot=19 pre=owned post=owned
+func_region_effect func=16 slots=0..=30 pre=owned post=owned
+func_region_effect func=17 slots=31..=38 pre=owned post=owned
+func_region_effect func=18 slots=0..=19,31..=38 pre=owned post=owned
+func_region_effect func=19 slot=42 pre=leased post=leased
+func_region_effect func=20 slot=42 pre=leased post=leased
+func_region_effect func=21 slot=43 pre=owned post=owned
+func_region_effect func=22 slot=43 pre=owned post=owned
+func_region_effect func=23 slot=40 pre=owned post=owned
+func_region_effect func=24 slots=39,40 pre=owned post=owned
+func_region_effect func=25 slots=39,40 pre=owned post=owned
+func_region_effect func=26 slot=39 pre=owned post=owned
+func_region_effect func=27 slots=0,1,3 pre=owned post=owned
+func_region_effect func=28 slots=39..=41 pre=owned post=owned
+func_region_effect func=29 slot=39 pre=owned post=owned
+func_region_effect func=30 slot=39 pre=owned post=owned
+func_region_effect func=31 slot=39 pre=owned post=owned
+func_region_effect func=32 slot=39 pre=owned post=owned
+func_region_effect func=33 slots=39,40 pre=owned post=owned
+func_region_effect func=34 slots=39,41 pre=owned post=owned
+func_region_effect func=35 slots=0..=41 pre=owned post=owned
+func_region_effect func=36 slot=none pre=owned post=owned
+func_region_effect func=37 slot=42 pre=leased post=leased
+func_region_effect func=37 slots=0..=41,43 pre=owned post=owned
+
+data seg 0 {
+  K_BAD_FRAME = "{\"id\":null,\"err\":{\"code\":-100,\"message\":\"bad RWF1 frame\"}}"
+  K_ID = "id"
+  K_OP = "op"
+  K_ARGS = "args"
+  K_NULL = "null"
+  K_OP_PING = "ping"
+  K_OP_WINFO = "worker.info"
+  K_OP_FBINFO = "fb.info"
+  K_OP_POLL = "fb.pollOnce"
+  K_SECRET_STORE = "secret_store"
+  K_SECRETS_DIR = "secrets_dir"
+  K_GRAPH_URL = "graph_base_url"
+  K_TIMEOUT_MS = "timeout_ms"
+  K_KEYRING = "keyring"
+  K_ENV = "env"
+  K_FILE = "file"
+  K_E_SS_RS = "RSALE_SECRET_STORE"
+  K_E_SS_LG = "RUSTSALE_SECRET_STORE"
+  K_E_SD_RS = "RSALE_SECRETS_DIR"
+  K_E_SD_LG = "RUSTSALE_SECRETS_DIR"
+  K_E_GU_RS = "RSALE_FB_GRAPH_BASE_URL"
+  K_E_GU_LG = "RUSTSALE_FB_GRAPH_BASE_URL"
+  K_E_TO_RS = "RSALE_FB_TIMEOUT_MS"
+  K_E_TO_LG = "RUSTSALE_FB_TIMEOUT_MS"
+  K_SECRETS = "/secrets"
+  K_OLD_DB = "/rustsale.db"
+  K_NEW_DB = "/rsale.db"
+  K_OLD_WAL = "/rustsale.db-wal"
+  K_NEW_WAL = "/rsale.db-wal"
+  K_OLD_SHM = "/rustsale.db-shm"
+  K_NEW_SHM = "/rsale.db-shm"
+  K_R_ID = "{\"id\":"
+  K_R_PONG = ",\"ok\":\"pong\"}\n"
+  K_R_INFO = ",\"ok\":{\"name\":\"rsale-fb-poller\",\"version\":\"0.1.0\",\"protocol\":1,\"pureRul\":true,\"rlfx\":true}}\n"
+  K_R_ERR1 = ",\"err\":{\"code\":"
+  K_R_ERR2 = ",\"message\":\""
+  K_R_ERR3 = "\"}}\n"
+  K_E_INVAL = "invalid request"
+  K_E_BAD_ID = "id must be a number, string or null (max 128 bytes)"
+  K_E_UNSUP = "unsupported op"
+  K_E_BDIR = "invalid or missing base_dir"
+  K_E_SSTORE = "invalid secret_store (expected keyring, env, or file)"
+  K_E_SDIR = "invalid secrets_dir"
+  K_E_GURL = "invalid graph_base_url (must be https:// or loopback http://)"
+  K_E_TIMEOUT = "invalid timeout_ms"
+  K_S_01 = ",\"ok\":{\"pages_polled\":"
+  K_S_02 = ",\"posts_scanned\":"
+  K_S_03 = ",\"comments_seen\":"
+  K_S_04 = ",\"matched\":"
+  K_S_05 = ",\"liked\":"
+  K_S_06 = ",\"public_replied\":"
+  K_S_07 = ",\"private_replied\":"
+  K_S_08 = ",\"skipped\":"
+  K_S_09 = ",\"failed\":"
+  K_S_10 = ",\"messenger_pages_synced\":"
+  K_S_11 = ",\"messenger_conversations_checked\":"
+  K_S_12 = ",\"messenger_messages_ingested\":"
+  K_S_13 = ",\"messenger_updated_conversation_ids\":["
+  K_S_END = "]}}\n"
+}
+
+# func 19: rd_u32_le(off) -> u32 in i64 from buf_ro (42)
+Func 19
+$f19_o = LocalGet 0
+$f19_b0 = RegionLoad u8x1 42 $f19_o
+$f19_i0 = Cast i64x1 $f19_b0
+$f19_o1 = Add $f19_o 1
+$f19_b1 = RegionLoad u8x1 42 $f19_o1
+$f19_i1 = Cast i64x1 $f19_b1
+$f19_s1 = Shl $f19_i1 8
+$f19_v1 = BitOr $f19_i0 $f19_s1
+$f19_o2 = Add $f19_o 2
+$f19_b2 = RegionLoad u8x1 42 $f19_o2
+$f19_i2 = Cast i64x1 $f19_b2
+$f19_s2 = Shl $f19_i2 16
+$f19_v2 = BitOr $f19_v1 $f19_s2
+$f19_o3 = Add $f19_o 3
+$f19_b3 = RegionLoad u8x1 42 $f19_o3
+$f19_i3 = Cast i64x1 $f19_b3
+$f19_s3 = Shl $f19_i3 24
+$f19_v3 = BitOr $f19_v2 $f19_s3
+End $f19_v3
+
+# func 20: rd_i64_le(off) -> i64 from buf_ro (42)
+Func 20
+$f20_o = LocalGet 0
+$f20_lo = Call 19($f20_o)
+$f20_o4 = Add $f20_o 4
+$f20_hi = Call 19($f20_o4)
+$f20_hs = Shl $f20_hi 32
+$f20_v = BitOr $f20_lo $f20_hs
+End $f20_v
+
+# func 21: wr_rwr1_hdr(resp_flags, out_aux, full_len) -> 0 into buf_mut (43) [0..24]
+Func 21
+$f21_rf = LocalGet 0
+$f21_aux = LocalGet 1
+$f21_fl = LocalGet 2
+$f21_m0 = Cast u8x1 82
+$f21_m1 = Cast u8x1 87
+$f21_m2 = Cast u8x1 82
+$f21_m3 = Cast u8x1 49
+_ = RegionStore u8x1 43 0 $f21_m0
+_ = RegionStore u8x1 43 1 $f21_m1
+_ = RegionStore u8x1 43 2 $f21_m2
+_ = RegionStore u8x1 43 3 $f21_m3
+$f21_rf0 = BitAnd $f21_rf 255
+$f21_crf0 = Cast u8x1 $f21_rf0
+$f21_rf1s = ShrU $f21_rf 8
+$f21_rf1 = BitAnd $f21_rf1s 255
+$f21_crf1 = Cast u8x1 $f21_rf1
+$f21_rf2s = ShrU $f21_rf 16
+$f21_rf2 = BitAnd $f21_rf2s 255
+$f21_crf2 = Cast u8x1 $f21_rf2
+$f21_rf3s = ShrU $f21_rf 24
+$f21_rf3 = BitAnd $f21_rf3s 255
+$f21_crf3 = Cast u8x1 $f21_rf3
+_ = RegionStore u8x1 43 4 $f21_crf0
+_ = RegionStore u8x1 43 5 $f21_crf1
+_ = RegionStore u8x1 43 6 $f21_crf2
+_ = RegionStore u8x1 43 7 $f21_crf3
+$f21_a0 = BitAnd $f21_aux 255
+$f21_ca0 = Cast u8x1 $f21_a0
+$f21_a1s = ShrU $f21_aux 8
+$f21_a1 = BitAnd $f21_a1s 255
+$f21_ca1 = Cast u8x1 $f21_a1
+$f21_a2s = ShrU $f21_aux 16
+$f21_a2 = BitAnd $f21_a2s 255
+$f21_ca2 = Cast u8x1 $f21_a2
+$f21_a3s = ShrU $f21_aux 24
+$f21_a3 = BitAnd $f21_a3s 255
+$f21_ca3 = Cast u8x1 $f21_a3
+$f21_a4s = ShrU $f21_aux 32
+$f21_a4 = BitAnd $f21_a4s 255
+$f21_ca4 = Cast u8x1 $f21_a4
+$f21_a5s = ShrU $f21_aux 40
+$f21_a5 = BitAnd $f21_a5s 255
+$f21_ca5 = Cast u8x1 $f21_a5
+$f21_a6s = ShrU $f21_aux 48
+$f21_a6 = BitAnd $f21_a6s 255
+$f21_ca6 = Cast u8x1 $f21_a6
+$f21_a7s = ShrU $f21_aux 56
+$f21_a7 = BitAnd $f21_a7s 255
+$f21_ca7 = Cast u8x1 $f21_a7
+_ = RegionStore u8x1 43 8 $f21_ca0
+_ = RegionStore u8x1 43 9 $f21_ca1
+_ = RegionStore u8x1 43 10 $f21_ca2
+_ = RegionStore u8x1 43 11 $f21_ca3
+_ = RegionStore u8x1 43 12 $f21_ca4
+_ = RegionStore u8x1 43 13 $f21_ca5
+_ = RegionStore u8x1 43 14 $f21_ca6
+_ = RegionStore u8x1 43 15 $f21_ca7
+$f21_l0 = BitAnd $f21_fl 255
+$f21_cl0 = Cast u8x1 $f21_l0
+$f21_l1s = ShrU $f21_fl 8
+$f21_l1 = BitAnd $f21_l1s 255
+$f21_cl1 = Cast u8x1 $f21_l1
+$f21_l2s = ShrU $f21_fl 16
+$f21_l2 = BitAnd $f21_l2s 255
+$f21_cl2 = Cast u8x1 $f21_l2
+$f21_l3s = ShrU $f21_fl 24
+$f21_l3 = BitAnd $f21_l3s 255
+$f21_cl3 = Cast u8x1 $f21_l3
+_ = RegionStore u8x1 43 16 $f21_cl0
+_ = RegionStore u8x1 43 17 $f21_cl1
+_ = RegionStore u8x1 43 18 $f21_cl2
+_ = RegionStore u8x1 43 19 $f21_cl3
+$f21_z = Cast u8x1 0
+_ = RegionStore u8x1 43 20 $f21_z
+_ = RegionStore u8x1 43 21 $f21_z
+_ = RegionStore u8x1 43 22 $f21_z
+_ = RegionStore u8x1 43 23 $f21_z
+End 0
+
+# func 22: wr_frame_err(out_cap) -> written_bytes
+Func 22
+%1 = 0
+$f22_oc = LocalGet 0
+$f22_need = Add 24 K_BAD_FRAME.len
+$f22_ts = CmpLt $f22_oc $f22_need
+$f22_ok = MaskNot $f22_ts
+If $f22_ok
+  _ = Call 21(2, 0, K_BAD_FRAME.len)
+  %1 = 0
+  Block
+  Loop
+    $f22_lt = CmpLt %1 K_BAD_FRAME.len
+    $f22_dn = MaskNot $f22_lt
+    BrIf $f22_dn 1
+    $f22_s = Add K_BAD_FRAME.off %1
+    $f22_b = ConstDataLoad u8x1 0 $f22_s
+    $f22_d = Add 24 %1
+    _ = RegionStore u8x1 43 $f22_d $f22_b
+    %1 = Add %1 1
+    Br 0
+  End
+  End
+  Return $f22_need
+End
+_ = Call 21(2, 0, 0)
+End 24
+
+# func 23: out_ap_cd(dst, coff, clen) -> dst + clen in fbr.out (40)
+Func 23
+%3 = 0
+Block
+Loop
+  $f23_lt = CmpLt %3 %2
+  $f23_dn = MaskNot $f23_lt
+  BrIf $f23_dn 1
+  $f23_s = Add %1 %3
+  $f23_b = ConstDataLoad u8x1 0 $f23_s
+  $f23_d = Add %0 %3
+  _ = RegionStore u8x1 40 $f23_d $f23_b
+  %3 = Add %3 1
+  Br 0
+End
+End
+$f23_r = Add %0 %2
+End $f23_r
+
+# func 24: out_ap_in(dst, soff, slen) -> dst + slen from fbr.in (39) to fbr.out (40)
+Func 24
+%3 = 0
+Block
+Loop
+  $f24_lt = CmpLt %3 %2
+  $f24_dn = MaskNot $f24_lt
+  BrIf $f24_dn 1
+  $f24_s = Add %1 %3
+  $f24_b = RegionLoad u8x1 39 $f24_s
+  $f24_d = Add %0 %3
+  _ = RegionStore u8x1 40 $f24_d $f24_b
+  %3 = Add %3 1
+  Br 0
+End
+End
+$f24_r = Add %0 %2
+End $f24_r
+
+# func 25: out_ap_i64(dst, val) -> new dst in fbr.out (40)
+Func 25
+%2 = %0
+%3 = %1
+$f25_neg = CmpLt %3 0
+If $f25_neg
+  $f25_m = Cast u8x1 45
+  _ = RegionStore u8x1 40 %2 $f25_m
+  %2 = Add %2 1
+  %3 = Sub 0 %3
+End
+$f25_iz = CmpEq %3 0
+If $f25_iz
+  $f25_z0 = Cast u8x1 48
+  _ = RegionStore u8x1 40 %2 $f25_z0
+  $f25_r0 = Add %2 1
+  Return $f25_r0
+End
+%4 = 0
+Block
+Loop
+  $f25_gt = CmpGt %3 0
+  $f25_dn = MaskNot $f25_gt
+  BrIf $f25_dn 1
+  $f25_rm = Rem %3 10
+  $f25_dg = Add $f25_rm 48
+  $f25_db = Cast u8x1 $f25_dg
+  $f25_np = Add IN_NUM %4
+  _ = RegionStore u8x1 39 $f25_np $f25_db
+  %4 = Add %4 1
+  %3 = Div %3 10
+  Br 0
+End
+End
+Block
+Loop
+  $f25_gt2 = CmpGt %4 0
+  $f25_dn2 = MaskNot $f25_gt2
+  BrIf $f25_dn2 1
+  %4 = Sub %4 1
+  $f25_np2 = Add IN_NUM %4
+  $f25_db2 = RegionLoad u8x1 39 $f25_np2
+  _ = RegionStore u8x1 40 %2 $f25_db2
+  %2 = Add %2 1
+  Br 0
+End
+End
+End %2
+
+# func 26: eq_in_cd(off, len, coff, clen) -> 1/0 comparing fbr.in[off..] with seg 0[coff..]
+Func 26
+$f26_eq = CmpEq %1 %3
+$f26_ne = MaskNot $f26_eq
+If $f26_ne
+  Return 0
+End
+%4 = 0
+Block
+Loop
+  $f26_lt = CmpLt %4 %1
+  $f26_dn = MaskNot $f26_lt
+  BrIf $f26_dn 1
+  $f26_p1 = Add %0 %4
+  $f26_b1 = RegionLoad u8x1 39 $f26_p1
+  $f26_i1 = Cast i64x1 $f26_b1
+  $f26_p2 = Add %2 %4
+  $f26_b2 = ConstDataLoad u8x1 0 $f26_p2
+  $f26_i2 = Cast i64x1 $f26_b2
+  $f26_ce = CmpEq $f26_i1 $f26_i2
+  $f26_cn = MaskNot $f26_ce
+  If $f26_cn
+    Return 0
+  End
+  %4 = Add %4 1
+  Br 0
+End
+End
+End 1
+
+# func 27: find_key(obj_idx, coff, clen) -> tape_idx
+Func 27
+%3 = 0
+Block
+Loop
+  $f27_lt = CmpLt %3 %2
+  $f27_dn = MaskNot $f27_lt
+  BrIf $f27_dn 1
+  $f27_s = Add %1 %3
+  $f27_b = ConstDataLoad u8x1 0 $f27_s
+  _ = RegionStore u8x1 3 %3 $f27_b
+  %3 = Add %3 1
+  Br 0
+End
+End
+$f27_r = Call 5(%0, 0, %2)
+End $f27_r
+
+# func 28: write_err_cd(code, coff, clen) -> out_len (sets ST_OUT_LEN and ST_RESP_FLAGS=0)
+Func 28
+$f28_idl = RegionLoad i64x1 41 ST_ID_LEN
+%3 = Call 23(0, K_R_ID.off, K_R_ID.len)
+%3 = Call 24(%3, IN_ID, $f28_idl)
+%3 = Call 23(%3, K_R_ERR1.off, K_R_ERR1.len)
+%3 = Call 25(%3, %0)
+%3 = Call 23(%3, K_R_ERR2.off, K_R_ERR2.len)
+%3 = Call 23(%3, %1, %2)
+%3 = Call 23(%3, K_R_ERR3.off, K_R_ERR3.len)
+_ = RegionStore i64x1 41 ST_OUT_LEN %3
+_ = RegionStore i64x1 41 ST_RESP_FLAGS 0
+End %3
+
+# func 29: getenv_to_in(koff, klen, doff, cap) -> len or 0 (into fbr.in[doff..])
+Func 29
+%4 = 0
+Block
+Loop
+  $f29_lt = CmpLt %4 %1
+  $f29_dn = MaskNot $f29_lt
+  BrIf $f29_dn 1
+  $f29_s = Add %0 %4
+  $f29_b = ConstDataLoad u8x1 0 $f29_s
+  $f29_d = Add IN_ENV %4
+  _ = RegionStore u8x1 39 $f29_d $f29_b
+  %4 = Add %4 1
+  Br 0
+End
+End
+$f29_z = Cast u8x1 0
+$f29_zd = Add IN_ENV %1
+_ = RegionStore u8x1 39 $f29_zd $f29_z
+$f29_n1 = Add %1 1
+RegionLease u8x1 39
+$f29_eb = FfiBuf 39 ptr_nul IN_ENV $f29_n1
+$f29_ptr = FfiCall 0 $f29_eb
+RegionEndLease u8x1 39
+$f29_pz = CmpEq $f29_ptr 0
+If $f29_pz
+  Return 0
+End
+$f29_n = FfiCall 1 $f29_ptr
+$f29_le0 = CmpLt $f29_n 1
+$f29_gt = CmpGt $f29_n %3
+$f29_bad = MaskOr $f29_le0 $f29_gt
+If $f29_bad
+  Return 0
+End
+$f29_db = FfiBuf 39 ptr_mut %2 $f29_n
+_ = FfiCall 2 $f29_db $f29_ptr $f29_n
+End $f29_n
+
+# func 30: parse_store_mode(off, len) -> 0 (keyring), 1 (env), 2 (file), or -1
+Func 30
+$f30_k = Call 26(%0, %1, K_KEYRING.off, K_KEYRING.len)
+$f30_k1 = CmpEq $f30_k 1
+If $f30_k1
+  Return 0
+End
+$f30_e = Call 26(%0, %1, K_ENV.off, K_ENV.len)
+$f30_e1 = CmpEq $f30_e 1
+If $f30_e1
+  Return 1
+End
+$f30_f = Call 26(%0, %1, K_FILE.off, K_FILE.len)
+$f30_f1 = CmpEq $f30_f 1
+If $f30_f1
+  Return 2
+End
+End -1
+
+# func 31: parse_u64_in(off, len) -> val >= 0 or -1
+Func 31
+$f31_b1 = CmpLt %1 1
+$f31_b2 = CmpGt %1 12
+$f31_b = MaskOr $f31_b1 $f31_b2
+If $f31_b
+  Return -1
+End
+%2 = 0
+%3 = 0
+Block
+Loop
+  $f31_lt = CmpLt %3 %1
+  $f31_dn = MaskNot $f31_lt
+  BrIf $f31_dn 1
+  $f31_p = Add %0 %3
+  $f31_cb = RegionLoad u8x1 39 $f31_p
+  $f31_ci = Cast i64x1 $f31_cb
+  $f31_d = Sub $f31_ci 48
+  $f31_d1 = CmpLt $f31_d 0
+  $f31_d2 = CmpGt $f31_d 9
+  $f31_db = MaskOr $f31_d1 $f31_d2
+  If $f31_db
+    Return -1
+  End
+  $f31_m = Mul %2 10
+  %2 = Add $f31_m $f31_d
+  %3 = Add %3 1
+  Br 0
+End
+End
+End %2
+
+# func 32: join_bd_in(dd_len, dst_off, seg_off, seg_len) -> total_len (NUL-terminated in fbr.in[dst_off..])
+Func 32
+%4 = 0
+Block
+Loop
+  $f32_lt = CmpLt %4 %0
+  $f32_dn = MaskNot $f32_lt
+  BrIf $f32_dn 1
+  $f32_s = Add IN_BASE_DIR %4
+  $f32_b = RegionLoad u8x1 39 $f32_s
+  $f32_d = Add %1 %4
+  _ = RegionStore u8x1 39 $f32_d $f32_b
+  %4 = Add %4 1
+  Br 0
+End
+End
+%5 = 0
+$f32_g1 = CmpGt %0 0
+$f32_g2 = CmpGt %3 0
+$f32_both = MaskAnd $f32_g1 $f32_g2
+If $f32_both
+  $f32_s0 = ConstDataLoad u8x1 0 %2
+  $f32_s0i = Cast i64x1 $f32_s0
+  $f32_isl = CmpEq $f32_s0i 47
+  If $f32_isl
+    $f32_lm1 = Sub %0 1
+    $f32_lo = Add IN_BASE_DIR $f32_lm1
+    $f32_lb = RegionLoad u8x1 39 $f32_lo
+    $f32_li = Cast i64x1 $f32_lb
+    $f32_lf = CmpEq $f32_li 47
+    $f32_lbk = CmpEq $f32_li 92
+    $f32_lsep = MaskOr $f32_lf $f32_lbk
+    If $f32_lsep
+      %5 = 1
+    End
+  End
+End
+%6 = %5
+Block
+Loop
+  $f32_lt2 = CmpLt %6 %3
+  $f32_dn2 = MaskNot $f32_lt2
+  BrIf $f32_dn2 1
+  $f32_s2 = Add %2 %6
+  $f32_b2 = ConstDataLoad u8x1 0 $f32_s2
+  $f32_rel = Sub %6 %5
+  $f32_p0 = Add %0 $f32_rel
+  $f32_d2 = Add %1 $f32_p0
+  _ = RegionStore u8x1 39 $f32_d2 $f32_b2
+  %6 = Add %6 1
+  Br 0
+End
+End
+$f32_rem = Sub %3 %5
+$f32_tot = Add %0 $f32_rem
+$f32_zd = Add %1 $f32_tot
+$f32_zb = Cast u8x1 0
+_ = RegionStore u8x1 39 $f32_zd $f32_zb
+End $f32_tot
+
+# func 33: migrate_one_fb(old_len at fbr.in[IN_OLD], new_len at fbr.in[IN_NEW]) -> 1 migrated, 0 skipped (statx buf in fbr.out[0..256])
+Func 33
+$f33_cwd = ConstI64 -100
+$f33_nf = ConstI64 256
+$f33_mask = ConstI64 1
+$f33_o0 = ConstI64 IN_OLD
+$f33_n0 = ConstI64 IN_NEW
+$f33_ol1 = Add %0 1
+$f33_nl1 = Add %1 1
+$f33_sb0 = ConstI64 0
+$f33_s256 = ConstI64 256
+# If new already exists (AT_SYMLINK_NOFOLLOW), never overwrite
+RegionLease u8x1 39
+$f33_pn = FfiBuf 39 ptr_nul $f33_n0 $f33_nl1
+$f33_sb1 = FfiBuf 40 ptr_mut $f33_sb0 $f33_s256
+CallArg proof=1 a=$f33_mask b=$f33_sb1 c=none
+$f33_rc1 = FfiCall 3 $f33_cwd $f33_pn $f33_nf
+RegionEndLease u8x1 39
+$f33_r1s = Shl $f33_rc1 32
+$f33_r1 = ShrS $f33_r1s 32
+$f33_ex = CmpEq $f33_r1 0
+If $f33_ex
+  Return 0
+End
+# Stat old (AT_SYMLINK_NOFOLLOW) -> must exist and be S_IFREG (32768), never symlink
+RegionLease u8x1 39
+$f33_po = FfiBuf 39 ptr_nul $f33_o0 $f33_ol1
+$f33_sb2 = FfiBuf 40 ptr_mut $f33_sb0 $f33_s256
+CallArg proof=1 a=$f33_mask b=$f33_sb2 c=none
+$f33_rc2 = FfiCall 3 $f33_cwd $f33_po $f33_nf
+RegionEndLease u8x1 39
+$f33_r2s = Shl $f33_rc2 32
+$f33_r2 = ShrS $f33_r2s 32
+$f33_oex = CmpEq $f33_r2 0
+$f33_ono = MaskNot $f33_oex
+If $f33_ono
+  Return 0
+End
+$f33_b28 = RegionLoad u8x1 40 28
+$f33_i28 = Cast i64x1 $f33_b28
+$f33_b29 = RegionLoad u8x1 40 29
+$f33_i29 = Cast i64x1 $f33_b29
+$f33_hi = Shl $f33_i29 8
+$f33_md = BitOr $f33_i28 $f33_hi
+$f33_ft = BitAnd $f33_md 61440
+$f33_reg = CmpEq $f33_ft 32768
+$f33_nreg = MaskNot $f33_reg
+If $f33_nreg
+  Return 0
+End
+$f33_fl = ConstI64 1
+RegionLease u8x1 39
+$f33_po2 = FfiBuf 39 ptr_nul $f33_o0 $f33_ol1
+$f33_pn2 = FfiBuf 39 ptr_nul $f33_n0 $f33_nl1
+CallArg proof=1 a=$f33_pn2 b=$f33_fl c=none
+$f33_rc3 = FfiCall 4 $f33_cwd $f33_po2 $f33_cwd
+RegionEndLease u8x1 39
+$f33_r3s = Shl $f33_rc3 32
+$f33_r3 = ShrS $f33_r3s 32
+$f33_rok = CmpEq $f33_r3 0
+If $f33_rok
+  Return 1
+End
+End 0
+
+# func 34: validate_base_dir() -> trimmed dd_len (>0) or -1
+Func 34
+%0 = 0
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+$f34_has = RegionLoad i64x1 41 ST_HAS_BD
+$f34_hok = CmpEq $f34_has 1
+$f34_hno = MaskNot $f34_hok
+If $f34_hno
+  Return -1
+End
+$f34_bdl = RegionLoad i64x1 41 ST_BD_LEN
+$f34_gt0 = CmpGt $f34_bdl 0
+$f34_gt38 = CmpGt $f34_bdl 3800
+$f34_le38 = MaskNot $f34_gt38
+$f34_lok = MaskAnd $f34_gt0 $f34_le38
+$f34_lno = MaskNot $f34_lok
+If $f34_lno
+  Return -1
+End
+# 1. Reject control chars (<0x20 or 0x7f)
+%0 = 0
+Block
+Loop
+  $f34_lt = CmpLt %0 $f34_bdl
+  $f34_dn = MaskNot $f34_lt
+  BrIf $f34_dn 1
+  $f34_p = Add IN_BASE_DIR %0
+  $f34_b = RegionLoad u8x1 39 $f34_p
+  $f34_ci = Cast i64x1 $f34_b
+  $f34_ctl = CmpLt $f34_ci 32
+  $f34_del = CmpEq $f34_ci 127
+  $f34_bad = MaskOr $f34_ctl $f34_del
+  If $f34_bad
+    Return -1
+  End
+  %0 = Add %0 1
+  Br 0
+End
+End
+# 2. Reject UNC (// or \\)
+$f34_b0 = RegionLoad u8x1 39 IN_BASE_DIR
+$f34_c0 = Cast i64x1 $f34_b0
+$f34_lt2 = CmpLt $f34_bdl 2
+$f34_ge2 = MaskNot $f34_lt2
+If $f34_ge2
+  $f34_p1 = Add IN_BASE_DIR 1
+  $f34_b1 = RegionLoad u8x1 39 $f34_p1
+  $f34_c1 = Cast i64x1 $f34_b1
+  $f34_s0 = CmpEq $f34_c0 47
+  $f34_s1 = CmpEq $f34_c1 47
+  $f34_us = MaskAnd $f34_s0 $f34_s1
+  $f34_k0 = CmpEq $f34_c0 92
+  $f34_k1 = CmpEq $f34_c1 92
+  $f34_uk = MaskAnd $f34_k0 $f34_k1
+  $f34_unc = MaskOr $f34_us $f34_uk
+  If $f34_unc
+    Return -1
+  End
+End
+# 3. Require absolute: '/' or [A-Za-z]:[/\\]
+%1 = 0
+$f34_pos = CmpEq $f34_c0 47
+If $f34_pos
+  %1 = 1
+Else
+  $f34_lt3 = CmpLt $f34_bdl 3
+  If $f34_lt3
+    Return -1
+  End
+  $f34_u1 = CmpLt $f34_c0 65
+  $f34_u1o = MaskNot $f34_u1
+  $f34_u2 = CmpGt $f34_c0 90
+  $f34_u2o = MaskNot $f34_u2
+  $f34_isu = MaskAnd $f34_u1o $f34_u2o
+  $f34_l1 = CmpLt $f34_c0 97
+  $f34_l1o = MaskNot $f34_l1
+  $f34_l2 = CmpGt $f34_c0 122
+  $f34_l2o = MaskNot $f34_l2
+  $f34_isl = MaskAnd $f34_l1o $f34_l2o
+  $f34_isa = MaskOr $f34_isu $f34_isl
+  $f34_na = MaskNot $f34_isa
+  If $f34_na
+    Return -1
+  End
+  $f34_wp1 = Add IN_BASE_DIR 1
+  $f34_wb1 = RegionLoad u8x1 39 $f34_wp1
+  $f34_wc1 = Cast i64x1 $f34_wb1
+  $f34_col = CmpEq $f34_wc1 58
+  $f34_ncol = MaskNot $f34_col
+  If $f34_ncol
+    Return -1
+  End
+  $f34_wp2 = Add IN_BASE_DIR 2
+  $f34_wb2 = RegionLoad u8x1 39 $f34_wp2
+  $f34_wc2 = Cast i64x1 $f34_wb2
+  $f34_ws1 = CmpEq $f34_wc2 47
+  $f34_ws2 = CmpEq $f34_wc2 92
+  $f34_ws = MaskOr $f34_ws1 $f34_ws2
+  $f34_nws = MaskNot $f34_ws
+  If $f34_nws
+    Return -1
+  End
+  %1 = 3
+End
+# 4. Reject '..' segment
+%2 = 1
+%3 = 0
+Block
+Loop
+  $f34_dlt = CmpLt %3 $f34_bdl
+  $f34_ddn = MaskNot $f34_dlt
+  BrIf $f34_ddn 1
+  $f34_dp = Add IN_BASE_DIR %3
+  $f34_db = RegionLoad u8x1 39 $f34_dp
+  $f34_dc = Cast i64x1 $f34_db
+  $f34_ats = CmpEq %2 1
+  $f34_isd = CmpEq $f34_dc 46
+  $f34_chk = MaskAnd $f34_ats $f34_isd
+  If $f34_chk
+    $f34_i1 = Add %3 1
+    $f34_h1 = CmpLt $f34_i1 $f34_bdl
+    If $f34_h1
+      $f34_dp1 = Add IN_BASE_DIR $f34_i1
+      $f34_db1 = RegionLoad u8x1 39 $f34_dp1
+      $f34_dc1 = Cast i64x1 $f34_db1
+      $f34_isd1 = CmpEq $f34_dc1 46
+      If $f34_isd1
+        $f34_i2 = Add %3 2
+        $f34_h2 = CmpLt $f34_i2 $f34_bdl
+        $f34_e2 = MaskNot $f34_h2
+        If $f34_e2
+          Return -1
+        End
+        $f34_dp2 = Add IN_BASE_DIR $f34_i2
+        $f34_db2 = RegionLoad u8x1 39 $f34_dp2
+        $f34_dc2 = Cast i64x1 $f34_db2
+        $f34_ds1 = CmpEq $f34_dc2 47
+        $f34_ds2 = CmpEq $f34_dc2 92
+        $f34_dsep = MaskOr $f34_ds1 $f34_ds2
+        If $f34_dsep
+          Return -1
+        End
+      End
+    End
+  End
+  %2 = 0
+  $f34_cs1 = CmpEq $f34_dc 47
+  $f34_cs2 = CmpEq $f34_dc 92
+  $f34_csep = MaskOr $f34_cs1 $f34_cs2
+  If $f34_csep
+    %2 = 1
+  End
+  %3 = Add %3 1
+  Br 0
+End
+End
+# 5. Strip trailing sep down to min_base (%1)
+%4 = $f34_bdl
+Block
+Loop
+  $f34_gt = CmpGt %4 %1
+  $f34_no = MaskNot $f34_gt
+  BrIf $f34_no 1
+  $f34_ti = Sub %4 1
+  $f34_tp = Add IN_BASE_DIR $f34_ti
+  $f34_tb = RegionLoad u8x1 39 $f34_tp
+  $f34_tc = Cast i64x1 $f34_tb
+  $f34_ts1 = CmpEq $f34_tc 47
+  $f34_ts2 = CmpEq $f34_tc 92
+  $f34_tsep = MaskOr $f34_ts1 $f34_ts2
+  $f34_ntsep = MaskNot $f34_tsep
+  BrIf $f34_ntsep 1
+  %4 = $f34_ti
+  Br 0
+End
+End
+$f34_zp = Add IN_BASE_DIR %4
+$f34_zb = Cast u8x1 0
+_ = RegionStore u8x1 39 $f34_zp $f34_zb
+# 6. SysStat(AT_FDCWD=-100, base_dir, AT_SYMLINK_NOFOLLOW=256) -> must exist && S_IFDIR
+$f34_cwd = ConstI64 -100
+$f34_poff = ConstI64 IN_BASE_DIR
+$f34_nf = ConstI64 256
+$f34_soff = ConstI64 ST_STAT_BUF
+CallArg a=$f34_poff b=%4 c=$f34_nf
+$f34_rc = SysStat $f34_cwd 39 41 $f34_soff
+$f34_ok = CmpEq $f34_rc 0
+$f34_no2 = MaskNot $f34_ok
+If $f34_no2
+  Return -1
+End
+$f34_mo = Add ST_STAT_BUF 1
+$f34_md = RegionLoad i64x1 41 $f34_mo
+$f34_ft = BitAnd $f34_md 61440
+$f34_dir = CmpEq $f34_ft 16384
+$f34_ndir = MaskNot $f34_dir
+If $f34_ndir
+  Return -1
+End
+# 7. Reject symlink escape on <base_dir>/rsale.db if it already exists
+$f34_dbl = Call 32(%4, IN_NEW, K_NEW_DB.off, K_NEW_DB.len)
+$f34_poff2 = ConstI64 IN_NEW
+CallArg a=$f34_poff2 b=$f34_dbl c=$f34_nf
+$f34_rc2 = SysStat $f34_cwd 39 41 $f34_soff
+$f34_ex2 = CmpEq $f34_rc2 0
+If $f34_ex2
+  $f34_md2 = RegionLoad i64x1 41 $f34_mo
+  $f34_ft2 = BitAnd $f34_md2 61440
+  $f34_reg2 = CmpEq $f34_ft2 32768
+  $f34_nreg2 = MaskNot $f34_reg2
+  If $f34_nreg2
+    Return -1
+  End
+End
+End %4
+
+# func 35: dispatch_json(json_len) -> 0
+Func 35
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+$f35_jl = LocalGet 0
+# Default id = "null"
+%1 = 0
+Block
+Loop
+  $f35_l0 = CmpLt %1 K_NULL.len
+  $f35_d0 = MaskNot $f35_l0
+  BrIf $f35_d0 1
+  $f35_s0 = Add K_NULL.off %1
+  $f35_b0 = ConstDataLoad u8x1 0 $f35_s0
+  $f35_p0 = Add IN_ID %1
+  _ = RegionStore u8x1 39 $f35_p0 $f35_b0
+  %1 = Add %1 1
+  Br 0
+End
+End
+_ = RegionStore i64x1 41 ST_ID_LEN K_NULL.len
+# Copy JSON to json.src and parse
+%1 = 0
+Block
+Loop
+  $f35_l1 = CmpLt %1 $f35_jl
+  $f35_d1 = MaskNot $f35_l1
+  BrIf $f35_d1 1
+  $f35_b1 = RegionLoad u8x1 39 %1
+  _ = RegionStore u8x1 0 %1 $f35_b1
+  %1 = Add %1 1
+  Br 0
+End
+End
+$f35_nc = Call 1($f35_jl)
+$f35_nco = CmpGt $f35_nc 0
+$f35_ncn = MaskNot $f35_nco
+If $f35_ncn
+  _ = Call 28(-100, K_E_INVAL.off, K_E_INVAL.len)
+  Return 0
+End
+$f35_rk = Call 2(0)
+$f35_rko = CmpEq $f35_rk J_OBJECT
+$f35_rkn = MaskNot $f35_rko
+If $f35_rkn
+  _ = Call 28(-100, K_E_INVAL.off, K_E_INVAL.len)
+  Return 0
+End
+# Optional id
+$f35_idi = Call 27(0, K_ID.off, K_ID.len)
+$f35_idn = CmpLt $f35_idi 0
+$f35_idp = MaskNot $f35_idn
+If $f35_idp
+  $f35_ik = Call 2($f35_idi)
+  $f35_is = CmpEq $f35_ik J_STRING
+  If $f35_is
+    $f35_io0 = Call 3($f35_idi)
+    $f35_io = Sub $f35_io0 1
+    $f35_il0 = Call 4($f35_idi)
+    $f35_il = Add $f35_il0 2
+    $f35_ib1 = CmpLt $f35_io 0
+    $f35_ib2 = CmpGt $f35_il 128
+    $f35_ib = MaskOr $f35_ib1 $f35_ib2
+    If $f35_ib
+      _ = Call 28(-107, K_E_BAD_ID.off, K_E_BAD_ID.len)
+      Return 0
+    End
+    %1 = 0
+    Block
+    Loop
+      $f35_l2 = CmpLt %1 $f35_il
+      $f35_d2 = MaskNot $f35_l2
+      BrIf $f35_d2 1
+      $f35_s2 = Add $f35_io %1
+      $f35_b2 = RegionLoad u8x1 0 $f35_s2
+      $f35_p2 = Add IN_ID %1
+      _ = RegionStore u8x1 39 $f35_p2 $f35_b2
+      %1 = Add %1 1
+      Br 0
+    End
+    End
+    _ = RegionStore i64x1 41 ST_ID_LEN $f35_il
+  Else
+    $f35_in = CmpEq $f35_ik J_NUMBER
+    $f35_iz = CmpEq $f35_ik J_NULL
+    $f35_inz = MaskOr $f35_in $f35_iz
+    $f35_ibad = MaskNot $f35_inz
+    If $f35_ibad
+      _ = Call 28(-107, K_E_BAD_ID.off, K_E_BAD_ID.len)
+      Return 0
+    End
+    $f35_io2 = Call 3($f35_idi)
+    $f35_il2 = Call 4($f35_idi)
+    $f35_ib3 = CmpGt $f35_il2 128
+    If $f35_ib3
+      _ = Call 28(-107, K_E_BAD_ID.off, K_E_BAD_ID.len)
+      Return 0
+    End
+    %1 = 0
+    Block
+    Loop
+      $f35_l3 = CmpLt %1 $f35_il2
+      $f35_d3 = MaskNot $f35_l3
+      BrIf $f35_d3 1
+      $f35_s3 = Add $f35_io2 %1
+      $f35_b3 = RegionLoad u8x1 0 $f35_s3
+      $f35_p3 = Add IN_ID %1
+      _ = RegionStore u8x1 39 $f35_p3 $f35_b3
+      %1 = Add %1 1
+      Br 0
+    End
+    End
+    _ = RegionStore i64x1 41 ST_ID_LEN $f35_il2
+  End
+End
+# Required op
+$f35_opi = Call 27(0, K_OP.off, K_OP.len)
+$f35_opm = CmpLt $f35_opi 0
+If $f35_opm
+  _ = Call 28(-100, K_E_INVAL.off, K_E_INVAL.len)
+  Return 0
+End
+$f35_opk = Call 2($f35_opi)
+$f35_ops = CmpEq $f35_opk J_STRING
+$f35_opns = MaskNot $f35_ops
+If $f35_opns
+  _ = Call 28(-100, K_E_INVAL.off, K_E_INVAL.len)
+  Return 0
+End
+$f35_opl = Call 7($f35_opi, 1024)
+$f35_ol1 = CmpLt $f35_opl 1
+$f35_ol2 = CmpGt $f35_opl 128
+$f35_olb = MaskOr $f35_ol1 $f35_ol2
+If $f35_olb
+  _ = Call 28(-100, K_E_INVAL.off, K_E_INVAL.len)
+  Return 0
+End
+%1 = 0
+Block
+Loop
+  $f35_l4 = CmpLt %1 $f35_opl
+  $f35_d4 = MaskNot $f35_l4
+  BrIf $f35_d4 1
+  $f35_s4 = Add 1024 %1
+  $f35_b4 = RegionLoad u8x1 3 $f35_s4
+  $f35_p4 = Add IN_OP %1
+  _ = RegionStore u8x1 39 $f35_p4 $f35_b4
+  %1 = Add %1 1
+  Br 0
+End
+End
+_ = RegionStore i64x1 41 ST_OP_LEN $f35_opl
+# Optional args
+%2 = -1
+$f35_ai = Call 27(0, K_ARGS.off, K_ARGS.len)
+$f35_an = CmpLt $f35_ai 0
+$f35_ap = MaskNot $f35_an
+If $f35_ap
+  $f35_ak = Call 2($f35_ai)
+  $f35_az = CmpEq $f35_ak J_NULL
+  $f35_anz = MaskNot $f35_az
+  If $f35_anz
+    $f35_ao = CmpEq $f35_ak J_OBJECT
+    $f35_ano = MaskNot $f35_ao
+    If $f35_ano
+      _ = Call 28(-100, K_E_INVAL.off, K_E_INVAL.len)
+      Return 0
+    End
+    %2 = $f35_ai
+  End
+End
+$f35_idl = RegionLoad i64x1 41 ST_ID_LEN
+# 1. ping
+$f35_isp = Call 26(IN_OP, $f35_opl, K_OP_PING.off, K_OP_PING.len)
+$f35_p1 = CmpEq $f35_isp 1
+If $f35_p1
+  %3 = Call 23(0, K_R_ID.off, K_R_ID.len)
+  %3 = Call 24(%3, IN_ID, $f35_idl)
+  %3 = Call 23(%3, K_R_PONG.off, K_R_PONG.len)
+  _ = RegionStore i64x1 41 ST_OUT_LEN %3
+  _ = RegionStore i64x1 41 ST_RESP_FLAGS 0
+  Return 0
+End
+# 2. worker.info / fb.info
+$f35_isw = Call 26(IN_OP, $f35_opl, K_OP_WINFO.off, K_OP_WINFO.len)
+$f35_isf = Call 26(IN_OP, $f35_opl, K_OP_FBINFO.off, K_OP_FBINFO.len)
+$f35_w1 = CmpEq $f35_isw 1
+$f35_f1 = CmpEq $f35_isf 1
+$f35_inf = MaskOr $f35_w1 $f35_f1
+If $f35_inf
+  %3 = Call 23(0, K_R_ID.off, K_R_ID.len)
+  %3 = Call 24(%3, IN_ID, $f35_idl)
+  %3 = Call 23(%3, K_R_INFO.off, K_R_INFO.len)
+  _ = RegionStore i64x1 41 ST_OUT_LEN %3
+  _ = RegionStore i64x1 41 ST_RESP_FLAGS 0
+  Return 0
+End
+# 3. fb.pollOnce
+$f35_ispo = Call 26(IN_OP, $f35_opl, K_OP_POLL.off, K_OP_POLL.len)
+$f35_po1 = CmpEq $f35_ispo 1
+If $f35_po1
+  $f35_ddl = Call 34()
+  $f35_ddb = CmpLt $f35_ddl 1
+  If $f35_ddb
+    _ = Call 28(-100, K_E_BDIR.off, K_E_BDIR.len)
+    Return 0
+  End
+  # Defaults from env (RSALE_* prioritized, RUSTSALE_* fallback)
+  _ = RegionStore i64x1 41 ST_STORE 0
+  _ = RegionStore i64x1 41 ST_SDIR_LEN 0
+  _ = RegionStore i64x1 41 ST_GURL_LEN 0
+  _ = RegionStore i64x1 41 ST_TIMEOUT 15000
+  $f35_ess = Call 29(K_E_SS_RS.off, K_E_SS_RS.len, IN_STR, 64)
+  $f35_essz = CmpEq $f35_ess 0
+  If $f35_essz
+    $f35_ess2 = Call 29(K_E_SS_LG.off, K_E_SS_LG.len, IN_STR, 64)
+    $f35_ess2p = CmpGt $f35_ess2 0
+    If $f35_ess2p
+      $f35_sm2 = Call 30(IN_STR, $f35_ess2)
+      $f35_sm2b = CmpLt $f35_sm2 0
+      If $f35_sm2b
+        _ = Call 28(-100, K_E_SSTORE.off, K_E_SSTORE.len)
+        Return 0
+      End
+      _ = RegionStore i64x1 41 ST_STORE $f35_sm2
+    End
+  Else
+    $f35_sm1 = Call 30(IN_STR, $f35_ess)
+    $f35_sm1b = CmpLt $f35_sm1 0
+    If $f35_sm1b
+      _ = Call 28(-100, K_E_SSTORE.off, K_E_SSTORE.len)
+      Return 0
+    End
+    _ = RegionStore i64x1 41 ST_STORE $f35_sm1
+  End
+  $f35_esd = Call 29(K_E_SD_RS.off, K_E_SD_RS.len, IN_SDIR, 3800)
+  $f35_esdz = CmpEq $f35_esd 0
+  If $f35_esdz
+    $f35_esd2 = Call 29(K_E_SD_LG.off, K_E_SD_LG.len, IN_SDIR, 3800)
+    _ = RegionStore i64x1 41 ST_SDIR_LEN $f35_esd2
+  Else
+    _ = RegionStore i64x1 41 ST_SDIR_LEN $f35_esd
+  End
+  $f35_egu = Call 29(K_E_GU_RS.off, K_E_GU_RS.len, IN_GURL, 2048)
+  $f35_eguz = CmpEq $f35_egu 0
+  If $f35_eguz
+    $f35_egu2 = Call 29(K_E_GU_LG.off, K_E_GU_LG.len, IN_GURL, 2048)
+    _ = RegionStore i64x1 41 ST_GURL_LEN $f35_egu2
+  Else
+    _ = RegionStore i64x1 41 ST_GURL_LEN $f35_egu
+  End
+  $f35_eto = Call 29(K_E_TO_RS.off, K_E_TO_RS.len, IN_STR, 32)
+  $f35_etoz = CmpEq $f35_eto 0
+  If $f35_etoz
+    $f35_eto2 = Call 29(K_E_TO_LG.off, K_E_TO_LG.len, IN_STR, 32)
+    $f35_eto2p = CmpGt $f35_eto2 0
+    If $f35_eto2p
+      $f35_tv2 = Call 31(IN_STR, $f35_eto2)
+      $f35_tv2o = CmpGt $f35_tv2 0
+      If $f35_tv2o
+        _ = RegionStore i64x1 41 ST_TIMEOUT $f35_tv2
+      End
+    End
+  Else
+    $f35_tv1 = Call 31(IN_STR, $f35_eto)
+    $f35_tv1o = CmpGt $f35_tv1 0
+    If $f35_tv1o
+      _ = RegionStore i64x1 41 ST_TIMEOUT $f35_tv1
+    End
+  End
+  # Apply optional args overrides
+  $f35_ha = CmpLt %2 0
+  $f35_aok = MaskNot $f35_ha
+  If $f35_aok
+    # args.secret_store
+    $f35_ssi = Call 27(%2, K_SECRET_STORE.off, K_SECRET_STORE.len)
+    $f35_ssn = CmpLt $f35_ssi 0
+    $f35_ssp = MaskNot $f35_ssn
+    If $f35_ssp
+      $f35_ssk = Call 2($f35_ssi)
+      $f35_ssz = CmpEq $f35_ssk J_NULL
+      $f35_ssnz = MaskNot $f35_ssz
+      If $f35_ssnz
+        $f35_sss = CmpEq $f35_ssk J_STRING
+        $f35_ssb = MaskNot $f35_sss
+        If $f35_ssb
+          _ = Call 28(-100, K_E_SSTORE.off, K_E_SSTORE.len)
+          Return 0
+        End
+        $f35_ssl = Call 7($f35_ssi, 1024)
+        $f35_sslb1 = CmpLt $f35_ssl 1
+        $f35_sslb2 = CmpGt $f35_ssl 32
+        $f35_sslb = MaskOr $f35_sslb1 $f35_sslb2
+        If $f35_sslb
+          _ = Call 28(-100, K_E_SSTORE.off, K_E_SSTORE.len)
+          Return 0
+        End
+        %1 = 0
+        Block
+        Loop
+          $f35_l5 = CmpLt %1 $f35_ssl
+          $f35_d5 = MaskNot $f35_l5
+          BrIf $f35_d5 1
+          $f35_s5 = Add 1024 %1
+          $f35_b5 = RegionLoad u8x1 3 $f35_s5
+          $f35_p5 = Add IN_STR %1
+          _ = RegionStore u8x1 39 $f35_p5 $f35_b5
+          %1 = Add %1 1
+          Br 0
+        End
+        End
+        $f35_sm3 = Call 30(IN_STR, $f35_ssl)
+        $f35_sm3b = CmpLt $f35_sm3 0
+        If $f35_sm3b
+          _ = Call 28(-100, K_E_SSTORE.off, K_E_SSTORE.len)
+          Return 0
+        End
+        _ = RegionStore i64x1 41 ST_STORE $f35_sm3
+      End
+    End
+    # args.secrets_dir
+    $f35_sdi = Call 27(%2, K_SECRETS_DIR.off, K_SECRETS_DIR.len)
+    $f35_sdn = CmpLt $f35_sdi 0
+    $f35_sdp = MaskNot $f35_sdn
+    If $f35_sdp
+      $f35_sdk = Call 2($f35_sdi)
+      $f35_sdz = CmpEq $f35_sdk J_NULL
+      $f35_sdnz = MaskNot $f35_sdz
+      If $f35_sdnz
+        $f35_sds = CmpEq $f35_sdk J_STRING
+        $f35_sdb = MaskNot $f35_sds
+        If $f35_sdb
+          _ = Call 28(-100, K_E_SDIR.off, K_E_SDIR.len)
+          Return 0
+        End
+        $f35_sdl = Call 7($f35_sdi, 1024)
+        $f35_sdlb1 = CmpLt $f35_sdl 1
+        $f35_sdlb2 = CmpGt $f35_sdl 3800
+        $f35_sdlb = MaskOr $f35_sdlb1 $f35_sdlb2
+        If $f35_sdlb
+          _ = Call 28(-100, K_E_SDIR.off, K_E_SDIR.len)
+          Return 0
+        End
+        %1 = 0
+        Block
+        Loop
+          $f35_l6 = CmpLt %1 $f35_sdl
+          $f35_d6 = MaskNot $f35_l6
+          BrIf $f35_d6 1
+          $f35_s6 = Add 1024 %1
+          $f35_b6 = RegionLoad u8x1 3 $f35_s6
+          $f35_c6 = Cast i64x1 $f35_b6
+          $f35_c6b1 = CmpLt $f35_c6 32
+          $f35_c6b2 = CmpEq $f35_c6 127
+          $f35_c6b = MaskOr $f35_c6b1 $f35_c6b2
+          If $f35_c6b
+            _ = Call 28(-100, K_E_SDIR.off, K_E_SDIR.len)
+            Return 0
+          End
+          $f35_p6 = Add IN_SDIR %1
+          _ = RegionStore u8x1 39 $f35_p6 $f35_b6
+          %1 = Add %1 1
+          Br 0
+        End
+        End
+        _ = RegionStore i64x1 41 ST_SDIR_LEN $f35_sdl
+      End
+    End
+    # args.graph_base_url
+    $f35_gui = Call 27(%2, K_GRAPH_URL.off, K_GRAPH_URL.len)
+    $f35_gun = CmpLt $f35_gui 0
+    $f35_gup = MaskNot $f35_gun
+    If $f35_gup
+      $f35_guk = Call 2($f35_gui)
+      $f35_guz = CmpEq $f35_guk J_NULL
+      $f35_gunz = MaskNot $f35_guz
+      If $f35_gunz
+        $f35_gus = CmpEq $f35_guk J_STRING
+        $f35_gub = MaskNot $f35_gus
+        If $f35_gub
+          _ = Call 28(-100, K_E_GURL.off, K_E_GURL.len)
+          Return 0
+        End
+        $f35_gul = Call 7($f35_gui, 1024)
+        $f35_gulb1 = CmpLt $f35_gul 1
+        $f35_gulb2 = CmpGt $f35_gul 2048
+        $f35_gulb = MaskOr $f35_gulb1 $f35_gulb2
+        If $f35_gulb
+          _ = Call 28(-100, K_E_GURL.off, K_E_GURL.len)
+          Return 0
+        End
+        %1 = 0
+        Block
+        Loop
+          $f35_l7 = CmpLt %1 $f35_gul
+          $f35_d7 = MaskNot $f35_l7
+          BrIf $f35_d7 1
+          $f35_s7 = Add 1024 %1
+          $f35_b7 = RegionLoad u8x1 3 $f35_s7
+          $f35_p7 = Add IN_GURL %1
+          _ = RegionStore u8x1 39 $f35_p7 $f35_b7
+          %1 = Add %1 1
+          Br 0
+        End
+        End
+        _ = RegionStore i64x1 41 ST_GURL_LEN $f35_gul
+      End
+    End
+    # args.timeout_ms
+    $f35_toi = Call 27(%2, K_TIMEOUT_MS.off, K_TIMEOUT_MS.len)
+    $f35_ton = CmpLt $f35_toi 0
+    $f35_top = MaskNot $f35_ton
+    If $f35_top
+      $f35_tok = Call 2($f35_toi)
+      $f35_toz = CmpEq $f35_tok J_NULL
+      $f35_tonz = MaskNot $f35_toz
+      If $f35_tonz
+        $f35_tonu = CmpEq $f35_tok J_NUMBER
+        $f35_tob = MaskNot $f35_tonu
+        If $f35_tob
+          _ = Call 28(-100, K_E_TIMEOUT.off, K_E_TIMEOUT.len)
+          Return 0
+        End
+        $f35_tov = Call 6($f35_toi)
+        $f35_tos = Call 8()
+        $f35_toso = CmpEq $f35_tos 0
+        $f35_tosn = MaskNot $f35_toso
+        $f35_tole = CmpLt $f35_tov 1
+        $f35_toe = MaskOr $f35_tosn $f35_tole
+        If $f35_toe
+          _ = Call 28(-100, K_E_TIMEOUT.off, K_E_TIMEOUT.len)
+          Return 0
+        End
+        _ = RegionStore i64x1 41 ST_TIMEOUT $f35_tov
+      End
+    End
+  End
+  # Initialize FB core subsystems (fresh per call)
+  _ = Call 9()
+  _ = Call 10()
+  _ = Call 13()
+  _ = Call 17()
+  # Validate & configure graph_base_url if set
+  $f35_gulen = RegionLoad i64x1 41 ST_GURL_LEN
+  $f35_hug = CmpGt $f35_gulen 0
+  If $f35_hug
+    %1 = 0
+    Block
+    Loop
+      $f35_l8 = CmpLt %1 $f35_gulen
+      $f35_d8 = MaskNot $f35_l8
+      BrIf $f35_d8 1
+      $f35_s8 = Add IN_GURL %1
+      $f35_b8 = RegionLoad u8x1 39 $f35_s8
+      _ = RegionStore u8x1 18 %1 $f35_b8
+      %1 = Add %1 1
+      Br 0
+    End
+    End
+    $f35_grc = Call 11($f35_gulen)
+    $f35_gok = CmpEq $f35_grc 0
+    $f35_gno = MaskNot $f35_gok
+    If $f35_gno
+      _ = Call 12()
+      _ = Call 28(-100, K_E_GURL.off, K_E_GURL.len)
+      Return 0
+    End
+  End
+  # Clamp timeout_ms 100..60000 into fbh.meta[7]
+  %4 = RegionLoad i64x1 41 ST_TIMEOUT
+  $f35_tlo = CmpLt %4 100
+  If $f35_tlo
+    %4 = 100
+  End
+  $f35_thi = CmpGt %4 60000
+  If $f35_thi
+    %4 = 60000
+  End
+  _ = RegionStore i64x1 14 7 %4
+  # Configure fbv store_mode & secrets_dir (default <base_dir>/secrets)
+  $f35_stm = RegionLoad i64x1 41 ST_STORE
+  _ = RegionStore i64x1 10 0 $f35_stm
+  $f35_sdlen = RegionLoad i64x1 41 ST_SDIR_LEN
+  $f35_hsd = CmpGt $f35_sdlen 0
+  If $f35_hsd
+    %1 = 0
+    Block
+    Loop
+      $f35_l9 = CmpLt %1 $f35_sdlen
+      $f35_d9 = MaskNot $f35_l9
+      BrIf $f35_d9 1
+      $f35_s9 = Add IN_SDIR %1
+      $f35_b9 = RegionLoad u8x1 39 $f35_s9
+      _ = RegionStore u8x1 8 %1 $f35_b9
+      %1 = Add %1 1
+      Br 0
+    End
+    End
+    _ = RegionStore i64x1 10 1 $f35_sdlen
+  Else
+    $f35_dsdl = Call 32($f35_ddl, IN_SDIR, K_SECRETS.off, K_SECRETS.len)
+    %1 = 0
+    Block
+    Loop
+      $f35_l10 = CmpLt %1 $f35_dsdl
+      $f35_d10 = MaskNot $f35_l10
+      BrIf $f35_d10 1
+      $f35_s10 = Add IN_SDIR %1
+      $f35_b10 = RegionLoad u8x1 39 $f35_s10
+      _ = RegionStore u8x1 8 %1 $f35_b10
+      %1 = Add %1 1
+      Br 0
+    End
+    End
+    _ = RegionStore i64x1 10 1 $f35_dsdl
+  End
+  # RS #740 atomic legacy migration: rustsale.db -> rsale.db (+ -wal / -shm)
+  $f35_ol = Call 32($f35_ddl, IN_OLD, K_OLD_DB.off, K_OLD_DB.len)
+  $f35_nl = Call 32($f35_ddl, IN_NEW, K_NEW_DB.off, K_NEW_DB.len)
+  $f35_mv = Call 33($f35_ol, $f35_nl)
+  $f35_mv1 = CmpEq $f35_mv 1
+  If $f35_mv1
+    $f35_owl = Call 32($f35_ddl, IN_OLD, K_OLD_WAL.off, K_OLD_WAL.len)
+    $f35_nwl = Call 32($f35_ddl, IN_NEW, K_NEW_WAL.off, K_NEW_WAL.len)
+    _ = Call 33($f35_owl, $f35_nwl)
+    $f35_osl = Call 32($f35_ddl, IN_OLD, K_OLD_SHM.off, K_OLD_SHM.len)
+    $f35_nsl = Call 32($f35_ddl, IN_NEW, K_NEW_SHM.off, K_NEW_SHM.len)
+    _ = Call 33($f35_osl, $f35_nsl)
+  End
+  # Copy <base_dir>/rsale.db\0 into fba.work (30)
+  $f35_dbl = Call 32($f35_ddl, IN_NEW, K_NEW_DB.off, K_NEW_DB.len)
+  %1 = 0
+  Block
+  Loop
+    $f35_l11 = CmpLt %1 $f35_dbl
+    $f35_d11 = MaskNot $f35_l11
+    BrIf $f35_d11 1
+    $f35_s11 = Add IN_NEW %1
+    $f35_b11 = RegionLoad u8x1 39 $f35_s11
+    _ = RegionStore u8x1 30 %1 $f35_b11
+    %1 = Add %1 1
+    Br 0
+  End
+  End
+  $f35_zb = Cast u8x1 0
+  _ = RegionStore u8x1 30 $f35_dbl $f35_zb
+  # Run one poll cycle, ALWAYS closing DB and cleaning up TLS context!
+  $f35_odb = Call 14($f35_dbl)
+  $f35_odb0 = CmpEq $f35_odb 0
+  If $f35_odb0
+    _ = Call 16()
+    _ = Call 18()
+  End
+  _ = Call 15()
+  _ = Call 12()
+  # Build RWR1 payload: captured events (if any -> resp_flags=4) followed by final JSON ok line
+  %3 = 0
+  $f35_evl = RegionLoad i64x1 31 80
+  $f35_hev = CmpGt $f35_evl 0
+  If $f35_hev
+    _ = RegionStore i64x1 41 ST_RESP_FLAGS 4
+    %1 = 0
+    Block
+    Loop
+      $f35_l12 = CmpLt %1 $f35_evl
+      $f35_d12 = MaskNot $f35_l12
+      BrIf $f35_d12 1
+      $f35_b12 = RegionLoad u8x1 38 %1
+      _ = RegionStore u8x1 40 %1 $f35_b12
+      %1 = Add %1 1
+      Br 0
+    End
+    End
+    %3 = $f35_evl
+    _ = RegionStore i64x1 31 80 0
+  Else
+    _ = RegionStore i64x1 41 ST_RESP_FLAGS 0
+  End
+  %3 = Call 23(%3, K_R_ID.off, K_R_ID.len)
+  %3 = Call 24(%3, IN_ID, $f35_idl)
+  %3 = Call 23(%3, K_S_01.off, K_S_01.len)
+  $f35_st1 = RegionLoad i64x1 19 1
+  %3 = Call 25(%3, $f35_st1)
+  %3 = Call 23(%3, K_S_02.off, K_S_02.len)
+  $f35_st2 = RegionLoad i64x1 19 2
+  %3 = Call 25(%3, $f35_st2)
+  %3 = Call 23(%3, K_S_03.off, K_S_03.len)
+  $f35_st3 = RegionLoad i64x1 19 3
+  %3 = Call 25(%3, $f35_st3)
+  %3 = Call 23(%3, K_S_04.off, K_S_04.len)
+  $f35_st4 = RegionLoad i64x1 19 4
+  %3 = Call 25(%3, $f35_st4)
+  %3 = Call 23(%3, K_S_05.off, K_S_05.len)
+  $f35_st5 = RegionLoad i64x1 19 5
+  %3 = Call 25(%3, $f35_st5)
+  %3 = Call 23(%3, K_S_06.off, K_S_06.len)
+  $f35_st6 = RegionLoad i64x1 19 6
+  %3 = Call 25(%3, $f35_st6)
+  %3 = Call 23(%3, K_S_07.off, K_S_07.len)
+  $f35_st7 = RegionLoad i64x1 19 7
+  %3 = Call 25(%3, $f35_st7)
+  %3 = Call 23(%3, K_S_08.off, K_S_08.len)
+  $f35_st8 = RegionLoad i64x1 19 8
+  %3 = Call 25(%3, $f35_st8)
+  %3 = Call 23(%3, K_S_09.off, K_S_09.len)
+  $f35_st9 = RegionLoad i64x1 19 9
+  %3 = Call 25(%3, $f35_st9)
+  %3 = Call 23(%3, K_S_10.off, K_S_10.len)
+  $f35_ms0 = RegionLoad i64x1 31 0
+  %3 = Call 25(%3, $f35_ms0)
+  %3 = Call 23(%3, K_S_11.off, K_S_11.len)
+  $f35_ms1 = RegionLoad i64x1 31 1
+  %3 = Call 25(%3, $f35_ms1)
+  %3 = Call 23(%3, K_S_12.off, K_S_12.len)
+  $f35_ms2 = RegionLoad i64x1 31 2
+  %3 = Call 25(%3, $f35_ms2)
+  %3 = Call 23(%3, K_S_13.off, K_S_13.len)
+  $f35_ucnt = RegionLoad i64x1 31 3
+  %5 = 0
+  Block
+  Loop
+    $f35_l13 = CmpLt %5 $f35_ucnt
+    $f35_d13 = MaskNot $f35_l13
+    BrIf $f35_d13 1
+    $f35_cma = CmpGt %5 0
+    If $f35_cma
+      $f35_cb = Cast u8x1 44
+      _ = RegionStore u8x1 40 %3 $f35_cb
+      %3 = Add %3 1
+    End
+    $f35_ui = Add 10 %5
+    $f35_uv = RegionLoad i64x1 31 $f35_ui
+    %3 = Call 25(%3, $f35_uv)
+    %5 = Add %5 1
+    Br 0
+  End
+  End
+  %3 = Call 23(%3, K_S_END.off, K_S_END.len)
+  _ = RegionStore i64x1 41 ST_OUT_LEN %3
+  Return 0
+End
+# Unknown op -> -104
+_ = Call 28(-104, K_E_UNSUP.off, K_E_UNSUP.len)
+End 0
+
+# func 36: rsale_fb_poller_abi_version() -> 1
+Func 36
+End 1
+
+# func 37: rsale_fb_poller_call(buf_ro(42), buf_mut(43)) -> written_bytes
+$f37 = Func 37
+%0 = 0
+%1 = 0
+%2 = 0
+$f37_oc = RegionLen 43
+$f37_lt24 = CmpLt $f37_oc 24
+If $f37_lt24
+  Return 0
+End
+$f37_il = RegionLen 42
+$f37_lt32 = CmpLt $f37_il 32
+If $f37_lt32
+  $f37_e0 = Call 22($f37_oc)
+  Return $f37_e0
+End
+$f37_mg = Call 19(0)
+$f37_mok = CmpEq $f37_mg 826693458
+$f37_mb = MaskNot $f37_mok
+If $f37_mb
+  $f37_e1 = Call 22($f37_oc)
+  Return $f37_e1
+End
+$f37_fl = Call 19(4)
+$f37_bb = BitAnd $f37_fl -2
+$f37_fok = CmpEq $f37_bb 0
+$f37_fb = MaskNot $f37_fok
+If $f37_fb
+  $f37_e2 = Call 22($f37_oc)
+  Return $f37_e2
+End
+$f37_rs0 = Call 20(8)
+$f37_r0z = CmpEq $f37_rs0 0
+$f37_r0b = MaskNot $f37_r0z
+If $f37_r0b
+  $f37_e2a = Call 22($f37_oc)
+  Return $f37_e2a
+End
+$f37_rs1 = Call 20(16)
+$f37_r1z = CmpEq $f37_rs1 0
+$f37_r1b = MaskNot $f37_r1z
+If $f37_r1b
+  $f37_e2b = Call 22($f37_oc)
+  Return $f37_e2b
+End
+$f37_bdl = Call 19(24)
+$f37_jl = Call 19(28)
+$f37_bdo = CmpGt $f37_bdl 4096
+If $f37_bdo
+  $f37_e3 = Call 22($f37_oc)
+  Return $f37_e3
+End
+$f37_hbd = BitAnd $f37_fl 1
+$f37_nbd = CmpEq $f37_hbd 0
+$f37_bnz = CmpGt $f37_bdl 0
+$f37_bm = MaskAnd $f37_nbd $f37_bnz
+If $f37_bm
+  $f37_e4 = Call 22($f37_oc)
+  Return $f37_e4
+End
+$f37_jz = CmpEq $f37_jl 0
+$f37_jo = CmpGt $f37_jl 524288
+$f37_jb = MaskOr $f37_jz $f37_jo
+If $f37_jb
+  $f37_e5 = Call 22($f37_oc)
+  Return $f37_e5
+End
+$f37_hbd2 = Add 32 $f37_bdl
+$f37_exp = Add $f37_hbd2 $f37_jl
+$f37_lok = CmpEq $f37_exp $f37_il
+$f37_lb = MaskNot $f37_lok
+If $f37_lb
+  $f37_e6 = Call 22($f37_oc)
+  Return $f37_e6
+End
+# Allocate fresh per-call regions
+_ = RegionNew u8x1 39 IN_MAX
+_ = RegionNew u8x1 40 OUT_MAX
+_ = RegionNew i64x1 41 64
+_ = Call 0()
+_ = RegionStore i64x1 41 ST_HAS_BD $f37_hbd
+_ = RegionStore i64x1 41 ST_BD_LEN $f37_bdl
+_ = RegionStore i64x1 41 ST_OUT_LEN 0
+_ = RegionStore i64x1 41 ST_RESP_FLAGS 0
+# Copy base_dir into fbr.in[IN_BASE_DIR..]
+%0 = 0
+Block
+Loop
+  $f37_blt = CmpLt %0 $f37_bdl
+  $f37_bdn = MaskNot $f37_blt
+  BrIf $f37_bdn 1
+  $f37_bs = Add 32 %0
+  $f37_bb2 = RegionLoad u8x1 42 $f37_bs
+  $f37_bd = Add IN_BASE_DIR %0
+  _ = RegionStore u8x1 39 $f37_bd $f37_bb2
+  %0 = Add %0 1
+  Br 0
+End
+End
+$f37_zb = Cast u8x1 0
+$f37_bz = Add IN_BASE_DIR $f37_bdl
+_ = RegionStore u8x1 39 $f37_bz $f37_zb
+# Copy JSON payload into fbr.in[0..jl]
+%1 = 0
+Block
+Loop
+  $f37_jlt = CmpLt %1 $f37_jl
+  $f37_jdn = MaskNot $f37_jlt
+  BrIf $f37_jdn 1
+  $f37_js = Add $f37_hbd2 %1
+  $f37_jb2 = RegionLoad u8x1 42 $f37_js
+  _ = RegionStore u8x1 39 %1 $f37_jb2
+  %1 = Add %1 1
+  Br 0
+End
+End
+_ = Call 35($f37_jl)
+$f37_ol = RegionLoad i64x1 41 ST_OUT_LEN
+$f37_rf = RegionLoad i64x1 41 ST_RESP_FLAGS
+$f37_av = Sub $f37_oc 24
+$f37_ts = CmpGt $f37_ol $f37_av
+If $f37_ts
+  _ = Call 21(1, 0, $f37_ol)
+  Return 24
+End
+_ = Call 21($f37_rf, 0, $f37_ol)
+%2 = 0
+Block
+Loop
+  $f37_wlt = CmpLt %2 $f37_ol
+  $f37_wdn = MaskNot $f37_wlt
+  BrIf $f37_wdn 1
+  $f37_wb = RegionLoad u8x1 40 %2
+  $f37_wd = Add 24 %2
+  _ = RegionStore u8x1 43 $f37_wd $f37_wb
+  %2 = Add %2 1
+  Br 0
+End
+End
+$f37_tot = Add 24 $f37_ol
+End $f37_tot
+output $f37

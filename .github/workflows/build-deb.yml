@@ -101,6 +101,13 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
       - name: Build the Rul worker and RLFX shared libraries for linux-x86_64 (installed next to the runner by the container script)
+        env:
+          RSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
@@ -143,8 +150,25 @@ jobs:
             sha256sum "$util_lib" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
+          for w3spec in \
+            "campaigns:scripts/v4/build-rul-campaigns-lib.sh:librsale_campaigns.so:RSALE_CAMPAIGNS_LIB" \
+            "fb-poller:scripts/v4/build-rul-fb-poller-lib.sh:librsale_fb_poller.so:RSALE_FB_POLLER_LIB" \
+            "license:scripts/v4/build-rul-license-lib.sh:librsale_license.so:RSALE_LICENSE_LIB"; do
+            IFS=':' read -r w3slug w3script w3name w3env <<< "$w3spec"
+            if [ -x "$w3script" ]; then
+              w3_lib="$(RUL_TARGET=x86_64 "$w3script" "$RUNNER_TEMP/${w3slug}-lib" | tail -n 1)"
+              test -f "$w3_lib"
+              if ldd "$w3_lib" | grep "not found"; then echo "$w3name has missing libs" >&2; exit 1; fi
+              if ldd "$w3_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3name links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+              if nm -D "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "$w3name unexpectedly references fork" >&2; exit 1; fi
+              sha256sum "$w3_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "${w3env}=${w3_lib}" >> "$GITHUB_ENV"
+            fi
+          done
       - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
         env:
+          RSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
@@ -256,6 +280,9 @@ jobs:
           has_worker_lib=0; [ -n "${RSALE_WORKER_LIB:-}" ] && has_worker_lib=1
           has_media_lib=0; [ -n "${RSALE_MEDIA_LIB:-}" ] && has_media_lib=1
           has_util_lib=0; [ -n "${RSALE_UTIL_LIB:-}" ] && has_util_lib=1
+          has_campaigns_lib=0; [ -n "${RSALE_CAMPAIGNS_LIB:-}" ] && has_campaigns_lib=1
+          has_fb_poller_lib=0; [ -n "${RSALE_FB_POLLER_LIB:-}" ] && has_fb_poller_lib=1
+          has_license_lib=0; [ -n "${RSALE_LICENSE_LIB:-}" ] && has_license_lib=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
@@ -271,6 +298,9 @@ jobs:
             -e HAS_WORKER_LIB="$has_worker_lib" \
             -e HAS_MEDIA_LIB="$has_media_lib" \
             -e HAS_UTIL_LIB="$has_util_lib" \
+            -e HAS_CAMPAIGNS_LIB="$has_campaigns_lib" \
+            -e HAS_FB_POLLER_LIB="$has_fb_poller_lib" \
+            -e HAS_LICENSE_LIB="$has_license_lib" \
             -v "$deb":/tmp/rsale.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -342,6 +372,19 @@ jobs:
               if ldd /opt/rsale/librsale_util.so | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs"; exit 1; fi
               if nm -D /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "librsale_util.so unexpectedly references fork"; exit 1; fi
             fi
+            for w3libspec in \
+              "HAS_CAMPAIGNS_LIB:librsale_campaigns.so" \
+              "HAS_FB_POLLER_LIB:librsale_fb_poller.so" \
+              "HAS_LICENSE_LIB:librsale_license.so"; do
+              w3flag="${w3libspec%%:*}"; w3so="${w3libspec#*:}"
+              if [ "${!w3flag:-0}" = "1" ]; then
+                test -f "/opt/rsale/$w3so"
+                test ! -e "/usr/bin/$w3so"
+                if ldd "/opt/rsale/$w3so" | grep "not found"; then echo "$w3so has missing libs"; exit 1; fi
+                if ldd "/opt/rsale/$w3so" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3so links forbidden GUI/GLib/DBus libs"; exit 1; fi
+                if nm -D "/opt/rsale/$w3so" 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W "/opt/rsale/$w3so" 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "$w3so unexpectedly references fork"; exit 1; fi
+              fi
+            done
             # RS #598: the agent skill ships at both read-only paths
             for f in /opt/rsale/skills/rsale/SKILL.md /usr/share/rsale/skills/rsale/SKILL.md; do
               test -f "$f" && test -s "$f" && test "$(stat -c %a "$f")" = 644
@@ -621,6 +664,13 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
       - name: Build the Rul worker and RLFX shared libraries for linux-x86_64
+        env:
+          RSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
@@ -663,8 +713,25 @@ jobs:
             sha256sum "$util_lib" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
           fi
+          for w3spec in \
+            "campaigns:scripts/v4/build-rul-campaigns-lib.sh:librsale_campaigns.so:RSALE_CAMPAIGNS_LIB" \
+            "fb-poller:scripts/v4/build-rul-fb-poller-lib.sh:librsale_fb_poller.so:RSALE_FB_POLLER_LIB" \
+            "license:scripts/v4/build-rul-license-lib.sh:librsale_license.so:RSALE_LICENSE_LIB"; do
+            IFS=':' read -r w3slug w3script w3name w3env <<< "$w3spec"
+            if [ -x "$w3script" ]; then
+              w3_lib="$(RUL_TARGET=x86_64 "$w3script" "$RUNNER_TEMP/${w3slug}-lib" | tail -n 1)"
+              test -f "$w3_lib"
+              if ldd "$w3_lib" | grep "not found"; then echo "$w3name has missing libs" >&2; exit 1; fi
+              if ldd "$w3_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3name links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+              if nm -D "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$w3_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "$w3name unexpectedly references fork" >&2; exit 1; fi
+              sha256sum "$w3_lib" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "${w3env}=${w3_lib}" >> "$GITHUB_ENV"
+            fi
+          done
       - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
         env:
+          RSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
@@ -771,6 +838,9 @@ jobs:
           has_worker_lib=0; [ -n "${RSALE_WORKER_LIB:-}" ] && has_worker_lib=1
           has_media_lib=0; [ -n "${RSALE_MEDIA_LIB:-}" ] && has_media_lib=1
           has_util_lib=0; [ -n "${RSALE_UTIL_LIB:-}" ] && has_util_lib=1
+          has_campaigns_lib=0; [ -n "${RSALE_CAMPAIGNS_LIB:-}" ] && has_campaigns_lib=1
+          has_fb_poller_lib=0; [ -n "${RSALE_FB_POLLER_LIB:-}" ] && has_fb_poller_lib=1
+          has_license_lib=0; [ -n "${RSALE_LICENSE_LIB:-}" ] && has_license_lib=1
           docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
@@ -786,6 +856,9 @@ jobs:
             -e HAS_WORKER_LIB="$has_worker_lib" \
             -e HAS_MEDIA_LIB="$has_media_lib" \
             -e HAS_UTIL_LIB="$has_util_lib" \
+            -e HAS_CAMPAIGNS_LIB="$has_campaigns_lib" \
+            -e HAS_FB_POLLER_LIB="$has_fb_poller_lib" \
+            -e HAS_LICENSE_LIB="$has_license_lib" \
             -v "$pkg":/tmp/rsale.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
@@ -905,6 +978,19 @@ jobs:
               if ldd /opt/rsale/librsale_util.so | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs"; exit 1; fi
               if nm -D /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W /opt/rsale/librsale_util.so 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "librsale_util.so unexpectedly references fork"; exit 1; fi
             fi
+            for w3libspec in \
+              "HAS_CAMPAIGNS_LIB:librsale_campaigns.so" \
+              "HAS_FB_POLLER_LIB:librsale_fb_poller.so" \
+              "HAS_LICENSE_LIB:librsale_license.so"; do
+              w3flag="${w3libspec%%:*}"; w3so="${w3libspec#*:}"
+              if [ "${!w3flag:-0}" = "1" ]; then
+                test -f "/opt/rsale/$w3so"
+                test ! -e "/usr/bin/$w3so"
+                if ldd "/opt/rsale/$w3so" | grep "not found"; then echo "$w3so has missing libs"; exit 1; fi
+                if ldd "/opt/rsale/$w3so" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "$w3so links forbidden GUI/GLib/DBus libs"; exit 1; fi
+                if nm -D "/opt/rsale/$w3so" 2>/dev/null | grep -Eq "\\bfork(@|$)" || readelf --dyn-syms -W "/opt/rsale/$w3so" 2>/dev/null | grep -Eq "\\bfork(@|$)"; then echo "$w3so unexpectedly references fork"; exit 1; fi
+              fi
+            done
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
