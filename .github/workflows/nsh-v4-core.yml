@@ -352,6 +352,22 @@ jobs:
             if ldd "$worker_lib" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "librsale_worker.so links GUI libs" >&2; exit 1; fi
             echo "RSALE_WORKER_LIB=$worker_lib" >> "$GITHUB_ENV"
           fi
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            if ldd "$media_lib" | grep "not found"; then echo "librsale_media.so has missing libs" >&2; exit 1; fi
+            if ldd "$media_lib" | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs" >&2; exit 1; fi
+            if nm -D "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_media.so unexpectedly references fork" >&2; exit 1; fi
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            if ldd "$util_lib" | grep "not found"; then echo "librsale_util.so has missing libs" >&2; exit 1; fi
+            if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
+          fi
           if [ -x scripts/v4/build-rul-campaign-scheduler.sh ]; then
             csched_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-campaign-scheduler.sh "$RUNNER_TEMP/campaign-scheduler" | tail -n 1)"
             test -x "$csched_bin"
@@ -754,6 +770,20 @@ jobs:
               case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
             fi
           done
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            if ldd "$media_lib" | grep "not found"; then echo "librsale_media.so has missing libs" >&2; exit 1; fi
+            if ldd "$media_lib" | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs" >&2; exit 1; fi
+            if nm -D "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_media.so unexpectedly references fork" >&2; exit 1; fi
+          fi
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            if ldd "$util_lib" | grep "not found"; then echo "librsale_util.so has missing libs" >&2; exit 1; fi
+            if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
+          fi
 
   # RS-V4 #430 (follow-up N1 from #428 / PR #429): fast Ubuntu 24.04 (libsqlite3 3.45.1) gate for
   # backup_restore, util worker, and CLI pure-Rul suites so SQLite 3.45.1 incompatibilities cannot reach master.
@@ -793,6 +823,15 @@ jobs:
           echo "RUSTSALE_CLI_BIN=$cli_bin" >> "$GITHUB_ENV"
           echo "KELVOT_SYNC_BIN=$ks_bin" >> "$GITHUB_ENV"
           echo "RUL_BIN=$rul_bin" >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-util-lib.sh ]; then
+            util_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-util-lib.sh "$RUNNER_TEMP/util-lib" | tail -n 1)"
+            test -f "$util_lib"
+            if ldd "$util_lib" | grep "not found"; then echo "librsale_util.so has missing libs" >&2; exit 1; fi
+            if ldd "$util_lib" | grep -iE "libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_util.so links forbidden GUI/GLib/DBus libs" >&2; exit 1; fi
+            if ! ldd "$util_lib" | grep -q "libsqlite3.so.0"; then echo "librsale_util.so does not link libsqlite3.so.0" >&2; exit 1; fi
+            if nm -D "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$util_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_util.so unexpectedly references fork" >&2; exit 1; fi
+            echo "RSALE_UTIL_LIB=$util_lib" >> "$GITHUB_ENV"
+          fi
       - name: Run backup_restore, util worker, CLI & kelvot-sync test suites on Ubuntu 24.04 (fail on silent skip)
         run: |
           set -euo pipefail
@@ -800,6 +839,7 @@ jobs:
           sqlite_pkg="$(dpkg-query -W -f='${Package}=${Version}' libsqlite3-0 2>/dev/null || echo 'unknown')"
           echo "libsqlite3.so.0 runtime: ${sqlite_ver} (${sqlite_pkg})"
           echo "UTIL_WORKER_BIN=${UTIL_WORKER_BIN}"
+          echo "RSALE_UTIL_LIB=${RSALE_UTIL_LIB:-<unset>}"
           echo "CLI_BIN=${CLI_BIN}"
           echo "KELVOT_SYNC_BIN=${KELVOT_SYNC_BIN}"
           echo "RUL_BIN=${RUL_BIN}"
@@ -819,6 +859,9 @@ jobs:
             rul-core/cli/rsale_cli_wave4.test.ts
             rul-core/kelvot-sync/tests/kelvot_sync.test.ts
           )
+          if [ -f rul-core/util/tests/rlfx_shared_743.test.ts ]; then
+            suites+=(rul-core/util/tests/rlfx_shared_743.test.ts)
+          fi
           NO_COLOR=1 bun test "${suites[@]}" 2>&1 | tee "$RUNNER_TEMP/util-cli-tests.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/util-cli-tests.log"; then
             echo "::error::One or more util/CLI tests were silently skipped in CI" >&2
@@ -1013,16 +1056,26 @@ jobs:
           sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader python3-pil
-      - name: Build rsale-media-worker once
+      - name: Build rsale-media-worker and librsale_media.so once
         run: |
           set -euo pipefail
           media_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-worker.sh "$RUNNER_TEMP/media-worker" | tail -n 1)"
           test -x "$media_bin"
           echo "RSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
           echo "RUSTSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-media-lib.sh ]; then
+            media_lib="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-lib.sh "$RUNNER_TEMP/media-lib" | tail -n 1)"
+            test -f "$media_lib"
+            if ldd "$media_lib" | grep "not found"; then echo "librsale_media.so has missing libs" >&2; exit 1; fi
+            if ldd "$media_lib" | grep -iE "libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus"; then echo "librsale_media.so links forbidden GUI libs" >&2; exit 1; fi
+            if nm -D "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)' || readelf --dyn-syms -W "$media_lib" 2>/dev/null | grep -Eq '\bfork(@|$)'; then echo "librsale_media.so unexpectedly references fork" >&2; exit 1; fi
+            echo "RSALE_MEDIA_LIB=$media_lib" >> "$GITHUB_ENV"
+          fi
       - name: Run rul-core/media/tests/ (fail on silent skip)
         run: |
           set -euo pipefail
+          echo "RSALE_MEDIA_WORKER_BIN=${RSALE_MEDIA_WORKER_BIN}"
+          echo "RSALE_MEDIA_LIB=${RSALE_MEDIA_LIB:-<unset>}"
           NO_COLOR=1 bun test rul-core/media/tests/ 2>&1 | tee "$RUNNER_TEMP/media-e2e.log"
           if grep -Eq 'Skipping live|SKIP \(|^\(skip\)|^[[:space:]]*[1-9][0-9]* skip' "$RUNNER_TEMP/media-e2e.log"; then
             echo "::error::One or more media-e2e tests were silently skipped in CI" >&2
@@ -1031,6 +1084,9 @@ jobs:
           for f in rul-core/media/tests/*.test.ts; do
             grep -Fq "$f" "$RUNNER_TEMP/media-e2e.log" || { echo "::error::did not run: $f" >&2; exit 1; }
           done
+          if [ -f rul-core/media/tests/rlfx_shared_743.test.ts ]; then
+            grep -Fq "rul-core/media/tests/rlfx_shared_743.test.ts" "$RUNNER_TEMP/media-e2e.log" || { echo "::error::did not run: rul-core/media/tests/rlfx_shared_743.test.ts" >&2; exit 1; }
+          fi
           {
             echo "### rul-core/media/tests"
             echo '```'

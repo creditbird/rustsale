@@ -22,9 +22,9 @@
 #   args.dataDir is NEVER used to widen the policy: when present, realpath(args.dataDir) must equal
 #   realpath(workerDataDir), otherwise -120.
 #
-# Detach (POSIX, no /bin/sh): pipe2(O_CLOEXEC); fork -> setsid -> fork (middle child exits at once, reaped by the
-# parent) -> grandchild: stdio -> /dev/null, close_range(3..) except the pipe write end, execlp("xdg-open", target).
-# The pipe write end closes by itself at execve (O_CLOEXEC), so the parent reads EOF = exec OK, or a byte = exec failed.
+# Detach (POSIX, 0 fork, 0 /bin/sh): posix_spawnp("xdg-open", ["xdg-open", target, NULL], envp) with
+# POSIX_SPAWN_SETSID (0x80), file_actions addopen(0/1/2, "/dev/null") + addclosefrom_np(3).
+# Returns child_pid (>0) on success, -125 on ENOENT/EACCES/ENOTDIR/ENOEXEC, -124 on other spawn errors.
 #
 # Regions exported: 2 (`sysopen.in`, `sysopen.out`); json.* regions are shared with the worker's JSON parser.
 # Stat layout: st_mode offset is probed once at init (x86_64 = 24, aarch64 = 16) with lstat("/").
@@ -48,27 +48,27 @@ const A_WDD = 16384
 const A_XDG = 24576
 const A_DEVNULL = 24592
 const A_ROOT = 24608
+const A_ENVIRON = 24616
 const A_KIND = 24640
+const A_ARGV = 24704
+const A_PID = 24736
+const A_ENVP = 24744
 
 # sysopen.out (slot 4) layout
 const B_CT = 0
 const B_CD = 4096
 const B_ST = 8192
-const B_PIPE = 8448
-const B_STATUS = 8456
-const B_RDERR = 8464
-const B_RDBUF = 8472
 const B_MODEOFF = 8480
 const B_TMP = 8512
+const B_FA = 9000
+const B_ATTR = 9256
 
 const MAXP = 4096
-const O_CLOEXEC = 524288
 const S_IFMT = 61440
 const S_IFREG = 32768
 const S_IFDIR = 16384
 const S_IFLNK = 40960
-const SYS_CLOSE_RANGE = 436
-const CLOSE_RANGE_MAX = 4294967295
+const POSIX_SPAWN_SETSID = 128
 
 import region json.src 0
 import region json.tape 1
@@ -87,22 +87,22 @@ export func sysopen::op_open 21
 ffi 0 lib="libc.so.6" sym="realpath" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="lstat" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
 ffi 2 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
-ffi 3 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
-ffi 4 lib="libc.so.6" sym="fork" params=none ret=i64 worker_safe=true
-ffi 5 lib="libc.so.6" sym="setsid" params=none ret=i64 worker_safe=true
-ffi 6 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
-ffi 7 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64 worker_safe=true
-ffi 8 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
-ffi 9 lib="libc.so.6" sym="syscall" params=i64,i64,i64,i64 ret=i64 worker_safe=true
-ffi 10 lib="libc.so.6" sym="execlp" params=ptr_nul,ptr_nul,ptr_nul,i64 ret=i64 worker_safe=true
-ffi 11 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
-ffi 12 lib="libc.so.6" sym="_exit" params=i64 ret=void worker_safe=true
-ffi 13 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
-ffi 14 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="dlsym" params=i64,ptr_nul ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="memchr" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="posix_spawn_file_actions_init" params=ptr_mut ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="posix_spawn_file_actions_destroy" params=ptr_mut ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="posix_spawn_file_actions_addopen" params=ptr_mut,i64,ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="posix_spawn_file_actions_addclosefrom_np" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="posix_spawnattr_init" params=ptr_mut ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="posix_spawnattr_destroy" params=ptr_mut ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="posix_spawnattr_setflags" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 13 lib="libc.so.6" sym="posix_spawnp" params=ptr_mut,ptr_nul,ptr_ro,ptr_ro,ptr_ro,i64 ret=i64 worker_safe=true
 
 data seg 0 {
   K_XDG = "xdg-open"
   K_DEVNULL = "/dev/null"
+  K_ENVIRON = "environ"
   K_SUB_OC = "open-cache/"
   K_SUB_EX = "exports/"
   K_SUB_AS = "attachments-spool/"
@@ -138,7 +138,7 @@ proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=17 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=18 lo=4 hi=i64,i64,i64,i64 witness=i64
@@ -162,8 +162,8 @@ func_region_effect func=11 slots=3 pre=owned post=owned
 func_region_effect func=12 slots=3,4 pre=owned post=owned
 func_region_effect func=13 slots=4 pre=owned post=owned
 func_region_effect func=14 slots=4 pre=owned post=owned
-func_region_effect func=15 slots=3,4 pre=owned post=owned
-func_region_effect func=16 slots=3,4 pre=owned post=owned
+func_region_effect func=15 slots=3 pre=owned post=owned
+func_region_effect func=16 slots=2,3,4 pre=owned post=owned
 func_region_effect func=17 slots=3,4 pre=owned post=owned
 func_region_effect func=18 slots=3 pre=owned post=owned
 func_region_effect func=19 slots=3,4 pre=owned post=owned
@@ -643,235 +643,259 @@ End
 End
 End 1
 
-# func 15: closeall_except(keep) -> 0 ; close_range(3..keep-1) + close_range(keep+1..max); bounded 3..1023 fallback
+# func 15: wr_i64_in(off, val) -> 0 (stores 64-bit LE into sysopen.in[off..off+8])
 $fn_15 = Func 15
-local %keep = 0
-local %ok = 1
-local %i = 2
-local %rc = 3
-%ok = 1
-%i = 3
-$f15_hi = CmpGt %keep 3
-If $f15_hi
-  $f15_c0 = ConstI64 i64x1 const_i64=SYS_CLOSE_RANGE
-  $f15_c1 = ConstI64 i64x1 const_i64=3
-  $f15_c2 = Sub %keep 1
-  $f15_c3 = ConstI64 i64x1 const_i64=0
-  $f15_ca = CallArg i64x1 proof=1 a=$f15_c3 b=none c=none
-  %rc = FfiCall i64x1 a=9 b=$f15_c0 c=$f15_c1 d=$f15_c2
-  $f15_f1 = CmpLt %rc 0
-  If $f15_f1
-    %ok = 0
-  End
-End
-$f15_d0 = ConstI64 i64x1 const_i64=SYS_CLOSE_RANGE
-$f15_d1 = Add %keep 1
-$f15_d2 = ConstI64 i64x1 const_i64=CLOSE_RANGE_MAX
-$f15_d3 = ConstI64 i64x1 const_i64=0
-$f15_cb = CallArg i64x1 proof=1 a=$f15_d3 b=none c=none
-%rc = FfiCall i64x1 a=9 b=$f15_d0 c=$f15_d1 d=$f15_d2
-$f15_f2 = CmpLt %rc 0
-If $f15_f2
-  %ok = 0
-End
-$f15_bad = CmpEq %ok 0
-If $f15_bad
-  Block
-  Loop proof=0
-    $f15_e = CmpGt %i 1023
-    BrIf $f15_e 1
-    $f15_ne = CmpEq %i %keep
-    $f15_do = MaskNot $f15_ne
-    If $f15_do
-      _ = FfiCall i64x1 a=8 b=%i c=none d=none
-    End
-    %i = Add %i 1
-    Br 0
-  End
-  End
-End
+local %off = 0
+local %val = 1
+$w0 = BitAnd %val 255
+$c0 = Cast u8x1 $w0
+_ = RegionStore u8x1 3 %off $c0
+$s1 = ShrU %val 8
+$w1 = BitAnd $s1 255
+$c1 = Cast u8x1 $w1
+$o1 = Add %off 1
+_ = RegionStore u8x1 3 $o1 $c1
+$s2 = ShrU %val 16
+$w2 = BitAnd $s2 255
+$c2 = Cast u8x1 $w2
+$o2 = Add %off 2
+_ = RegionStore u8x1 3 $o2 $c2
+$s3 = ShrU %val 24
+$w3 = BitAnd $s3 255
+$c3 = Cast u8x1 $w3
+$o3 = Add %off 3
+_ = RegionStore u8x1 3 $o3 $c3
+$s4 = ShrU %val 32
+$w4 = BitAnd $s4 255
+$c4 = Cast u8x1 $w4
+$o4 = Add %off 4
+_ = RegionStore u8x1 3 $o4 $c4
+$s5 = ShrU %val 40
+$w5 = BitAnd $s5 255
+$c5 = Cast u8x1 $w5
+$o5 = Add %off 5
+_ = RegionStore u8x1 3 $o5 $c5
+$s6 = ShrU %val 48
+$w6 = BitAnd $s6 255
+$c6 = Cast u8x1 $w6
+$o6 = Add %off 6
+_ = RegionStore u8x1 3 $o6 $c6
+$s7 = ShrU %val 56
+$w7 = BitAnd $s7 255
+$c7 = Cast u8x1 $w7
+$o7 = Add %off 7
+_ = RegionStore u8x1 3 $o7 $c7
 End 0
 
-# func 16: detach(tl) -> 0 ok | -124 pipe/fork/wait failure | -125 exec failure; launch path = sysopen.in[A_TGT..] (NUL at tl)
+# func 16: detach(tl) -> child_pid (>0) ok | -124 spawn failure | -125 exec failure (ENOENT/EACCES/ENOTDIR/ENOEXEC)
+# 0 fork(), 0 /bin/sh: uses posix_spawnp("xdg-open", ["xdg-open", target, NULL], envp) with POSIX_SPAWN_SETSID.
 $fn_16 = Func 16
 local %tl = 0
-local %pid = 1
-local %rc = 2
-local %pfd0 = 3
-local %pfd1 = 4
-local %pid2 = 5
-local %dn = 6
-local %n = 7
-local %t = 8
-local %st = 9
+local %base = 1
+local %envp = 2
+local %i = 3
+local %rc = 4
+local %pid = 5
+%base = 0
+%envp = 0
+%i = 0
+%rc = 0
 %pid = 0
-%pid2 = 0
-%dn = 0
-%n = -1
-%t = 0
-$f16_pb = ConstI64 i64x1 const_i64=B_PIPE
-$f16_pl = ConstI64 i64x1 const_i64=8
-$f16_pfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_pb d=$f16_pl
-$f16_pf = ConstI64 i64x1 const_i64=O_CLOEXEC
-$f16_prc = FfiCall i64x1 a=3 b=$f16_pfb c=$f16_pf d=none
-%rc = Call 3($f16_prc)
-$f16_pbad = CmpLt %rc 0
-If $f16_pbad
+# Resolve base pointer of sysopen.in via memchr(A_DEVNULL, '/', 10) - A_DEVNULL
+$f16_dno = ConstI64 i64x1 const_i64=A_DEVNULL
+$f16_dnl = ConstI64 i64x1 const_i64=10
+$f16_dnfb = FfiBuf i64x1 a=3 b=ptr_mut c=$f16_dno d=$f16_dnl
+$f16_sl47 = ConstI64 i64x1 const_i64=47
+$f16_pdn = FfiCall i64x1 a=4 b=$f16_dnfb c=$f16_sl47 d=$f16_dnl
+$f16_pdnz = CmpEq $f16_pdn 0
+If $f16_pdnz
   Return -124
 End
-%pfd0 = Call 5(B_PIPE)
-$f16_pp4 = ConstI64 i64x1 const_i64=B_PIPE
-$f16_pp5 = Add $f16_pp4 4
-%pfd1 = Call 5($f16_pp5)
-$f16_frk = FfiCall i64x1 a=4 b=none c=none d=none
-%pid = Call 3($f16_frk)
-$f16_fbad = CmpLt %pid 0
-If $f16_fbad
-  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
-  _ = FfiCall i64x1 a=8 b=%pfd1 c=none d=none
-  Return -124
+%base = Sub $f16_pdn A_DEVNULL
+# Store argv = [base + A_XDG, base + A_TGT, NULL] at sysopen.in[A_ARGV..A_ARGV+24]
+$f16_a0 = Add %base A_XDG
+$f16_a1 = Add %base A_TGT
+$f16_av0 = ConstI64 i64x1 const_i64=A_ARGV
+$f16_av1 = Add $f16_av0 8
+$f16_av2 = Add $f16_av0 16
+_ = Call 15($f16_av0, $f16_a0)
+_ = Call 15($f16_av1, $f16_a1)
+_ = Call 15($f16_av2, 0)
+# Resolve char **environ via dlsym(0, "environ") + memcpy 8 bytes into sysopen.in[A_ENVP..A_ENVP+8]
+RegionLease u8x1 3
+$f16_eno = ConstI64 i64x1 const_i64=A_ENVIRON
+$f16_enl = ConstI64 i64x1 const_i64=8
+$f16_enfb = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_eno d=$f16_enl
+$f16_z0 = ConstI64 i64x1 const_i64=0
+$f16_esym = FfiCall i64x1 a=3 b=$f16_z0 c=$f16_enfb d=none
+RegionEndLease u8x1 3
+$f16_esz = CmpEq $f16_esym 0
+$f16_esok = MaskNot $f16_esz
+If $f16_esok
+  $f16_evo = ConstI64 i64x1 const_i64=A_ENVP
+  $f16_evl = ConstI64 i64x1 const_i64=8
+  $f16_evfb = FfiBuf i64x1 a=3 b=ptr_mut c=$f16_evo d=$f16_evl
+  _ = FfiCall i64x1 a=5 b=$f16_evfb c=$f16_esym d=$f16_evl
+  $f16_e0 = RegionLoad u8x1 3 A_ENVP
+  $f16_ei0 = Cast i64x1 $f16_e0
+  $f16_eo1 = Add A_ENVP 1
+  $f16_e1 = RegionLoad u8x1 3 $f16_eo1
+  $f16_ei1 = Cast i64x1 $f16_e1
+  $f16_es1 = Shl $f16_ei1 8
+  $f16_eo2 = Add A_ENVP 2
+  $f16_e2 = RegionLoad u8x1 3 $f16_eo2
+  $f16_ei2 = Cast i64x1 $f16_e2
+  $f16_es2 = Shl $f16_ei2 16
+  $f16_eo3 = Add A_ENVP 3
+  $f16_e3 = RegionLoad u8x1 3 $f16_eo3
+  $f16_ei3 = Cast i64x1 $f16_e3
+  $f16_es3 = Shl $f16_ei3 24
+  $f16_eo4 = Add A_ENVP 4
+  $f16_e4 = RegionLoad u8x1 3 $f16_eo4
+  $f16_ei4 = Cast i64x1 $f16_e4
+  $f16_es4 = Shl $f16_ei4 32
+  $f16_eo5 = Add A_ENVP 5
+  $f16_e5 = RegionLoad u8x1 3 $f16_eo5
+  $f16_ei5 = Cast i64x1 $f16_e5
+  $f16_es5 = Shl $f16_ei5 40
+  $f16_eo6 = Add A_ENVP 6
+  $f16_e6 = RegionLoad u8x1 3 $f16_eo6
+  $f16_ei6 = Cast i64x1 $f16_e6
+  $f16_es6 = Shl $f16_ei6 48
+  $f16_eo7 = Add A_ENVP 7
+  $f16_e7 = RegionLoad u8x1 3 $f16_eo7
+  $f16_ei7 = Cast i64x1 $f16_e7
+  $f16_es7 = Shl $f16_ei7 56
+  $f16_ea0 = BitOr $f16_ei0 $f16_es1
+  $f16_ea1 = BitOr $f16_es2 $f16_es3
+  $f16_ea2 = BitOr $f16_es4 $f16_es5
+  $f16_ea3 = BitOr $f16_es6 $f16_es7
+  $f16_ea4 = BitOr $f16_ea0 $f16_ea1
+  $f16_ea5 = BitOr $f16_ea2 $f16_ea3
+  %envp = BitOr $f16_ea4 $f16_ea5
 End
-$f16_ischild = CmpEq %pid 0
-If $f16_ischild
-  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
-  _ = FfiCall i64x1 a=5 b=none c=none d=none
-  $f16_frk2 = FfiCall i64x1 a=4 b=none c=none d=none
-  %pid2 = Call 3($f16_frk2)
-  $f16_mid = CmpEq %pid2 0
-  $f16_notgc = MaskNot $f16_mid
-  If $f16_notgc
-    $f16_mf = CmpLt %pid2 0
-    If $f16_mf
-      $f16_one = Cast u8x1 1
-      _ = RegionStore u8x1 4 B_RDERR $f16_one
-      RegionLease u8x1 4
-      $f16_wo = ConstI64 i64x1 const_i64=B_RDERR
-      $f16_wl = ConstI64 i64x1 const_i64=1
-      $f16_wfb = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_wo d=$f16_wl
-      _ = FfiCall i64x1 a=11 b=%pfd1 c=$f16_wfb d=$f16_wl
-      RegionEndLease u8x1 4
-      $f16_x127 = ConstI64 i64x1 const_i64=127
-      _ = FfiCall i64x1 a=12 b=$f16_x127 c=none d=none
-    End
-    $f16_x0 = ConstI64 i64x1 const_i64=0
-    _ = FfiCall i64x1 a=12 b=$f16_x0 c=none d=none
-  End
-  RegionLease u8x1 3
-  $f16_no = ConstI64 i64x1 const_i64=A_DEVNULL
-  $f16_nl = ConstI64 i64x1 const_i64=10
-  $f16_nfb = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_no d=$f16_nl
-  $f16_fl = ConstI64 i64x1 const_i64=2
-  $f16_md = ConstI64 i64x1 const_i64=0
-  $f16_opn = FfiCall i64x1 a=6 b=$f16_nfb c=$f16_fl d=$f16_md
-  RegionEndLease u8x1 3
-  %dn = Call 3($f16_opn)
-  $f16_dok = CmpLt %dn 0
-  If $f16_dok
-    $f16_one2 = Cast u8x1 1
-    _ = RegionStore u8x1 4 B_RDERR $f16_one2
-    RegionLease u8x1 4
-    $f16_wo2 = ConstI64 i64x1 const_i64=B_RDERR
-    $f16_wl2 = ConstI64 i64x1 const_i64=1
-    $f16_wfb2 = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_wo2 d=$f16_wl2
-    _ = FfiCall i64x1 a=11 b=%pfd1 c=$f16_wfb2 d=$f16_wl2
-    RegionEndLease u8x1 4
-    $f16_y127 = ConstI64 i64x1 const_i64=127
-    _ = FfiCall i64x1 a=12 b=$f16_y127 c=none d=none
-  End
-  $f16_z0 = ConstI64 i64x1 const_i64=0
-  $f16_z1 = ConstI64 i64x1 const_i64=1
-  $f16_z2 = ConstI64 i64x1 const_i64=2
-  _ = FfiCall i64x1 a=7 b=%dn c=$f16_z0 d=none
-  _ = FfiCall i64x1 a=7 b=%dn c=$f16_z1 d=none
-  _ = FfiCall i64x1 a=7 b=%dn c=$f16_z2 d=none
-  $f16_gt2 = CmpGt %dn 2
-  If $f16_gt2
-    _ = FfiCall i64x1 a=8 b=%dn c=none d=none
-  End
-  _ = Call 15(%pfd1)
-  RegionLease u8x1 3
-  $f16_xo = ConstI64 i64x1 const_i64=A_XDG
-  $f16_xl = ConstI64 i64x1 const_i64=9
-  $f16_xfb0 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_xo d=$f16_xl
-  $f16_xfb1 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_xo d=$f16_xl
-  $f16_to = ConstI64 i64x1 const_i64=A_TGT
-  $f16_tl1 = Add %tl 1
-  $f16_xfb2 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_to d=$f16_tl1
-  $f16_nullp = ConstI64 i64x1 const_i64=0
-  $f16_ca = CallArg i64x1 proof=1 a=$f16_nullp b=none c=none
-  _ = FfiCall i64x1 a=10 b=$f16_xfb0 c=$f16_xfb1 d=$f16_xfb2
-  RegionEndLease u8x1 3
-  $f16_one3 = Cast u8x1 1
-  _ = RegionStore u8x1 4 B_RDERR $f16_one3
-  RegionLease u8x1 4
-  $f16_wo3 = ConstI64 i64x1 const_i64=B_RDERR
-  $f16_wl3 = ConstI64 i64x1 const_i64=1
-  $f16_wfb3 = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_wo3 d=$f16_wl3
-  _ = FfiCall i64x1 a=11 b=%pfd1 c=$f16_wfb3 d=$f16_wl3
-  RegionEndLease u8x1 4
-  $f16_w127 = ConstI64 i64x1 const_i64=127
-  _ = FfiCall i64x1 a=12 b=$f16_w127 c=none d=none
-End
-_ = FfiCall i64x1 a=8 b=%pfd1 c=none d=none
-%rc = -1
-%t = 0
+# Zero B_FA (256B), B_ATTR (512B), and 4B pid at json.out[0..4] (region 2 Owned during posix_spawnp)
+%i = 0
 Block
 Loop proof=0
-  $f16_tmax = CmpGt %t 7
-  BrIf $f16_tmax 1
-  $f16_so = ConstI64 i64x1 const_i64=B_STATUS
-  $f16_sl = ConstI64 i64x1 const_i64=8
-  $f16_sfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_so d=$f16_sl
-  $f16_zero = ConstI64 i64x1 const_i64=0
-  $f16_wp = FfiCall i64x1 a=13 b=%pid c=$f16_sfb d=$f16_zero
-  %rc = Call 3($f16_wp)
-  $f16_got = CmpEq %rc %pid
-  BrIf $f16_got 1
-  %t = Add %t 1
+  $f16_zlt = CmpLt %i 768
+  $f16_zdn = MaskNot $f16_zlt
+  BrIf $f16_zdn 1
+  $f16_zo = Add B_FA %i
+  $f16_zb = Cast u8x1 0
+  _ = RegionStore u8x1 4 $f16_zo $f16_zb
+  %i = Add %i 1
   Br 0
 End
 End
-$f16_wbad = CmpEq %rc %pid
-$f16_nwb = MaskNot $f16_wbad
-If $f16_nwb
-  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+$f16_pz = Cast u8x1 0
+_ = RegionStore u8x1 2 0 $f16_pz
+_ = RegionStore u8x1 2 1 $f16_pz
+_ = RegionStore u8x1 2 2 $f16_pz
+_ = RegionStore u8x1 2 3 $f16_pz
+# Init file_actions
+$f16_fao = ConstI64 i64x1 const_i64=B_FA
+$f16_fal = ConstI64 i64x1 const_i64=256
+$f16_fafb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_fao d=$f16_fal
+$f16_fai = FfiCall i64x1 a=6 b=$f16_fafb c=none d=none
+%rc = Call 3($f16_fai)
+$f16_faok = CmpEq %rc 0
+$f16_fano = MaskNot $f16_faok
+If $f16_fano
   Return -124
 End
-%st = Call 5(B_STATUS)
-$f16_stbad = CmpEq %st 0
-$f16_nstb = MaskNot $f16_stbad
-If $f16_nstb
-  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+# addopen(0/1/2, "/dev/null", O_RDWR=2, 0) + addclosefrom_np(3)
+RegionLease u8x1 3
+$f16_dn2 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_dno d=$f16_dnl
+$f16_o_rw = ConstI64 i64x1 const_i64=2
+$f16_m0 = ConstI64 i64x1 const_i64=0
+$f16_fd0 = ConstI64 i64x1 const_i64=0
+$f16_fd1 = ConstI64 i64x1 const_i64=1
+$f16_fd2 = ConstI64 i64x1 const_i64=2
+$f16_ca0 = CallArg i64x1 proof=1 a=$f16_o_rw b=$f16_m0 c=none
+_ = FfiCall i64x1 a=8 b=$f16_fafb c=$f16_fd0 d=$f16_dn2
+$f16_ca1 = CallArg i64x1 proof=1 a=$f16_o_rw b=$f16_m0 c=none
+_ = FfiCall i64x1 a=8 b=$f16_fafb c=$f16_fd1 d=$f16_dn2
+$f16_ca2 = CallArg i64x1 proof=1 a=$f16_o_rw b=$f16_m0 c=none
+_ = FfiCall i64x1 a=8 b=$f16_fafb c=$f16_fd2 d=$f16_dn2
+RegionEndLease u8x1 3
+$f16_fd3 = ConstI64 i64x1 const_i64=3
+_ = FfiCall i64x1 a=9 b=$f16_fafb c=$f16_fd3 d=none
+# Init spawnattr + setflags(POSIX_SPAWN_SETSID = 0x80)
+$f16_ato = ConstI64 i64x1 const_i64=B_ATTR
+$f16_atl = ConstI64 i64x1 const_i64=512
+$f16_atfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_ato d=$f16_atl
+$f16_ati = FfiCall i64x1 a=10 b=$f16_atfb c=none d=none
+%rc = Call 3($f16_ati)
+$f16_atok = CmpEq %rc 0
+$f16_atno = MaskNot $f16_atok
+If $f16_atno
+  _ = FfiCall i64x1 a=7 b=$f16_fafb c=none d=none
   Return -124
 End
-%t = 0
-%n = -1
-Block
-Loop proof=0
-  $f16_rmax = CmpGt %t 7
-  BrIf $f16_rmax 1
-  $f16_ro = ConstI64 i64x1 const_i64=B_RDBUF
-  $f16_rl = ConstI64 i64x1 const_i64=4
-  $f16_rfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_ro d=$f16_rl
-  $f16_rd = FfiCall i64x1 a=14 b=%pfd0 c=$f16_rfb d=$f16_rl
-  %n = Call 3($f16_rd)
-  $f16_rok = CmpLt %n 0
-  $f16_rdone = MaskNot $f16_rok
-  BrIf $f16_rdone 1
-  %t = Add %t 1
-  Br 0
-End
-End
-_ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
-$f16_rneg = CmpLt %n 0
-If $f16_rneg
+$f16_sflg = ConstI64 i64x1 const_i64=POSIX_SPAWN_SETSID
+$f16_ats = FfiCall i64x1 a=12 b=$f16_atfb c=$f16_sflg d=none
+%rc = Call 3($f16_ats)
+$f16_asok = CmpEq %rc 0
+$f16_asno = MaskNot $f16_asok
+If $f16_asno
+  _ = FfiCall i64x1 a=11 b=$f16_atfb c=none d=none
+  _ = FfiCall i64x1 a=7 b=$f16_fafb c=none d=none
   Return -124
 End
-$f16_rpos = CmpGt %n 0
-If $f16_rpos
-  Return -125
+# posix_spawnp(&pid_in_2, "xdg-open"_in_3, fa_in_4, attr_in_4, argv_in_3, envp)
+RegionLease u8x1 3
+RegionLease u8x1 4
+$f16_po = ConstI64 i64x1 const_i64=0
+$f16_pl = ConstI64 i64x1 const_i64=4
+$f16_pfb = FfiBuf i64x1 a=2 b=ptr_mut c=$f16_po d=$f16_pl
+$f16_xo = ConstI64 i64x1 const_i64=A_XDG
+$f16_xl = ConstI64 i64x1 const_i64=9
+$f16_xfb = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_xo d=$f16_xl
+$f16_faro = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_fao d=$f16_fal
+$f16_atro = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_ato d=$f16_atl
+$f16_avl = ConstI64 i64x1 const_i64=24
+$f16_avfb = FfiBuf i64x1 a=3 b=ptr_ro c=$f16_av0 d=$f16_avl
+$f16_ca3 = CallArg i64x1 proof=1 a=$f16_atro b=$f16_avfb c=%envp
+$f16_sp = FfiCall i64x1 a=13 b=$f16_pfb c=$f16_xfb d=$f16_faro
+RegionEndLease u8x1 4
+RegionEndLease u8x1 3
+%rc = Call 3($f16_sp)
+$f16_atfb2 = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_ato d=$f16_atl
+$f16_fafb2 = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_fao d=$f16_fal
+_ = FfiCall i64x1 a=11 b=$f16_atfb2 c=none d=none
+_ = FfiCall i64x1 a=7 b=$f16_fafb2 c=none d=none
+$f16_spok = CmpEq %rc 0
+$f16_spno = MaskNot $f16_spok
+If $f16_spno
+  $f16_er2 = CmpEq %rc 2
+  $f16_er13 = CmpEq %rc 13
+  $f16_er20 = CmpEq %rc 20
+  $f16_er8 = CmpEq %rc 8
+  $f16_ex1 = MaskOr $f16_er2 $f16_er13
+  $f16_ex2 = MaskOr $f16_er20 $f16_er8
+  $f16_ex = MaskOr $f16_ex1 $f16_ex2
+  If $f16_ex
+    Return -125
+  End
+  Return -124
 End
-End 0
+# Read child_pid (u32 LE from json.out[0..4])
+$f16_b0 = RegionLoad u8x1 2 0
+$f16_i0 = Cast i64x1 $f16_b0
+$f16_b1 = RegionLoad u8x1 2 1
+$f16_i1 = Cast i64x1 $f16_b1
+$f16_i1s = Shl $f16_i1 8
+$f16_b2 = RegionLoad u8x1 2 2
+$f16_i2 = Cast i64x1 $f16_b2
+$f16_i2s = Shl $f16_i2 16
+$f16_b3 = RegionLoad u8x1 2 3
+$f16_i3 = Cast i64x1 $f16_b3
+$f16_i3s = Shl $f16_i3 24
+$f16_x0 = BitOr $f16_i0 $f16_i1s
+$f16_x1 = BitOr $f16_i2s $f16_i3s
+%pid = BitOr $f16_x0 $f16_x1
+End %pid
 
 # func 17: canon_dd() -> strlen of realpath(workerDataDir) in sysopen.out[B_CD..] or -1
 $fn_17 = Func 17
@@ -989,6 +1013,22 @@ $f19_slash = Cast u8x1 47
 _ = RegionStore u8x1 3 A_ROOT $f19_slash
 $f19_zp3 = Add A_ROOT 1
 _ = RegionStore u8x1 3 $f19_zp3 $f19_z
+%i = 0
+Block
+Loop proof=0
+  $f19_c3 = CmpLt %i K_ENVIRON.len
+  $f19_d3 = MaskNot $f19_c3
+  BrIf $f19_d3 1
+  $f19_s3 = Add K_ENVIRON.off %i
+  $f19_b3 = ConstDataLoad u8x1 0 $f19_s3
+  $f19_t3 = Add A_ENVIRON %i
+  _ = RegionStore u8x1 3 $f19_t3 $f19_b3
+  %i = Add %i 1
+  Br 0
+End
+End
+$f19_zp4 = Add A_ENVIRON K_ENVIRON.len
+_ = RegionStore u8x1 3 $f19_zp4 $f19_z
 $f19_m24 = Cast u8x1 24
 _ = RegionStore u8x1 4 B_MODEOFF $f19_m24
 $f19_pm = Call 9(A_ROOT, 1)

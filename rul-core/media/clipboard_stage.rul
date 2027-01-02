@@ -36,17 +36,23 @@ ffi 6 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 7 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 8 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 9 lib="libc.so.6" sym="memchr" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
-ffi 10 lib="libc.so.6" sym="fork" params=none ret=i64
-ffi 11 lib="libc.so.6" sym="setrlimit" params=i64,ptr_ro ret=i64 worker_safe=true
-ffi 12 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64
-ffi 13 lib="libc.so.6" sym="syscall" params=i64,i64,i64,i64 ret=i64 worker_safe=true
-ffi 14 lib="libc.so.6" sym="execvp" params=ptr_nul,i64 ret=i64 worker_safe=true
-ffi 15 lib="libc.so.6" sym="_exit" params=i64 ret=void
-ffi 16 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64
+ffi 10 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 13 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="dlsym" params=i64,ptr_nul ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="posix_spawn_file_actions_init" params=ptr_mut ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 17 lib="libc.so.6" sym="kill" params=i64,i64 ret=i64 worker_safe=true
 ffi 18 lib="libc.so.6" sym="poll" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 19 lib="libc.so.6" sym="getrandom" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
-data seg 0 "/dev/null\0wl-paste\0--no-newline\0--type\0xclip\0-selection\0clipboard\0-t\0-o\0image/png\0image/jpeg\0image/webp\0image/gif\0WAYLAND_DISPLAY\0DISPLAY\00123456789abcdefSELECT 1 FROM channel_conversations WHERE id=?1conversationIdconversation_id/attachment-spool/clipboard-.tmp.png.jpg.webp.gif{\"conversationId\":,\"paths\":[\"\"],\"fileNames\":[\"\"]}nullconversationId must be a positive integerconversation not foundclipboard image exceeds the 8388608 byte limit (8 MiB)clipboard content is not a supported image (PNG, JPEG, WebP or GIF)invalid data directory for clipboard staging"
+ffi 20 lib="libc.so.6" sym="posix_spawn_file_actions_destroy" params=ptr_mut ret=i64 worker_safe=true
+ffi 21 lib="libc.so.6" sym="posix_spawn_file_actions_addopen" params=ptr_mut,i64,ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 22 lib="libc.so.6" sym="posix_spawn_file_actions_adddup2" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 23 lib="libc.so.6" sym="posix_spawn_file_actions_addclose" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 24 lib="libc.so.6" sym="posix_spawn_file_actions_addclosefrom_np" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 25 lib="libc.so.6" sym="posix_spawnp" params=ptr_mut,ptr_nul,ptr_ro,ptr_ro,ptr_ro,i64 ret=i64 worker_safe=true
+data seg 0 "/dev/null\0wl-paste\0--no-newline\0--type\0xclip\0-selection\0clipboard\0-t\0-o\0image/png\0image/jpeg\0image/webp\0image/gif\0WAYLAND_DISPLAY\0DISPLAY\00123456789abcdefSELECT 1 FROM channel_conversations WHERE id=?1conversationIdconversation_id/attachment-spool/clipboard-.tmp.png.jpg.webp.gif{\"conversationId\":,\"paths\":[\"\"],\"fileNames\":[\"\"]}nullconversationId must be a positive integerconversation not foundclipboard image exceeds the 8388608 byte limit (8 MiB)clipboard content is not a supported image (PNG, JPEG, WebP or GIF)invalid data directory for clipboard stagingenviron\0"
 proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
 proof 4 rule=region_decl target=2 lo=0 hi=256 witness=i64:plain
@@ -85,6 +91,8 @@ proof 36 rule=func_sig target=17 lo=1 hi=i64 witness=i64
 proof 37 rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
 proof 38 rule=func_sig target=19 lo=0 hi=0 witness=i64
 proof 39 rule=func_sig target=20 lo=1 hi=i64 witness=i64
+proof 40 rule=func_sig target=21 lo=2 hi=i64,i64 witness=i64
+proof 41 rule=func_sig target=22 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slots=0..=2 pre=owned post=owned
 func_region_effect func=1 slot=1 pre=owned post=owned
 func_region_effect func=2 slots=0,1,3 pre=owned post=owned
@@ -103,9 +111,11 @@ func_region_effect func=14 slots=0,1,3 pre=owned post=owned
 func_region_effect func=15 slot=0 pre=owned post=owned
 func_region_effect func=16 slot=15 pre=owned post=owned
 func_region_effect func=17 slot=15 pre=owned post=owned
-func_region_effect func=18 slots=15,16 pre=owned post=owned
+func_region_effect func=18 slots=13,15,16 pre=owned post=owned
 func_region_effect func=19 slots=12,14 pre=owned post=owned
 func_region_effect func=20 slots=0..=16 pre=owned post=owned
+func_region_effect func=21 slot=15 pre=owned post=owned
+func_region_effect func=22 slot=15 pre=owned post=owned
 # func 9: cstage::cc_str
 Func 9
 %3 = 0
@@ -411,7 +421,7 @@ Return 4
 End
 Return 0
 End 0
-# func 18: cstage::run
+# func 18: cstage::run (0 fork: pipe2(O_CLOEXEC|O_NONBLOCK) + posix_spawnp + streaming read/poll <=8 MiB cap)
 Func 18
 %2 = 0
 %3 = 0
@@ -427,6 +437,10 @@ Func 18
 %13 = 0
 %14 = 0
 %15 = 0
+%16 = 0
+%17 = 0
+%18 = 0
+%19 = 0
 $0 = RegionLoad 16 16
 $1 = CmpLt $0 250
 $2 = MaskNot $1
@@ -434,7 +448,10 @@ If $2
 Return 0
 End
 %3 = RegionLoad 16 20
-%4 = RegionLoad 16 21
+$bp_z = CmpEq %3 0
+If $bp_z
+Return 0
+End
 %2 = 72
 $3 = CmpEq %1 1
 If $3
@@ -448,81 +465,49 @@ $5 = CmpEq %1 3
 If $5
 %2 = 104
 End
+# Build argv pointers as 64-bit LE in cstage.str[7104..7168]
 $6 = CmpEq %0 0
 If $6
 $7 = Add %3 10
-RegionStore 16 0 $7
+Call 21(7104, $7)
 $8 = Add %3 19
-RegionStore 16 1 $8
+Call 21(7112, $8)
 $9 = Add %3 32
-RegionStore 16 2 $9
+Call 21(7120, $9)
 $10 = Add %3 %2
-RegionStore 16 3 $10
-RegionStore 16 4 0
+Call 21(7128, $10)
+Call 21(7136, 0)
 %14 = 10
 %15 = 9
 Else
 $11 = Add %3 39
-RegionStore 16 0 $11
+Call 21(7104, $11)
 $12 = Add %3 45
-RegionStore 16 1 $12
+Call 21(7112, $12)
 $13 = Add %3 56
-RegionStore 16 2 $13
+Call 21(7120, $13)
 $14 = Add %3 66
-RegionStore 16 3 $14
+Call 21(7128, $14)
 $15 = Add %3 %2
-RegionStore 16 4 $15
+Call 21(7136, $15)
 $16 = Add %3 69
-RegionStore 16 5 $16
-RegionStore 16 6 0
+Call 21(7144, $16)
+Call 21(7152, 0)
 %14 = 39
 %15 = 6
 End
-$17 = Cast u8x1 1
-RegionStore u8x1 15 7016 $17
-$18 = Cast u8x1 0
-RegionStore u8x1 15 7017 $18
-$19 = Cast u8x1 128
-RegionStore u8x1 15 7018 $19
-$20 = Cast u8x1 0
-RegionStore u8x1 15 7019 $20
-$21 = Cast u8x1 0
-RegionStore u8x1 15 7020 $21
-$22 = Cast u8x1 0
-RegionStore u8x1 15 7021 $22
-$23 = Cast u8x1 0
-RegionStore u8x1 15 7022 $23
-$24 = Cast u8x1 0
-RegionStore u8x1 15 7023 $24
-$25 = Cast u8x1 1
-RegionStore u8x1 15 7024 $25
-$26 = Cast u8x1 0
-RegionStore u8x1 15 7025 $26
-$27 = Cast u8x1 128
-RegionStore u8x1 15 7026 $27
-$28 = Cast u8x1 0
-RegionStore u8x1 15 7027 $28
-$29 = Cast u8x1 0
-RegionStore u8x1 15 7028 $29
-$30 = Cast u8x1 0
-RegionStore u8x1 15 7029 $30
-$31 = Cast u8x1 0
-RegionStore u8x1 15 7030 $31
-$32 = Cast u8x1 0
-RegionStore u8x1 15 7031 $32
+# Unlink any leftover tmp and open fresh O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC (655554) mode 0600 (384)
 RegionLease u8x1 15
 $33 = ConstI64 2048
 $34 = RegionLoad 16 22
 $35 = FfiBuf 15 ptr_nul $33 $34
-$36 = FfiCall 4 $35
+FfiCall 4 $35
 RegionEndLease u8x1 15
-$37 = Shl $36 32
-ShrS $37 32
 RegionLease u8x1 15
 $38 = ConstI64 2048
 $39 = RegionLoad 16 22
 $40 = FfiBuf 15 ptr_nul $38 $39
-$41 = FfiCall 0 $40 655553 384
+$41 = FfiCall 0 $40 655554 384
 RegionEndLease u8x1 15
 $42 = Shl $41 32
 %5 = ShrS $42 32
@@ -530,78 +515,287 @@ $43 = CmpLt %5 0
 If $43
 Return 0
 End
-$44 = FfiCall 10
-$45 = Shl $44 32
-%6 = ShrS $45 32
-$46 = CmpLt %6 0
-If $46
-$47 = Add %5 0
-$48 = FfiCall 1 $47
-$49 = Shl $48 32
-ShrS $49 32
+# pipe2(cstage.str[7008..7016], O_CLOEXEC = 524288 — keep pfd[1] blocking for child stdout!)
+$pbuf = FfiBuf 15 ptr_mut 7008 8
+$prc = FfiCall 10 $pbuf 524288
+$psx = Shl $prc 32
+$pi = ShrS $psx 32
+$pbad = CmpEq $pi 0
+$pnb = MaskNot $pbad
+If $pnb
+FfiCall 1 %5
 RegionLease u8x1 15
-$50 = ConstI64 2048
-$51 = RegionLoad 16 22
-$52 = FfiBuf 15 ptr_nul $50 $51
-$53 = FfiCall 4 $52
+$ul_len0 = RegionLoad 16 22
+$ul_b0 = FfiBuf 15 ptr_nul 2048 $ul_len0
+FfiCall 4 $ul_b0
 RegionEndLease u8x1 15
-$54 = Shl $53 32
-ShrS $54 32
 Return 0
 End
-$55 = CmpEq %6 0
-If $55
+%16 = Call 22(7008)
+%17 = Call 22(7012)
+# Resolve char **environ via dlsym(0, "environ") + memcpy 8B into cstage.str[7024..7032]
+%18 = 0
 RegionLease u8x1 15
-$56 = ConstI64 1
-$57 = FfiBuf 15 ptr_ro 7016 16
-$58 = FfiCall 11 $56 $57
+$ev_nm = FfiBuf 15 ptr_nul 140 8
+$ev_sym = FfiCall 14 0 $ev_nm
 RegionEndLease u8x1 15
-$59 = Shl $58 32
-ShrS $59 32
-$60 = Add %5 0
-$61 = FfiCall 12 $60 1
-$62 = Shl $61 32
-ShrS $62 32
-RegionLease u8x1 15
-$63 = FfiBuf 15 ptr_nul 0 10
-$64 = FfiCall 0 $63 2 0
-RegionEndLease u8x1 15
-$65 = Shl $64 32
-%7 = ShrS $65 32
-$66 = CmpLt %7 0
-$67 = MaskNot $66
-If $67
-$68 = Add %7 0
-$69 = FfiCall 12 $68 0
-$70 = Shl $69 32
-ShrS $70 32
-$71 = Add %7 0
-$72 = FfiCall 12 $71 2
-$73 = Shl $72 32
-ShrS $73 32
+$ev_z = CmpEq $ev_sym 0
+$ev_ok = MaskNot $ev_z
+If $ev_ok
+$ev_dst = FfiBuf 15 ptr_mut 7024 8
+FfiCall 13 $ev_dst $ev_sym 8
+$elo = Call 22(7024)
+$ehi = Call 22(7028)
+$ehi_s = Shl $ehi 32
+%18 = BitOr $elo $ehi_s
 End
-$74 = ConstI64 436
-$75 = ConstI64 3
-$76 = ConstI64 4294967295
-$77 = ConstI64 0
-CallArg proof=1 a=$77 b=none c=none
-FfiCall 13 $74 $75 $76
+# Zero 256B posix_spawn_file_actions_t at cstage.str[7200..7456], 4B spawn_pid at msp.work[65536..65540],
+# and copy "/dev/null\0" (10B) to msp.work[65552..65562] so addopen & posix_spawnp have separate Owned/Leased regions.
+%4 = 0
+Block
+Loop
+$zf_lt = CmpLt %4 256
+$zf_dn = MaskNot $zf_lt
+BrIf $zf_dn 1
+$zf_o = Add 7200 %4
+$zf_z = Cast u8x1 0
+RegionStore u8x1 15 $zf_o $zf_z
+%4 = Add %4 1
+Br 0
+End
+End
+%4 = 0
+Block
+Loop
+$dn_lt = CmpLt %4 10
+$dn_dn = MaskNot $dn_lt
+BrIf $dn_dn 1
+$dn_b = RegionLoad u8x1 15 %4
+$dn_d = Add 65552 %4
+RegionStore u8x1 13 $dn_d $dn_b
+%4 = Add %4 1
+Br 0
+End
+End
+$pz0 = Cast u8x1 0
+RegionStore u8x1 13 65536 $pz0
+RegionStore u8x1 13 65537 $pz0
+RegionStore u8x1 13 65538 $pz0
+RegionStore u8x1 13 65539 $pz0
+$fa_mut = FfiBuf 15 ptr_mut 7200 256
+$fa_rc = FfiCall 15 $fa_mut
+$fa_s = Shl $fa_rc 32
+$fa_i = ShrS $fa_s 32
+$fa_ok = CmpEq $fa_i 0
+$fa_no = MaskNot $fa_ok
+If $fa_no
+FfiCall 1 %16
+FfiCall 1 %17
+FfiCall 1 %5
 RegionLease u8x1 15
-$78 = Add %14 0
-$79 = Add %15 0
-$80 = FfiBuf 15 ptr_nul $78 $79
-$81 = Add %4 0
-$82 = FfiCall 14 $80 $81
+$ul_len1 = RegionLoad 16 22
+$ul_b1 = FfiBuf 15 ptr_nul 2048 $ul_len1
+FfiCall 4 $ul_b1
 RegionEndLease u8x1 15
-$83 = Shl $82 32
-ShrS $83 32
-FfiCall 15 127
 Return 0
 End
-$84 = Add %5 0
-$85 = FfiCall 1 $84
-$86 = Shl $85 32
-ShrS $86 32
+# Configure file_actions: 0/2 -> /dev/null (region 13 Leased, fa in region 15 Owned), 1 -> pfd[1], close pfd[0]/pfd[1], closefrom(3)
+RegionLease u8x1 13
+$dn_nul0 = FfiBuf 13 ptr_nul 65552 10
+$fa_m0 = FfiBuf 15 ptr_mut 7200 256
+$c_fd0 = ConstI64 0
+$c_o0 = ConstI64 0
+$c_m0 = ConstI64 0
+CallArg proof=1 a=$c_o0 b=$c_m0 c=none
+FfiCall 21 $fa_m0 $c_fd0 $dn_nul0
+$dn_nul2 = FfiBuf 13 ptr_nul 65552 10
+$fa_m1 = FfiBuf 15 ptr_mut 7200 256
+$c_fd2 = ConstI64 2
+$c_o1 = ConstI64 1
+$c_m1 = ConstI64 0
+CallArg proof=1 a=$c_o1 b=$c_m1 c=none
+FfiCall 21 $fa_m1 $c_fd2 $dn_nul2
+RegionEndLease u8x1 13
+$fa_m2 = FfiBuf 15 ptr_mut 7200 256
+FfiCall 22 $fa_m2 %17 1
+$p0_gt2 = CmpGt %16 2
+If $p0_gt2
+$fa_m3 = FfiBuf 15 ptr_mut 7200 256
+FfiCall 23 $fa_m3 %16
+End
+$p1_gt2 = CmpGt %17 2
+If $p1_gt2
+$fa_m4 = FfiBuf 15 ptr_mut 7200 256
+FfiCall 23 $fa_m4 %17
+End
+$fa_m5 = FfiBuf 15 ptr_mut 7200 256
+FfiCall 24 $fa_m5 3
+# posix_spawnp(&spawn_pid_in_13, prog_in_15, fa_in_15, NULL, argv_in_15, envp)
+RegionLease u8x1 15
+$pid_out = FfiBuf 13 ptr_mut 65536 4
+$prog_nul = FfiBuf 15 ptr_nul %14 %15
+$fa_ro = FfiBuf 15 ptr_ro 7200 256
+$attr_null = FfiBuf 15 ptr_ro -1 0
+$argv_ro = FfiBuf 15 ptr_ro 7104 64
+$envp_v = LocalGet 18
+CallArg proof=1 a=$attr_null b=$argv_ro c=$envp_v
+$sp_rc = FfiCall 25 $pid_out $prog_nul $fa_ro
+RegionEndLease u8x1 15
+$fa_mut2 = FfiBuf 15 ptr_mut 7200 256
+FfiCall 20 $fa_mut2
+FfiCall 1 %17
+$sp_s = Shl $sp_rc 32
+$sp_i = ShrS $sp_s 32
+$sp_ok = CmpEq $sp_i 0
+$sp_no = MaskNot $sp_ok
+If $sp_no
+FfiCall 1 %16
+FfiCall 1 %5
+RegionLease u8x1 15
+$ul_len2 = RegionLoad 16 22
+$ul_b2 = FfiBuf 15 ptr_nul 2048 $ul_len2
+FfiCall 4 $ul_b2
+RegionEndLease u8x1 15
+Return 0
+End
+# Read child_pid (u32 LE from msp.work[65536..65540])
+$cp_b0 = RegionLoad u8x1 13 65536
+$cp_i0 = Cast $cp_b0
+$cp_b1 = RegionLoad u8x1 13 65537
+$cp_i1 = Cast $cp_b1
+$cp_s1 = Shl $cp_i1 8
+$cp_b2 = RegionLoad u8x1 13 65538
+$cp_i2 = Cast $cp_b2
+$cp_s2 = Shl $cp_i2 16
+$cp_b3 = RegionLoad u8x1 13 65539
+$cp_i3 = Cast $cp_b3
+$cp_s3 = Shl $cp_i3 24
+$cp_a = BitOr $cp_i0 $cp_s1
+$cp_b = BitOr $cp_s2 $cp_s3
+%6 = BitOr $cp_a $cp_b
+# Stream from pfd[0] (%16) via msp.work[0..65536] into tmp_fd (%5), hard cap 8388608 bytes, <= 250 poll ticks (10ms)
+# Always poll(10ms) before read() so pfd[1] stays blocking for child stdout while hung helpers never block.
+%12 = 0
+%8 = 0
+%9 = 0
+%19 = 0
+Block
+Loop
+$rd_done = CmpEq %8 0
+$rd_stop = MaskNot $rd_done
+BrIf $rd_stop 1
+# Populate struct pollfd at cstage.str[7016..7024]: fd=%16 (i32), events=1 (POLLIN), revents=0
+$fd_b0 = BitAnd %16 255
+$fd_c0 = Cast u8x1 $fd_b0
+RegionStore u8x1 15 7016 $fd_c0
+$fd_s1 = ShrU %16 8
+$fd_b1 = BitAnd $fd_s1 255
+$fd_c1 = Cast u8x1 $fd_b1
+RegionStore u8x1 15 7017 $fd_c1
+$fd_s2 = ShrU %16 16
+$fd_b2 = BitAnd $fd_s2 255
+$fd_c2 = Cast u8x1 $fd_b2
+RegionStore u8x1 15 7018 $fd_c2
+$fd_s3 = ShrU %16 24
+$fd_b3 = BitAnd $fd_s3 255
+$fd_c3 = Cast u8x1 $fd_b3
+RegionStore u8x1 15 7019 $fd_c3
+$ev_one = Cast u8x1 1
+$ev_zero = Cast u8x1 0
+RegionStore u8x1 15 7020 $ev_one
+RegionStore u8x1 15 7021 $ev_zero
+RegionStore u8x1 15 7022 $ev_zero
+RegionStore u8x1 15 7023 $ev_zero
+$pfd_buf = FfiBuf 15 ptr_mut 7016 8
+$poll_r = FfiCall 18 $pfd_buf 1 10
+$poll_sx = Shl $poll_r 32
+$poll_i = ShrS $poll_sx 32
+$poll_ready = CmpGt $poll_i 0
+If $poll_ready
+$rbuf = FfiBuf 13 ptr_mut 0 65536
+$rn = FfiCall 11 %16 $rbuf 65536
+$rn_gt0 = CmpGt $rn 0
+If $rn_gt0
+%12 = Add %12 $rn
+$over8m = CmpGt %12 8388608
+If $over8m
+FfiCall 17 %6 9
+$st_b0 = FfiBuf 15 ptr_mut 7000 4
+FfiCall 16 %6 $st_b0 0
+FfiCall 1 %16
+FfiCall 1 %5
+RegionLease u8x1 15
+$ul_len3 = RegionLoad 16 22
+$ul_b3 = FfiBuf 15 ptr_nul 2048 $ul_len3
+FfiCall 4 $ul_b3
+RegionEndLease u8x1 15
+Return -304
+End
+# Write all $rn bytes to tmp_fd (%5)
+%4 = 0
+Block
+Loop
+$w_lt = CmpLt %4 $rn
+$w_dn = MaskNot $w_lt
+BrIf $w_dn 1
+$w_rem = Sub $rn %4
+RegionLease u8x1 13
+$w_buf = FfiBuf 13 ptr_ro %4 $w_rem
+$wn = FfiCall 12 %5 $w_buf $w_rem
+RegionEndLease u8x1 13
+$w_ok = CmpGt $wn 0
+$w_bad = MaskNot $w_ok
+If $w_bad
+%19 = 1
+Br 2
+End
+%4 = Add %4 $wn
+Br 0
+End
+End
+$had_werr = CmpEq %19 1
+If $had_werr
+FfiCall 17 %6 9
+$st_b1 = FfiBuf 15 ptr_mut 7000 4
+FfiCall 16 %6 $st_b1 0
+FfiCall 1 %16
+FfiCall 1 %5
+RegionLease u8x1 15
+$ul_len4 = RegionLoad 16 22
+$ul_b4 = FfiBuf 15 ptr_nul 2048 $ul_len4
+FfiCall 4 $ul_b4
+RegionEndLease u8x1 15
+Return 0
+End
+Else
+%8 = 1
+End
+Else
+# Timeout / EINTR: check 250-tick budget
+$tk = RegionLoad 16 16
+$tk_lt = CmpLt $tk 250
+$tk_out = MaskNot $tk_lt
+If $tk_out
+FfiCall 17 %6 9
+$st_b2 = FfiBuf 15 ptr_mut 7000 4
+FfiCall 16 %6 $st_b2 0
+FfiCall 1 %16
+FfiCall 1 %5
+RegionLease u8x1 15
+$ul_len5 = RegionLoad 16 22
+$ul_b5 = FfiBuf 15 ptr_nul 2048 $ul_len5
+FfiCall 4 $ul_b5
+RegionEndLease u8x1 15
+Return 0
+End
+$tk_n = Add $tk 1
+RegionStore 16 16 $tk_n
+End
+Br 0
+End
+End
+FfiCall 1 %16
+# Reap child with bounded poll loop
 %8 = 0
 %9 = 0
 %10 = 0
@@ -610,9 +804,8 @@ Loop
 $87 = CmpEq %8 0
 $88 = MaskNot $87
 BrIf $88 1
-$89 = Add %6 0
 $90 = FfiBuf 15 ptr_mut 7000 4
-$91 = FfiCall 16 $89 $90 1
+$91 = FfiCall 16 %6 $90 1
 $92 = Shl $91 32
 %7 = ShrS $92 32
 $93 = CmpEq %7 %6
@@ -627,22 +820,14 @@ $95 = RegionLoad 16 16
 $96 = CmpLt $95 250
 $97 = MaskNot $96
 If $97
-$98 = Add %6 0
-$99 = FfiCall 17 $98 9
-$100 = Shl $99 32
-ShrS $100 32
-$101 = Add %6 0
+FfiCall 17 %6 9
 $102 = FfiBuf 15 ptr_mut 7000 4
-$103 = FfiCall 16 $101 $102 0
-$104 = Shl $103 32
-ShrS $104 32
+FfiCall 16 %6 $102 0
 %9 = 1
 %8 = 3
 Else
 $105 = FfiBuf 16 ptr_mut 0 8
-$106 = FfiCall 18 $105 0 10
-$107 = Shl $106 32
-ShrS $107 32
+FfiCall 18 $105 0 10
 $108 = RegionLoad 16 16
 $109 = Add $108 1
 RegionStore 16 16 $109
@@ -652,61 +837,10 @@ End
 Br 0
 End
 End
-$110 = RegionLoad u8x1 15 7000
-$111 = Cast $110
-$112 = RegionLoad u8x1 15 7001
-$113 = Cast $112
-$114 = Shl $113 8
-$115 = BitOr $111 $114
-$116 = RegionLoad u8x1 15 7002
-$117 = Cast $116
-$118 = Shl $117 16
-$119 = BitOr $115 $118
-$120 = RegionLoad u8x1 15 7003
-$121 = Cast $120
-$122 = Shl $121 24
-%10 = BitOr $119 $122
+%10 = Call 22(7000)
 $123 = CmpEq %8 2
 If $123
 %10 = 1
-End
-RegionLease u8x1 15
-$124 = ConstI64 2048
-$125 = RegionLoad 16 22
-$126 = FfiBuf 15 ptr_nul $124 $125
-$127 = FfiCall 0 $126 655360 0
-RegionEndLease u8x1 15
-$128 = Shl $127 32
-%11 = ShrS $128 32
-$129 = CmpLt %11 0
-If $129
-RegionLease u8x1 15
-$130 = ConstI64 2048
-$131 = RegionLoad 16 22
-$132 = FfiBuf 15 ptr_nul $130 $131
-$133 = FfiCall 4 $132
-RegionEndLease u8x1 15
-$134 = Shl $133 32
-ShrS $134 32
-Return 0
-End
-$135 = Add %11 0
-%12 = FfiCall 3 $135 0 2
-$136 = CmpGt %12 8388608
-If $136
-$137 = Add %11 0
-$138 = FfiCall 1 $137
-$139 = Shl $138 32
-ShrS $139 32
-RegionLease u8x1 15
-$140 = ConstI64 2048
-$141 = RegionLoad 16 22
-$142 = FfiBuf 15 ptr_nul $140 $141
-$143 = FfiCall 4 $142
-RegionEndLease u8x1 15
-$144 = Shl $143 32
-ShrS $144 32
-Return -304
 End
 $145 = CmpEq %9 0
 $146 = MaskNot $145
@@ -717,35 +851,23 @@ $150 = CmpGt %12 0
 $151 = MaskNot $150
 $152 = MaskOr $149 $151
 If $152
-$153 = Add %11 0
-$154 = FfiCall 1 $153
-$155 = Shl $154 32
-ShrS $155 32
+FfiCall 1 %5
 RegionLease u8x1 15
-$156 = ConstI64 2048
-$157 = RegionLoad 16 22
-$158 = FfiBuf 15 ptr_nul $156 $157
-$159 = FfiCall 4 $158
+$ul_len6 = RegionLoad 16 22
+$ul_b6 = FfiBuf 15 ptr_nul 2048 $ul_len6
+FfiCall 4 $ul_b6
 RegionEndLease u8x1 15
-$160 = Shl $159 32
-ShrS $160 32
 Return 0
 End
-%13 = Call 17(%11)
-$161 = Add %11 0
-$162 = FfiCall 1 $161
-$163 = Shl $162 32
-ShrS $163 32
+%13 = Call 17(%5)
+FfiCall 1 %5
 $164 = CmpEq %13 0
 If $164
 RegionLease u8x1 15
-$165 = ConstI64 2048
-$166 = RegionLoad 16 22
-$167 = FfiBuf 15 ptr_nul $165 $166
-$168 = FfiCall 4 $167
+$ul_len7 = RegionLoad 16 22
+$ul_b7 = FfiBuf 15 ptr_nul 2048 $ul_len7
+FfiCall 4 $ul_b7
 RegionEndLease u8x1 15
-$169 = Shl $168 32
-ShrS $169 32
 Return -305
 End
 Return %13
@@ -920,6 +1042,7 @@ RegionStore u8x1 15 %6 $69
 $70 = Add %7 5
 RegionStore 16 22 $70
 Call 9(0, 0, 138)
+Call 9(140, 560, 8)
 RegionStore 16 16 0
 RegionStore 16 0 0
 $71 = FfiBuf 15 ptr_mut 0 16
@@ -1194,4 +1317,68 @@ End
 End
 Return %3
 $196 = End 0
-output 2038
+# func 21: cstage::wr_ptr_str(off, val) -> 0
+Func 21
+$o = LocalGet 0
+$v = LocalGet 1
+$b0 = BitAnd $v 255
+$c0 = Cast u8x1 $b0
+RegionStore u8x1 15 $o $c0
+$v1 = ShrU $v 8
+$b1 = BitAnd $v1 255
+$c1 = Cast u8x1 $b1
+$o1 = Add $o 1
+RegionStore u8x1 15 $o1 $c1
+$v2 = ShrU $v 16
+$b2 = BitAnd $v2 255
+$c2 = Cast u8x1 $b2
+$o2 = Add $o 2
+RegionStore u8x1 15 $o2 $c2
+$v3 = ShrU $v 24
+$b3 = BitAnd $v3 255
+$c3 = Cast u8x1 $b3
+$o3 = Add $o 3
+RegionStore u8x1 15 $o3 $c3
+$v4 = ShrU $v 32
+$b4 = BitAnd $v4 255
+$c4 = Cast u8x1 $b4
+$o4 = Add $o 4
+RegionStore u8x1 15 $o4 $c4
+$v5 = ShrU $v 40
+$b5 = BitAnd $v5 255
+$c5 = Cast u8x1 $b5
+$o5 = Add $o 5
+RegionStore u8x1 15 $o5 $c5
+$v6 = ShrU $v 48
+$b6 = BitAnd $v6 255
+$c6 = Cast u8x1 $b6
+$o6 = Add $o 6
+RegionStore u8x1 15 $o6 $c6
+$v7 = ShrU $v 56
+$b7 = BitAnd $v7 255
+$c7 = Cast u8x1 $b7
+$o7 = Add $o 7
+RegionStore u8x1 15 $o7 $c7
+End 0
+# func 22: cstage::rd_u32_str(off) -> u32 in i64
+$f22 = Func 22
+$o = LocalGet 0
+$b0 = RegionLoad u8x1 15 $o
+$i0 = Cast $b0
+$o1 = Add $o 1
+$b1 = RegionLoad u8x1 15 $o1
+$i1 = Cast $b1
+$s1 = Shl $i1 8
+$o2 = Add $o 2
+$b2 = RegionLoad u8x1 15 $o2
+$i2 = Cast $b2
+$s2 = Shl $i2 16
+$o3 = Add $o 3
+$b3 = RegionLoad u8x1 15 $o3
+$i3 = Cast $b3
+$s3 = Shl $i3 24
+$x0 = BitOr $i0 $s1
+$x1 = BitOr $s2 $s3
+$x2 = BitOr $x0 $x1
+End $x2
+output $f22

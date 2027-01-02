@@ -294,7 +294,7 @@ func_region_effect func=65 slot=none pre=owned post=owned
 func_region_effect func=66 slots=4..=12,21..=24 pre=owned post=owned
 func_region_effect func=67 slots=21..=24 pre=owned post=owned
 func_region_effect func=68 slots=21,22,24 pre=owned post=owned
-func_region_effect func=69 slots=21,24 pre=owned post=owned
+func_region_effect func=69 slots=21,22,24 pre=owned post=owned
 func_region_effect func=70 slots=0,1,3,17,19..=24 pre=owned post=owned
 func_region_effect func=71 slots=0,1,3,13..=17,19..=24 pre=owned post=owned
 func_region_effect func=72 slots=0,1,3,13..=16,21..=24 pre=owned post=owned
@@ -3747,6 +3747,164 @@ $1 = CmpGt $0 0
 If $1
 Call 46(16384, $0)
 RegionStore 24 2 0
+Return 0
+End
+# Stateless RLFX fallback: when base_dir is set (msp.meta[1] > 0), clean wa-* and .wa-tmp-* regular files in <base_dir>/qr-spool
+$bd_l = RegionLoad 24 1
+$bd_pos = CmpGt $bd_l 0
+If $bd_pos
+$qr_d = Call 42(4096, 63, 9)
+$qr_c = Call 45(4096, $qr_d, 12288)
+$qr_ok = CmpGt $qr_c 0
+If $qr_ok
+RegionLease u8x1 21
+$qr_l1 = Add $qr_c 1
+$qr_pb = FfiBuf 21 ptr_nul 12288 $qr_l1
+$qr_dp = FfiCall 13 $qr_pb
+RegionEndLease u8x1 21
+$qr_dz = CmpEq $qr_dp 0
+$qr_dn = MaskNot $qr_dz
+If $qr_dn
+Block
+Loop
+$qr_de = FfiCall 14 $qr_dp
+$qr_dez = CmpEq $qr_de 0
+BrIf $qr_dez 1
+$qr_np = Add $qr_de 19
+$qr_nl = FfiCall 16 $qr_np
+$qr_n1 = CmpGt $qr_nl 0
+$qr_n2 = CmpLt $qr_nl 256
+$qr_nok = MaskAnd $qr_n1 $qr_n2
+If $qr_nok
+$qr_nb = FfiBuf 21 ptr_mut 32768 $qr_nl
+FfiCall 17 $qr_nb $qr_np $qr_nl
+%0 = 0
+$qr_ge3 = CmpLt $qr_nl 3
+$qr_g3o = MaskNot $qr_ge3
+If $qr_g3o
+%0 = 1
+%1 = 0
+Block
+Loop
+$q3_lt = CmpLt %1 3
+$q3_dn = MaskNot $q3_lt
+BrIf $q3_dn 1
+$q3_a = Add 32768 %1
+$q3_b = RegionLoad u8x1 21 $q3_a
+$q3_i = Cast $q3_b
+$q3_c = Add 72 %1
+$q3_d = ConstDataLoad u8x1 0 $q3_c
+$q3_j = Cast $q3_d
+$q3_e = CmpEq $q3_i $q3_j
+$q3_ne = MaskNot $q3_e
+If $q3_ne
+%0 = 0
+Br 2
+End
+%1 = Add %1 1
+Br 0
+End
+End
+End
+%2 = 0
+$qr_ge8 = CmpLt $qr_nl 8
+$qr_g8o = MaskNot $qr_ge8
+If $qr_g8o
+%2 = 1
+%3 = 0
+Block
+Loop
+$q8_lt = CmpLt %3 8
+$q8_dn = MaskNot $q8_lt
+BrIf $q8_dn 1
+$q8_a = Add 32768 %3
+$q8_b = RegionLoad u8x1 21 $q8_a
+$q8_i = Cast $q8_b
+$q8_c = Add 75 %3
+$q8_d = ConstDataLoad u8x1 0 $q8_c
+$q8_j = Cast $q8_d
+$q8_e = CmpEq $q8_i $q8_j
+$q8_ne = MaskNot $q8_e
+If $q8_ne
+%2 = 0
+Br 2
+End
+%3 = Add %3 1
+Br 0
+End
+End
+End
+$qr_m1 = CmpEq %0 1
+$qr_m2 = CmpEq %2 1
+$qr_hit = MaskOr $qr_m1 $qr_m2
+If $qr_hit
+%4 = 0
+Block
+Loop
+$qc_lt = CmpLt %4 $qr_c
+$qc_dn = MaskNot $qc_lt
+BrIf $qc_dn 1
+$qc_s = Add 12288 %4
+$qc_b = RegionLoad u8x1 21 $qc_s
+$qc_d = Add 8192 %4
+RegionStore u8x1 21 $qc_d $qc_b
+%4 = Add %4 1
+Br 0
+End
+End
+$qc_sl = Add 8192 $qr_c
+$qc_sc = Cast u8x1 47
+RegionStore u8x1 21 $qc_sl $qc_sc
+$qc_n0 = Add $qc_sl 1
+%5 = 0
+Block
+Loop
+$qn_lt = CmpLt %5 $qr_nl
+$qn_dn = MaskNot $qn_lt
+BrIf $qn_dn 1
+$qn_s = Add 32768 %5
+$qn_b = RegionLoad u8x1 21 $qn_s
+$qn_d = Add $qc_n0 %5
+RegionStore u8x1 21 $qn_d $qn_b
+%5 = Add %5 1
+Br 0
+End
+End
+$qn_end = Add $qc_n0 $qr_nl
+$qn_tl = Sub $qn_end 8192
+$qn_z = Cast u8x1 0
+RegionStore u8x1 21 $qn_end $qn_z
+$qn_st = Call 43(8192, $qn_tl)
+$qn_sok = CmpEq $qn_st 0
+If $qn_sok
+$qm0 = RegionLoad u8x1 22 24
+$qi0 = Cast $qm0
+$qm1 = RegionLoad u8x1 22 25
+$qi1 = Cast $qm1
+$qs1 = Shl $qi1 8
+$qm2 = RegionLoad u8x1 22 26
+$qi2 = Cast $qm2
+$qs2 = Shl $qi2 16
+$qm3 = RegionLoad u8x1 22 27
+$qi3 = Cast $qm3
+$qs3 = Shl $qi3 24
+$qa0 = BitOr $qi0 $qs1
+$qa1 = BitOr $qs2 $qs3
+$qmd = BitOr $qa0 $qa1
+$qft = BitAnd $qmd 61440
+$qreg = CmpEq $qft 32768
+If $qreg
+Call 46(8192, $qn_tl)
+End
+End
+End
+End
+Br 0
+End
+End
+FfiCall 15 $qr_dp
+End
+End
 End
 End 0
 # func 70: msp::op_whatsapp_qr_png_path(i64) -> i64

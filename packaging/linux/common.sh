@@ -64,6 +64,23 @@ assert_sidecar() {
   fi
 }
 
+# RS #743: verifies an RLFX shared library has 0 dynamic `fork` symbols (nm -D / readelf --dyn-syms -W).
+assert_rlfx_no_fork() {
+  local f="$1"
+  if command -v nm >/dev/null 2>&1; then
+    if nm -D "$f" 2>/dev/null | grep -Eq '\bfork(@|$)'; then
+      echo "refusing to package: $f unexpectedly references dynamic symbol fork" >&2
+      return 1
+    fi
+  fi
+  if command -v readelf >/dev/null 2>&1; then
+    if readelf --dyn-syms -W "$f" 2>/dev/null | grep -Eq '\bfork(@|$)'; then
+      echo "refusing to package: $f unexpectedly references dynamic symbol fork" >&2
+      return 1
+    fi
+  fi
+}
+
 # RS #742: validates the in-process RLFX v1 worker shared library (librsale_worker.so):
 # must be a regular ELF shared object (ET_DYN) with 0 missing libs and 0 GUI libs.
 assert_worker_lib() {
@@ -90,6 +107,66 @@ assert_worker_lib() {
       return 1
     fi
   fi
+}
+
+# RS #743: validates the in-process RLFX v1 media shared library (librsale_media.so):
+# must be a regular ELF shared object (ET_DYN), 0 missing libs, 0 dynamic fork symbols.
+# Allowed: libgdk_pixbuf-2.0, libglib-2.0, libgobject-2.0, libgio-2.0 (media_thumb.rul).
+# Forbidden: GTK/GDK/WebKit/Cairo/Pango/X11/XCB/Wayland/Qt/GL/Vulkan/Pulse/ALSA/DBus.
+assert_media_lib() {
+  local f="$1" magic
+  [[ -f "$f" ]] || { echo "refusing to package: missing media shared library $f" >&2; return 1; }
+  magic="$(head -c 4 "$f" | od -An -c | tr -d ' ')"
+  [[ "$magic" == '177ELF' ]] || { echo "refusing to package: $f is not an ELF binary" >&2; return 1; }
+  if command -v readelf >/dev/null 2>&1; then
+    if ! readelf -h "$f" 2>/dev/null | grep -Eq 'Type:[[:space:]]+DYN\b'; then
+      echo "refusing to package: $f is not an ELF shared object (ET_DYN)" >&2
+      return 1
+    fi
+  fi
+  if command -v ldd >/dev/null 2>&1; then
+    local ldd_out
+    ldd_out="$(ldd "$f" 2>&1 || true)"
+    if grep -q 'not found' <<<"$ldd_out"; then
+      echo "refusing to package: $f has missing shared libraries:" >&2
+      grep 'not found' <<<"$ldd_out" >&2
+      return 1
+    fi
+    if grep -iE 'libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus' <<<"$ldd_out"; then
+      echo "refusing to package: $f unexpectedly links forbidden GUI libraries" >&2
+      return 1
+    fi
+  fi
+  assert_rlfx_no_fork "$f"
+}
+
+# RS #743: validates the in-process RLFX v1 util shared library (librsale_util.so):
+# must be a regular ELF shared object (ET_DYN), 0 missing libs, 0 GUI/GLib/GDK/X11/Wayland/Qt/DBus libs, 0 dynamic fork symbols.
+assert_util_lib() {
+  local f="$1" magic
+  [[ -f "$f" ]] || { echo "refusing to package: missing util shared library $f" >&2; return 1; }
+  magic="$(head -c 4 "$f" | od -An -c | tr -d ' ')"
+  [[ "$magic" == '177ELF' ]] || { echo "refusing to package: $f is not an ELF binary" >&2; return 1; }
+  if command -v readelf >/dev/null 2>&1; then
+    if ! readelf -h "$f" 2>/dev/null | grep -Eq 'Type:[[:space:]]+DYN\b'; then
+      echo "refusing to package: $f is not an ELF shared object (ET_DYN)" >&2
+      return 1
+    fi
+  fi
+  if command -v ldd >/dev/null 2>&1; then
+    local ldd_out
+    ldd_out="$(ldd "$f" 2>&1 || true)"
+    if grep -q 'not found' <<<"$ldd_out"; then
+      echo "refusing to package: $f has missing shared libraries:" >&2
+      grep 'not found' <<<"$ldd_out" >&2
+      return 1
+    fi
+    if grep -iE 'libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus' <<<"$ldd_out"; then
+      echo "refusing to package: $f unexpectedly links forbidden GUI/GLib/DBus libraries" >&2
+      return 1
+    fi
+  fi
+  assert_rlfx_no_fork "$f"
 }
 
 # RS #598: the agent skill ships read-only with the package, next to the daemon (which serves it at GET /skill.md)
@@ -256,6 +333,16 @@ stage_tree() {
   if [[ -f "$src/librsale_worker.so" ]]; then
     assert_worker_lib "$src/librsale_worker.so"
     chmod 0755 "$root$INSTALL_DIR/librsale_worker.so"
+  fi
+  # RS #743: in-process RLFX v1 media & util shared libraries sit next to the runner in /opt/rsale/
+  # (never symlinked into /usr/bin; standalone rsale-media-worker & rsale-util-worker stay for headless/CLI).
+  if [[ -f "$src/librsale_media.so" ]]; then
+    assert_media_lib "$src/librsale_media.so"
+    chmod 0755 "$root$INSTALL_DIR/librsale_media.so"
+  fi
+  if [[ -f "$src/librsale_util.so" ]]; then
+    assert_util_lib "$src/librsale_util.so"
+    chmod 0755 "$root$INSTALL_DIR/librsale_util.so"
   fi
   # RS-V4 #385: pure-Rul WhatsApp worker (wa-rl, 0 Rust, 0 GTK4/X11) sits next to the runner and links into /usr/bin.
   if [[ -f "$src/rsale-wa-worker" ]]; then
@@ -556,6 +643,55 @@ stage_p3_rul_binaries() {
     fi
     assert_worker_lib "$src_bin"
     install -m 0755 "$src_bin" "$dest/librsale_worker.so"
+    rm -rf "$tmp_out"
+  fi
+
+  # RS #743: stage in-process RLFX v1 media & util shared libraries next to the runner.
+  # Supports RSALE_MEDIA_LIB / RSALE_UTIL_LIB (silent fallback RUSTSALE_MEDIA_LIB / RUSTSALE_UTIL_LIB)
+  # or builds via scripts/v4/build-rul-{media,util}-lib.sh.
+  local media_lib="${RSALE_MEDIA_LIB:-${RUSTSALE_MEDIA_LIB:-}}"
+  if [[ -n "$media_lib" ]]; then
+    [[ -f "$media_lib" ]] || { echo "RSALE_MEDIA_LIB=$media_lib is not a readable file" >&2; return 1; }
+    assert_media_lib "$media_lib"
+    install -m 0755 "$media_lib" "$dest/librsale_media.so"
+  elif [[ -x "$REPO/scripts/v4/build-rul-media-lib.sh" ]]; then
+    command -v "$rul_bin" >/dev/null 2>&1 || { echo "rul not found (needed to run scripts/v4/build-rul-media-lib.sh; set RUL_BIN or RSALE_MEDIA_LIB)" >&2; return 1; }
+    tmp_out="$(mktemp -d)"
+    built="$(RUL_BIN="$rul_bin" RUL_TARGET="${RUL_TARGET:-x86_64}" "$REPO/scripts/v4/build-rul-media-lib.sh" "$tmp_out" | tail -n 1)"
+    if [[ -n "$built" && -f "$built" ]]; then
+      src_bin="$built"
+    elif [[ -f "$tmp_out/librsale_media.so" ]]; then
+      src_bin="$tmp_out/librsale_media.so"
+    else
+      rm -rf "$tmp_out"
+      echo "error: scripts/v4/build-rul-media-lib.sh did not produce librsale_media.so in $tmp_out" >&2
+      return 1
+    fi
+    assert_media_lib "$src_bin"
+    install -m 0755 "$src_bin" "$dest/librsale_media.so"
+    rm -rf "$tmp_out"
+  fi
+
+  local util_lib="${RSALE_UTIL_LIB:-${RUSTSALE_UTIL_LIB:-}}"
+  if [[ -n "$util_lib" ]]; then
+    [[ -f "$util_lib" ]] || { echo "RSALE_UTIL_LIB=$util_lib is not a readable file" >&2; return 1; }
+    assert_util_lib "$util_lib"
+    install -m 0755 "$util_lib" "$dest/librsale_util.so"
+  elif [[ -x "$REPO/scripts/v4/build-rul-util-lib.sh" ]]; then
+    command -v "$rul_bin" >/dev/null 2>&1 || { echo "rul not found (needed to run scripts/v4/build-rul-util-lib.sh; set RUL_BIN or RSALE_UTIL_LIB)" >&2; return 1; }
+    tmp_out="$(mktemp -d)"
+    built="$(RUL_BIN="$rul_bin" RUL_TARGET="${RUL_TARGET:-x86_64}" "$REPO/scripts/v4/build-rul-util-lib.sh" "$tmp_out" | tail -n 1)"
+    if [[ -n "$built" && -f "$built" ]]; then
+      src_bin="$built"
+    elif [[ -f "$tmp_out/librsale_util.so" ]]; then
+      src_bin="$tmp_out/librsale_util.so"
+    else
+      rm -rf "$tmp_out"
+      echo "error: scripts/v4/build-rul-util-lib.sh did not produce librsale_util.so in $tmp_out" >&2
+      return 1
+    fi
+    assert_util_lib "$src_bin"
+    install -m 0755 "$src_bin" "$dest/librsale_util.so"
     rm -rf "$tmp_out"
   fi
 }

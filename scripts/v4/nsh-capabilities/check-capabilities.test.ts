@@ -47,6 +47,20 @@ describe("app/nsh.json grants (Ishar B1)", () => {
     const problems = check(withLegacyWorker, used);
     expect(problems.some((p) => p.rule.includes("/opt/rsale/rsale-rul-worker") && p.rule.includes("no code runs"))).toBe(true);
   });
+
+  test("RS #743: app/nsh.json no longer grants /opt/rsale/rsale-media-worker or /opt/rsale/rsale-util-worker (in-process nsh-rul replaces child spawn)", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const used = usages(REAL_APP);
+    for (const legacyBin of ["/opt/rsale/rsale-media-worker", "/opt/rsale/rsale-util-worker"]) {
+      const found = used.filter((x) => x.need === "process" && x.program === legacyBin);
+      expect(found).toEqual([]);
+      expect(manifest.capabilities.process.execute).not.toContain(legacyBin);
+      const withLegacy = structuredClone(manifest);
+      withLegacy.capabilities.process.execute.push(legacyBin);
+      const problems = check(withLegacy, used);
+      expect(problems.some((p) => p.rule.includes(legacyBin) && p.rule.includes("no code runs"))).toBe(true);
+    }
+  });
 });
 
 /**

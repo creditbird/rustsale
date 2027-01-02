@@ -1737,6 +1737,56 @@ else:
         f"{worker_lib_path} not bundled in this package",
     )
 
+# 1e. RS #743: Packaged in-process RLFX v1 media & util shared libraries (/opt/rsale/librsale_{media,util}.so)
+# when bundled: readable ELF shared objects, not symlinked into /usr/bin, 0 missing libs, ldd policy, 0 fork sym.
+def _check_rlfx_no_fork(lib_path):
+    import shutil, subprocess
+    hits = []
+    for cmd in (["nm", "-D", lib_path], ["readelf", "--dyn-syms", "-W", lib_path]):
+        if not shutil.which(cmd[0]):
+            continue
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        for ln in (res.stdout or "").splitlines():
+            if re.search(r"\bfork(@|$)", ln):
+                hits.append(ln.strip())
+                break
+    return hits
+
+for lib_key, lib_name, forbidden_re in (
+    (
+        "media_lib",
+        "librsale_media.so",
+        r"libgtk|libgdk-4|libgdk-3|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus",
+    ),
+    (
+        "util_lib",
+        "librsale_util.so",
+        r"libgtk|libgdk|libglib|libgobject|libgio|libwebkit|libcairo|libpango|libx11|libxcb|libwayland|libqt|libgl\.|libglx|libvulkan|libpulse|libalsa|libasound|libdbus",
+    ),
+):
+    lib_path = os.path.join(os.path.dirname(wa_worker_bin), lib_name)
+    if os.path.exists(lib_path):
+        import subprocess
+        lib_ldd = subprocess.run(["ldd", lib_path], capture_output=True, text=True, check=False)
+        lib_out = (lib_ldd.stdout or "") + "\n" + (lib_ldd.stderr or "")
+        lib_missing = [ln.strip() for ln in lib_out.splitlines() if "not found" in ln]
+        lib_bad = [ln.strip() for ln in lib_out.splitlines() if re.search(forbidden_re, ln, re.I)]
+        lib_fork = _check_rlfx_no_fork(lib_path)
+        lib_no_usr_bin = not os.path.exists(os.path.join("/usr/bin", lib_name))
+        lib_ok = os.path.isfile(lib_path) and lib_no_usr_bin and not lib_missing and not lib_bad and not lib_fork
+        report(
+            f"{lib_key}.shared_library_ldd",
+            "PASS" if lib_ok else "FAIL",
+            f"lib={lib_path} no_usr_bin={lib_no_usr_bin} missing_libs={lib_missing} forbidden_libs={lib_bad} fork_syms={lib_fork}",
+            hard_fail=not lib_ok,
+        )
+    else:
+        report(
+            f"{lib_key}.shared_library_ldd",
+            "SKIP",
+            f"{lib_path} not bundled in this package",
+        )
+
 # 2. D-Bus watcher & notifications availability
 watcher_ok = bool(dbus.get("watcher_owned")) and bool(dbus.get("notifications_owned"))
 report(

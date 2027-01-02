@@ -7,6 +7,12 @@
 #   RSALE_WORKER_LIB    path to a pre-built librsale_worker.so shared library to stage next to the runner (#742;
 #                       fallback RUSTSALE_WORKER_LIB); if unset and scripts/v4/build-rul-worker-lib.sh exists,
 #                       stage_p3_rul_binaries builds it with rul.
+#   RSALE_MEDIA_LIB     path to a pre-built librsale_media.so shared library to stage next to the runner (#743;
+#                       fallback RUSTSALE_MEDIA_LIB); if unset and scripts/v4/build-rul-media-lib.sh exists,
+#                       stage_p3_rul_binaries builds it with rul.
+#   RSALE_UTIL_LIB      path to a pre-built librsale_util.so shared library to stage next to the runner (#743;
+#                       fallback RUSTSALE_UTIL_LIB); if unset and scripts/v4/build-rul-util-lib.sh exists,
+#                       stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_WA_WORKER  path to a pre-built rsale-wa-worker binary to stage next to the runner (#385);
 #                       if unset and scripts/v4/build-rul-wa-worker.sh exists, stage_p3_rul_binaries builds it with rul.
 #   RUSTSALE_TG_WORKER  path to a pre-built rsale-tg-worker binary to stage next to the runner (#499);
@@ -37,6 +43,22 @@ if [[ -n "${RSALE_WORKER_LIB:-}" && ! -f "$RSALE_WORKER_LIB" ]]; then
 fi
 if [[ -n "${RUSTSALE_WORKER_LIB:-}" && ! -f "$RUSTSALE_WORKER_LIB" ]]; then
   echo "RUSTSALE_WORKER_LIB=$RUSTSALE_WORKER_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_MEDIA_LIB:-}" && ! -f "$RSALE_MEDIA_LIB" ]]; then
+  echo "RSALE_MEDIA_LIB=$RSALE_MEDIA_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_MEDIA_LIB:-}" && ! -f "$RUSTSALE_MEDIA_LIB" ]]; then
+  echo "RUSTSALE_MEDIA_LIB=$RUSTSALE_MEDIA_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RSALE_UTIL_LIB:-}" && ! -f "$RSALE_UTIL_LIB" ]]; then
+  echo "RSALE_UTIL_LIB=$RSALE_UTIL_LIB is not a readable file" >&2
+  exit 1
+fi
+if [[ -n "${RUSTSALE_UTIL_LIB:-}" && ! -f "$RUSTSALE_UTIL_LIB" ]]; then
+  echo "RUSTSALE_UTIL_LIB=$RUSTSALE_UTIL_LIB is not a readable file" >&2
   exit 1
 fi
 if [[ -n "${RUSTSALE_WA_WORKER:-}" && ! ( -f "$RUSTSALE_WA_WORKER" && -x "$RUSTSALE_WA_WORKER" ) ]]; then

@@ -26,6 +26,7 @@ const sig = (v: unknown) => { let x = v; const f: any = () => x; f.get = f; f.se
 class Stub { static async show() { return null; } static async read() { return null; } static async write() { return null; } static async pick() { return null; } }
 mock.module("nsh", () => ({ signal: sig, Notifications: Stub, Clipboard: Stub, Picker: Stub, Application: Stub, Sound: Stub }));
 mock.module("nsh/desktop", () => ({ Application: Stub, Notifications: Stub }));
+mock.module("nsh-rul", () => ({ RulModule: class {} }));
 
 type Json = Record<string, any>;
 

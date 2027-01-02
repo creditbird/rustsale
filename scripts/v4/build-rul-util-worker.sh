@@ -51,6 +51,7 @@ util_mods=(
   "$util_dir/backup_restore.rul"
   "$util_dir/smtp_outreach.rul"
   "$util_dir/system_open.rul"
+  "$util_dir/util_worker_core.rul"
   "$util_dir/util_worker_main.rul"
 )
 

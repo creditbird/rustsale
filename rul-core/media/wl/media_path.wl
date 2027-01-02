@@ -1,5 +1,5 @@
 module mpath;
-cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
+cap NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE;
 
 // RS #562 (Epic #561 P0): Pure-Rul streaming SHA-256 content-addressed dedup commit &
 // backward-compatible relative/legacy spool path resolver for rsale-media-worker.

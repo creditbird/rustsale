@@ -174,9 +174,7 @@
         "/opt/rsale/rsale-fb-poller",
         "/opt/rsale/rsale-campaign-scheduler",
         "/opt/rsale/rsale-license-worker",
-        "/opt/rsale/rsale-util-worker",
-        "/opt/rsale/rsale-scraper-worker",
-        "/opt/rsale/rsale-media-worker"
+        "/opt/rsale/rsale-scraper-worker"
       ],
       "env": [
         "DISPLAY",

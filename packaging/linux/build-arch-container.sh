@@ -2,7 +2,7 @@
 # Builds rsale-<version>-<pkgrel>-x86_64.pkg.tar.zst (Arch/CachyOS) inside an archlinux container with makepkg, so the
 # runner links Arch's own glibc/OpenSSL/GTK4/WebKitGTK and pacman gets matching dependencies.
 # Usage: build-arch-container.sh [out-dir]      (default out-dir: <repo>/dist/linux-archlinux)
-# Same inputs as build-deb-container.sh: a host `nsh` (NSH_HOME), VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, optional RUSTSALE_WORKER / RSALE_WORKER_LIB.
+# Same inputs as build-deb-container.sh: a host `nsh` (NSH_HOME), VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, optional RUSTSALE_WORKER / RSALE_WORKER_LIB / RSALE_MEDIA_LIB / RSALE_UTIL_LIB.
 # Never set RUSTSALE_DEMO: a release has no Demo.seed.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +47,9 @@ VERSION="${PKG_VERSION:-$(app_version)}"
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rsale-rul-worker ]; then install -m 0755 /worker/rsale-rul-worker "$APP_DIR/rsale-rul-worker"; fi
-    if [ -f /p3/librsale_worker.so ]; then install -m 0755 /p3/librsale_worker.so "$APP_DIR/librsale_worker.so"; fi
+    for p3lib in librsale_worker.so librsale_media.so librsale_util.so; do
+      if [ -f "/p3/$p3lib" ]; then install -m 0755 "/p3/$p3lib" "$APP_DIR/$p3lib"; fi
+    done
     for p3bin in rsale-daemon rsale-mcp rsale-cli rsale-fb-poller rsale-campaign-scheduler rsale-zalo-worker rsale-license-worker rsale-util-worker rsale-scraper-worker rsale-media-worker rsale-wa-worker rsale-tg-worker rsale-email-worker rsale-webhook-worker rsale-kelvot-sync; do
       if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
     done

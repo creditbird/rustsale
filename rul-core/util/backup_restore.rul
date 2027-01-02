@@ -6589,32 +6589,28 @@ If $f128_pbad
   Return $f128_p2
 End
 $f128_poff = ConstI64 57344
-$f128_pflg = ConstI64 525313
+$f128_pl1 = Add $f128_plen 1
+$f128_pflg = ConstI64 656385
 $f128_pmod = ConstI64 0
-$f128_pcwd = ConstI64 -100
-CallArg a=$f128_poff b=$f128_plen c=$f128_pflg d=$f128_pmod
-$f128_t30 = SysOpenAt $f128_pcwd 4
-%fd = $f128_t30
+RegionLease u8x1 4
+$f128_pfb = FfiBuf i64x1 a=4 b=ptr_nul c=$f128_poff d=$f128_pl1
+$f128_t30 = FfiCall i64x1 a=1 b=$f128_pfb c=$f128_pflg d=$f128_pmod
+RegionEndLease u8x1 4
+$f128_fds = Shl $f128_t30 32
+%fd = ShrS $f128_fds 32
 $f128_t31 = CmpLt %fd 0
 If $f128_t31
   $f128_t32 = Add 112 0
   $f128_t33 = Sub 0 $f128_t32
   Return $f128_t33
 End
-$f128_soff = ConstI64 56
-$f128_strc = SysStat %fd none 7 $f128_soff
-$f128_sbad = CmpLt $f128_strc 0
-If $f128_sbad
-  _ = SysClose %fd
-  $f128_s1 = Add 112 0
-  $f128_s2 = Sub 0 $f128_s1
-  Return $f128_s2
-End
-$f128_t34 = RegionLoad i64x1 7 $f128_soff
+$f128_z0 = ConstI64 0
+$f128_se = ConstI64 2
+$f128_t34 = FfiCall i64x1 a=6 b=%fd c=$f128_z0 d=$f128_se
 %cur = $f128_t34
 $f128_t35 = CmpLt %cur 0
 If $f128_t35
-  _ = SysClose %fd
+  _ = FfiCall i64x1 a=10 b=%fd c=none d=none
   $f128_t37 = Add 112 0
   $f128_t38 = Sub 0 $f128_t37
   Return $f128_t38
@@ -6622,7 +6618,7 @@ End
 $f128_t39 = Add %cur %dec
 $f128_t40 = CmpGt $f128_t39 536870912
 If $f128_t40
-  _ = SysClose %fd
+  _ = FfiCall i64x1 a=10 b=%fd c=none d=none
   $f128_t42 = Call 59(57344)
   $f128_t43 = Add 111 0
   $f128_t44 = Sub 0 $f128_t43
@@ -6638,12 +6634,15 @@ If $f128_t45
       BrIf $f128_wdn 1
       $f128_woff = Add 196608 %cur
       $f128_wrem = Sub %dec %cur
-      $f128_wn = SysWrite %fd 6 $f128_woff $f128_wrem
+      RegionLease u8x1 6
+      $f128_wfb = FfiBuf i64x1 a=6 b=ptr_ro c=$f128_woff d=$f128_wrem
+      $f128_wn = FfiCall i64x1 a=3 b=%fd c=$f128_wfb d=$f128_wrem
+      RegionEndLease u8x1 6
       %rc = $f128_wn
       $f128_wok = CmpGt %rc 0
       $f128_wbad = MaskNot $f128_wok
       If $f128_wbad
-        _ = SysClose %fd
+        _ = FfiCall i64x1 a=10 b=%fd c=none d=none
         $f128_t53 = Call 59(57344)
         $f128_t54 = Add 112 0
         $f128_t55 = Sub 0 $f128_t54
@@ -6655,7 +6654,9 @@ If $f128_t45
     End
   End
 End
-$f128_t56 = SysClose %fd
+$f128_c0 = FfiCall i64x1 a=10 b=%fd c=none d=none
+$f128_cs = Shl $f128_c0 32
+$f128_t56 = ShrS $f128_cs 32
 $f128_t57 = CmpEq $f128_t56 0
 $f128_t58 = MaskNot $f128_t57
 If $f128_t58
