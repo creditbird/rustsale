@@ -269,52 +269,8 @@ serve(async (req: Request) => {
             return new Response("Internal Server Error: Database ingestion failed", { status: 500 });
           }
         }
-
-        // Broadcast realtime notification to connected clients for instant UI update via REST API
-        try {
-          const realtimeUrl = `${SUPABASE_URL.replace(/\/$/, "")}/realtime/v1/api/broadcast`;
-          const broadcastResp = await fetch(realtimeUrl, {
-            method: "POST",
-            headers: {
-              "apikey": SUPABASE_SERVICE_ROLE_KEY,
-              "Authorization": `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              messages: [
-                {
-                  topic: "meta-realtime-channel",
-                  event: "meta_message",
-                  payload: {
-                    page_id: pageId,
-                    event_count: events.length,
-                    events: events.map((e) => e.payload),
-                    timestamp: new Date().toISOString(),
-                  },
-                },
-                {
-                  topic: "realtime:meta-realtime-channel",
-                  event: "meta_message",
-                  payload: {
-                    page_id: pageId,
-                    event_count: events.length,
-                    events: events.map((e) => e.payload),
-                    timestamp: new Date().toISOString(),
-                  },
-                },
-              ],
-            }),
-          });
-          if (!broadcastResp.ok) {
-            logStructured({
-              event: "broadcast_http_failed",
-              status: broadcastResp.status,
-              statusText: broadcastResp.statusText,
-            });
-          }
-        } catch (bErr) {
-          console.warn("[meta-webhook] Failed to broadcast realtime event via REST API:", bErr);
-        }
+        // Events are persisted into tenant-isolated meta_webhook_buffer rows under RLS;
+        // do not broadcast raw payloads to global unauthenticated Realtime topics.
       }
     }
 

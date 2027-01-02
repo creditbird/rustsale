@@ -1,4 +1,4 @@
-# Supabase project configuration for RustSale v2.
+# Supabase project configuration for RSale.
 project_id = "rustsale"
 
 # Meta delivers webhooks without a Supabase JWT, so gateway-level JWT
@@ -13,4 +13,22 @@ verify_jwt = false
 # JWT). Gateway verification must therefore stay off; the function enforces
 # authentication itself on the start endpoint.
 [functions.meta-oauth]
+verify_jwt = false
+
+# Meta Data Deletion callback arrives without a Supabase JWT; the handler
+# authenticates every POST request via Meta's signed_request HMAC-SHA256
+# verification using META_APP_SECRET before calling service-role RPCs.
+[functions.meta-data-deletion]
+verify_jwt = false
+
+# SePay delivers payment webhooks without a Supabase JWT; the handler enforces
+# constant-time verification of the `Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>`
+# header before calling `process_payment_webhook` via service_role.
+[functions.sepay-webhook]
+verify_jwt = false
+
+# PayOS delivers payment webhooks without a Supabase JWT; the handler enforces
+# constant-time HMAC-SHA256 verification over canonical `payload.data` using
+# `PAYOS_CHECKSUM_KEY` before calling `process_payment_webhook` via service_role.
+[functions.payos-webhook]
 verify_jwt = false
