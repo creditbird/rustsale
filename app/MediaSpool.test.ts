@@ -525,7 +525,7 @@ test("an engine answer with no localPath is not_found", async () => {
 
 test("a localPath outside the spool, a symlink, a missing file and a non-image are all refused", async () => {
   const inside = `${SPOOL}/stage-b.dat`;
-  const outside = `${DATA}/rustsale.db`;
+  const outside = `${DATA}/rsale.db`;
   const link = `${SPOOL}/stage-link.dat`;
   const text = `${SPOOL}/stage-text.dat`;
   const files = {
@@ -534,7 +534,7 @@ test("a localPath outside the spool, a symlink, a missing file and a non-image a
     [link]: { bytes: PNG, symlink: true },
     [text]: { bytes: Uint8Array.from([110, 111, 116, 32, 97, 110, 32, 105, 109, 97, 103, 101]) },
   };
-  for (const target of [outside, link, `${SPOOL}/stage-missing.dat`, text, `${SPOOL}/../rustsale.db`, "relative.png"]) {
+  for (const target of [outside, link, `${SPOOL}/stage-missing.dat`, text, `${SPOOL}/../rsale.db`, "relative.png"]) {
     const f = fake({ files, engine: () => ({ localPath: target }) });
     expect((await failureOf(attachmentMediaDataUrl(5, DATA, f.deps))).code).toBe("invalid_request");
   }
@@ -675,7 +675,7 @@ test("RS-V4 #399: attachmentMediaDataUrl validates attachmentId even when knownL
 
 test("RS-V4 #399: stale, outside, symlink, empty, or non-image knownLocalPath falls back to downloadAttachment", async () => {
   const fresh = `${SPOOL}/fresh-downloaded.jpg`;
-  const outside = `${DATA}/rustsale.db`;
+  const outside = `${DATA}/rsale.db`;
   const link = `${SPOOL}/stale-link.png`;
   const empty = `${SPOOL}/empty.png`;
   const badExt = `${SPOOL}/stale.pdf`;
@@ -686,7 +686,7 @@ test("RS-V4 #399: stale, outside, symlink, empty, or non-image knownLocalPath fa
     [empty]: { bytes: new Uint8Array(0), size: 0 },
     [badExt]: { bytes: PNG },
   };
-  for (const stalePath of [`${SPOOL}/missing.png`, outside, link, empty, badExt, `${SPOOL}/../rustsale.db`]) {
+  for (const stalePath of [`${SPOOL}/missing.png`, outside, link, empty, badExt, `${SPOOL}/../rsale.db`]) {
     const f = fake({
       preferFileUrl: true,
       files,

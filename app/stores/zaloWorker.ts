@@ -35,7 +35,13 @@ export const zaloWorkerDiagnostic = signal<string | null>(null);
 export const zaloWorkerDiagnostics = signal<string[]>([]);
 
 let client: ZaloWorkerClient | null = null;
+let defaultDataDir: string | null = null;
 let customFactory: ((opts: ZaloWorkerClientOptions) => ZaloWorkerClient) | null = null;
+
+/** Sets the fallback data directory used when `rsale-zalo-worker` starts (RS #740). */
+export function setZaloWorkerDataDir(dir: string | null): void {
+  defaultDataDir = dir !== null && dir.trim() !== "" ? dir.trim() : null;
+}
 
 /** Tests only: build the client with a fake child process. Resets any previously created client. */
 export function useZaloWorkerFactory(f: ((opts: ZaloWorkerClientOptions) => ZaloWorkerClient) | null): void {
@@ -112,7 +118,7 @@ function sync(c: ZaloWorkerClient, e: ZaloWorkerEvent | null): void {
 /** Returns (or lazily builds) the app's single `ZaloWorkerClient`. */
 export function zaloWorkerClient(opts: Partial<ZaloWorkerClientOptions> = {}): ZaloWorkerClient {
   if (client !== null) return client;
-  const dataDir = opts.dataDir ?? process.dataDir;
+  const dataDir = opts.dataDir ?? defaultDataDir ?? process.dataDir;
   if (dataDir === null || dataDir === undefined) {
     throw new Error("this host has no data directory, so the zalo worker cannot start");
   }
@@ -185,10 +191,11 @@ export function recoverZaloWorkerOnScreenOpen(): boolean {
   }
 }
 
-/** Stops `rsale-zalo-worker` cleanly and waits for exit. */
+/** Stops `rsale-zalo-worker` cleanly and resets the handle so a later start creates a fresh client. */
 export async function stopZaloWorker(): Promise<void> {
   if (client === null) return;
   const c = client;
+  client = null;
   const stopped = c.stop();
   sync(c, null);
   await stopped;

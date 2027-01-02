@@ -226,7 +226,7 @@ test("isImportSpoolPath accepts exactly <spool>/<uuid>.<ext>", () => {
     `${SPOOL}/../${UUID_A}.csv`,
     `${SPOOL}/sub/${UUID_A}.csv`,
     `${DATA}/${UUID_A}.csv`,
-    `${DATA}/rustsale.db`,
+    `${DATA}/rsale.db`,
     `${SPOOL}/notes.csv`,
     `import-spool/${UUID_A}.csv`,
     `/etc/passwd`,
@@ -248,8 +248,8 @@ test("discardImportFile removes a staged copy, and a copy already gone counts as
 
 test("discardImportFile never touches a path outside the spool", async () => {
   const f = fake([]);
-  f.files.set(`${DATA}/rustsale.db`, bytesOf(3));
-  for (const bad of [`${DATA}/rustsale.db`, `${SPOOL}/../rustsale.db`, `${SPOOL}/${UUID_A}.sh`, "relative.csv", null]) {
+  f.files.set(`${DATA}/rsale.db`, bytesOf(3));
+  for (const bad of [`${DATA}/rsale.db`, `${SPOOL}/../rsale.db`, `${SPOOL}/${UUID_A}.sh`, "relative.csv", null]) {
     expect(await discardImportFile(bad, DATA, f.deps)).toBe(false);
   }
   expect(f.calls).toEqual([]);

@@ -311,7 +311,7 @@ test("contract(routeAll=false): all CRM, Settings, Summary and ImportLeads keys 
       openDb: async (path: string) => ({ h: 11, path }),
       closeDb: async () => undefined,
     },
-    db: { h: 7, path: "rustsale.db" },
+    db: { h: 7, path: "rsale.db" },
   } as unknown as WorkerCore;
 
   try {

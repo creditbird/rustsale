@@ -13,10 +13,13 @@ export interface WorkerCore {
 
 export interface WorkerCoreOptions {
   /**
-   * The app database, relative to `process.dataDir`: the worker runs there and its `db.open` refuses absolute
-   * paths and `..` (docs/v4/WORKER_PROTOCOL.md §1). Example: `"rustsale.db"`.
+   * The app database, relative to the worker's working directory (`process.dataDir` or per-user
+   * `<baseDataDir>/users/<user_id>`): `db.open` refuses absolute paths and `..`
+   * (docs/v4/WORKER_PROTOCOL.md §1). Example: `"rsale.db"`.
    */
   dbPath: string;
+  /** Optional working directory forwarded to `WorkerPool` (`RS #740` per-user workspace). */
+  cwd?: string;
   pool?: PoolOptions;
 }
 
@@ -32,7 +35,9 @@ export function startWorkerCore(opts: WorkerCoreOptions): Promise<WorkerCore> {
   if (current !== null) return Promise.resolve(current);
   if (starting !== null) return starting;
   const attempt = (async () => {
-    const pool = new WorkerPool(opts.pool);
+    const poolOpts: PoolOptions =
+      opts.cwd !== undefined ? { ...opts.pool, cwd: opts.pool?.cwd ?? opts.cwd } : (opts.pool ?? {});
+    const pool = new WorkerPool(poolOpts);
     try {
       await pool.ready();
       const db = await pool.openDb(opts.dbPath);

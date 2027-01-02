@@ -74,11 +74,17 @@ export function setInboxChannels(next: InboxChannels, all = false, nextAccountId
   })();
 }
 
-/** Test hook: forget what was read, so the next `loadInboxChannels` reads the store again. */
-export function resetInboxChannelsForTests(): void {
+/** Resets all in-memory inbox filter session state (sign-out / user switch, RS #740). */
+export function resetInboxFilterSession(): void {
   loading = null;
   touched = false;
+  sessionTab.set("all");
   sessionChannels.set([]);
   sessionAccountIds.set([]);
   sessionAllPlatforms.set(false);
+}
+
+/** Test hook: forget what was read, so the next `loadInboxChannels` reads the store again. */
+export function resetInboxChannelsForTests(): void {
+  resetInboxFilterSession();
 }

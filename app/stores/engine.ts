@@ -26,8 +26,14 @@ export const engineRestarts = signal(0);
 export const engineProblem = signal<string | null>(null);
 
 let client: EngineClient | null = null;
+let defaultDataDir: string | null = null;
 let customFactory: ((opts: EngineClientOptions) => EngineClient) | null = null;
 let channelOpSeq = 0;
+
+/** Sets the fallback data directory used when the WhatsApp worker sidecar starts (RS #740). */
+export function setEngineDataDir(dir: string | null): void {
+  defaultDataDir = dir !== null && dir.trim() !== "" ? dir.trim() : null;
+}
 
 /** Tests only: build the client with a fake child process. Forgets any client made before. */
 export function useEngineFactory(f: ((opts: EngineClientOptions) => EngineClient) | null): void {
@@ -89,7 +95,7 @@ function sync(c: EngineClient, e: EngineEvent | null): void {
 /** The client of this process, made on first use. `dataDir` is `process.dataDir` (`null` on a host without one: it throws) unless a test gives its own. */
 export function engineClient(opts: Partial<EngineClientOptions> = {}): EngineClient {
   if (client !== null) return client;
-  const dataDir = opts.dataDir ?? process.dataDir;
+  const dataDir = opts.dataDir ?? defaultDataDir ?? process.dataDir;
   if (dataDir === null || dataDir === undefined) throw new Error("this host has no data directory, so the engine cannot start");
   const make = customFactory ?? ((o: EngineClientOptions) => new EngineClient(o));
   const c: EngineClient = make({
@@ -153,6 +159,7 @@ export async function stopEngine(): Promise<void> {
   if (hasEngineFactoryOverride()) {
     if (client === null) return;
     const c = client;
+    client = null;
     const stopped = c.stop();
     sync(c, null); // `stop()` sets `stopping` at once: the card shows it while the process goes
     await stopped;
@@ -162,6 +169,7 @@ export async function stopEngine(): Promise<void> {
   if (!isDesktopDaemonManaged()) {
     if (client === null) return;
     const c = client;
+    client = null;
     const stopped = c.stop();
     sync(c, null);
     await stopped;

@@ -27,9 +27,9 @@ import process from "process";
 
 /** Wraps a spawn so a failed start says which file is missing (#241) instead of a bare OS error. */
 function withSpawnMessage(spawn: SpawnFn): SpawnFn {
-  return (command, args) => {
+  return (command, args, opts) => {
     try {
-      return spawn(command, args);
+      return opts !== undefined ? spawn(command, args, opts) : spawn(command, args);
     } catch (err) {
       throw new Error(spawnFailureMessage(command, err));
     }
@@ -242,6 +242,8 @@ export interface PoolOptions {
   /** The OS name (`process.platform`), for choosing the packaged worker. Default: the running OS. */
   platform?: string;
   args?: string[];
+  /** Optional working directory for `rsale-rul-worker` (`RS #740` per-user workspace). */
+  cwd?: string;
   /**
    * Read-only workers next to the single writer. Default 0 (1 writer process at boot; when omitted, lazily
    * scales up to at most 1 reader `reader1` only on concurrent read contention while the writer is busy).
@@ -350,6 +352,7 @@ export class WorkerPool {
     const base: WorkerProcessOptions = {
       command: resolveWorkerCommand(opts.command, opts.platform ?? process.platform),
       args: opts.args ?? [],
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
       timeoutMs: opts.timeoutMs ?? 30_000,
       maxRestarts: opts.maxRestarts ?? 3,
       maxQueued: opts.maxQueued ?? 1024,

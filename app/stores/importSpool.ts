@@ -20,8 +20,13 @@
 import { Picker } from "nsh";
 import { randomUUID } from "crypto";
 import fsPromises from "fs/promises";
-import { basename, dirname, isAbsolute, join } from "path";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied } from "./gapShims";
+import {
+  isCrossPlatformAbsolutePath,
+  joinCrossPlatform,
+  sameNormalizedPath,
+  splitParentAndBase,
+} from "./userWorkspace";
 
 /** The folder under the data folder that holds the staged copies. */
 export const IMPORT_SPOOL_DIRNAME = "import-spool";
@@ -85,7 +90,7 @@ export function realImportDeps(): ImportSpoolDeps {
 
 /** `<dataDir>/import-spool`. */
 export function importSpoolDir(dataDir: string): string {
-  return join(dataDir, IMPORT_SPOOL_DIRNAME);
+  return joinCrossPlatform(dataDir, IMPORT_SPOOL_DIRNAME);
 }
 
 function failure(e: unknown): unknown {
@@ -108,7 +113,10 @@ function isLegacyXlsName(name: string): boolean {
 
 /** Whether `path` is exactly one staged copy: absolute, directly inside the spool, named `<uuid>.<ext>`. */
 export function isImportSpoolPath(path: string, dataDir: string): boolean {
-  return typeof path === "string" && isAbsolute(path) && dirname(path) === importSpoolDir(dataDir) && SPOOL_NAME.test(basename(path));
+  if (typeof path !== "string" || !isCrossPlatformAbsolutePath(path)) return false;
+  if (path.split(/[/\\]/u).includes("..")) return false;
+  const parts = splitParentAndBase(path);
+  return parts !== null && sameNormalizedPath(parts.parent, importSpoolDir(dataDir)) && SPOOL_NAME.test(parts.base);
 }
 
 const TOO_BIG = "Tệp lớn hơn 8 MiB. Hãy tách tệp thành nhiều phần nhỏ hơn rồi nhập từng phần.";
@@ -154,7 +162,7 @@ export async function pickImportFileNamed(dataDir: string, deps: ImportSpoolDeps
   const id = deps.uuid();
   if (!UUID.test(id)) throw new GapError("internal", "could not name the staged import file");
   const folder = importSpoolDir(dataDir);
-  const path = join(folder, `${id}.${ext}`);
+  const path = joinCrossPlatform(folder, `${id}.${ext}`);
   try {
     await deps.fs.mkdir(folder, { recursive: true });
     await deps.fs.writeFile(path, bytes);
@@ -190,7 +198,7 @@ export async function sweepImportSpool(dataDir: string, deps: ImportSpoolDeps = 
   let removed = 0;
   for (const name of names) {
     if (!SPOOL_NAME.test(name)) continue;
-    if (await discardImportFile(join(folder, name), dataDir, deps)) removed += 1;
+    if (await discardImportFile(joinCrossPlatform(folder, name), dataDir, deps)) removed += 1;
   }
   return removed;
 }

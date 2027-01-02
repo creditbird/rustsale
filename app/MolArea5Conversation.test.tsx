@@ -81,7 +81,7 @@ test("Area 5 wire contract (routeAll = false): wires 212 keys with 0 notes, reje
       openDb: async (path: string): Promise<DbRef> => ({ h: nextH++, path }),
       closeDb: async () => undefined,
     },
-    db: { h: 7, path: "rustsale.db" },
+    db: { h: 7, path: "rsale.db" },
   } as unknown as WorkerCore;
 
   useEngineCaller(async (op, args) => {

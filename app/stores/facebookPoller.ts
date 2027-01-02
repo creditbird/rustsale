@@ -12,8 +12,11 @@
  */
 import process from "process";
 import { signal } from "nsh";
+import { currentActiveDataDir } from "./core";
 import { Facebook } from "./coreBridge";
 import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
+import { isAuthGateBlocked } from "./license";
+import { registerUserMemoryResetter } from "./userWorkspace";
 
 export const FB_POLLER_EVENT = "facebook-comments-polled";
 export const FB_ACCOUNT_UPDATED_EVENT = "facebook-accounts-updated";
@@ -126,7 +129,7 @@ export function realFacebookPollerDeps(): FacebookPollerDeps {
   return {
     run: (program, args, options) => process.run(program, args, options) as Promise<PollerRunOutput>,
     hasActiveFacebookPages: defaultHasActiveFacebookPages,
-    dataDir: () => process.dataDir ?? null,
+    dataDir: () => currentActiveDataDir(),
     emit: emitCoreEvent,
     subscribe: subscribeCoreEvents,
     intervalMs: FB_POLLER_INTERVAL_MS,
@@ -136,6 +139,14 @@ export function realFacebookPollerDeps(): FacebookPollerDeps {
     clearIntervalFn: (h) => clearInterval(h as ReturnType<typeof setInterval>),
   };
 }
+
+/** Resets transient Facebook poller RAM state on sign-out / account switch (`RS #740`). */
+export function resetFacebookPollerState(): void {
+  inFlight = null;
+  pollingComments.set(false);
+}
+
+registerUserMemoryResetter(resetFacebookPollerState);
 
 /** Tests only: override process runner / timers / dataDir without spawning a real binary. */
 export function useFacebookPollerDeps(deps: Partial<FacebookPollerDeps> | null): void {
@@ -308,6 +319,9 @@ export function formatPollSummary(
 export async function pollFacebookCommentsOnce(
   opts: { silent?: boolean; deps?: Partial<FacebookPollerDeps> } = {},
 ): Promise<FacebookPollResult> {
+  if (isAuthGateBlocked()) {
+    return { ok: true, stats: emptyPollStats(), skippedIdle: true };
+  }
   if (inFlight !== null) {
     return inFlight;
   }
@@ -440,7 +454,7 @@ export function startFacebookCommentPoller(deps?: Partial<FacebookPollerDeps>): 
   };
 
   const onTick = (): void => {
-    if (stopped || inFlight !== null) return;
+    if (stopped || inFlight !== null || isAuthGateBlocked()) return;
     tickRunning = true;
     void pollFacebookCommentsOnce({ silent: true, deps }).then((res) => {
       tickRunning = false;

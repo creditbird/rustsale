@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, LOOPBACK_TG_STREAM_HOST, LOOPBACK_TG_STREAM_METHODS, LOOPBACK_TG_STREAM_PATH_PREFIXES, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, LOOPBACK_TG_STREAM_HOST, LOOPBACK_TG_STREAM_METHODS, LOOPBACK_TG_STREAM_PATH_PREFIXES, check, covers, fsForbiddenAccessProblems, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -69,8 +69,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/email-html-spool", "${dataDir}/qr-spool", "${dataDir}/thumbs"]);
-    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/users", "${dataDir}/attachments-spool", "${dataDir}/email-html-spool", "${dataDir}/qr-spool", "${dataDir}/thumbs"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/users"]);
   });
 
   test("(a1) pps.whatsapp.net widened to *.whatsapp.com and legacy img.vietqr.io rejected as unused", () => {
@@ -314,16 +314,36 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rsale/exports"))).toBe(true);
   });
 
-  test("the whole data folder (it holds the database) and a bare `fs: true` are refused as well", () => {
+  test("the whole data folder (it holds the database), secrets, and a bare `fs: true` are refused as well", () => {
     const dataFolder = real();
     dataFolder.capabilities.fs.read.push("${dataDir}");
     expect(problemsOf(dataFolder).some((x) => x.includes("`fs.read` grants ${dataDir},"))).toBe(true);
+    const secretsRead = real();
+    secretsRead.capabilities.fs.read.push("${dataDir}/secrets");
+    expect(problemsOf(secretsRead).some((x) => x.includes("`fs.read` grants ${dataDir}/secrets"))).toBe(true);
+    const secretsWrite = real();
+    secretsWrite.capabilities.fs.write.push("${dataDir}/secrets");
+    expect(problemsOf(secretsWrite).some((x) => x.includes("`fs.write` grants ${dataDir}/secrets"))).toBe(true);
+    const usersSub = real();
+    usersSub.capabilities.fs.write.push("${dataDir}/users/other");
+    expect(problemsOf(usersSub).some((x) => x.includes("`fs.write` grants ${dataDir}/users/other"))).toBe(true);
     const everything = real();
     everything.capabilities.fs = true;
     expect(problemsOf(everything).some((x) => x.includes("not grant the whole file system"))).toBe(true);
     const extra = real();
     extra.capabilities.fs.delete = ["${homeDir}"];
     expect(problemsOf(extra).some((x) => x.includes("`fs.delete`"))).toBe(true);
+  });
+
+  test("RS #740: app/nsh.json omits hardcoded Linux dataDir and grants ${dataDir}/users without root ${dataDir} or secrets", () => {
+    const m = real();
+    expect(m.dataDir).toBeUndefined();
+    expect(m.capabilities.fs.read).toContain("${dataDir}/users");
+    expect(m.capabilities.fs.write).toContain("${dataDir}/users");
+    expect(m.capabilities.fs.read).not.toContain("${dataDir}");
+    expect(m.capabilities.fs.write).not.toContain("${dataDir}");
+    expect(m.capabilities.fs.read).not.toContain("${dataDir}/secrets");
+    expect(m.capabilities.fs.write).not.toContain("${dataDir}/secrets");
   });
 });
 
@@ -548,5 +568,63 @@ describe("Host.start must get the NSH data folder (#235)", () => {
 
   test("the real app starts the core on the NSH data folder", () => {
     expect(hostStartProblems(REAL_APP)).toEqual([]);
+  });
+});
+
+describe("RS #740: fsForbiddenAccessProblems forbids fs/promises access to DB & secret paths", () => {
+  let app: string;
+  beforeEach(() => {
+    app = mkdtempSync(join(tmpdir(), "caps-fs-guard-"));
+    mkdirSync(join(app, "stores"), { recursive: true });
+  });
+  afterEach(() => rmSync(app, { recursive: true, force: true }));
+
+  test("catches .db, rsale.db, rustsale.db, -wal, -shm, secrets, and license_session in fs/promises files and fs calls", () => {
+    const badSnippets: Array<[string, string]> = [
+      ["db1.ts", 'import fs from "fs/promises";\nexport const p = () => fs.readFile(`${dir}/rsale.db`);\n'],
+      ["db2.ts", 'import fs from "fs/promises";\nexport const p = () => fs.readFile("/tmp/rustsale.db");\n'],
+      ["db3.ts", 'import fs from "fs/promises";\nexport const p = () => fs.unlink(`${dir}/custom.db`);\n'],
+      ["wal.ts", 'import { readFile } from "fs/promises";\nexport const p = () => readFile(`${dir}/rsale.db-wal`);\n'],
+      ["shm.ts", 'import { stat } from "fs/promises";\nexport const p = () => stat(`${dir}/app-shm`);\n'],
+      ["sec1.ts", 'import fs from "fs/promises";\nexport const p = () => fs.readFile(`${dir}/secrets/key`);\n'],
+      ["sec2.ts", 'import fs from "fs/promises";\nexport const p = () => fs.readFile(`${dir}/license_session`);\n'],
+      ["dep.ts", 'export const p = (fs: { readFile(p: string): Promise<unknown> }) => fs.readFile(`${dir}/rsale.db`);\n'],
+    ];
+    for (const [name, code] of badSnippets) {
+      writeFileSync(join(app, "stores", name), code);
+    }
+    const found = fsForbiddenAccessProblems(app).map((p) => p.where).sort();
+    expect(found).toEqual(
+      [
+        "stores/db1.ts:2",
+        "stores/db2.ts:2",
+        "stores/db3.ts:2",
+        "stores/dep.ts:1",
+        "stores/sec1.ts:2",
+        "stores/sec2.ts:2",
+        "stores/shm.ts:2",
+        "stores/wal.ts:2",
+      ].sort(),
+    );
+  });
+
+  test("ignores comments, tests, and safe spool/export fs/promises operations", () => {
+    writeFileSync(
+      join(app, "stores", "safe.ts"),
+      [
+        'import fs from "fs/promises";',
+        "// Never touch rsale.db or secrets/license_session here",
+        'export const save = (dir: string) => fs.writeFile(`${dir}/exports/report.csv`, "ok");',
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(app, "stores", "safe.test.ts"),
+      'import fs from "fs/promises";\nawait fs.readFile("/tmp/rsale.db");\nawait fs.readFile("/tmp/secrets/license_session");\n',
+    );
+    expect(fsForbiddenAccessProblems(app)).toEqual([]);
+  });
+
+  test("the real app has 0 forbidden fs/promises DB/secret accesses", () => {
+    expect(fsForbiddenAccessProblems(REAL_APP)).toEqual([]);
   });
 });

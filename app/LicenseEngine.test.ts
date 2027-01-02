@@ -95,22 +95,24 @@ function createRig(
   return { store, calls, emit, listeners, fakeStorage };
 }
 
-// ---- 1. 5-op wire contract & 2 events ----
+// ---- 1. 6-op wire contract & 2 events ----
 
-test("exposes exactly 5 license.* ops and 2 events matching the Google-only account contract", async () => {
+test("exposes exactly 6 license.* ops and 2 events matching the Google-only account & workspace contract", async () => {
   expect(LICENSE_ENGINE_READ_OPS).toEqual(["license.status"]);
   expect(LICENSE_ENGINE_EFFECT_OPS).toEqual([
     "license.refresh",
     "license.signInWithGoogle",
     "license.cancelGoogleSignIn",
     "license.signOut",
+    "license.prepareUserWorkspace",
   ]);
-  expect(LICENSE_ENGINE_OPS).toHaveLength(5);
+  expect(LICENSE_ENGINE_OPS).toHaveLength(6);
   expect(LICENSE_EVENTS).toEqual({
     CHANGED: "license-changed",
     GOOGLE_AUTH: "license-google-auth",
   });
 
+  const userId = "11111111-2222-4333-8444-555555555555";
   const calls: RecordedCall[] = [];
   const client = createLicenseEngineClient(async (op, args) => {
     calls.push({ op, args });
@@ -121,7 +123,7 @@ test("exposes exactly 5 license.* ops and 2 events matching the Google-only acco
         return makeSnapshot({
           authenticated: op !== "license.signOut",
           verified: op !== "license.signOut",
-          user: op === "license.signOut" ? null : { id: "user-1", email: "demo@rsale.test" },
+          user: op === "license.signOut" ? null : { id: userId, email: "demo@rsale.test" },
           verification:
             op === "license.signOut"
               ? { allowed: false, reason: "unauthenticated" }
@@ -136,6 +138,12 @@ test("exposes exactly 5 license.* ops and 2 events matching the Google-only acco
         };
       case "license.cancelGoogleSignIn":
         return { canceled: true };
+      case "license.prepareUserWorkspace":
+        return {
+          user_id: userId,
+          data_dir: `/tmp/rsale-base/users/${userId}`,
+          migrated: true,
+        };
       default:
         throw new Error(`unexpected op: ${op}`);
     }
@@ -146,6 +154,15 @@ test("exposes exactly 5 license.* ops and 2 events matching the Google-only acco
   await client.signInWithGoogle();
   await client.cancelGoogleSignIn();
   await client.signOut();
+  const ws = await client.prepareUserWorkspace(userId);
+  expect(ws).toEqual({
+    user_id: userId,
+    data_dir: `/tmp/rsale-base/users/${userId}`,
+    migrated: true,
+  });
+
+  // Invalid user_id is rejected before calling the worker.
+  await expect(client.prepareUserWorkspace("../escape")).rejects.toThrow("INVALID_REQUEST");
 
   expect(calls).toEqual([
     { op: "license.status", args: {} },
@@ -153,6 +170,7 @@ test("exposes exactly 5 license.* ops and 2 events matching the Google-only acco
     { op: "license.signInWithGoogle", args: {} },
     { op: "license.cancelGoogleSignIn", args: {} },
     { op: "license.signOut", args: {} },
+    { op: "license.prepareUserWorkspace", args: { user_id: userId } },
   ]);
 });
 

@@ -1,6 +1,10 @@
 import process from "process";
+import { untracked } from "nsh";
+import { resetManagedAccounts } from "./accounts";
+import { resetCampaignState } from "./campaign";
 import { ConversationNetwork, Conversations } from "./coreBridge";
 import { CoreError } from "./coreError";
+import { resetCurrency } from "./currency";
 import {
   hasDesktopDaemonCallerOverride,
   hasDesktopDaemonFactoryOverride,
@@ -9,16 +13,43 @@ import {
   startDesktopDaemon,
   stopDesktopDaemon,
 } from "./daemon";
-import { hasEngineFactoryOverride, startEngine, stopEngine } from "./engine";
-import { setRulSidecarDataDir, stopAllRulSidecars } from "./rulSidecars";
+import { resetEmailReaderState } from "./emailReader";
+import { hasEngineFactoryOverride, setEngineDataDir, startEngine, stopEngine } from "./engine";
+import { clearChannelRoutingCache } from "./engineBridge";
+import { resetInboxFilterSession } from "./inboxFilterSession";
+import { prepareLicenseUserWorkspace, type LicenseUser } from "./license";
+import {
+  setLicenseSidecarDataDir,
+  setRulSidecarDataDir,
+  stopUserRulSidecars,
+} from "./rulSidecars";
+import { resetShellSettings } from "./shellSettings";
 import {
   hasTelegramWorkerFactoryOverride,
   setTelegramWorkerDataDir,
   startTelegramWorker,
   stopTelegramWorker,
 } from "./telegramWorker";
+import { inboxUnreadTotal } from "./uiPrefs";
+import {
+  activeWorkspaceUserId,
+  bumpWorkspaceEpoch,
+  getPrepareUserWorkspaceOverride,
+  isValidUserId,
+  resolveUserDataDir,
+  runRegisteredUserMemoryResetters,
+  workspaceError,
+  workspaceReady,
+  type PrepareUserWorkspaceFn,
+  type PrepareUserWorkspaceResult,
+} from "./userWorkspace";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
-import { hasZaloWorkerFactoryOverride, startZaloWorker, stopZaloWorker } from "./zaloWorker";
+import {
+  hasZaloWorkerFactoryOverride,
+  setZaloWorkerDataDir,
+  startZaloWorker,
+  stopZaloWorker,
+} from "./zaloWorker";
 
 /** A cursor page as the core returns it. */
 export interface Page<T, C = string> {
@@ -55,20 +86,31 @@ export interface CoreRuntimeDeps {
   hasEnabledWhatsappAccount?: () => Promise<boolean>;
   hasEnabledTelegramAccount?: () => Promise<boolean>;
   isWorkerEnabled?: () => boolean;
+  prepareUserWorkspace?: PrepareUserWorkspaceFn;
 }
 
 let started: Promise<void> | null = null;
 let customDataDir: string | null = null;
 let runtimeDeps: CoreRuntimeDeps = {};
+let workspaceSyncSeq = 0;
+let workspaceSyncChain: Promise<void> = Promise.resolve();
 
 /** Tests only: replace the lifecycle collaborators and reset the start state. */
 export function configureCoreRuntime(deps: CoreRuntimeDeps | null): void {
   runtimeDeps = deps ?? {};
   started = null;
   customDataDir = null;
+  workspaceSyncSeq += 1;
+  activeWorkspaceUserId.set(null);
+  workspaceReady.set(false);
+  workspaceError.set(null);
+  const rootDir = nshDataDir() ?? null;
+  setLicenseSidecarDataDir(rootDir);
   setDesktopDaemonDataDir(null);
   setRulSidecarDataDir(null);
   setTelegramWorkerDataDir(null);
+  setEngineDataDir(null);
+  setZaloWorkerDataDir(null);
 }
 
 /**
@@ -84,6 +126,11 @@ function nshDataDir(): string | undefined {
 
 function activeDataDir(): string | undefined {
   return customDataDir ?? nshDataDir();
+}
+
+/** Synchronous snapshot of the currently active data directory (`<baseDataDir>/users/<uid>` or `<baseDataDir>`). */
+export function currentActiveDataDir(): string | null {
+  return activeDataDir() ?? null;
 }
 
 function isWhatsappAccountEnabled(raw: unknown): boolean {
@@ -155,7 +202,13 @@ async function hasEnabledTelegramAccountFromWorker(): Promise<boolean> {
 export function startCore(): Promise<void> {
   if (started === null) {
     const enabled = (runtimeDeps.isWorkerEnabled ?? isWorkerEnabled)();
-    const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
+    const runConnectWorker =
+      runtimeDeps.connectWorker ??
+      (() =>
+        connectWorker({
+          dataDir: () => importDataDir(),
+          ...(customDataDir !== null ? { cwd: customDataDir } : {}),
+        }));
     const hasLegacyWorkerHooks =
       runtimeDeps.startEngine !== undefined ||
       runtimeDeps.startZaloWorker !== undefined ||
@@ -194,9 +247,12 @@ export function startCore(): Promise<void> {
         : undefined);
     const runStartRulSidecars = runtimeDeps.startRulSidecars;
     const dataDir = activeDataDir();
+    setLicenseSidecarDataDir(nshDataDir() ?? null);
     setDesktopDaemonDataDir(dataDir ?? null);
     setRulSidecarDataDir(dataDir ?? null);
     setTelegramWorkerDataDir(dataDir ?? null);
+    setEngineDataDir(dataDir ?? null);
+    setZaloWorkerDataDir(dataDir ?? null);
     const boot = Promise.resolve()
       .then(() => {
         if (enabled && dataDir !== undefined && legacyEagerEngine) {
@@ -208,7 +264,7 @@ export function startCore(): Promise<void> {
         if (!enabled || dataDir === undefined || started !== boot) return;
         if (useDaemonMode) {
           // RS #536: unified single-owner `rsale-daemon --desktop` owns WA, Zalo, TG workers + Local API :8787.
-          // Started strictly AFTER `connectWorker()` finishes initializing `rustsale.db` (#392 B1).
+          // Started strictly AFTER `connectWorker()` finishes initializing `rsale.db` (#392 B1).
           runStartDaemon({ dataDir });
           runStartRulSidecars?.({ dataDir });
           return;
@@ -259,24 +315,30 @@ export async function coreDataDir(): Promise<string> {
 }
 
 /**
- * The folder the import spool lives under (#184). NSH's `fs/promises` grant `${dataDir}/import-spool` is rooted at
- * `process.dataDir`, so that comes first; `coreDataDir()` is the fallback.
+ * The folder the import / attachment / QR spools live under (#184, #740).
+ * In per-user workspace mode (`customDataDir !== null`), spools live inside `<baseDataDir>/users/<user_id>/`
+ * (covered by `${dataDir}/users` in `capabilities.fs`). Otherwise falls back to `process.dataDir` first, then `coreDataDir()`.
  */
 export async function importDataDir(): Promise<string> {
+  if (customDataDir !== null) return customDataDir;
   return nshDataDir() ?? coreDataDir();
 }
 
 /**
- * Switches the active data directory (used by tests and sandboxes), resetting the memoized startup state and
- * stopping any previously connected worker pool and engine sidecar. Pass `null` to return to `process.dataDir`.
+ * Switches the active data directory (per-user workspace, tests, and sandboxes), resetting memoized startup
+ * state and stopping all user-scoped workers/daemon/sidecars (`util`, `scraper`, `media`) while ALWAYS keeping
+ * `rsale-license-worker` pinned to `<baseDataDir>` and alive (`RS #740`). Pass `null` to return to `process.dataDir`.
  */
 export async function switchDataDir(dir: string | null): Promise<void> {
   const next = dir !== null && dir.trim() !== "" ? dir.trim() : null;
   customDataDir = next;
   started = null;
+  setLicenseSidecarDataDir(nshDataDir() ?? null);
   setDesktopDaemonDataDir(next);
   setRulSidecarDataDir(next);
   setTelegramWorkerDataDir(next);
+  setEngineDataDir(next);
+  setZaloWorkerDataDir(next);
   const daemonManaged = isDesktopDaemonManaged();
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
   const runStopDaemon = runtimeDeps.stopDaemon ?? (() => stopDesktopDaemon());
@@ -287,13 +349,185 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   const runStopTelegramWorker =
     runtimeDeps.stopTelegramWorker ??
     (!daemonManaged || hasTelegramWorkerFactoryOverride() ? (() => stopTelegramWorker()) : undefined);
-  const runStopRulSidecars = runtimeDeps.stopRulSidecars ?? (() => stopAllRulSidecars());
+  const runStopRulSidecars = runtimeDeps.stopRulSidecars ?? (() => stopUserRulSidecars());
   await runDisconnect().catch(() => undefined);
   await runStopDaemon().catch(() => undefined);
   await runStopEngine?.().catch(() => undefined);
   await runStopZaloWorker?.().catch(() => undefined);
   await runStopTelegramWorker?.().catch(() => undefined);
   await runStopRulSidecars().catch(() => undefined);
+}
+
+/**
+ * Wipes every module-level user RAM state/cache and increments `workspaceEpoch` so `Shell` remounts all
+ * screen components cleanly with 0 state leaked across accounts (`RS #740`).
+ */
+export function resetAllUserMemoryState(): void {
+  inboxUnreadTotal.set(0);
+  clearChannelRoutingCache();
+  resetManagedAccounts();
+  resetCampaignState();
+  resetInboxFilterSession();
+  resetShellSettings();
+  resetCurrency();
+  resetEmailReaderState();
+  runRegisteredUserMemoryResetters();
+  bumpWorkspaceEpoch();
+}
+
+function isUnsupportedPrepareWorkspaceError(err: unknown): boolean {
+  if (err === null || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; message?: unknown; err?: unknown };
+  if (rec.code === -104 || rec.code === "UNSUPPORTED_OP") return true;
+  if (typeof rec.message === "string" && /\b(UNSUPPORTED_OP|unsupported op|unknown op|unexpected (?:engine )?op)\b/iu.test(rec.message)) {
+    return true;
+  }
+  if (rec.err && typeof rec.err === "object") {
+    const nested = rec.err as { code?: unknown };
+    if (nested.code === -104) return true;
+  }
+  return false;
+}
+
+async function callPrepareUserWorkspace(
+  userId: string,
+  baseDir: string | undefined,
+): Promise<PrepareUserWorkspaceResult> {
+  const override = runtimeDeps.prepareUserWorkspace ?? getPrepareUserWorkspaceOverride();
+  if (override !== null) {
+    return override(userId);
+  }
+  try {
+    return await prepareLicenseUserWorkspace(userId);
+  } catch (err) {
+    if (isUnsupportedPrepareWorkspaceError(err) && baseDir !== undefined) {
+      return {
+        user_id: userId,
+        data_dir: resolveUserDataDir(baseDir, userId),
+        migrated: false,
+      };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Stops all user-scoped runtimes (keeping `rsale-license-worker` alive), clears active `customDataDir`,
+ * wipes every user RAM store/cache, and bumps `workspaceEpoch` (`RS #740`).
+ */
+export async function deactivateUserWorkspace(): Promise<void> {
+  workspaceReady.set(false);
+  activeWorkspaceUserId.set(null);
+  await switchDataDir(null);
+  resetAllUserMemoryState();
+}
+
+export interface WorkspaceAuthState {
+  gateSettled: boolean;
+  configured: boolean;
+  verified: boolean;
+  user: LicenseUser | null;
+}
+
+/**
+ * Serialized state machine reconciling auth state with the active per-user workspace (`RS #740`):
+ * - `!gateSettled`: waits silently (no daemon/worker/poller/screen mounted yet).
+ * - `configured === false`: local unconfigured mode directly on `<baseDataDir>/rsale.db`.
+ * - `configured === true && (!verified || user === null)`: stops all user runtimes & wipes RAM (keeps license worker).
+ * - `configured === true && verified && user !== null`: validates canonical UUID, prepares `<baseDataDir>/users/<uid>/`
+ *   via `license.prepareUserWorkspace`, switches dataDir, wipes RAM, and marks `workspaceReady(true)`.
+ */
+export function syncUserWorkspace(state: WorkspaceAuthState): Promise<void> {
+  const seq = ++workspaceSyncSeq;
+  const run = async (): Promise<void> => {
+    if (seq !== workspaceSyncSeq) return;
+    if (!state.gateSettled) {
+      return;
+    }
+
+    const curUserId = untracked(activeWorkspaceUserId);
+    const curReady = untracked(workspaceReady);
+
+    // 1. Unconfigured local self-build / test harness: run directly on <baseDataDir>/rsale.db.
+    if (!state.configured) {
+      if (curUserId !== null || customDataDir !== null) {
+        await deactivateUserWorkspace();
+        if (seq !== workspaceSyncSeq) return;
+      }
+      workspaceError.set(null);
+      workspaceReady.set(true);
+      return;
+    }
+
+    // 2. Auth configured, not signed in (startup gate or after signOut): fail closed, zero user runtimes.
+    if (!state.verified || state.user === null) {
+      workspaceReady.set(false);
+      workspaceError.set(null);
+      if (curUserId !== null || customDataDir !== null || started !== null) {
+        await deactivateUserWorkspace();
+      } else {
+        activeWorkspaceUserId.set(null);
+      }
+      return;
+    }
+
+    // 3. Auth configured & signed in as `state.user`: already active on this exact user -> no-op.
+    const nextUserId = state.user.id;
+    if (curUserId === nextUserId && curReady && customDataDir !== null) {
+      return;
+    }
+
+    // Immediately unmount screens and pause background services while switching workspace.
+    workspaceReady.set(false);
+    workspaceError.set(null);
+
+    if (!isValidUserId(nextUserId)) {
+      await deactivateUserWorkspace();
+      if (seq !== workspaceSyncSeq) return;
+      workspaceError.set("Mã tài khoản không hợp lệ. Vui lòng đăng xuất và đăng nhập lại.");
+      return;
+    }
+
+    if (curUserId !== null || customDataDir !== null || started !== null) {
+      await deactivateUserWorkspace();
+      if (seq !== workspaceSyncSeq) return;
+    }
+
+    const baseDir = nshDataDir();
+    let prepared: PrepareUserWorkspaceResult;
+    try {
+      prepared = await callPrepareUserWorkspace(nextUserId, baseDir);
+    } catch {
+      if (seq !== workspaceSyncSeq) return;
+      workspaceError.set("Không thể chuẩn bị thư mục dữ liệu riêng cho tài khoản này. Vui lòng thử lại.");
+      return;
+    }
+    if (seq !== workspaceSyncSeq) return;
+
+    const targetDir = prepared.data_dir;
+    if (baseDir !== undefined) {
+      const expectedDir = resolveUserDataDir(baseDir, nextUserId);
+      if (targetDir !== expectedDir) {
+        // Accept equivalent separator form on Windows/POSIX only if normalized paths match; otherwise fail closed.
+        const normTarget = targetDir.replace(/\\/gu, "/").replace(/\/+$/u, "");
+        const normExpected = expectedDir.replace(/\\/gu, "/").replace(/\/+$/u, "");
+        if (normTarget.toLowerCase() !== normExpected.toLowerCase()) {
+          workspaceError.set("Thư mục dữ liệu tài khoản không khớp cấu trúc cách ly. Vui lòng thử lại.");
+          return;
+        }
+      }
+    }
+
+    await switchDataDir(targetDir);
+    if (seq !== workspaceSyncSeq) return;
+    resetAllUserMemoryState();
+    activeWorkspaceUserId.set(nextUserId);
+    workspaceError.set(null);
+    workspaceReady.set(true);
+  };
+
+  workspaceSyncChain = workspaceSyncChain.then(run, run);
+  return workspaceSyncChain;
 }
 
 /** The code of anything thrown: `e.code` for core errors, `internal` for the rest. */

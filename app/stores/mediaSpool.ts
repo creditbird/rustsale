@@ -27,14 +27,19 @@ import { Clipboard, Picker } from "nsh";
 import { randomUUID } from "crypto";
 import fsPromises from "fs/promises";
 import { Buffer } from "buffer";
-import { isAbsolute, join, normalize } from "path";
-import { pathToFileURL } from "url";
 import { mapEngineError } from "./engineBridge";
 import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
 import { callEngine } from "./engineOps";
 import { callTelegramMediaWorker, TELEGRAM_STREAM_CALL_TIMEOUT_MS } from "./telegramOps";
 import { callDesktopDaemon, hasDesktopDaemonCallerOverride, isDesktopDaemonManaged } from "./daemon";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, resolveSpoolPath, spoolDir, type GapFs } from "./gapShims";
+import {
+  isCrossPlatformAbsolutePath,
+  joinCrossPlatform,
+  sameNormalizedPath,
+  splitParentAndBase,
+  toFileUrl,
+} from "./userWorkspace";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
 export const INCOMING_DIRNAME = "attachment-spool";
@@ -216,26 +221,25 @@ export function realMediaDeps(): MediaDeps {
 
 /** `<dataDir>/attachment-spool` (singular). */
 export function incomingDir(dataDir: string): string {
-  return join(dataDir, INCOMING_DIRNAME);
+  return joinCrossPlatform(dataDir, INCOMING_DIRNAME);
 }
 
 /** `<dataDir>/qr-spool`. */
 export function qrSpoolDir(dataDir: string): string {
-  return join(dataDir, QR_SPOOL_DIRNAME);
+  return joinCrossPlatform(dataDir, QR_SPOOL_DIRNAME);
 }
 
 /** `<dataDir>/thumbs` (RS #454). */
 export function thumbsDir(dataDir: string): string {
-  return join(dataDir, THUMBS_DIRNAME);
+  return joinCrossPlatform(dataDir, THUMBS_DIRNAME);
 }
 
 /** Whether `path` is exactly one incoming copy: absolute, directly in `incoming`, named `<uuid>.<ext>`. */
 export function isIncomingPath(path: string, dataDir: string): boolean {
-  if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return false;
-  const folder = incomingDir(dataDir);
-  const norm = normalize(path);
-  const slash = Math.max(norm.lastIndexOf("/"), norm.lastIndexOf("\\"));
-  return slash > 0 && norm.slice(0, slash) === folder && INCOMING_NAME.test(norm.slice(slash + 1));
+  if (typeof path !== "string" || !isCrossPlatformAbsolutePath(path)) return false;
+  if (path.split(/[/\\]/u).includes("..")) return false;
+  const parts = splitParentAndBase(path);
+  return parts !== null && sameNormalizedPath(parts.parent, incomingDir(dataDir)) && INCOMING_NAME.test(parts.base);
 }
 
 /**
@@ -264,7 +268,7 @@ async function writeIncoming(dataDir: string, bytes: Uint8Array, ext: string, de
   const id = deps.uuid();
   if (!UUID.test(id)) throw new GapError("internal", "could not name the incoming file");
   const folder = incomingDir(dataDir);
-  const path = join(folder, `${id}.${ext}`);
+  const path = joinCrossPlatform(folder, `${id}.${ext}`);
   try {
     await deps.fs.mkdir(folder, { recursive: true });
     await deps.fs.writeFile(path, bytes);
@@ -422,8 +426,11 @@ function displayNameOf(name: string, ext: string): string {
   return flat === "" ? `tep-dan.${ext}` : flat;
 }
 
-/** `file:///a/b%20c.png` -> `/a/b c.png`. Refuses anything that is not a plain local file URL. */
-function localPathOfUri(uri: unknown): string {
+/**
+ * `file:///a/b%20c.png` -> `/a/b c.png`, `file:///C:/Users/a%20b/c.png` -> `C:/Users/a b/c.png`.
+ * Refuses anything that is not a plain local file URL (non-localhost host, traversal, NUL, non-absolute).
+ */
+export function localPathOfUri(uri: unknown): string {
   if (typeof uri !== "string" || uri.includes("\0") || !/^file:\/\//iu.test(uri)) throw userError(NOT_LOCAL_FILE);
   let rest = uri.slice(7);
   const cut = rest.search(/[?#]/u);
@@ -441,7 +448,7 @@ function localPathOfUri(uri: unknown): string {
   }
   if (decoded.includes("\0") || decoded.split(/[\\/]/u).includes("..")) throw userError(NOT_LOCAL_FILE);
   if (/^\/[A-Za-z]:\//u.test(decoded)) decoded = decoded.slice(1);
-  if (!isAbsolute(decoded)) throw userError(NOT_LOCAL_FILE);
+  if (!isCrossPlatformAbsolutePath(decoded)) throw userError(NOT_LOCAL_FILE);
   return decoded;
 }
 
@@ -1102,7 +1109,7 @@ async function readImageUnder(
     if (stat.size <= 0) throw new GapError("invalid_request", "Tệp trống.");
     const mime = inferSpoolImageMime(path, knownMimeType);
     if (mime === null) throw new GapError("invalid_request", "Tệp không phải ảnh được hỗ trợ.");
-    return { dataUrl: pathToFileURL(path).href, mimeType: mime, localPath: path, sizeBytes: stat.size };
+    return { dataUrl: toFileUrl(path), mimeType: mime, localPath: path, sizeBytes: stat.size };
   }
 
   let bytes: Uint8Array;
@@ -1206,7 +1213,7 @@ export async function attachmentVideoFile(
     }
     if (!stat.isFile() || stat.isSymbolicLink()) throw new GapError("invalid_request", "attachment path must point to a regular file");
     if (stat.size <= 0) throw new GapError("invalid_request", "Tệp video trống.");
-    return { fileUrl: pathToFileURL(path).href, localPath: path, mimeType, sizeBytes: stat.size };
+    return { fileUrl: toFileUrl(path), localPath: path, mimeType, sizeBytes: stat.size };
   };
   if (typeof knownLocalPath === "string" && knownLocalPath.trim() !== "") {
     try {
@@ -1278,7 +1285,7 @@ export async function streamTelegramVideo(
     }
     if (stat.size <= 0) throw new GapError("invalid_request", "Tệp video trống.", true);
     return {
-      fileUrl: pathToFileURL(path).href,
+      fileUrl: toFileUrl(path),
       localPath: path,
       isStream: false,
       mimeType,
@@ -1459,20 +1466,20 @@ export async function attachmentThumbnail(
   if (raw === null || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const thumbPath = r.thumbPath;
-  if (typeof thumbPath !== "string" || thumbPath === "" || thumbPath.includes("\0") || !isAbsolute(thumbPath)) return null;
-  const norm = normalize(thumbPath);
+  if (typeof thumbPath !== "string" || thumbPath === "" || !isCrossPlatformAbsolutePath(thumbPath)) return null;
+  if (thumbPath.split(/[/\\]/u).includes("..")) return null;
   const root = thumbsDir(dataDir);
-  const slash = norm.lastIndexOf("/");
-  if (slash <= 0 || norm.slice(0, slash) !== normalize(root) || !THUMB_NAME.test(norm.slice(slash + 1))) return null;
+  const parts = splitParentAndBase(thumbPath);
+  if (parts === null || !sameNormalizedPath(parts.parent, root) || !THUMB_NAME.test(parts.base)) return null;
   let safe: string;
   try {
-    safe = await resolveContainedFile(norm, root, deps.fs);
+    safe = await resolveContainedFile(thumbPath, root, deps.fs);
   } catch {
     return null;
   }
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
   return {
-    dataUrl: pathToFileURL(safe).href,
+    dataUrl: toFileUrl(safe),
     mimeType: typeof r.mimeType === "string" && r.mimeType !== "" ? r.mimeType : safe.endsWith(".png") ? "image/png" : "image/jpeg",
     width: num(r.width),
     height: num(r.height),
@@ -1533,12 +1540,14 @@ export async function readStagedImageDataUrl(idOrPath: string, dataDir: string, 
  */
 export async function qrPngDataUrl(qrPath: string, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<string> {
   if (typeof qrPath !== "string" || qrPath === "") throw new GapError("invalid_request", "QR path must not be empty");
-  const norm = normalize(qrPath);
-  const slash = Math.max(norm.lastIndexOf("/"), norm.lastIndexOf("\\"));
-  if (slash <= 0 || norm.slice(0, slash) !== qrSpoolDir(dataDir) || !QR_NAME.test(norm.slice(slash + 1))) {
+  if (!isCrossPlatformAbsolutePath(qrPath) || qrPath.split(/[/\\]/u).includes("..")) {
     throw new GapError("invalid_request", "QR file is outside the QR folder");
   }
-  const image = await readImageUnder(norm, qrSpoolDir(dataDir), MAX_QR_BYTES, deps);
+  const parts = splitParentAndBase(qrPath);
+  if (parts === null || !sameNormalizedPath(parts.parent, qrSpoolDir(dataDir)) || !QR_NAME.test(parts.base)) {
+    throw new GapError("invalid_request", "QR file is outside the QR folder");
+  }
+  const image = await readImageUnder(qrPath, qrSpoolDir(dataDir), MAX_QR_BYTES, deps);
   if (image.mimeType !== "image/png") throw new GapError("invalid_request", "QR file is not a PNG");
   return image.dataUrl;
 }

@@ -11,7 +11,7 @@
  *     without reading `process.env` in non-test TSX (`check-env-reads.ts`);
  *   - every unsolicited `{"event":...}` line is forwarded straight into `emitCoreEvent` just like `EngineClient`.
  */
-import { isAbsolutePath } from "../worker/locate";
+import { binaryFileName, isAbsolutePath, normalizeBinaryCommand, pickEnvBinary } from "../worker/locate";
 import {
   ZaloWorkerClient,
   type ZaloWorkerCallOptions,
@@ -146,9 +146,17 @@ export class RulSidecarError extends Error {
   }
 }
 
+const RSALE_SIDECAR_ENV: Readonly<Record<RulSidecarKind, string>> = {
+  license: "RSALE_LICENSE_WORKER_BIN",
+  util: "RSALE_UTIL_WORKER_BIN",
+  scraper: "RSALE_SCRAPER_WORKER_BIN",
+  media: "RSALE_MEDIA_WORKER_BIN",
+};
+
 /**
  * Resolves the absolute binary path for one of the 4 pure-Rul sidecars.
- * Priority: explicit `command` -> `env?.[spec.envVar]` -> packaged `/opt/rsale/rustsale-<kind>-worker` on Linux.
+ * Priority: explicit `command` -> `env?.[RSALE_*_WORKER_BIN]` -> `env?.[spec.envVar]` -> packaged Linux path.
+ * Normalizes `.exe` automatically on Windows (`RS #740`).
  */
 export function resolveRulSidecarCommand(
   kind: RulSidecarKind,
@@ -157,8 +165,7 @@ export function resolveRulSidecarCommand(
   env?: Readonly<Record<string, string | undefined>>,
 ): string {
   const spec = RUL_SIDECAR_SPECS[kind];
-  const envVal = env?.[spec.envVar]?.trim();
-  const chosen = command ?? (envVal !== undefined && envVal !== "" ? envVal : undefined);
+  const chosen = command ?? pickEnvBinary(env, RSALE_SIDECAR_ENV[kind], spec.envVar);
   if (chosen !== undefined) {
     if (!isAbsolutePath(chosen)) {
       throw new RulSidecarError(
@@ -168,13 +175,13 @@ export function resolveRulSidecarCommand(
         false,
       );
     }
-    return chosen;
+    return normalizeBinaryCommand(chosen, spec.fileName, platform);
   }
   if (platform !== "linux") {
     throw new RulSidecarError(
       kind,
       "SPAWN_FAILED",
-      `no packaged ${spec.fileName} for ${platform}: pass the absolute path of one`,
+      `no packaged ${binaryFileName(spec.fileName, platform)} for ${platform}: pass the absolute path of one`,
       false,
     );
   }

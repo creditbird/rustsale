@@ -178,6 +178,14 @@ function createCampaign(prefix: string, unit: string, channel: "zalo" | "email")
       starting.set(false);
       status.set("");
     },
+    /** Resets all in-memory progress, logs, and circuit-breaker events (user switch / sign-out, RS #740). */
+    reset: () => {
+      starting.set(false);
+      progress.set(0);
+      status.set("");
+      logs.set([]);
+      circuitBreakerEvents.set([]);
+    },
     /** Calls `fn` when a run completes; returns what to call to stop. */
     onDone: (fn: () => void) => {
       doneListeners.add(fn);
@@ -192,6 +200,14 @@ export const emailCampaign = createCampaign("email-outreach", "email", "email");
 /** Realtime Circuit Breaker feed for WhatsApp Outreach & Unified Campaign Center. */
 export const whatsappCircuitBreakerEvents = signal<CircuitBreakerEvent[]>([]);
 export const unifiedCircuitBreakerEvents = signal<CircuitBreakerEvent[]>([]);
+
+/** Clears all module-level campaign progress, logs, and circuit-breaker signals (RS #740). */
+export function resetCampaignState(): void {
+  zaloCampaign.reset();
+  emailCampaign.reset();
+  whatsappCircuitBreakerEvents.set([]);
+  unifiedCircuitBreakerEvents.set([]);
+}
 
 subscribeCoreEvents((name, payload) => {
   if (name !== "outreach-circuit-breaker") return;

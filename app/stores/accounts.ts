@@ -751,6 +751,14 @@ export const accountHealthById = signal<Record<number, AccountHealthItem>>({});
 export const managedAccountsReady = signal(false);
 export const managedAccountsError = signal<string | null>(null);
 
+/** Clears all managed account signals in RAM (called on sign-out / account switch, RS #740). */
+export function resetManagedAccounts(): void {
+  managedAccounts.set([]);
+  accountHealthById.set({});
+  managedAccountsReady.set(false);
+  managedAccountsError.set(null);
+}
+
 function upsertAccountInStore(updated: ManagedAccount): void {
   const cur = managedAccounts();
   const idx = cur.findIndex((a) => a.id === updated.id);

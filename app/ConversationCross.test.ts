@@ -198,7 +198,7 @@ async function runIn(mode: Mode, scenario: (api: Api) => Promise<unknown>): Prom
   try {
     if (mode !== "legacy") {
       await pool.ready();
-      const db = await pool.openDb("rustsale.db");
+      const db = await pool.openDb("rsale.db");
       if (mode === "wired") {
         enableWorker(true);
         const wired = await connectWorker({ start: async () => ({ pool, db }) as never });

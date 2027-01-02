@@ -17,6 +17,7 @@ export type {
   LicenseGoogleAuthEvent,
   LicenseGoogleAuthStatus,
   LicenseGoogleSignInReply,
+  LicensePrepareWorkspaceReply,
   LicenseSnapshot,
   LicenseUser,
   VerificationReason,
@@ -37,7 +38,18 @@ export const licenseUser = store.user;
 export const licenseVerification = store.verification;
 export const licenseGoogleAuthPending = store.googleAuthPending;
 export const licenseGoogleAuthUrl = store.googleAuthUrl;
+export const licenseGateSettled = store.gateSettled;
 export const licenseCopiedGoogleUrl = signal(false);
+
+/** True while auth is configured and the user has not completed sign-in (`RS #740`). */
+export function isAuthGateBlocked(): boolean {
+  return licenseConfigured() && (!licenseVerified() || licenseUser() === null);
+}
+
+/** Prepares `<baseDataDir>/users/<userId>/` via `rsale-license-worker` (`license.prepareUserWorkspace`). */
+export function prepareLicenseUserWorkspace(userId: string) {
+  return store.client.prepareUserWorkspace(userId);
+}
 
 let copiedGoogleUrlTimer: ReturnType<typeof setTimeout> | null = null;
 

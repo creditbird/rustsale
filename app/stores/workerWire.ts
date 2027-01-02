@@ -47,9 +47,10 @@ import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core
 import type { DbRef } from "../worker/pool";
 
 /**
- * The app database, relative to the worker's data dir (`process.dataDir` / `nsh.json` `dataDir`).
+ * The app database, relative to the worker's working directory (`process.dataDir` or per-user
+ * `<baseDataDir>/users/<user_id>`).
  */
-export const WORKER_DB_PATH = "rustsale.db";
+export const WORKER_DB_PATH = "rsale.db";
 
 /**
  * The administrative catalog database, relative to the worker's data dir (`rul-core-db.md` §15).
@@ -127,7 +128,7 @@ export { AI_KEYS };
 /** Answered by the `facebook.*` ops of W6-rul (#180): accounts, scheduled posts, comment automations, logs, page health. One probe for the group; the network ops (`saveAccount`, `discoverPages`) are never in it. */
 export { FACEBOOK_KEYS };
 
-/** Answered by the scraper data-side ops of W7 (#181): jobs on `rustsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
+/** Answered by the scraper data-side ops of W7 (#181): jobs on `rsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
 export { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS };
 
 /** Answered directly by `rsale-wa-worker` and `rsale-zalo-worker` (`engineBridge.ts`, 40 ops). */
@@ -180,6 +181,8 @@ export interface WireDeps {
   daemonCall?: DesktopDaemonCall;
   /** The folder the attachment and QR spools live under (`importDataDir()`); without it the media commands stay unwired. */
   dataDir?: () => Promise<string>;
+  /** Optional working directory for `rsale-rul-worker` (`RS #740` per-user workspace). */
+  cwd?: string;
 }
 
 export interface Wired {
@@ -232,7 +235,13 @@ async function supports(core: WorkerCore, op: string, args: Record<string, unkno
 }
 
 async function connect(deps: WireDeps): Promise<Wired> {
-  const start = deps.start ?? (() => startWorkerCore({ dbPath: WORKER_DB_PATH }));
+  const start =
+    deps.start ??
+    (() =>
+      startWorkerCore({
+        dbPath: WORKER_DB_PATH,
+        ...(deps.cwd !== undefined ? { pool: { cwd: deps.cwd } } : {}),
+      }));
   const stop = deps.stop ?? stopWorkerCore;
   let core: WorkerCore;
   try {
@@ -290,7 +299,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
   );
   // W6-tsx (#180): the `facebook.*` group, probed by a read of one account row (it changes nothing). `-104` leaves it native.
   convProbes.push([FACEBOOK_KEYS, "Facebook", "facebook.accounts", { limit: 1 }, null]);
-  // W7-tsx (#181): scraper job commands on `rustsale.db`, probed with a one-row read (`resultsPage`/`planGrid` stay on engine).
+  // W7-tsx (#181): scraper job commands on `rsale.db`, probed with a one-row read (`resultsPage`/`planGrid` stay on engine).
   convProbes.push([SCRAPER_JOB_KEYS, "Scraper jobs", "googleMaps.listJobs", { limit: 1 }, null]);
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
@@ -305,7 +314,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
   if (networkNote === null) keys.push(...NETWORK_KEYS);
   else notes.push(`Group members and managed accounts left on the native core: ${networkNote}`);
   // W7-tsx (#181): administrative catalog lives in a second SQLite file (`administrative-catalog/catalog.db`,
-  // `rul-core-db.md` §15), never ATTACHed to `rustsale.db`. Open a second `DbRef` and probe on its handle;
+  // `rul-core-db.md` §15), never ATTACHed to `rsale.db`. Open a second `DbRef` and probe on its handle;
   // any open/schema/op failure leaves only `SCRAPER_CATALOG_KEYS` native and releases the handle.
   let catalogDb: DbRef | null = null;
   if (typeof core.pool.openDb === "function") {

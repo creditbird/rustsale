@@ -15,12 +15,17 @@
  */
 import { Notifications } from "nsh";
 import { Application } from "nsh/desktop";
-import { isAbsolute, join, normalize, relative } from "path";
+import { isAbsolute, join } from "path";
 import fsPromises from "fs/promises";
 import process from "process";
 import { overBytes } from "../worker/errors";
 import { callUtilWorker } from "./rulSidecars";
 import { type NotificationSound, type ShownNote, sharedNotificationSound } from "./notificationSound";
+import {
+  isCrossPlatformAbsolutePath,
+  joinCrossPlatform,
+  relativeSegmentsInside,
+} from "./userWorkspace";
 
 /** A failure with the native code the screens already know (`invalid_request`, `not_found`, `unavailable`, `internal`). */
 export class GapError extends Error {
@@ -205,31 +210,32 @@ export function realDeps(): GapDeps {
 
 /** The folder shims write into, inside the app's data folder. */
 export function exportsDir(dataDir: string): string {
-  return join(dataDir, "exports");
+  return joinCrossPlatform(dataDir, "exports");
 }
 
 /** Where an opened attachment is staged under its own name and extension (`<dataDir>/open-cache/<bucket>/<name>`). */
 export function openCacheDir(dataDir: string): string {
-  return join(dataDir, "open-cache");
+  return joinCrossPlatform(dataDir, "open-cache");
 }
 
 /** The attachment spool of the core (`<dataDir>/attachments-spool`). */
 export function spoolDir(dataDir: string): string {
-  return join(dataDir, "attachments-spool");
+  return joinCrossPlatform(dataDir, "attachments-spool");
 }
 
 /**
- * RS #562: resolves a relative DB spool path (`attachments-spool/<file>`) against `<dataDir>/attachments-spool`.
- * Leaves absolute paths and invalid/traversal inputs untouched so `resolveContainedFile` enforces containment.
+ * RS #562 / #740: resolves a relative DB spool path (`attachments-spool/<file>` or `attachments-spool\<file>`)
+ * against `<dataDir>/attachments-spool`. Leaves absolute paths and invalid/traversal inputs untouched so
+ * `resolveContainedFile` enforces containment.
  */
 export function resolveSpoolPath(candidate: string, dataDir: string): string {
   if (typeof candidate !== "string" || candidate.includes("\0")) return candidate;
   const trimmed = candidate.trim();
-  const match = /^attachments-spool\/([^/\\]+)$/u.exec(trimmed);
+  const match = /^attachments-spool[/\\]([^/\\]+)$/u.exec(trimmed);
   if (match === null) return candidate;
   const base = match[1] ?? "";
   if (base === "" || base === "." || base === "..") return candidate;
-  return join(spoolDir(dataDir), base);
+  return joinCrossPlatform(spoolDir(dataDir), base);
 }
 
 /** Mirrors `extension_for_mime` of `native/src/media.rs` for the names it knows. */
@@ -302,37 +308,27 @@ export function sanitizeFileName(fileName: string | null | undefined, attachment
   return WINDOWS_DEVICE_NAME.test(stem.trim()) ? `_${cleaned}` : cleaned;
 }
 
-/** nsh's typings give `path.relative` the type `unknown` (a native value without a signature), so it is checked before it is called. */
-function isRelativeFn(value: unknown): value is (from: string, to: string) => string {
-  return typeof value === "function";
-}
-
 /**
  * Checks that `candidate` is a regular file strictly inside `root` and returns it. Rejects an empty path, a NUL, a
  * relative path, a `..` segment, a path outside `root`, a symlink anywhere between `root` and the file, a directory.
- * (`fs/promises` has no `realpath`, so symlinks are refused instead of resolved.)
+ * Handles both POSIX (`/`) and Windows (`\` / drive letters) paths safely (`RS #740`).
  */
 export async function resolveContainedFile(candidate: string, root: string, fs: GapFs): Promise<string> {
   if (typeof candidate !== "string" || candidate.trim() === "") {
     throw new GapError("invalid_request", "file path must not be empty");
   }
   if (candidate.includes("\0")) throw new GapError("invalid_request", "file path contains a NUL byte");
-  if (!isAbsolute(candidate)) throw new GapError("invalid_request", "file path must be absolute");
+  if (!isCrossPlatformAbsolutePath(candidate)) throw new GapError("invalid_request", "file path must be absolute");
   if (candidate.split(/[/\\]/).includes("..")) {
     throw new GapError("invalid_request", "path traversal is not allowed");
   }
-  const target = normalize(candidate);
-  const base = normalize(root);
-  if (!isRelativeFn(relative)) throw new GapError("unavailable", "the runtime has no path.relative");
-  const rel = relative(base, target);
-  // `path` has no `sep` export in nsh 0.8.x (it is `undefined`), so both separators are named here.
-  if (rel === "" || rel === ".." || /^\.\.[/\\]/.test(rel) || isAbsolute(rel)) {
+  const parts = relativeSegmentsInside(root, candidate);
+  if (parts === null || parts.length === 0) {
     throw new GapError("invalid_request", "file path is outside RSale's attachment spool directory");
   }
-  let current = base;
-  const parts = rel.split(/[/\\]/).filter((part) => part !== "");
+  let current = root.replace(/[/\\]+$/u, "");
   for (const part of parts) {
-    current = join(current, part);
+    current = joinCrossPlatform(current, part);
     let stat;
     try {
       stat = await fs.lstat(current);
@@ -449,8 +445,8 @@ async function stageForOpen(source: string, dataDir: string, meta: OpenAttachmen
   if (bytes.byteLength > MAX_WRITE_BYTES) throw new GapError("invalid_request", "the attachment is larger than 8 MiB");
   const root = openCacheDir(dataDir);
   const bucket = id > 0 ? String(id) : "local";
-  const folder = join(root, bucket);
-  const target = join(folder, safeName);
+  const folder = joinCrossPlatform(root, bucket);
+  const target = joinCrossPlatform(folder, safeName);
   try {
     for (const dir of [root, folder]) {
       const st = await lstatOrNull(fs, dir);
@@ -506,7 +502,7 @@ async function freeExportPath(
   const ext = dot > 0 ? fileName.slice(dot) : "";
   for (let n = 1; n <= 999; n++) {
     const name = n === 1 ? fileName : `${stem} (${n})${ext}`;
-    const path = join(folder, name);
+    const path = joinCrossPlatform(folder, name);
     if (!(await fs.exists(path))) return { path, reuse: false };
     if (bytes !== undefined) {
       // Compare only a regular file of the same size: a symlink or a directory is never read.

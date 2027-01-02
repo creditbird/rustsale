@@ -13,6 +13,11 @@
  */
 import { Storage, signal } from "nsh";
 import { formatLicenseDate, licenseInitials } from "./licenseFormat";
+import {
+  isCrossPlatformAbsolutePath,
+  isValidUserId,
+  type PrepareUserWorkspaceResult,
+} from "./userWorkspace";
 
 export { formatLicenseDate, licenseInitials };
 
@@ -34,6 +39,7 @@ export const LICENSE_ENGINE_EFFECT_OPS = [
   "license.signInWithGoogle",
   "license.cancelGoogleSignIn",
   "license.signOut",
+  "license.prepareUserWorkspace",
 ] as const;
 
 export const LICENSE_ENGINE_OPS = [
@@ -99,6 +105,8 @@ export interface LicenseGoogleSignInReply {
 export interface LicenseCancelGoogleSignInReply {
   canceled: boolean;
 }
+
+export type LicensePrepareWorkspaceReply = PrepareUserWorkspaceResult;
 
 export type LicenseGoogleAuthStatus = "completed" | "canceled" | "timeout" | "error";
 
@@ -371,16 +379,17 @@ export async function scrubLegacyLicenseSession(
   }
 }
 
-/** Typed wrapper over all 5 `license.*` engine ops. */
+/** Typed wrapper over all 6 `license.*` engine ops. */
 export interface LicenseEngineClient {
   status(): Promise<LicenseSnapshot>;
   refresh(): Promise<LicenseSnapshot>;
   signInWithGoogle(): Promise<LicenseGoogleSignInReply>;
   cancelGoogleSignIn(): Promise<LicenseCancelGoogleSignInReply>;
   signOut(): Promise<LicenseSnapshot>;
+  prepareUserWorkspace(userId: string): Promise<LicensePrepareWorkspaceReply>;
 }
 
-/** Creates a typed client wrapping the 5 `license.*` ops over an `EngineCaller`. */
+/** Creates a typed client wrapping the 6 `license.*` ops over an `EngineCaller`. */
 export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClient {
   return {
     async status(): Promise<LicenseSnapshot> {
@@ -418,6 +427,26 @@ export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClie
       const raw = await call("license.signOut", {});
       return sanitizeSnapshot(raw);
     },
+
+    async prepareUserWorkspace(userId: string): Promise<LicensePrepareWorkspaceReply> {
+      if (!isValidUserId(userId)) {
+        throw new Error("INVALID_REQUEST");
+      }
+      const raw = await call("license.prepareUserWorkspace", { user_id: userId });
+      if (!isRecord(raw)) {
+        throw new Error("ENGINE_INTERNAL");
+      }
+      const returnedUserId = raw.user_id;
+      const dataDir = raw.data_dir;
+      if (returnedUserId !== userId || !isCrossPlatformAbsolutePath(dataDir)) {
+        throw new Error("ENGINE_INTERNAL");
+      }
+      return {
+        user_id: returnedUserId,
+        data_dir: dataDir,
+        migrated: raw.migrated === true,
+      };
+    },
   };
 }
 
@@ -443,6 +472,8 @@ export interface LicenseEngineStore {
   readonly verification: SignalCell<AccountVerificationResult | null>;
   readonly googleAuthPending: SignalCell<boolean>;
   readonly googleAuthUrl: SignalCell<string | null>;
+  /** True once `runStartupGate()` has completed its initial auth determination (RS #740). */
+  readonly gateSettled: SignalCell<boolean>;
   /** Activates engine mode: subscribes to events and runs the Q4 legacy session scrub once. */
   activate(): Promise<void>;
   /** Unsubscribes from engine events (idempotent). */
@@ -488,6 +519,7 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
   const verification = signal<AccountVerificationResult | null>(null);
   const googleAuthPending = signal(false);
   const googleAuthUrl = signal<string | null>(null);
+  const gateSettled = signal(false);
 
   let loadingCount = 0;
   let scrubbed = false;
@@ -631,16 +663,20 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
   }
 
   async function runStartupGate(): Promise<void> {
-    await activate();
-    const snap = await loadStatus();
-    if (!snap || !snap.configured) {
-      configured.set(false);
-      return;
-    }
-    const res = await refreshVerification();
-    if (!res || !res.allowed) {
-      preventClose.set(true);
-      modalOpen.set(true);
+    try {
+      await activate();
+      const snap = await loadStatus();
+      if (!snap || !snap.configured) {
+        configured.set(false);
+        return;
+      }
+      const res = await refreshVerification();
+      if (!res || !res.allowed) {
+        preventClose.set(true);
+        modalOpen.set(true);
+      }
+    } finally {
+      gateSettled.set(true);
     }
   }
 
@@ -728,6 +764,7 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     verification,
     googleAuthPending,
     googleAuthUrl,
+    gateSettled,
     activate,
     dispose,
     handleEngineEvent,
